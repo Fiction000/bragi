@@ -103,6 +103,7 @@ test('review proposals map through edits in the same section and accept from pan
     const saved = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
     expect(saved.state.markdown).toBe('# Review sample\n\nFirst sentence is clear.\n\nA second sentence has support.\n\nA note belongs beside this sentence. Human edit.\n');
     expect(saved.suggestions.map(item => item.status).sort()).toEqual(['accepted', 'accepted', 'pending']);
+    await expect(page.locator('.suggestion-list .suggestion-item')).toHaveCount(0);
     await page.reload();
     await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
     await expect(page.locator('.review-panel')).toContainText('提案を採りました');
@@ -130,6 +131,17 @@ test('duplicate quotes in other sections restore the reviewed occurrence after r
   });
 });
 
+test('completed review session recreates missing suggestions when reopened', async ({ page }) => {
+  await withReviewFixture(page, original, [findings[0]], async ({ targetId, runDir }) => {
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+    await writeFile(path.join(runDir, '05_final', 'editor', targetId, 'suggestions.json'), json([]));
+    await page.reload();
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+  });
+});
+
 test('reject saves review status in the sidecar without a second decision request', async ({ page }) => {
   const finding = findings[0];
   await withReviewFixture(page, original, [finding], async ({ origin, targetId }) => {
@@ -140,6 +152,7 @@ test('reject saves review status in the sidecar without a second decision reques
     await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
     expect(decisionPosts).toBe(0);
+    await expect(page.locator('.suggestion-list .suggestion-item')).toHaveCount(0);
     const saved = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
     expect(saved.suggestions).toHaveLength(1);
     expect(saved.suggestions[0].status).toBe('rejected');

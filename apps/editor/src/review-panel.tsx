@@ -48,7 +48,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, save, suggest
     if (!enabled || !section) return;
     let live = true;
     const target = targetId, selected = section.section_id;
-    request('/session?sectionId=' + encodeURIComponent(selected)).then(data => { if (live && identity.current.targetId === target && identity.current.sectionId === selected) setSession(data); }).catch(() => {});
+    request('/session?sectionId=' + encodeURIComponent(selected)).then(data => { if (live && identity.current.targetId === target && identity.current.sectionId === selected) { if (data.result?.state === 'valid' && !createdSessions.current.has(data.id)) { createdSessions.current.add(data.id); onCreateSuggestions(data); } setSession(data); } }).catch(() => {});
     return () => { live = false; };
   }, [enabled, section?.section_id, section?.section_sha, targetId]);
   useEffect(() => {

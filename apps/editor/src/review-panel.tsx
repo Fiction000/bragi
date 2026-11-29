@@ -100,9 +100,10 @@ export default function ReviewPanel({ apiBase, targetId, revision, save, suggest
     } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); }
     finally { setBusy(false); }
   };
+  const proposed = (finding: Finding) => Boolean(session?.decisions?.some(item => item.findingId === finding.finding_id && item.action === 'proposed'));
   const done = (finding: Finding) => {
     const suggestion = suggestions.find(item => item.id === suggestionId(session!, finding));
-    return ['accepted', 'rejected'].includes(suggestion?.status ?? '');
+    return proposed(finding) || ['accepted', 'rejected'].includes(suggestion?.status ?? '');
   };
   const findings = session?.result?.state === 'valid' ? session.result.findings ?? [] : [];
   const pendingIds = findings.filter(finding => finding.proposal.trim()).map(finding => suggestionId(session!, finding)).filter(id => suggestions.some(item => item.id === id && item.status === 'pending'));
@@ -135,7 +136,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, save, suggest
           {suggestion?.status === 'invalid' && <p className="review-decision">範囲が編集されたため、この提案は無効です。</p>}
           {hasProposal && !suggestion && <p className="review-decision">本文の範囲が見つからないか、処理済みです。</p>}
           {!done(finding) && <div className="review-actions">{hasProposal && suggestion?.status === 'pending' && <><button disabled={busy} onClick={() => apply(finding)}>採る</button><button disabled={busy} onClick={() => reject(finding)}>捨てる</button></>}{(!hasProposal || !suggestion || suggestion.status !== 'pending') && <button disabled={busy} onClick={() => reject(finding)}>捨てる</button>}<button disabled={busy} onClick={openTalk}>話す</button></div>}
-          {done(finding) && <p className="review-decision">{suggestion?.status === 'accepted' ? '提案を採りました。' : hasProposal ? '提案を見送りました。' : 'メモを処理しました。'}</p>}
+          {done(finding) && <p className="review-decision">{proposed(finding) ? '判断の候補を作成しました' : suggestion?.status === 'accepted' ? '提案を採りました。' : hasProposal ? '提案を見送りました。' : 'メモを処理しました。'}</p>}
           {finding.decision_required && session.turns.some(turn => turn.runId === session.runId && ['completed', 'succeeded'].includes(turn.status)) && !done(finding) && <div className="review-answer"><label htmlFor={`review-answer-${index}`}>回答から判断の候補を作る</label><textarea id={`review-answer-${index}`} value={answers[finding.finding_id] ?? ''} onChange={event => setAnswers(current => ({ ...current, [finding.finding_id]: event.target.value }))} /><button disabled={busy || !(answers[finding.finding_id] ?? '').trim()} onClick={() => void propose(finding)}>候補を作る</button></div>}
         </article>;
       })}

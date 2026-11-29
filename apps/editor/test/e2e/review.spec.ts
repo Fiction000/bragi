@@ -347,3 +347,19 @@ test('accept all is disabled while a review is starting', async ({ page }) => {
     await expect(page.getByRole('button', { name: '全部採る' })).toBeDisabled();
   });
 });
+
+test('a finding answered with a judgment candidate shows as done instead of offering actions', async ({ page }) => {
+  await withReviewFixture(page, original, findings, async ({ origin }) => {
+    await page.route(/\/api\/reviews\/(session|[a-f0-9]{32})\?/, async route => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const data = await response.json();
+      if (data && Array.isArray(data.decisions)) data.decisions = [...data.decisions, { findingId: 'finding-two', action: 'proposed', proposalId: 'synthetic-proposal', created: true, at: '2026-11-29T00:00:00.000Z' }];
+      await route.fulfill({ response, body: JSON.stringify(data) });
+    });
+    await page.reload();
+    const item = page.locator('.review-finding').filter({ hasText: '表現を整えます。' });
+    await expect(item.getByText('判断の候補を作成しました')).toBeVisible({ timeout: 10000 });
+    await expect(item.getByRole('button', { name: '採る' })).toHaveCount(0);
+  });
+});

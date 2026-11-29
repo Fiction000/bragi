@@ -160,3 +160,13 @@ test('sidecar round trip restores a unique quote and marks a missing or ambiguou
   const marked = schema.node('doc', null, schema.node('paragraph', null, [schema.text('tar', [schema.mark('strong')]), schema.text('get')]));
   assert.deepEqual(locateQuote(marked, 'target'), { from: 1, to: 7 });
 });
+
+test('a review suggestion whose saved section no longer exists restores invalid instead of matching another section', () => {
+  const doc = schema.node('doc', null, [
+    schema.node('heading', null, schema.text('Only section')),
+    schema.node('paragraph', null, schema.text('Unrelated target here.')),
+  ]);
+  const restored = restoreSuggestions(doc, [{ id: 'review-0123456789abcdef0123456789abcdef-f2', origin: 'review', session_id: '0123456789abcdef0123456789abcdef', finding_id: 'f2', section_index: 3, quote: 'target', replacement: 'changed', rationale: 'clarify', author: 'review', status: 'pending' }]);
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].status, 'invalid');
+});

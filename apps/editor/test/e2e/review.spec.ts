@@ -131,6 +131,26 @@ test('duplicate quotes in other sections restore the reviewed occurrence after r
   });
 });
 
+test('a null session response clears stale review UI after the section revision changes', async ({ page }) => {
+  await withReviewFixture(page, original, [findings[0]], async () => {
+    await page.route('**/api/reviews/session?*', route => route.fulfill({ status: 200, contentType: 'application/json', body: 'null' }));
+    const note = page.locator('.ProseMirror p').filter({ hasText: 'A note belongs beside this sentence.' });
+    await note.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      range.collapse(false);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      element.closest('.ProseMirror').focus();
+    });
+    await page.keyboard.insertText(' Changed.');
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+    await expect(page.locator('.review-finding')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'この節をレビュー' })).toBeVisible();
+  });
+});
+
 test('completed review session recreates missing suggestions when reopened', async ({ page }) => {
   await withReviewFixture(page, original, [findings[0]], async ({ targetId, runDir }) => {
     await expect(page.locator('.suggestion-deleted')).toHaveCount(1);

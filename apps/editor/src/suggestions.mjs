@@ -189,7 +189,7 @@ export function restoreSuggestions(doc, saved) {
   return saved.filter(item => item && typeof item.id === 'string' && item.id.trim().length > 0 && typeof item.quote === 'string' && item.quote.length > 0 && typeof item.replacement === 'string').map(item => {
     const scope = Number.isInteger(item.section_index) ? reviewSectionRange(doc, item.section_index) : undefined;
     const status = ['accepted', 'rejected', 'invalid'].includes(item.status) ? item.status : 'pending';
-    const range = locateQuote(doc, status === 'accepted' ? item.replacement : item.quote, scope);
+    const range = scope === null ? null : locateQuote(doc, status === 'accepted' ? item.replacement : item.quote, scope);
     return range ? { ...item, ...range, status, historyPending: false } : ['accepted', 'rejected'].includes(status) ? { ...item, from: 0, to: 1, status, historyPending: false } : { ...item, from: 0, to: 1, status: 'invalid', historyPending: false };
   });
 }

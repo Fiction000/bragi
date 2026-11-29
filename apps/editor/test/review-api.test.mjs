@@ -98,10 +98,17 @@ test('review API starts one authenticated run for a saved section, validates out
     assert.notEqual(newestSection.section_sha, section.section_sha);
     const priorSecond = await (await api(`/api/reviews/session?target=${targetId}&sectionId=${newestSection.section_id}`)).json();
     assert.equal(priorSecond.id, secondSession.id);
-    const discarded = await api(`/api/reviews/${secondSession.id}/discard?target=${targetId}`, { method: 'POST', body: json({ discardAll: true }) });
+    assert.equal(priorSecond.stale, true);
+    const restarted = await api(`/api/reviews/start?target=${targetId}`, { method: 'POST', body: json({ sectionId: newestSection.section_id, baseRevision: newest.revision }) });
+    assert.equal(restarted.status, 202);
+    const restartedSession = await restarted.json();
+    assert.equal(restartedSession.section_sha, newestSection.section_sha);
+    assert.equal(restartedSession.attempt, 1);
+    const discarded = await api(`/api/reviews/${restartedSession.id}/discard?target=${targetId}`, { method: 'POST', body: json({ discardAll: true }) });
     assert.equal(discarded.status, 200);
     const afterDiscard = await (await api(`/api/reviews/session?target=${targetId}&sectionId=${newestSection.section_id}`)).json();
-    assert.equal(afterDiscard, null);
+    assert.equal(afterDiscard.id, restartedSession.id);
+    assert.equal(afterDiscard.status, 'discarded');
   } finally {
     await new Promise(resolve => server.close(resolve)); await new Promise(resolve => hermes.close(resolve)); await rm(tmp, { recursive: true, force: true });
     if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;

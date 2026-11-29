@@ -81,6 +81,8 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const [noteTops, setNoteTops] = useState<Record<string, number>>({});
   const [suggestions, setSuggestions] = useState<ReturnType<typeof suggestionsFor>>([]);
   const [reviewResolutionVersion, setReviewResolutionVersion] = useState(0);
+  const [reviewResolutionError, setReviewResolutionError] = useState('');
+  const reviewResolutionTasks = useRef(new Map<string, { run: () => Promise<boolean>; pending?: Promise<boolean> }>());
   const [plusTops, setPlusTops] = useState<{ index: number; top: number }[]>([]);
   const [activeBlock, setActiveBlock] = useState(-1);
   const [readonly, setReadonly] = useState(false);
@@ -103,10 +105,37 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const trailingNewlines = useRef('');
   const bulkUndo = useRef<string | undefined>(undefined);
   const bulkUndoApplied = useRef<string | undefined>(undefined);
+  const acceptedReviewSuggestions = useRef(new Map<string, { suggestion: ReturnType<typeof suggestionsFor>[number]; from: number; to: number }>());
   const loading = useRef(false);
   const readonlyReviewApplied = useRef(false);
   const runId = useRef('run');
   const storageKey = (id: string) => `wle:${runId.current}:${id}`;
+  const queueReviewResolution = (sessionId: string, findingId: string, action: 'accepted' | 'discarded' | 'undone') => {
+    const targetId = currentTarget.current?.id;
+    if (!targetId) return;
+    const key = `${targetId}:${sessionId}:${findingId}:${action}`;
+    const existing = reviewResolutionTasks.current.get(key);
+    if (existing) return;
+    const task: { run: () => Promise<boolean>; pending?: Promise<boolean> } = { run: () => Promise.resolve(false) };
+    task.run = () => {
+      if (task.pending) return task.pending;
+      task.pending = fetch(`${apiBase}/api/reviews/${sessionId}/discard?target=${encodeURIComponent(targetId)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ findingId, action }), keepalive: true }).then(response => response.ok).catch(() => false).then(ok => {
+        if (ok) {
+          reviewResolutionTasks.current.delete(key);
+          setReviewResolutionError('');
+          if (currentTarget.current?.id === targetId) setReviewResolutionVersion(version => version + 1);
+        } else setReviewResolutionError('レビューの採否を保存できません。保存が終わるまで移動できません。');
+        return ok;
+      }).finally(() => { task.pending = undefined; });
+      return task.pending;
+    };
+    reviewResolutionTasks.current.set(key, task);
+    void task.run();
+  };
+  const flushReviewResolutions = async () => {
+    for (const task of reviewResolutionTasks.current.values()) if (!await task.run()) return false;
+    return reviewResolutionTasks.current.size === 0;
+  };
   const readEditorMarkdown = () => {
     const markdown = editor?.getMarkdown() ?? '';
     return markdown.replace(/\n*$/, trailingNewlines.current);
@@ -118,10 +147,21 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       setSuggestions(suggestionsFor(e));
       const resolution = transaction.getMeta(suggestionKey);
       const resolvedIds: string[] = resolution?.removeIds ?? (resolution?.removeId ? [resolution.removeId] : []);
-      if (['accepted', 'discarded'].includes(resolution?.action) && currentTarget.current) {
+      if (transaction.docChanged) {
+        for (const [id, item] of acceptedReviewSuggestions.current) {
+          const from = transaction.mapping.map(item.from, -1), to = transaction.mapping.map(item.to, 1);
+          acceptedReviewSuggestions.current.set(id, { ...item, from, to });
+        }
+      }
+      if (resolution?.action === 'accepted') {
+        for (const suggestion of resolution.resolvedSuggestions ?? []) {
+          if (suggestion.origin === 'review') acceptedReviewSuggestions.current.set(suggestion.id, { suggestion, from: transaction.mapping.map(suggestion.from, -1), to: transaction.mapping.map(suggestion.to, 1) });
+        }
+      }
+      if (['accepted', 'discarded'].includes(resolution?.action)) {
         for (const id of resolvedIds) {
           const match = id.match(/^review-([a-f0-9]{32})-([A-Za-z0-9_-]{1,80})$/);
-          if (match) void fetch(`${apiBase}/api/reviews/${match[1]}/discard?target=${encodeURIComponent(currentTarget.current.id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ findingId: match[2], action: resolution.action }) }).then(response => { if (response.ok) setReviewResolutionVersion(version => version + 1); }).catch(() => {});
+          if (match) queueReviewResolution(match[1], match[2], resolution.action);
         }
       }
       if (!loading.current && transaction.getMeta(suggestionKey) !== undefined) { dispatch({ type: 'edit' }); planSave(); }
@@ -172,7 +212,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     const data = await r.json();
     if (sequence !== loadSequence.current) return;
     readonlyReviewApplied.current = false;
-    loading.current = true; bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); setBulkOpen(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
+    loading.current = true; acceptedReviewSuggestions.current.clear(); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); setBulkOpen(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
     trailingNewlines.current = data.state.markdown.match(/\n*$/)?.[0] ?? '';
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
     const parsed = editor?.markdown?.parse(data.sourceMarkdown);
@@ -201,7 +241,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     return () => { if (testWindow.__bragiInjectSuggestion === inject) delete testWindow.__bragiInjectSuggestion; };
   }, [editor]);
   useEffect(() => { if (!editor) return; const dom = editor.view.dom; const start = () => { composing.current = true; clearTimeout(timer.current); if (!readonlyRef.current) dispatch({ type: 'edit' }); }; const end = () => { composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; if (markdown !== state.current.markdown && !readonlyRef.current) { setDraft(s => ({ ...s, markdown })); dispatch({ type: 'edit' }); } if (!readonlyRef.current) planSave(); }; dom.addEventListener('compositionstart', start); dom.addEventListener('compositionend', end); return () => { dom.removeEventListener('compositionstart', start); dom.removeEventListener('compositionend', end); }; }, [editor, planSave]);
-  useEffect(() => { const fn = (e: BeforeUnloadEvent) => { if (['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(model.save)) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', fn); return () => window.removeEventListener('beforeunload', fn); }, [model.save]);
+  useEffect(() => { const fn = (e: BeforeUnloadEvent) => { if (['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(model.save) || reviewResolutionTasks.current.size) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', fn); return () => window.removeEventListener('beforeunload', fn); }, [model.save]);
   useEffect(() => { const fn = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); setBulkOpen(false); setSwitcher(true); } if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); if (!readonlyRef.current && currentTarget.current) { setSwitcher(false); setBulkOpen(true); } } if (e.key === 'Escape' && !e.isComposing) { setSwitcher(false); setBulkOpen(false); } }; window.addEventListener('keydown', fn); return () => window.removeEventListener('keydown', fn); }, []);
   useEffect(() => {
     if (!editor) return;
@@ -212,7 +252,27 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
         return;
       }
       e.preventDefault();
-      if (e.shiftKey) editor.commands.redo(); else editor.commands.undo();
+      if (e.shiftKey) editor.commands.redo();
+      else if (editor.commands.undo()) {
+        const restored = [];
+        const undone: string[] = [];
+        for (const [id, item] of acceptedReviewSuggestions.current) {
+          if (editor.state.doc.textBetween(item.from, item.to, '\n') === item.suggestion.quote) {
+            restored.push({ ...item.suggestion, from: item.from, to: item.to, status: 'pending' as const });
+            acceptedReviewSuggestions.current.delete(id);
+            undone.push(id);
+          }
+        }
+        if (restored.length) {
+          editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, [...suggestionsFor(editor), ...restored]).setMeta('addToHistory', false));
+          void flushReviewResolutions().finally(() => {
+            for (const id of undone) {
+              const match = id.match(/^review-([a-f0-9]{32})-([A-Za-z0-9_-]{1,80})$/);
+              if (match) queueReviewResolution(match[1], match[2], 'undone');
+            }
+          });
+        }
+      }
     };
     editor.view.dom.addEventListener('keydown', fn, true);
     return () => editor.view.dom.removeEventListener('keydown', fn, true);
@@ -233,11 +293,13 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const createReviewSuggestion = useCallback((session: { id: string; section_sha: string; section_index: number }, finding: { finding_id: string; anchor: { quote: string }; proposal: string; rationale: string }) => {
     if (!editor || readonlyRef.current) return;
     const id = `review-${session.id}-${finding.finding_id}`;
-    if (suggestionsFor(editor).some(item => item.id === id)) return;
     const section = reviewSectionRange(editor.state.doc, session.section_index);
     const range = section && locateQuote(editor.state.doc, finding.anchor.quote, section);
     if (!range) return;
-    addSuggestion(editor, { id, origin: 'review', request: `review:${finding.finding_id}`, base_revision: session.section_sha, ...range, quote: finding.anchor.quote, replacement: finding.proposal, rationale: finding.rationale, author: 'Bragi review', status: 'pending', created_at: new Date().toISOString() });
+    const suggestion = { id, origin: 'review', request: `review:${finding.finding_id}`, base_revision: session.section_sha, ...range, quote: finding.anchor.quote, replacement: finding.proposal, rationale: finding.rationale, author: 'Bragi review', status: 'pending' as const, created_at: new Date().toISOString() };
+    const current = suggestionsFor(editor);
+    if (current.some(item => item.id === id)) editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, [...current.filter(item => item.id !== id), suggestion]).setMeta('addToHistory', false));
+    else addSuggestion(editor, suggestion);
   }, [editor]);
   const rejectSuggestionFromPanel = (id: string) => {
     if (!editor || readonlyRef.current || composing.current || editor.view.composing) return;
@@ -246,12 +308,16 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const updateNote = (id: string, body: string) => { readonlyReviewApplied.current = false; const notes = state.current.notes.map(n => n.id === id ? { ...n, body } : n).filter(n => n.body.trim()); setDraft(s => ({ ...s, notes })); dispatch({ type: 'edit' }); planSave(); };
   const addNote = (index: number) => { readonlyReviewApplied.current = false; const list = blocks(state.current.markdown); const note = { id: randomUUID(), anchor: { blockIndex: index, text: list[index] ?? '' }, body: '' }; setDraft(s => ({ ...s, notes: [...s.notes, note] })); dispatch({ type: 'edit' }); planSave(); setTimeout(() => document.querySelector<HTMLElement>(`[data-note="${note.id}"]`)?.focus(), 0); };
   const switchTo = async (id: string) => {
-    if (saveInFlight.current && !await saveInFlight.current) return;
+    if (!await flushReviewResolutions()) return;
+    if (saveInFlight.current) {
+      const saved = await saveInFlight.current;
+      if (!saved && ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !await save()) return;
+    }
     if (['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !await save()) return;
     setSwitcher(false);
     await load(id);
   };
-  const canLeave = useCallback(() => !['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) || window.confirm('未保存の変更があります。ページを移動しますか？'), []);
+  const canLeave = useCallback(() => !['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !reviewResolutionTasks.current.size || window.confirm('未保存の変更があります。ページを移動しますか？'), []);
   useEffect(() => { setConfirmLeave(canLeave); return () => setConfirmLeave(undefined); }, [canLeave]);
   const goBack = () => {
     if (!canLeave()) return;
@@ -355,7 +421,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button disabled={readonly || model.finish === 'finishing'} onClick={() => void finish()}>直し終えた</button></div></div>
-      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} resolutionVersion={reviewResolutionVersion} save={save} suggestions={suggestions} onCreateSuggestion={createReviewSuggestion} onAcceptSuggestion={acceptSuggestionFromPanel} onRejectSuggestion={rejectSuggestionFromPanel} onAcceptAll={acceptAllSuggestionsFromPanel} onFocusSuggestion={focusSuggestion} />
+      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} resolutionVersion={reviewResolutionVersion} resolutionError={reviewResolutionError} save={save} suggestions={suggestions} onCreateSuggestion={createReviewSuggestion} onAcceptSuggestion={acceptSuggestionFromPanel} onRejectSuggestion={rejectSuggestionFromPanel} onAcceptAll={acceptAllSuggestionsFromPanel} onFocusSuggestion={focusSuggestion} />
       </div>
     </>}
     {selected && !readonly && <div className="selection-tools"><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>見出し</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBold().run()}>太字</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBlockquote().run()}>引用</button><button onMouseDown={e => e.preventDefault()} onClick={() => { const href = prompt('リンク'); if (href) editor.chain().focus().setLink({ href }).run(); }}>リンク</button><button onMouseDown={e => e.preventDefault()} onClick={() => addNote(Math.max(0, editor.state.selection.$from.index(0)))}>理由</button></div>}

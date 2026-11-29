@@ -293,8 +293,12 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     }
     if (!session.result?.findings?.some(item => item.finding_id === body.findingId)) return send(res, 404, { error: 'Finding unavailable' });
     const decisionAction = body.action ?? 'discarded';
-    if (!['accepted', 'discarded'].includes(decisionAction)) return send(res, 400, { error: 'Invalid review decision' });
+    if (!['accepted', 'discarded', 'undone'].includes(decisionAction)) return send(res, 400, { error: 'Invalid review decision' });
     session = await updateReviewSession(runDir, targetId, id, latest => {
+      if (decisionAction === 'undone') {
+        latest.decisions = latest.decisions.filter(decision => decision.findingId !== body.findingId || decision.action !== 'accepted');
+        return latest;
+      }
       if (!latest.result?.findings?.some(item => item.finding_id === body.findingId) || latest.decisions.some(decision => decision.findingId === body.findingId)) return latest;
       latest.decisions.push({ findingId: body.findingId, action: decisionAction, at: new Date().toISOString() });
       return latest;

@@ -44,10 +44,8 @@ test('switching targets flushes edits made during an in-flight suggestion save',
     await page.getByRole('button', { name: /Suggestion sample/ }).click();
     await page.getByRole('button', { name: /Other sample/ }).click();
     releaseDraftPut();
-    await expect(page.locator('.doc-title')).toContainText('Suggestion sample');
-    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
-    await page.getByRole('button', { name: /Other sample/ }).click();
-    await expect(page.locator('.doc-title')).toContainText('Other sample');
+    await expect(page.locator('.doc-title')).toContainText('Other sample', { timeout: 10000 });
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'clean');
     const saved = await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json();
     expect(saved.state.markdown).toBe('# Suggestion sample\n\nUse this wording.\n\nKeep this paragraph. changed\n');
     expect(saved.suggestions).toEqual([]);

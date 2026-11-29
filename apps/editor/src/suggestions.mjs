@@ -107,7 +107,7 @@ export function acceptSuggestions(editor, ids) {
   if (!nonOverlapping.length) return 0;
   const transaction = editor.state.tr;
   for (const suggestion of nonOverlapping) transaction.insertText(suggestion.replacement, suggestion.from, suggestion.to);
-  transaction.setMeta(suggestionKey, { removeIds: nonOverlapping.map(item => item.id), action: 'accepted' });
+  transaction.setMeta(suggestionKey, { removeIds: nonOverlapping.map(item => item.id), action: 'accepted', resolvedSuggestions: nonOverlapping });
   editor.view.dispatch(transaction);
   return nonOverlapping.length;
 }

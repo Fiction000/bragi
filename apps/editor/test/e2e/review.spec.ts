@@ -102,7 +102,7 @@ test('review proposals map through edits in the same section and accept from pan
     expect(saved.suggestions).toEqual([]);
     await page.reload();
     await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
-    await expect(page.locator('.review-panel')).toContainText('処理しました');
+    await expect(page.locator('.review-panel')).toContainText('提案を採りました');
   });
 });
 
@@ -115,12 +115,22 @@ test('duplicate quotes in other sections do not suppress or misplace the selecte
   });
 });
 
+test('findings without proposals can be dismissed as notes', async ({ page }) => {
+  const finding = findings[2];
+  await withReviewFixture(page, original, [finding], async () => {
+    const row = page.locator('.review-finding').filter({ hasText: finding.rationale });
+    await expect(row).toContainText('メモ');
+    await row.getByRole('button', { name: '捨てる' }).click();
+    await expect(row).toContainText('メモを処理しました。');
+  });
+});
+
 test('accepted review suggestions are not recreated when the replacement retains the original quote', async ({ page }) => {
   const markdown = '# Quote retention\n\nAn old phrase remains.\n';
   const finding = { ...findings[0], finding_id: 'quote-retained', anchor: { quote: 'An old phrase', occurrence: 1 }, proposal: 'An old phrase, rewritten.' };
   await withReviewFixture(page, markdown, [finding], async ({ origin, targetId }) => {
     await page.locator('.review-finding').filter({ hasText: finding.rationale }).getByRole('button', { name: '採る' }).click();
-    await expect(page.locator('.review-finding')).toContainText('処理しました');
+    await expect(page.locator('.review-finding')).toContainText('提案を採りました');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
     await page.reload();
     await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
@@ -137,7 +147,7 @@ test('rejecting a review suggestion does not recreate it after save or reload', 
     await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
     await page.reload();
-    await expect(page.locator('.review-panel')).toContainText('処理しました');
+    await expect(page.locator('.review-panel')).toContainText('提案を見送りました');
     await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
     const saved = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
     expect(saved.state.markdown).toBe(original);
@@ -159,8 +169,18 @@ test('accept all valid review suggestions in one undo transaction', async ({ pag
     await editor.press('Control+z');
     await expect(editor).toContainText('First sentence is unclear.');
     await expect(editor).toContainText('A second sentence needs support.');
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(2);
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
     saved = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
     expect(saved.state.markdown).toBe(original);
+    expect(saved.suggestions).toHaveLength(2);
+    const sections = await (await page.request.get(`${origin}/api/reviews/sections?target=${targetId}`)).json();
+    await expect.poll(async () => {
+      const session = await (await page.request.get(`${origin}/api/reviews/session?target=${targetId}&sectionId=${sections.sections[0].section_id}`)).json();
+      return session.decisions.length;
+    }).toBe(0);
+    await page.reload();
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(2);
+    await expect(page.locator('.review-navigator')).toContainText('2件の有効な提案');
   });
 });

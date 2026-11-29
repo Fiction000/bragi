@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
 type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
-type Session = { id: string; runId: string; status: string; section_id: string; section_index: number; section_sha: string; result: null | { state: string; findings?: Finding[]; reason?: string }; decisions: { findingId: string; action: string }[]; turns: { message: string; runId: string; status: string }[] };
+type Session = { id: string; runId: string; status: string; section_id: string; section_index: number; section_sha: string; stale?: boolean; result: null | { state: string; findings?: Finding[]; reason?: string }; decisions: { findingId: string; action: string }[]; turns: { message: string; runId: string; status: string }[] };
 const suggestionId = (session: Session, finding: Finding) => `review-${session.id}-${finding.finding_id}`;
 
-export default function ReviewPanel({ apiBase, targetId, revision, resolutionVersion, save, suggestions, onCreateSuggestion, onAcceptSuggestion, onRejectSuggestion, onAcceptAll, onFocusSuggestion }: { apiBase: string; targetId: string; revision: string; resolutionVersion: number; save: () => Promise<boolean>; suggestions: { id: string; status: string }[]; onCreateSuggestion: (session: Session, finding: Finding) => void; onAcceptSuggestion: (id: string) => void; onRejectSuggestion: (id: string) => void; onAcceptAll: (ids: string[]) => void; onFocusSuggestion: (id: string) => void }) {
+export default function ReviewPanel({ apiBase, targetId, revision, resolutionVersion, resolutionError, save, suggestions, onCreateSuggestion, onAcceptSuggestion, onRejectSuggestion, onAcceptAll, onFocusSuggestion }: { apiBase: string; targetId: string; revision: string; resolutionVersion: number; resolutionError: string; save: () => Promise<boolean>; suggestions: { id: string; status: string }[]; onCreateSuggestion: (session: Session, finding: Finding) => void; onAcceptSuggestion: (id: string) => void; onRejectSuggestion: (id: string) => void; onAcceptAll: (ids: string[]) => void; onFocusSuggestion: (id: string) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -41,11 +41,11 @@ export default function ReviewPanel({ apiBase, targetId, revision, resolutionVer
   }, [enabled, apiBase, targetId, revision]);
   useEffect(() => { if (sections.length && !sections.some(item => item.section_id === sectionId)) setSectionId(sections[0].section_id); }, [sections, sectionId]);
   useEffect(() => { setAnswers({}); }, [targetId, sectionId]);
-  useEffect(() => { setSession(null); }, [targetId]);
+  useEffect(() => { setNextIndex(0); }, [targetId, sectionId]);
+  useEffect(() => { setSession(null); }, [targetId, sectionId]);
   useEffect(() => {
     if (!enabled || !section) return;
     let live = true;
-    setSession(null);
     const target = targetId, selected = section.section_id;
     request('/session?sectionId=' + encodeURIComponent(selected)).then(data => { if (live && identity.current.targetId === target && identity.current.sectionId === selected) setSession(data); }).catch(() => {});
     return () => { live = false; };
@@ -130,7 +130,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, resolutionVer
     <header><span>提案ナビ</span><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => setSectionId(event.target.value)}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
     {!session && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>この節をレビュー</button>}
     {session && <><div className="review-meta">基準版 {session.id.slice(0, 8)} · {session.status}</div>
-      {(['failed', 'cancelled', 'interrupted', 'discarded'].includes(session.status) || session.result?.state === 'invalid') && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>最新版で再レビュー</button>}
+      {session.stale && <p className="review-decision">レビュー開始後に本文が変わりました。範囲が保たれた提案は使えます。最新版本文でもう一度確認できます。</p>}
+      {(session.stale || ['failed', 'cancelled', 'interrupted', 'discarded'].includes(session.status) || session.result?.state === 'invalid') && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>最新版で再レビュー</button>}
       {['queued', 'running', 'in_progress'].includes(session.status) && <p className="review-progress" role="status">レビューを生成中<br />指摘を受け取っています…</p>}
       {session.result?.state === 'invalid' && <p role="alert">形式が合わないため、提案を採用できません。</p>}
       {session.result?.state === 'failed' && <p role="alert">レビューに失敗しました。もう一度開始してください。</p>}
@@ -144,8 +145,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, resolutionVer
           {hasProposal && <p className="review-proposal">案: {finding.proposal}</p>}
           {suggestion?.status === 'invalid' && <p className="review-decision">範囲が編集されたため、この提案は無効です。</p>}
           {hasProposal && !suggestion && <p className="review-decision">本文の範囲が見つからないか、処理済みです。</p>}
-          {!done(finding) && <div className="review-actions">{suggestion?.status === 'pending' && <><button disabled={busy} onClick={() => apply(finding)}>採る</button><button disabled={busy} onClick={() => reject(finding)}>捨てる</button></>}<button disabled={busy} onClick={openTalk}>話す</button></div>}
-          {done(finding) && <p className="review-decision">このメモを処理しました。</p>}
+          {!done(finding) && <div className="review-actions">{hasProposal && suggestion?.status === 'pending' && <><button disabled={busy} onClick={() => apply(finding)}>採る</button><button disabled={busy} onClick={() => reject(finding)}>捨てる</button></>}{(!hasProposal || !suggestion || suggestion.status !== 'pending') && <button disabled={busy} onClick={() => reject(finding)}>捨てる</button>}<button disabled={busy} onClick={openTalk}>話す</button></div>}
+          {done(finding) && <p className="review-decision">{session?.decisions.find(item => item.findingId === finding.finding_id)?.action === 'accepted' ? '提案を採りました。' : session?.decisions.find(item => item.findingId === finding.finding_id)?.action === 'discarded' ? (hasProposal ? '提案を見送りました。' : 'メモを処理しました。') : 'この指摘を処理しました。'}</p>}
           {finding.decision_required && session.turns.some(turn => turn.runId === session.runId && ['completed', 'succeeded'].includes(turn.status)) && !done(finding) && <div className="review-answer"><label htmlFor={`review-answer-${index}`}>回答から判断の候補を作る</label><textarea id={`review-answer-${index}`} value={answers[finding.finding_id] ?? ''} onChange={event => setAnswers(current => ({ ...current, [finding.finding_id]: event.target.value }))} /><button disabled={busy || !(answers[finding.finding_id] ?? '').trim()} onClick={() => void propose(finding)}>候補を作る</button></div>}
         </article>;
       })}
@@ -153,5 +154,6 @@ export default function ReviewPanel({ apiBase, targetId, revision, resolutionVer
       {session.result?.state === 'valid' && <div className="review-chat"><label htmlFor="review-message">話す</label><textarea id="review-message" value={message} onChange={event => setMessage(event.target.value)} /><button disabled={busy || !message.trim()} onClick={() => void talk()}>送る</button></div>}
     </>}
     {error && <p className="review-error" role="alert">{error}</p>}
+    {resolutionError && <p className="review-error" role="alert">{resolutionError}</p>}
   </aside>;
 }

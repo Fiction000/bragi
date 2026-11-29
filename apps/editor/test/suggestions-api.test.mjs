@@ -32,7 +32,11 @@ test('draft save carries suggestions and a revision conflict writes neither file
     assert.equal(stale.status, 409);
     assert.deepEqual(await Promise.all(['nat-final.md', 'suggestions.json'].map(file => readFile(path.join(files, file)))), before);
     assert.equal((await api('/api/suggestions/kawazoi')).status, 404);
-    assert.equal((await api('/api/drafts/kawazoi', { method: 'PUT', body: json({ state, baseRevision: restored.revision, suggestions: [{ ...suggestions[0], status: 'accepted' }] }) })).status, 400);
+    const accepted = await api('/api/drafts/kawazoi', { method: 'PUT', body: json({ state, baseRevision: restored.revision, suggestions: [{ ...suggestions[0], origin: 'review', session_id: '0123456789abcdef0123456789abcdef', finding_id: 'finding-1', status: 'accepted' }] }) });
+    assert.equal(accepted.status, 200);
+    const afterAccepted = await (await api('/api/drafts/kawazoi')).json();
+    assert.equal(afterAccepted.suggestions[0].status, 'accepted');
+    assert.equal((await api('/api/drafts/kawazoi', { method: 'PUT', body: json({ state, baseRevision: afterAccepted.revision, suggestions: [{ ...suggestions[0], status: 'discarded' }] }) })).status, 400);
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(tmp, { recursive: true, force: true });

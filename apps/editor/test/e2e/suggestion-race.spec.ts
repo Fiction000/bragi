@@ -48,7 +48,7 @@ test('switching targets flushes edits made during an in-flight suggestion save',
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'clean');
     const saved = await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json();
     expect(saved.state.markdown).toBe('# Suggestion sample\n\nUse this wording.\n\nKeep this paragraph. changed\n');
-    expect(saved.suggestions).toEqual([]);
+    expect(saved.suggestions.map(item => item.status)).toEqual(['accepted']);
   } finally {
     releaseDraftPut();
     await new Promise<void>(resolve => server.close(() => resolve()));

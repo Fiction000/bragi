@@ -7,7 +7,11 @@ type Suggestion = {
   replacement: string;
   from: number;
   to: number;
-  status: 'pending' | 'invalid';
+  status: 'pending' | 'invalid' | 'accepted' | 'rejected';
+  session_id?: string;
+  finding_id?: string;
+  section_id?: string;
+  section_index?: number;
   origin?: string;
   request?: string;
   base_revision?: string;

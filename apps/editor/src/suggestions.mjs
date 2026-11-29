@@ -3,7 +3,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
 export const suggestionKey = new PluginKey('inlineSuggestions');
 
-const valid = suggestion => suggestion && typeof suggestion.id === 'string' && suggestion.id.trim().length > 0 && typeof suggestion.quote === 'string' && suggestion.quote.length > 0 && typeof suggestion.replacement === 'string' && Number.isInteger(suggestion.from) && Number.isInteger(suggestion.to) && suggestion.from >= 0 && suggestion.to > suggestion.from && ['pending', 'invalid'].includes(suggestion.status);
+const valid = suggestion => suggestion && typeof suggestion.id === 'string' && suggestion.id.trim().length > 0 && typeof suggestion.quote === 'string' && suggestion.quote.length > 0 && typeof suggestion.replacement === 'string' && Number.isInteger(suggestion.from) && Number.isInteger(suggestion.to) && suggestion.from >= 0 && suggestion.to > suggestion.from && ['pending', 'invalid', 'accepted', 'rejected'].includes(suggestion.status);
 
 function overlaps(from, to, start, end) {
   return start === end ? start > from && start < to : start < to && end > from;
@@ -11,7 +11,13 @@ function overlaps(from, to, start, end) {
 
 function mapSuggestions(suggestions, transaction) {
   if (!transaction.docChanged) return suggestions;
+  const history = transaction.getMeta('history$');
   return suggestions.map(suggestion => {
+    if (suggestion.status === 'accepted' || suggestion.status === 'rejected') {
+      const from = transaction.mapping.map(suggestion.from, -1), to = transaction.mapping.map(suggestion.to, 1);
+      if (history?.redo === false && suggestion.status === 'accepted' && transaction.doc.textBetween(from, to, '\n') === suggestion.quote) return { ...suggestion, from, to, status: 'pending', historyPending: true };
+      return { ...suggestion, from, to };
+    }
     let from = suggestion.from, to = suggestion.to, invalid = suggestion.status === 'invalid';
     for (const stepMap of transaction.mapping.maps) {
       stepMap.forEach((oldStart, oldEnd) => { if (overlaps(from, to, oldStart, oldEnd)) invalid = true; });
@@ -19,14 +25,27 @@ function mapSuggestions(suggestions, transaction) {
       from = mappedFrom.pos; to = mappedTo.pos;
       if (mappedFrom.deletedAcross || mappedTo.deletedAcross || to <= from) invalid = true;
     }
-    return { ...suggestion, from, to, status: invalid ? 'invalid' : 'pending' };
+    if (history?.redo && suggestion.historyPending && transaction.doc.textBetween(from, to, '\n') === suggestion.replacement) return { ...suggestion, from, to, status: 'accepted' };
+    return { ...suggestion, from, to, status: invalid ? 'invalid' : 'pending', ...(history ? {} : { historyPending: false }) };
   });
+}
+
+function applySuggestionState(current, transaction) {
+  const replacement = transaction.getMeta(suggestionKey);
+  if (Array.isArray(replacement)) return replacement;
+  if (replacement?.action === 'accepted' || replacement?.action === 'rejected') {
+    const resolvedIds = new Set(replacement.ids ?? []);
+    return mapSuggestions(current, transaction).map(item => resolvedIds.has(item.id)
+      ? { ...item, status: replacement.action, historyPending: replacement.action === 'accepted' }
+      : item);
+  }
+  return mapSuggestions(current, transaction);
 }
 
 function decorations(doc, suggestions) {
   const items = [];
   for (const suggestion of suggestions) {
-    if (suggestion.status !== 'pending' || suggestion.to > doc.content.size) continue;
+    if (suggestion.status !== 'pending' || suggestion.to > doc.content.size || (suggestion.origin === 'review' && !suggestion.replacement)) continue;
     items.push(Decoration.inline(suggestion.from, suggestion.to, { class: 'suggestion-deleted', 'data-suggestion': suggestion.id }));
     if (suggestion.replacement) items.push(Decoration.widget(suggestion.to, () => {
       const node = document.createElement('span');
@@ -56,10 +75,8 @@ export const inlineSuggestionPlugin = new Plugin({
     apply(transaction, current) {
       const replacement = transaction.getMeta(suggestionKey);
       if (Array.isArray(replacement)) return replacement;
-      if (replacement?.removeId || Array.isArray(replacement?.removeIds)) {
-        const removeIds = new Set(replacement.removeIds ?? [replacement.removeId]);
-        return mapSuggestions(current.filter(item => !removeIds.has(item.id)), transaction);
-      }
+      if (replacement?.action === 'rejected') return applySuggestionState(current, transaction);
+      if (replacement?.action === 'accepted') return applySuggestionState(current, transaction);
       return mapSuggestions(current, transaction);
     },
   },
@@ -84,7 +101,9 @@ export function addSuggestion(editor, suggestion) {
 }
 
 export function rejectSuggestion(editor, id) {
-  editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, { removeId: id, action: 'discarded' }));
+  if (!(suggestionKey.getState(editor.state) ?? []).some(item => item.id === id && ['pending', 'invalid'].includes(item.status))) return false;
+  editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, { ids: [id], action: 'rejected' }));
+  return true;
 }
 
 export function acceptSuggestion(editor, id) {
@@ -107,7 +126,7 @@ export function acceptSuggestions(editor, ids) {
   if (!nonOverlapping.length) return 0;
   const transaction = editor.state.tr;
   for (const suggestion of nonOverlapping) transaction.insertText(suggestion.replacement, suggestion.from, suggestion.to);
-  transaction.setMeta(suggestionKey, { removeIds: nonOverlapping.map(item => item.id), action: 'accepted', resolvedSuggestions: nonOverlapping });
+  transaction.setMeta(suggestionKey, { ids: nonOverlapping.map(item => item.id), action: 'accepted' });
   editor.view.dispatch(transaction);
   return nonOverlapping.length;
 }
@@ -147,17 +166,30 @@ export function locateQuote(doc, quote, scope) {
   return found.length === 1 ? found[0] : null;
 }
 
+function reviewSectionRange(doc, sectionIndex) {
+  const headings = [];
+  doc.forEach((node, position) => { if (node.type.name === 'heading') headings.push(position); });
+  const hasPreface = doc.childCount > 0 && doc.child(0).type.name !== 'heading';
+  if (hasPreface && sectionIndex === 0) return { from: 0, to: headings[0] ?? doc.content.size };
+  const headingIndex = sectionIndex - (hasPreface ? 1 : 0);
+  const from = headings[headingIndex], to = headings[headingIndex + 1] ?? doc.content.size;
+  return Number.isInteger(from) ? { from, to } : null;
+}
+
 export function serializeSuggestions(doc, suggestions) {
-  return suggestions.map(({ id, origin, request, base_revision, from, to, quote, replacement, rationale, author, status, created_at }) => {
-    const actualQuote = status === 'pending' ? doc.textBetween(from, to, '\n') : quote;
-    return { id, origin, request, base_revision, quote: actualQuote || quote, occurrence: doc.textBetween(0, from, '\n').split(actualQuote || quote).length, replacement, rationale, author, status, created_at };
+  return suggestions.map(({ from, to, historyPending, ...item }) => {
+    const actualQuote = item.status === 'pending' ? doc.textBetween(from, to, '\n') : item.quote;
+    const quote = item.quote;
+    return { ...item, quote: actualQuote || quote, occurrence: doc.textBetween(0, from, '\n').split(actualQuote || quote).length };
   });
 }
 
 export function restoreSuggestions(doc, saved) {
   if (!Array.isArray(saved)) return [];
   return saved.filter(item => item && typeof item.id === 'string' && item.id.trim().length > 0 && typeof item.quote === 'string' && item.quote.length > 0 && typeof item.replacement === 'string').map(item => {
-    const range = locateQuote(doc, item.quote);
-    return range ? { ...item, ...range, status: item.status === 'invalid' ? 'invalid' : 'pending' } : { ...item, from: 0, to: 1, status: 'invalid' };
+    const scope = Number.isInteger(item.section_index) ? reviewSectionRange(doc, item.section_index) : undefined;
+    const status = ['accepted', 'rejected', 'invalid'].includes(item.status) ? item.status : 'pending';
+    const range = locateQuote(doc, status === 'accepted' ? item.replacement : item.quote, scope);
+    return range ? { ...item, ...range, status, historyPending: false } : ['accepted', 'rejected'].includes(status) ? { ...item, from: 0, to: 1, status, historyPending: false } : { ...item, from: 0, to: 1, status: 'invalid', historyPending: false };
   });
 }

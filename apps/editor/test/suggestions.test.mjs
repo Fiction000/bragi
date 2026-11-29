@@ -2,12 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
-import { history, undo } from '@tiptap/pm/history';
+import { history, redo, undo } from '@tiptap/pm/history';
 import * as suggestions from '../src/suggestions.mjs';
 
 const { addSuggestion, acceptSuggestion, inlineSuggestionPlugin, locateQuote, rejectSuggestion, restoreSuggestions, serializeSuggestions, suggestionsFor } = suggestions;
 
-const schema = new Schema({ nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*', group: 'block' }, text: { group: 'inline' } }, marks: { strong: {} } });
+const schema = new Schema({ nodes: { doc: { content: 'block+' }, paragraph: { content: 'text*', group: 'block' }, heading: { content: 'text*', group: 'block' }, text: { group: 'inline' } }, marks: { strong: {} } });
 function editorWith(text) {
   let state = EditorState.create({ schema, doc: schema.node('doc', null, [schema.node('paragraph', null, schema.text(text))]), plugins: [inlineSuggestionPlugin, history()] });
   return { get state() { return state; }, view: { dispatch: transaction => { state = state.apply(transaction); } } };
@@ -44,26 +44,29 @@ test('accept replaces the range in one undoable transaction; reject leaves docum
   addSuggestion(editor, proposal(editor));
   assert.equal(acceptSuggestion(editor, 'suggestion-1'), true);
   assert.equal(editor.state.doc.textContent, 'Before replacement after');
-  assert.equal(suggestionsFor(editor).length, 0);
+  assert.equal(suggestionsFor(editor)[0].status, 'accepted');
   let undoCount = 0;
   undo(editor.state, transaction => { undoCount++; editor.view.dispatch(transaction); });
   assert.equal(undoCount, 1);
   assert.equal(editor.state.doc.textContent, 'Before target after');
+  assert.equal(suggestionsFor(editor)[0].status, 'pending');
 
   const multiple = editorWith('Before target then second.');
   addSuggestion(multiple, { ...proposal(multiple, 'target'), replacement: 'much longer replacement' });
   addSuggestion(multiple, { ...proposal(multiple, 'second'), id: 'suggestion-2', replacement: 'last' });
   assert.equal(acceptSuggestion(multiple, 'suggestion-1'), true);
-  assert.equal(suggestionsFor(multiple)[0].status, 'pending');
-  assert.equal(multiple.state.doc.textBetween(suggestionsFor(multiple)[0].from, suggestionsFor(multiple)[0].to), 'second');
+  const second = suggestionsFor(multiple).find(item => item.id === 'suggestion-2');
+  assert.equal(second?.status, 'pending');
+  assert.equal(multiple.state.doc.textBetween(second.from, second.to), 'second');
   assert.equal(acceptSuggestion(multiple, 'suggestion-2'), true);
   assert.equal(multiple.state.doc.textContent, 'Before much longer replacement then last.');
+  assert.deepEqual(suggestionsFor(multiple).map(item => item.status), ['accepted', 'accepted']);
 
   const rejected = editorWith('Before target after');
   addSuggestion(rejected, proposal(rejected));
   rejectSuggestion(rejected, 'suggestion-1');
   assert.equal(rejected.state.doc.textContent, 'Before target after');
-  assert.equal(suggestionsFor(rejected).length, 0);
+  assert.equal(suggestionsFor(rejected)[0].status, 'rejected');
 });
 
 test('accepting several suggestions is one transaction and one undo', () => {
@@ -81,7 +84,7 @@ test('accepting several suggestions is one transaction and one undo', () => {
   undo(editor.state, transaction => { undoCount++; editor.view.dispatch(transaction); });
   assert.equal(undoCount, 1);
   assert.equal(editor.state.doc.textContent, 'Before target, then second.');
-  assert.equal(suggestionsFor(editor).length, 0);
+  assert.deepEqual(suggestionsFor(editor).map(item => item.status), ['pending', 'pending']);
 });
 
 test('accepting overlapping suggestions accepts one without applying stale coordinates', () => {
@@ -95,6 +98,44 @@ test('accepting overlapping suggestions accepts one without applying stale coord
 test('quote lookup can be constrained to one reviewed section', () => {
   const doc = schema.node('doc', null, [schema.node('paragraph', null, schema.text('target')), schema.node('paragraph', null, schema.text('target'))]);
   assert.deepEqual(locateQuote(doc, 'target', { from: 8, to: 15 }), { from: 9, to: 15 });
+});
+
+test('review suggestion sidecar retains section scope and idempotency metadata', () => {
+  const doc = schema.node('doc', null, [
+    schema.node('heading', null, schema.text('First section')),
+    schema.node('paragraph', null, schema.text('First section target.')),
+    schema.node('heading', null, schema.text('Second section')),
+    schema.node('paragraph', null, schema.text('Second section target.')),
+  ]);
+  const headings = [];
+  doc.forEach((node, position) => { if (node.type.name === 'heading') headings.push(position); });
+  const range = locateQuote(doc, 'target', { from: headings[1], to: doc.content.size });
+  assert.ok(range);
+  const saved = serializeSuggestions(doc, [{
+    id: 'review-0123456789abcdef0123456789abcdef-f1', origin: 'review', session_id: '0123456789abcdef0123456789abcdef', finding_id: 'f1',
+    section_index: 1, ...range, quote: 'target', replacement: 'changed', rationale: 'clarify', author: 'review', status: 'pending',
+  }]);
+  assert.equal(saved[0].section_index, 1);
+  assert.equal(saved[0].session_id, '0123456789abcdef0123456789abcdef');
+  const restored = restoreSuggestions(doc, saved);
+  assert.equal(restored[0].status, 'pending');
+  assert.equal(doc.textBetween(restored[0].from, restored[0].to), 'target');
+  assert.equal(restored[0].from, range.from);
+});
+
+test('accept undo redo restores and reaccepts the review suggestion', () => {
+  const editor = editorWith('Before target after');
+  addSuggestion(editor, { ...proposal(editor), id: 'review-0123456789abcdef0123456789abcdef-f1', origin: 'review', session_id: '0123456789abcdef0123456789abcdef', finding_id: 'f1' });
+  assert.equal(acceptSuggestion(editor, 'review-0123456789abcdef0123456789abcdef-f1'), true);
+  assert.equal(suggestionsFor(editor).find(item => item.origin === 'review')?.status, 'accepted');
+  let undoCount = 0;
+  undo(editor.state, transaction => { undoCount++; editor.view.dispatch(transaction); });
+  assert.equal(undoCount, 1);
+  assert.equal(editor.state.doc.textContent, 'Before target after');
+  assert.equal(suggestionsFor(editor).find(item => item.origin === 'review')?.status, 'pending');
+  assert.equal(redo(editor.state, transaction => editor.view.dispatch(transaction)), true);
+  assert.equal(editor.state.doc.textContent, 'Before replacement after');
+  assert.equal(suggestionsFor(editor).find(item => item.origin === 'review')?.status, 'accepted');
 });
 
 test('sidecar round trip restores a unique quote and marks a missing or ambiguous quote invalid', () => {

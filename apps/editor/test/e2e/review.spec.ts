@@ -10,7 +10,7 @@ const fixture = path.resolve('test/fixtures/run');
 const json = value => JSON.stringify(value);
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 
-async function withReviewFixture(page, markdown, findings, check) {
+async function withReviewFixture(page, markdown, findings, check, extraTargets = []) {
   const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
   let input = '';
   const hermes = http.createServer(async (req, res) => {
@@ -47,9 +47,10 @@ async function withReviewFixture(page, markdown, findings, check) {
   const targetId = 'review-sample';
   const targetFile = path.join(runDir, 'editor-targets.json');
   const listing = JSON.parse(await readFile(targetFile, 'utf8'));
-  listing.targets = [{ id: targetId, title: 'Review sample', medium: 'Synthetic', version: 'test', source: '05_final/review-sample.md' }];
+  listing.targets = [{ id: targetId, title: 'Review sample', medium: 'Synthetic', version: 'test', source: '05_final/review-sample.md' }, ...extraTargets.map(({ markdown: content, ...target }) => target)];
   await writeFile(targetFile, json(listing));
   await writeFile(path.join(runDir, '05_final/review-sample.md'), markdown);
+  for (const target of extraTargets) await writeFile(path.join(runDir, target.source), target.markdown);
   const server = await createEditorServer({ run: runDir, port: 0 });
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
@@ -81,7 +82,9 @@ test('review proposals map through edits in the same section and accept from pan
     await expect(page.locator('.review-navigator')).toContainText('2件の有効な提案');
     await expect(page.locator('.review-finding').filter({ hasText: 'この指摘には本文の置換案がありません。' })).toContainText('メモ');
     await page.getByRole('button', { name: '次へ' }).click();
-    await editor.locator('p').nth(2).evaluate(element => {
+    const noteParagraph = editor.locator('p').filter({ hasText: 'A note belongs beside this sentence.' });
+    await expect(noteParagraph).toHaveCount(1);
+    await noteParagraph.evaluate(element => {
       const range = document.createRange();
       range.selectNodeContents(element);
       range.collapse(false);
@@ -99,7 +102,7 @@ test('review proposals map through edits in the same section and accept from pan
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
     const saved = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
     expect(saved.state.markdown).toBe('# Review sample\n\nFirst sentence is clear.\n\nA second sentence has support.\n\nA note belongs beside this sentence. Human edit.\n');
-    expect(saved.suggestions).toEqual([]);
+    expect(saved.suggestions.map(item => item.status).sort()).toEqual(['accepted', 'accepted', 'pending']);
     await page.reload();
     await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
     await expect(page.locator('.review-panel')).toContainText('提案を採りました');
@@ -112,6 +115,87 @@ test('duplicate quotes in other sections do not suppress or misplace the selecte
   await withReviewFixture(page, markdown, [finding], async () => {
     await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
     await expect(page.locator('.suggestion-deleted')).toHaveText('Repeated phrase.');
+  });
+});
+
+test('duplicate quotes in other sections restore the reviewed occurrence after reload', async ({ page }) => {
+  const markdown = '# First section\n\nRepeated phrase.\n\n# Second section\n\nRepeated phrase.\n';
+  const finding = { ...findings[0], finding_id: 'duplicate-quote', anchor: { quote: 'Repeated phrase.', occurrence: 1 }, proposal: 'Revised phrase.' };
+  await withReviewFixture(page, markdown, [finding], async () => {
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+    await page.reload();
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
+    await expect(page.locator('.suggestion-deleted')).toHaveText('Repeated phrase.');
+  });
+});
+
+test('reject saves review status in the sidecar without a second decision request', async ({ page }) => {
+  const finding = findings[0];
+  await withReviewFixture(page, original, [finding], async ({ origin, targetId }) => {
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
+    let decisionPosts = 0;
+    page.on('request', request => { if (request.url().includes('/api/reviews/') && request.url().includes('/discard?') && request.method() === 'POST') decisionPosts++; });
+    await page.locator('.review-finding').filter({ hasText: finding.rationale }).getByRole('button', { name: '捨てる' }).click();
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+    expect(decisionPosts).toBe(0);
+    const saved = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
+    expect(saved.suggestions).toHaveLength(1);
+    expect(saved.suggestions[0].status).toBe('rejected');
+    await page.reload();
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
+    await expect(page.locator('.review-panel')).toContainText('提案を見送りました');
+  });
+});
+
+test('failed decision transport cannot prevent switching after rejection is saved', async ({ page }) => {
+  const finding = findings[0];
+  await withReviewFixture(page, original, [finding], async ({ origin }) => {
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
+    let decisionPosts = 0;
+    await page.route('**/api/reviews/*/discard?*', async route => { decisionPosts++; await route.fulfill({ status: 400, body: '{}' }); });
+    await page.locator('.review-finding').filter({ hasText: finding.rationale }).getByRole('button', { name: '捨てる' }).click();
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+    await page.getByRole('button', { name: /Review sample/ }).click();
+    await page.getByRole('button', { name: /Other sample/ }).click();
+    await expect(page.locator('.doc-title')).toContainText('Other sample', { timeout: 10000 });
+    expect(decisionPosts).toBe(0);
+    const saved = await (await page.request.get(`${origin}/api/drafts/review-sample`)).json();
+    expect(saved.suggestions[0].status).toBe('rejected');
+  }, [{ id: 'other', title: 'Other sample', medium: 'Synthetic', version: 'test', source: '05_final/other.md', markdown: 'Other draft.\n' }]);
+});
+
+test('starting a newer review replaces the prior session pending suggestions', async ({ page }) => {
+  const finding = { ...findings[0], anchor: { quote: 'First sentence is unclear.', occurrence: 1 } };
+  await withReviewFixture(page, original, [finding], async ({ origin, targetId }) => {
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+    const draft = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
+    const changed = draft.state.markdown.replace('First sentence is unclear.', 'Intro: First sentence is unclear.');
+    const saved = await page.request.put(`${origin}/api/drafts/${targetId}`, { headers: { origin }, data: { baseRevision: draft.revision, state: { ...draft.state, markdown: changed } } });
+    expect(saved.ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByRole('button', { name: '最新版で再レビュー' })).toBeVisible();
+    const oldSuggestion = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
+    const oldId = oldSuggestion.suggestions[0].id;
+    await page.getByRole('button', { name: '最新版で再レビュー' }).click();
+    await expect(page.locator('.review-meta')).not.toContainText(oldId.slice(7, 15));
+    await expect.poll(async () => {
+      const current = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
+      return current.suggestions.length;
+    }, { timeout: 10000 }).toBe(1);
+    await expect.poll(async () => {
+      const current = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
+      return current.suggestions[0]?.id;
+    }, { timeout: 10000 }).not.toBe(oldId);
+    await expect(page.locator('.review-finding')).toHaveCount(1, { timeout: 10000 });
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+    const current = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
+    expect(current.suggestions).toHaveLength(1);
+    expect(current.suggestions[0].id).not.toBe(oldId);
+    expect(current.suggestions[0].session_id).toBeTruthy();
   });
 });
 
@@ -151,7 +235,8 @@ test('rejecting a review suggestion does not recreate it after save or reload', 
     await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
     const saved = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
     expect(saved.state.markdown).toBe(original);
-    expect(saved.suggestions).toEqual([]);
+    expect(saved.suggestions).toHaveLength(1);
+    expect(saved.suggestions[0].status).toBe('rejected');
   });
 });
 

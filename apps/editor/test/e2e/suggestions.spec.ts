@@ -48,7 +48,7 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await expect(editor).toContainText('Use this wording.');
     await expect(editor).not.toContainText('Replace this phrase.');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
-    await expect.poll(async () => (await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json()).suggestions).toEqual([]);
+    await expect.poll(async () => (await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json()).suggestions.map(item => item.status)).toEqual(['accepted']);
     const saved = await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json();
     expect(saved.state.markdown).toBe('# Suggestion sample\n\nUse this wording.\n\nKeep this paragraph.かな\n');
     expect(await readFile(path.join(run, '05_final/suggestion-sample.md'), 'utf8')).toBe(original);
@@ -85,7 +85,7 @@ test('switching targets immediately after acceptance saves markdown and suggesti
     await expect(page.locator('.doc-title')).toContainText('Other sample');
     const saved = await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json();
     expect(saved.state.markdown).toBe('# Suggestion sample\n\nUse this wording.\n');
-    expect(saved.suggestions).toEqual([]);
+    expect(saved.suggestions.map(item => item.status)).toEqual(['accepted']);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(tmp, { recursive: true, force: true });

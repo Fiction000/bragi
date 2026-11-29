@@ -147,7 +147,7 @@ async function validateState(state) {
 }
 
 function validateSuggestions(suggestions) {
-  return Array.isArray(suggestions) && suggestions.length <= 500 && suggestions.every(item => item && typeof item.id === 'string' && item.id.trim() && typeof item.quote === 'string' && item.quote && typeof item.replacement === 'string' && ['pending', 'invalid'].includes(item.status)) && new Set(suggestions.map(item => item.id)).size === suggestions.length;
+  return Array.isArray(suggestions) && suggestions.length <= 500 && suggestions.every(item => item && typeof item.id === 'string' && item.id.trim() && typeof item.quote === 'string' && item.quote && typeof item.replacement === 'string' && ['pending', 'invalid', 'accepted', 'rejected'].includes(item.status)) && new Set(suggestions.map(item => item.id)).size === suggestions.length;
 }
 
 async function writeState(files, state, front = '', suggestions = []) {

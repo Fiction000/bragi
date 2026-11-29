@@ -16,7 +16,6 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [stale, setStale] = useState(false);
   const [focusedFinding, setFocusedFinding] = useState('');
-  const [nextIndex, setNextIndex] = useState(0);
   const findingNodes = useRef(new Map<string, HTMLElement>());
   const identity = useRef({ targetId, sectionId });
   identity.current = { targetId, sectionId };
@@ -133,9 +132,10 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const pendingPreviews = session?.result?.findings?.filter(finding => !done(finding) && finding.proposal.trim()) ?? [];
   const focusNext = () => {
     if (!pendingPreviews.length) return;
-    const index = nextIndex % pendingPreviews.length;
-    focusFinding(pendingPreviews[index].finding_id);
-    setNextIndex((index + 1) % pendingPreviews.length);
+    const findings = session?.result?.findings ?? [];
+    const currentIndex = findings.findIndex(finding => finding.finding_id === focusedFinding);
+    const next = pendingPreviews.find(finding => findings.findIndex(item => item.finding_id === finding.finding_id) > currentIndex) ?? pendingPreviews[0];
+    focusFinding(next.finding_id);
   };
   return <aside className="review-panel" aria-label="エージェントレビュー">
     <header><span>節レビュー</span><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => setSectionId(event.target.value)}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>

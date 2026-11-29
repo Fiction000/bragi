@@ -108,7 +108,7 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
         element.append(preview);
       }
       return element;
-    }, { side: 1, key: `review-anchor-${anchor.number}-${anchor.findingId}` }));
+    }, { side: 1, key: `review-anchor-${anchor.number}-${anchor.findingId}-${anchor.proposal}` }));
   }
   return DecorationSet.create(doc, decorations);
 };

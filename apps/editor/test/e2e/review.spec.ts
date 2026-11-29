@@ -78,6 +78,13 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await expect(page.locator('.review-answer textarea')).toHaveCount(2);
     await page.locator('.review-answer textarea').nth(0).fill('First answer');
     await expect(page.locator('.review-answer textarea').nth(1)).toHaveValue('');
+    await page.locator('[data-finding-id="finding-2"]').getByRole('button', { name: '捨てる' }).click();
+    await expect(page.locator('[data-preview-finding-id="finding-2"]')).toHaveCount(0);
+    await expect(page.locator('.review-anchor-widget[aria-label="指摘 2"]')).toBeVisible();
+    await page.getByRole('button', { name: '次へ' }).click();
+    await expect(page.locator('[data-finding-id="finding-3"]')).toHaveClass(/focused/);
+    await page.getByRole('button', { name: '次へ' }).click();
+    await expect(page.locator('[data-finding-id="finding-1"]')).toHaveClass(/focused/);
     const overflowAt = () => page.evaluate(() => [...document.querySelectorAll('.review-layout,.editor-shell,.notes-layer,.review-panel,.ProseMirror,.review-finding')].filter(element => { const rect = element.getBoundingClientRect(); return element.scrollWidth > element.clientWidth + 1 || rect.left < -1 || rect.right > innerWidth + 1; }).map(element => ({ className: (element as HTMLElement).className, left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, clientWidth: element.clientWidth, scrollWidth: element.scrollWidth })));
     await page.screenshot({ path: path.join(evidence, 'review-agent-1440-active.png'), fullPage: true });
     expect(await overflowAt()).toEqual([]);

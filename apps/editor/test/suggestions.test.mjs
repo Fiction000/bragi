@@ -1,0 +1,87 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Schema } from '@tiptap/pm/model';
+import { EditorState } from '@tiptap/pm/state';
+import { history, undo } from '@tiptap/pm/history';
+import { addSuggestion, acceptSuggestion, inlineSuggestionPlugin, locateQuote, rejectSuggestion, restoreSuggestions, serializeSuggestions, suggestionsFor } from '../src/suggestions.mjs';
+
+const schema = new Schema({ nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*', group: 'block' }, text: { group: 'inline' } }, marks: { strong: {} } });
+function editorWith(text) {
+  let state = EditorState.create({ schema, doc: schema.node('doc', null, [schema.node('paragraph', null, schema.text(text))]), plugins: [inlineSuggestionPlugin, history()] });
+  return { get state() { return state; }, view: { dispatch: transaction => { state = state.apply(transaction); } } };
+}
+const proposal = (editor, quote = 'target') => ({ id: 'suggestion-1', origin: 'inline', request: 'shorten', base_revision: 'rev', ...locateQuote(editor.state.doc, quote), quote, replacement: 'replacement', rationale: 'clearer', author: 'synthetic-agent', status: 'pending', created_at: '2026-11-29T00:00:00.000Z' });
+
+test('edits outside the quoted range map the pending suggestion and edits inside invalidate it', () => {
+  const outside = editorWith('Prefix target suffix');
+  const first = proposal(outside);
+  addSuggestion(outside, first);
+  outside.view.dispatch(outside.state.tr.insertText('New ', 1));
+  assert.equal(outside.state.doc.textBetween(suggestionsFor(outside)[0].from, suggestionsFor(outside)[0].to), 'target');
+  assert.equal(suggestionsFor(outside)[0].status, 'pending');
+
+  const inside = editorWith('Prefix target suffix');
+  addSuggestion(inside, proposal(inside));
+  inside.view.dispatch(inside.state.tr.insertText('x', 9));
+  assert.equal(suggestionsFor(inside)[0].status, 'invalid');
+  inside.view.dispatch(inside.state.tr.delete(1, inside.state.doc.content.size - 1));
+  assert.equal(suggestionsFor(inside)[0].status, 'invalid');
+  assert.doesNotThrow(() => serializeSuggestions(inside.state.doc, suggestionsFor(inside)));
+});
+
+test('duplicate suggestion ids are refused', () => {
+  const editor = editorWith('prefix target suffix');
+  const first = proposal(editor);
+  addSuggestion(editor, first);
+  assert.throws(() => addSuggestion(editor, { ...first, ...locateQuote(editor.state.doc, 'prefix') }), /Invalid suggestion/);
+});
+
+test('accept replaces the range in one undoable transaction; reject leaves document text unchanged', () => {
+  const editor = editorWith('Before target after');
+  addSuggestion(editor, proposal(editor));
+  assert.equal(acceptSuggestion(editor, 'suggestion-1'), true);
+  assert.equal(editor.state.doc.textContent, 'Before replacement after');
+  assert.equal(suggestionsFor(editor).length, 0);
+  let undoCount = 0;
+  undo(editor.state, transaction => { undoCount++; editor.view.dispatch(transaction); });
+  assert.equal(undoCount, 1);
+  assert.equal(editor.state.doc.textContent, 'Before target after');
+
+  const multiple = editorWith('Before target then second.');
+  addSuggestion(multiple, { ...proposal(multiple, 'target'), replacement: 'much longer replacement' });
+  addSuggestion(multiple, { ...proposal(multiple, 'second'), id: 'suggestion-2', replacement: 'last' });
+  assert.equal(acceptSuggestion(multiple, 'suggestion-1'), true);
+  assert.equal(suggestionsFor(multiple)[0].status, 'pending');
+  assert.equal(multiple.state.doc.textBetween(suggestionsFor(multiple)[0].from, suggestionsFor(multiple)[0].to), 'second');
+  assert.equal(acceptSuggestion(multiple, 'suggestion-2'), true);
+  assert.equal(multiple.state.doc.textContent, 'Before much longer replacement then last.');
+
+  const rejected = editorWith('Before target after');
+  addSuggestion(rejected, proposal(rejected));
+  rejectSuggestion(rejected, 'suggestion-1');
+  assert.equal(rejected.state.doc.textContent, 'Before target after');
+  assert.equal(suggestionsFor(rejected).length, 0);
+});
+
+test('sidecar round trip restores a unique quote and marks a missing or ambiguous quote invalid', () => {
+  const editor = editorWith('First target. Second target.');
+  const at = locateQuote(editor.state.doc, 'First target.');
+  assert.ok(at);
+  const only = { ...proposal(editor, 'First target.'), ...at, quote: 'First target.' };
+  const saved = serializeSuggestions(editor.state.doc, [only]);
+  const restored = restoreSuggestions(editor.state.doc, saved);
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].status, 'pending');
+  assert.equal(editor.state.doc.textBetween(restored[0].from, restored[0].to), 'First target.');
+
+  const absent = restoreSuggestions(schema.node('doc', null, schema.node('paragraph', null, schema.text('Other text'))), saved);
+  assert.equal(absent[0].status, 'invalid');
+  const duplicate = restoreSuggestions(editorWith('First target. Second target.').state.doc, [{ ...saved[0], quote: 'target' }]);
+  assert.equal(duplicate[0].status, 'invalid');
+  assert.equal(locateQuote(editorWith('aaa').state.doc, 'aa'), null);
+  assert.equal(locateQuote(editorWith('text').state.doc, ''), null);
+  const blocks = schema.node('doc', null, [schema.node('paragraph', null, schema.text('prefix')), schema.node('paragraph', null, schema.text('target'))]);
+  assert.deepEqual(locateQuote(blocks, 'target'), { from: 9, to: 15 });
+  const marked = schema.node('doc', null, schema.node('paragraph', null, [schema.text('tar', [schema.mark('strong')]), schema.text('get')]));
+  assert.deepEqual(locateQuote(marked, 'target'), { from: 1, to: 7 });
+});

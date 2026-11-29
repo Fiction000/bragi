@@ -84,7 +84,7 @@ test('/r/<key>/ opens a scanned run with the same API as --run; anything else is
     const targets = await (await t.api(`/r/${run.key}/api/targets`)).json();
     assert.deepEqual(targets.map(x => x.id), ['editing-v1']);
     const draft = await (await t.api(`/r/${run.key}/api/drafts/editing-v1`)).json();
-    assert.deepEqual(Object.keys(draft).sort(), ['finished', 'revision', 'sourceMarkdown', 'state', 'target']);
+    assert.deepEqual(Object.keys(draft).sort(), ['finished', 'revision', 'sourceMarkdown', 'state', 'suggestions', 'target']);
     // Keys come from the scanner only: a path, a missing run and a folder that is not a run are all refused.
     assert.equal((await t.api(`/r/${encodeRunKey('../outside')}/api/targets`)).status, 404);
     assert.equal((await t.api(`/r/${encodeRunKey('nope/editor-run')}/api/targets`)).status, 404);

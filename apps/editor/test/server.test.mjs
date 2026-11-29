@@ -102,7 +102,7 @@ test('server binds to loopback and GET draft exposes exactly contract keys', asy
   try {
     assert.equal(t.server.address().address, '127.0.0.1');
     const body = await (await t.api('/api/drafts/kawazoi')).json();
-    assert.deepEqual(Object.keys(body).sort(), ['finished', 'revision', 'sourceMarkdown', 'state', 'target'].sort());
+    assert.deepEqual(Object.keys(body).sort(), ['finished', 'revision', 'sourceMarkdown', 'state', 'suggestions', 'target'].sort());
   } finally { await t.close(); }
 });
 

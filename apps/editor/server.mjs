@@ -12,8 +12,8 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4317);
 const MAX_BODY = 2 * 1024 * 1024;
 
-export function revisionFor(state) {
-  return createHash('sha256').update(JSON.stringify({ markdown: state.markdown, notes: state.notes })).digest('hex');
+export function revisionFor(state, suggestions = []) {
+  return createHash('sha256').update(JSON.stringify({ markdown: state.markdown, notes: state.notes, suggestions })).digest('hex');
 }
 
 function safeId(id) {
@@ -99,7 +99,7 @@ async function draftFiles(runDir, id, { create = false } = {}) {
   if (create) await fs.mkdir(dir, { recursive: true });
   const real = await realpathAllowMissing(dir);
   if (!inside(runDir, real)) throw new Error('Editor path outside run');
-  return { dir: real, markdown: path.join(real, 'nat-final.md'), notes: path.join(real, 'nat-notes.json'), finished: path.join(real, 'finished.json') };
+  return { dir: real, markdown: path.join(real, 'nat-final.md'), notes: path.join(real, 'nat-notes.json'), suggestions: path.join(real, 'suggestions.json'), finished: path.join(real, 'finished.json') };
 }
 
 // Obsidian YAML front matter is metadata, not prose: keep it out of the editor and re-attach it byte-for-byte on write.
@@ -115,7 +115,7 @@ async function readSource(target) {
 
 async function currentDraft(runDir, target) {
   const files = await draftFiles(runDir, target.id);
-  for (const file of [files.markdown, files.notes, files.finished]) {
+  for (const file of [files.markdown, files.notes, files.suggestions, files.finished]) {
     try { if (!inside(runDir, await fs.realpath(file))) throw new Error('Draft path outside run'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
@@ -128,8 +128,12 @@ async function currentDraft(runDir, target) {
     if (error.code !== 'ENOENT') throw error;
     state = { markdown: (await readSource(target)).body, notes: [] };
   }
-  const revision = state.markdown === (await readSource(target)).body && state.notes.length === 0 && !(await exists(files.markdown)) ? 'source' : revisionFor(state);
-  return { files, state, revision, finished: await exists(files.finished) };
+  let suggestions = [];
+  try { suggestions = JSON.parse(await fs.readFile(files.suggestions, 'utf8')); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (!validateSuggestions(suggestions)) throw new Error('Invalid saved suggestions');
+  const revision = state.markdown === (await readSource(target)).body && state.notes.length === 0 && suggestions.length === 0 && !(await exists(files.markdown)) ? 'source' : revisionFor(state, suggestions);
+  return { files, state, suggestions, revision, finished: await exists(files.finished) };
 }
 
 async function exists(file) {
@@ -142,17 +146,24 @@ async function validateState(state) {
   return state.notes.every(n => n && typeof n.id === 'string' && typeof n.body === 'string' && Number.isInteger(n.anchor?.blockIndex) && typeof n.anchor?.text === 'string');
 }
 
-async function writeState(files, state, front = '') {
-  await atomicWrite(files.markdown, front + state.markdown);
-  await atomicWrite(files.notes, JSON.stringify(state.notes, null, 2) + '\n');
+function validateSuggestions(suggestions) {
+  return Array.isArray(suggestions) && suggestions.length <= 500 && suggestions.every(item => item && typeof item.id === 'string' && item.id.trim() && typeof item.quote === 'string' && item.quote && typeof item.replacement === 'string' && ['pending', 'invalid'].includes(item.status)) && new Set(suggestions.map(item => item.id)).size === suggestions.length;
 }
 
-export async function saveDraftIfCurrent(runDir, target, state, baseRevision) {
+async function writeState(files, state, front = '', suggestions = []) {
+  await atomicWrite(files.markdown, front + state.markdown);
+  await atomicWrite(files.notes, JSON.stringify(state.notes, null, 2) + '\n');
+  await atomicWrite(files.suggestions, JSON.stringify(suggestions, null, 2) + '\n');
+}
+
+export async function saveDraftIfCurrent(runDir, target, state, baseRevision, suggestions) {
   const current = await currentDraft(runDir, target);
   if (baseRevision !== current.revision) return { saved: false, revision: current.revision };
+  const nextSuggestions = suggestions ?? current.suggestions;
+  if (!validateSuggestions(nextSuggestions)) throw Object.assign(new Error('Invalid suggestions'), { status: 400 });
   const files = await draftFiles(runDir, target.id, { create: true });
-  await writeState(files, state, (await readSource(target)).front);
-  return { saved: true, revision: revisionFor(state) };
+  await writeState(files, state, (await readSource(target)).front, nextSuggestions);
+  return { saved: true, revision: revisionFor(state, nextSuggestions) };
 }
 
 function response(res, status, value, headers = {}) {
@@ -203,12 +214,12 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
   if (!target) return response(res, 404, { error: 'Unknown target' });
   if (req.method === 'GET' && !match[2]) {
     const draft = await currentDraft(runDir, target);
-    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, revision: draft.revision, finished: draft.finished }, { 'x-editor-run-id': runId });
+    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished }, { 'x-editor-run-id': runId });
   }
   if (req.method === 'PUT' && !match[2]) {
     const body = await readBody(req);
-    if (!await validateState(body.state) || typeof body.baseRevision !== 'string') return response(res, 400, { error: 'Invalid state' });
-    const saved = await saveDraftIfCurrent(runDir, target, body.state, body.baseRevision);
+    if (!await validateState(body.state) || typeof body.baseRevision !== 'string' || (body.suggestions !== undefined && !validateSuggestions(body.suggestions))) return response(res, 400, { error: 'Invalid state' });
+    const saved = await saveDraftIfCurrent(runDir, target, body.state, body.baseRevision, body.suggestions);
     if (!saved.saved) return response(res, 409, { revision: saved.revision });
     return response(res, 200, { revision: saved.revision });
   }

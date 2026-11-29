@@ -36,7 +36,7 @@ test('switching targets flushes edits made during an in-flight suggestion save',
     await expect(editor).toContainText('Keep this paragraph.');
     await page.waitForFunction(() => typeof (window as Window & { __bragiInjectSuggestion?: unknown }).__bragiInjectSuggestion === 'function');
     expect(await page.evaluate(() => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.('Replace this phrase.', 'Use this wording.') ?? false)).toBe(true);
-    await page.getByRole('button', { name: '採る' }).click();
+    await page.locator('[data-suggestion-accept]').click();
     await draftPutSeen;
     await editor.locator('p').nth(1).click();
     await page.keyboard.press('End');
@@ -44,6 +44,9 @@ test('switching targets flushes edits made during an in-flight suggestion save',
     await page.getByRole('button', { name: /Suggestion sample/ }).click();
     await page.getByRole('button', { name: /Other sample/ }).click();
     releaseDraftPut();
+    await expect(page.locator('.doc-title')).toContainText('Suggestion sample');
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
+    await page.getByRole('button', { name: /Other sample/ }).click();
     await expect(page.locator('.doc-title')).toContainText('Other sample');
     const saved = await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json();
     expect(saved.state.markdown).toBe('# Suggestion sample\n\nUse this wording.\n\nKeep this paragraph. changed\n');

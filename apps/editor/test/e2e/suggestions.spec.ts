@@ -40,7 +40,7 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
 
     await page.reload();
     await expect(page.locator('.suggestion-deleted')).toHaveText('Replace this phrase.');
-    await page.getByRole('button', { name: '採る' }).click();
+    await page.locator('[data-suggestion-accept]').click();
     await expect(editor).toContainText('Use this wording.');
     await expect(editor).not.toContainText('Replace this phrase.');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
@@ -74,7 +74,7 @@ test('switching targets immediately after acceptance saves markdown and suggesti
     await expect(editor).toContainText('Replace this phrase.');
     await page.waitForFunction(() => typeof (window as Window & { __bragiInjectSuggestion?: unknown }).__bragiInjectSuggestion === 'function');
     expect(await page.evaluate(() => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.('Replace this phrase.', 'Use this wording.') ?? false)).toBe(true);
-    await page.getByRole('button', { name: '採る' }).click();
+    await page.locator('[data-suggestion-accept]').click();
     await expect(editor).toContainText('Use this wording.');
     await page.getByRole('button', { name: /Suggestion sample/ }).click();
     await page.getByRole('button', { name: /Other sample/ }).click();

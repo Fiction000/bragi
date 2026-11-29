@@ -190,6 +190,26 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     const reviewed = await handleReviewApi({ req, res, apiPath, runDir, targets, ...reviewOptions });
     if (reviewed !== false) return reviewed;
   }
+  const suggestionMatch = apiPath.match(/^\/api\/suggestions\/([^/]+)$/);
+  if (suggestionMatch) {
+    const target = targetById(targets, decodeURIComponent(suggestionMatch[1]));
+    if (!target) return response(res, 404, { error: 'Unknown target' });
+    const files = await draftFiles(runDir, target.id);
+    const file = path.join(files.dir, 'suggestions.json');
+    try { if (!inside(runDir, await fs.realpath(file))) throw new Error('Suggestion path outside run'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (req.method === 'GET') {
+      try { return response(res, 200, JSON.parse(await fs.readFile(file, 'utf8'))); }
+      catch (error) { if (error.code === 'ENOENT') return response(res, 200, []); throw error; }
+    }
+    if (req.method === 'PUT') {
+      const body = await readBody(req);
+      if (!Array.isArray(body) || body.length > 500 || body.some(item => !item || typeof item.id !== 'string' || typeof item.quote !== 'string' || typeof item.replacement !== 'string' || !['pending', 'invalid'].includes(item.status))) return response(res, 400, { error: 'Invalid suggestions' });
+      const writable = await draftFiles(runDir, target.id, { create: true });
+      await atomicWrite(path.join(writable.dir, 'suggestions.json'), JSON.stringify(body, null, 2) + '\n');
+      return response(res, 200, { saved: body.length });
+    }
+  }
   if (req.method === 'GET' && apiPath === '/api/targets') {
     const items = [];
     for (const target of targets.values()) items.push({ id: target.id, title: target.title, medium: target.medium, version: target.version, finished: (await currentDraft(runDir, target)).finished });

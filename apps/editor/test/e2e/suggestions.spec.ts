@@ -1,0 +1,53 @@
+import { test, expect } from '@playwright/test';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createEditorServer } from '../../server.mjs';
+
+const fixture = path.resolve('test/fixtures/run');
+const json = value => JSON.stringify(value);
+
+test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and accepts into saved markdown', async ({ page }) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-suggestion-e2e-'));
+  const run = path.join(tmp, 'run');
+  await cp(fixture, run, { recursive: true });
+  const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
+  listing.targets = [{ id: 'suggestion-sample', title: 'Suggestion sample', medium: 'Synthetic', version: 'test', source: '05_final/suggestion-sample.md' }];
+  await writeFile(path.join(run, 'editor-targets.json'), json(listing));
+  const original = '# Suggestion sample\n\nReplace this phrase.\n\nKeep this paragraph.\n';
+  await writeFile(path.join(run, '05_final/suggestion-sample.md'), original);
+  const server = await createEditorServer({ run, port: 0 });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await page.goto(`${origin}/?__test=1`);
+    const editor = page.locator('.ProseMirror');
+    await expect(editor).toContainText('Keep this paragraph.');
+    const injected = await page.evaluate(() => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.('Replace this phrase.', 'Use this wording.') ?? false);
+    expect(injected).toBe(true);
+    await expect(page.locator('.suggestion-deleted')).toHaveText('Replace this phrase.');
+    await expect(page.locator('.suggestion-inserted')).toHaveText('Use this wording.');
+
+    await editor.locator('p').nth(1).click();
+    await page.keyboard.press('End');
+    await editor.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })));
+    await page.keyboard.insertText('かな');
+    await editor.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'かな' })));
+    await expect(editor).toContainText('Keep this paragraph.かな');
+    await expect(page.locator('.suggestion-deleted')).toHaveText('Replace this phrase.');
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
+    await expect.poll(async () => (await (await page.request.get(`${origin}/api/suggestions/suggestion-sample`)).json()).length).toBe(1);
+
+    await page.reload();
+    await expect(page.locator('.suggestion-deleted')).toHaveText('Replace this phrase.');
+    await page.getByRole('button', { name: '採る' }).click();
+    await expect(editor).toContainText('Use this wording.');
+    await expect(editor).not.toContainText('Replace this phrase.');
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
+    const saved = await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json();
+    expect(saved.state.markdown).toBe('# Suggestion sample\n\nUse this wording.\n\nKeep this paragraph.かな\n');
+    expect(await readFile(path.join(run, '05_final/suggestion-sample.md'), 'utf8')).toBe(original);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

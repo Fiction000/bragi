@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
 type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
-type Session = { id: string; runId: string; status: string; section_id: string; section_sha: string; result: null | { state: string; findings?: Finding[]; reason?: string }; decisions: { findingId: string; action: string }[]; turns: { message: string; runId: string; status: string }[] };
+type Session = { id: string; runId: string; status: string; section_id: string; section_index: number; section_sha: string; result: null | { state: string; findings?: Finding[]; reason?: string }; decisions: { findingId: string; action: string }[]; turns: { message: string; runId: string; status: string }[] };
 const suggestionId = (session: Session, finding: Finding) => `review-${session.id}-${finding.finding_id}`;
 
-export default function ReviewPanel({ apiBase, targetId, revision, save, suggestions, onCreateSuggestion, onAcceptSuggestion, onRejectSuggestion, onAcceptAll, onFocusSuggestion }: { apiBase: string; targetId: string; revision: string; save: () => Promise<boolean>; suggestions: { id: string; status: string }[]; onCreateSuggestion: (session: Session, finding: Finding) => void; onAcceptSuggestion: (id: string) => void; onRejectSuggestion: (id: string) => void; onAcceptAll: (ids: string[]) => void; onFocusSuggestion: (id: string) => void }) {
+export default function ReviewPanel({ apiBase, targetId, revision, resolutionVersion, save, suggestions, onCreateSuggestion, onAcceptSuggestion, onRejectSuggestion, onAcceptAll, onFocusSuggestion }: { apiBase: string; targetId: string; revision: string; resolutionVersion: number; save: () => Promise<boolean>; suggestions: { id: string; status: string }[]; onCreateSuggestion: (session: Session, finding: Finding) => void; onAcceptSuggestion: (id: string) => void; onRejectSuggestion: (id: string) => void; onAcceptAll: (ids: string[]) => void; onFocusSuggestion: (id: string) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -49,13 +49,15 @@ export default function ReviewPanel({ apiBase, targetId, revision, save, suggest
     const target = targetId, selected = section.section_id;
     request('/session?sectionId=' + encodeURIComponent(selected)).then(data => { if (live && identity.current.targetId === target && identity.current.sectionId === selected) setSession(data); }).catch(() => {});
     return () => { live = false; };
-  }, [enabled, section?.section_id, section?.section_sha, targetId]);
+  }, [enabled, section?.section_id, section?.section_sha, targetId, resolutionVersion]);
   useEffect(() => {
     const findings = session?.result?.state === 'valid' ? session.result.findings ?? [] : [];
+    const resolved = new Set(session?.decisions.filter(item => ['accepted', 'discarded', 'applied'].includes(item.action)).map(item => item.findingId));
     for (const finding of findings) {
-      if (finding.proposal.trim() && !suggestions.some(item => item.id === suggestionId(session!, finding))) onCreateSuggestion(session!, finding);
+      const id = suggestionId(session!, finding);
+      if (finding.proposal.trim() && !resolved.has(finding.finding_id) && !suggestions.some(item => item.id === id)) onCreateSuggestion(session!, finding);
     }
-  }, [session?.id, session?.result, suggestions, onCreateSuggestion]);
+  }, [session?.id, session?.result, session?.decisions, onCreateSuggestion]);
   useEffect(() => {
     if (!session || !['queued', 'running', 'in_progress'].includes(session.status)) return;
     let live = true;

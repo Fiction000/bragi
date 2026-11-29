@@ -100,6 +100,48 @@ test('review proposals map through edits in the same section and accept from pan
     const saved = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
     expect(saved.state.markdown).toBe('# Review sample\n\nFirst sentence is clear.\n\nA second sentence has support.\n\nA note belongs beside this sentence. Human edit.\n');
     expect(saved.suggestions).toEqual([]);
+    await page.reload();
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
+    await expect(page.locator('.review-panel')).toContainText('処理しました');
+  });
+});
+
+test('duplicate quotes in other sections do not suppress or misplace the selected review finding', async ({ page }) => {
+  const markdown = '# First section\n\nRepeated phrase.\n\n# Second section\n\nRepeated phrase.\n';
+  const finding = { ...findings[0], finding_id: 'duplicate-quote', anchor: { quote: 'Repeated phrase.', occurrence: 1 }, proposal: 'Revised phrase.' };
+  await withReviewFixture(page, markdown, [finding], async () => {
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
+    await expect(page.locator('.suggestion-deleted')).toHaveText('Repeated phrase.');
+  });
+});
+
+test('accepted review suggestions are not recreated when the replacement retains the original quote', async ({ page }) => {
+  const markdown = '# Quote retention\n\nAn old phrase remains.\n';
+  const finding = { ...findings[0], finding_id: 'quote-retained', anchor: { quote: 'An old phrase', occurrence: 1 }, proposal: 'An old phrase, rewritten.' };
+  await withReviewFixture(page, markdown, [finding], async ({ origin, targetId }) => {
+    await page.locator('.review-finding').filter({ hasText: finding.rationale }).getByRole('button', { name: '採る' }).click();
+    await expect(page.locator('.review-finding')).toContainText('処理しました');
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+    await page.reload();
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
+    const saved = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
+    expect(saved.state.markdown).toBe('# Quote retention\n\nAn old phrase, rewritten. remains.\n');
+  });
+});
+
+test('rejecting a review suggestion does not recreate it after save or reload', async ({ page }) => {
+  const finding = findings[0];
+  await withReviewFixture(page, original, [finding], async ({ origin, targetId }) => {
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(1);
+    await page.locator('.review-finding').filter({ hasText: finding.rationale }).getByRole('button', { name: '捨てる' }).click();
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+    await page.reload();
+    await expect(page.locator('.review-panel')).toContainText('処理しました');
+    await expect(page.locator('.suggestion-deleted')).toHaveCount(0);
+    const saved = await (await page.request.get(`${origin}/api/drafts/${targetId}`)).json();
+    expect(saved.state.markdown).toBe(original);
+    expect(saved.suggestions).toEqual([]);
   });
 });
 

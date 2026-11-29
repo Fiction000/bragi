@@ -65,12 +65,16 @@ export const inlineSuggestionPlugin = new Plugin({
   },
   props: {
     decorations(state) { return decorations(state.doc, suggestionKey.getState(state) ?? []); },
-    handleDOMEvents: { click(view, event) {
-      const target = event.target instanceof Element ? event.target.closest('[data-suggestion-accept]') : null;
-      if (!target || !view.editable) return false;
-      acceptSuggestion({ state: view.state, view }, target.getAttribute('data-suggestion-accept'));
-      return true;
-    } },
+    handleDOMEvents: {
+      compositionstart(view) { view.dom.dataset.suggestionComposing = 'true'; return false; },
+      compositionend(view) { delete view.dom.dataset.suggestionComposing; return false; },
+      click(view, event) {
+        const target = event.target instanceof Element ? event.target.closest('[data-suggestion-accept]') : null;
+        if (!target || !view.editable || view.composing || view.dom.dataset.suggestionComposing === 'true') return false;
+        acceptSuggestion({ state: view.state, view }, target.getAttribute('data-suggestion-accept'));
+        return true;
+      },
+    },
   },
 });
 
@@ -80,8 +84,7 @@ export function addSuggestion(editor, suggestion) {
 }
 
 export function rejectSuggestion(editor, id) {
-  const current = suggestionKey.getState(editor.state) ?? [];
-  editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, current.filter(item => item.id !== id)));
+  editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, { removeId: id, action: 'discarded' }));
 }
 
 export function acceptSuggestion(editor, id) {
@@ -93,20 +96,27 @@ export function acceptSuggestions(editor, ids) {
   const selected = [...new Set(ids)].map(id => current.find(item => item.id === id)).filter(suggestion => {
     if (!suggestion || suggestion.status !== 'pending') return false;
     return editor.state.doc.textBetween(suggestion.from, suggestion.to, '\n') === suggestion.quote;
-  });
-  if (!selected.length) return 0;
+  }).sort((a, b) => b.from - a.from || b.to - a.to);
+  const nonOverlapping = [];
+  let boundary = Infinity;
+  for (const suggestion of selected) {
+    if (suggestion.to > boundary) continue;
+    nonOverlapping.push(suggestion);
+    boundary = suggestion.from;
+  }
+  if (!nonOverlapping.length) return 0;
   const transaction = editor.state.tr;
-  for (const suggestion of selected.sort((a, b) => b.from - a.from)) transaction.insertText(suggestion.replacement, suggestion.from, suggestion.to);
-  transaction.setMeta(suggestionKey, { removeIds: selected.map(item => item.id) });
+  for (const suggestion of nonOverlapping) transaction.insertText(suggestion.replacement, suggestion.from, suggestion.to);
+  transaction.setMeta(suggestionKey, { removeIds: nonOverlapping.map(item => item.id), action: 'accepted' });
   editor.view.dispatch(transaction);
-  return selected.length;
+  return nonOverlapping.length;
 }
 
 export function suggestionsFor(editor) {
   return suggestionKey.getState(editor.state) ?? [];
 }
 
-export function locateQuote(doc, quote) {
+export function locateQuote(doc, quote, scope) {
   if (typeof quote !== 'string' || quote.length === 0) return null;
   const text = [], positions = [];
   let previousParent = null;
@@ -130,7 +140,7 @@ export function locateQuote(doc, quote) {
     const from = positions[offset], last = positions[offset + quote.length - 1];
     if (Number.isInteger(from) && Number.isInteger(last)) {
       const range = { from, to: last + 1 };
-      if (doc.textBetween(range.from, range.to, '\n') === quote) found.push(range);
+      if ((!scope || range.from >= scope.from && range.to <= scope.to) && doc.textBetween(range.from, range.to, '\n') === quote) found.push(range);
     }
     offset += 1;
   }

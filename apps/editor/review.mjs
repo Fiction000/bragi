@@ -219,7 +219,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     if (!section) return send(res, 404, { error: 'Unknown section' });
     const id = sessionIdFor(path.basename(runDir), targetId, section);
     const session = await readReviewSession(runDir, targetId, id);
-    if (session) return send(res, 200, { ...(await refresh(session)), stale: session.section_sha !== section.section_sha });
+    if (session) return send(res, 200, { ...(await refresh(session)), section_index: session.section_index ?? section.index, stale: session.section_sha !== section.section_sha });
     const dir = path.join(runDir, '05_final', 'editor', targetId, 'reviews');
     let prior = null;
     try {
@@ -229,7 +229,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
         if (candidate.section_id === section.section_id && candidate.section_sha !== section.section_sha && (!prior || candidate.createdAt > prior.createdAt)) prior = candidate;
       }
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    return send(res, 200, prior && prior.status !== 'discarded' ? { ...(await refresh(prior)), stale: true } : null);
+    return send(res, 200, prior && prior.status !== 'discarded' ? { ...(await refresh(prior)), section_index: prior.section_index ?? section.index, stale: true } : null);
   }
   if (req.method === 'POST' && apiPath === '/api/reviews/start') {
     const body = await readBody(req), draft = await current();
@@ -239,13 +239,13 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     const id = sessionIdFor(path.basename(runDir), targetId, section);
     const instruction = 'Review this article section only. Return only JSON matching {"findings":[{"finding_id":"f1","section_id":"...","base_revision":"...","anchor":{"quote":"exact unique text","occurrence":1},"category":"auto|decision","rationale":"...","proposal":"...","decision_required":false,"source_refs":[]}]} . Do not invent facts. Use category decision when meaning or judgment changes. Keep proposals in the same language as the source.';
     let responseStatus = 202;
-    const initial = { id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: null, status: 'queued', result: null, decisions: [], turns: [], attempt: 0, createdAt: new Date().toISOString() };
+    const initial = { id, targetId, section_id: section.section_id, section_index: section.index, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: null, status: 'queued', result: null, decisions: [], turns: [], attempt: 0, createdAt: new Date().toISOString() };
     const session = await updateReviewSession(runDir, targetId, id, async latest => {
       latest = await refreshSessionState(latest);
       if (latest.runId && !(['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || latest.result?.state === 'invalid')) { responseStatus = 200; return latest; }
       const attempt = (latest.attempt ?? 0) + 1;
       const launched = await startAgentReview(config, { section, target, idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: `bragi-review-${id}`, instruction });
-      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, createdAt: latest.createdAt ?? new Date().toISOString() };
+      return { ...latest, id, targetId, section_id: section.section_id, section_index: section.index, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, createdAt: latest.createdAt ?? new Date().toISOString() };
     }, initial);
     return send(res, responseStatus, session);
   }
@@ -292,9 +292,11 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       return send(res, 200, session);
     }
     if (!session.result?.findings?.some(item => item.finding_id === body.findingId)) return send(res, 404, { error: 'Finding unavailable' });
+    const decisionAction = body.action ?? 'discarded';
+    if (!['accepted', 'discarded'].includes(decisionAction)) return send(res, 400, { error: 'Invalid review decision' });
     session = await updateReviewSession(runDir, targetId, id, latest => {
-      if (!latest.result?.findings?.some(item => item.finding_id === body.findingId) || latest.decisions.some(item => item.findingId === body.findingId)) return latest;
-      latest.decisions.push({ findingId: body.findingId, action: 'discarded', at: new Date().toISOString() });
+      if (!latest.result?.findings?.some(item => item.finding_id === body.findingId) || latest.decisions.some(decision => decision.findingId === body.findingId)) return latest;
+      latest.decisions.push({ findingId: body.findingId, action: decisionAction, at: new Date().toISOString() });
       return latest;
     });
     return send(res, 200, session);

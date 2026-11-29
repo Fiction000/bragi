@@ -59,6 +59,7 @@ test('review API starts one authenticated run for a saved section, validates out
     const session = await (starts.find(response => response.status === 202)).json();
     const duplicate = await (starts.find(response => response.status === 200)).json();
     assert.equal(duplicate.id, session.id);
+    assert.equal(session.section_index, section.index);
     assert.equal(runPosts, 1);
     assert.equal(postHeaders.authorization, `Bearer ${FAKE_KEY}`);
     assert.equal(postHeaders['idempotency-key'], `bragi-review-${session.id}`);

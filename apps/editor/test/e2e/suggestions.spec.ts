@@ -40,6 +40,10 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
 
     await page.reload();
     await expect(page.locator('.suggestion-deleted')).toHaveText('Replace this phrase.');
+    await page.evaluate(() => document.querySelector('.ProseMirror')?.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: 'かな' })));
+    await page.locator('[data-suggestion-accept]').click();
+    await expect(page.locator('.suggestion-deleted')).toHaveText('Replace this phrase.');
+    await page.evaluate(() => document.querySelector('.ProseMirror')?.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'かな' })));
     await page.locator('[data-suggestion-accept]').click();
     await expect(editor).toContainText('Use this wording.');
     await expect(editor).not.toContainText('Replace this phrase.');

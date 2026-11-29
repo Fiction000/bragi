@@ -84,6 +84,19 @@ test('accepting several suggestions is one transaction and one undo', () => {
   assert.equal(suggestionsFor(editor).length, 0);
 });
 
+test('accepting overlapping suggestions accepts one without applying stale coordinates', () => {
+  const editor = editorWith('Before target after');
+  addSuggestion(editor, { ...proposal(editor), replacement: 'first replacement' });
+  addSuggestion(editor, { ...proposal(editor), id: 'suggestion-2', replacement: 'second replacement' });
+  assert.equal(suggestions.acceptSuggestions(editor, ['suggestion-1', 'suggestion-2']), 1);
+  assert.equal(editor.state.doc.textContent, 'Before first replacement after');
+});
+
+test('quote lookup can be constrained to one reviewed section', () => {
+  const doc = schema.node('doc', null, [schema.node('paragraph', null, schema.text('target')), schema.node('paragraph', null, schema.text('target'))]);
+  assert.deepEqual(locateQuote(doc, 'target', { from: 8, to: 15 }), { from: 9, to: 15 });
+});
+
 test('sidecar round trip restores a unique quote and marks a missing or ambiguous quote invalid', () => {
   const editor = editorWith('First target. Second target.');
   const at = locateQuote(editor.state.doc, 'First target.');

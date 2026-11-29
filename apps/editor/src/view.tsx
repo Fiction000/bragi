@@ -32,6 +32,15 @@ const norm = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n')
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
 const suggestionExtension = Extension.create({ name: 'inlineSuggestions', addProseMirrorPlugins: () => [inlineSuggestionPlugin] });
 const changed = (a: string[], b: string[]) => { const d = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0)); for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) d[i][j] = a[i] === b[j] ? d[i + 1][j + 1] + 1 : Math.max(d[i + 1][j], d[i][j + 1]); return Math.max(a.length, b.length) - d[0][0]; };
+const reviewSectionRange = (doc: import('@tiptap/pm/model').Node, sectionIndex: number) => {
+  const headings: number[] = [];
+  doc.forEach((node, position) => { if (node.type.name === 'heading') headings.push(position); });
+  const hasPreface = doc.childCount > 0 && doc.child(0).type.name !== 'heading';
+  if (hasPreface && sectionIndex === 0) return { from: 0, to: headings[0] ?? doc.content.size };
+  const headingIndex = sectionIndex - (hasPreface ? 1 : 0);
+  const from = headings[headingIndex], to = headings[headingIndex + 1] ?? doc.content.size;
+  return Number.isInteger(from) ? { from, to } : null;
+};
 const changedMarker = Extension.create({
   name: 'changedMarker',
   addGlobalAttributes() {
@@ -71,6 +80,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const shellRef = useRef<HTMLElement | null>(null);
   const [noteTops, setNoteTops] = useState<Record<string, number>>({});
   const [suggestions, setSuggestions] = useState<ReturnType<typeof suggestionsFor>>([]);
+  const [reviewResolutionVersion, setReviewResolutionVersion] = useState(0);
   const [plusTops, setPlusTops] = useState<{ index: number; top: number }[]>([]);
   const [activeBlock, setActiveBlock] = useState(-1);
   const [readonly, setReadonly] = useState(false);
@@ -106,6 +116,14 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     content: '',
     onTransaction: ({ editor: e, transaction }) => {
       setSuggestions(suggestionsFor(e));
+      const resolution = transaction.getMeta(suggestionKey);
+      const resolvedIds: string[] = resolution?.removeIds ?? (resolution?.removeId ? [resolution.removeId] : []);
+      if (['accepted', 'discarded'].includes(resolution?.action) && currentTarget.current) {
+        for (const id of resolvedIds) {
+          const match = id.match(/^review-([a-f0-9]{32})-([A-Za-z0-9_-]{1,80})$/);
+          if (match) void fetch(`${apiBase}/api/reviews/${match[1]}/discard?target=${encodeURIComponent(currentTarget.current.id)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ findingId: match[2], action: resolution.action }) }).then(response => { if (response.ok) setReviewResolutionVersion(version => version + 1); }).catch(() => {});
+        }
+      }
       if (!loading.current && transaction.getMeta(suggestionKey) !== undefined) { dispatch({ type: 'edit' }); planSave(); }
     },
     onUpdate: ({ editor: e }) => { if (loading.current || e.view.composing) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source, markdown); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
@@ -212,11 +230,12 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     const suggestion = editor && suggestionsFor(editor).find(item => item.id === id && item.status === 'pending');
     if (suggestion) editor!.chain().focus().setTextSelection({ from: suggestion.from, to: suggestion.to }).scrollIntoView().run();
   };
-  const createReviewSuggestion = useCallback((session: { id: string; section_sha: string }, finding: { finding_id: string; anchor: { quote: string }; proposal: string; rationale: string }) => {
+  const createReviewSuggestion = useCallback((session: { id: string; section_sha: string; section_index: number }, finding: { finding_id: string; anchor: { quote: string }; proposal: string; rationale: string }) => {
     if (!editor || readonlyRef.current) return;
     const id = `review-${session.id}-${finding.finding_id}`;
     if (suggestionsFor(editor).some(item => item.id === id)) return;
-    const range = locateQuote(editor.state.doc, finding.anchor.quote);
+    const section = reviewSectionRange(editor.state.doc, session.section_index);
+    const range = section && locateQuote(editor.state.doc, finding.anchor.quote, section);
     if (!range) return;
     addSuggestion(editor, { id, origin: 'review', request: `review:${finding.finding_id}`, base_revision: session.section_sha, ...range, quote: finding.anchor.quote, replacement: finding.proposal, rationale: finding.rationale, author: 'Bragi review', status: 'pending', created_at: new Date().toISOString() });
   }, [editor]);
@@ -336,7 +355,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button disabled={readonly || model.finish === 'finishing'} onClick={() => void finish()}>直し終えた</button></div></div>
-      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} save={save} suggestions={suggestions} onCreateSuggestion={createReviewSuggestion} onAcceptSuggestion={acceptSuggestionFromPanel} onRejectSuggestion={rejectSuggestionFromPanel} onAcceptAll={acceptAllSuggestionsFromPanel} onFocusSuggestion={focusSuggestion} />
+      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} resolutionVersion={reviewResolutionVersion} save={save} suggestions={suggestions} onCreateSuggestion={createReviewSuggestion} onAcceptSuggestion={acceptSuggestionFromPanel} onRejectSuggestion={rejectSuggestionFromPanel} onAcceptAll={acceptAllSuggestionsFromPanel} onFocusSuggestion={focusSuggestion} />
       </div>
     </>}
     {selected && !readonly && <div className="selection-tools"><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>見出し</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBold().run()}>太字</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBlockquote().run()}>引用</button><button onMouseDown={e => e.preventDefault()} onClick={() => { const href = prompt('リンク'); if (href) editor.chain().focus().setLink({ href }).run(); }}>リンク</button><button onMouseDown={e => e.preventDefault()} onClick={() => addNote(Math.max(0, editor.state.selection.$from.index(0)))}>理由</button></div>}

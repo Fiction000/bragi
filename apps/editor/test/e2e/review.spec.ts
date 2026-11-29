@@ -70,7 +70,6 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await previews.first().click();
     await expect(page.locator('.review-finding[data-finding-id="finding-1"]')).toHaveClass(/focused/);
     await page.getByRole('button', { name: '次へ' }).click();
-    await page.getByRole('button', { name: '次へ' }).click();
     await expect(page.locator('[data-finding-id="finding-2"]')).toHaveClass(/focused/);
     await page.getByRole('button', { name: '話す' }).first().click();
     await page.locator('#review-message').fill('Please verify the alternatives.');

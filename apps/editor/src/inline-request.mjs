@@ -24,9 +24,7 @@ export function inlineRequestRange(editor) {
     if (!isPlain) return;
     let offset = -1;
     while ((offset = node.textContent.indexOf(quote, offset + 1)) !== -1) {
-      const before = node.textContent.slice(Math.max(0, offset - 300), offset);
-      const after = node.textContent.slice(offset + quote.length, offset + quote.length + 300);
-      if (before.endsWith(context_before) && after.startsWith(context_after)) {
+      if (contextMatches(node.textContent, offset, quote.length, context_before, context_after)) {
         matches++;
         if (position + 1 + offset <= rangeFrom) occurrence++;
       }

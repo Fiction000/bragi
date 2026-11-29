@@ -249,3 +249,16 @@ test('a pending inline proposal cannot be accepted or rejected during review app
     releaseApply();
   } finally { await app.close(); }
 });
+
+test('finishing is unavailable while an inline request is running', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    await expect(page.getByRole('button', { name: '直し終えた' })).toBeDisabled();
+    completeNext(app.posts, app.runs, 'word');
+    await expect(page.locator('.suggestion-item').filter({ hasText: 'word' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '直し終えた' })).toBeEnabled();
+  } finally { await app.close(); }
+});

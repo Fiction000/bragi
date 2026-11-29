@@ -57,3 +57,12 @@ test('context locates the unique quote in an unmarked paragraph only', () => {
   assert.deepEqual(locateInlineQuote(doc, 'target', 1, 'Before ', ' after'), { from: 8, to: 14 });
   assert.equal(locateInlineQuote(doc, 'target', 1, '', ' end'), null);
 });
+
+test('a whole short paragraph is not ambiguous just because another paragraph contains it', () => {
+  const editor = editorWith([plain('short'), plain('a short story')], 2);
+  const range = inlineRequestRange(editor);
+  assert.equal(range.error, undefined);
+  assert.equal(range.quote, 'short');
+  assert.equal(range.occurrence, 1);
+  assert.deepEqual(locateInlineQuote(editor.state.doc, range.quote, range.occurrence, range.context_before, range.context_after), { from: range.from, to: range.to });
+});

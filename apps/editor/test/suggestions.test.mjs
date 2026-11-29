@@ -29,6 +29,13 @@ test('edits outside the quoted range map the pending suggestion and edits inside
   assert.doesNotThrow(() => serializeSuggestions(inside.state.doc, suggestionsFor(inside)));
 });
 
+test('duplicate suggestion ids are refused', () => {
+  const editor = editorWith('prefix target suffix');
+  const first = proposal(editor);
+  addSuggestion(editor, first);
+  assert.throws(() => addSuggestion(editor, { ...first, ...locateQuote(editor.state.doc, 'prefix') }), /Invalid suggestion/);
+});
+
 test('accept replaces the range in one undoable transaction; reject leaves document text unchanged', () => {
   const editor = editorWith('Before target after');
   addSuggestion(editor, proposal(editor));

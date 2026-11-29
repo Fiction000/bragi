@@ -24,7 +24,10 @@ test('suggestion sidecar round-trips separately from the markdown draft', async 
     assert.deepEqual(await (await api('/api/suggestions/kawazoi')).json(), suggestions);
     assert.deepEqual((await (await api('/api/drafts/kawazoi')).json()).state, draft.state);
     assert.deepEqual(JSON.parse(await readFile(path.join(run, '05_final/editor/kawazoi/suggestions.json'), 'utf8')), suggestions);
+    assert.equal((await api('/api/suggestions/%E0%A4%A')).status, 400);
     assert.equal((await api('/api/suggestions/kawazoi', { method: 'PUT', body: json([{ ...suggestions[0], status: 'accepted' }]) })).status, 400);
+    assert.equal((await api('/api/suggestions/kawazoi', { method: 'PUT', body: json([{ ...suggestions[0], id: '' }]) })).status, 400);
+    assert.equal((await api('/api/suggestions/kawazoi', { method: 'PUT', body: json([suggestions[0], suggestions[0]]) })).status, 400);
     assert.equal((await api('/api/suggestions/kawazoi', { method: 'PUT', body: json([{ ...suggestions[0], quote: '' }]) })).status, 400);
   } finally {
     await new Promise(resolve => server.close(resolve));

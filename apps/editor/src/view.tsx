@@ -129,7 +129,11 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const [suggestionLoadError, setSuggestionLoadError] = useState(false);
   const [suggestionRetry, setSuggestionRetry] = useState(0);
   const suggestionLoadedFor = useRef('');
+  const activeSuggestionTarget = useRef('');
+  const loadingSuggestionTarget = useRef('');
   const lastSuggestionsJSON = useRef<{ id: string; encoded: string } | null>(null);
+  const lastQueuedSuggestionsJSON = useRef<{ id: string; encoded: string } | null>(null);
+  const deferredSuggestionTarget = useRef('');
   const suggestionSaveQueue = useRef(Promise.resolve());
   const pendingSuggestionWrites = useRef(0);
   const loadSequence = useRef(0);
@@ -174,10 +178,10 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   });
   useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors)).setMeta('addToHistory', false)); }, [editor, reviewAnchors, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); }, [target?.id]);
-  const save = useCallback(async () => {
+  const save = useCallback(async (force = false) => {
     const t = currentTarget.current;
     if (readonlyRef.current && readonlyReviewApplied.current && status.current.save === 'dirty') { dispatch({ type: 'reset' }); return true; }
-    if (!t || readonlyRef.current || !['dirty', 'failed', 'conflict'].includes(status.current.save)) return status.current.save === 'saved' || status.current.save === 'clean';
+    if (!t || readonlyRef.current || (!force && !['dirty', 'failed', 'conflict'].includes(status.current.save))) return status.current.save === 'saved' || status.current.save === 'clean';
     const snapshot = structuredClone(state.current);
     try { localStorage.setItem(storageKey(t.id), JSON.stringify({ state: snapshot, baseRevision: base.current, savedAt: new Date().toISOString() })); }
     catch { dispatch({ type: 'backupFailed' }); return false; }
@@ -187,7 +191,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       if (r.status === 409) { dispatch({ type: 'conflict' }); return false; }
       if (!r.ok) throw new Error();
       const result = await r.json(); base.current = result.revision;
-      if (JSON.stringify(state.current) === JSON.stringify(snapshot)) { localStorage.removeItem(storageKey(t.id)); dispatch({ type: 'reset' }); dispatch({ type: 'saved' }); return true; }
+      if (JSON.stringify(state.current) === JSON.stringify(snapshot)) { localStorage.removeItem(storageKey(t.id)); dispatch({ type: 'reset' }); dispatch({ type: 'saved' }); if (deferredSuggestionTarget.current === t.id) { deferredSuggestionTarget.current = ''; setSuggestionRetry(value => value + 1); } return true; }
       dispatch({ type: 'edit' }); return false;
     } catch { dispatch({ type: 'failed' }); return false; }
   }, []);
@@ -195,28 +199,43 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
 
   const fetchSuggestions = useCallback(async (id: string, sequence: number) => {
     try {
+      await suggestionSaveQueue.current.catch(() => {});
+      if (sequence !== loadSequence.current || activeSuggestionTarget.current !== id || (loadingSuggestionTarget.current && loadingSuggestionTarget.current !== id)) return;
       const response = await fetch(`${apiBase}/api/suggestions/${id}`);
       if (!response.ok) throw new Error('Suggestion load failed');
       const saved = await response.json();
-      if (sequence !== loadSequence.current) return;
+      if (sequence !== loadSequence.current || activeSuggestionTarget.current !== id || (loadingSuggestionTarget.current && loadingSuggestionTarget.current !== id)) return;
       if (editor) {
         const restored = restoreSuggestions(editor.state.doc, saved);
         editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, restored).setMeta('addToHistory', false));
         setSuggestions(restored);
         suggestionLoadedFor.current = id;
-        lastSuggestionsJSON.current = { id, encoded: JSON.stringify(serializeSuggestions(editor.state.doc, restored)) };
+        const encoded = JSON.stringify(serializeSuggestions(editor.state.doc, restored));
+        lastSuggestionsJSON.current = { id, encoded };
+        lastQueuedSuggestionsJSON.current = { id, encoded };
+        if (deferredSuggestionTarget.current === id) {
+          deferredSuggestionTarget.current = '';
+          setSuggestionRetry(value => value + 1);
+        }
       }
+      setSuggestionSaveErrors(errors => ({ ...errors, [id]: false }));
       setSuggestionLoadError(false);
     } catch {
-      if (sequence === loadSequence.current) setSuggestionLoadError(true);
+      if (sequence === loadSequence.current && activeSuggestionTarget.current === id) setSuggestionLoadError(true);
+    } finally {
+      if (loadingSuggestionTarget.current === id) loadingSuggestionTarget.current = '';
     }
   }, [apiBase, editor]);
 
   const load = useCallback(async (id: string, preserve = false) => {
     const sequence = ++loadSequence.current;
+    loadingSuggestionTarget.current = id;
     readonlyReviewApplied.current = false;
-    const r = await fetch(`${apiBase}/api/drafts/${id}`); if (!r.ok || sequence !== loadSequence.current) return;
+    const r = await fetch(`${apiBase}/api/drafts/${id}`);
+    if (sequence !== loadSequence.current) return;
+    if (!r.ok) { loadingSuggestionTarget.current = ''; return; }
     const data = await r.json(); if (sequence !== loadSequence.current) return;
+    activeSuggestionTarget.current = id;
     suggestionLoadedFor.current = '';
     lastSuggestionsJSON.current = null;
     setSuggestionLoadError(false);
@@ -240,25 +259,31 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   useEffect(() => {
     if (!target || suggestionLoadedFor.current !== target.id || !editor) return;
     const targetId = target.id;
-    const encoded = JSON.stringify(serializeSuggestions(editor.state.doc, suggestions));
-    if (lastSuggestionsJSON.current?.id === targetId && lastSuggestionsJSON.current.encoded === encoded) return;
+    if (deferredSuggestionTarget.current === targetId) return;
+    const encoded = JSON.stringify(serializeSuggestions(editor.state.doc, suggestionsFor(editor)));
+    if (lastQueuedSuggestionsJSON.current?.id === targetId && lastQueuedSuggestionsJSON.current.encoded === encoded) return;
+    if (lastSuggestionsJSON.current?.id === targetId && lastSuggestionsJSON.current.encoded === encoded && (!lastQueuedSuggestionsJSON.current || lastQueuedSuggestionsJSON.current.id !== targetId || lastQueuedSuggestionsJSON.current.encoded === encoded)) {
+      setSuggestionSaveErrors(errors => errors[targetId] ? { ...errors, [targetId]: false } : errors);
+      return;
+    }
     pendingSuggestionWrites.current++;
+    lastQueuedSuggestionsJSON.current = { id: targetId, encoded };
     suggestionSaveQueue.current = suggestionSaveQueue.current.catch(() => {}).then(async () => {
       try {
-        if (lastSuggestionsJSON.current?.id === targetId && lastSuggestionsJSON.current.encoded === encoded) return;
         const response = await fetch(`${apiBase}/api/suggestions/${targetId}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: encoded });
         if (!response.ok) throw new Error('Suggestion save failed');
         if (suggestionLoadedFor.current === targetId) lastSuggestionsJSON.current = { id: targetId, encoded };
         setSuggestionSaveErrors(errors => ({ ...errors, [targetId]: false }));
       } catch {
         setSuggestionSaveErrors(errors => ({ ...errors, [targetId]: true }));
+        if (lastQueuedSuggestionsJSON.current?.id === targetId && lastQueuedSuggestionsJSON.current.encoded === encoded) lastQueuedSuggestionsJSON.current = null;
       } finally {
         pendingSuggestionWrites.current--;
       }
     });
   }, [apiBase, editor, suggestionRetry, suggestions, target?.id]);
   useEffect(() => { fetch(`${apiBase}/api/targets`).then(r => r.json()).then((items: Target[]) => { setTargets(items); if (items[0]) void load(items[0].id); }); }, [load]);
-  useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }; const inject = (quote: string, replacement: string) => { const range = locateQuote(editor.state.doc, quote); if (!range) return false; addSuggestion(editor, { id: crypto.randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; }, [editor]);
+  useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }; const inject = (quote: string, replacement: string) => { const range = locateQuote(editor.state.doc, quote); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; }, [editor]);
   useEffect(() => { if (!editor) return; const dom = editor.view.dom; const start = () => { composing.current = true; clearTimeout(timer.current); if (!readonlyRef.current) dispatch({ type: 'edit' }); }; const end = () => { composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; if (markdown !== state.current.markdown && !readonlyRef.current) { setDraft(s => ({ ...s, markdown })); dispatch({ type: 'edit' }); } if (!readonlyRef.current) planSave(); }; dom.addEventListener('compositionstart', start); dom.addEventListener('compositionend', end); return () => { dom.removeEventListener('compositionstart', start); dom.removeEventListener('compositionend', end); }; }, [editor, planSave]);
   useEffect(() => { const fn = (e: BeforeUnloadEvent) => { if (pendingSuggestionWrites.current > 0 || Object.values(suggestionSaveErrors).some(Boolean) || ['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(model.save)) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', fn); return () => window.removeEventListener('beforeunload', fn); }, [model.save, suggestionSaveErrors]);
   useEffect(() => { const fn = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); setBulkOpen(false); setSwitcher(true); } if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); if (!readonlyRef.current && currentTarget.current) { setSwitcher(false); setBulkOpen(true); } } if (e.key === 'Escape' && !e.isComposing) { setSwitcher(false); setBulkOpen(false); } }; window.addEventListener('keydown', fn); return () => window.removeEventListener('keydown', fn); }, []);
@@ -277,6 +302,18 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     return () => editor.view.dom.removeEventListener('keydown', fn, true);
   }, [editor]);
 
+  const acceptAndSaveSuggestion = async (id: string) => {
+    const activeTarget = currentTarget.current;
+    if (!editor || !activeTarget || readonlyRef.current || status.current.save === 'saving' || !suggestionsFor(editor).some(item => item.id === id && item.status === 'pending')) return;
+    deferredSuggestionTarget.current = activeTarget.id;
+    if (!acceptSuggestion(editor, id)) { deferredSuggestionTarget.current = ''; return; }
+    const next = { ...state.current, markdown: readEditorMarkdown() };
+    state.current = next;
+    setDraft(next);
+    dispatch({ type: 'edit' });
+    clearTimeout(timer.current);
+    await save(true);
+  };
   const updateNote = (id: string, body: string) => { readonlyReviewApplied.current = false; const notes = state.current.notes.map(n => n.id === id ? { ...n, body } : n).filter(n => n.body.trim()); setDraft(s => ({ ...s, notes })); dispatch({ type: 'edit' }); planSave(); };
   const addNote = (index: number) => { readonlyReviewApplied.current = false; const list = blocks(state.current.markdown); const note = { id: randomUUID(), anchor: { blockIndex: index, text: list[index] ?? '' }, body: '' }; setDraft(s => ({ ...s, notes: [...s.notes, note] })); dispatch({ type: 'edit' }); planSave(); setTimeout(() => document.querySelector<HTMLElement>(`[data-note="${note.id}"]`)?.focus(), 0); };
   const switchTo = async (id: string) => { if (!reviewApplyBusy && ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !await save()) return; setSwitcher(false); await load(id); };
@@ -381,7 +418,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     {model.finish === 'finishFailed' && <aside className="error"><strong>完了を記録できませんでした</strong><button onClick={() => void finish()}>再試行</button></aside>}
     {model.finish === 'finished' ? <section className="completion"><h1>直し終えました</h1><p>編集版を保存しました。</p><p>元の原稿も残っています。</p><p>変更 {(state.current as State & { changedBlocks?: number }).changedBlocks ?? count}か所　理由 {draft.notes.length}件</p>{targets.find(x => !x.finished) && <article className="next"><h2>{targets.find(x => !x.finished)?.title}</h2><p>{targets.find(x => !x.finished)?.medium}・{targets.find(x => !x.finished)?.version}</p><button onClick={() => void switchTo(targets.find(x => !x.finished)!.id)}>次の原稿を開く</button></article>}</section> : <>
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
-      {suggestions.length > 0 && <div className="suggestion-list" aria-label="インライン提案">{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestion(editor, suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestion(editor, suggestion.id)}>捨てる</button></article>)}</div>}
+      {suggestions.length > 0 && <div className="suggestion-list" aria-label="インライン提案">{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={suggestion.status !== 'pending' || readonly} onClick={() => void acceptAndSaveSuggestion(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestion(editor, suggestion.id)}>捨てる</button></article>)}</div>}
       <EditorContent editor={editor} />
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>

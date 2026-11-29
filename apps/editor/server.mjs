@@ -192,7 +192,10 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
   }
   const suggestionMatch = apiPath.match(/^\/api\/suggestions\/([^/]+)$/);
   if (suggestionMatch) {
-    const target = targetById(targets, decodeURIComponent(suggestionMatch[1]));
+    let id;
+    try { id = decodeURIComponent(suggestionMatch[1]); }
+    catch { return response(res, 400, { error: 'Invalid target id' }); }
+    const target = targetById(targets, id);
     if (!target) return response(res, 404, { error: 'Unknown target' });
     const files = await draftFiles(runDir, target.id);
     const file = path.join(files.dir, 'suggestions.json');
@@ -204,8 +207,10 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     }
     if (req.method === 'PUT') {
       const body = await readBody(req);
-      if (!Array.isArray(body) || body.length > 500 || body.some(item => !item || typeof item.id !== 'string' || typeof item.quote !== 'string' || item.quote.length === 0 || typeof item.replacement !== 'string' || !['pending', 'invalid'].includes(item.status))) return response(res, 400, { error: 'Invalid suggestions' });
+      if (!Array.isArray(body) || body.length > 500 || body.some(item => !item || typeof item.id !== 'string' || !item.id.trim() || typeof item.quote !== 'string' || item.quote.length === 0 || typeof item.replacement !== 'string' || !['pending', 'invalid'].includes(item.status))) return response(res, 400, { error: 'Invalid suggestions' });
+      if (new Set(body.map(item => item.id)).size !== body.length) return response(res, 400, { error: 'Duplicate suggestion id' });
       const writable = await draftFiles(runDir, target.id, { create: true });
+      if (!inside(runDir, await fs.realpath(writable.dir))) throw new Error('Suggestion path outside run');
       await atomicWrite(path.join(writable.dir, 'suggestions.json'), JSON.stringify(body, null, 2) + '\n');
       return response(res, 200, { saved: body.length });
     }

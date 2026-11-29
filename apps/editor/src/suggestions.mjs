@@ -54,7 +54,7 @@ export const inlineSuggestionPlugin = new Plugin({
 });
 
 export function addSuggestion(editor, suggestion) {
-  if (!valid(suggestion) || suggestion.to > editor.state.doc.content.size) throw new TypeError('Invalid suggestion');
+  if (!valid(suggestion) || suggestion.to > editor.state.doc.content.size || (suggestionKey.getState(editor.state) ?? []).some(item => item.id === suggestion.id)) throw new TypeError('Invalid suggestion');
   editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, [...(suggestionKey.getState(editor.state) ?? []), suggestion]));
 }
 

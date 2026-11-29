@@ -28,7 +28,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
       const sectionId = run.input.match(/section_id=(s-[a-f0-9]+)/)![1]; const sectionSha = run.input.match(/section_sha=([a-f0-9]{64})/)![1];
       const quote = run.input.includes('First sentence is unclear.') ? 'First sentence is unclear.' : run.input.includes('First sentence is clearer.') ? 'First sentence is clearer.' : run.input.includes('First sentence changed elsewhere.') ? 'First sentence changed elsewhere.' : 'Second section remains untouched.';
       const output = { findings: [
-        { finding_id: 'finding-1', section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'auto', rationale: '一文を短くします。', proposal: quote === 'First sentence is unclear.' ? 'First sentence is clearer.' : 'Second section stays as written.', decision_required: false, source_refs: [] },
+        { finding_id: 'finding-1', section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'auto', rationale: '一文を短くします。', proposal: quote === 'First sentence is unclear.' ? '**First sentence is clearer.**' : 'Second section stays as written.', decision_required: false, source_refs: [] },
         { finding_id: 'finding-2', section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'decision', rationale: '判断の根拠を確認します。', proposal: 'A verified alternative.', decision_required: true, source_refs: [] },
         { finding_id: 'finding-3', section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'decision', rationale: '別の観点も確認します。', proposal: 'Another verified alternative.', decision_required: true, source_refs: [] },
       ] };
@@ -57,11 +57,21 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await expect(page.getByRole('heading', { name: '① 修正案' })).toBeVisible();
     await expect(page.getByRole('heading', { name: '② 判断が必要' })).toBeVisible();
     await expect(page.getByRole('heading', { name: '③ 判断が必要' })).toBeVisible();
-    const badges = page.locator('.review-anchor-widget');
+    const badges = page.locator('.review-anchor-badge');
     await expect(badges).toHaveCount(3);
     await expect(badges.nth(0)).toHaveText('①');
     await expect(badges.nth(1)).toHaveText('②');
     await expect(badges.nth(2)).toHaveText('③');
+    const previews = page.locator('.review-proposal-preview');
+    await expect(previews).toHaveCount(3);
+    await expect(previews.first()).toHaveText('**First sentence is clearer.**');
+    await expect(page.locator('.review-proposal-quote')).toContainText('First sentence is unclear.');
+    await expect(page.locator('.review-editor').getByRole('button', { name: '採る' })).toHaveCount(0);
+    await previews.first().click();
+    await expect(page.locator('.review-finding[data-finding-id="finding-1"]')).toHaveClass(/focused/);
+    await page.getByRole('button', { name: '次へ' }).click();
+    await page.getByRole('button', { name: '次へ' }).click();
+    await expect(page.locator('[data-finding-id="finding-2"]')).toHaveClass(/focused/);
     await page.getByRole('button', { name: '話す' }).first().click();
     await page.locator('#review-message').fill('Please verify the alternatives.');
     await page.getByRole('button', { name: '送る' }).click();
@@ -86,17 +96,23 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
     releaseApply();
     await expect(page.locator('.ProseMirror')).toContainText('First sentence is clearer.');
+    await expect(previews).toHaveCount(0);
+    const markdownApplied = await (await api(`/api/drafts/${targetId}`)).json();
+    expect(markdownApplied.state.markdown).toBe('# Review sample\n\n**First sentence is clearer.**\n\n## Second\nSecond section remains untouched.\n');
     await page.unroute('**/api/reviews/*/apply?*');
 
     await page.getByRole('combobox', { name: 'レビューする節' }).selectOption({ label: '2. ## Second' });
     await page.getByRole('button', { name: 'この節をレビュー' }).click();
-    await expect(page.getByText('Second section stays as written.')).toBeVisible();
+    await expect(page.locator('.review-proposal').first()).toContainText('Second section stays as written.');
     let draft = await (await api(`/api/drafts/${targetId}`)).json();
     const firstSection = reviewSections(draft.state.markdown)[0];
     const differentSectionEdit = draft.state.markdown.replace('First sentence is clearer.', 'First sentence changed elsewhere.');
     await api(`/api/drafts/${targetId}`, { method: 'PUT', body: json({ baseRevision: draft.revision, state: { ...draft.state, markdown: differentSectionEdit } }) });
+    const applyOtherSection = page.waitForResponse(response => response.url().includes('/apply') && response.request().method() === 'POST');
     await page.getByRole('button', { name: '採る' }).first().click();
+    expect((await applyOtherSection).status()).toBe(200);
     await expect(page.locator('.ProseMirror')).toContainText('Second section stays as written.');
+    await expect(page.locator('.review-proposal-preview')).toHaveCount(0);
     draft = await (await api(`/api/drafts/${targetId}`)).json();
     expect(draft.state.markdown).toContain('Second section stays as written.');
     expect(firstSection.content).toContain('First sentence is clearer.');
@@ -121,6 +137,55 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     expect(compact.width).toBeLessThanOrEqual(compact.viewport); expect(compact.panel).toBeGreaterThan(0); expect(compact.columns).toBe(2);
     expect(await overflowAt()).toEqual([]);
     await page.screenshot({ path: path.join(evidence, 'review-agent-820.png'), fullPage: true });
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve())); await new Promise<void>(resolve => hermes.close(() => resolve())); await rm(tmp, { recursive: true, force: true });
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  }
+});
+
+test('review preview follows edits outside the quote and disappears when the quote changes', async ({ page }) => {
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  const runs = new Map<string, string>();
+  const hermes = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
+    if (req.method === 'POST' && req.url === '/v1/runs') {
+      const id = 'preview-run'; runs.set(id, JSON.parse(Buffer.concat(chunks).toString()).input);
+      res.writeHead(202, { 'content-type': 'application/json' }); res.end(json({ run_id: id, status: 'queued' })); return;
+    }
+    if (req.method === 'GET' && req.url === '/v1/runs/preview-run') {
+      const input = runs.get('preview-run')!;
+      const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)![1]; const sectionSha = input.match(/section_sha=([a-f0-9]{64})/)![1];
+      const output = { findings: [{ finding_id: 'preview-finding', section_id: sectionId, base_revision: sectionSha, anchor: { quote: 'Anchor sentence.', occurrence: 1 }, category: 'auto', rationale: 'Clarify the sentence.', proposal: 'Replacement sentence.', decision_required: false, source_refs: [] }] };
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(json({ run_id: 'preview-run', status: 'completed', output: json(output) })); return;
+    }
+    if (req.method === 'GET' && req.url?.includes('/events')) { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(''); return; }
+    res.writeHead(404); res.end();
+  });
+  const hermesPort = await listen(hermes);
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${hermesPort}`; process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-review-preview-')); const runDir = path.join(tmp, 'run'); await cp(fixture, runDir, { recursive: true });
+  const targetFile = path.join(runDir, 'editor-targets.json');
+  const listing = JSON.parse(await readFile(targetFile, 'utf8'));
+  listing.targets = [{ id: 'preview-edit', title: 'Preview edit', medium: 'Synthetic', version: 'test', source: '05_final/preview-edit.md' }];
+  await writeFile(targetFile, json(listing));
+  await writeFile(path.join(runDir, '05_final/preview-edit.md'), 'Anchor sentence.\n\nOther context.\n');
+  const server = await createEditorServer({ run: runDir, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await page.goto(origin);
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
+    await page.getByRole('button', { name: 'この節をレビュー' }).click();
+    const preview = page.locator('.review-proposal-preview');
+    await expect(preview).toHaveCount(1);
+    const editor = page.locator('.ProseMirror');
+    await editor.locator('p').filter({ hasText: 'Other context.' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('X');
+    await expect(preview).toHaveCount(1);
+    await page.locator('.review-proposal-quote').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('X');
+    await expect(preview).toHaveCount(0);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve())); await new Promise<void>(resolve => hermes.close(() => resolve())); await rm(tmp, { recursive: true, force: true });
     if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
@@ -157,7 +222,7 @@ test('a delayed apply response cannot replace the newly selected draft', async (
     { id: 'second', title: 'Second', medium: 'Synthetic', version: 'test', source: '05_final/second.md' },
   ];
   await writeFile(targetFile, json(listing));
-  await writeFile(path.join(runDir, '05_final/first.md'), 'Opening text.\n');
+  await writeFile(path.join(runDir, '05_final/first.md'), 'Opening text.\n\nOther context.\n');
   await writeFile(path.join(runDir, '05_final/second.md'), 'Second draft remains.\n\n<!-- preserve this note -->\n');
   const server = await createEditorServer({ run: runDir, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
   try {
@@ -166,6 +231,8 @@ test('a delayed apply response cannot replace the newly selected draft', async (
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
     await page.getByRole('button', { name: 'この節をレビュー' }).click();
     await expect(page.getByText('Clarify the sentence.')).toBeVisible();
+    const preview = page.locator('.review-proposal-preview');
+    await expect(preview).toHaveCount(1);
     let releaseApply!: () => void;
     let resolveApplyReceived!: () => void;
     const applyGate = new Promise<void>(resolve => { releaseApply = resolve; });

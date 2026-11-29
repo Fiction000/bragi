@@ -3,9 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
 type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
 type Session = { id: string; runId: string; status: string; section_id: string; section_sha: string; result: null | { state: string; findings?: Finding[]; reason?: string }; decisions: { findingId: string; action: string }[]; turns: { message: string; runId: string; status: string }[] };
-type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number };
+type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
 
-export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onApplied, onAnchors, onApplyBusyChange }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onApplyBusyChange: (busy: boolean) => void }) {
+export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onApplied, onAnchors, onFocusFindingReady, onApplyBusyChange }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -15,12 +15,22 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const [message, setMessage] = useState('');
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [stale, setStale] = useState(false);
+  const [focusedFinding, setFocusedFinding] = useState('');
+  const findingNodes = useRef(new Map<string, HTMLElement>());
   const identity = useRef({ targetId, sectionId });
   identity.current = { targetId, sectionId };
   useLayoutEffect(() => () => { identity.current = { targetId: '', sectionId: '' }; }, []);
   const section = sections.find(item => item.section_id === sectionId) ?? sections[0];
   const endpoint = `${apiBase}/api/reviews`;
   const url = (route: string) => `${endpoint}${route}${route.includes('?') ? '&' : '?'}target=${encodeURIComponent(targetId)}`;
+  const focusFinding = (id: string) => {
+    const card = findingNodes.current.get(id);
+    if (!card) return;
+    setFocusedFinding(id);
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.focus({ preventScroll: true });
+  };
+  useEffect(() => { onFocusFindingReady(focusFinding); return () => onFocusFindingReady(() => {}); }, [onFocusFindingReady]);
   const request = async (route: string, body?: unknown) => {
     const response = await fetch(url(route), body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const data = await response.json();
@@ -52,8 +62,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   }, [enabled, section?.section_id, section?.section_sha, targetId]);
   useEffect(() => {
     if (!session || stale || session.result?.state !== 'valid' || session.section_id !== section?.section_id || session.section_sha !== section?.section_sha) { onAnchors([]); return; }
-    onAnchors(session.result.findings?.map((finding, number) => ({ quote: finding.anchor.quote, sectionIndex: section.index, heading: section.heading, hasPreface: sections[0]?.heading === '本文', number: number + 1 })) ?? []);
-  }, [session?.result, session?.section_id, session?.section_sha, stale, section?.section_id, section?.section_sha, section?.index, section?.heading, sections, onAnchors]);
+    onAnchors(session.result.findings?.map((finding, index) => ({ quote: finding.anchor.quote, sectionIndex: section.index, heading: section.heading, hasPreface: sections[0]?.heading === '本文', number: index + 1, findingId: finding.finding_id, proposal: session.decisions.some(item => item.findingId === finding.finding_id) ? '' : finding.proposal })) ?? []);
+  }, [session?.result, session?.section_id, session?.section_sha, session?.decisions, stale, section?.section_id, section?.section_sha, section?.index, section?.heading, sections, onAnchors]);
   useEffect(() => {
     if (!session || !['queued', 'running', 'in_progress'].includes(session.status)) return;
     let live = true;
@@ -119,16 +129,25 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     finally { setBusy(false); }
   };
   const done = (finding: Finding) => session?.decisions.some(item => item.findingId === finding.finding_id);
+  const pendingPreviews = session?.result?.findings?.filter(finding => !done(finding) && finding.proposal.trim()) ?? [];
+  const focusNext = () => {
+    if (!pendingPreviews.length) return;
+    const findings = session?.result?.findings ?? [];
+    const currentIndex = findings.findIndex(finding => finding.finding_id === focusedFinding);
+    const next = pendingPreviews.find(finding => findings.findIndex(item => item.finding_id === finding.finding_id) > currentIndex) ?? pendingPreviews[0];
+    focusFinding(next.finding_id);
+  };
   return <aside className="review-panel" aria-label="エージェントレビュー">
     <header><span>節レビュー</span><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => setSectionId(event.target.value)}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
     {!session && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>この節をレビュー</button>}
     {session && <><div className="review-meta">基準版 {session.id.slice(0, 8)} · {session.status}</div>
+      {!stale && session.result?.state === 'valid' && <nav className="review-navigation" aria-label="提案ナビゲーション"><button type="button" disabled={!pendingPreviews.length} onClick={focusNext}>次へ</button></nav>}
       {(['failed', 'cancelled', 'interrupted', 'discarded'].includes(session.status) || session.result?.state === 'invalid') && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>最新版で再レビュー</button>}
       {['queued', 'running', 'in_progress'].includes(session.status) && <p className="review-progress" role="status">レビューを生成中<br />指摘を受け取っています…</p>}
       {session.result?.state === 'invalid' && <p role="alert">形式が合わないため、提案を採用できません。</p>}
       {session.result?.state === 'failed' && <p role="alert">レビューに失敗しました。もう一度開始してください。</p>}
       {stale && <div className="review-stale"><strong>節が更新されています</strong><p>この案は適用できません。</p><button disabled={busy} onClick={() => void start()}>最新版で再レビュー</button><button disabled={busy} onClick={() => void discardAll()}>この案を捨てる</button></div>}
-      {!stale && session.result?.state === 'valid' && session.result.findings?.map((finding, index) => <article className="review-finding" key={finding.finding_id}>
+      {!stale && session.result?.state === 'valid' && session.result.findings?.map((finding, index) => <article className={`review-finding${focusedFinding === finding.finding_id ? ' focused' : ''}`} key={finding.finding_id} data-finding-id={finding.finding_id} ref={node => { if (node) findingNodes.current.set(finding.finding_id, node); else findingNodes.current.delete(finding.finding_id); }} tabIndex={-1}>
         <h3>{['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'][index] ?? `#${index + 1}`} {finding.category === 'decision' ? '判断が必要' : '修正案'}</h3><p>{finding.rationale}</p><p className="review-current">現在: {finding.anchor.quote}</p><p className="review-proposal">案: {finding.proposal}</p>
         {done(finding) ? <p className="review-decision">{session.decisions.find(item => item.findingId === finding.finding_id)?.action === 'applied' ? '採用しました' : session.decisions.find(item => item.findingId === finding.finding_id)?.action === 'proposed' ? '判断の候補を作成しました' : 'この案を処理しました'}</p> : <div className="review-actions"><button disabled={busy} onClick={() => void apply(finding)}>採る</button><button disabled={busy} onClick={() => void discard(finding)}>捨てる</button><button disabled={busy} onClick={openTalk}>話す</button></div>}
         {finding.decision_required && session.turns.some(turn => turn.runId === session.runId && ['completed', 'succeeded'].includes(turn.status)) && !done(finding) && <div className="review-answer"><label htmlFor={`review-answer-${index}`}>回答から判断の候補を作る</label><textarea id={`review-answer-${index}`} value={answers[finding.finding_id] ?? ''} onChange={event => setAnswers(current => ({ ...current, [finding.finding_id]: event.target.value }))} /><button disabled={busy || !(answers[finding.finding_id] ?? '').trim()} onClick={() => void propose(finding)}>候補を作る</button></div>}

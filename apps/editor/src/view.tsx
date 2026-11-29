@@ -32,7 +32,7 @@ const reducer = (m: Model, e: Event): Model => {
 const statuses: Record<Save, string> = { clean: '保存済み', dirty: '', saving: '保存中…', saved: '保存済み', failed: '保存できませんでした', conflict: 'ファイルが別の場所で変更されました', backupFailed: '変更をこのMacに保持できませんでした' };
 const norm = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
-type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number };
+type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
 const reviewAnchorKey = new PluginKey<DecorationSet>('reviewAnchors');
 const reviewAnchorMarker = Extension.create({
   name: 'reviewAnchorMarker',
@@ -48,7 +48,7 @@ const reviewAnchorMarker = Extension.create({
   },
 });
 const suggestionExtension = Extension.create({ name: 'inlineSuggestions', addProseMirrorPlugins: () => [inlineSuggestionPlugin] });
-const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnchor[]) => {
+const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnchor[], focusFinding: (id: string) => void) => {
   const headings: { position: number }[] = [];
   doc.forEach((node, position) => { if (node.type.name === 'heading') headings.push({ position }); });
   const decorations = [];
@@ -80,7 +80,35 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
     });
     if (matches.length !== 1) continue;
     const badge = ['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'][anchor.number - 1] ?? `#${anchor.number}`;
-    decorations.push(Decoration.widget(matches[0].to, () => { const element = document.createElement('span'); element.className = 'review-anchor-widget'; element.setAttribute('aria-label', `指摘 ${anchor.number}`); element.textContent = badge; return element; }, { side: 1, key: `review-anchor-${anchor.number}` }));
+    const activate = (event: globalThis.Event) => {
+      if (event.type === 'keydown' && (event as globalThis.KeyboardEvent).key !== 'Enter' && (event as globalThis.KeyboardEvent).key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      focusFinding(anchor.findingId);
+    };
+    if (anchor.proposal.trim()) decorations.push(Decoration.inline(matches[0].from, matches[0].to, { class: 'suggestion-deleted review-proposal-quote' }));
+    decorations.push(Decoration.widget(matches[0].to, () => {
+      const element = document.createElement('span');
+      element.className = 'review-anchor-widget';
+      element.setAttribute('aria-label', `指摘 ${anchor.number}`);
+      const label = document.createElement('span');
+      label.className = 'review-anchor-badge';
+      label.textContent = badge;
+      element.append(label);
+      if (anchor.proposal.trim()) {
+        const preview = document.createElement('span');
+        preview.className = 'suggestion-inserted review-proposal-preview';
+        preview.dataset.previewFindingId = anchor.findingId;
+        preview.setAttribute('role', 'button');
+        preview.setAttribute('tabindex', '0');
+        preview.setAttribute('aria-label', `提案を確認: ${anchor.proposal}`);
+        preview.textContent = anchor.proposal;
+        preview.addEventListener('click', activate);
+        preview.addEventListener('keydown', activate);
+        element.append(preview);
+      }
+      return element;
+    }, { side: 1, key: `review-anchor-${anchor.number}-${anchor.findingId}-${anchor.proposal}` }));
   }
   return DecorationSet.create(doc, decorations);
 };
@@ -124,9 +152,11 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const shellRef = useRef<HTMLElement | null>(null);
   const [noteTops, setNoteTops] = useState<Record<string, number>>({});
   const [reviewAnchors, setReviewAnchors] = useState<ReviewAnchor[]>([]);
+  const reviewFindingFocus = useRef<(id: string) => void>(() => {});
   const [suggestions, setSuggestions] = useState<ReturnType<typeof suggestionsFor>>([]);
   const [reviewApplyBusy, setReviewApplyBusy] = useState(false);
   const publishReviewAnchors = useCallback((anchors: ReviewAnchor[]) => setReviewAnchors(anchors), []);
+  const setReviewFindingFocus = useCallback((focus: (id: string) => void) => { reviewFindingFocus.current = focus; }, []);
   const [plusTops, setPlusTops] = useState<{ index: number; top: number }[]>([]);
   const [activeBlock, setActiveBlock] = useState(-1);
   const [readonly, setReadonly] = useState(false);
@@ -167,7 +197,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     onUpdate: ({ editor: e }) => { if (loading.current || e.view.composing) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source, markdown); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
     onSelectionUpdate: ({ editor: e }) => setSelected(e.state.doc.textBetween(e.state.selection.from, e.state.selection.to, ' ')),
   });
-  useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors)).setMeta('addToHistory', false)); }, [editor, reviewAnchors, draft.markdown]);
+  useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); }, [target?.id]);
   const saveInFlight = useRef<Promise<boolean> | null>(null);
   const save = useCallback(async () => {
@@ -367,7 +397,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button disabled={readonly || model.finish === 'finishing'} onClick={() => void finish()}>直し終えた</button></div></div>
-      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchors={publishReviewAnchors} onApplyBusyChange={busy => { setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onApplyBusyChange={busy => { setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
     {selected && !readonly && <div className="selection-tools"><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>見出し</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBold().run()}>太字</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBlockquote().run()}>引用</button><button onMouseDown={e => e.preventDefault()} onClick={() => { const href = prompt('リンク'); if (href) editor.chain().focus().setLink({ href }).run(); }}>リンク</button><button onMouseDown={e => e.preventDefault()} onClick={() => addNote(Math.max(0, editor.state.selection.$from.index(0)))}>理由</button></div>}

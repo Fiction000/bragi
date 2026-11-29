@@ -24,6 +24,9 @@ test('edits outside the quoted range map the pending suggestion and edits inside
   addSuggestion(inside, proposal(inside));
   inside.view.dispatch(inside.state.tr.insertText('x', 9));
   assert.equal(suggestionsFor(inside)[0].status, 'invalid');
+  inside.view.dispatch(inside.state.tr.delete(1, inside.state.doc.content.size - 1));
+  assert.equal(suggestionsFor(inside)[0].status, 'invalid');
+  assert.doesNotThrow(() => serializeSuggestions(inside.state.doc, suggestionsFor(inside)));
 });
 
 test('accept replaces the range in one undoable transaction; reject leaves document text unchanged', () => {
@@ -36,6 +39,15 @@ test('accept replaces the range in one undoable transaction; reject leaves docum
   undo(editor.state, transaction => { undoCount++; editor.view.dispatch(transaction); });
   assert.equal(undoCount, 1);
   assert.equal(editor.state.doc.textContent, 'Before target after');
+
+  const multiple = editorWith('Before target then second.');
+  addSuggestion(multiple, { ...proposal(multiple, 'target'), replacement: 'much longer replacement' });
+  addSuggestion(multiple, { ...proposal(multiple, 'second'), id: 'suggestion-2', replacement: 'last' });
+  assert.equal(acceptSuggestion(multiple, 'suggestion-1'), true);
+  assert.equal(suggestionsFor(multiple)[0].status, 'pending');
+  assert.equal(multiple.state.doc.textBetween(suggestionsFor(multiple)[0].from, suggestionsFor(multiple)[0].to), 'second');
+  assert.equal(acceptSuggestion(multiple, 'suggestion-2'), true);
+  assert.equal(multiple.state.doc.textContent, 'Before much longer replacement then last.');
 
   const rejected = editorWith('Before target after');
   addSuggestion(rejected, proposal(rejected));

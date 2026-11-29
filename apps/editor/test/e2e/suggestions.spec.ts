@@ -43,6 +43,7 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await expect(editor).toContainText('Use this wording.');
     await expect(editor).not.toContainText('Replace this phrase.');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
+    await expect.poll(async () => (await (await page.request.get(`${origin}/api/suggestions/suggestion-sample`)).json()).length).toBe(0);
     const saved = await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json();
     expect(saved.state.markdown).toBe('# Suggestion sample\n\nUse this wording.\n\nKeep this paragraph.かな\n');
     expect(await readFile(path.join(run, '05_final/suggestion-sample.md'), 'utf8')).toBe(original);

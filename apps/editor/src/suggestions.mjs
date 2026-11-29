@@ -12,8 +12,7 @@ function overlaps(from, to, start, end) {
 function mapSuggestions(suggestions, transaction) {
   if (!transaction.docChanged) return suggestions;
   return suggestions.map(suggestion => {
-    if (suggestion.status !== 'pending') return suggestion;
-    let from = suggestion.from, to = suggestion.to, invalid = false;
+    let from = suggestion.from, to = suggestion.to, invalid = suggestion.status === 'invalid';
     for (const stepMap of transaction.mapping.maps) {
       stepMap.forEach((oldStart, oldEnd) => { if (overlaps(from, to, oldStart, oldEnd)) invalid = true; });
       const mappedFrom = stepMap.mapResult(from, 1), mappedTo = stepMap.mapResult(to, -1);
@@ -46,7 +45,8 @@ export const inlineSuggestionPlugin = new Plugin({
     init: () => [],
     apply(transaction, current) {
       const replacement = transaction.getMeta(suggestionKey);
-      if (replacement) return replacement;
+      if (Array.isArray(replacement)) return replacement;
+      if (replacement?.removeId) return mapSuggestions(current.filter(item => item.id !== replacement.removeId), transaction);
       return mapSuggestions(current, transaction);
     },
   },
@@ -70,7 +70,7 @@ export function acceptSuggestion(editor, id) {
   const text = editor.state.doc.textBetween(suggestion.from, suggestion.to, '\n');
   if (text !== suggestion.quote) return false;
   const transaction = editor.state.tr.insertText(suggestion.replacement, suggestion.from, suggestion.to);
-  transaction.setMeta(suggestionKey, current.filter(item => item.id !== id));
+  transaction.setMeta(suggestionKey, { removeId: id });
   editor.view.dispatch(transaction);
   return true;
 }
@@ -80,6 +80,7 @@ export function suggestionsFor(editor) {
 }
 
 export function locateQuote(doc, quote) {
+  if (typeof quote !== 'string' || quote.length === 0) return null;
   const found = [];
   doc.descendants((node, pos) => {
     if (!node.isText) return;
@@ -101,7 +102,7 @@ export function serializeSuggestions(doc, suggestions) {
 
 export function restoreSuggestions(doc, saved) {
   if (!Array.isArray(saved)) return [];
-  return saved.filter(item => item && typeof item.id === 'string' && typeof item.quote === 'string' && typeof item.replacement === 'string').map(item => {
+  return saved.filter(item => item && typeof item.id === 'string' && typeof item.quote === 'string' && item.quote.length > 0 && typeof item.replacement === 'string').map(item => {
     const range = locateQuote(doc, item.quote);
     return range ? { ...item, ...range, status: item.status === 'invalid' ? 'invalid' : 'pending' } : { ...item, from: 0, to: 1, status: 'invalid' };
   });

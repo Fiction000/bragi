@@ -204,7 +204,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     }
     if (req.method === 'PUT') {
       const body = await readBody(req);
-      if (!Array.isArray(body) || body.length > 500 || body.some(item => !item || typeof item.id !== 'string' || typeof item.quote !== 'string' || typeof item.replacement !== 'string' || !['pending', 'invalid'].includes(item.status))) return response(res, 400, { error: 'Invalid suggestions' });
+      if (!Array.isArray(body) || body.length > 500 || body.some(item => !item || typeof item.id !== 'string' || typeof item.quote !== 'string' || item.quote.length === 0 || typeof item.replacement !== 'string' || !['pending', 'invalid'].includes(item.status))) return response(res, 400, { error: 'Invalid suggestions' });
       const writable = await draftFiles(runDir, target.id, { create: true });
       await atomicWrite(path.join(writable.dir, 'suggestions.json'), JSON.stringify(body, null, 2) + '\n');
       return response(res, 200, { saved: body.length });

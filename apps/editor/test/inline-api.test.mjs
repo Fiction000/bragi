@@ -11,9 +11,10 @@ const json = value => JSON.stringify(value);
 const fixture = path.resolve('test/fixtures/run');
 const freePort = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 
-test('inline edit API validates revision and scope, forwards through the agent client, rejects invalid markdown and stale results', async () => {
+test('inline edit API validates revision and scope, forwards through the agent client, rejects invalid markdown and returns stale-target results for client checks', async () => {
   const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
   const runs = new Map();
+  let foreignServer;
   const posts = [];
   const hermes = http.createServer(async (req, res) => {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
@@ -53,6 +54,10 @@ test('inline edit API validates revision and scope, forwards through the agent c
     assert.equal(started.status, 202);
     const session = await started.json();
     assert.equal(posts.length, 1);
+    const foreignRun = path.join(tmp, 'foreign-run'); await cp(fixture, foreignRun, { recursive: true });
+    foreignServer = await createEditorServer({ run: foreignRun, port: 0 });
+    const foreignOrigin = `http://127.0.0.1:${foreignServer.address().port}`;
+    assert.equal((await fetch(`${foreignOrigin}/api/edits/${session.id}?target=inline-sample`)).status, 404);
     assert.equal(posts[0].headers.authorization, `Bearer ${FAKE_KEY}`);
     assert.equal(posts[0].headers['x-hermes-session-key'], `bragi-edit-${session.id}`);
     assert.match(posts[0].body.input, /Before phrase after/);
@@ -75,9 +80,12 @@ test('inline edit API validates revision and scope, forwards through the agent c
     assert.equal((await api('/api/drafts/inline-sample', { method: 'PUT', body: json({ state: changed, baseRevision: draft.revision }) })).status, 200);
     runs.get(posts[2].runId).status = 'completed';
     runs.get(posts[2].runId).output = json({ quote: 'phrase', replacement: 'word', rationale: 'Shorter.' });
-    assert.equal((await (await api(`/api/edits/${staleSession.id}?target=inline-sample`)).json()).status, 'stale');
+    assert.equal((await (await api(`/api/edits/${staleSession.id}?target=inline-sample`)).json()).status, 'completed');
   } finally {
-    await new Promise(resolve => server.close(resolve)); await new Promise(resolve => hermes.close(resolve)); await rm(tmp, { recursive: true, force: true });
+    await new Promise(resolve => server.close(resolve));
+    if (foreignServer) await new Promise(resolve => foreignServer.close(resolve));
+    await new Promise(resolve => hermes.close(resolve));
+    await rm(tmp, { recursive: true, force: true });
     if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
     if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
   }

@@ -66,6 +66,23 @@ async function selectText(page, exact: string) {
   }, exact);
 }
 
+async function placeCursorAfterText(page, exact: string) {
+  await expect(page.locator('.ProseMirror')).toBeVisible();
+  await page.evaluate(text => {
+    const root = document.querySelector('.ProseMirror');
+    if (!root) throw new Error('Editor is not mounted');
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const at = node.textContent!.indexOf(text);
+      if (at < 0) continue;
+      const range = document.createRange(); range.setStart(node, at + text.length); range.collapse(true);
+      const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); (root as HTMLElement).focus(); return;
+    }
+    throw new Error(`Text not found: ${text}`);
+  }, exact);
+}
+
 async function sendRequest(page, exact = 'phrase') {
   await selectText(page, exact);
   await page.keyboard.press('Meta+k');
@@ -92,9 +109,7 @@ test('⌘K request stays inside the paragraph, survives another edit, and accept
     await expect.poll(() => app.posts.length).toBe(1);
     expect(Object.keys(payloads[0] as object).sort()).toEqual(['context_after', 'context_before', 'occurrence', 'quote', 'request', 'revision', 'target']);
     expect(JSON.stringify(payloads[0])).not.toContain('Second paragraph');
-    await page.keyboard.press('Escape');
-    await editor.locator('p').nth(1).click();
-    await page.keyboard.press('End');
+    await placeCursorAfterText(page, 'Second paragraph.');
     await page.keyboard.insertText(' changed');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
     completeNext(app.posts, app.runs, 'word');
@@ -105,6 +120,21 @@ test('⌘K request stays inside the paragraph, survives another edit, and accept
     const saved = await (await page.request.get(`${app.origin}/api/drafts/inline-sample`)).json();
     expect(saved.state.markdown).toBe('# Sample\n\nBefore word after.\n\nSecond paragraph. changed\n');
     expect(saved.suggestions).toEqual([]);
+  } finally { await app.close(); }
+});
+
+test('cancelling an in-flight request frees the dialog for another request and ignores the old result', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    await page.keyboard.press('Escape');
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(2);
+    completeNext(app.posts, app.runs, 'word');
+    await expect(page.locator('.suggestion-item')).toContainText('phrase');
+    expect(await page.locator('.suggestion-item').count()).toBe(1);
   } finally { await app.close(); }
 });
 
@@ -132,13 +162,12 @@ test('editing inside the quoted text while the agent runs rejects the result as 
     const editor = page.locator('.ProseMirror');
     await sendRequest(page);
     await expect.poll(() => app.posts.length).toBe(1);
-    await page.keyboard.press('Escape');
-    await editor.locator('p').nth(1).click();
+    await editor.locator('p').nth(1).click({ force: true });
     await selectText(page, 'phrase');
     await page.keyboard.insertText('rewritten');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
     completeNext(app.posts, app.runs, 'word');
-    await expect(page.getByRole('alert')).toContainText('対象の文が変更された');
+    await expect(page.getByRole('alert')).toContainText('対象の文が編集された');
     await expect(page.locator('.suggestion-item')).toHaveCount(0);
   } finally { await app.close(); }
 });

@@ -33,6 +33,13 @@ test('cursor request targets the full plain paragraph, while marks, hard breaks,
   assert.match(inlineRequestRange(cross).error, /段落内の装飾なし/);
 });
 
+test('identical paragraph contexts are rejected as ambiguous, and whitespace-only quotes fail', () => {
+  const duplicate = editorWith([plain('Before phrase after'), plain('Before phrase after')], 8, 14);
+  assert.match(inlineRequestRange(duplicate).error, /一意に/);
+  const whitespace = editorWith([plain('   only whitespace   ')], 1, 4);
+  assert.match(inlineRequestRange(whitespace).error, /段落内の装飾なし/);
+});
+
 test('same quote occurrences are located in order without reading text from marked paragraphs', () => {
   const doc = schema.node('doc', null, [plain('target'), schema.node('paragraph', null, [schema.text('target', [schema.mark('strong')])]), plain('target')]);
   assert.deepEqual(locateInlineQuote(doc, 'target', 1), { from: 1, to: 7 });

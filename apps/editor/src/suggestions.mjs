@@ -3,7 +3,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
 export const suggestionKey = new PluginKey('inlineSuggestions');
 
-const valid = suggestion => suggestion && typeof suggestion.id === 'string' && typeof suggestion.quote === 'string' && suggestion.quote.length > 0 && typeof suggestion.replacement === 'string' && Number.isInteger(suggestion.from) && Number.isInteger(suggestion.to) && suggestion.from >= 0 && suggestion.to > suggestion.from && ['pending', 'invalid'].includes(suggestion.status);
+const valid = suggestion => suggestion && typeof suggestion.id === 'string' && suggestion.id.trim().length > 0 && typeof suggestion.quote === 'string' && suggestion.quote.length > 0 && typeof suggestion.replacement === 'string' && Number.isInteger(suggestion.from) && Number.isInteger(suggestion.to) && suggestion.from >= 0 && suggestion.to > suggestion.from && ['pending', 'invalid'].includes(suggestion.status);
 
 function overlaps(from, to, start, end) {
   return start === end ? start > from && start < to : start < to && end > from;
@@ -30,9 +30,19 @@ function decorations(doc, suggestions) {
     items.push(Decoration.inline(suggestion.from, suggestion.to, { class: 'suggestion-deleted', 'data-suggestion': suggestion.id }));
     if (suggestion.replacement) items.push(Decoration.widget(suggestion.to, () => {
       const node = document.createElement('span');
-      node.className = 'suggestion-inserted';
-      node.dataset.suggestion = suggestion.id;
-      node.textContent = suggestion.replacement;
+      node.className = 'suggestion-widget';
+      const inserted = document.createElement('span');
+      inserted.className = 'suggestion-inserted';
+      inserted.dataset.suggestion = suggestion.id;
+      inserted.textContent = suggestion.replacement;
+      node.append(inserted);
+      const accept = document.createElement('button');
+      accept.type = 'button';
+      accept.className = 'suggestion-accept-inline';
+      accept.dataset.suggestionAccept = suggestion.id;
+      accept.setAttribute('aria-label', '提案を採る');
+      accept.textContent = '採る';
+      node.append(accept);
       return node;
     }, { side: 1, key: `suggestion-${suggestion.id}` }));
   }
@@ -46,11 +56,22 @@ export const inlineSuggestionPlugin = new Plugin({
     apply(transaction, current) {
       const replacement = transaction.getMeta(suggestionKey);
       if (Array.isArray(replacement)) return replacement;
-      if (replacement?.removeId) return mapSuggestions(current.filter(item => item.id !== replacement.removeId), transaction);
+      if (replacement?.removeId || Array.isArray(replacement?.removeIds)) {
+        const removeIds = new Set(replacement.removeIds ?? [replacement.removeId]);
+        return mapSuggestions(current.filter(item => !removeIds.has(item.id)), transaction);
+      }
       return mapSuggestions(current, transaction);
     },
   },
-  props: { decorations(state) { return decorations(state.doc, suggestionKey.getState(state) ?? []); } },
+  props: {
+    decorations(state) { return decorations(state.doc, suggestionKey.getState(state) ?? []); },
+    handleDOMEvents: { click(view, event) {
+      const target = event.target instanceof Element ? event.target.closest('[data-suggestion-accept]') : null;
+      if (!target || !view.editable) return false;
+      acceptSuggestion({ state: view.state, view }, target.getAttribute('data-suggestion-accept'));
+      return true;
+    } },
+  },
 });
 
 export function addSuggestion(editor, suggestion) {
@@ -64,15 +85,21 @@ export function rejectSuggestion(editor, id) {
 }
 
 export function acceptSuggestion(editor, id) {
+  return acceptSuggestions(editor, [id]) === 1;
+}
+
+export function acceptSuggestions(editor, ids) {
   const current = suggestionKey.getState(editor.state) ?? [];
-  const suggestion = current.find(item => item.id === id);
-  if (!suggestion || suggestion.status !== 'pending') return false;
-  const text = editor.state.doc.textBetween(suggestion.from, suggestion.to, '\n');
-  if (text !== suggestion.quote) return false;
-  const transaction = editor.state.tr.insertText(suggestion.replacement, suggestion.from, suggestion.to);
-  transaction.setMeta(suggestionKey, { removeId: id });
+  const selected = [...new Set(ids)].map(id => current.find(item => item.id === id)).filter(suggestion => {
+    if (!suggestion || suggestion.status !== 'pending') return false;
+    return editor.state.doc.textBetween(suggestion.from, suggestion.to, '\n') === suggestion.quote;
+  });
+  if (!selected.length) return 0;
+  const transaction = editor.state.tr;
+  for (const suggestion of selected.sort((a, b) => b.from - a.from)) transaction.insertText(suggestion.replacement, suggestion.from, suggestion.to);
+  transaction.setMeta(suggestionKey, { removeIds: selected.map(item => item.id) });
   editor.view.dispatch(transaction);
-  return true;
+  return selected.length;
 }
 
 export function suggestionsFor(editor) {
@@ -119,7 +146,7 @@ export function serializeSuggestions(doc, suggestions) {
 
 export function restoreSuggestions(doc, saved) {
   if (!Array.isArray(saved)) return [];
-  return saved.filter(item => item && typeof item.id === 'string' && typeof item.quote === 'string' && item.quote.length > 0 && typeof item.replacement === 'string').map(item => {
+  return saved.filter(item => item && typeof item.id === 'string' && item.id.trim().length > 0 && typeof item.quote === 'string' && item.quote.length > 0 && typeof item.replacement === 'string').map(item => {
     const range = locateQuote(doc, item.quote);
     return range ? { ...item, ...range, status: item.status === 'invalid' ? 'invalid' : 'pending' } : { ...item, from: 0, to: 1, status: 'invalid' };
   });

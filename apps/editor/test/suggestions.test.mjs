@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
 import { history, undo } from '@tiptap/pm/history';
-import { addSuggestion, acceptSuggestion, inlineSuggestionPlugin, locateQuote, rejectSuggestion, restoreSuggestions, serializeSuggestions, suggestionsFor } from '../src/suggestions.mjs';
+import * as suggestions from '../src/suggestions.mjs';
+
+const { addSuggestion, acceptSuggestion, inlineSuggestionPlugin, locateQuote, rejectSuggestion, restoreSuggestions, serializeSuggestions, suggestionsFor } = suggestions;
 
 const schema = new Schema({ nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*', group: 'block' }, text: { group: 'inline' } }, marks: { strong: {} } });
 function editorWith(text) {
@@ -29,9 +31,10 @@ test('edits outside the quoted range map the pending suggestion and edits inside
   assert.doesNotThrow(() => serializeSuggestions(inside.state.doc, suggestionsFor(inside)));
 });
 
-test('duplicate suggestion ids are refused', () => {
+test('suggestion ids must be non-empty after trimming and duplicate ids are refused', () => {
   const editor = editorWith('prefix target suffix');
   const first = proposal(editor);
+  assert.throws(() => addSuggestion(editor, { ...first, id: '  ' }), /Invalid suggestion/);
   addSuggestion(editor, first);
   assert.throws(() => addSuggestion(editor, { ...first, ...locateQuote(editor.state.doc, 'prefix') }), /Invalid suggestion/);
 });
@@ -61,6 +64,24 @@ test('accept replaces the range in one undoable transaction; reject leaves docum
   rejectSuggestion(rejected, 'suggestion-1');
   assert.equal(rejected.state.doc.textContent, 'Before target after');
   assert.equal(suggestionsFor(rejected).length, 0);
+});
+
+test('accepting several suggestions is one transaction and one undo', () => {
+  const editor = editorWith('Before target, then second.');
+  addSuggestion(editor, proposal(editor, 'target'));
+  addSuggestion(editor, { ...proposal(editor, 'second'), id: 'suggestion-2', replacement: 'last' });
+  let transactions = 0;
+  const dispatch = editor.view.dispatch;
+  editor.view.dispatch = transaction => { transactions++; dispatch(transaction); };
+  assert.equal(typeof suggestions.acceptSuggestions, 'function');
+  assert.equal(suggestions.acceptSuggestions(editor, ['suggestion-1', 'suggestion-2']), 2);
+  assert.equal(transactions, 1);
+  assert.equal(editor.state.doc.textContent, 'Before replacement, then last.');
+  let undoCount = 0;
+  undo(editor.state, transaction => { undoCount++; editor.view.dispatch(transaction); });
+  assert.equal(undoCount, 1);
+  assert.equal(editor.state.doc.textContent, 'Before target, then second.');
+  assert.equal(suggestionsFor(editor).length, 0);
 });
 
 test('sidecar round trip restores a unique quote and marks a missing or ambiguous quote invalid', () => {

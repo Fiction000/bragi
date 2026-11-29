@@ -29,6 +29,7 @@ test('finding validator accepts only anchored proposals for the reviewed section
   const section = reviewSections('# One\nCurrent wording.')[0];
   const result = { findings: [{ finding_id: 'f1', section_id: section.section_id, base_revision: section.section_sha, anchor: { quote: 'Current wording.', occurrence: 1 }, category: 'auto', rationale: 'Clarify.', proposal: 'Clear wording.', decision_required: false, source_refs: [] }] };
   assert.deepEqual(validateReviewResult(result, section), { valid: true, findings: result.findings });
+  assert.equal(validateReviewResult({ findings: [{ ...result.findings[0], proposal: '' }] }, section).valid, true);
   assert.equal(validateReviewResult({ findings: [{ ...result.findings[0], section_id: 'wrong' }] }, section).valid, false);
   assert.equal(validateReviewResult({ findings: [{ ...result.findings[0], anchor: { quote: 'Current wording.', occurrence: 0 } }] }, section).valid, false);
   assert.equal(validateReviewResult({ ...result, extra: true }, section).valid, false);

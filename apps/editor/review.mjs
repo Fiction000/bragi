@@ -59,7 +59,7 @@ export function validateReviewResult(value, section) {
         typeof finding.finding_id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(finding.finding_id) || seen.has(finding.finding_id) ||
         finding.section_id !== section.section_id || finding.base_revision !== section.section_sha ||
         !exactKeys(finding.anchor, ['quote', 'occurrence']) || typeof finding.anchor.quote !== 'string' || !finding.anchor.quote.trim() || finding.anchor.quote.length > 2000 || finding.anchor.occurrence !== 1 ||
-        !['auto', 'decision'].includes(finding.category) || typeof finding.rationale !== 'string' || !finding.rationale.trim() || typeof finding.proposal !== 'string' || !finding.proposal.trim() ||
+        !['auto', 'decision'].includes(finding.category) || typeof finding.rationale !== 'string' || !finding.rationale.trim() || typeof finding.proposal !== 'string' ||
         typeof finding.decision_required !== 'boolean' || (finding.category === 'auto' && finding.decision_required) ||
         !Array.isArray(finding.source_refs) || !finding.source_refs.every(ref => typeof ref === 'string' && ref.length <= 500)) return { valid: false, reason: 'finding does not match the review contract' };
     seen.add(finding.finding_id);

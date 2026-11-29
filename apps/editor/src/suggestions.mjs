@@ -9,13 +9,36 @@ function overlaps(from, to, start, end) {
   return start === end ? start > from && start < to : start < to && end > from;
 }
 
+function changedRegion(transaction) {
+  let region = null;
+  for (const stepMap of transaction.mapping.maps) {
+    if (region) region = { from: stepMap.map(region.from, -1), to: stepMap.map(region.to, 1) };
+    stepMap.forEach((_oldStart, _oldEnd, newStart, newEnd) => { region = region ? { from: Math.min(region.from, newStart), to: Math.max(region.to, newEnd) } : { from: newStart, to: newEnd }; });
+  }
+  return region;
+}
+
 function mapSuggestions(suggestions, transaction) {
   if (!transaction.docChanged) return suggestions;
   const history = transaction.getMeta('history$');
   return suggestions.map(suggestion => {
     if (suggestion.status === 'accepted' || suggestion.status === 'rejected') {
-      const from = transaction.mapping.map(suggestion.from, -1), to = transaction.mapping.map(suggestion.to, 1);
-      if (history?.redo === false && suggestion.status === 'accepted' && transaction.doc.textBetween(from, to, '\n') === suggestion.quote) return { ...suggestion, from, to, status: 'pending', historyPending: true };
+      // Resolved ranges must not absorb text inserted right at their edges (an adjacent accept would otherwise widen them),
+      // but a step that replaces exactly this range (undo/redo of the accept) re-covers the new text.
+      let from = suggestion.from, to = suggestion.to;
+      for (const stepMap of transaction.mapping.maps) {
+        let exact = false;
+        stepMap.forEach((oldStart, oldEnd) => { if (oldStart === from && oldEnd === to) exact = true; });
+        if (exact) { from = stepMap.map(from, -1); to = stepMap.map(to, 1); }
+        else { from = stepMap.map(from, 1); to = Math.max(from, stepMap.map(to, -1)); }
+      }
+      if (history?.redo === false && suggestion.status === 'accepted') {
+        if (transaction.doc.textBetween(from, to, '\n') === suggestion.quote) return { ...suggestion, from, to, status: 'pending', historyPending: true };
+        // Undo can merge adjacent replace steps (e.g. two neighbouring accepts), so look for the quote inside the changed region.
+        const region = changedRegion(transaction);
+        const found = region && locateQuote(transaction.doc, suggestion.quote, region);
+        if (found) return { ...suggestion, ...found, status: 'pending', historyPending: true };
+      }
       return { ...suggestion, from, to };
     }
     let from = suggestion.from, to = suggestion.to, invalid = suggestion.status === 'invalid';
@@ -35,8 +58,9 @@ function applySuggestionState(current, transaction) {
   if (Array.isArray(replacement)) return replacement;
   if (replacement?.action === 'accepted' || replacement?.action === 'rejected') {
     const resolvedIds = new Set(replacement.ids ?? []);
+    const ranges = replacement.ranges ?? {};
     return mapSuggestions(current, transaction).map(item => resolvedIds.has(item.id)
-      ? { ...item, status: replacement.action, historyPending: replacement.action === 'accepted' }
+      ? { ...item, ...(ranges[item.id] ?? {}), status: replacement.action, historyPending: replacement.action === 'accepted' }
       : item);
   }
   return mapSuggestions(current, transaction);
@@ -125,8 +149,16 @@ export function acceptSuggestions(editor, ids) {
   }
   if (!nonOverlapping.length) return 0;
   const transaction = editor.state.tr;
-  for (const suggestion of nonOverlapping) transaction.insertText(suggestion.replacement, suggestion.from, suggestion.to);
-  transaction.setMeta(suggestionKey, { ids: nonOverlapping.map(item => item.id), action: 'accepted' });
+  const steps = [];
+  for (const suggestion of nonOverlapping) { steps.push(transaction.steps.length); transaction.insertText(suggestion.replacement, suggestion.from, suggestion.to); }
+  // Exact post-accept range of each replacement: its own step leaves [from, from+len]; later steps are at or before it.
+  const ranges = {};
+  nonOverlapping.forEach((suggestion, index) => {
+    const after = transaction.mapping.slice(steps[index] + 1);
+    const from = after.map(suggestion.from, 1), to = Math.max(from, after.map(suggestion.from + suggestion.replacement.length, -1));
+    ranges[suggestion.id] = { from, to };
+  });
+  transaction.setMeta(suggestionKey, { ids: nonOverlapping.map(item => item.id), action: 'accepted', ranges });
   editor.view.dispatch(transaction);
   return nonOverlapping.length;
 }

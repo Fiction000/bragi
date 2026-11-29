@@ -170,3 +170,32 @@ test('a review suggestion whose saved section no longer exists restores invalid 
   assert.equal(restored.length, 1);
   assert.equal(restored[0].status, 'invalid');
 });
+
+test('adjacent accepted suggestions keep their own ranges so each undo restores its own quote', () => {
+  const together = editorWith('xAAAABBBBy');
+  addSuggestion(together, { ...proposal(together, 'AAAA'), id: 'suggestion-a', replacement: 'aa' });
+  addSuggestion(together, { ...proposal(together, 'BBBB'), id: 'suggestion-b', replacement: 'bbbbbb' });
+  assert.equal(suggestions.acceptSuggestions(together, ['suggestion-a', 'suggestion-b']), 2);
+  assert.equal(together.state.doc.textContent, 'xaabbbbbby');
+  for (const id of ['suggestion-a', 'suggestion-b']) {
+    const item = suggestionsFor(together).find(entry => entry.id === id);
+    assert.equal(together.state.doc.textBetween(item.from, item.to), item.replacement, id);
+  }
+  undo(together.state, transaction => together.view.dispatch(transaction));
+  assert.equal(together.state.doc.textContent, 'xAAAABBBBy');
+  assert.deepEqual(suggestionsFor(together).map(item => item.status), ['pending', 'pending']);
+  for (const item of suggestionsFor(together)) assert.equal(together.state.doc.textBetween(item.from, item.to), item.quote, item.id);
+
+  const sequential = editorWith('xAAAABBBBy');
+  addSuggestion(sequential, { ...proposal(sequential, 'AAAA'), id: 'suggestion-a', replacement: 'aa' });
+  addSuggestion(sequential, { ...proposal(sequential, 'BBBB'), id: 'suggestion-b', replacement: 'bbbbbb' });
+  assert.equal(acceptSuggestion(sequential, 'suggestion-b'), true);
+  sequential.view.dispatch(sequential.state.tr.setMeta('addToHistory', false));
+  assert.equal(acceptSuggestion(sequential, 'suggestion-a'), true);
+  const b = suggestionsFor(sequential).find(entry => entry.id === 'suggestion-b');
+  assert.equal(sequential.state.doc.textBetween(b.from, b.to), 'bbbbbb');
+  undo(sequential.state, transaction => sequential.view.dispatch(transaction));
+  undo(sequential.state, transaction => sequential.view.dispatch(transaction));
+  assert.equal(sequential.state.doc.textContent, 'xAAAABBBBy');
+  assert.deepEqual(suggestionsFor(sequential).map(item => item.status), ['pending', 'pending']);
+});

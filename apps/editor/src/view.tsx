@@ -9,6 +9,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { changedBlockIndices, randomUUID } from './model';
 import { apiBase as routeApiBase, setConfirmLeave } from './base';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
+import { inlineRequestRange, locateInlineQuote } from './inline-request.mjs';
 import ReviewPanel from './review-panel';
 import './suggestions.css';
 import { acceptSuggestion, addSuggestion, inlineSuggestionPlugin, locateQuote, rejectSuggestion, restoreSuggestions, serializeSuggestions, suggestionKey, suggestionsFor } from './suggestions.mjs';
@@ -33,6 +34,7 @@ const statuses: Record<Save, string> = { clean: '保存済み', dirty: '', savin
 const norm = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
 type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
+type InlineRange = { from: number; to: number; quote: string; context_before: string; context_after: string; occurrence: number };
 const reviewAnchorKey = new PluginKey<DecorationSet>('reviewAnchors');
 const reviewAnchorMarker = Extension.create({
   name: 'reviewAnchorMarker',
@@ -155,10 +157,19 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const reviewFindingFocus = useRef<(id: string) => void>(() => {});
   const [suggestions, setSuggestions] = useState<ReturnType<typeof suggestionsFor>>([]);
   const [reviewApplyBusy, setReviewApplyBusy] = useState(false);
+  const reviewApplyBusyRef = useRef(false);
   const publishReviewAnchors = useCallback((anchors: ReviewAnchor[]) => setReviewAnchors(anchors), []);
   const setReviewFindingFocus = useCallback((focus: (id: string) => void) => { reviewFindingFocus.current = focus; }, []);
   const [plusTops, setPlusTops] = useState<{ index: number; top: number }[]>([]);
   const [activeBlock, setActiveBlock] = useState(-1);
+  const [inlineRange, setInlineRange] = useState<InlineRange>();
+  const [inlineRequestText, setInlineRequestText] = useState('');
+  const [inlineError, setInlineError] = useState('');
+  const [inlineBusy, setInlineBusy] = useState(false);
+  const inlineBusyRef = useRef(false);
+  const inlineAbort = useRef<AbortController | undefined>(undefined);
+  const inlineGeneration = useRef(0);
+  const [focusedSuggestion, setFocusedSuggestion] = useState('');
   const [readonly, setReadonly] = useState(false);
   const [switcher, setSwitcher] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -199,6 +210,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   });
   useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); }, [target?.id]);
+  useEffect(() => () => { inlineGeneration.current++; inlineAbort.current?.abort(); }, []);
   const saveInFlight = useRef<Promise<boolean> | null>(null);
   const save = useCallback(async () => {
     if (saveInFlight.current) return saveInFlight.current;
@@ -261,7 +273,31 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }; const inject = (quote: string, replacement: string) => { const range = locateQuote(editor.state.doc, quote); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; }, [editor]);
   useEffect(() => { if (!editor) return; const dom = editor.view.dom; const start = () => { composing.current = true; clearTimeout(timer.current); if (!readonlyRef.current) dispatch({ type: 'edit' }); }; const end = () => { composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; if (markdown !== state.current.markdown && !readonlyRef.current) { setDraft(s => ({ ...s, markdown })); dispatch({ type: 'edit' }); } if (!readonlyRef.current) planSave(); }; dom.addEventListener('compositionstart', start); dom.addEventListener('compositionend', end); return () => { dom.removeEventListener('compositionstart', start); dom.removeEventListener('compositionend', end); }; }, [editor, planSave]);
   useEffect(() => { const fn = (e: BeforeUnloadEvent) => { if (['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(model.save)) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', fn); return () => window.removeEventListener('beforeunload', fn); }, [model.save]);
-  useEffect(() => { const fn = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); setBulkOpen(false); setSwitcher(true); } if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); if (!readonlyRef.current && currentTarget.current) { setSwitcher(false); setBulkOpen(true); } } if (e.key === 'Escape' && !e.isComposing) { setSwitcher(false); setBulkOpen(false); } }; window.addEventListener('keydown', fn); return () => window.removeEventListener('keydown', fn); }, []);
+  useEffect(() => {
+    const fn = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      const inField = target?.matches('input, textarea, [contenteditable="true"]') && !target.closest('.ProseMirror');
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); cancelInlineRequest(); setBulkOpen(false); setSwitcher(true); return; }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); cancelInlineRequest(); if (!readonlyRef.current && currentTarget.current) { setSwitcher(false); setBulkOpen(true); } return; }
+      if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+        if (inlineRange || inlineError || inlineBusy) { e.preventDefault(); cancelInlineRequest(); return; }
+        if (switcher || bulkOpen) { setSwitcher(false); setBulkOpen(false); return; }
+      }
+      if (inField) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault(); openInlineRequest(); return;
+      }
+      if (!focusedSuggestion || !suggestions.some(item => item.id === focusedSuggestion && item.status === 'pending')) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' || e.key === 'Tab' && target?.closest('.ProseMirror')) {
+        e.preventDefault(); acceptSuggestionFromPanel(focusedSuggestion);
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); rejectSuggestionFromPanel(focusedSuggestion);
+      }
+    };
+    window.addEventListener('keydown', fn);
+    return () => window.removeEventListener('keydown', fn);
+  }, [editor, inlineRange, inlineError, inlineBusy, focusedSuggestion, suggestions, switcher, bulkOpen, reviewApplyBusy]);
   useEffect(() => {
     if (!editor) return;
     const fn = (e: KeyboardEvent) => {
@@ -277,17 +313,94 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     return () => editor.view.dom.removeEventListener('keydown', fn, true);
   }, [editor]);
 
+  const openInlineRequest = () => {
+    if (!editor || readonlyRef.current || reviewApplyBusy || composing.current || editor.view.composing || inlineBusyRef.current) return;
+    const selectedRange = inlineRequestRange(editor);
+    if ('error' in selectedRange) {
+      setInlineRange(undefined);
+      setInlineError(selectedRange.error);
+    } else {
+      setInlineRange(selectedRange);
+      setInlineError('');
+    }
+    setInlineRequestText('');
+  };
+  const cancelInlineRequest = () => {
+    inlineGeneration.current++;
+    inlineAbort.current?.abort();
+    inlineAbort.current = undefined;
+    inlineBusyRef.current = false;
+    setInlineBusy(false);
+    setInlineRange(undefined);
+    setInlineError('');
+    setInlineRequestText('');
+  };
+  const sendInlineRequest = async () => {
+    if (!editor || editor.isDestroyed || !target || !inlineRange || !inlineRequestText.trim() || inlineBusyRef.current || composing.current || editor.view.composing || reviewApplyBusyRef.current) return;
+    inlineBusyRef.current = true;
+    const generation = ++inlineGeneration.current;
+    const controller = new AbortController();
+    inlineAbort.current = controller;
+    const requestTarget = target.id;
+    const requestedRange = inlineRange;
+    const requestText = inlineRequestText.trim();
+    const revision = base.current;
+    setInlineBusy(true);
+    setInlineError('');
+    try {
+      const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision, quote: requestedRange.quote, occurrence: requestedRange.occurrence, context_before: requestedRange.context_before, context_after: requestedRange.context_after, request: requestText }), signal: controller.signal });
+      if (generation !== inlineGeneration.current) return;
+      if (started.status === 409) throw new Error('本文が更新されています。もう一度選択してください。');
+      if (!started.ok) throw new Error('依頼を送れませんでした。');
+      const session = await started.json();
+      for (let attempt = 0; attempt < 60; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 700));
+        if (generation !== inlineGeneration.current) return;
+        const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
+        if (generation !== inlineGeneration.current) return;
+        if (!response.ok) throw new Error('依頼の結果を取得できませんでした。');
+        const result = await response.json();
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(result.error || '依頼に失敗しました。');
+        if (result.status !== 'completed') continue;
+        if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
+        if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error('編集中または読み取り専用のため、提案を作れません。');
+        if (composing.current || editor.view.composing) continue;
+        const range = locateInlineQuote(editor.state.doc, requestedRange.quote, requestedRange.occurrence, requestedRange.context_before, requestedRange.context_after);
+        if (!range || editor.state.doc.textBetween(range.from, range.to, '') !== requestedRange.quote) throw new Error('対象の文が編集されたため、提案を作れません。');
+        const id = randomUUID();
+        addSuggestion(editor, { id, origin: 'inline', request: requestText, base_revision: base.current, ...range, quote: requestedRange.quote, replacement: result.replacement, rationale: result.rationale, author: 'Agent', status: 'pending', created_at: new Date().toISOString() });
+        setFocusedSuggestion(id);
+        setInlineRange(undefined);
+        setInlineRequestText('');
+        setInlineError('');
+        editor.commands.focus();
+        return;
+      }
+      throw new Error('依頼の結果を待てませんでした。');
+    } catch (error) {
+      if (generation === inlineGeneration.current && !(error instanceof DOMException && error.name === 'AbortError')) setInlineError(error instanceof Error ? error.message : '依頼に失敗しました。');
+    } finally {
+      if (generation === inlineGeneration.current) {
+        inlineAbort.current = undefined;
+        inlineBusyRef.current = false;
+        setInlineBusy(false);
+      }
+    }
+  };
   const acceptSuggestionFromPanel = (id: string) => {
-    if (!editor || readonlyRef.current || composing.current || editor.view.composing) return;
+    if (!editor || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing) return;
     acceptSuggestion(editor, id);
+    setFocusedSuggestion('');
   };
   const rejectSuggestionFromPanel = (id: string) => {
-    if (!editor || readonlyRef.current || composing.current || editor.view.composing) return;
+    if (!editor || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing) return;
     rejectSuggestion(editor, id);
+    if (focusedSuggestion === id) setFocusedSuggestion('');
   };
   const updateNote = (id: string, body: string) => { readonlyReviewApplied.current = false; const notes = state.current.notes.map(n => n.id === id ? { ...n, body } : n).filter(n => n.body.trim()); setDraft(s => ({ ...s, notes })); dispatch({ type: 'edit' }); planSave(); };
   const addNote = (index: number) => { readonlyReviewApplied.current = false; const list = blocks(state.current.markdown); const note = { id: randomUUID(), anchor: { blockIndex: index, text: list[index] ?? '' }, body: '' }; setDraft(s => ({ ...s, notes: [...s.notes, note] })); dispatch({ type: 'edit' }); planSave(); setTimeout(() => document.querySelector<HTMLElement>(`[data-note="${note.id}"]`)?.focus(), 0); };
   const switchTo = async (id: string) => {
+    cancelInlineRequest();
     if (saveInFlight.current) await saveInFlight.current;
     if (!reviewApplyBusy && ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !await save()) return;
     setSwitcher(false);
@@ -297,10 +410,11 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   useEffect(() => { setConfirmLeave(canLeave); return () => setConfirmLeave(undefined); }, [canLeave]);
   const goBack = () => {
     if (!canLeave()) return;
+    cancelInlineRequest();
     if (onBack) onBack(); else location.assign('/');
   };
-  const finish = async () => { if (['dirty', 'failed'].includes(status.current.save) && !await save()) return; dispatch({ type: 'finish' }); try { const r = await fetch(`${apiBase}/api/drafts/${target!.id}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current }) }); if (!r.ok) throw new Error(); const result = await r.json(); (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; dispatch({ type: 'finished' }); setTargets(xs => xs.map(x => x.id === target!.id ? { ...x, finished: true } : x)); } catch { dispatch({ type: 'finishFailed' }); } };
-  const openServerVersion = async (saveBackup: boolean) => { const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} await load(target!.id); };
+  const finish = async () => { if (inlineBusyRef.current) return; cancelInlineRequest(); if (['dirty', 'failed'].includes(status.current.save) && !await save()) return; dispatch({ type: 'finish' }); try { const r = await fetch(`${apiBase}/api/drafts/${target!.id}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current }) }); if (!r.ok) throw new Error(); const result = await r.json(); (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; dispatch({ type: 'finished' }); setTargets(xs => xs.map(x => x.id === target!.id ? { ...x, finished: true } : x)); } catch { dispatch({ type: 'finishFailed' }); } };
+  const openServerVersion = async (saveBackup: boolean) => { cancelInlineRequest(); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} await load(target!.id); };
 
   // Align each note to the real top of its anchored block; stack downward so notes never overlap.
   useLayoutEffect(() => {
@@ -383,6 +497,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     setBulkResult('置換を元に戻しました。');
   };
   const original = blocks(source), edited = blocks(draft.markdown), count = changed(original, edited);
+  const inlineAnchor = inlineRange || inlineError ? editor.view.coordsAtPos(Math.min(editor.state.doc.content.size, Math.max(0, inlineRange?.from ?? editor.state.selection.from))) : null;
   return <main className="app">
     <header className="top"><button className="doc-title" onClick={() => { setBulkOpen(false); setSwitcher(true); }}>{target.title}　／　{target.medium}・{target.version}</button><button type="button" className="search-replace-open" disabled={readonly} onClick={() => { if (!readonlyRef.current) { setSwitcher(false); setBulkOpen(true); } }}>検索・置換　⌘⇧H</button>{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>一覧へ</a>}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statuses[model.save]}</span></header>
     {readonly && <p className="unsupported">この原稿には、この画面で保てない書式があります。</p>}
@@ -392,12 +507,13 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     {model.finish === 'finishFailed' && <aside className="error"><strong>完了を記録できませんでした</strong><button onClick={() => void finish()}>再試行</button></aside>}
     {model.finish === 'finished' ? <section className="completion"><h1>直し終えました</h1><p>編集版を保存しました。</p><p>元の原稿も残っています。</p><p>変更 {(state.current as State & { changedBlocks?: number }).changedBlocks ?? count}か所　理由 {draft.notes.length}件</p>{targets.find(x => !x.finished) && <article className="next"><h2>{targets.find(x => !x.finished)?.title}</h2><p>{targets.find(x => !x.finished)?.medium}・{targets.find(x => !x.finished)?.version}</p><button onClick={() => void switchTo(targets.find(x => !x.finished)!.id)}>次の原稿を開く</button></article>}</section> : <>
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
-      {suggestions.length > 0 && <div className="suggestion-list" aria-label="インライン提案">{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={readonly}>捨てる</button></article>)}</div>}
+      {suggestions.length > 0 && <div className="suggestion-list" aria-label="インライン提案">{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>捨てる</button></article>)}</div>}
       <EditorContent editor={editor} />
+      {(inlineRange || inlineError) && inlineAnchor && <form className="inline-request" role="dialog" aria-label="インライン依頼" style={{ left: Math.max(8, Math.min(inlineAnchor.left, window.innerWidth - 360)), top: Math.min(inlineAnchor.bottom + 8, window.innerHeight - 190) }} onSubmit={event => { event.preventDefault(); void sendInlineRequest(); }}><header><strong>⌘K で依頼</strong><button type="button" aria-label="閉じる" onClick={cancelInlineRequest}>×</button></header>{inlineRange && <><p><q>{inlineRange.quote}</q></p><label>依頼<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} placeholder="短くして" disabled={inlineBusy} /></label></>}{inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}{inlineBusy && <p role="status">提案を作成中…</p>}{inlineRange && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>送る</button>}</form>}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
-      <div className="actions"><button disabled={readonly || model.finish === 'finishing'} onClick={() => void finish()}>直し終えた</button></div></div>
-      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onApplyBusyChange={busy => { setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <div className="actions"><button disabled={readonly || inlineBusy || model.finish === 'finishing'} onClick={() => void finish()}>直し終えた</button></div></div>
+      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
     {selected && !readonly && <div className="selection-tools"><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>見出し</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBold().run()}>太字</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBlockquote().run()}>引用</button><button onMouseDown={e => e.preventDefault()} onClick={() => { const href = prompt('リンク'); if (href) editor.chain().focus().setLink({ href }).run(); }}>リンク</button><button onMouseDown={e => e.preventDefault()} onClick={() => addNote(Math.max(0, editor.state.selection.$from.index(0)))}>理由</button></div>}

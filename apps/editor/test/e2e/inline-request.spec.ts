@@ -1,0 +1,264 @@
+import { test, expect } from '@playwright/test';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { createEditorServer } from '../../server.mjs';
+
+const fixture = path.resolve('test/fixtures/run');
+const json = value => JSON.stringify(value);
+const freePort = server => new Promise<number>(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as import('node:net').AddressInfo).port)));
+
+async function setup() {
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  const runs = new Map<string, { status: string; output: string }>();
+  const posts: { body: { input: string }; runId: string }[] = [];
+  const hermes = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    if (req.method === 'POST' && req.url === '/v1/runs') {
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const runId = `fake-inline-${posts.length + 1}`;
+      posts.push({ body, runId }); runs.set(runId, { status: 'queued', output: '' });
+      res.writeHead(202, { 'content-type': 'application/json' }); res.end(json({ run_id: runId, status: 'queued' })); return;
+    }
+    const match = req.url?.match(/^\/v1\/runs\/(fake-inline-\d+)$/);
+    if (req.method === 'GET' && match) {
+      const run = runs.get(match[1])!;
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(json({ run_id: match[1], status: run.status, output: run.output })); return;
+    }
+    res.writeHead(404); res.end();
+  });
+  const hermesPort = await freePort(hermes);
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${hermesPort}`;
+  process.env.BRAGI_HERMES_API_KEY = 'fake';
+  const tmp = await mkdtemp(path.join(process.env.TMPDIR ?? os.tmpdir(), 'wle-inline-e2e-'));
+  const run = path.join(tmp, 'run'); await cp(fixture, run, { recursive: true });
+  const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
+  listing.targets = [{ id: 'inline-sample', title: 'Inline sample', medium: 'Synthetic', version: 'test', source: '05_final/inline-sample.md' }];
+  await writeFile(path.join(run, 'editor-targets.json'), json(listing));
+  const original = '# Sample\n\nBefore phrase after.\n\nSecond paragraph.\n';
+  await writeFile(path.join(run, '05_final/inline-sample.md'), original);
+  const server = await createEditorServer({ run, port: 0 });
+  const origin = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+  return { origin, original, posts, runs, async close() {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>(resolve => hermes.close(() => resolve()));
+    await rm(tmp, { recursive: true, force: true });
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  } };
+}
+
+async function selectText(page, exact: string) {
+  await expect(page.locator('.ProseMirror')).toBeVisible();
+  await page.evaluate(text => {
+    const root = document.querySelector('.ProseMirror');
+    if (!root) throw new Error('Editor is not mounted');
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const at = node.textContent!.indexOf(text);
+      if (at < 0) continue;
+      const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + text.length);
+      const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); (root as HTMLElement).focus(); return;
+    }
+    throw new Error(`Text not found: ${text}`);
+  }, exact);
+}
+
+async function placeCursorAfterText(page, exact: string) {
+  await expect(page.locator('.ProseMirror')).toBeVisible();
+  await page.evaluate(text => {
+    const root = document.querySelector('.ProseMirror');
+    if (!root) throw new Error('Editor is not mounted');
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const at = node.textContent!.indexOf(text);
+      if (at < 0) continue;
+      const range = document.createRange(); range.setStart(node, at + text.length); range.collapse(true);
+      const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); (root as HTMLElement).focus(); return;
+    }
+    throw new Error(`Text not found: ${text}`);
+  }, exact);
+}
+
+async function sendRequest(page, exact = 'phrase') {
+  await selectText(page, exact);
+  await page.keyboard.press('Meta+k');
+  await expect(page.getByRole('dialog', { name: 'インライン依頼' })).toBeVisible();
+  await page.getByRole('textbox', { name: '依頼' }).fill('Use a shorter word.');
+  await page.getByRole('button', { name: '送る' }).click();
+}
+
+function completeNext(posts: { body: { input: string }; runId: string }[], runs: Map<string, { status: string; output: string }>, replacement: string) {
+  const item = posts.at(-1)!;
+  runs.get(item.runId)!.status = 'completed';
+  runs.get(item.runId)!.output = json({ quote: 'phrase', replacement, rationale: 'Shorter wording.' });
+}
+
+function completeReview(posts: { body: { input: string }; runId: string }[], runs: Map<string, { status: string; output: string }>) {
+  const item = posts.at(-1)!;
+  const sectionId = item.body.input.match(/section_id=(s-[a-f0-9]+)/)?.[1];
+  const sectionSha = item.body.input.match(/section_sha=([a-f0-9]{64})/)?.[1];
+  if (!sectionId || !sectionSha) throw new Error('Review run is missing its section identity');
+  runs.get(item.runId)!.status = 'completed';
+  runs.get(item.runId)!.output = json({ findings: [{ finding_id: 'lock-review', section_id: sectionId, base_revision: sectionSha, anchor: { quote: 'phrase', occurrence: 1 }, category: 'auto', rationale: 'A concise replacement.', proposal: 'word', decision_required: false, source_refs: [] }] });
+}
+
+test('⌘K request stays inside the paragraph, survives another edit, and accepts into saved markdown', async ({ page }) => {
+  const app = await setup();
+  const payloads: unknown[] = [];
+  try {
+    page.on('request', request => { if (request.url().endsWith('/api/edits') && request.method() === 'POST') payloads.push(JSON.parse(request.postData()!)); });
+    await page.goto(`${app.origin}/`);
+    const editor = page.locator('.ProseMirror');
+    await expect(editor).toContainText('Second paragraph.');
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    expect(Object.keys(payloads[0] as object).sort()).toEqual(['context_after', 'context_before', 'occurrence', 'quote', 'request', 'revision', 'target']);
+    expect(JSON.stringify(payloads[0])).not.toContain('Second paragraph');
+    await placeCursorAfterText(page, 'Second paragraph.');
+    await page.keyboard.insertText(' changed');
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
+    completeNext(app.posts, app.runs, 'word');
+    await expect(page.locator('.suggestion-item')).toContainText('phrase');
+    await page.getByRole('button', { name: '採る' }).click();
+    await expect(editor).toContainText('Before word after.');
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
+    const saved = await (await page.request.get(`${app.origin}/api/drafts/inline-sample`)).json();
+    expect(saved.state.markdown).toBe('# Sample\n\nBefore word after.\n\nSecond paragraph. changed\n');
+    expect(saved.suggestions).toEqual([]);
+  } finally { await app.close(); }
+});
+
+test('cancelling an in-flight request frees the dialog for another request and ignores the old result', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    await page.keyboard.press('Meta+k');
+    await expect(page.getByRole('dialog', { name: 'インライン依頼' })).toContainText('phrase');
+    await page.keyboard.press('Escape');
+    completeNext(app.posts, app.runs, 'word');
+    await page.waitForTimeout(900);
+    await expect(page.locator('.suggestion-item')).toHaveCount(0);
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(2);
+    completeNext(app.posts, app.runs, 'word');
+    await expect(page.locator('.suggestion-item')).toContainText('phrase');
+    expect(await page.locator('.suggestion-item').count()).toBe(1);
+  } finally { await app.close(); }
+});
+
+test('reject removes the proposal without changing markdown', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    completeNext(app.posts, app.runs, 'word');
+    await expect(page.locator('.suggestion-item')).toBeVisible();
+    await page.getByRole('button', { name: '捨てる' }).click();
+    await expect(page.locator('.suggestion-item')).toHaveCount(0);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
+    const saved = await (await page.request.get(`${app.origin}/api/drafts/inline-sample`)).json();
+    expect(saved.state.markdown).toBe(app.original);
+    expect(saved.suggestions).toEqual([]);
+  } finally { await app.close(); }
+});
+
+test('editing inside the quoted text while the agent runs rejects the result as stale', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    const editor = page.locator('.ProseMirror');
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    await editor.locator('p').nth(1).click({ force: true });
+    await selectText(page, 'phrase');
+    await page.keyboard.insertText('rewritten');
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
+    completeNext(app.posts, app.runs, 'word');
+    await expect(page.getByRole('alert')).toContainText('対象の文が編集された');
+    await expect(page.locator('.suggestion-item')).toHaveCount(0);
+  } finally { await app.close(); }
+});
+
+test('bold and cross-paragraph selections show the restriction and send nothing', async ({ page }) => {
+  const app = await setup();
+  let editPosts = 0;
+  try {
+    page.on('request', request => { if (request.url().endsWith('/api/edits') && request.method() === 'POST') editPosts++; });
+    await page.goto(`${app.origin}/`);
+    await selectText(page, 'phrase');
+    await page.keyboard.press('Meta+b');
+    await selectText(page, 'phrase');
+    await page.keyboard.press('Meta+k');
+    await expect(page.getByRole('alert')).toHaveText('この範囲は今は頼めません（段落内の装飾なしの文だけ）');
+    expect(editPosts).toBe(0);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      const paragraphs = document.querySelectorAll('.ProseMirror p');
+      const start = paragraphs[0].firstChild!; const end = paragraphs[1].firstChild!;
+      const range = document.createRange(); range.setStart(start, 0); range.setEnd(end, 3);
+      const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+    });
+    await page.keyboard.press('Meta+k');
+    await expect(page.getByRole('alert')).toHaveText('この範囲は今は頼めません（段落内の装飾なしの文だけ）');
+    expect(editPosts).toBe(0);
+  } finally { await app.close(); }
+});
+
+test('completed results wait for an active IME composition instead of being discarded', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    await page.locator('.ProseMirror').evaluate(element => element.dispatchEvent(new CompositionEvent('compositionstart', { data: '変換中' })));
+    completeNext(app.posts, app.runs, 'word');
+    await page.waitForTimeout(900);
+    await expect(page.locator('.suggestion-item')).toHaveCount(0);
+    await page.locator('.ProseMirror').evaluate(element => element.dispatchEvent(new CompositionEvent('compositionend', { data: '変換中' })));
+    await expect(page.locator('.suggestion-item')).toContainText('word');
+  } finally { await app.close(); }
+});
+
+test('a pending inline proposal cannot be accepted or rejected during review apply', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    completeNext(app.posts, app.runs, 'word');
+    const inlineItem = page.locator('.suggestion-item').filter({ hasText: 'word' });
+    await expect(inlineItem).toBeVisible();
+    await page.getByRole('button', { name: 'この節をレビュー' }).click();
+    await expect.poll(() => app.posts.length).toBe(2);
+    completeReview(app.posts, app.runs);
+    await expect(page.locator('.review-panel').getByRole('button', { name: '採る' }).first()).toBeVisible();
+    let releaseApply!: () => void;
+    const applyGate = new Promise<void>(resolve => { releaseApply = resolve; });
+    await page.route('**/api/reviews/*/apply?*', async route => { await applyGate; await route.continue(); });
+    await page.locator('.review-panel').getByRole('button', { name: '採る' }).first().click();
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
+    await expect(inlineItem.getByRole('button', { name: '採る' })).toBeDisabled();
+    await expect(inlineItem.getByRole('button', { name: '捨てる' })).toBeDisabled();
+    releaseApply();
+  } finally { await app.close(); }
+});
+
+test('finishing is unavailable while an inline request is running', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    await expect(page.getByRole('button', { name: '直し終えた' })).toBeDisabled();
+    completeNext(app.posts, app.runs, 'word');
+    await expect(page.locator('.suggestion-item').filter({ hasText: 'word' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '直し終えた' })).toBeEnabled();
+  } finally { await app.close(); }
+});

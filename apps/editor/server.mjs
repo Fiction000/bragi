@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createAccessVerifier } from './access.mjs';
 import { createFinishedEvent, listPendingOutboxes, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
 import { handleReviewApi, reviewSections } from './review.mjs';
+import { handleEditsApi } from './edits.mjs';
 import { createGhGraphql, decodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -197,6 +198,8 @@ function changedCount(source, markdown) {
 
 // One run's API (everything under /api/targets and /api/drafts). `apiPath` is the path with any /r/<key> prefix removed.
 async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions }) {
+  const edits = await handleEditsApi({ req, res, apiPath, runDir, targets, ...reviewOptions });
+  if (edits !== false) return edits;
   if (apiPath.startsWith('/api/reviews')) {
     const reviewed = await handleReviewApi({ req, res, apiPath, runDir, targets, ...reviewOptions });
     if (reviewed !== false) return reviewed;

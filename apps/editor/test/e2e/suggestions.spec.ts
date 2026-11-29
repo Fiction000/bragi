@@ -36,7 +36,7 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await expect(editor).toContainText('Keep this paragraph.かな');
     await expect(page.locator('.suggestion-deleted')).toHaveText('Replace this phrase.');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
-    await expect.poll(async () => (await (await page.request.get(`${origin}/api/suggestions/suggestion-sample`)).json()).length).toBe(1);
+    await expect.poll(async () => (await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json()).suggestions.length).toBe(1);
 
     await page.reload();
     await expect(page.locator('.suggestion-deleted')).toHaveText('Replace this phrase.');
@@ -44,7 +44,7 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await expect(editor).toContainText('Use this wording.');
     await expect(editor).not.toContainText('Replace this phrase.');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
-    await expect.poll(async () => (await (await page.request.get(`${origin}/api/suggestions/suggestion-sample`)).json()).length).toBe(0);
+    await expect.poll(async () => (await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json()).suggestions).toEqual([]);
     const saved = await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json();
     expect(saved.state.markdown).toBe('# Suggestion sample\n\nUse this wording.\n\nKeep this paragraph.かな\n');
     expect(await readFile(path.join(run, '05_final/suggestion-sample.md'), 'utf8')).toBe(original);
@@ -54,7 +54,7 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
   }
 });
 
-test('target switching waits for acceptance draft and sidecar persistence', async ({ page }) => {
+test('switching targets immediately after acceptance saves markdown and suggestion state', async ({ page }) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-suggestion-switch-e2e-'));
   const run = path.join(tmp, 'run');
   await cp(fixture, run, { recursive: true });
@@ -68,29 +68,21 @@ test('target switching waits for acceptance draft and sidecar persistence', asyn
   await writeFile(path.join(run, '05_final/other-sample.md'), '# Other sample\n\nOther text.\n');
   const server = await createEditorServer({ run, port: 0 });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  let releaseDraftPut!: () => void;
-  let notifyDraftPut!: () => void;
-  const draftPutRelease = new Promise<void>(resolve => { releaseDraftPut = resolve; });
-  const draftPutSeen = new Promise<void>(resolve => { notifyDraftPut = resolve; });
   try {
-    await page.route(`${origin}/api/drafts/suggestion-sample`, async route => {
-      if (route.request().method() === 'PUT') { notifyDraftPut(); await draftPutRelease; }
-      await route.continue();
-    });
     await page.goto(`${origin}/?__test=1`);
     const editor = page.locator('.ProseMirror');
     await expect(editor).toContainText('Replace this phrase.');
     await page.waitForFunction(() => typeof (window as Window & { __bragiInjectSuggestion?: unknown }).__bragiInjectSuggestion === 'function');
     expect(await page.evaluate(() => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.('Replace this phrase.', 'Use this wording.') ?? false)).toBe(true);
     await page.getByRole('button', { name: '採る' }).click();
-    await draftPutSeen;
+    await expect(editor).toContainText('Use this wording.');
     await page.getByRole('button', { name: /Suggestion sample/ }).click();
     await page.getByRole('button', { name: /Other sample/ }).click();
-    releaseDraftPut();
     await expect(page.locator('.doc-title')).toContainText('Other sample');
-    await expect.poll(async () => await (await page.request.get(`${origin}/api/suggestions/suggestion-sample`)).json()).toEqual([]);
+    const saved = await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json();
+    expect(saved.state.markdown).toBe('# Suggestion sample\n\nUse this wording.\n');
+    expect(saved.suggestions).toEqual([]);
   } finally {
-    releaseDraftPut();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(tmp, { recursive: true, force: true });
   }

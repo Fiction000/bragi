@@ -199,3 +199,32 @@ test('adjacent accepted suggestions keep their own ranges so each undo restores 
   assert.equal(sequential.state.doc.textContent, 'xAAAABBBBy');
   assert.deepEqual(suggestionsFor(sequential).map(item => item.status), ['pending', 'pending']);
 });
+
+test('redo after undo of adjacent accepts re-accepts both with exact ranges', () => {
+  const editor = editorWith('xAAAABBBBy');
+  addSuggestion(editor, { ...proposal(editor, 'AAAA'), id: 'suggestion-a', replacement: 'aa' });
+  addSuggestion(editor, { ...proposal(editor, 'BBBB'), id: 'suggestion-b', replacement: 'bbbbbb' });
+  assert.equal(suggestions.acceptSuggestions(editor, ['suggestion-a', 'suggestion-b']), 2);
+  undo(editor.state, transaction => editor.view.dispatch(transaction));
+  assert.equal(redo(editor.state, transaction => editor.view.dispatch(transaction)), true);
+  assert.equal(editor.state.doc.textContent, 'xaabbbbbby');
+  for (const item of suggestionsFor(editor)) {
+    assert.equal(item.status, 'accepted', item.id);
+    assert.equal(editor.state.doc.textBetween(item.from, item.to), item.replacement, item.id);
+  }
+});
+
+test('undoing an unrelated deletion of the same quote does not reopen an accepted suggestion', () => {
+  const editor = editorWith('Alpha target. Beta.');
+  addSuggestion(editor, proposal(editor, 'target'));
+  assert.equal(acceptSuggestion(editor, 'suggestion-1'), true);
+  const end = editor.state.doc.content.size - 1;
+  editor.view.dispatch(editor.state.tr.insertText(' target', end).setMeta('addToHistory', false));
+  const start = 1 + editor.state.doc.textContent.lastIndexOf('target');
+  editor.view.dispatch(editor.state.tr.delete(start, start + 'target'.length).setMeta('closeHistory', true));
+  undo(editor.state, transaction => editor.view.dispatch(transaction));
+  assert.equal(editor.state.doc.textContent, 'Alpha replacement. Beta. target');
+  const item = suggestionsFor(editor)[0];
+  assert.equal(item.status, 'accepted');
+  assert.equal(editor.state.doc.textBetween(item.from, item.to), 'replacement');
+});

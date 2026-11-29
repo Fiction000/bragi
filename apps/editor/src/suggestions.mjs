@@ -18,29 +18,44 @@ function changedRegion(transaction) {
   return region;
 }
 
+// Map a range so text inserted right at its edges is not absorbed, except for a step that replaces exactly
+// this range (the accept itself, or its undo/redo), which re-covers the new text.
+function mapResolvedRange(range, transaction) {
+  let { from, to } = range;
+  for (const stepMap of transaction.mapping.maps) {
+    let exact = false;
+    stepMap.forEach((oldStart, oldEnd) => { if (oldStart === from && oldEnd === to) exact = true; });
+    if (exact) { from = stepMap.map(from, -1); to = stepMap.map(to, 1); }
+    else { from = stepMap.map(from, 1); to = Math.max(from, stepMap.map(to, -1)); }
+  }
+  return { from, to };
+}
+
+// Undo/redo of an accept: history may merge adjacent replace steps, so if the exact mapping misses, look for the
+// expected text only inside the changed region, and only when this suggestion's own range was part of that change.
+function relocateThroughHistory(suggestion, transaction, expected) {
+  const mapped = mapResolvedRange(suggestion, transaction);
+  if (transaction.doc.textBetween(mapped.from, mapped.to, '\n') === expected) return mapped;
+  const region = changedRegion(transaction);
+  if (!region) return null;
+  const loose = { from: transaction.mapping.map(suggestion.from, -1), to: transaction.mapping.map(suggestion.to, 1) };
+  if (loose.from < region.from || loose.to > region.to) return null;
+  return locateQuote(transaction.doc, expected, region);
+}
+
 function mapSuggestions(suggestions, transaction) {
   if (!transaction.docChanged) return suggestions;
   const history = transaction.getMeta('history$');
   return suggestions.map(suggestion => {
-    if (suggestion.status === 'accepted' || suggestion.status === 'rejected') {
-      // Resolved ranges must not absorb text inserted right at their edges (an adjacent accept would otherwise widen them),
-      // but a step that replaces exactly this range (undo/redo of the accept) re-covers the new text.
-      let from = suggestion.from, to = suggestion.to;
-      for (const stepMap of transaction.mapping.maps) {
-        let exact = false;
-        stepMap.forEach((oldStart, oldEnd) => { if (oldStart === from && oldEnd === to) exact = true; });
-        if (exact) { from = stepMap.map(from, -1); to = stepMap.map(to, 1); }
-        else { from = stepMap.map(from, 1); to = Math.max(from, stepMap.map(to, -1)); }
-      }
-      if (history?.redo === false && suggestion.status === 'accepted') {
-        if (transaction.doc.textBetween(from, to, '\n') === suggestion.quote) return { ...suggestion, from, to, status: 'pending', historyPending: true };
-        // Undo can merge adjacent replace steps (e.g. two neighbouring accepts), so look for the quote inside the changed region.
-        const region = changedRegion(transaction);
-        const found = region && locateQuote(transaction.doc, suggestion.quote, region);
-        if (found) return { ...suggestion, ...found, status: 'pending', historyPending: true };
-      }
-      return { ...suggestion, from, to };
+    if (history?.redo === false && suggestion.status === 'accepted') {
+      const found = relocateThroughHistory(suggestion, transaction, suggestion.quote);
+      if (found) return { ...suggestion, ...found, status: 'pending', historyPending: true };
     }
+    if (history?.redo === true && suggestion.status === 'pending' && suggestion.historyPending) {
+      const found = relocateThroughHistory(suggestion, transaction, suggestion.replacement);
+      if (found) return { ...suggestion, ...found, status: 'accepted' };
+    }
+    if (suggestion.status === 'accepted' || suggestion.status === 'rejected') return { ...suggestion, ...mapResolvedRange(suggestion, transaction) };
     let from = suggestion.from, to = suggestion.to, invalid = suggestion.status === 'invalid';
     for (const stepMap of transaction.mapping.maps) {
       stepMap.forEach((oldStart, oldEnd) => { if (overlaps(from, to, oldStart, oldEnd)) invalid = true; });
@@ -48,7 +63,6 @@ function mapSuggestions(suggestions, transaction) {
       from = mappedFrom.pos; to = mappedTo.pos;
       if (mappedFrom.deletedAcross || mappedTo.deletedAcross || to <= from) invalid = true;
     }
-    if (history?.redo && suggestion.historyPending && transaction.doc.textBetween(from, to, '\n') === suggestion.replacement) return { ...suggestion, from, to, status: 'accepted' };
     return { ...suggestion, from, to, status: invalid ? 'invalid' : 'pending', ...(history ? {} : { historyPending: false }) };
   });
 }

@@ -363,7 +363,8 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
         if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(result.error || '依頼に失敗しました。');
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
-        if (readonlyRef.current || composing.current || editor.view.composing || reviewApplyBusyRef.current) throw new Error('編集中または読み取り専用のため、提案を作れません。');
+        if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error('編集中または読み取り専用のため、提案を作れません。');
+        if (composing.current || editor.view.composing) continue;
         const range = locateInlineQuote(editor.state.doc, requestedRange.quote, requestedRange.occurrence, requestedRange.context_before, requestedRange.context_after);
         if (!range || editor.state.doc.textBetween(range.from, range.to, '') !== requestedRange.quote) throw new Error('対象の文が編集されたため、提案を作れません。');
         const id = randomUUID();
@@ -387,12 +388,12 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     }
   };
   const acceptSuggestionFromPanel = (id: string) => {
-    if (!editor || readonlyRef.current || composing.current || editor.view.composing) return;
+    if (!editor || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing) return;
     acceptSuggestion(editor, id);
     setFocusedSuggestion('');
   };
   const rejectSuggestionFromPanel = (id: string) => {
-    if (!editor || readonlyRef.current || composing.current || editor.view.composing) return;
+    if (!editor || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing) return;
     rejectSuggestion(editor, id);
     if (focusedSuggestion === id) setFocusedSuggestion('');
   };
@@ -506,13 +507,13 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     {model.finish === 'finishFailed' && <aside className="error"><strong>完了を記録できませんでした</strong><button onClick={() => void finish()}>再試行</button></aside>}
     {model.finish === 'finished' ? <section className="completion"><h1>直し終えました</h1><p>編集版を保存しました。</p><p>元の原稿も残っています。</p><p>変更 {(state.current as State & { changedBlocks?: number }).changedBlocks ?? count}か所　理由 {draft.notes.length}件</p>{targets.find(x => !x.finished) && <article className="next"><h2>{targets.find(x => !x.finished)?.title}</h2><p>{targets.find(x => !x.finished)?.medium}・{targets.find(x => !x.finished)?.version}</p><button onClick={() => void switchTo(targets.find(x => !x.finished)!.id)}>次の原稿を開く</button></article>}</section> : <>
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
-      {suggestions.length > 0 && <div className="suggestion-list" aria-label="インライン提案">{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={readonly}>捨てる</button></article>)}</div>}
+      {suggestions.length > 0 && <div className="suggestion-list" aria-label="インライン提案">{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>捨てる</button></article>)}</div>}
       <EditorContent editor={editor} />
       {(inlineRange || inlineError) && inlineAnchor && <form className="inline-request" role="dialog" aria-label="インライン依頼" style={{ left: Math.max(8, Math.min(inlineAnchor.left, window.innerWidth - 360)), top: Math.min(inlineAnchor.bottom + 8, window.innerHeight - 190) }} onSubmit={event => { event.preventDefault(); void sendInlineRequest(); }}><header><strong>⌘K で依頼</strong><button type="button" aria-label="閉じる" onClick={cancelInlineRequest}>×</button></header>{inlineRange && <><p><q>{inlineRange.quote}</q></p><label>依頼<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} placeholder="短くして" disabled={inlineBusy} /></label></>}{inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}{inlineBusy && <p role="status">提案を作成中…</p>}{inlineRange && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>送る</button>}</form>}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button disabled={readonly || model.finish === 'finishing'} onClick={() => void finish()}>直し終えた</button></div></div>
-      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onApplyBusyChange={busy => { reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
     {selected && !readonly && <div className="selection-tools"><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>見出し</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBold().run()}>太字</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBlockquote().run()}>引用</button><button onMouseDown={e => e.preventDefault()} onClick={() => { const href = prompt('リンク'); if (href) editor.chain().focus().setLink({ href }).run(); }}>リンク</button><button onMouseDown={e => e.preventDefault()} onClick={() => addNote(Math.max(0, editor.state.selection.$from.index(0)))}>理由</button></div>}

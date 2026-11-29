@@ -97,6 +97,15 @@ function completeNext(posts: { body: { input: string }; runId: string }[], runs:
   runs.get(item.runId)!.output = json({ quote: 'phrase', replacement, rationale: 'Shorter wording.' });
 }
 
+function completeReview(posts: { body: { input: string }; runId: string }[], runs: Map<string, { status: string; output: string }>) {
+  const item = posts.at(-1)!;
+  const sectionId = item.body.input.match(/section_id=(s-[a-f0-9]+)/)?.[1];
+  const sectionSha = item.body.input.match(/section_sha=([a-f0-9]{64})/)?.[1];
+  if (!sectionId || !sectionSha) throw new Error('Review run is missing its section identity');
+  runs.get(item.runId)!.status = 'completed';
+  runs.get(item.runId)!.output = json({ findings: [{ finding_id: 'lock-review', section_id: sectionId, base_revision: sectionSha, anchor: { quote: 'phrase', occurrence: 1 }, category: 'auto', rationale: 'A concise replacement.', proposal: 'word', decision_required: false, source_refs: [] }] });
+}
+
 test('⌘K request stays inside the paragraph, survives another edit, and accepts into saved markdown', async ({ page }) => {
   const app = await setup();
   const payloads: unknown[] = [];
@@ -199,5 +208,44 @@ test('bold and cross-paragraph selections show the restriction and send nothing'
     await page.keyboard.press('Meta+k');
     await expect(page.getByRole('alert')).toHaveText('この範囲は今は頼めません（段落内の装飾なしの文だけ）');
     expect(editPosts).toBe(0);
+  } finally { await app.close(); }
+});
+
+test('completed results wait for an active IME composition instead of being discarded', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    await page.locator('.ProseMirror').evaluate(element => element.dispatchEvent(new CompositionEvent('compositionstart', { data: '変換中' })));
+    completeNext(app.posts, app.runs, 'word');
+    await page.waitForTimeout(900);
+    await expect(page.locator('.suggestion-item')).toHaveCount(0);
+    await page.locator('.ProseMirror').evaluate(element => element.dispatchEvent(new CompositionEvent('compositionend', { data: '変換中' })));
+    await expect(page.locator('.suggestion-item')).toContainText('word');
+  } finally { await app.close(); }
+});
+
+test('a pending inline proposal cannot be accepted or rejected during review apply', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    await sendRequest(page);
+    await expect.poll(() => app.posts.length).toBe(1);
+    completeNext(app.posts, app.runs, 'word');
+    const inlineItem = page.locator('.suggestion-item').filter({ hasText: 'word' });
+    await expect(inlineItem).toBeVisible();
+    await page.getByRole('button', { name: 'この節をレビュー' }).click();
+    await expect.poll(() => app.posts.length).toBe(2);
+    completeReview(app.posts, app.runs);
+    await expect(page.locator('.review-panel').getByRole('button', { name: '採る' }).first()).toBeVisible();
+    let releaseApply!: () => void;
+    const applyGate = new Promise<void>(resolve => { releaseApply = resolve; });
+    await page.route('**/api/reviews/*/apply?*', async route => { await applyGate; await route.continue(); });
+    await page.locator('.review-panel').getByRole('button', { name: '採る' }).first().click();
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
+    await expect(inlineItem.getByRole('button', { name: '採る' })).toBeDisabled();
+    await expect(inlineItem.getByRole('button', { name: '捨てる' })).toBeDisabled();
+    releaseApply();
   } finally { await app.close(); }
 });

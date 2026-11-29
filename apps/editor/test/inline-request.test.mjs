@@ -19,7 +19,7 @@ test('selection request captures only the paragraph text and bounded in-paragrap
   assert.equal(range.context_before, 'outside ');
   assert.equal(range.context_after, ' after');
   assert.equal(range.occurrence, 1);
-  assert.deepEqual(locateInlineQuote(editor.state.doc, range.quote, range.occurrence), { from: 9, to: 15 });
+  assert.deepEqual(locateInlineQuote(editor.state.doc, range.quote, range.occurrence, range.context_before, range.context_after), { from: 9, to: 15 });
 });
 
 test('cursor request targets the full plain paragraph, while marks, hard breaks, and cross-paragraph selections fail', () => {
@@ -40,9 +40,20 @@ test('identical paragraph contexts are rejected as ambiguous, and whitespace-onl
   assert.match(inlineRequestRange(whitespace).error, /段落内の装飾なし/);
 });
 
-test('same quote occurrences are located in order without reading text from marked paragraphs', () => {
-  const doc = schema.node('doc', null, [plain('target'), schema.node('paragraph', null, [schema.text('target', [schema.mark('strong')])]), plain('target')]);
-  assert.deepEqual(locateInlineQuote(doc, 'target', 1), { from: 1, to: 7 });
-  assert.deepEqual(locateInlineQuote(doc, 'target', 2), { from: 17, to: 23 });
-  assert.equal(locateInlineQuote(doc, 'target', 3), null);
+test('context boundaries reject quote extensions and ambiguous duplicates', () => {
+  const endQuote = editorWith([plain('phrase')], 1).state.doc;
+  assert.deepEqual(locateInlineQuote(endQuote, 'phrase', 1, '', ''), { from: 1, to: 7 });
+  assert.equal(locateInlineQuote(editorWith([plain('phrases')], 1).state.doc, 'phrase', 1, '', ''), null);
+  assert.equal(locateInlineQuote(editorWith([plain('unphrase')], 3).state.doc, 'phrase', 1, '', ''), null);
+  const duplicate = schema.node('doc', null, [plain('phrase'), plain('phrase')]);
+  assert.equal(locateInlineQuote(duplicate, 'phrase', 1, '', ''), null);
+});
+
+test('context locates the unique quote in an unmarked paragraph only', () => {
+  const first = plain('Before target after');
+  const marked = schema.node('paragraph', null, [schema.text('Before target after', [schema.mark('strong')])]);
+  const second = plain('Other target end');
+  const doc = schema.node('doc', null, [first, marked, second]);
+  assert.deepEqual(locateInlineQuote(doc, 'target', 1, 'Before ', ' after'), { from: 8, to: 14 });
+  assert.equal(locateInlineQuote(doc, 'target', 1, '', ' end'), null);
 });

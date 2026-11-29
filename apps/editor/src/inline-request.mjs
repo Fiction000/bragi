@@ -36,8 +36,17 @@ export function inlineRequestRange(editor) {
   return { from: rangeFrom, to: rangeTo, quote, context_before, context_after, occurrence };
 }
 
+function contextMatches(text, offset, quoteLength, contextBefore, contextAfter) {
+  const actualBefore = text.slice(0, offset);
+  const actualAfter = text.slice(offset + quoteLength);
+  const beforeMatches = contextBefore.length === 300 ? actualBefore.endsWith(contextBefore) : actualBefore === contextBefore;
+  const afterMatches = contextAfter.length === 300 ? actualAfter.startsWith(contextAfter) : actualAfter === contextAfter;
+  return beforeMatches && afterMatches;
+}
+
 export function locateInlineQuote(doc, quote, occurrence, contextBefore = '', contextAfter = '') {
   let seen = 0;
+  let matches = 0;
   let found = null;
   doc.descendants((node, position) => {
     if (node.type.name !== 'paragraph') return;
@@ -47,10 +56,10 @@ export function locateInlineQuote(doc, quote, occurrence, contextBefore = '', co
     const text = node.textContent;
     let offset = -1;
     while ((offset = text.indexOf(quote, offset + 1)) !== -1) {
-      if (!text.slice(0, offset).endsWith(contextBefore) || !text.slice(offset + quote.length).startsWith(contextAfter)) continue;
-      seen++;
-      if (seen === occurrence) found = { from: position + 1 + offset, to: position + 1 + offset + quote.length };
+      if (!contextMatches(text, offset, quote.length, contextBefore, contextAfter)) continue;
+      matches++;
+      if (++seen === occurrence) found = { from: position + 1 + offset, to: position + 1 + offset + quote.length };
     }
   });
-  return found;
+  return matches === 1 ? found : null;
 }

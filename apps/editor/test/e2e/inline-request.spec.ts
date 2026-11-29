@@ -129,7 +129,12 @@ test('cancelling an in-flight request frees the dialog for another request and i
     await page.goto(`${app.origin}/`);
     await sendRequest(page);
     await expect.poll(() => app.posts.length).toBe(1);
+    await page.keyboard.press('Meta+k');
+    await expect(page.getByRole('dialog', { name: 'インライン依頼' })).toContainText('phrase');
     await page.keyboard.press('Escape');
+    completeNext(app.posts, app.runs, 'word');
+    await page.waitForTimeout(900);
+    await expect(page.locator('.suggestion-item')).toHaveCount(0);
     await sendRequest(page);
     await expect.poll(() => app.posts.length).toBe(2);
     completeNext(app.posts, app.runs, 'word');

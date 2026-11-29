@@ -157,6 +157,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const reviewFindingFocus = useRef<(id: string) => void>(() => {});
   const [suggestions, setSuggestions] = useState<ReturnType<typeof suggestionsFor>>([]);
   const [reviewApplyBusy, setReviewApplyBusy] = useState(false);
+  const reviewApplyBusyRef = useRef(false);
   const publishReviewAnchors = useCallback((anchors: ReviewAnchor[]) => setReviewAnchors(anchors), []);
   const setReviewFindingFocus = useCallback((focus: (id: string) => void) => { reviewFindingFocus.current = focus; }, []);
   const [plusTops, setPlusTops] = useState<{ index: number; top: number }[]>([]);
@@ -165,6 +166,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const [inlineRequestText, setInlineRequestText] = useState('');
   const [inlineError, setInlineError] = useState('');
   const [inlineBusy, setInlineBusy] = useState(false);
+  const inlineBusyRef = useRef(false);
   const inlineAbort = useRef<AbortController | undefined>(undefined);
   const inlineGeneration = useRef(0);
   const [focusedSuggestion, setFocusedSuggestion] = useState('');
@@ -276,8 +278,8 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       if (e.isComposing || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const inField = target?.matches('input, textarea, [contenteditable="true"]') && !target.closest('.ProseMirror');
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); setBulkOpen(false); setSwitcher(true); return; }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); if (!readonlyRef.current && currentTarget.current) { setSwitcher(false); setBulkOpen(true); } return; }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); cancelInlineRequest(); setBulkOpen(false); setSwitcher(true); return; }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); cancelInlineRequest(); if (!readonlyRef.current && currentTarget.current) { setSwitcher(false); setBulkOpen(true); } return; }
       if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
         if (inlineRange || inlineError || inlineBusy) { e.preventDefault(); cancelInlineRequest(); return; }
         if (switcher || bulkOpen) { setSwitcher(false); setBulkOpen(false); return; }
@@ -312,7 +314,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   }, [editor]);
 
   const openInlineRequest = () => {
-    if (!editor || readonlyRef.current || reviewApplyBusy || composing.current || editor.view.composing) return;
+    if (!editor || readonlyRef.current || reviewApplyBusy || composing.current || editor.view.composing || inlineBusyRef.current) return;
     const selectedRange = inlineRequestRange(editor);
     if ('error' in selectedRange) {
       setInlineRange(undefined);
@@ -327,13 +329,15 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     inlineGeneration.current++;
     inlineAbort.current?.abort();
     inlineAbort.current = undefined;
+    inlineBusyRef.current = false;
     setInlineBusy(false);
     setInlineRange(undefined);
     setInlineError('');
     setInlineRequestText('');
   };
   const sendInlineRequest = async () => {
-    if (!editor || editor.isDestroyed || !target || !inlineRange || !inlineRequestText.trim() || inlineBusy || composing.current || editor.view.composing) return;
+    if (!editor || editor.isDestroyed || !target || !inlineRange || !inlineRequestText.trim() || inlineBusyRef.current || composing.current || editor.view.composing || reviewApplyBusyRef.current) return;
+    inlineBusyRef.current = true;
     const generation = ++inlineGeneration.current;
     const controller = new AbortController();
     inlineAbort.current = controller;
@@ -359,7 +363,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
         if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(result.error || '依頼に失敗しました。');
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
-        if (readonlyRef.current || composing.current || editor.view.composing) throw new Error('編集中または読み取り専用のため、提案を作れません。');
+        if (readonlyRef.current || composing.current || editor.view.composing || reviewApplyBusyRef.current) throw new Error('編集中または読み取り専用のため、提案を作れません。');
         const range = locateInlineQuote(editor.state.doc, requestedRange.quote, requestedRange.occurrence, requestedRange.context_before, requestedRange.context_after);
         if (!range || editor.state.doc.textBetween(range.from, range.to, '') !== requestedRange.quote) throw new Error('対象の文が編集されたため、提案を作れません。');
         const id = randomUUID();
@@ -377,6 +381,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     } finally {
       if (generation === inlineGeneration.current) {
         inlineAbort.current = undefined;
+        inlineBusyRef.current = false;
         setInlineBusy(false);
       }
     }
@@ -507,7 +512,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button disabled={readonly || model.finish === 'finishing'} onClick={() => void finish()}>直し終えた</button></div></div>
-      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onApplyBusyChange={busy => { setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onApplyBusyChange={busy => { reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
     {selected && !readonly && <div className="selection-tools"><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>見出し</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBold().run()}>太字</button><button onMouseDown={e => e.preventDefault()} onClick={() => editor.chain().focus().toggleBlockquote().run()}>引用</button><button onMouseDown={e => e.preventDefault()} onClick={() => { const href = prompt('リンク'); if (href) editor.chain().focus().setLink({ href }).run(); }}>リンク</button><button onMouseDown={e => e.preventDefault()} onClick={() => addNote(Math.max(0, editor.state.selection.$from.index(0)))}>理由</button></div>}

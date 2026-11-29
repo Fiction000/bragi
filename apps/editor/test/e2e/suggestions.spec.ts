@@ -22,6 +22,7 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await page.goto(`${origin}/?__test=1`);
     const editor = page.locator('.ProseMirror');
     await expect(editor).toContainText('Keep this paragraph.');
+    await page.waitForFunction(() => typeof (window as Window & { __bragiInjectSuggestion?: unknown }).__bragiInjectSuggestion === 'function');
     const injected = await page.evaluate(() => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.('Replace this phrase.', 'Use this wording.') ?? false);
     expect(injected).toBe(true);
     await expect(page.locator('.suggestion-deleted')).toHaveText('Replace this phrase.');

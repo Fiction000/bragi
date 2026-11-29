@@ -5,7 +5,7 @@ import { EditorState } from '@tiptap/pm/state';
 import { history, undo } from '@tiptap/pm/history';
 import { addSuggestion, acceptSuggestion, inlineSuggestionPlugin, locateQuote, rejectSuggestion, restoreSuggestions, serializeSuggestions, suggestionsFor } from '../src/suggestions.mjs';
 
-const schema = new Schema({ nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*', group: 'block' }, text: { group: 'inline' } } });
+const schema = new Schema({ nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*', group: 'block' }, text: { group: 'inline' } }, marks: { strong: {} } });
 function editorWith(text) {
   let state = EditorState.create({ schema, doc: schema.node('doc', null, [schema.node('paragraph', null, schema.text(text))]), plugins: [inlineSuggestionPlugin, history()] });
   return { get state() { return state; }, view: { dispatch: transaction => { state = state.apply(transaction); } } };
@@ -72,4 +72,9 @@ test('sidecar round trip restores a unique quote and marks a missing or ambiguou
   const duplicate = restoreSuggestions(editorWith('First target. Second target.').state.doc, [{ ...saved[0], quote: 'target' }]);
   assert.equal(duplicate[0].status, 'invalid');
   assert.equal(locateQuote(editorWith('aaa').state.doc, 'aa'), null);
+  assert.equal(locateQuote(editorWith('text').state.doc, ''), null);
+  const blocks = schema.node('doc', null, [schema.node('paragraph', null, schema.text('prefix')), schema.node('paragraph', null, schema.text('target'))]);
+  assert.deepEqual(locateQuote(blocks, 'target'), { from: 9, to: 15 });
+  const marked = schema.node('doc', null, schema.node('paragraph', null, [schema.text('tar', [schema.mark('strong')]), schema.text('get')]));
+  assert.deepEqual(locateQuote(marked, 'target'), { from: 1, to: 7 });
 });

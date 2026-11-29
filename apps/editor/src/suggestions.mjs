@@ -81,15 +81,32 @@ export function suggestionsFor(editor) {
 
 export function locateQuote(doc, quote) {
   if (typeof quote !== 'string' || quote.length === 0) return null;
-  const found = [];
-  doc.descendants((node, pos) => {
-    if (!node.isText) return;
-    let offset = 0;
-    while ((offset = node.text.indexOf(quote, offset)) !== -1) {
-      found.push({ from: pos + offset, to: pos + offset + quote.length });
-      offset += 1;
+  const text = [], positions = [];
+  let previousParent = null;
+  doc.descendants((node, pos, parent) => {
+    if (node.isText) {
+      if (previousParent && parent !== previousParent) { text.push('\n'); positions.push(null); }
+      const value = node.text ?? '';
+      text.push(value);
+      for (let index = 0; index < value.length; index++) positions.push(pos + index);
+      previousParent = parent;
+    } else if (node.isInline) {
+      text.push('\u0000');
+      positions.push(null);
+      previousParent = null;
     }
   });
+  const joined = text.join('');
+  const found = [];
+  let offset = 0;
+  while ((offset = joined.indexOf(quote, offset)) !== -1) {
+    const from = positions[offset], last = positions[offset + quote.length - 1];
+    if (Number.isInteger(from) && Number.isInteger(last)) {
+      const range = { from, to: last + 1 };
+      if (doc.textBetween(range.from, range.to, '\n') === quote) found.push(range);
+    }
+    offset += 1;
+  }
   return found.length === 1 ? found[0] : null;
 }
 

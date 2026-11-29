@@ -10,7 +10,7 @@ const fixture = path.resolve('test/fixtures/run');
 const json = value => JSON.stringify(value);
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 
-async function withReviewFixture(page, markdown, findings, check, extraTargets = []) {
+async function withReviewFixture(page, markdown, findings, check, extraTargets = [], beforeStart = async () => {}) {
   const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
   let input = '';
   const hermes = http.createServer(async (req, res) => {
@@ -56,6 +56,7 @@ async function withReviewFixture(page, markdown, findings, check, extraTargets =
   try {
     await page.goto(origin);
     await expect(page.getByRole('combobox', { name: 'レビューする節' })).toBeVisible();
+    await beforeStart();
     await page.getByRole('button', { name: 'この節をレビュー' }).click();
     await expect(page.locator('.review-finding')).toHaveCount(findings.length, { timeout: 10000 });
     await check({ origin, targetId, runDir });
@@ -300,5 +301,49 @@ test('accept all valid review suggestions in one undo transaction', async ({ pag
     await page.reload();
     await expect(page.locator('.suggestion-deleted')).toHaveCount(2);
     await expect(page.locator('.review-navigator')).toContainText('2件の有効な提案');
+  });
+});
+
+test('a session lookup that resolves after a review starts does not drop the started review', async ({ page }) => {
+  await withReviewFixture(page, original, [findings[0]], async () => {
+    await page.waitForTimeout(2500);
+    await expect(page.locator('.review-finding')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'この節をレビュー' })).toHaveCount(0);
+  }, [], async () => {
+    await page.route('**/api/reviews/session?*', async route => { await new Promise(resolve => setTimeout(resolve, 1500)); await route.fulfill({ status: 200, contentType: 'application/json', body: 'null' }); });
+    const note = page.locator('.ProseMirror p').filter({ hasText: 'A note belongs beside this sentence.' });
+    await note.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      range.collapse(false);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      element.closest('.ProseMirror').focus();
+    });
+    await page.keyboard.insertText(' Changed.');
+  });
+});
+
+test('accept all is disabled while a review is starting', async ({ page }) => {
+  await withReviewFixture(page, original, [findings[0]], async () => {
+    const note = page.locator('.ProseMirror p').filter({ hasText: 'A note belongs beside this sentence.' });
+    await note.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      range.collapse(false);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      element.closest('.ProseMirror').focus();
+    });
+    await page.keyboard.insertText(' Changed.');
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10000 });
+    const restart = page.getByRole('button', { name: '最新版で再レビュー' });
+    await expect(restart).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('button', { name: '全部採る' })).toBeEnabled();
+    await page.route('**/api/reviews/start?*', async route => { await new Promise(resolve => setTimeout(resolve, 1500)); await route.continue(); });
+    await restart.click();
+    await expect(page.getByRole('button', { name: '全部採る' })).toBeDisabled();
   });
 });

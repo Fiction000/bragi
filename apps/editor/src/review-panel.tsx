@@ -17,6 +17,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, save, suggest
   const [nextIndex, setNextIndex] = useState(0);
   const identity = useRef({ targetId, sectionId });
   const createdSessions = useRef(new Set<string>());
+  // Bumped when a started review is shown, so a session lookup issued before that cannot overwrite the newer session.
+  const sessionEpoch = useRef(0);
   identity.current = { targetId, sectionId };
   useLayoutEffect(() => () => { identity.current = { targetId: '', sectionId: '' }; }, []);
   const section = sections.find(item => item.section_id === sectionId) ?? sections[0];
@@ -47,8 +49,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, save, suggest
   useEffect(() => {
     if (!enabled || !section) return;
     let live = true;
-    const target = targetId, selected = section.section_id;
-    request('/session?sectionId=' + encodeURIComponent(selected)).then(data => { if (live && identity.current.targetId === target && identity.current.sectionId === selected) { if (data?.result?.state === 'valid' && !createdSessions.current.has(data.id)) { createdSessions.current.add(data.id); onCreateSuggestions(data); } setSession(data ?? null); } }).catch(() => {});
+    const target = targetId, selected = section.section_id, epoch = sessionEpoch.current;
+    request('/session?sectionId=' + encodeURIComponent(selected)).then(data => { if (live && epoch === sessionEpoch.current && identity.current.targetId === target && identity.current.sectionId === selected) { if (data?.result?.state === 'valid' && !createdSessions.current.has(data.id)) { createdSessions.current.add(data.id); onCreateSuggestions(data); } setSession(data ?? null); } }).catch(() => {});
     return () => { live = false; };
   }, [enabled, section?.section_id, section?.section_sha, targetId]);
   useEffect(() => {
@@ -76,7 +78,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, save, suggest
       if (identity.current.targetId !== target || identity.current.sectionId !== selected.section_id) return;
       if (sectionResponse.revision !== saved.revision || !savedSections.some(item => item.section_id === selected.section_id)) throw new Error('節の構成が変わりました。最新版から選び直してください');
       const started = await request('/start', { sectionId: selected.section_id, baseRevision: saved.revision });
-      if (identity.current.targetId === target && identity.current.sectionId === selected.section_id) { if (started.result?.state === 'valid') createdSessions.current.add(started.id); onStartReview(started); setSession(started); }
+      if (identity.current.targetId === target && identity.current.sectionId === selected.section_id) { if (started.result?.state === 'valid') createdSessions.current.add(started.id); sessionEpoch.current++; onStartReview(started); setSession(started); }
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -122,7 +124,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, save, suggest
       {['queued', 'running', 'in_progress'].includes(session.status) && <p className="review-progress" role="status">レビューを生成中<br />指摘を受け取っています…</p>}
       {session.result?.state === 'invalid' && <p role="alert">形式が合わないため、提案を採用できません。</p>}
       {session.result?.state === 'failed' && <p role="alert">レビューに失敗しました。もう一度開始してください。</p>}
-      {session.result?.state === 'valid' && <div className="review-navigator"><span>{pendingIds.length}件の有効な提案</span><button type="button" disabled={!pendingIds.length} onClick={next}>次へ</button><button type="button" disabled={!pendingIds.length} onClick={() => onAcceptAll(pendingIds)}>全部採る</button></div>}
+      {session.result?.state === 'valid' && <div className="review-navigator"><span>{pendingIds.length}件の有効な提案</span><button type="button" disabled={!pendingIds.length} onClick={next}>次へ</button><button type="button" disabled={busy || !pendingIds.length} onClick={() => { if (!busy) onAcceptAll(pendingIds); }}>全部採る</button></div>}
       {findings.map((finding, index) => {
         const id = suggestionId(session!, finding);
         const suggestion = suggestions.find(item => item.id === id);

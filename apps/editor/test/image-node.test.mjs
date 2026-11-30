@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { MarkdownManager } from '@tiptap/markdown';
+import StarterKit from '@tiptap/starter-kit';
+import Link from '@tiptap/extension-link';
+import { ImageNode, imageUrlFor, isAllowedImageSrc } from '../src/image-node.mjs';
+
+const manager = () => new MarkdownManager({ extensions: [StarterKit, Link.configure({ openOnClick: false }), ImageNode] });
+
+test('Markdown round-trip keeps block and inline images, alt text and titles', () => {
+  const markdown = manager();
+  for (const source of [
+    'Text.\n\n![a figure](images/a.png)\n\nAfter.',
+    'Inline ![x](../05_figures/b.png "A title") here.',
+    '![](images/no-alt.jpg)',
+    '![remote](https://example.com/c.webp)',
+    '![blocked](javascript:alert(1))',
+  ]) assert.equal(markdown.serialize(markdown.parse(source)), source);
+});
+
+test('image markdown escapes brackets in alt text and wraps paths with parentheses', () => {
+  const markdown = manager();
+  const doc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'image', attrs: { src: 'images/a (1).png', alt: 'see [1]', title: 'say "hi"' } }] }] };
+  const out = markdown.serialize(doc);
+  assert.equal(out, '![see \\[1\\]](<images/a (1).png> "say \\"hi\\"")');
+  const find = node => node.type === 'image' ? node : (node.content ?? []).map(find).find(Boolean);
+  assert.deepEqual(find(markdown.parse(out)).attrs, { src: 'images/a (1).png', alt: 'see [1]', title: 'say "hi"' });
+});
+
+test('image sources allow relative paths and http(s) only', () => {
+  for (const ok of ['images/a.png', './images/a.png', '../05_figures/b.png', 'https://example.com/a.png', 'http://example.com/a.png']) assert.equal(isAllowedImageSrc(ok), true, ok);
+  for (const bad of ['javascript:alert(1)', 'data:image/png;base64,AAAA', '/etc/passwd', 'file:///etc/passwd', '', 'a<b.png']) assert.equal(isAllowedImageSrc(bad), false, bad);
+});
+
+test('relative image sources resolve through the run API', () => {
+  assert.equal(imageUrlFor('images/a-b%.png', { apiBase: '/r/key', targetId: 'note-1' }), '/r/key/api/drafts/note-1/assets?src=images%2Fa-b%25.png');
+  assert.equal(imageUrlFor('./images/x.png?v=1', { targetId: 'n' }), '/api/drafts/n/assets?src=images%2Fx.png');
+  assert.equal(imageUrlFor('../05_figures/y.png', { targetId: 'n' }), '/api/drafts/n/assets?src=..%2F05_figures%2Fy.png');
+  assert.equal(imageUrlFor('https://example.com/a.png', { targetId: 'n' }), 'https://example.com/a.png');
+  assert.equal(imageUrlFor('javascript:alert(1)', { targetId: 'n' }), '');
+});

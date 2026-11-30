@@ -11,9 +11,12 @@ const insertItems = [
   { label: '引用', run: (editor: Editor) => editor.chain().focus().toggleBlockquote().run() },
   { label: 'コード', run: (editor: Editor) => editor.chain().focus().toggleCodeBlock().run() },
   { label: '区切り', run: (editor: Editor) => editor.chain().focus().setHorizontalRule().run() },
+  { label: '画像', run: (_editor: Editor) => false },
 ];
 
-export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { editor: Editor; onInlineRequest: () => void; targetKey: string }) {
+export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, targetKey }: { editor: Editor; onInlineRequest: () => void; onImageFiles: (files: File[], pos: number) => void; targetKey: string }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const imagePos = useRef<number | null>(null);
   const [active, setActive] = useState(0);
   const [menu, setMenu] = useState(false);
   const [focused, setFocused] = useState(editor.isFocused);
@@ -179,6 +182,12 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
     if (!range || !canMutateAt(editor, range.from, range.to)) return;
     editor.commands.setTextSelection(range);
     if (!canMutateAt(editor, range.from, range.to)) return;
+    if (insertItems[index].label === '画像') {
+      // The picker opens from this click; the image goes where the menu was opened once a file is chosen.
+      imagePos.current = range.to; setMenu(false); rangeRef.current = null;
+      fileRef.current?.click();
+      return;
+    }
     insertItems[index].run(editor); setMenu(false); rangeRef.current = null;
   };
   const requestInline = () => {
@@ -203,6 +212,7 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
   };
 
   return <>
+    <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden data-testid="image-file-input" onChange={event => { const files = [...(event.target.files ?? [])]; const pos = imagePos.current; event.target.value = ''; imagePos.current = null; if (files.length && pos !== null) onImageFiles(files, pos); }} />
     {!mobile && hasSelection && focused && <div className="writer-selection-tools" style={{ left: position.left, top: position.top + 4 }} role="toolbar" aria-label="書式">
       <select aria-label="ブロックの種類" value={editor.isActive('heading', { level: 3 }) ? 'h3' : editor.isActive('heading', { level: 2 }) ? 'h2' : 'p'} disabled={!canFormat} onChange={event => mutateSelection(() => event.target.value === 'p' ? editor.chain().focus().setParagraph().run() : editor.chain().focus().toggleHeading({ level: Number(event.target.value.slice(1)) as 2 | 3 }).run())}>
         <option value="p">本文</option><option value="h2">見出し2</option><option value="h3">見出し3</option>

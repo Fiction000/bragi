@@ -289,7 +289,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     loading.current = false;
   }, [apiBase, editor, save]);
   useEffect(() => { fetch(`${apiBase}/api/targets`).then(r => r.json()).then((items: Target[]) => { setTargets(items); if (items[0]) void load(items[0].id); }); }, [apiBase, load]);
-  useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }; const inject = (quote: string, replacement: string) => { const range = locateQuote(editor.state.doc, quote); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; }, [editor]);
+  useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string, occurrence?: number) => boolean }; const inject = (quote: string, replacement: string, occurrence?: number) => { const range = locateQuote(editor.state.doc, quote, occurrence); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; }, [editor]);
   useEffect(() => {
     const viewport = window.visualViewport;
     const syncViewport = () => {
@@ -546,11 +546,10 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     editor.commands.setContent(previous, { contentType: 'markdown', emitUpdate: true });
     setBulkResult('置換を元に戻しました。');
   };
-  const scrollEditorQuote = (quote: string, occurrence?: number) => {
-    const range = locateQuote(editor.state.doc, quote, occurrence);
-    if (!range) return;
-    const node = editor.view.nodeDOM(range.from);
-    const anchor = node instanceof HTMLElement ? node : node?.parentElement;
+  const scrollEditorTo = (pos: number) => {
+    if (pos < 0 || pos > editor.state.doc.content.size) return;
+    const node = editor.view.domAtPos(pos).node;
+    const anchor = node instanceof HTMLElement ? node : node.parentElement;
     const block = anchor?.closest('p,h1,h2,h3,li,blockquote') ?? anchor;
     if (!block) return;
     const target = block.getBoundingClientRect();
@@ -567,7 +566,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     const editorQuote = searchQuote(hit.text);
     const occurrence = search.matches.slice(0, searchFocusIndex.current).filter(match => searchQuote(match.text) === editorQuote).length + 1;
     setSheet('search'); setExpanded(true);
-    requestAnimationFrame(() => scrollEditorQuote(editorQuote, occurrence));
+    requestAnimationFrame(() => { const range = locateQuote(editor.state.doc, editorQuote, occurrence); if (range) scrollEditorTo(range.from); });
   };
   const focusNextSuggestion = () => {
     const pending = suggestions.filter(item => item.status === 'pending');
@@ -575,7 +574,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     suggestionFocusIndex.current = (suggestionFocusIndex.current + 1) % pending.length;
     const next = pending[suggestionFocusIndex.current];
     setSheet('suggestions'); setExpanded(true);
-    requestAnimationFrame(() => scrollEditorQuote(next.quote));
+    requestAnimationFrame(() => { const live = suggestionsFor(editor).find(item => item.id === next.id); if (live) scrollEditorTo(live.from); });
   };
   const original = blocks(source), edited = blocks(draft.markdown), count = changed(original, edited);
   const inlineAnchor = inlineRange || inlineError ? editor.view.coordsAtPos(Math.min(editor.state.doc.content.size, Math.max(0, inlineRange?.from ?? editor.state.selection.from))) : null;

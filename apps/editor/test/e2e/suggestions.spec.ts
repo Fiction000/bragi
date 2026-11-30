@@ -180,7 +180,7 @@ test('suggestion next expands the peek and keeps its quote above the sheet', asy
   await writeFile(path.join(run, 'editor-targets.json'), json(listing));
   const quote = 'Target sentence near the end.';
   const filler = Array.from({ length: 24 }, (_, index) => `Filler paragraph ${index + 1}.`).join('\n\n');
-  await writeFile(path.join(run, '05_final/suggestion-next.md'), `# Suggestion next\n\n${filler}\n\n${quote}\n`);
+  await writeFile(path.join(run, '05_final/suggestion-next.md'), `# Suggestion next\n\nEarly words. ${quote}\n\n${filler}\n\nLead words before the target. ${quote}\n`);
   const server = await createEditorServer({ run, port: 0 });
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
@@ -188,7 +188,7 @@ test('suggestion next expands the peek and keeps its quote above the sheet', asy
     await page.goto(`${origin}/?__test=1`);
     await expect(page.locator('.ProseMirror')).toContainText(quote);
     await page.waitForFunction(() => typeof (window as Window & { __bragiInjectSuggestion?: unknown }).__bragiInjectSuggestion === 'function');
-    expect(await page.evaluate((text) => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.(text, 'Revised sentence.') ?? false, quote)).toBe(true);
+    expect(await page.evaluate((text) => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string, occurrence?: number) => boolean }).__bragiInjectSuggestion?.(text, 'Revised sentence.', 2) ?? false, quote)).toBe(true);
     const peek = page.locator('.suggestion-sheet-peek');
     await expect(peek).toBeVisible();
     await expect(peek.locator('[aria-label="提案を閉じる"]')).toHaveCount(0);
@@ -196,7 +196,7 @@ test('suggestion next expands the peek and keeps its quote above the sheet', asy
     await expect(page.locator('.suggestion-list.is-open')).toBeVisible();
     await expect(peek.locator('[aria-label="提案を閉じる"]').last()).toBeVisible();
     await page.waitForFunction((text) => {
-      const quoteElement = [...document.querySelectorAll('.ProseMirror p')].find(element => element.textContent?.includes(text));
+      const quoteElement = [...document.querySelectorAll('.ProseMirror p')].find(element => element.textContent?.startsWith('Lead words before the target.') && element.textContent.includes(text));
       const sheet = document.querySelector('.suggestion-list');
       return Boolean(quoteElement && sheet && sheet.classList.contains('is-open') && quoteElement.getBoundingClientRect().top >= 56 && quoteElement.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top);
     }, quote);

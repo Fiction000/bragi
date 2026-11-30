@@ -31,7 +31,9 @@ test('20 the home screen is a read-only list, one row per article, and sends no 
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
   await expect(page.getByRole('columnheader')).toHaveText(['題名', '媒体', '段階', '待ち先', '未決', '期限', 'PR', '開く']);
   const rows = page.locator('tbody tr[data-slug]');
-  await expect(rows).toHaveCount(8);
+  await expect(page.locator('tbody tr[data-slug]')).toHaveCount(8);
+  await expect(page.locator('.draft-cards')).toHaveCSS('display', 'none');
+  await expect(page.locator('.dash table')).toHaveCSS('display', 'table');
   const publishedToggle = page.getByLabel('公開済みも表示');
   await expect(publishedToggle).not.toBeChecked();
   await expect(stageRow(page, 'override-sample')).toHaveCount(0);

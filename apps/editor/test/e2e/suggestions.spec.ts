@@ -22,11 +22,37 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await page.goto(`${origin}/?__test=1`);
     const editor = page.locator('.ProseMirror');
     await expect(editor).toContainText('Keep this paragraph.');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const hiddenMobileClasses = await page.evaluate(() => ['mobile-menu-trigger', 'mobile-editor-menu', 'suggestion-sheet-peek', 'search-sheet-peek', 'review-sheet-peek'].map(className => { const element = document.createElement('div'); element.className = className; document.body.append(element); const display = getComputedStyle(element).display; element.remove(); return display; }));
+    expect(hiddenMobileClasses).toEqual(['none', 'none', 'none', 'none', 'none']);
     await page.waitForFunction(() => typeof (window as Window & { __bragiInjectSuggestion?: unknown }).__bragiInjectSuggestion === 'function');
     const injected = await page.evaluate(() => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.('Replace this phrase.', 'Use this wording.') ?? false);
     expect(injected).toBe(true);
     await expect(page.locator('.suggestion-deleted')).toHaveText('Replace this phrase.');
     await expect(page.locator('.suggestion-inserted')).toHaveText('Use this wording.');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.suggestion-list')).toBeVisible();
+    await expect(page.locator('.suggestion-list')).toBeVisible();
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await page.getByRole('button', { name: '検索・置換', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: '検索・置換' })).toBeVisible();
+    await expect(page.locator('.suggestion-list')).toHaveCount(0);
+    await page.getByRole('button', { name: '検索・置換を展開' }).click();
+    await page.getByLabel('検索語').fill('Replace');
+    await page.getByRole('button', { name: '検索・置換を折りたたむ' }).click();
+    await page.locator('.search-sheet-peek').getByRole('button', { name: '次へ' }).click();
+    await expect(page.locator('.search-replace')).not.toHaveClass(/is-collapsed/);
+    const quoteAboveSearch = await page.evaluate(() => { const quote = document.querySelector('.ProseMirror p')!.getBoundingClientRect(); const sheet = document.querySelector('.search-replace')!.getBoundingClientRect(); return quote.top >= 0 && quote.bottom < sheet.top; });
+    expect(quoteAboveSearch).toBeTruthy();
+    await page.keyboard.press('Escape');
+    await page.locator('.doc-title').click();
+    await expect(page.getByRole('dialog', { name: /原稿を開く/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: /原稿を開く/ })).toHaveCount(0);
+    await expect(page.locator('.suggestion-list')).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 900 });
 
     await editor.locator('p').nth(1).click();
     await page.keyboard.press('End');

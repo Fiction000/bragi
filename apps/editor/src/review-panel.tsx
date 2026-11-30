@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
 type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
@@ -23,17 +23,18 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const section = sections.find(item => item.section_id === sectionId) ?? sections[0];
   const endpoint = `${apiBase}/api/reviews`;
   const url = (route: string) => `${endpoint}${route}${route.includes('?') ? '&' : '?'}target=${encodeURIComponent(targetId)}`;
-  const focusFinding = (id: string) => {
+  const focusFinding = useCallback((id: string) => {
     const card = findingNodes.current.get(id);
     if (!card) return;
     setFocusedFinding(id);
-    onAnchorFocus(id);
-    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (window.matchMedia('(max-width: 900px)').matches && !mobileOpen) {
+      onMobileOpenChange(true);
+      requestAnimationFrame(() => onAnchorFocus(id));
+    } else onAnchorFocus(id);
+    if (!window.matchMedia('(max-width: 900px)').matches) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     card.focus({ preventScroll: true });
-  };
-  useEffect(() => { if (mobileOpen && focusedFinding) onAnchorFocus(focusedFinding); }, [mobileOpen, focusedFinding, onAnchorFocus]);
-  useEffect(() => { if (!mobileOpen) return; const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onMobileOpenChange(false); }; window.addEventListener('keydown', onKeyDown); return () => window.removeEventListener('keydown', onKeyDown); }, [mobileOpen, onMobileOpenChange]);
-  useEffect(() => { onFocusFindingReady(focusFinding); return () => onFocusFindingReady(() => {}); }, [onFocusFindingReady]);
+  }, [mobileOpen, onAnchorFocus, onMobileOpenChange]);
+  useEffect(() => { onFocusFindingReady(focusFinding); return () => onFocusFindingReady(() => {}); }, [focusFinding, onFocusFindingReady]);
   const request = async (route: string, body?: unknown) => {
     const response = await fetch(url(route), body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const data = await response.json();

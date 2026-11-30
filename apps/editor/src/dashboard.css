@@ -1,3 +1,4 @@
+.draft-cards{display:none}
 .dash{max-width:1180px;margin:0 auto;padding:40px 24px 80px;font-size:14px}
 .dash header{display:flex;align-items:baseline;justify-content:space-between;border-bottom:1px solid #D8D1C5;padding-bottom:14px;margin-bottom:8px}
 .dash h1{font:500 24px 'Noto Serif JP',serif;margin:0}.dash-meta{margin:0;color:#746E64;font-size:12px}

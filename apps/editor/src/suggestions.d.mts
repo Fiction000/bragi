@@ -22,6 +22,6 @@ export function addSuggestion(editor: Editor, suggestion: Suggestion): void;
 export function rejectSuggestion(editor: Editor, id: string): void;
 export function acceptSuggestion(editor: Editor, id: string): boolean;
 export function suggestionsFor(editor: Editor): Suggestion[];
-export function locateQuote(doc: import('@tiptap/pm/model').Node, quote: string): { from: number; to: number } | null;
+export function locateQuote(doc: import('@tiptap/pm/model').Node, quote: string, occurrence?: number): { from: number; to: number } | null;
 export function serializeSuggestions(doc: import('@tiptap/pm/model').Node, suggestions: Suggestion[]): Record<string, unknown>[];
 export function restoreSuggestions(doc: import('@tiptap/pm/model').Node, saved: unknown): Suggestion[];

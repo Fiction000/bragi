@@ -108,7 +108,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await mobilePage.getByRole('button', { name: '編集メニュー' }).click();
     await mobilePage.getByRole('button', { name: 'この範囲をレビュー' }).click();
     await expect(mobilePage.locator('.review-panel.is-open')).toBeVisible();
-    await mobilePage.locator('.review-panel>header').getByRole('button', { name: 'レビューを閉じる' }).click();
+    await mobilePage.locator('.review-sheet-peek').getByRole('button', { name: 'レビューを閉じる' }).click();
     await expect(mobilePage.locator('.review-panel.is-open')).toHaveCount(0);
     await mobilePage.locator('.review-sheet-peek').getByRole('button', { name: '次へ' }).click();
     await expect(mobilePage.locator('.review-panel.is-open')).toBeVisible();

@@ -34,7 +34,6 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await page.setViewportSize({ width: 390, height: 844 });
     await page.keyboard.press('Escape');
     await expect(page.locator('.suggestion-list')).toBeVisible();
-    await expect(page.locator('.suggestion-list')).toBeVisible();
     await page.getByRole('button', { name: '編集メニュー' }).click();
     await page.getByRole('button', { name: '検索・置換', exact: true }).click();
     await expect(page.getByRole('dialog', { name: '検索・置換' })).toBeVisible();
@@ -42,6 +41,9 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await page.getByRole('button', { name: '検索・置換を展開' }).click();
     await page.getByLabel('検索語').fill('Replace');
     await page.getByRole('button', { name: '検索・置換を折りたたむ' }).click();
+    await editor.locator('p').first().click({ timeout: 3000 });
+    await expect.poll(() => page.evaluate(() => document.activeElement?.classList.contains('ProseMirror'))).toBe(true);
+    await expect(page.getByRole('dialog', { name: '検索・置換' })).toBeVisible();
     await page.locator('.search-sheet-peek').getByRole('button', { name: '次へ' }).click();
     await expect(page.locator('.search-replace')).not.toHaveClass(/is-collapsed/);
     const quoteAboveSearch = await page.evaluate(() => { const quote = document.querySelector('.ProseMirror p')!.getBoundingClientRect(); const sheet = document.querySelector('.search-replace')!.getBoundingClientRect(); return quote.top >= 0 && quote.bottom < sheet.top; });
@@ -52,6 +54,18 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: /原稿を開く/ })).toHaveCount(0);
     await expect(page.locator('.suggestion-list')).toBeVisible();
+    await page.locator('.doc-title').click();
+    const suggestionPeek = await page.getByRole('button', { name: '提案を開く' }).boundingBox();
+    expect(suggestionPeek).not.toBeNull();
+    await page.mouse.click(suggestionPeek!.x + suggestionPeek!.width / 2, suggestionPeek!.y + suggestionPeek!.height / 2);
+    await expect(page.locator('.suggestion-list.is-open')).toHaveCount(0);
+    await expect(page.getByRole('dialog', { name: /原稿を開く/ })).toHaveCount(0);
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await expect(page.locator('.mobile-editor-menu')).toBeVisible();
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await expect(page.locator('.mobile-editor-menu')).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('.mobile-editor-menu')).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 900 });
 
     await editor.locator('p').nth(1).click();
@@ -108,6 +122,42 @@ test('switching targets immediately after acceptance saves markdown and suggesti
     const saved = await (await page.request.get(`${origin}/api/drafts/suggestion-sample`)).json();
     expect(saved.state.markdown).toBe('# Suggestion sample\n\nUse this wording.\n');
     expect(saved.suggestions).toEqual([]);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('search next navigates each repeated match in formatted text', async ({ page }) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-search-navigation-e2e-'));
+  const run = path.join(tmp, 'run');
+  await cp(fixture, run, { recursive: true });
+  const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
+  listing.targets = [{ id: 'search-sample', title: 'Search sample', medium: 'Synthetic', version: 'test', source: '05_final/search-sample.md' }];
+  await writeFile(path.join(run, 'editor-targets.json'), json(listing));
+  const filler = Array.from({ length: 24 }, (_, index) => `Filler paragraph ${index + 1}.`).join('\n\n');
+  await writeFile(path.join(run, '05_final/search-sample.md'), `# Search sample\n\nphrase first\n\n${filler}\n\n**phrase second**\n`);
+  const server = await createEditorServer({ run, port: 0 });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${origin}/?__test=1`);
+    await expect(page.locator('.ProseMirror')).toContainText('phrase second');
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await page.getByRole('button', { name: '検索・置換', exact: true }).click();
+    await page.getByRole('button', { name: '検索・置換を展開' }).click();
+    await page.getByLabel('検索語').fill('phrase');
+    await expect(page.locator('.search-sheet-peek')).toContainText('2件');
+    const next = page.locator('.search-sheet-peek').getByRole('button', { name: '次へ' });
+    await next.click();
+    await page.waitForFunction(() => { const match = [...document.querySelectorAll('.ProseMirror p')].find(element => element.textContent?.includes('phrase first')); const sheet = document.querySelector('.search-replace'); return Boolean(match && sheet && match.getBoundingClientRect().top >= 56 && match.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top); });
+    await next.click();
+    await page.getByLabel('検索語').fill('**phrase second**');
+    await expect(page.locator('.search-sheet-peek')).toContainText('1件');
+    await next.click();
+    await page.waitForFunction(() => { const match = [...document.querySelectorAll('.ProseMirror p')].find(element => element.textContent?.includes('phrase second')); const sheet = document.querySelector('.search-replace'); return Boolean(match && sheet && match.getBoundingClientRect().top >= 56 && match.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top); }, undefined, { timeout: 4000 });
+    const firstTop = await page.locator('.ProseMirror p').filter({ hasText: 'phrase first' }).evaluate(element => element.getBoundingClientRect().top);
+    expect(firstTop).toBeLessThan(0);
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(tmp, { recursive: true, force: true });

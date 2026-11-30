@@ -79,8 +79,8 @@ export function suggestionsFor(editor) {
   return suggestionKey.getState(editor.state) ?? [];
 }
 
-export function locateQuote(doc, quote) {
-  if (typeof quote !== 'string' || quote.length === 0) return null;
+export function locateQuote(doc, quote, occurrence) {
+  if (typeof quote !== 'string' || quote.length === 0 || occurrence !== undefined && (!Number.isInteger(occurrence) || occurrence < 1)) return null;
   const text = [], positions = [];
   let previousParent = null;
   doc.descendants((node, pos, parent) => {
@@ -107,7 +107,7 @@ export function locateQuote(doc, quote) {
     }
     offset += 1;
   }
-  return found.length === 1 ? found[0] : null;
+  return occurrence === undefined ? (found.length === 1 ? found[0] : null) : found[occurrence - 1] ?? null;
 }
 
 export function serializeSuggestions(doc, suggestions) {

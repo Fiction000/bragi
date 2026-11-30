@@ -6,7 +6,7 @@ import WriterToolbar from './toolbar';
 import { LanguageCodeBlockExtension } from './code-block';
 import { Markdown } from '@tiptap/markdown';
 import { Extension, type Editor } from '@tiptap/core';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { changedBlockIndices, randomUUID } from './model';
 import { apiBase as routeApiBase, setConfirmLeave } from './base';
@@ -35,6 +35,7 @@ const reducer = (m: Model, e: Event): Model => {
 };
 const statuses: Record<Save, string> = { clean: '保存済み', dirty: '', saving: '保存中…', saved: '保存済み', failed: '保存できませんでした', conflict: 'ファイルが別の場所で変更されました', backupFailed: '変更をこのMacに保持できませんでした' };
 const norm = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
+const searchQuote = (value: string) => value.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/(`+)(.+?)\1/g, '$2').replace(/(^|\s)([*_~])([^*_~]+)\2(?=$|\s)/g, '$1$3').replace(/^#{1,6}\s+|^>\s+/gm, '');
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
 type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
 type InlineRange = { from: number; to: number; quote: string; context_before: string; context_after: string; occurrence: number };
@@ -161,8 +162,12 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const [suggestions, setSuggestions] = useState<ReturnType<typeof suggestionsFor>>([]);
   const [reviewApplyBusy, setReviewApplyBusy] = useState(false);
   const reviewApplyBusyRef = useRef(false);
+  const reviewAnchorsRef = useRef(reviewAnchors);
+  reviewAnchorsRef.current = reviewAnchors;
   const publishReviewAnchors = useCallback((anchors: ReviewAnchor[]) => setReviewAnchors(anchors), []);
   const setReviewFindingFocus = useCallback((focus: (id: string) => void) => { reviewFindingFocus.current = focus; }, []);
+  const focusReviewAnchor = useCallback((id: string) => { const anchor = reviewAnchorsRef.current.find(item => item.findingId === id); if (!anchor) return; document.querySelector<HTMLElement>(`.review-anchor-widget[aria-label="指摘 ${anchor.number}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, []);
+  const setReviewOpen = useCallback((open: boolean) => { setSheet(open ? 'review' : 'none'); setExpanded(open); }, []);
   const [plusTops, setPlusTops] = useState<{ index: number; top: number }[]>([]);
   const [activeBlock, setActiveBlock] = useState(-1);
   const [inlineRange, setInlineRange] = useState<InlineRange>();
@@ -175,7 +180,20 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const [focusedSuggestion, setFocusedSuggestion] = useState('');
   const [readonly, setReadonly] = useState(false);
   const [switcher, setSwitcher] = useState(false);
-  const [bulkOpen, setBulkOpen] = useState(false);
+  const [sheet, setSheet] = useState<'none' | 'review' | 'suggestions' | 'search' | 'menu'>('none');
+  const sheetRef = useRef(sheet); sheetRef.current = sheet;
+  const [expanded, setExpanded] = useState(false);
+  const searchFocusIndex = useRef(-1);
+  const suggestionFocusIndex = useRef(-1);
+  const [headerHidden, setHeaderHidden] = useState(false);
+  const lastScrollY = useRef(0);
+  useEffect(() => {
+    lastScrollY.current = window.scrollY;
+    const onScroll = () => { const next = window.scrollY; setHeaderHidden(next > 72 && next > lastScrollY.current); if (next <= 72) setHeaderHidden(false); lastScrollY.current = next; };
+    const onPointerMove = (event: PointerEvent) => { if (event.clientY <= 24) setHeaderHidden(false); };
+    window.addEventListener('scroll', onScroll, { passive: true }); window.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => { window.removeEventListener('scroll', onScroll); window.removeEventListener('pointermove', onPointerMove); };
+  }, []);
   const [searchText, setSearchText] = useState('');
   const [replaceText, setReplaceText] = useState('');
   const [bulkOptions, setBulkOptions] = useState({ caseSensitive: false, wordBoundary: false, regex: false, excludeCode: true });
@@ -250,7 +268,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     if (!r.ok) return;
     const data = await r.json();
     readonlyReviewApplied.current = false;
-    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); setBulkOpen(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
+    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
     trailingNewlines.current = data.state.markdown.match(/\n*$/)?.[0] ?? '';
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
     const parsed = editor?.markdown?.parse(data.sourceMarkdown);
@@ -271,7 +289,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     loading.current = false;
   }, [apiBase, editor, save]);
   useEffect(() => { fetch(`${apiBase}/api/targets`).then(r => r.json()).then((items: Target[]) => { setTargets(items); if (items[0]) void load(items[0].id); }); }, [apiBase, load]);
-  useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }; const inject = (quote: string, replacement: string) => { const range = locateQuote(editor.state.doc, quote); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; }, [editor]);
+  useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string, occurrence?: number) => boolean }; const inject = (quote: string, replacement: string, occurrence?: number) => { const range = locateQuote(editor.state.doc, quote, occurrence); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; }, [editor]);
   useEffect(() => {
     const viewport = window.visualViewport;
     const syncViewport = () => {
@@ -296,11 +314,13 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       if (e.isComposing || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const inField = target?.matches('input, textarea, [contenteditable="true"]') && !target.closest('.ProseMirror');
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); cancelInlineRequest(); setBulkOpen(false); setSwitcher(true); return; }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); cancelInlineRequest(); if (!readonlyRef.current && currentTarget.current) { setSwitcher(false); setBulkOpen(true); } return; }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); cancelInlineRequest(); setSheet('none'); setExpanded(false); setSwitcher(true); return; }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); cancelInlineRequest(); if (!readonlyRef.current && currentTarget.current) { setSwitcher(false); setSheet('search'); setExpanded(true); } return; }
       if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
         if (inlineRange || inlineError || inlineBusy) { e.preventDefault(); cancelInlineRequest(); return; }
-        if (switcher || bulkOpen) { setSwitcher(false); setBulkOpen(false); return; }
+        if (switcher) { e.preventDefault(); setSwitcher(false); return; }
+        if (sheet === 'search') { e.preventDefault(); setSheet('none'); setExpanded(false); return; }
+        if (sheet !== 'none') { e.preventDefault(); setSheet('none'); setExpanded(false); return; }
       }
       if (inField) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
@@ -309,16 +329,26 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       if (!focusedSuggestion || !suggestions.some(item => item.id === focusedSuggestion && item.status === 'pending')) return;
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' || e.key === 'Tab' && target?.closest('.ProseMirror')) {
         e.preventDefault(); acceptSuggestionFromPanel(focusedSuggestion);
-      } else if (e.key === 'Escape') {
-        e.preventDefault(); rejectSuggestionFromPanel(focusedSuggestion);
       }
     };
     window.addEventListener('keydown', fn);
     return () => window.removeEventListener('keydown', fn);
-  }, [editor, inlineRange, inlineError, inlineBusy, focusedSuggestion, suggestions, switcher, bulkOpen, reviewApplyBusy]);
+  }, [editor, inlineRange, inlineError, inlineBusy, focusedSuggestion, suggestions, switcher, sheet, reviewApplyBusy]);
   useEffect(() => {
     if (!editor) return;
     const fn = (e: KeyboardEvent) => {
+      const shortcut = e.key.toLowerCase();
+      if (!e.isComposing && e.keyCode !== 229 && !e.defaultPrevented && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (shortcut === 'k' || shortcut === 'b')) {
+        const selection = window.getSelection();
+        const root = editor.view.dom;
+        if (selection?.anchorNode && selection.focusNode && root.contains(selection.anchorNode) && root.contains(selection.focusNode)) {
+          const anchor = editor.view.posAtDOM(selection.anchorNode, selection.anchorOffset);
+          const head = editor.view.posAtDOM(selection.focusNode, selection.focusOffset);
+          if (anchor !== editor.state.selection.anchor || head !== editor.state.selection.head) {
+            editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, anchor, head)));
+          }
+        }
+      }
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.defaultPrevented || e.altKey) return;
       if (e.isComposing || e.keyCode === 229 || readonlyRef.current || !editor.isEditable) {
         e.stopImmediatePropagation();
@@ -480,8 +510,10 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   useEffect(() => { if (!editor) return; const f = () => setFocusTick(t => t + 1); editor.on('focus', f); editor.on('blur', f); editor.on('selectionUpdate', f); return () => { editor.off('focus', f); editor.off('blur', f); editor.off('selectionUpdate', f); }; }, [editor]);
   const caretBlock = editor && !editor.isDestroyed && editor.isFocused ? editor.state.selection.$from.index(0) : -1;
 
-  const search = bulkOpen ? findReplacements(draft.markdown, searchText, { ...bulkOptions, replacement: replaceText }) : { matches: [], error: '' };
+  useEffect(() => { const onResize = () => { if (window.innerWidth > 900 && sheet !== 'none' && sheet !== 'search') { setSheet('none'); setExpanded(false); } }; window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize); }, [sheet]);
+  const search = sheet === 'search' ? findReplacements(draft.markdown, searchText, { ...bulkOptions, replacement: replaceText }) : { matches: [], error: '' };
   const hitIdentity = JSON.stringify([target?.id ?? '', search.matches.map(({ start, end, text }) => [start, end, text])]);
+  useEffect(() => { searchFocusIndex.current = -1; }, [hitIdentity]);
   useEffect(() => { if (selectedHitsIdentity.current === hitIdentity) return; selectedHitsIdentity.current = hitIdentity; setSelectedHits(search.matches.map(() => true)); }, [hitIdentity]);
   const checkedHits = selectedHitsIdentity.current === hitIdentity && selectedHits.length === search.matches.length ? selectedHits : search.matches.map(() => true);
   if (targets.length === 0) return <main className="empty"><header>原稿</header><p>直す原稿はありません</p></main>;
@@ -514,10 +546,40 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     editor.commands.setContent(previous, { contentType: 'markdown', emitUpdate: true });
     setBulkResult('置換を元に戻しました。');
   };
+  const scrollEditorTo = (pos: number) => {
+    if (pos < 0 || pos > editor.state.doc.content.size) return;
+    const node = editor.view.domAtPos(pos).node;
+    const anchor = node instanceof HTMLElement ? node : node.parentElement;
+    const block = anchor?.closest('p,h1,h2,h3,li,blockquote') ?? anchor;
+    if (!block) return;
+    const target = block.getBoundingClientRect();
+    const top = document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0;
+    const sheetElement = sheetRef.current === 'search' ? document.querySelector('.search-replace') : sheetRef.current === 'suggestions' ? document.querySelector('.suggestion-list') : sheetRef.current === 'review' ? document.querySelector('.review-sheet') : null;
+    const sheetTop = sheetElement?.getBoundingClientRect().top ?? window.innerHeight;
+    const delta = target.top < top ? target.top - top - 12 : target.bottom > sheetTop ? target.bottom - sheetTop + 12 : 0;
+    if (delta !== 0) window.scrollBy({ top: delta, behavior: 'smooth' });
+  };
+  const focusNextSearchHit = () => {
+    if (!search.matches.length) return;
+    searchFocusIndex.current = (searchFocusIndex.current + 1) % search.matches.length;
+    const hit = search.matches[searchFocusIndex.current];
+    const editorQuote = searchQuote(hit.text);
+    const occurrence = search.matches.slice(0, searchFocusIndex.current).filter(match => searchQuote(match.text) === editorQuote).length + 1;
+    setSheet('search'); setExpanded(true);
+    requestAnimationFrame(() => { const range = locateQuote(editor.state.doc, editorQuote, occurrence); if (range) scrollEditorTo(range.from); });
+  };
+  const focusNextSuggestion = () => {
+    const pending = suggestions.filter(item => item.status === 'pending');
+    if (!pending.length) return;
+    suggestionFocusIndex.current = (suggestionFocusIndex.current + 1) % pending.length;
+    const next = pending[suggestionFocusIndex.current];
+    setSheet('suggestions'); setExpanded(true);
+    requestAnimationFrame(() => { const live = suggestionsFor(editor).find(item => item.id === next.id); if (live) scrollEditorTo(live.from); });
+  };
   const original = blocks(source), edited = blocks(draft.markdown), count = changed(original, edited);
   const inlineAnchor = inlineRange || inlineError ? editor.view.coordsAtPos(Math.min(editor.state.doc.content.size, Math.max(0, inlineRange?.from ?? editor.state.selection.from))) : null;
-  return <main className="app">
-    <header className="top"><button className="doc-title" onClick={() => { setBulkOpen(false); setSwitcher(true); }}>{target.title}　／　{target.medium}・{target.version}</button><button type="button" className="search-replace-open" disabled={readonly} onClick={() => { if (!readonlyRef.current) { setSwitcher(false); setBulkOpen(true); } }}>検索・置換　⌘⇧H</button>{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>一覧へ</a>}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statuses[model.save]}</span></header>
+  return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}　／　{target.medium}・{target.version}</button><button type="button" className="search-replace-open" disabled={readonly} onClick={() => { if (!readonlyRef.current) { setSwitcher(false); setSheet('search'); setExpanded(true); } }}>検索・置換　⌘⇧H</button>{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>一覧へ</a>}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statuses[model.save]}</span><button type="button" className="mobile-menu-trigger" aria-label="編集メニュー" aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{sheet === 'menu' && <nav className="mobile-editor-menu" aria-label="編集メニュー"><button type="button" disabled={readonly} onClick={() => { searchFocusIndex.current = -1; setSheet('search'); setExpanded(false); }}>検索・置換</button><button type="button" onClick={() => { setSheet('review'); setExpanded(true); }}>この範囲をレビュー</button>{suggestions.length > 0 && <button type="button" onClick={() => { setSheet('suggestions'); setExpanded(false); }}>提案 {suggestions.filter(item => item.status === 'pending').length}件</button>}<button type="button" disabled={readonly || model.finish === 'finishing' || model.finish === 'finished'} onClick={() => { setSheet('none'); setExpanded(false); void finish(); }}>直し終えた</button></nav>}</header>
     {readonly && <p className="unsupported">この原稿には、この画面で保てない書式があります。</p>}
     {model.save === 'failed' && <aside className="error"><strong>保存できませんでした</strong><p>変更はこのMacに保持されています。</p><button onClick={() => void save()}>再試行</button></aside>}
     {model.save === 'backupFailed' && <aside className="error"><strong>変更をこのMacに保持できませんでした</strong><p>このページを閉じないでください。</p></aside>}
@@ -525,17 +587,17 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     {model.finish === 'finishFailed' && <aside className="error"><strong>完了を記録できませんでした</strong><button onClick={() => void finish()}>再試行</button></aside>}
     {model.finish === 'finished' ? <section className="completion"><h1>直し終えました</h1><p>編集版を保存しました。</p><p>元の原稿も残っています。</p><p>変更 {(state.current as State & { changedBlocks?: number }).changedBlocks ?? count}か所　理由 {draft.notes.length}件</p>{targets.find(x => !x.finished) && <article className="next"><h2>{targets.find(x => !x.finished)?.title}</h2><p>{targets.find(x => !x.finished)?.medium}・{targets.find(x => !x.finished)?.version}</p><button onClick={() => void switchTo(targets.find(x => !x.finished)!.id)}>次の原稿を開く</button></article>}</section> : <>
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
-      {suggestions.length > 0 && <div className="suggestion-list" aria-label="インライン提案">{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>捨てる</button></article>)}</div>}
+      {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label="インライン提案"><div className="suggestion-sheet-peek"><span>提案 {suggestions.filter(item => item.status === 'pending').length}件</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>次へ</button><button type="button" aria-label={sheet === 'suggestions' && expanded ? '提案を閉じる' : '提案を開く'} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{sheet === 'suggestions' && expanded ? '閉じる' : '開く'}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>捨てる</button></article>)}</div>}
       <EditorContent editor={editor} />
       <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} />
       {(inlineRange || inlineError) && inlineAnchor && <form className="inline-request" role="dialog" aria-label="インライン依頼" style={{ left: Math.max(8, Math.min(inlineAnchor.left, window.innerWidth - 360)), top: Math.min(inlineAnchor.bottom + 8, window.innerHeight - 190) }} onSubmit={event => { event.preventDefault(); void sendInlineRequest(); }}><header><strong>⌘K で依頼</strong><button type="button" aria-label="閉じる" onClick={cancelInlineRequest}>×</button></header>{inlineRange && <><p><q>{inlineRange.quote}</q></p><label>依頼<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} placeholder="短くして" disabled={inlineBusy} /></label></>}{inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}{inlineBusy && <p role="status">提案を作成中…</p>}{inlineRange && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>送る</button>}</form>}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button disabled={readonly || inlineBusy || model.finish === 'finishing'} onClick={() => void finish()}>直し終えた</button></div></div>
-      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <div className="review-sheet"><ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} mobileOpen={sheet === 'review' && expanded} onMobileOpenChange={setReviewOpen} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} /></div>
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label="原稿を開く　⌘O"><h2>原稿を開く　⌘O</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{item.medium}・{item.version}</small></button>)}</section></div>}
-    {bulkOpen && !readonly && <div className="switcher-backdrop search-replace-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setBulkOpen(false); }}><section className="search-replace" role="dialog" aria-modal="true" aria-label="検索・置換"><header><h2>検索・置換</h2><button type="button" onClick={() => setBulkOpen(false)} aria-label="閉じる">閉じる</button></header><label>検索語<input autoFocus value={searchText} onChange={e => { setSearchText(e.target.value); setBulkResult(''); }} /></label><label>置換後<input value={replaceText} onChange={e => { setReplaceText(e.target.value); setBulkResult(''); }} /></label><fieldset><legend>検索オプション</legend><label><input type="checkbox" checked={bulkOptions.caseSensitive} onChange={e => { setBulkOptions(o => ({ ...o, caseSensitive: e.target.checked })); setBulkResult(''); }} />大文字小文字を区別</label><label><input type="checkbox" checked={bulkOptions.wordBoundary} onChange={e => { setBulkOptions(o => ({ ...o, wordBoundary: e.target.checked })); setBulkResult(''); }} />単語単位</label><label><input type="checkbox" checked={bulkOptions.regex} onChange={e => { setBulkOptions(o => ({ ...o, regex: e.target.checked })); setBulkResult(''); }} />正規表現</label><label><input type="checkbox" checked={bulkOptions.excludeCode} onChange={e => { setBulkOptions(o => ({ ...o, excludeCode: e.target.checked })); setBulkResult(''); }} />コード部分を除外</label></fieldset>{search.error && <p className="search-error" role="alert">正規表現エラー：{search.error}</p>}<p className="search-count">該当 {search.matches.length} 件</p><ol className="search-hits">{search.matches.map((match, i) => { const context = previewContext(draft.markdown, match); return <li key={`${match.start}-${match.end}`}><label><input type="checkbox" aria-label={`置換候補 ${i + 1}`} checked={checkedHits[i] ?? true} onChange={e => setSelectedHits(search.matches.map((_, index) => index === i ? e.target.checked : (checkedHits[index] ?? true)))} /><span className="search-context">{context.before}<mark>{context.hit}</mark><span className="replacement-preview"> → {match.replacement ?? replaceText}</span>{context.after}</span></label></li>; })}</ol><p role="status" className="bulk-result">{bulkResult}</p><footer><button type="button" disabled={readonly || !checkedHits.some(Boolean) || !!search.error} onClick={applyBulk}>選択した {checkedHits.filter(Boolean).length} 件を置換</button>{bulkUndo.current !== undefined && <button type="button" disabled={readonly} onClick={undoBulk}>元に戻す</button>}</footer></section></div>}
+    {sheet === 'search' && !readonly && <div className={`switcher-backdrop search-replace-backdrop${!expanded ? ' is-collapsed' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) { setSheet('none'); setExpanded(false); } }}><section className={`search-replace${!expanded ? ' is-collapsed' : ''}`} role="dialog" aria-modal="true" aria-label="検索・置換"><div className="search-sheet-peek"><span>検索・置換 {search.matches.length}件</span><button type="button" disabled={!search.matches.length} onClick={focusNextSearchHit}>次へ</button><button type="button" aria-label={!expanded ? '検索・置換を展開' : '検索・置換を折りたたむ'} onClick={() => setExpanded(value => !value)}>{expanded ? '閉じる' : '開く'}</button><button type="button" aria-label="閉じる" onClick={() => { setSheet('none'); setExpanded(false); }}>×</button></div><header><h2>検索・置換</h2><button type="button" onClick={() => { setSheet('none'); setExpanded(false); }} aria-label="閉じる">閉じる</button></header><label>検索語<input autoFocus value={searchText} onChange={e => { setSearchText(e.target.value); setBulkResult(''); }} /></label><label>置換後<input value={replaceText} onChange={e => { setReplaceText(e.target.value); setBulkResult(''); }} /></label><fieldset><legend>検索オプション</legend><label><input type="checkbox" checked={bulkOptions.caseSensitive} onChange={e => { setBulkOptions(o => ({ ...o, caseSensitive: e.target.checked })); setBulkResult(''); }} />大文字小文字を区別</label><label><input type="checkbox" checked={bulkOptions.wordBoundary} onChange={e => { setBulkOptions(o => ({ ...o, wordBoundary: e.target.checked })); setBulkResult(''); }} />単語単位</label><label><input type="checkbox" checked={bulkOptions.regex} onChange={e => { setBulkOptions(o => ({ ...o, regex: e.target.checked })); setBulkResult(''); }} />正規表現</label><label><input type="checkbox" checked={bulkOptions.excludeCode} onChange={e => { setBulkOptions(o => ({ ...o, excludeCode: e.target.checked })); setBulkResult(''); }} />コード部分を除外</label></fieldset>{search.error && <p className="search-error" role="alert">正規表現エラー：{search.error}</p>}<p className="search-count">該当 {search.matches.length} 件</p><ol className="search-hits">{search.matches.map((match, i) => { const context = previewContext(draft.markdown, match); return <li key={`${match.start}-${match.end}`}><label><input type="checkbox" aria-label={`置換候補 ${i + 1}`} checked={checkedHits[i] ?? true} onChange={e => setSelectedHits(search.matches.map((_, index) => index === i ? e.target.checked : (checkedHits[index] ?? true)))} /><span className="search-context">{context.before}<mark>{context.hit}</mark><span className="replacement-preview"> → {match.replacement ?? replaceText}</span>{context.after}</span></label></li>; })}</ol><p role="status" className="bulk-result">{bulkResult}</p><footer><button type="button" disabled={readonly || !checkedHits.some(Boolean) || !!search.error} onClick={applyBulk}>選択した {checkedHits.filter(Boolean).length} 件を置換</button>{bulkUndo.current !== undefined && <button type="button" disabled={readonly} onClick={undoBulk}>元に戻す</button>}</footer></section></div>}
   </main>;
 }

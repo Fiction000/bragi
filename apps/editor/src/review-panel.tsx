@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
 type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
 type Session = { id: string; runId: string; status: string; section_id: string; section_sha: string; result: null | { state: string; findings?: Finding[]; reason?: string }; decisions: { findingId: string; action: string }[]; turns: { message: string; runId: string; status: string }[] };
 type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
 
-export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onApplied, onAnchors, onFocusFindingReady, onApplyBusyChange }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void }) {
+export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, mobileOpen, onMobileOpenChange, onAnchorFocus, onApplied, onAnchors, onFocusFindingReady, onApplyBusyChange }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; mobileOpen: boolean; onMobileOpenChange: (open: boolean) => void; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -23,14 +23,28 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const section = sections.find(item => item.section_id === sectionId) ?? sections[0];
   const endpoint = `${apiBase}/api/reviews`;
   const url = (route: string) => `${endpoint}${route}${route.includes('?') ? '&' : '?'}target=${encodeURIComponent(targetId)}`;
-  const focusFinding = (id: string) => {
+  const focusFinding = useCallback((id: string) => {
     const card = findingNodes.current.get(id);
     if (!card) return;
     setFocusedFinding(id);
-    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const mobile = window.matchMedia('(max-width: 900px)').matches;
+    const scrollCardInPanel = () => {
+      const panel = card.closest<HTMLElement>('.review-panel');
+      if (!panel) return;
+      const panelRect = panel.getBoundingClientRect(), cardRect = card.getBoundingClientRect();
+      const offset = cardRect.top < panelRect.top ? cardRect.top - panelRect.top : cardRect.bottom > panelRect.bottom ? cardRect.bottom - panelRect.bottom : 0;
+      if (offset) panel.scrollTo({ top: panel.scrollTop + offset, behavior: 'smooth' });
+    };
+    if (mobile && !mobileOpen) {
+      onMobileOpenChange(true);
+      requestAnimationFrame(() => { onAnchorFocus(id); scrollCardInPanel(); });
+    } else {
+      onAnchorFocus(id);
+      if (mobile) scrollCardInPanel(); else card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
     card.focus({ preventScroll: true });
-  };
-  useEffect(() => { onFocusFindingReady(focusFinding); return () => onFocusFindingReady(() => {}); }, [onFocusFindingReady]);
+  }, [mobileOpen, onAnchorFocus, onMobileOpenChange]);
+  useEffect(() => { onFocusFindingReady(focusFinding); return () => onFocusFindingReady(() => {}); }, [focusFinding, onFocusFindingReady]);
   const request = async (route: string, body?: unknown) => {
     const response = await fetch(url(route), body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const data = await response.json();
@@ -137,8 +151,9 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     const next = pendingPreviews.find(finding => findings.findIndex(item => item.finding_id === finding.finding_id) > currentIndex) ?? pendingPreviews[0];
     focusFinding(next.finding_id);
   };
-  return <aside className="review-panel" aria-label="エージェントレビュー">
-    <header><span>節レビュー</span><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => setSectionId(event.target.value)}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
+  return <aside className={`review-panel${mobileOpen ? ' is-open' : ''}`} aria-label="エージェントレビュー">
+    <div className="review-sheet-peek"><span>レビュー {pendingPreviews.length}件</span>{pendingPreviews.length > 0 && <button type="button" onClick={focusNext}>次へ</button>}<button type="button" className="review-expand" aria-label={mobileOpen ? 'レビューを閉じる' : 'レビューを開く'} onClick={() => onMobileOpenChange(!mobileOpen)}>{mobileOpen ? '×' : '開く'}</button></div>
+    <header><span>節レビュー</span><button className="review-close" type="button" aria-label="レビューを閉じる" onClick={() => onMobileOpenChange(false)}>×</button><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => setSectionId(event.target.value)}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
     {!session && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>この節をレビュー</button>}
     {session && <><div className="review-meta">基準版 {session.id.slice(0, 8)} · {session.status}</div>
       {!stale && session.result?.state === 'valid' && <nav className="review-navigation" aria-label="提案ナビゲーション"><button type="button" disabled={!pendingPreviews.length} onClick={focusNext}>次へ</button></nav>}

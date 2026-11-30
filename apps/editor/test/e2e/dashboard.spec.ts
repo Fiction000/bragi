@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createEditorServer } from '../../server.mjs';
 process.env.BRAGI_TASK_IDS = String.raw`\bTASK-\d+\b|||\bjob_[0-9a-f]{8}\b`;
 
-const EVIDENCE = process.env.WLE_EVIDENCE_DIR ?? path.resolve('test-results/evidence');
+const EVIDENCE = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results');
 const fixture = path.resolve('../../packages/core/test/fixtures/drafts');
 const infos = (list: Record<string, unknown>[]) => async () => ({ 'example/site': list });
 const fakeGithub = infos([
@@ -31,7 +31,9 @@ test('20 the home screen is a read-only list, one row per article, and sends no 
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
   await expect(page.getByRole('columnheader')).toHaveText(['題名', '媒体', '段階', '待ち先', '未決', '期限', 'PR', '開く']);
   const rows = page.locator('tbody tr[data-slug]');
-  await expect(rows).toHaveCount(8);
+  await expect(page.locator('tbody tr[data-slug]')).toHaveCount(8);
+  await expect(page.locator('.draft-cards')).toHaveCSS('display', 'none');
+  await expect(page.locator('.dash table')).toHaveCSS('display', 'table');
   const publishedToggle = page.getByLabel('公開済みも表示');
   await expect(publishedToggle).not.toBeChecked();
   await expect(stageRow(page, 'override-sample')).toHaveCount(0);
@@ -71,10 +73,17 @@ test('20 the home screen is a read-only list, one row per article, and sends no 
   expect(writes).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByLabel('公開済みも表示')).toBeVisible();
+  await expect(page.locator('.draft-cards [data-slug]')).toHaveCount(8);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  const mobileFilter = await page.getByLabel('公開済みも表示').locator('..').boundingBox();
+  expect(mobileFilter?.height ?? 0).toBeGreaterThanOrEqual(44);
   await mkdir(EVIDENCE, { recursive: true });
-  await page.screenshot({ path: path.join(EVIDENCE, 'dashboard-synthetic-mobile.png'), fullPage: true });
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.screenshot({ path: path.join(EVIDENCE, 'dashboard-synthetic.png'), fullPage: true });
+  await page.screenshot({ path: path.join(EVIDENCE, 'dashboard-390-after.png'), fullPage: false });
+  await page.setViewportSize({ width: 820, height: 1180 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.screenshot({ path: path.join(EVIDENCE, 'dashboard-820-after.png'), fullPage: false });
+  await page.setViewportSize({ width: 320, height: 720 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
 
 test('20b empty states distinguish no drafts from all-published drafts', async ({ page }) => {
@@ -106,12 +115,56 @@ test('20b empty states distinguish no drafts from all-published drafts', async (
 
 test('21 開く opens the run in the existing editor under /r/<key>/, and 一覧へ comes back', async ({ page }) => {
   await page.goto(origin);
-  await expect(stageRow(page, 'editing-sample')).toBeVisible();
-  await stageRow(page, 'editing-sample').getByRole('link', { name: '開く' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const editingCard = page.locator('.draft-cards [data-slug="editing-sample"]');
+  await expect(editingCard).toBeVisible();
+  await editingCard.click();
   await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]+\/$/);
   await expect(page.locator('.ProseMirror')).toBeVisible();
   await expect(page.locator('.ProseMirror')).toContainText('合成データ');
+  await mkdir(EVIDENCE, { recursive: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('button', { name: '編集メニュー' })).toBeVisible();
+  const menuBox = await page.getByRole('button', { name: '編集メニュー' }).boundingBox();
+  expect(menuBox?.width ?? 0).toBeGreaterThanOrEqual(44); expect(menuBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.screenshot({ path: path.join(EVIDENCE, 'editor-390-after.png'), fullPage: false });
+  await page.getByRole('button', { name: '編集メニュー' }).click();
+  await expect(page.getByRole('button', { name: '検索・置換' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'この範囲をレビュー' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: '編集メニュー' }).getByRole('button', { name: '直し終えた' })).toBeVisible();
+  await page.getByRole('button', { name: '検索・置換' }).click();
+  const searchSheet = page.getByRole('dialog', { name: '検索・置換' });
+  await expect(searchSheet).toBeVisible();
+  await expect(searchSheet).toHaveClass(/is-collapsed/);
+  const searchNext = searchSheet.locator('.search-sheet-peek').getByRole('button', { name: '次へ' });
+  await expect(searchNext).toBeDisabled();
+  await searchSheet.locator('.search-sheet-peek').getByRole('button', { name: '検索・置換を展開' }).click();
+  await expect(searchSheet).not.toHaveClass(/is-collapsed/);
+  await searchSheet.getByLabel('検索語').fill('合成');
+  await expect(searchNext).toBeEnabled();
+  await searchNext.click();
+  await searchSheet.locator('.search-sheet-peek').getByRole('button', { name: '閉じる' }).click();
+  await expect(searchSheet).toHaveCount(0);
+  await page.getByRole('button', { name: '編集メニュー' }).click();
+  await page.getByRole('button', { name: '検索・置換' }).click();
+  await page.keyboard.press('Escape');
+  await expect(searchSheet).toHaveCount(0);
+  await page.locator('.ProseMirror').evaluate(element => { element.style.minHeight = '1600px'; });
+  await page.evaluate(() => window.scrollTo(0, 400));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(72);
+  await expect(page.locator('.top')).toHaveClass(/is-hidden/);
+  await page.evaluate(() => window.scrollTo(0, 200));
+  await expect(page.locator('.top')).not.toHaveClass(/is-hidden/);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.locator('.top')).not.toHaveClass(/is-hidden/);
+  await page.setViewportSize({ width: 820, height: 1180 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.screenshot({ path: path.join(EVIDENCE, 'editor-820-after.png'), fullPage: false });
+  await page.setViewportSize({ width: 320, height: 720 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   // Opening a run reads only; the first request that writes is the person's own edit.
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole('link', { name: '一覧へ' }).click();
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
   // An article with no editor run has nothing to open.

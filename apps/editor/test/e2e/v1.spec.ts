@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../../server.mjs';
 
-// Screenshots go to test-results/evidence unless WLE_EVIDENCE_DIR says otherwise (they used to overwrite a fixed folder).
-const EVIDENCE = (process.env.WLE_EVIDENCE_DIR ?? path.resolve('test-results/evidence')) + '/';
+// Screenshots go to test-results unless BRAGI_EVIDENCE_DIR says otherwise.
+const EVIDENCE = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results');
 const fixture = path.resolve('test/fixtures/run');
 const contexts = [];
 let server, run, tmp, port, context, page;
@@ -283,29 +283,30 @@ test('13 finish records exact changed and reason counts; unchanged finish report
 test('14 desktop and compact screenshots render without horizontal clipping', async () => {
   await page.setViewportSize({ width: 1440, height: 960 });
   await expect(editor()).toBeVisible();
-  await page.screenshot({ path: EVIDENCE + 'desktop-editing.png', fullPage: true });
+  await page.screenshot({ path: path.join(EVIDENCE, 'desktop-editing.png'), fullPage: true });
   expect(await editor().evaluate(el => getComputedStyle(el).fontFamily)).toContain('Noto Serif JP');
   expect(await editor().evaluate(el => el.getBoundingClientRect().width)).toBe(684);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.screenshot({ path: EVIDENCE + 'compact-editing.png', fullPage: true });
+  await page.screenshot({ path: path.join(EVIDENCE, 'compact-editing.png'), fullPage: true });
   const dimensions = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
   expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.client);
   expect(await editor().evaluate(el => getComputedStyle(el).fontSize)).toBe('17px');
 });
 
-test('17 changed paragraph shows vermilion bar and margin note (evidence screenshot)', async () => {
+test('17 changed paragraph uses emphasis without a colored left stripe', async () => {
   await page.setViewportSize({ width: 1440, height: 960 });
   const p = editor().locator('p').nth(1); await p.click(); await page.keyboard.press('End'); await page.keyboard.insertText('川の音だけが残りました。');
   await waitSaved();
   await addReasonToChanged(); await page.getByLabel('理由').fill('橋の場面に音を足した。');
   await editor().locator('p').nth(3).click(); await waitSaved();
-  const bar = await editor().locator('[data-changed="true"]').first().evaluate(el => { const s = getComputedStyle(el, '::before'); return { content: s.content, color: s.backgroundColor }; });
-  expect(bar.color).toBe('rgb(163, 68, 50)');
+  const changed = await editor().locator('[data-changed="true"]').first().evaluate(el => ({ weight: getComputedStyle(el).fontWeight, before: getComputedStyle(el, '::before').backgroundColor }));
+  expect(changed.weight).toBe('500');
+  expect(changed.before).toBe('rgba(0, 0, 0, 0)');
   await expect(page.getByText('橋の場面に音を足した。')).toBeVisible();
   const noteTop = await page.locator('.note').first().evaluate(el => el.getBoundingClientRect().top);
   const paraTop = await editor().locator('[data-changed="true"]').first().evaluate(el => el.getBoundingClientRect().top);
   expect(Math.abs(noteTop - paraTop)).toBeLessThan(4);
-  await page.screenshot({ path: EVIDENCE + 'desktop-changed.png' });
+  await page.screenshot({ path: path.join(EVIDENCE, 'desktop-changed.png') });
 });
 
 test('18 margin ＋ is a real button: hover the text, move right, click opens a note', async () => {

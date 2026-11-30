@@ -66,6 +66,23 @@ async function selectText(page, exact: string) {
   }, exact);
 }
 
+async function openInlineRequestImmediatelyAfterSelection(page, exact: string) {
+  await page.locator('.ProseMirror').evaluate((root, text) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const at = node.textContent!.indexOf(text);
+      if (at < 0) continue;
+      const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + text.length);
+      const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+      (root as HTMLElement).focus();
+      root.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }));
+      return;
+    }
+    throw new Error(`Text not found: ${text}`);
+  }, exact);
+}
+
 async function placeCursorAfterText(page, exact: string) {
   await expect(page.locator('.ProseMirror')).toBeVisible();
   await page.evaluate(text => {
@@ -86,7 +103,9 @@ async function placeCursorAfterText(page, exact: string) {
 async function sendRequest(page, exact = 'phrase') {
   await selectText(page, exact);
   await page.keyboard.press('Meta+k');
-  await expect(page.getByRole('dialog', { name: 'インライン依頼' })).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('q')).toHaveText(exact);
   await page.getByRole('textbox', { name: '依頼' }).fill('Use a shorter word.');
   await page.getByRole('button', { name: '送る' }).click();
 }
@@ -105,6 +124,18 @@ function completeReview(posts: { body: { input: string }; runId: string }[], run
   runs.get(item.runId)!.status = 'completed';
   runs.get(item.runId)!.output = json({ findings: [{ finding_id: 'lock-review', section_id: sectionId, base_revision: sectionSha, anchor: { quote: 'phrase', occurrence: 1 }, category: 'auto', rationale: 'A concise replacement.', proposal: 'word', decision_required: false, source_refs: [] }] });
 }
+
+test('⌘K keeps a fresh selection after the editor loads', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(`${app.origin}/`);
+    await expect(page.locator('.ProseMirror')).toContainText('Second paragraph.');
+    await openInlineRequestImmediatelyAfterSelection(page, 'phrase');
+    const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('q')).toHaveText('phrase');
+  } finally { await app.close(); }
+});
 
 test('⌘K request stays inside the paragraph, survives another edit, and accepts into saved markdown', async ({ page }) => {
   const app = await setup();
@@ -194,6 +225,7 @@ test('bold and cross-paragraph selections show the restriction and send nothing'
     await page.goto(`${app.origin}/`);
     await selectText(page, 'phrase');
     await page.keyboard.press('Meta+b');
+    await expect(page.locator('.ProseMirror p strong')).toHaveText('phrase');
     await selectText(page, 'phrase');
     await page.keyboard.press('Meta+k');
     await expect(page.getByRole('alert')).toHaveText('この範囲は今は頼めません（段落内の装飾なしの文だけ）');

@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/react';
 import { Extension } from '@tiptap/core';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
+import { ReplaceAroundStep } from '@tiptap/pm/transform';
 import { canMutateAt } from './mutation-guard.mjs';
 
 const MAX_SIDE = 2400;
@@ -49,10 +50,16 @@ export async function uploadImage(apiBase: string, targetId: string, file: File)
 // Follow a position through edits made while an upload is in flight.
 export function trackPosition(editor: Editor, pos: number) {
   let current: number | null = pos;
-  const onTransaction = ({ transaction }: { transaction: import('@tiptap/pm/state').Transaction }) => {
+  const onTransaction = ({ transaction }: { transaction: Transaction }) => {
     if (current === null || !transaction.docChanged) return;
-    const mapped = transaction.mapping.mapResult(current);
-    current = mapped.deleted ? null : mapped.pos;
+    // Step by step: an attribute-only rewrite of the paragraph (ReplaceAroundStep with structure, e.g. the
+    // changed-paragraph marker) touches the tokens around the caret without removing it, so only text-removing
+    // steps count as deleting the insertion point.
+    transaction.steps.forEach((step, index) => {
+      if (current === null) return;
+      const mapped = transaction.mapping.maps[index].mapResult(current, 1);
+      current = mapped.deletedAcross && !(step instanceof ReplaceAroundStep && (step as ReplaceAroundStep & { structure: boolean }).structure) ? null : mapped.pos;
+    });
   };
   editor.on('transaction', onTransaction);
   return { get: () => current, stop: () => { editor.off('transaction', onTransaction); } };
@@ -60,7 +67,15 @@ export function trackPosition(editor: Editor, pos: number) {
 
 export function insertImageAt(editor: Editor, pos: number | null, src: string) {
   if (editor.isDestroyed || pos === null || pos > editor.state.doc.content.size || !canMutateAt(editor, pos, pos)) return false;
-  return editor.chain().focus().insertContentAt(pos, { type: 'image', attrs: { src, alt: '' } }).run();
+  // A plain insert: insertContentAt would replace an empty paragraph wholesale and lose other uploads' positions.
+  const node = editor.schema.nodes.image.create({ src, alt: '' });
+  const $pos = editor.state.doc.resolve(pos);
+  if (!$pos.parent.canReplaceWith($pos.index(), $pos.index(), node.type)) return false;
+  editor.view.dispatch(editor.state.tr.insert(pos, node));
+  // Don't pull focus back from an alt field or dialog the writer moved to while the upload ran.
+  const active = document.activeElement;
+  if (!active || active === document.body || editor.view.dom.contains(active)) editor.commands.focus();
+  return true;
 }
 
 // Upload each file and put the images where the writer asked, in order, even if they keep typing meanwhile.

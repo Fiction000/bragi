@@ -17,21 +17,22 @@ export function isAllowedImageSrc(src) {
 // Relative sources are served by the run API; URLs load as they are.
 export function imageUrlFor(src, { apiBase = '', targetId } = {}) {
   if (!isAllowedImageSrc(src)) return '';
-  if (SCHEME.test(src)) return src;
+  const value = src.trim();
+  if (SCHEME.test(value)) return value;
   if (!targetId) return '';
-  const clean = src.trim().replace(/^(\.\/)+/, '').split(/[?#]/)[0];
+  const clean = value.replace(/^(\.\/)+/, '').split(/[?#]/)[0];
   return `${apiBase}/api/drafts/${encodeURIComponent(targetId)}/assets?src=${encodeURIComponent(clean)}`;
 }
 
 const escapeAlt = text => String(text ?? '').replace(/\\/g, '\\\\').replace(/([[\]])/g, '\\$1');
 const escapeTitle = text => String(text).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 const balanced = src => { let depth = 0; for (const char of src) { if (char === '(') depth++; else if (char === ')' && --depth < 0) return false; } return depth === 0; };
-const destination = src => (/\s/.test(src) || !balanced(src) ? `<${src}>` : src);
+const destination = src => (src && (/\s/.test(src) || !balanced(src)) ? `<${src}>` : src);
 
 export function renderImageMarkdown(attrs) {
   const alt = escapeAlt(attrs.alt);
   const title = attrs.title ? ` "${escapeTitle(attrs.title)}"` : '';
-  return `![${alt}](${destination(attrs.src)}${title})`;
+  return `![${alt}](${destination(String(attrs.src ?? ''))}${title})`;
 }
 
 export const ImageNode = Node.create({

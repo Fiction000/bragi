@@ -162,9 +162,21 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const targetIdRef = useRef<string | undefined>(undefined);
   const [imageStatus, setImageStatus] = useState('');
   const draftGenRef = useRef(0);
+  const uploadsRef = useRef(0);
+  const imageErrorRef = useRef(false);
   const addImages = (e: Editor, files: File[], pos: number) => {
     const id = targetIdRef.current, generation = draftGenRef.current;
-    if (id) void uploadAndInsert(e as never, files, pos, file => uploadImage(apiBase, id, file), setImageStatus, () => draftGenRef.current === generation && !e.isDestroyed);
+    if (!id) return;
+    // Several batches can run at once; the notice clears only when the last one finishes, and errors stay up.
+    uploadsRef.current += 1;
+    // An error stays until the writer closes it or leaves the draft; progress and success from other batches don't replace it.
+    const report = (message: string) => {
+      if (draftGenRef.current !== generation || imageErrorRef.current) return;
+      if (message && !message.startsWith('画像を追加中')) { imageErrorRef.current = true; setImageStatus(message); return; }
+      if (message || uploadsRef.current <= 1) setImageStatus(message);
+    };
+    void uploadAndInsert(e as never, files, pos, file => uploadImage(apiBase, id, file), report, () => draftGenRef.current === generation && !e.isDestroyed)
+      .finally(() => { if (draftGenRef.current === generation) uploadsRef.current = Math.max(0, uploadsRef.current - 1); });
   };
   const [noteTops, setNoteTops] = useState<Record<string, number>>({});
   const [reviewAnchors, setReviewAnchors] = useState<ReviewAnchor[]>([]);
@@ -274,7 +286,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
 
   const load = useCallback(async (id: string, preserve = false) => {
     readonlyReviewApplied.current = false;
-    draftGenRef.current += 1; // in-flight image uploads belong to the draft being left
+    draftGenRef.current += 1; uploadsRef.current = 0; imageErrorRef.current = false; setImageStatus(''); // in-flight image uploads belong to the draft being left
     const r = await fetch(`${apiBase}/api/drafts/${id}`);
     if (!r.ok) return;
     const data = await r.json();
@@ -601,7 +613,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
       {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label="インライン提案"><div className="suggestion-sheet-peek"><span>提案 {suggestions.filter(item => item.status === 'pending').length}件</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>次へ</button><button type="button" aria-label={sheet === 'suggestions' && expanded ? '提案を閉じる' : '提案を開く'} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{sheet === 'suggestions' && expanded ? '閉じる' : '開く'}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>捨てる</button></article>)}</div>}
       <EditorContent editor={editor} />
-      <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label="閉じる" onClick={() => setImageStatus('')}>×</button></p>}
+      <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label="閉じる" onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
       {(inlineRange || inlineError) && inlineAnchor && <form className="inline-request" role="dialog" aria-label="インライン依頼" style={{ left: Math.max(8, Math.min(inlineAnchor.left, window.innerWidth - 360)), top: Math.min(inlineAnchor.bottom + 8, window.innerHeight - 190) }} onSubmit={event => { event.preventDefault(); void sendInlineRequest(); }}><header><strong>⌘K で依頼</strong><button type="button" aria-label="閉じる" onClick={cancelInlineRequest}>×</button></header>{inlineRange && <><p><q>{inlineRange.quote}</q></p><label>依頼<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} placeholder="短くして" disabled={inlineBusy} /></label></>}{inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}{inlineBusy && <p role="status">提案を作成中…</p>}{inlineRange && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>送る</button>}</form>}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>

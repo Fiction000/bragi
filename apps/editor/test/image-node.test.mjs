@@ -39,3 +39,9 @@ test('relative image sources resolve through the run API', () => {
   assert.equal(imageUrlFor('https://example.com/a.png', { targetId: 'n' }), 'https://example.com/a.png');
   assert.equal(imageUrlFor('javascript:alert(1)', { targetId: 'n' }), '');
 });
+
+test('URLs with stray whitespace stay URLs, and a missing src serialises without throwing', async () => {
+  const { renderImageMarkdown } = await import('../src/image-node.mjs');
+  assert.equal(imageUrlFor('  https://example.com/a.png ', { targetId: 'n' }), 'https://example.com/a.png');
+  assert.equal(renderImageMarkdown({ src: null, alt: 'x' }), '![x]()');
+});

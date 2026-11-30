@@ -68,7 +68,7 @@ async function addReasonToChanged(index = 0) {
   await node.click();
   await page.keyboard.press('Home');
   await page.keyboard.press('Shift+End');
-  await page.getByRole('button', { name: '理由', exact: true }).click();
+  await page.getByRole('button', { name: '理由を書く', exact: true }).click();
 }
 
 test.beforeEach(async ({ browser: browserFixture }) => { await start(); await browser(browserFixture); });

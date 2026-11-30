@@ -27,6 +27,7 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
   const selection = editor.state.selection;
   const rangeCanMutate = (range: { from: number; to: number } | null) => !!range && canMutateAt(editor, range.from, range.to);
   const canFormat = canMutateAt(editor, selection.from, selection.to);
+  const canEditLink = canFormat && (!selection.empty || editor.isActive('link'));
   const hasLink = editor.isActive('link');
   const hasSelection = !selection.empty;
   const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 759px) and (pointer: coarse)').matches);
@@ -88,20 +89,23 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
       if (current && (selection.from < current.from || selection.to > current.to)) { rangeRef.current = null; setMenu(false); setLinkOpen(false); }
       updatePosition();
     };
-    const insideOverlay = (node: Node) => !!(menuRef.current?.contains(node) || popoverRef.current?.contains(node) || (node instanceof Element && node.closest('.writer-selection-tools, .writer-mobile-toolbar, .writer-insert-menu, .writer-link-popover')));
+    const insideOverlay = (node: Node) => !!(menuRef.current?.contains(node) || popoverRef.current?.contains(node) || (node instanceof Element && node.closest('.writer-selection-tools, .writer-empty-plus, .writer-mobile-toolbar, .writer-insert-menu, .writer-link-popover')));
     const onFocusIn = (event: FocusEvent) => {
       const node = event.target as Node | null;
       if (node && (dom.contains(node) || insideOverlay(node))) return;
       setMenu(false);
       setLinkOpen(false);
       rangeRef.current = null;
+      setFocused(false);
     };
     const onPointerDown = (event: PointerEvent) => {
       const node = event.target as Node | null;
-      if (node && (dom.contains(node) || insideOverlay(node))) return;
+      if (node && dom.contains(node)) { setFocused(true); return; }
+      if (node && insideOverlay(node)) return;
       setMenu(false);
       setLinkOpen(false);
       rangeRef.current = null;
+      setFocused(false);
     };
     dom.addEventListener('focusin', focus);
     document.addEventListener('focusin', onFocusIn);
@@ -146,7 +150,13 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
   }, [menu]);
 
   const openLink = () => {
-    const range = { from: editor.state.selection.from, to: editor.state.selection.to };
+    let range = { from: editor.state.selection.from, to: editor.state.selection.to };
+    if (!canMutateAt(editor, range.from, range.to)) return;
+    if (range.from === range.to) {
+      if (!editor.isActive('link')) return;
+      editor.chain().focus().extendMarkRange('link').run();
+      range = { from: editor.state.selection.from, to: editor.state.selection.to };
+    }
     if (!canMutateAt(editor, range.from, range.to)) return;
     rangeRef.current = range; setMenu(false); setUrl(editor.getAttributes('link').href ?? ''); setBadUrl(false); setLinkOpen(true); updatePosition();
   };
@@ -199,7 +209,7 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
       </select>
       <button type="button" aria-label="太字" aria-pressed={editor.isActive('bold')} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
       <button type="button" aria-label="斜体" aria-pressed={editor.isActive('italic')} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
-      <button type="button" disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={openLink}>{hasLink ? 'リンクを編集' : 'リンク'}</button>
+      <button type="button" disabled={!canEditLink} onMouseDown={event => event.preventDefault()} onClick={openLink}>{hasLink ? 'リンクを編集' : 'リンク'}</button>
       <button type="button" disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={requestInline}>頼む</button>
     </div>}
     {!mobile && focused && selection.empty && editor.state.selection.$from.parent.type.name === 'paragraph' && editor.state.selection.$from.parent.content.size === 0 && <button type="button" className="writer-empty-plus" aria-label="挿入メニュー" style={{ left: Math.max(8, position.left - 350), top: position.top + 2 }} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={openMenu}>＋</button>}
@@ -212,7 +222,7 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
       <button type="button" aria-label="太字" disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
       <button type="button" aria-label="斜体" disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
       <button type="button" aria-label="リスト" disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBulletList().run())}>リスト</button>
-      <button type="button" aria-label="リンク" disabled={!canFormat} onClick={openLink}>リンク</button>
+      <button type="button" aria-label="リンク" disabled={!canEditLink} onClick={openLink}>リンク</button>
       <button type="button" aria-label="頼む" disabled={!canFormat} onClick={requestInline}>頼む</button>
       <button type="button" aria-label="キーボードを閉じる" onClick={() => { (document.activeElement as HTMLElement | null)?.blur(); setMenu(false); setLinkOpen(false); rangeRef.current = null; setFocused(false); }}>↓</button>
     </div>}

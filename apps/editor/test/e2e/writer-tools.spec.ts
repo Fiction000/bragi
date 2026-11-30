@@ -81,6 +81,8 @@ test('desktop selection format, link editing, insert menu and code language pers
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: 'リンク' })).toHaveCount(0);
   await expect(page.locator('.ProseMirror')).toBeFocused();
+  await page.getByRole('status').click();
+  await expect(toolbar).toHaveCount(0);
   await page.locator('.ProseMirror p').last().click();
   await page.keyboard.press('End');
   const plus = page.getByRole('button', { name: '挿入メニュー' });
@@ -245,6 +247,50 @@ test('readonly links do not navigate away from the editor', async ({ page }) => 
   await expect(page).toHaveURL(new RegExp(`127\\.0\\.0\\.1:${server.address().port}`));
 });
 
+test('mobile toolbar updates a link at a collapsed cursor and keeps URL errors above the toolbar', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  await open(page);
+  const firstParagraph = page.locator('.ProseMirror p').first();
+  await firstParagraph.tap();
+  await firstParagraph.evaluate(element => {
+    const range = document.createRange(); range.selectNodeContents(element);
+    const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+  });
+  const toolbar = page.getByRole('toolbar', { name: '編集' });
+  await expect(toolbar).toBeVisible();
+  await toolbar.getByRole('button', { name: 'リンク' }).click();
+  let popover = page.getByRole('dialog', { name: 'リンク' });
+  await popover.getByLabel('URL').fill('https://example.com/one');
+  await popover.getByRole('button', { name: '保存' }).click();
+  const link = page.locator('.ProseMirror a').first();
+  await link.evaluate(element => {
+    const text = element.firstChild as Text;
+    const range = document.createRange(); range.setStart(text, 2); range.collapse(true);
+    const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+  });
+  await toolbar.getByRole('button', { name: 'リンク' }).click();
+  popover = page.getByRole('dialog', { name: 'リンク' });
+  await expect(popover.getByLabel('URL')).toHaveValue('https://example.com/one');
+  await popover.getByLabel('URL').fill('https://example.com/two');
+  await popover.getByRole('button', { name: '保存' }).click();
+  await expect(link).toHaveAttribute('href', 'https://example.com/two');
+  await link.evaluate(element => {
+    const text = element.firstChild as Text;
+    const range = document.createRange(); range.selectNodeContents(text);
+    const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+  });
+  await toolbar.getByRole('button', { name: 'リンク' }).click();
+  popover = page.getByRole('dialog', { name: 'リンク' });
+  await popover.getByLabel('URL').fill('javascript:alert(1)');
+  await popover.getByRole('button', { name: '保存' }).click();
+  const alert = popover.getByRole('alert');
+  await expect(alert).toBeVisible();
+  const layers = await page.evaluate(() => ({ popover: getComputedStyle(document.querySelector('.writer-link-popover')!).zIndex, toolbar: getComputedStyle(document.querySelector('.writer-mobile-toolbar')!).zIndex }));
+  expect(Number(layers.popover)).toBeGreaterThan(Number(layers.toolbar));
+  await context.close();
+});
+
 test('mobile focused toolbar, target sizes, insert sheet and blur behavior', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
@@ -265,7 +311,12 @@ test('mobile focused toolbar, target sizes, insert sheet and blur behavior', asy
   await page.screenshot({ path: path.join(evidence, 'mobile-insert-sheet.png') });
   await menu.getByRole('menuitem', { name: 'コード' }).tap();
   await expect(page.locator('.ProseMirror pre')).toBeVisible();
-  await page.locator('.ProseMirror p').first().tap();
+  const paragraph = page.locator('.ProseMirror p').first();
+  await paragraph.tap();
+  await paragraph.evaluate(element => {
+    const range = document.createRange(); range.selectNodeContents(element);
+    const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+  });
   await toolbar.getByRole('button', { name: '挿入' }).click();
   await expect(menu).toBeVisible();
   await toolbar.getByRole('button', { name: 'リンク' }).click();

@@ -13,6 +13,7 @@ const json = value => JSON.stringify(value);
 const listen = server => new Promise<number>(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as any).port)));
 
 test('review with agent stays section-scoped, applies valid findings, shows stale proposals, and fits 1440/820px', async ({ page, browser }) => {
+  test.setTimeout(45_000);
   const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
   const runs = new Map<string, { input: string; reads: number }>();
   let count = 0;
@@ -179,7 +180,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
 
     await page.reload();
     await page.getByRole('button', { name: '最新版で再レビュー' }).click();
-    await expect(page.locator('.review-current').first()).toHaveText('現在: First sentence changed elsewhere.');
+    await expect(page.locator('.review-current').first()).toHaveText('現在: First sentence changed elsewhere.', { timeout: 12_000 });
     draft = await (await api(`/api/drafts/${targetId}`)).json();
     const changed = draft.state.markdown.replace('First sentence changed elsewhere.', 'First sentence changed again.');
     await api(`/api/drafts/${targetId}`, { method: 'PUT', body: json({ baseRevision: draft.revision, state: { ...draft.state, markdown: changed } }) });

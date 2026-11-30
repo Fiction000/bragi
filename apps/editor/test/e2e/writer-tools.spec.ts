@@ -50,7 +50,10 @@ test('desktop selection format, link editing, insert menu and code language pers
   await toolbar.getByRole('button', { name: '太字' }).click();
   await expect(page.locator('.ProseMirror strong').first()).toContainText('A short paragraph to format.');
   await selectParagraph(page, 1);
-  await toolbar.getByLabel('ブロックの種類').selectOption('h3');
+  const blockType = toolbar.getByLabel('ブロックの種類');
+  const mouseDownPrevented = await blockType.evaluate(element => !element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })));
+  expect(mouseDownPrevented).toBe(false);
+  await blockType.selectOption('h3');
   await expect(page.locator('.ProseMirror h3').filter({ hasText: 'Another line for links.' })).toHaveCount(1);
   await selectParagraph(page, 1);
   await toolbar.getByRole('button', { name: 'リンク', exact: true }).click();
@@ -72,6 +75,12 @@ test('desktop selection format, link editing, insert menu and code language pers
   await link.click();
   await page.getByRole('dialog', { name: 'リンク' }).getByRole('button', { name: '外す' }).click();
   await expect(page.locator('.ProseMirror a')).toHaveCount(0);
+  await selectParagraph(page, 1);
+  await toolbar.getByRole('button', { name: 'リンク', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'リンク' }).getByLabel('URL')).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'リンク' })).toHaveCount(0);
+  await expect(page.locator('.ProseMirror')).toBeFocused();
   await page.locator('.ProseMirror p').last().click();
   await page.keyboard.press('End');
   const plus = page.getByRole('button', { name: '挿入メニュー' });
@@ -190,6 +199,52 @@ test('pending suggestions disable formatting actions over their range', async ({
   await context.close();
 });
 
+test('link popover tracks the selected text while the document scrolls', async ({ page }) => {
+  const paragraphs = Array.from({ length: 40 }, (_, index) => `Paragraph ${index} contains enough text to scroll the editor viewport.`).join('\n\n');
+  await writeFile(path.join(run, '05_final/writer-tools.md'), `# Long document\n\n${paragraphs}\n`);
+  await open(page);
+  await page.locator('.ProseMirror p').nth(30).scrollIntoViewIfNeeded();
+  await selectParagraph(page, 30);
+  await page.getByRole('toolbar', { name: '書式' }).getByRole('button', { name: 'リンク', exact: true }).click();
+  const popover = page.getByRole('dialog', { name: 'リンク' });
+  const before = await popover.evaluate(element => element.getBoundingClientRect().top);
+  const scrollY = await page.evaluate(() => window.scrollY);
+  await page.evaluate(y => window.scrollTo(0, y + 250), scrollY);
+  await expect.poll(() => popover.evaluate(element => element.getBoundingClientRect().top)).toBeLessThan(before - 100);
+});
+
+test('pending suggestion links do not navigate away from the editor', async ({ page }) => {
+  await page.goto(`http://127.0.0.1:${server.address().port}?__test=1`);
+  await expect(page.locator('.ProseMirror')).toBeVisible();
+  await selectParagraph(page);
+  await page.getByRole('toolbar', { name: '書式' }).getByRole('button', { name: 'リンク', exact: true }).click();
+  const popover = page.getByRole('dialog', { name: 'リンク' });
+  await popover.getByLabel('URL').fill('https://example.com/pending');
+  await popover.getByRole('button', { name: '保存' }).click();
+  const link = page.locator('.ProseMirror a').first();
+  const injected = await page.evaluate(() => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.('A short paragraph to format.', 'A revised paragraph.') ?? false);
+  expect(injected).toBe(true);
+  await link.click({ noWaitAfter: true });
+  await expect(page).toHaveURL(new RegExp(`127\\.0\\.0\\.1:${server.address().port}`));
+});
+
+test('readonly links do not navigate away from the editor', async ({ page }) => {
+  const readonlySource = '# Read only\n\n[Open link](https://example.com/readonly)\n\n| unsupported | syntax |\n| --- | --- |';
+  await writeFile(path.join(run, '05_final/readonly.md'), readonlySource);
+  await writeFile(path.join(run, 'editor-targets.json'), JSON.stringify({ targets: [
+    { id: 'writer-tools', title: 'Writer tools', medium: 'Zenn', version: 'draft', source: '05_final/writer-tools.md' },
+    { id: 'readonly', title: 'Readonly', medium: 'Zenn', version: 'review', source: '05_final/readonly.md' },
+  ] }));
+  await new Promise(resolve => server.close(resolve));
+  server = await createEditorServer({ run, port: 0 });
+  await open(page);
+  await page.getByRole('button', { name: /Writer tools/ }).click();
+  await page.getByRole('dialog', { name: /原稿を開く/ }).getByRole('button', { name: /Readonly/ }).click();
+  await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
+  await page.locator('.ProseMirror a').click({ noWaitAfter: true });
+  await expect(page).toHaveURL(new RegExp(`127\\.0\\.0\\.1:${server.address().port}`));
+});
+
 test('mobile focused toolbar, target sizes, insert sheet and blur behavior', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();
@@ -210,7 +265,20 @@ test('mobile focused toolbar, target sizes, insert sheet and blur behavior', asy
   await page.screenshot({ path: path.join(evidence, 'mobile-insert-sheet.png') });
   await menu.getByRole('menuitem', { name: 'コード' }).tap();
   await expect(page.locator('.ProseMirror pre')).toBeVisible();
-  await page.locator('body').tap({ position: { x: 8, y: 300 } });
+  await page.locator('.ProseMirror p').first().tap();
+  await toolbar.getByRole('button', { name: '挿入' }).click();
+  await expect(menu).toBeVisible();
+  await toolbar.getByRole('button', { name: 'リンク' }).click();
+  const popover = page.getByRole('dialog', { name: 'リンク' });
+  await expect(menu).toHaveCount(0);
+  await expect(popover).toBeVisible();
+  await toolbar.getByRole('button', { name: 'キーボードを閉じる' }).click();
+  await expect(popover).toHaveCount(0);
+  await expect(toolbar).toHaveCount(0);
+  await page.locator('.ProseMirror p').last().tap();
+  await expect(toolbar).toBeVisible();
+  await page.setViewportSize({ width: 800, height: 844 });
+  await expect(page.getByRole('button', { name: '挿入メニュー' })).toBeVisible();
   await expect(toolbar).toHaveCount(0);
   await context.close();
 });

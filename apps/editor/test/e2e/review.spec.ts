@@ -93,6 +93,12 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     expect(await overflowAt()).toEqual([]);
     await page.screenshot({ path: path.join(evidence, 'review-agent-820-active.png'), fullPage: true });
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator('.ProseMirror p').first().evaluate(element => {
+      const range = document.createRange(); range.selectNodeContents(element);
+      const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
+    });
+    const writerToolbar = page.getByRole('toolbar', { name: '書式' });
+    await expect(writerToolbar).toBeVisible();
     let releaseApply!: () => void;
     const applyGate = new Promise<void>(resolve => { releaseApply = resolve; });
     await page.route('**/api/reviews/*/apply?*', async route => { await applyGate; await route.continue(); });
@@ -100,6 +106,8 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await expect(page.getByRole('combobox', { name: 'レビューする節' })).toBeDisabled();
     await expect(page.getByRole('button', { name: '採る' }).first()).toBeDisabled();
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
+    await expect(writerToolbar.getByRole('combobox', { name: 'ブロックの種類' })).toBeDisabled();
+    for (const name of ['太字', '斜体', 'リンク', '頼む']) await expect(writerToolbar.getByRole('button', { name, exact: true })).toBeDisabled();
     releaseApply();
     await expect(page.locator('.ProseMirror')).toContainText('First sentence is clearer.');
     await expect(previews).toHaveCount(0);

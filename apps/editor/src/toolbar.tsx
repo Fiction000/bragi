@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { validateLinkUrl } from './link-url.mjs';
 import { canMutateAt } from './mutation-guard.mjs';
@@ -29,7 +29,7 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
   const canFormat = canMutateAt(editor, selection.from, selection.to);
   const hasLink = editor.isActive('link');
   const hasSelection = !selection.empty;
-  const mobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 759px) and (pointer: coarse)').matches;
+  const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 759px) and (pointer: coarse)').matches);
 
   const updatePosition = useCallback(() => {
     if (editor.isDestroyed) return;
@@ -41,9 +41,25 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
   useEffect(() => {
     const update = () => updatePosition();
     editor.on('selectionUpdate', update); editor.on('transaction', update);
+    window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
+    window.visualViewport?.addEventListener('scroll', update);
+    window.visualViewport?.addEventListener('resize', update);
     updatePosition();
-    return () => { editor.off('selectionUpdate', update); editor.off('transaction', update); };
+    return () => {
+      editor.off('selectionUpdate', update); editor.off('transaction', update);
+      window.removeEventListener('scroll', update, true); window.removeEventListener('resize', update);
+      window.visualViewport?.removeEventListener('scroll', update); window.visualViewport?.removeEventListener('resize', update);
+    };
   }, [editor, updatePosition]);
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 759px) and (pointer: coarse)');
+    const update = (event: MediaQueryListEvent) => setMobile(event.matches);
+    setMobile(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
 
   useEffect(() => {
     const dom = editor.view.dom;
@@ -52,6 +68,9 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
       const active = document.activeElement;
       if (active && (dom.contains(active) || insideOverlay(active))) { setFocused(true); return; }
       setFocused(false);
+      setMenu(false);
+      setLinkOpen(false);
+      rangeRef.current = null;
     });
     const update = ({ transaction }: { transaction: import('@tiptap/pm/state').Transaction }) => {
       if (rangeRef.current && transaction.docChanged) {
@@ -66,7 +85,7 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
       if (!editor.isEditable) { rangeRef.current = null; setMenu(false); setLinkOpen(false); }
       const current = rangeRef.current;
       const selection = editor.state.selection;
-      if (current && (selection.from < current.from || selection.to > current.to)) { setMenu(false); setLinkOpen(false); }
+      if (current && (selection.from < current.from || selection.to > current.to)) { rangeRef.current = null; setMenu(false); setLinkOpen(false); }
       updatePosition();
     };
     const insideOverlay = (node: Node) => !!(menuRef.current?.contains(node) || popoverRef.current?.contains(node) || (node instanceof Element && node.closest('.writer-selection-tools, .writer-mobile-toolbar, .writer-insert-menu, .writer-link-popover')));
@@ -100,11 +119,12 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
     const clickLink = (event: MouseEvent) => {
       const anchor = (event.target as HTMLElement | null)?.closest('a[href]');
       if (!anchor) return;
+      event.preventDefault();
       const start = editor.view.posAtDOM(anchor, 0);
       const end = editor.view.posAtDOM(anchor, anchor.childNodes.length);
       if (!canMutateAt(editor, start, end)) return;
-      event.preventDefault();
       rangeRef.current = { from: start, to: end };
+      setMenu(false);
       editor.commands.setTextSelection({ from: start, to: end });
       setUrl(anchor.getAttribute('href') ?? ''); setBadUrl(false); setLinkOpen(true); updatePosition();
     };
@@ -125,11 +145,10 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
     return () => cancelAnimationFrame(frame);
   }, [menu]);
 
-  const linkValue = useMemo(() => editor.getAttributes('link').href ?? '', [editor, selection.from, selection.to]);
   const openLink = () => {
     const range = { from: editor.state.selection.from, to: editor.state.selection.to };
     if (!canMutateAt(editor, range.from, range.to)) return;
-    rangeRef.current = range; setUrl(linkValue); setBadUrl(false); setLinkOpen(true); updatePosition();
+    rangeRef.current = range; setMenu(false); setUrl(editor.getAttributes('link').href ?? ''); setBadUrl(false); setLinkOpen(true); updatePosition();
   };
   const applyLink = () => {
     const range = rangeRef.current;
@@ -143,7 +162,7 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
   const openMenu = () => {
     const range = { from: editor.state.selection.from, to: editor.state.selection.to };
     if (!canMutateAt(editor, range.from, range.to)) return;
-    rangeRef.current = range; setActive(0); setMenu(true);
+    rangeRef.current = range; setLinkOpen(false); setActive(0); setMenu(true);
   };
   const insert = (index: number) => {
     const range = rangeRef.current;
@@ -161,7 +180,7 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
     if (canMutateAt(editor, range.from, range.to)) action();
   };
   const menuKeys = (event: React.KeyboardEvent) => {
-    if (event.key === 'Escape') { event.preventDefault(); setMenu(false); }
+    if (event.key === 'Escape') { event.preventDefault(); setMenu(false); setLinkOpen(false); rangeRef.current = null; if (editor.isEditable) editor.commands.focus(); }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       setActive(index => {
@@ -175,7 +194,7 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
 
   return <>
     {!mobile && hasSelection && focused && <div className="writer-selection-tools" style={{ left: position.left, top: position.top + 4 }} role="toolbar" aria-label="書式">
-      <select aria-label="ブロックの種類" value={editor.isActive('heading', { level: 3 }) ? 'h3' : editor.isActive('heading', { level: 2 }) ? 'h2' : 'p'} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onChange={event => mutateSelection(() => event.target.value === 'p' ? editor.chain().focus().setParagraph().run() : editor.chain().focus().toggleHeading({ level: Number(event.target.value.slice(1)) as 2 | 3 }).run())}>
+      <select aria-label="ブロックの種類" value={editor.isActive('heading', { level: 3 }) ? 'h3' : editor.isActive('heading', { level: 2 }) ? 'h2' : 'p'} disabled={!canFormat} onChange={event => mutateSelection(() => event.target.value === 'p' ? editor.chain().focus().setParagraph().run() : editor.chain().focus().toggleHeading({ level: Number(event.target.value.slice(1)) as 2 | 3 }).run())}>
         <option value="p">本文</option><option value="h2">見出し2</option><option value="h3">見出し3</option>
       </select>
       <button type="button" aria-label="太字" aria-pressed={editor.isActive('bold')} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
@@ -195,10 +214,10 @@ export default function WriterToolbar({ editor, onInlineRequest, targetKey }: { 
       <button type="button" aria-label="リスト" disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBulletList().run())}>リスト</button>
       <button type="button" aria-label="リンク" disabled={!canFormat} onClick={openLink}>リンク</button>
       <button type="button" aria-label="頼む" disabled={!canFormat} onClick={requestInline}>頼む</button>
-      <button type="button" aria-label="キーボードを閉じる" onClick={() => { (document.activeElement as HTMLElement | null)?.blur(); }}>↓</button>
+      <button type="button" aria-label="キーボードを閉じる" onClick={() => { (document.activeElement as HTMLElement | null)?.blur(); setMenu(false); setLinkOpen(false); rangeRef.current = null; setFocused(false); }}>↓</button>
     </div>}
     {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label="リンク" style={mobile ? undefined : { left: position.left, top: position.top + 8 }}>
-      <label>URL<input autoFocus value={url} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') setLinkOpen(false); }} /></label>
+      <label>URL<input autoFocus value={url} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') { event.preventDefault(); setLinkOpen(false); rangeRef.current = null; if (editor.isEditable) editor.commands.focus(); } }} /></label>
       {badUrl && <p role="alert">http、https、mailto のURLを入力してください。</p>}
       <button type="button" onClick={() => { if (validateLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer'); else setBadUrl(true); }}>開く</button>
       <button type="button" disabled={!hasLink || !rangeCanMutate(rangeRef.current)} onClick={() => {

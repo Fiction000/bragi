@@ -14,7 +14,7 @@ function ImageView({ node, updateAttributes, editor, getPos, selected, extension
     {src ? <img src={src} alt={alt} title={node.attrs.title ?? undefined} loading="lazy" draggable={false} /> : <span className="writer-image-missing">画像を表示できません: {node.attrs.src}</span>}
     <span className="writer-image-alt" contentEditable={false}>
       {editing
-        ? <input aria-label="画像の説明（代替テキスト）" autoFocus value={alt} disabled={!canEdit} placeholder="何が写っているか" onChange={event => { if (canEdit) updateAttributes({ alt: event.target.value }); }} onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); setEditing(false); editor.commands.focus(); } }} onBlur={() => setEditing(false)} />
+        ? <input aria-label="画像の説明（代替テキスト）" autoFocus value={alt} disabled={!canEdit} placeholder="何が写っているか" onChange={event => { if (canEdit) updateAttributes({ alt: event.target.value }); }} onKeyDown={event => { if (event.nativeEvent.isComposing || event.keyCode === 229) return; if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); setEditing(false); editor.commands.focus(); } }} onBlur={() => setEditing(false)} />
         : <button type="button" disabled={!canEdit} aria-label={alt ? `画像の説明を編集: ${alt}` : '画像の説明を追加'} onClick={() => setEditing(true)}>{alt || '説明を追加'}</button>}
     </span>
   </NodeViewWrapper>;

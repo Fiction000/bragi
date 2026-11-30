@@ -64,19 +64,23 @@ export function insertImageAt(editor: Editor, pos: number | null, src: string) {
 }
 
 // Upload each file and put the images where the writer asked, in order, even if they keep typing meanwhile.
-export async function uploadAndInsert(editor: Editor, files: File[], pos: number, upload: (file: File) => Promise<string>, report: (message: string) => void) {
-  if (!files.length || !canMutateAt(editor, pos, pos)) return;
+// `alive` turns false once the writer leaves this draft (the editor instance is reused for the next one): from then
+// on nothing more is uploaded, inserted or reported, so the old draft's images never land in the new one.
+export async function uploadAndInsert(editor: Editor, files: File[], pos: number, upload: (file: File) => Promise<string>, report: (message: string) => void, alive: () => boolean) {
+  if (!files.length || !alive() || !canMutateAt(editor, pos, pos)) return;
   const tracked = trackPosition(editor, pos);
+  const say = (message: string) => { if (alive()) report(message); };
   try {
     for (const [index, file] of files.entries()) {
-      report(files.length > 1 ? `画像を追加中… ${index + 1}/${files.length}` : '画像を追加中…');
+      if (!alive()) return;
+      say(files.length > 1 ? `画像を追加中… ${index + 1}/${files.length}` : '画像を追加中…');
       const src = await upload(file);
-      const at = tracked.get();
-      if (!insertImageAt(editor, at, src)) { report('挿入位置がなくなったため、画像を入れられませんでした'); return; }
+      if (!alive()) return;
+      if (!insertImageAt(editor, tracked.get(), src)) { say('挿入位置がなくなったため、画像を入れられませんでした'); return; }
     }
-    report('');
+    say('');
   } catch (error) {
-    report(error instanceof Error ? error.message : '画像を追加できませんでした');
+    say(error instanceof Error ? error.message : '画像を追加できませんでした');
   } finally { tracked.stop(); }
 }
 

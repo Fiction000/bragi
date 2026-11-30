@@ -161,7 +161,11 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const shellRef = useRef<HTMLElement | null>(null);
   const targetIdRef = useRef<string | undefined>(undefined);
   const [imageStatus, setImageStatus] = useState('');
-  const addImages = (e: Editor, files: File[], pos: number) => { const id = targetIdRef.current; if (id) void uploadAndInsert(e as never, files, pos, file => uploadImage(apiBase, id, file), setImageStatus); };
+  const draftGenRef = useRef(0);
+  const addImages = (e: Editor, files: File[], pos: number) => {
+    const id = targetIdRef.current, generation = draftGenRef.current;
+    if (id) void uploadAndInsert(e as never, files, pos, file => uploadImage(apiBase, id, file), setImageStatus, () => draftGenRef.current === generation && !e.isDestroyed);
+  };
   const [noteTops, setNoteTops] = useState<Record<string, number>>({});
   const [reviewAnchors, setReviewAnchors] = useState<ReviewAnchor[]>([]);
   const reviewFindingFocus = useRef<(id: string) => void>(() => {});
@@ -270,13 +274,14 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
 
   const load = useCallback(async (id: string, preserve = false) => {
     readonlyReviewApplied.current = false;
+    draftGenRef.current += 1; // in-flight image uploads belong to the draft being left
     const r = await fetch(`${apiBase}/api/drafts/${id}`);
     if (!r.ok) return;
     const data = await r.json();
     readonlyReviewApplied.current = false;
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
     trailingNewlines.current = data.state.markdown.match(/\n*$/)?.[0] ?? '';
-    targetIdRef.current = data.target.id; setImageStatus('');
+    targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus('');
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
     const parsed = editor?.markdown?.parse(data.sourceMarkdown);
     const serialized = parsed ? editor?.markdown?.serialize(parsed) : data.sourceMarkdown;

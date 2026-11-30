@@ -110,3 +110,50 @@ test('iPhone insert sheet adds a photo that fits the column', async ({ browser }
   await page.screenshot({ path: path.join(evidence, 'mobile-image.png') });
   await context.close();
 });
+
+test('switching drafts while an upload is pending leaves the new draft untouched', async ({ page }) => {
+  await writeFile(path.join(run, '05_final/other.md'), '# Other draft\n\nKeep this paragraph unchanged.\n');
+  await writeFile(path.join(run, 'editor-targets.json'), JSON.stringify({ targets: [
+    { id: 'images-draft', title: 'Images', medium: 'note', version: 'draft', source: '05_final/images-draft.md' },
+    { id: 'other', title: 'Other draft', medium: 'note', version: 'draft', source: '05_final/other.md' },
+  ] }));
+  await new Promise(resolve => server.close(resolve));
+  server = await createEditorServer({ run, port: 0 });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/assets', async route => { await held; await route.continue(); });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await loaded(page, 0);
+  await page.locator('.ProseMirror p').last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: '挿入メニュー' }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('menu', { name: '挿入' }).getByRole('menuitem', { name: '画像' }).click();
+  await (await chooser).setFiles([{ name: 'one.png', mimeType: 'image/png', buffer: await widePng(page) }, { name: 'two.png', mimeType: 'image/png', buffer: await widePng(page) }]);
+  await expect(page.locator('.writer-image-status')).toContainText('画像を追加中');
+  await page.getByRole('button', { name: /^Images/ }).click();
+  await page.getByRole('dialog', { name: /原稿を開く/ }).getByRole('button', { name: /Other draft/ }).click();
+  await expect(page.locator('.doc-title')).toContainText('Other draft');
+  release();
+  await page.waitForTimeout(1500);
+  await expect(page.locator('.ProseMirror .writer-image')).toHaveCount(0);
+  await expect(page.locator('.writer-image-status')).toHaveCount(0);
+  await expect(page.locator('.ProseMirror')).toContainText('Keep this paragraph unchanged.');
+  expect(await readFile(path.join(run, '05_final/editor/other/nat-final.md'), 'utf8').catch(() => '')).not.toContain('images/');
+  // The second file is never sent once the writer has left the draft.
+  expect((await readdir(path.join(run, '05_final/images'))).length).toBe(2);
+});
+
+test('Enter that confirms an IME conversion keeps the alt field open', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await loaded(page, 0);
+  await page.getByRole('button', { name: '画像の説明を編集: 既存の図' }).click();
+  const field = page.getByLabel('画像の説明（代替テキスト）');
+  await field.evaluate(input => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229, bubbles: true, cancelable: true })));
+  await expect(field).toBeVisible();
+  await field.press('Enter');
+  await expect(field).toHaveCount(0);
+});

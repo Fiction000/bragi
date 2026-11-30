@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../../server.mjs';
@@ -59,6 +59,10 @@ test('desktop selection format, link editing, insert menu and code language pers
   await linkPopover.getByRole('button', { name: '保存' }).click();
   const link = page.locator('.ProseMirror a').first();
   await expect(link).toHaveAttribute('href', 'https://example.com/one');
+  await link.click();
+  await expect(linkPopover).toBeVisible();
+  await page.locator('.ProseMirror p').first().click();
+  await expect(linkPopover).toHaveCount(0);
   await link.click();
   await expect(linkPopover).toBeVisible();
   await page.screenshot({ path: path.join(evidence, 'link-popover.png') });
@@ -127,6 +131,49 @@ test('plus and slash each insert every supported block', async ({ browser }) => 
     }
   }
   await context.close();
+});
+
+test('slash is inserted literally at the start of an empty code block', async ({ page }) => {
+  await open(page);
+  await page.locator('.ProseMirror p').last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('/');
+  await page.getByRole('menuitem', { name: 'コード', exact: true }).click();
+  const code = page.locator('.ProseMirror pre code');
+  await expect(code).toBeVisible();
+  await code.click();
+  await page.keyboard.press('/');
+  await expect(page.getByRole('menu', { name: '挿入' })).toHaveCount(0);
+  await expect(code).toContainText('/');
+});
+
+test('switching targets closes the link popover without mutating the new target', async ({ page }) => {
+  const otherSource = '# Another target\n\nKeep this paragraph unchanged.\n';
+  await writeFile(path.join(run, '05_final/another-target.md'), otherSource);
+  await writeFile(path.join(run, 'editor-targets.json'), JSON.stringify({ targets: [
+    { id: 'writer-tools', title: 'Writer tools', medium: 'Zenn', version: 'draft', source: '05_final/writer-tools.md' },
+    { id: 'another-target', title: 'Another target', medium: 'Zenn', version: 'draft', source: '05_final/another-target.md' },
+  ] }));
+  await new Promise(resolve => server.close(resolve));
+  server = await createEditorServer({ run, port: 0 });
+  await open(page);
+  await selectParagraph(page);
+  const toolbar = page.getByRole('toolbar', { name: '書式' });
+  await toolbar.getByRole('button', { name: 'リンク', exact: true }).click();
+  const popover = page.getByRole('dialog', { name: 'リンク' });
+  await popover.getByLabel('URL').fill('https://example.com/target');
+  await popover.getByRole('button', { name: '保存' }).click();
+  const link = page.locator('.ProseMirror a').first();
+  await link.click();
+  await expect(popover).toBeVisible();
+  await page.getByRole('button', { name: /Writer tools/ }).click();
+  await page.getByRole('dialog', { name: /原稿を開く/ }).getByRole('button', { name: /Another target/ }).click();
+  await expect(page.locator('.doc-title')).toContainText('Another target');
+  await expect(popover).toHaveCount(0);
+  await expect(page.locator('.ProseMirror a')).toHaveCount(0);
+  await expect(page.locator('.ProseMirror')).toContainText('Keep this paragraph unchanged.');
+  const savedPath = path.join(run, '05_final/editor/another-target/nat-final.md');
+  await expect(access(savedPath).then(() => true, () => false)).resolves.toBe(false);
 });
 
 test('pending suggestions disable formatting actions over their range', async ({ browser }) => {

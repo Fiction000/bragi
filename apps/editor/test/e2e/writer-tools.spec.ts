@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createEditorServer } from '../../server.mjs';
 
 const fixture = path.resolve('test/fixtures/run');
-const evidence = '/Users/kawana/Documents/Agent Vault/Projects/Agent-Human CMS/Bragi mobile・基本編集 2026-11-30/evidence/prB';
+const evidence = process.env.BRAGI_EVIDENCE_DIR || path.join('test-results', 'evidence');
 let temp: string, run: string, server: Awaited<ReturnType<typeof createEditorServer>>;
 test.beforeEach(async () => {
   await mkdir(evidence, { recursive: true });

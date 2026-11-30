@@ -176,12 +176,12 @@ function response(res, status, value, headers = {}) {
 // Today in Japan, as YYYY-MM-DD (the date a decision is retired on).
 const localDate = () => today();
 
-async function readBody(req) {
+async function readBody(req, limit = MAX_BODY) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw Object.assign(new Error('Body too large'), { status: 413 });
+    if (size > limit) throw Object.assign(new Error('Body too large'), { status: 413 });
     chunks.push(chunk);
   }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
@@ -196,6 +196,56 @@ function changedCount(source, markdown) {
   return Math.max(a.length, b.length) - common;
 }
 
+// Images: an article refers to them by a path relative to its source file. Reads stay inside the run; uploads go to
+// images/ next to the source, are never overwritten, and must really be the raster type they claim (no SVG).
+const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+const MAX_IMAGE = 4 * 1024 * 1024;
+const MAX_IMAGE_BODY = Math.ceil(MAX_IMAGE * 4 / 3) + 256 * 1024;
+
+export function sniffImage(bytes) {
+  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
+  if (bytes.length >= 6 && /^GIF8[79]a$/.test(bytes.subarray(0, 6).toString('latin1'))) return 'gif';
+  if (bytes.length >= 12 && bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP') return 'webp';
+  return null;
+}
+
+function imageBaseName(name) {
+  const stem = String(name ?? '').replace(/\.[^.]*$/, '').normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  return stem || 'image';
+}
+
+async function serveAsset(res, runDir, target, relPath) {
+  if (!relPath || relPath.includes('\0') || path.isAbsolute(relPath) || relPath.split('/').some(part => part === '' || part === '.')) return response(res, 404, { error: 'Not found' });
+  const ext = path.extname(relPath).slice(1).toLowerCase();
+  if (!IMAGE_TYPES[ext]) return response(res, 404, { error: 'Not found' });
+  let real;
+  try { real = await fs.realpath(path.resolve(path.dirname(target.source), relPath)); } catch { return response(res, 404, { error: 'Not found' }); }
+  if (!inside(runDir, real)) return response(res, 404, { error: 'Not found' });
+  const bytes = await fs.readFile(real);
+  if (!sniffImage(bytes)) return response(res, 404, { error: 'Not found' });
+  res.writeHead(200, { 'content-type': IMAGE_TYPES[ext], 'content-length': bytes.length, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
+  return res.end(bytes);
+}
+
+async function saveAsset(runDir, target, body) {
+  if (typeof body?.data !== 'string' || typeof body?.name !== 'string') throw Object.assign(new Error('Invalid image'), { status: 400 });
+  const bytes = Buffer.from(body.data, 'base64');
+  if (!bytes.length || bytes.length > MAX_IMAGE) throw Object.assign(new Error('Image too large'), { status: 413 });
+  const kind = sniffImage(bytes);
+  if (!kind) throw Object.assign(new Error('Unsupported image'), { status: 415 });
+  const dir = path.join(path.dirname(target.source), 'images');
+  await fs.mkdir(dir, { recursive: true });
+  const realDir = await fs.realpath(dir);
+  if (!inside(runDir, realDir)) throw new Error('Image folder outside run');
+  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const file = `${imageBaseName(body.name)}-${stamp}-${randomUUID().slice(0, 6)}.${kind}`;
+    if (await atomicWriteOnce(path.join(realDir, file), bytes)) return { src: `images/${file}` };
+  }
+  throw new Error('Could not name the image');
+}
+
 // One run's API (everything under /api/targets and /api/drafts). `apiPath` is the path with any /r/<key> prefix removed.
 async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions }) {
   const edits = await handleEditsApi({ req, res, apiPath, runDir, targets, ...reviewOptions });
@@ -208,6 +258,18 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     const items = [];
     for (const target of targets.values()) items.push({ id: target.id, title: target.title, medium: target.medium, version: target.version, finished: (await currentDraft(runDir, target)).finished });
     return response(res, 200, items, { 'x-editor-run-id': runId });
+  }
+  const assetMatch = apiPath.match(/^\/api\/drafts\/([^/]+)\/assets$/);
+  if (assetMatch) {
+    const target = targetById(targets, decodeURIComponent(assetMatch[1]));
+    if (!target) return response(res, 404, { error: 'Unknown target' });
+    // The source path rides in ?src= so that ../ segments reach the server instead of being collapsed by the URL.
+    if (req.method === 'GET') return serveAsset(res, runDir, target, url.searchParams.get('src') ?? '');
+    if (req.method === 'POST') {
+      if ((await currentDraft(runDir, target)).finished) return response(res, 409, { error: 'Already finished' });
+      return response(res, 200, await saveAsset(runDir, target, await readBody(req, MAX_IMAGE_BODY)));
+    }
+    return response(res, 404, { error: 'Not found' });
   }
   const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish))?$/);
   if (apiPath.startsWith('/api/') && !match && req.method === 'GET') return response(res, 404, { error: 'Not found' });

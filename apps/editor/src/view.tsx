@@ -4,6 +4,9 @@ import StarterKit from '@tiptap/starter-kit';
 import Link from '@tiptap/extension-link';
 import WriterToolbar from './toolbar';
 import { LanguageCodeBlockExtension } from './code-block';
+import { ImageExtension } from './image-view';
+import { imageUrlFor } from './image-node.mjs';
+import { imageDropExtension, uploadAndInsert, uploadImage } from './images';
 import { Markdown } from '@tiptap/markdown';
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
@@ -156,6 +159,13 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const [draft, setDraft] = useState<State>({ markdown: '', notes: [] });
   const [model, dispatch] = useReducer(reducer, { save: 'clean', finish: 'idle' });
   const shellRef = useRef<HTMLElement | null>(null);
+  const targetIdRef = useRef<string | undefined>(undefined);
+  const [imageStatus, setImageStatus] = useState('');
+  const draftGenRef = useRef(0);
+  const addImages = (e: Editor, files: File[], pos: number) => {
+    const id = targetIdRef.current, generation = draftGenRef.current;
+    if (id) void uploadAndInsert(e as never, files, pos, file => uploadImage(apiBase, id, file), setImageStatus, () => draftGenRef.current === generation && !e.isDestroyed);
+  };
   const [noteTops, setNoteTops] = useState<Record<string, number>>({});
   const [reviewAnchors, setReviewAnchors] = useState<ReviewAnchor[]>([]);
   const reviewFindingFocus = useRef<(id: string) => void>(() => {});
@@ -219,7 +229,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
     return markdown.replace(/\n*$/, trailingNewlines.current);
   };
   const editor = useEditor({
-    extensions: [StarterKit.configure({ codeBlock: false }), LanguageCodeBlockExtension, Link.configure({ openOnClick: false, isAllowedUri: href => validateLinkUrl(href) }), Markdown, changedMarker, reviewAnchorMarker, suggestionExtension],
+    extensions: [StarterKit.configure({ codeBlock: false }), LanguageCodeBlockExtension, Link.configure({ openOnClick: false, isAllowedUri: href => validateLinkUrl(href) }), ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), Markdown, changedMarker, reviewAnchorMarker, suggestionExtension],
     content: '',
     onTransaction: ({ editor: e, transaction }) => {
       setSuggestions(suggestionsFor(e));
@@ -264,12 +274,14 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
 
   const load = useCallback(async (id: string, preserve = false) => {
     readonlyReviewApplied.current = false;
+    draftGenRef.current += 1; // in-flight image uploads belong to the draft being left
     const r = await fetch(`${apiBase}/api/drafts/${id}`);
     if (!r.ok) return;
     const data = await r.json();
     readonlyReviewApplied.current = false;
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
     trailingNewlines.current = data.state.markdown.match(/\n*$/)?.[0] ?? '';
+    targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus('');
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
     const parsed = editor?.markdown?.parse(data.sourceMarkdown);
     const serialized = parsed ? editor?.markdown?.serialize(parsed) : data.sourceMarkdown;
@@ -589,7 +601,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
       {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label="インライン提案"><div className="suggestion-sheet-peek"><span>提案 {suggestions.filter(item => item.status === 'pending').length}件</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>次へ</button><button type="button" aria-label={sheet === 'suggestions' && expanded ? '提案を閉じる' : '提案を開く'} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{sheet === 'suggestions' && expanded ? '閉じる' : '開く'}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>捨てる</button></article>)}</div>}
       <EditorContent editor={editor} />
-      <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} />
+      <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label="閉じる" onClick={() => setImageStatus('')}>×</button></p>}
       {(inlineRange || inlineError) && inlineAnchor && <form className="inline-request" role="dialog" aria-label="インライン依頼" style={{ left: Math.max(8, Math.min(inlineAnchor.left, window.innerWidth - 360)), top: Math.min(inlineAnchor.bottom + 8, window.innerHeight - 190) }} onSubmit={event => { event.preventDefault(); void sendInlineRequest(); }}><header><strong>⌘K で依頼</strong><button type="button" aria-label="閉じる" onClick={cancelInlineRequest}>×</button></header>{inlineRange && <><p><q>{inlineRange.quote}</q></p><label>依頼<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} placeholder="短くして" disabled={inlineBusy} /></label></>}{inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}{inlineBusy && <p role="status">提案を作成中…</p>}{inlineRange && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>送る</button>}</form>}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>

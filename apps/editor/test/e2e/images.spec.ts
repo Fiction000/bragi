@@ -30,7 +30,7 @@ const loaded = (page: Page, index: number) => expect.poll(() => page.locator('.P
 // A wide PNG drawn in the page, so the upload path has to scale it down.
 const widePng = async (page: Page, width = 3000) => Buffer.from((await page.evaluate(w => {
   const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = 1000;
-  const context = canvas.getContext('2d')!; context.fillStyle = '#4a7'; context.fillRect(0, 0, 3000, 1000); context.fillStyle = '#fff'; context.fillRect(100, 100, 800, 400);
+  const context = canvas.getContext('2d')!; context.fillStyle = '#4a7'; context.fillRect(0, 0, w, 1000); context.fillStyle = '#fff'; context.fillRect(100, 100, 800, 400);
   return canvas.toDataURL('image/png');
 }, width)).split(',')[1], 'base64');
 const pngWidth = (bytes: Buffer) => bytes.readUInt32BE(16);
@@ -240,4 +240,40 @@ test('deleting text around a pending upload puts the image where the deletion co
   await expect(page.locator('.writer-image-status')).toHaveCount(0);
   const order = await page.evaluate(() => [...document.querySelectorAll('.ProseMirror > *')].map(node => node.querySelector('.writer-image') ? 'img' : node.textContent));
   expect(order).toEqual(['Images', 'Intro paragraph.', 'img', 'img']);
+});
+
+test('an error from one batch is not cleared by another batch finishing', async ({ page }) => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/assets', async route => {
+    const body = route.request().postData() ?? '';
+    if (body.includes('"bad.png"')) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: '保存に失敗しました（テスト）' }) });
+    await held; await route.continue();
+  });
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.goto(`http://127.0.0.1:${server.address().port}`);
+  await loaded(page, 0);
+  const pick = async (name: string) => {
+    await page.locator('.ProseMirror p').last().click();
+    await page.keyboard.press('End');
+    await page.getByRole('button', { name: '挿入メニュー' }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('menu', { name: '挿入' }).getByRole('menuitem', { name: '画像' }).click();
+    await (await chooser).setFiles({ name, mimeType: 'image/png', buffer: await widePng(page, 600) });
+  };
+  await page.locator('.ProseMirror p').last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await pick('slow.png');
+  await expect(page.locator('.writer-image-status')).toContainText('画像を追加中');
+  await pick('bad.png');
+  const notice = page.locator('.writer-image-status');
+  // In-browser re-encoding can be slow when the machine is busy.
+  await expect(notice).toContainText('画像を保存できませんでした', { timeout: 15_000 });
+  release();
+  await expect(page.locator('.ProseMirror .writer-image img')).toHaveCount(2);
+  await page.waitForTimeout(300);
+  await expect(notice).toContainText('画像を保存できませんでした');
+  await notice.getByRole('button', { name: '閉じる' }).click();
+  await expect(notice).toHaveCount(0);
 });

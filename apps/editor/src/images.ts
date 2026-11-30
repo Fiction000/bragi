@@ -58,7 +58,7 @@ export function trackPosition(editor: Editor, pos: number) {
     transaction.steps.forEach((step, index) => {
       if (current === null) return;
       const mapped = transaction.mapping.maps[index].mapResult(current, 1);
-      current = mapped.deletedAcross && !(step instanceof ReplaceAroundStep && step.toJSON().structure) ? null : mapped.pos;
+      current = mapped.deletedAcross && !(step instanceof ReplaceAroundStep && (step as ReplaceAroundStep & { structure: boolean }).structure) ? null : mapped.pos;
     });
   };
   editor.on('transaction', onTransaction);
@@ -72,7 +72,9 @@ export function insertImageAt(editor: Editor, pos: number | null, src: string) {
   const $pos = editor.state.doc.resolve(pos);
   if (!$pos.parent.canReplaceWith($pos.index(), $pos.index(), node.type)) return false;
   editor.view.dispatch(editor.state.tr.insert(pos, node));
-  editor.commands.focus();
+  // Don't pull focus back from an alt field or dialog the writer moved to while the upload ran.
+  const active = document.activeElement;
+  if (!active || active === document.body || editor.view.dom.contains(active)) editor.commands.focus();
   return true;
 }
 

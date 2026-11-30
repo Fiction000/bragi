@@ -12,7 +12,7 @@ const fixture = path.resolve('test/fixtures/run');
 const json = value => JSON.stringify(value);
 const listen = server => new Promise<number>(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as any).port)));
 
-test('review with agent stays section-scoped, applies valid findings, shows stale proposals, and fits 1440/820px', async ({ page }) => {
+test('review with agent stays section-scoped, applies valid findings, shows stale proposals, and fits 1440/820px', async ({ page, browser }) => {
   const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
   const runs = new Map<string, { input: string; reads: number }>();
   let count = 0;
@@ -47,7 +47,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
   await writeFile(path.join(runDir, '05_final/review-sample.md'), '# Review sample\n\nFirst sentence is unclear.\n\n## Second\nSecond section remains untouched.\n');
   const server = await createEditorServer({ run: runDir, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
   const api = (url: string, init: RequestInit = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
-  const evidence = process.env.WLE_EVIDENCE_DIR ?? path.resolve('test-results/review-evidence'); await mkdir(evidence, { recursive: true });
+  const evidence = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results'); await mkdir(evidence, { recursive: true });
   try {
     await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(origin);
     await expect(page.getByRole('combobox', { name: 'レビューする節' })).toBeVisible();
@@ -87,11 +87,34 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     const overflowAt = () => page.evaluate(() => [...document.querySelectorAll('.review-layout,.editor-shell,.notes-layer,.review-panel,.ProseMirror,.review-finding')].filter(element => { const rect = element.getBoundingClientRect(); return element.scrollWidth > element.clientWidth + 1 || rect.left < -1 || rect.right > innerWidth + 1; }).map(element => ({ className: (element as HTMLElement).className, left: element.getBoundingClientRect().left, right: element.getBoundingClientRect().right, clientWidth: element.clientWidth, scrollWidth: element.scrollWidth })));
     await page.screenshot({ path: path.join(evidence, 'review-agent-1440-active.png'), fullPage: true });
     expect(await overflowAt()).toEqual([]);
-    await page.setViewportSize({ width: 820, height: 900 });
-    const activeCompact = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, panel: document.querySelector('.review-panel')!.getBoundingClientRect().width, columns: getComputedStyle(document.querySelector('.review-layout')!).gridTemplateColumns.split(' ').length }));
-    expect(activeCompact.width).toBeLessThanOrEqual(activeCompact.viewport); expect(activeCompact.panel).toBeGreaterThan(0); expect(activeCompact.columns).toBe(2);
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await page.getByRole('button', { name: 'レビューを開く' }).click();
+    await page.waitForFunction(() => { const anchor = document.querySelector('.review-anchor-widget[aria-label="指摘 1"]'); const sheet = document.querySelector('.review-sheet'); return Boolean(anchor && sheet && anchor.getBoundingClientRect().top >= 56 && anchor.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top); });
+    const activeCompact = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, panel: document.querySelector('.review-panel')!.getBoundingClientRect().width, display: getComputedStyle(document.querySelector('.review-layout')!).display, sheetTop: document.querySelector('.review-sheet')!.getBoundingClientRect().top, anchorTop: document.querySelector('.review-anchor-widget[aria-label="指摘 1"]')!.getBoundingClientRect().top, anchorBottom: document.querySelector('.review-anchor-widget[aria-label="指摘 1"]')!.getBoundingClientRect().bottom }));
+    expect(activeCompact.width).toBeLessThanOrEqual(activeCompact.viewport); expect(activeCompact.panel).toBeGreaterThan(0); expect(activeCompact.display).toBe('block'); expect(activeCompact.anchorTop).toBeGreaterThanOrEqual(56); expect(activeCompact.anchorBottom).toBeLessThan(activeCompact.sheetTop);
     expect(await overflowAt()).toEqual([]);
-    await page.screenshot({ path: path.join(evidence, 'review-agent-820-active.png'), fullPage: true });
+    await page.screenshot({ path: path.join(evidence, 'review-agent-820-active.png'), fullPage: false });
+    await page.locator('.review-panel').getByRole('button', { name: '次へ' }).first().click();
+    await expect(page.locator('[data-finding-id="finding-3"]')).toHaveClass(/focused/);
+    await page.waitForFunction(() => { const anchor = document.querySelector('.review-anchor-widget[aria-label="指摘 3"]'); const sheet = document.querySelector('.review-sheet'); return Boolean(anchor && sheet && anchor.getBoundingClientRect().top >= 56 && anchor.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top); });
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'レビューを開く' })).toBeVisible();
+    const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const mobilePage = await mobileContext.newPage();
+    await mobilePage.goto(page.url());
+    await mobilePage.setViewportSize({ width: 390, height: 844 });
+    await expect(mobilePage.getByRole('button', { name: '編集メニュー' })).toBeVisible();
+    await mobilePage.getByRole('button', { name: '編集メニュー' }).click();
+    await mobilePage.getByRole('button', { name: 'この範囲をレビュー' }).click();
+    await expect(mobilePage.locator('.review-panel.is-open')).toBeVisible();
+    await mobilePage.locator('.review-sheet-peek').getByRole('button', { name: '次へ' }).click();
+    await mobilePage.waitForFunction(() => { const anchor = document.querySelector('.review-anchor-widget[aria-label="指摘 1"]'); const sheet = document.querySelector('.review-sheet'); return Boolean(anchor && sheet && anchor.getBoundingClientRect().top >= 56 && anchor.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top); });
+    const mobileMetrics = await mobilePage.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, anchorTop: document.querySelector('.review-anchor-widget[aria-label="指摘 1"]')?.getBoundingClientRect().top ?? Infinity, anchorBottom: document.querySelector('.review-anchor-widget[aria-label="指摘 1"]')?.getBoundingClientRect().bottom ?? Infinity, sheetTop: document.querySelector('.review-sheet')!.getBoundingClientRect().top, targets: [...document.querySelectorAll('.review-panel button,.review-panel select,.review-panel input,.review-panel textarea')].filter(el => el.getClientRects().length > 0).map(el => { const rect = el.getBoundingClientRect(); return [rect.width, rect.height] as [number, number]; }) }));
+    expect(mobileMetrics.width).toBeLessThanOrEqual(mobileMetrics.viewport); expect(mobileMetrics.anchorTop).toBeGreaterThanOrEqual(56); expect(mobileMetrics.anchorBottom).toBeLessThan(mobileMetrics.sheetTop); expect(mobileMetrics.targets.every(([width, height]) => width >= 44 && height >= 44)).toBeTruthy();
+    await mobilePage.screenshot({ path: path.join(evidence, 'review-agent-390-after.png'), fullPage: false });
+    await mobilePage.keyboard.press('Escape');
+    await expect(mobilePage.getByRole('button', { name: 'レビューを開く' })).toBeVisible();
+    await mobileContext.close();
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.locator('.ProseMirror p').first().click();
     await page.locator('.ProseMirror p').first().evaluate(element => {
@@ -146,11 +169,11 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await page.screenshot({ path: path.join(evidence, 'review-agent-1440-stale.png'), fullPage: true });
     const desktop = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth })); expect(desktop.width).toBeLessThanOrEqual(desktop.viewport);
     expect(await overflowAt()).toEqual([]);
-    await page.setViewportSize({ width: 820, height: 900 });
-    const compact = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, panel: document.querySelector('.review-panel')!.getBoundingClientRect().width, columns: getComputedStyle(document.querySelector('.review-layout')!).gridTemplateColumns.split(' ').length }));
-    expect(compact.width).toBeLessThanOrEqual(compact.viewport); expect(compact.panel).toBeGreaterThan(0); expect(compact.columns).toBe(2);
+    await page.setViewportSize({ width: 820, height: 1180 });
+    const compact = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth, panel: document.querySelector('.review-panel')!.getBoundingClientRect().width, display: getComputedStyle(document.querySelector('.review-layout')!).display }));
+    expect(compact.width).toBeLessThanOrEqual(compact.viewport); expect(compact.panel).toBeGreaterThan(0); expect(compact.display).toBe('block');
     expect(await overflowAt()).toEqual([]);
-    await page.screenshot({ path: path.join(evidence, 'review-agent-820.png'), fullPage: true });
+    await page.screenshot({ path: path.join(evidence, 'review-agent-820.png'), fullPage: false });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve())); await new Promise<void>(resolve => hermes.close(() => resolve())); await rm(tmp, { recursive: true, force: true });
     if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;

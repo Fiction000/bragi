@@ -225,6 +225,7 @@ test('bold and cross-paragraph selections show the restriction and send nothing'
     await page.goto(`${app.origin}/`);
     await selectText(page, 'phrase');
     await page.keyboard.press('Meta+b');
+    await expect(page.locator('.ProseMirror p strong')).toHaveText('phrase');
     await selectText(page, 'phrase');
     await page.keyboard.press('Meta+k');
     await expect(page.getByRole('alert')).toHaveText('この範囲は今は頼めません（段落内の装飾なしの文だけ）');

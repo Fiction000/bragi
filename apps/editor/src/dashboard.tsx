@@ -11,7 +11,7 @@ type Draft = {
 };
 type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; skippedFiles: string[]; warnings: string[] };
 
-const waitingLabel = (author: string) => ({ agent: 'エージェント', author, ci: 'CI', none: '—' }) as const;
+const waitingLabel = (author: string) => ({ agent: 'エージェント', author, ci: 'CI', none: '' }) as const;
 const CI_LABEL = { success: 'CI ✓', failure: 'CI ✗', pending: 'CI 実行中', none: 'CI なし' } as const;
 const gateLabel = (author: string) => ({ MERGE_OK: 'gate: マージ可', NEEDS_AUTHOR: `gate: ${author}確認`, MANUAL_CHECK: 'gate: 手動確認', BLOCKED: 'gate: 止め' }) as const;
 const PR_STATE = { open: 'open', merged: 'merged', closed: 'closed', unknown: '状態不明' } as const;
@@ -32,8 +32,18 @@ export default function Dashboard({ onOpen }: { onOpen?: (path: string) => void 
   const waitingCount = visibleDrafts.filter(d => d.waitingOn === 'author').length;
   const waitLabel = waitingLabel(scan.author), gates = gateLabel(scan.author);
   return <main className="dash">
-    <header><h1>下書きの一覧</h1><p className="dash-meta">{visibleDrafts.length}本　{scan.author}待ち {waitingCount}本　読み取り専用　<a href="#/ledger">判断台帳</a></p></header>
-    <label className="ledger-toggle"><input type="checkbox" checked={showPublished} onChange={e => setShowPublished(e.target.checked)} /> 公開済みも表示</label>
+    <header><h1>下書きの一覧</h1><p className="dash-meta"><span>{visibleDrafts.length}本</span><span>{scan.author}待ち {waitingCount}本</span><span className="dash-readonly">読み取り専用</span><a href="#/ledger">判断台帳</a></p></header>
+    <label className="ledger-toggle"><input type="checkbox" checked={showPublished} onChange={e => setShowPublished(e.target.checked)} /> <span>公開済みも表示</span></label>
+    <div className="draft-cards">{visibleDrafts.map(d => {
+      const open = d.editorRuns.find(r => r.targets.some(t => !t.finished)) ?? d.editorRuns[0];
+      const openDraft = () => { if (open) onOpen?.(`/r/${open.key}/`); };
+      const meta = [d.medium, d.stageLabel, waitLabel[d.waitingOn], d.due].filter(Boolean);
+      return <article className="draft-card" key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage} role={open ? 'link' : undefined} tabIndex={open ? 0 : undefined} onClick={openDraft} onKeyDown={e => { if (open && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDraft(); } }}>
+        <h2>{d.title}</h2><p className="draft-card-meta">{meta.join(' · ')}</p>
+        <div className="draft-card-badges">{d.openDecisions != null && d.openDecisions > 0 && <span className="badge">未決 {d.openDecisions}</span>}{d.overridden && <span className="tag">手動</span>}{d.source === 'manual' && <span className="tag">手で登録</span>}{d.warnings.length > 0 && <span className="warn">要確認</span>}{d.prs.map(pr => <span className={`badge gate-${pr.gate?.verdict ?? 'none'}`} key={pr.url}>PR #{pr.number}{pr.ci && ` · ${CI_LABEL[pr.ci.state]}`}</span>)}</div>
+        {open && <span className="draft-card-open">開く</span>}
+      </article>;
+    })}</div>
     <table>
       <thead><tr><th>題名</th><th>媒体</th><th>段階</th><th>待ち先</th><th className="num">未決</th><th>期限</th><th>PR</th><th><span className="sr-only">開く</span></th></tr></thead>
       <tbody>{visibleDrafts.map(d => {

@@ -59,6 +59,13 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     expect(suggestionPeek).not.toBeNull();
     await page.mouse.click(suggestionPeek!.x + suggestionPeek!.width / 2, suggestionPeek!.y + suggestionPeek!.height / 2);
     await expect(page.locator('.suggestion-list.is-open')).toHaveCount(0);
+    await expect(page.locator('.suggestion-sheet-peek [aria-label="提案を閉じる"]')).toHaveCount(0);
+    await expect(page.locator('.suggestion-sheet-peek [aria-label="提案を開く"]')).toBeVisible();
+    await page.locator('.suggestion-sheet-peek [aria-label="提案を開く"]').click();
+    await expect(page.locator('.suggestion-sheet-peek [aria-label="提案を閉じる"]')).toBeVisible();
+    await page.locator('.suggestion-sheet-peek [aria-label="提案を閉じる"]').click();
+    await expect(page.locator('.suggestion-sheet-peek [aria-label="提案を閉じる"]')).toHaveCount(0);
+    await expect(page.locator('.suggestion-sheet-peek [aria-label="提案を開く"]')).toBeVisible();
     await expect(page.getByRole('dialog', { name: /原稿を開く/ })).toHaveCount(0);
     await page.getByRole('button', { name: '編集メニュー' }).click();
     await expect(page.locator('.mobile-editor-menu')).toBeVisible();
@@ -158,6 +165,44 @@ test('search next navigates each repeated match in formatted text', async ({ pag
     await page.waitForFunction(() => { const match = [...document.querySelectorAll('.ProseMirror p')].find(element => element.textContent?.includes('phrase second')); const sheet = document.querySelector('.search-replace'); return Boolean(match && sheet && match.getBoundingClientRect().top >= 56 && match.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top); }, undefined, { timeout: 4000 });
     const firstTop = await page.locator('.ProseMirror p').filter({ hasText: 'phrase first' }).evaluate(element => element.getBoundingClientRect().top);
     expect(firstTop).toBeLessThan(0);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('suggestion next expands the peek and keeps its quote above the sheet', async ({ page }) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-suggestion-next-e2e-'));
+  const run = path.join(tmp, 'run');
+  await cp(fixture, run, { recursive: true });
+  const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
+  listing.targets = [{ id: 'suggestion-next', title: 'Suggestion next', medium: 'Synthetic', version: 'test', source: '05_final/suggestion-next.md' }];
+  await writeFile(path.join(run, 'editor-targets.json'), json(listing));
+  const quote = 'Target sentence near the end.';
+  const filler = Array.from({ length: 24 }, (_, index) => `Filler paragraph ${index + 1}.`).join('\n\n');
+  await writeFile(path.join(run, '05_final/suggestion-next.md'), `# Suggestion next\n\n${filler}\n\n${quote}\n`);
+  const server = await createEditorServer({ run, port: 0 });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${origin}/?__test=1`);
+    await expect(page.locator('.ProseMirror')).toContainText(quote);
+    await page.waitForFunction(() => typeof (window as Window & { __bragiInjectSuggestion?: unknown }).__bragiInjectSuggestion === 'function');
+    expect(await page.evaluate((text) => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.(text, 'Revised sentence.') ?? false, quote)).toBe(true);
+    const peek = page.locator('.suggestion-sheet-peek');
+    await expect(peek).toBeVisible();
+    await expect(peek.locator('[aria-label="提案を閉じる"]')).toHaveCount(0);
+    await peek.getByRole('button', { name: '次へ' }).click();
+    await expect(page.locator('.suggestion-list.is-open')).toBeVisible();
+    await expect(peek.locator('[aria-label="提案を閉じる"]').last()).toBeVisible();
+    await page.waitForFunction((text) => {
+      const quoteElement = [...document.querySelectorAll('.ProseMirror p')].find(element => element.textContent?.includes(text));
+      const sheet = document.querySelector('.suggestion-list');
+      return Boolean(quoteElement && sheet && sheet.classList.contains('is-open') && quoteElement.getBoundingClientRect().top >= 56 && quoteElement.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top);
+    }, quote);
+    await peek.locator('[aria-label="提案を閉じる"]').last().click();
+    await expect(page.locator('.suggestion-list.is-open')).toHaveCount(0);
+    await expect(peek.locator('[aria-label="提案を開く"]')).toBeVisible();
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(tmp, { recursive: true, force: true });

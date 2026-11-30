@@ -27,11 +27,21 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     const card = findingNodes.current.get(id);
     if (!card) return;
     setFocusedFinding(id);
-    if (window.matchMedia('(max-width: 900px)').matches && !mobileOpen) {
+    const mobile = window.matchMedia('(max-width: 900px)').matches;
+    const scrollCardInPanel = () => {
+      const panel = card.closest<HTMLElement>('.review-panel');
+      if (!panel) return;
+      const panelRect = panel.getBoundingClientRect(), cardRect = card.getBoundingClientRect();
+      const offset = cardRect.top < panelRect.top ? cardRect.top - panelRect.top : cardRect.bottom > panelRect.bottom ? cardRect.bottom - panelRect.bottom : 0;
+      if (offset) panel.scrollTo({ top: panel.scrollTop + offset, behavior: 'smooth' });
+    };
+    if (mobile && !mobileOpen) {
       onMobileOpenChange(true);
-      requestAnimationFrame(() => onAnchorFocus(id));
-    } else onAnchorFocus(id);
-    if (!window.matchMedia('(max-width: 900px)').matches) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      requestAnimationFrame(() => { onAnchorFocus(id); scrollCardInPanel(); });
+    } else {
+      onAnchorFocus(id);
+      if (mobile) scrollCardInPanel(); else card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
     card.focus({ preventScroll: true });
   }, [mobileOpen, onAnchorFocus, onMobileOpenChange]);
   useEffect(() => { onFocusFindingReady(focusFinding); return () => onFocusFindingReady(() => {}); }, [focusFinding, onFocusFindingReady]);

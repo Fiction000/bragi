@@ -114,6 +114,14 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await mobilePage.locator('.review-sheet-peek').getByRole('button', { name: '次へ' }).click();
     await expect(mobilePage.locator('.review-panel.is-open')).toBeVisible();
     await mobilePage.waitForFunction(() => { const anchor = document.querySelector('.review-anchor-widget[aria-label="指摘 1"]'); const sheet = document.querySelector('.review-sheet'); return Boolean(anchor && sheet && anchor.getBoundingClientRect().top >= 56 && anchor.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top); });
+    const mobileNext = mobilePage.locator('.review-panel .review-navigation').getByRole('button', { name: '次へ' });
+    await mobileNext.click();
+    await expect(mobilePage.locator('[data-finding-id="finding-3"]')).toHaveClass(/focused/);
+    await expect.poll(() => mobilePage.evaluate(() => { const panel = document.querySelector('.review-panel')!; const card = document.querySelector('[data-finding-id="finding-3"]')!; return card.getBoundingClientRect().bottom <= panel.getBoundingClientRect().bottom; })).toBe(true);
+    const findingInPanel = await mobilePage.evaluate(() => { const panel = document.querySelector('.review-panel')!; const card = document.querySelector('[data-finding-id="finding-3"]')!; const panelRect = panel.getBoundingClientRect(); const cardRect = card.getBoundingClientRect(); return { scrollTop: (panel as HTMLElement).scrollTop, panelTop: panelRect.top, panelBottom: panelRect.bottom, cardTop: cardRect.top, cardBottom: cardRect.bottom }; });
+    expect(findingInPanel.scrollTop).toBeGreaterThan(0);
+    expect(findingInPanel.cardTop).toBeGreaterThanOrEqual(findingInPanel.panelTop);
+    expect(findingInPanel.cardBottom).toBeLessThanOrEqual(findingInPanel.panelBottom);
     const discardFinding = mobilePage.locator('[data-finding-id="finding-3"]').getByRole('button', { name: '捨てる' });
     await discardFinding.scrollIntoViewIfNeeded();
     const scrollBeforeAnchorUpdate = await mobilePage.evaluate(() => window.scrollY);

@@ -162,9 +162,15 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   const targetIdRef = useRef<string | undefined>(undefined);
   const [imageStatus, setImageStatus] = useState('');
   const draftGenRef = useRef(0);
+  const uploadsRef = useRef(0);
   const addImages = (e: Editor, files: File[], pos: number) => {
     const id = targetIdRef.current, generation = draftGenRef.current;
-    if (id) void uploadAndInsert(e as never, files, pos, file => uploadImage(apiBase, id, file), setImageStatus, () => draftGenRef.current === generation && !e.isDestroyed);
+    if (!id) return;
+    // Several batches can run at once; the notice clears only when the last one finishes, and errors stay up.
+    uploadsRef.current += 1;
+    const report = (message: string) => { if (message || uploadsRef.current <= 1) setImageStatus(message); };
+    void uploadAndInsert(e as never, files, pos, file => uploadImage(apiBase, id, file), report, () => draftGenRef.current === generation && !e.isDestroyed)
+      .finally(() => { if (draftGenRef.current === generation) uploadsRef.current = Math.max(0, uploadsRef.current - 1); });
   };
   const [noteTops, setNoteTops] = useState<Record<string, number>>({});
   const [reviewAnchors, setReviewAnchors] = useState<ReviewAnchor[]>([]);
@@ -274,7 +280,7 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
 
   const load = useCallback(async (id: string, preserve = false) => {
     readonlyReviewApplied.current = false;
-    draftGenRef.current += 1; // in-flight image uploads belong to the draft being left
+    draftGenRef.current += 1; uploadsRef.current = 0; setImageStatus(''); // in-flight image uploads belong to the draft being left
     const r = await fetch(`${apiBase}/api/drafts/${id}`);
     if (!r.ok) return;
     const data = await r.json();

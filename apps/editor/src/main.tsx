@@ -104,7 +104,7 @@ function Root() {
   return <>
     {shell}
     {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard onOpen={navigate} onCount={onDraftCount} /></div>}
-    {editorRoute && <App key={pathname} onBack={() => navigate('/')} />}
+    {editorRoute && <App key={pathname} onBack={() => navigate('/')} onOpen={navigate} />}
   </>;
 }
 createRoot(document.getElementById('root')!).render(<Root />);

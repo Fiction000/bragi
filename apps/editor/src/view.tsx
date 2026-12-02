@@ -17,6 +17,7 @@ import { findReplacements, previewContext, replaceSelected } from './search-repl
 import { inlineRequestRange, locateInlineQuote } from './inline-request.mjs';
 import { validateLinkUrl } from './link-url.mjs';
 import ReviewPanel from './review-panel';
+import EditorMenu from './editor-menu';
 import './suggestions.css';
 import { acceptSuggestion, addSuggestion, inlineSuggestionPlugin, locateQuote, rejectSuggestion, restoreSuggestions, serializeSuggestions, suggestionKey, suggestionsFor } from './suggestions.mjs';
 
@@ -150,7 +151,7 @@ const markChanged = (editor: Editor, source: string, current: string) => {
 };
 
 
-export default function App({ onBack }: { onBack?: () => void } = {}) {
+export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: (path: string) => void } = {}) {
   // Fixed for this editor's lifetime: work still in flight after leaving must reach the run it started in.
   const [apiBase] = useState(routeApiBase);
   const [targets, setTargets] = useState<Target[]>([]);
@@ -540,6 +541,21 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   useEffect(() => { searchFocusIndex.current = -1; }, [hitIdentity]);
   useEffect(() => { if (selectedHitsIdentity.current === hitIdentity) return; selectedHitsIdentity.current = hitIdentity; setSelectedHits(search.matches.map(() => true)); }, [hitIdentity]);
   const checkedHits = selectedHitsIdentity.current === hitIdentity && selectedHits.length === search.matches.length ? selectedHits : search.matches.map(() => true);
+  // After 直し終えた: the next unfinished version in this run, or else the next draft on the author's turn in the list.
+  const [nextDraft, setNextDraft] = useState<{ title: string; href: string } | null>(null);
+  const nextTarget = targets.find(x => !x.finished && x.id !== target?.id);
+  useEffect(() => {
+    if (model.finish !== 'finished' || nextTarget || !apiBase) return;
+    let live = true;
+    fetch('/api/dashboard').then(r => (r.ok ? r.json() : Promise.reject())).then((scan: { drafts: { title: string; waitingOn: string; stage: string; editorRuns: { key: string; targets: { finished: boolean }[] }[] }[] }) => {
+      const here = apiBase.replace(/\/$/, '');
+      const pick = scan.drafts.filter(d => d.waitingOn === 'author' && d.stage !== 'published').sort((a, b) => a.title.localeCompare(b.title, 'ja'))
+        .map(d => ({ title: d.title, run: d.editorRuns.find(r => r.targets.some(t => !t.finished)) }))
+        .find(d => d.run && `/r/${d.run.key}` !== here);
+      if (live) setNextDraft(pick ? { title: pick.title, href: `/r/${pick.run!.key}/` } : null);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [model.finish, nextTarget, apiBase]);
   if (targets.length === 0) return <main className="empty"><header>原稿</header><p>直す原稿はありません</p></main>;
   if (!target || !editor) return <main />;
   const applyBulk = () => {
@@ -602,16 +618,27 @@ export default function App({ onBack }: { onBack?: () => void } = {}) {
   };
   const original = blocks(source), edited = blocks(draft.markdown), count = changed(original, edited);
   const inlineAnchor = inlineRange || inlineError ? editor.view.coordsAtPos(Math.min(editor.state.doc.content.size, Math.max(0, inlineRange?.from ?? editor.state.selection.from))) : null;
+  const next: { title: string; targetId?: string; href?: string } | null = nextTarget ? { title: nextTarget.title, targetId: nextTarget.id } : nextDraft;
   // One rule for every 直し終えた button: header, ⋯ menu and the end of the text.
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished';
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={`${target.title}　／　${target.medium}・${target.version}`} title={`${target.title}　／　${target.medium}・${target.version}`} onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{target.medium}</span><span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statuses[model.save]}</span><button type="button" className="mobile-menu-trigger" aria-label="編集メニュー" aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button><button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>直し終えた</button>{sheet === 'menu' && <nav className="mobile-editor-menu" aria-label="編集メニュー"><p className="menu-version">{target.medium}・{target.version}</p><button type="button" onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>別の版を開く<kbd aria-hidden="true">⌘O</kbd></button><button type="button" disabled={readonly} onClick={() => { searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}>検索・置換<kbd aria-hidden="true">⌘⇧H</kbd></button><button type="button" onClick={() => { setSheet('review'); setExpanded(true); }}>この範囲をレビュー</button>{suggestions.length > 0 && <button type="button" onClick={() => { setSheet('suggestions'); setExpanded(false); }}>提案 {suggestions.filter(item => item.status === 'pending').length}件</button>}{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); setSheet('none'); goBack(); }}>一覧へ</a>}<button type="button" className="menu-finish" disabled={finishBlocked} onClick={() => { setSheet('none'); setExpanded(false); void finish(); }}>直し終えた</button></nav>}</header>
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={`${target.title}　／　${target.medium}・${target.version}`} title={`${target.title}　／　${target.medium}・${target.version}`} onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{target.medium}</span><span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statuses[model.save]}</span><button type="button" className="mobile-menu-trigger" aria-label="編集メニュー" aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />確定済み</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>直し終えた</button>}{sheet === 'menu' && <EditorMenu version={`${target.medium}・${target.version}`} readonly={readonly} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+      onSwitch={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}
+      onSearch={() => { searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
+      onReview={() => { setSheet('review'); setExpanded(true); }}
+      onSuggestions={() => { setSheet('suggestions'); setExpanded(false); }}
+      onList={() => { setSheet('none'); goBack(); }}
+      onFinish={() => { setSheet('none'); setExpanded(false); void finish(); }} />}</header>
     {readonly && <p className="unsupported">この原稿には、この画面で保てない書式があります。</p>}
     {model.save === 'failed' && <aside className="error"><strong>保存できませんでした</strong><p>変更はこのMacに保持されています。</p><button onClick={() => void save()}>再試行</button></aside>}
     {model.save === 'backupFailed' && <aside className="error"><strong>変更をこのMacに保持できませんでした</strong><p>このページを閉じないでください。</p></aside>}
     {model.save === 'conflict' && <aside className="error"><strong>ファイルが別の場所で変更されました</strong><p>自分の変更はこのMacに保持されています。</p><button onClick={async () => { const r = await fetch(`${apiBase}/api/drafts/${target.id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }); if (r.ok) await openServerVersion(false); }}>自分の版を別に保存</button><button onClick={() => void openServerVersion(true)}>別の版を開く</button></aside>}
     {model.finish === 'finishFailed' && <aside className="error"><strong>完了を記録できませんでした</strong><button onClick={() => void finish()}>再試行</button></aside>}
-    {model.finish === 'finished' ? <section className="completion"><h1>直し終えました</h1><p>編集版を保存しました。</p><p>元の原稿も残っています。</p><p>変更 {(state.current as State & { changedBlocks?: number }).changedBlocks ?? count}か所　理由 {draft.notes.length}件</p>{targets.find(x => !x.finished) && <article className="next"><h2>{targets.find(x => !x.finished)?.title}</h2><p>{targets.find(x => !x.finished)?.medium}・{targets.find(x => !x.finished)?.version}</p><button onClick={() => void switchTo(targets.find(x => !x.finished)!.id)}>次の原稿を開く</button></article>}</section> : <>
+    {model.finish === 'finished' ? <section className="completion" aria-label="確定しました">
+      <div className="completion-band"><div><h1>確定しました</h1><p>{next ? <>次は「{next.title}」</> : '次の原稿はありません'}　／　変更 {(state.current as State & { changedBlocks?: number }).changedBlocks ?? count}か所・理由 {draft.notes.length}件</p></div>
+        <div className="completion-actions">{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>一覧へ</a>}
+          {next && (next.targetId ? <button type="button" className="btn-secondary" onClick={() => void switchTo(next.targetId!)}>次の原稿を開く</button> : <a className="btn-secondary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!); }}>次の原稿を開く</a>)}</div></div>
+      <p className="completion-note">編集版を保存しました。元の原稿も残っています。</p></section> : <>
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
       {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label="インライン提案"><div className="suggestion-sheet-peek"><span>提案 {suggestions.filter(item => item.status === 'pending').length}件</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>次へ</button><button type="button" aria-label={sheet === 'suggestions' && expanded ? '提案を閉じる' : '提案を開く'} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{sheet === 'suggestions' && expanded ? '閉じる' : '開く'}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>捨てる</button></article>)}</div>}
       <EditorContent editor={editor} />

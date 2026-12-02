@@ -28,22 +28,28 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     if (!card) return;
     setFocusedFinding(id);
     const mobile = window.matchMedia('(max-width: 900px)').matches;
-    const scrollCardInPanel = () => {
-      const panel = card.closest<HTMLElement>('.review-panel');
-      if (!panel) return;
-      const panelRect = panel.getBoundingClientRect(), cardRect = card.getBoundingClientRect();
-      const offset = cardRect.top < panelRect.top ? cardRect.top - panelRect.top : cardRect.bottom > panelRect.bottom ? cardRect.bottom - panelRect.bottom : 0;
-      if (offset) panel.scrollTo({ top: panel.scrollTop + offset, behavior: 'smooth' });
-    };
     if (mobile && !mobileOpen) {
       onMobileOpenChange(true);
-      requestAnimationFrame(() => { onAnchorFocus(id); scrollCardInPanel(); });
+      requestAnimationFrame(() => { onAnchorFocus(id); });
     } else {
       onAnchorFocus(id);
-      if (mobile) scrollCardInPanel(); else card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (!mobile) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
     card.focus({ preventScroll: true });
   }, [mobileOpen, onAnchorFocus, onMobileOpenChange]);
+  // Narrow screens show one finding at a time, so bring it into the sheet only after the others are hidden.
+  useLayoutEffect(() => {
+    if (!focusedFinding || !window.matchMedia('(max-width: 900px)').matches) return;
+    const card = findingNodes.current.get(focusedFinding);
+    const panel = card?.closest<HTMLElement>('.review-panel');
+    if (!card || !panel) return;
+    const frame = requestAnimationFrame(() => {
+      const panelRect = panel.getBoundingClientRect(), cardRect = card.getBoundingClientRect();
+      const offset = cardRect.top < panelRect.top || cardRect.bottom > panelRect.bottom ? cardRect.top - panelRect.top - 56 : 0;
+      if (offset) panel.scrollTo({ top: panel.scrollTop + offset });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusedFinding, mobileOpen]);
   useEffect(() => { onFocusFindingReady(focusFinding); return () => onFocusFindingReady(() => {}); }, [focusFinding, onFocusFindingReady]);
   const request = async (route: string, body?: unknown) => {
     const response = await fetch(url(route), body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -151,8 +157,12 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     const next = pendingPreviews.find(finding => findings.findIndex(item => item.finding_id === finding.finding_id) > currentIndex) ?? pendingPreviews[0];
     focusFinding(next.finding_id);
   };
-  return <aside className={`review-panel${mobileOpen ? ' is-open' : ''}`} aria-label="エージェントレビュー">
-    <div className="review-sheet-peek"><span>レビュー {pendingPreviews.length}件</span>{pendingPreviews.length > 0 && <button type="button" onClick={focusNext}>次へ</button>}<button type="button" className="review-expand" aria-label={mobileOpen ? 'レビューを閉じる' : 'レビューを開く'} onClick={() => onMobileOpenChange(!mobileOpen)}>{mobileOpen ? '×' : '開く'}</button></div>
+  // On phones and iPad the sheet shows one finding at a time (Figma D-7, D-8): ‹ n / N › steps through them.
+  const findings = !stale && session?.result?.state === 'valid' ? session.result.findings ?? [] : [];
+  const at = findings.findIndex(finding => finding.finding_id === focusedFinding);
+  const step = (delta: number) => { const next = findings[at + delta]; if (next) focusFinding(next.finding_id); };
+  return <aside className={`review-panel${mobileOpen ? ' is-open' : ''}${at >= 0 ? ' has-focus' : ''}`} aria-label="エージェントレビュー">
+    <div className="review-sheet-peek"><span>{at >= 0 ? <>この節の指摘 <span className="review-position">{at + 1} / {findings.length}</span></> : <>レビュー {pendingPreviews.length}件</>}</span>{at >= 0 ? <><button type="button" aria-label="前の指摘" disabled={at === 0} onClick={() => step(-1)}>‹</button><button type="button" aria-label="次の指摘" disabled={at === findings.length - 1} onClick={() => step(1)}>›</button></> : pendingPreviews.length > 0 && <button type="button" onClick={focusNext}>次へ</button>}<button type="button" className="review-expand" aria-label={mobileOpen ? 'レビューを閉じる' : 'レビューを開く'} onClick={() => onMobileOpenChange(!mobileOpen)}>{mobileOpen ? '×' : '開く'}</button></div>
     <header><span>節レビュー</span><button className="review-close" type="button" aria-label="レビューを閉じる" onClick={() => onMobileOpenChange(false)}>×</button><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => setSectionId(event.target.value)}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
     {!session && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>この節をレビュー</button>}
     {session && <><div className="review-meta">基準版 {session.id.slice(0, 8)} · {session.status}</div>

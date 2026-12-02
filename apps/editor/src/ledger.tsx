@@ -41,7 +41,7 @@ export default function LedgerPage() {
   const shown = ledger.decisions.filter(d => showRetired || d.meta.status === 'active');
   const retired = ledger.decisions.length - ledger.decisions.filter(d => d.meta.status === 'active').length;
   return <main className="dash ledger">
-    <header><h1>判断台帳</h1><p className="dash-meta">有効 {ledger.decisions.length - retired}件　取り消し済み {retired}件　<a href="#/proposals">判断の候補</a>　<a href="#/">下書きの一覧へ</a></p></header>
+    <header><h1>判断台帳</h1><p className="dash-meta">有効 {ledger.decisions.length - retired}件　取り消し済み {retired}件</p></header>
     <label className="ledger-toggle"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> 取り消し済みも表示</label>
     {error && <p role="alert" className="dash-error">{error}</p>}
     <table>

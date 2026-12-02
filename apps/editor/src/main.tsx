@@ -8,13 +8,17 @@ import App from './view';
 import Dashboard from './dashboard';
 import Ledger from './ledger';
 import Proposals from './proposals';
+import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
 import './style.css';
+import './shell.css';
 
 // A run opened from the list (/r/<key>/) is the editor. At / the list shows when the server has a drafts folder;
 // a server started with only --run (or an old server without /api/mode) has the editor at /, as before.
 function Root() {
   const [dashboard, setDashboard] = useState<boolean>();
+  const [ledger, setLedger] = useState(false);
+  const [counts, setCounts] = useState<Counts>({});
   const [page, setPage] = useState(location.hash);
   const [pathname, setPathname] = useState(location.pathname);
   const [dashboardOpened, setDashboardOpened] = useState(!location.pathname.startsWith('/r/'));
@@ -39,9 +43,18 @@ function Root() {
   }, []);
   const editorRoute = pathname.startsWith('/r/');
   useEffect(() => {
-    if (editorRoute || dashboard !== undefined) return;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => setDashboard(Boolean(m.dashboard)));
+    if (dashboard !== undefined) return;
+    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { if (editorRoute) return { dashboard: true }; location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); });
   }, [editorRoute, dashboard]);
+  // Tab counts for the ledger and the proposals are cheap file reads; refresh them whenever the page changes.
+  useEffect(() => {
+    if (!ledger) return;
+    const n = (url: string, pick: (b: any) => number) => fetch(url).then(r => (r.ok ? r.json() : Promise.reject())).then(pick).catch(() => undefined);
+    Promise.all([
+      n('/api/ledger', b => b.decisions.filter((d: any) => d.meta.status === 'active').length),
+      n('/api/proposals', b => b.proposals.filter((p: any) => p.meta.status === 'pending').length),
+    ]).then(([l, p]) => setCounts(c => ({ ...c, ledger: l, proposals: p })));
+  }, [ledger, page, pathname]);
   useEffect(() => {
     if (dashboard && !editorRoute) setDashboardOpened(true);
   }, [dashboard, editorRoute]);
@@ -51,13 +64,22 @@ function Root() {
     updateApiBase(path);
     setPathname(location.pathname);
   };
+  // From a tab: the editor asks before leaving unsaved changes; the list pages just change the hash.
+  const go = (hash: string) => {
+    if (!editorRoute) { location.hash = hash; return; }
+    if (confirmLeave && !confirmLeave()) return;
+    navigate(`/${hash}`);
+    setPage(location.hash);
+  };
   updateApiBase(pathname);
   if (dashboard === undefined && !editorRoute) return <main />;
   if (dashboard === false && !editorRoute) return <App />;
-  if (dashboard && !editorRoute && page === '#/ledger') return <Ledger />;
-  if (dashboard && !editorRoute && page === '#/proposals') return <Proposals />;
+  const shell = dashboard && <Shell current={editorRoute ? null : tabOf(page)} counts={counts} ledger={ledger} inEditor={editorRoute} go={go} />;
+  if (dashboard && !editorRoute && page === '#/ledger') return <>{shell}<Ledger /></>;
+  if (dashboard && !editorRoute && page === '#/proposals') return <>{shell}<Proposals /></>;
   return <>
-    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard onOpen={navigate} /></div>}
+    {shell}
+    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard onOpen={navigate} onCount={n => setCounts(c => (c.drafts === n ? c : { ...c, drafts: n }))} /></div>}
     {editorRoute && <App key={pathname} onBack={() => navigate('/')} />}
   </>;
 }

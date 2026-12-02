@@ -383,6 +383,7 @@ test('21 readonly fixture disables bulk search and never writes article bytes', 
   let writes = 0;
   page.on('request', request => { if (request.method() !== 'GET' && request.url().includes('/api/drafts/')) writes++; });
   await expect(page.locator('.unsupported')).toBeVisible();
+  await page.getByRole('button', { name: '編集メニュー' }).click();
   await expect(page.getByRole('button', { name: /検索・置換/ })).toBeDisabled();
   await page.keyboard.press('Meta+Shift+h');
   await expect(page.getByRole('dialog', { name: '検索・置換' })).toHaveCount(0);
@@ -458,6 +459,7 @@ test('24 switching documents resets hit selection and result status', async ({ b
 test('25 Cmd+O and Cmd+Shift+H never leave both dialogs open', async () => {
   const search = page.getByRole('dialog', { name: '検索・置換' });
   const switcher = page.getByRole('dialog', { name: /原稿を開く/ });
+  await page.getByRole('button', { name: '編集メニュー' }).click();
   await page.getByRole('button', { name: /検索・置換/ }).click();
   await page.keyboard.press('Meta+o');
   await expect(switcher).toBeVisible();
@@ -468,6 +470,7 @@ test('25 Cmd+O and Cmd+Shift+H never leave both dialogs open', async () => {
 });
 
 test('26 Escape during IME composition leaves the search dialog open', async () => {
+  await page.getByRole('button', { name: '編集メニュー' }).click();
   await page.getByRole('button', { name: /検索・置換/ }).click();
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true })));
   await expect(page.getByRole('dialog', { name: '検索・置換' })).toBeVisible();
@@ -491,7 +494,7 @@ test('29 editor back navigation does not reload the document', async ({ browser:
   await expect(editor()).toBeVisible();
   const documents: string[] = [];
   page.on('request', request => { if (request.isNavigationRequest()) documents.push(request.url()); });
-  await page.getByRole('link', { name: '一覧へ' }).click();
+  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
   expect(documents).toHaveLength(0);
@@ -507,11 +510,11 @@ test('30 editor back keeps the current unsaved-change confirmation', async ({ br
   await page.keyboard.press('End');
   await page.keyboard.insertText('未保存確認');
   page.once('dialog', dialog => dialog.dismiss());
-  await page.getByRole('link', { name: '一覧へ' }).click();
+  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
   await expect(page).toHaveURL(/\/r\//);
   await expect(editor()).toContainText('未保存確認');
   page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('link', { name: '一覧へ' }).click();
+  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
 });

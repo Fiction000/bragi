@@ -34,7 +34,7 @@ export default function ProposalsPage() {
   const pending = data.proposals.filter(p => p.meta.status === 'pending');
   const shown = data.proposals.filter(p => showResolved || p.meta.status === 'pending');
   return <main className="dash ledger proposals">
-    <header><h1>判断の候補</h1><p className="dash-meta">未決 {pending.length}件　採った {data.proposals.filter(p => p.meta.status === 'adopted').length}件　捨てた {data.proposals.filter(p => p.meta.status === 'rejected').length}件　<a href="#/ledger">判断台帳</a>　<a href="#/">下書きの一覧へ</a></p></header>
+    <header><h1>判断の候補</h1><p className="dash-meta">未決 {pending.length}件　採った {data.proposals.filter(p => p.meta.status === 'adopted').length}件　捨てた {data.proposals.filter(p => p.meta.status === 'rejected').length}件</p></header>
     <p className="dash-meta">エージェントが出した提案です。採るまで台帳には入りません。</p>
     <label className="ledger-toggle"><input type="checkbox" checked={showResolved} onChange={e => setShowResolved(e.target.checked)} /> 採った・捨てたものも表示</label>
     {error && <p role="alert" className="dash-error">{error}</p>}

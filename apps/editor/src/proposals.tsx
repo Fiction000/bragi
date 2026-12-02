@@ -21,13 +21,20 @@ export default function ProposalsPage({ onChanged }: { onChanged?: () => void } 
   useEffect(() => { load(); }, [load]);
 
   async function resolve(p: Proposal, action: 'adopt' | 'reject') {
+    if (busy) return;
     setBusy(true);
+    const verb = action === 'adopt' ? '採れませんでした' : '捨てられませんでした';
     try {
       const r = await fetch(`/api/proposals/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: p.meta.id }) });
-      if (!r.ok) { setError((await r.json()).error); load(); onChanged?.(); return; }
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) { setError(b.error ?? `${verb}（${r.status}）`); return; }
       setError('');
+    } catch (e) {
+      setError(`${verb}：${String((e as Error).message ?? e)}`);
+    } finally {
+      setBusy(false); setAsking(null);
       load(); onChanged?.();
-    } finally { setBusy(false); setAsking(null); }
+    }
   }
 
   if (error && !data) return <main className="dash"><h1>判断の候補</h1><p role="alert" className="dash-error">候補を読めませんでした：{error}</p><p><a href="#/ledger">判断台帳へ</a></p></main>;
@@ -49,7 +56,7 @@ export default function ProposalsPage({ onChanged }: { onChanged?: () => void } 
         <td className="nowrap cell-date">{p.meta.proposed_at}<small>{p.meta.proposed_by}</small></td>
         <td className="cell-source"><Source source={p.meta.source} /></td>
         <td className="nowrap cell-action">{p.meta.status === 'pending'
-          ? <span className="proposal-actions"><button type="button" className="adopt" onClick={() => setAsking({ p, action: 'adopt' })}>採る</button><button type="button" className="reject" onClick={() => setAsking({ p, action: 'reject' })}>捨てる</button></span>
+          ? <span className="proposal-actions"><button type="button" className="adopt" onClick={() => { if (!busy) setAsking({ p, action: 'adopt' }); }}>採る</button><button type="button" className="reject" onClick={() => { if (!busy) setAsking({ p, action: 'reject' }); }}>捨てる</button></span>
           : <span className="tag">{p.meta.status === 'adopted' ? `採った ${p.meta.resolved_at}` : `捨てた ${p.meta.resolved_at}`}</span>}{p.meta.adopted_as && <small>{p.meta.adopted_as}</small>}</td>
       </tr>)}</tbody>
     </table>

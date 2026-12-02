@@ -506,6 +506,23 @@ test('23 判断台帳: the list shows the decisions, 取り消す asks first, an
     await page.getByRole('menuitem', { name: '取り消す…' }).click();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
+    // A click inside the dialog's own padding does not cancel it; only the backdrop does.
+    await row('D-2026-11-16-syn-q02').getByRole('button', { name: 'この判断の操作' }).click();
+    await page.getByRole('menuitem', { name: '取り消す…' }).click();
+    const box = (await dialog.boundingBox())!;
+    await page.mouse.click(box.x + 6, box.y + 6);
+    await expect(dialog).toBeVisible();
+    await page.mouse.click(4, 4);
+    await expect(dialog).toHaveCount(0);
+    // A network failure says so instead of closing silently, and the decision stays active.
+    await page.route('**/api/ledger/retire', r => r.abort());
+    await row('D-2026-11-16-syn-q02').getByRole('button', { name: 'この判断の操作' }).click();
+    await page.getByRole('menuitem', { name: '取り消す…' }).click();
+    await dialog.getByRole('button', { name: '取り消す' }).click();
+    await expect(page.getByRole('alert')).toContainText('取り消せませんでした');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('tbody tr')).toHaveCount(2);
+    await page.unroute('**/api/ledger/retire');
     await row('D-2026-11-16-syn-q02').getByRole('button', { name: 'この判断の操作' }).click();
     await page.getByRole('menuitem', { name: '取り消す…' }).click();
     await dialog.getByRole('button', { name: '取り消す' }).click();

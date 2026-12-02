@@ -76,7 +76,8 @@
 .dash button.reject:hover{color:var(--ink);text-decoration:underline}
 .dash button.adopt:focus-visible,.dash button.reject:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 /* Confirmation dialog (D-10b) */
-.confirm-dialog{width:min(480px,calc(100vw - 32px));padding:28px;border:0;border-radius:6px;background:#FCFAF6;color:var(--ink);box-shadow:0 12px 40px rgba(48,45,40,.18)}
+.confirm-dialog{width:min(480px,calc(100vw - 32px));padding:0;border:0;border-radius:6px;background:#FCFAF6;color:var(--ink);box-shadow:0 12px 40px rgba(48,45,40,.18)}
+.confirm-box{padding:28px}
 .confirm-dialog::backdrop{background:rgba(48,45,40,.32)}
 .confirm-dialog h2{margin:0;font:500 18px/28px 'Noto Serif JP',serif}
 .confirm-dialog blockquote{margin:16px 0 0;padding:0 0 0 14px;border-left:2px solid var(--line)}
@@ -118,7 +119,7 @@
   .dash button.adopt{min-height:44px;padding:0 16px}
   .dash button.reject{min-height:44px}
   .ledger-lead{margin:10px 0 4px}
-  .confirm-dialog{padding:24px 20px}
+  .confirm-box{padding:24px 20px}
   .confirm-actions .btn-secondary,.confirm-actions .btn-danger,.confirm-actions .btn-ink{min-height:44px}
 }
 

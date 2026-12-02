@@ -553,7 +553,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       const here = apiBase.replace(/\/$/, '');
       const pick = scan.drafts.filter(d => d.waitingOn === 'author' && d.stage !== 'published').sort((a, b) => a.title.localeCompare(b.title, 'ja'))
         .map(d => ({ title: d.title, run: d.editorRuns.find(r => r.targets.some(t => !t.finished)) }))
-        .find(d => d.run && `/r/${d.run.key}` !== here);
+        .find(d => d.run && `/r/${encodeURIComponent(d.run.key)}` !== here && `/r/${d.run.key}` !== here);
       if (live) setNextDraft(pick ? { title: pick.title, href: `/r/${encodeURIComponent(pick.run!.key)}/` } : null);
     }).catch(() => { if (live) setNextDraft(null); });
     return () => { live = false; };

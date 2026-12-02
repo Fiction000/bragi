@@ -43,7 +43,7 @@ function RowMenu({ onRetire }: { onRetire: () => void }) {
     document.addEventListener('pointerdown', close); document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
   }, [open]);
-  return <div className="row-menu" ref={ref}>
+  return <div className="row-menu" ref={ref} onBlur={e => { if (!ref.current?.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
     <button type="button" className="row-menu-trigger" aria-label="この判断の操作" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(v => !v)}>⋯</button>
     {open && <div className="row-menu-list" role="menu"><button type="button" role="menuitem" onClick={() => { setOpen(false); onRetire(); }}>取り消す…</button></div>}
   </div>;
@@ -59,13 +59,19 @@ export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {
   useEffect(() => { load(); }, [load]);
 
   async function retire(d: Decision) {
+    if (busy) return;
     setBusy(true);
     try {
       const r = await fetch('/api/ledger/retire', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: d.meta.id }) });
-      if (!r.ok) { setError((await r.json()).error); return; }
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) { setError(b.error ?? `取り消せませんでした（${r.status}）`); return; }
       setError('');
+    } catch (e) {
+      setError(`取り消せませんでした：${String((e as Error).message ?? e)}`);
+    } finally {
+      setBusy(false); setAsking(null);
       load(); onChanged?.();
-    } finally { setBusy(false); setAsking(null); }
+    }
   }
 
   if (error && !ledger) return <main className="dash"><h1>判断台帳</h1><p role="alert" className="dash-error">台帳を読めませんでした：{error}</p><p><a href="#/">一覧へ</a></p></main>;
@@ -84,7 +90,7 @@ export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {
         <td className="ledger-body"><Markdown text={d.body} /></td>
         <td className="nowrap cell-date">{d.meta.decided_at}<small>{d.meta.decided_by}</small></td>
         <td className="cell-source"><Source source={d.meta.source} /></td>
-        <td className="cell-action">{d.meta.status === 'active' ? <RowMenu onRetire={() => setAsking(d)} /> : <span className="tag">取り消し済み {d.meta.retired_at}</span>}</td>
+        <td className="cell-action">{d.meta.status === 'active' ? <RowMenu onRetire={() => { if (!busy) setAsking(d); }} /> : <span className="tag">取り消し済み {d.meta.retired_at}</span>}</td>
       </tr>)}</tbody>
     </table>
     {shown.length === 0 && <p className="dash-empty">表示する判断がありません。</p>}

@@ -7,7 +7,7 @@ import { createAccessVerifier } from './access.mjs';
 import { createFinishedEvent, listPendingOutboxes, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
 import { handleReviewApi, reviewSections } from './review.mjs';
 import { handleEditsApi } from './edits.mjs';
-import { createGhGraphql, decodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts } from '@wle/core';
+import { createGhGraphql, decodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4317);
@@ -387,6 +387,14 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });
         try { return response(res, 200, await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex })); }
         catch (error) { return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
+      }
+      // 片付け: the one write the list makes. It flags the article (status.override.json or its drafts.index.yaml entry); nothing is moved or deleted.
+      if (rawPath === '/api/drafts/archive') {
+        if (!dashboard || req.method !== 'POST') return response(res, 404, { error: 'Not found' });
+        const body = await readBody(req);
+        if (typeof body?.slug !== 'string' || typeof body?.archived !== 'boolean') return response(res, 400, { error: 'Expected { slug, archived }' });
+        await setArchived(draftsRoot, body.slug, body.archived, { indexFile: draftsIndex });
+        return response(res, 200, { slug: body.slug, archived: body.archived });
       }
       if (rawPath === '/api/ledger' || rawPath === '/api/ledger/retire') {
         if (!dashboard || !ledgerDir) return response(res, 404, { error: 'No ledger folder is configured' });

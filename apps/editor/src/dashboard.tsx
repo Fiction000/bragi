@@ -7,7 +7,7 @@ type Pr = { url: string; number: number; state: 'open' | 'merged' | 'closed' | '
 type Run = { key: string; relPath: string; targets: { id: string; title: string; finished: boolean }[] };
 type Draft = {
   slug: string; title: string; medium: string | null; stage: string; stageLabel: string; waitingOn: 'agent' | 'author' | 'ci' | 'none';
-  openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; prs: Pr[]; editorRuns: Run[]; overridden: boolean; reasons: string[]; warnings: string[];
+  openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
 };
 type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; skippedFiles: string[]; warnings: string[] };
 
@@ -19,19 +19,43 @@ const byTitle = (a: Draft, b: Draft) => a.title.localeCompare(b.title, 'ja');
 const AGENT_ORDER = { ci: 0, agent: 1, author: 2, none: 3 } as const;
 const openRun = (d: Draft) => d.editorRuns.find(r => r.targets.some(t => !t.finished)) ?? d.editorRuns[0];
 
-// The list is a queue: the author's turn on top, then what agents and CI hold, then anything else. Published work is folded away.
+// 片付け only flags the article; the same call with false brings it back.
+const postArchived = async (slug: string, archived: boolean) => {
+  const r = await fetch('/api/drafts/archive', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug, archived }) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
+};
+
+// The list is a queue: the author's turn on top, then what agents and CI hold, then anything else. Published and put-away work is folded.
 export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string) => void; onCount?: (n: number) => void }) {
   const [scan, setScan] = useState<Scan>();
   const [error, setError] = useState('');
   const [showPublished, setShowPublished] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [busy, setBusy] = useState(false);
+  // The last 片付け or 戻す, for the one-line notice and its undo.
+  const [last, setLast] = useState<{ slugs: string[]; archived: boolean; label: string } | null>(null);
+  const [actionError, setActionError] = useState('');
   useEffect(() => {
     fetch('/api/dashboard').then(async r => { const body = await r.json(); if (!r.ok) throw new Error(body.error); return body; }).then(setScan).catch(e => setError(String(e.message ?? e)));
   }, []);
-  useEffect(() => { if (scan) onCount?.(scan.drafts.filter(d => d.stage !== 'published').length); }, [scan, onCount]);
+  useEffect(() => { if (scan) onCount?.(scan.drafts.filter(d => !d.archived && d.stage !== 'published').length); }, [scan, onCount]);
   if (error) return <main className="dash"><h1>下書きの一覧</h1><p role="alert" className="dash-error">一覧を読めませんでした：{error}</p></main>;
   if (!scan) return <main className="dash" aria-busy="true" />;
-  const live = scan.drafts.filter(d => d.stage !== 'published');
-  const published = scan.drafts.filter(d => d.stage === 'published').sort(byTitle);
+  const setArchived = async (slugs: string[], archived: boolean, label: string, undo = false) => {
+    setBusy(true); setActionError('');
+    const done: string[] = [];
+    try { for (const slug of slugs) { await postArchived(slug, archived); done.push(slug); } }
+    catch (e) { setActionError(`${archived ? '片付け' : '戻し'}られませんでした：${(e as Error).message}`); }
+    finally {
+      setScan(s => s && { ...s, drafts: s.drafts.map(d => done.includes(d.slug) ? { ...d, archived } : d) });
+      setLast(undo || done.length === 0 ? null : { slugs: done, archived, label });
+      setBusy(false);
+    }
+  };
+  const shown = scan.drafts.filter(d => !d.archived);
+  const archivedList = scan.drafts.filter(d => d.archived).sort(byTitle);
+  const live = shown.filter(d => d.stage !== 'published');
+  const published = shown.filter(d => d.stage === 'published').sort(byTitle);
   const mine = live.filter(d => d.waitingOn === 'author').sort(byTitle);
   const agents = live.filter(d => d.waitingOn === 'agent' || d.waitingOn === 'ci').sort((a, b) => AGENT_ORDER[a.waitingOn] - AGENT_ORDER[b.waitingOn] || byTitle(a, b));
   const rest = live.filter(d => d.waitingOn === 'none').sort(byTitle);
@@ -41,6 +65,7 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
     const href = run ? `/r/${run.key}/` : undefined;
     const meta = [d.medium, d.stageLabel, d.due && `期限 ${d.due}`].filter(Boolean);
     return <li className="q-row" key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
+      <div className="q-body">
       <h3 className="q-title">{href ? <a className="open" href={href} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } }}>{d.title}</a> : <span title="編集用の版がまだありません">{d.title}</span>}</h3>
       <p className="q-meta">
         <span className="q-meta-text" title={[d.reasons.join('\n'), d.dueFrom && `期限の出どころ: ${d.dueFrom}`].filter(Boolean).join('\n') || undefined}>{meta.join('・')}</span>
@@ -55,6 +80,8 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
           {p.state === 'open' && !!p.unresolvedReviews && <span className="badge">未解決 {p.unresolvedReviews}</span>}
         </span>)}
       </p>
+      </div>
+      <button type="button" className="q-archive" disabled={busy} aria-label={`${d.title}を${d.archived ? '一覧に戻す' : '片付ける'}`} onClick={() => void setArchived([d.slug], !d.archived, `『${d.title}』`)}>{d.archived ? '戻す' : '片付ける'}</button>
     </li>;
   };
   const section = (id: string, label: string, items: Draft[], empty?: string) => <section className={`q-section q-${id}`} aria-labelledby={`q-${id}`} data-section={id}>
@@ -63,15 +90,25 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
   </section>;
   return <main className="dash">
     <h1>下書きの一覧</h1>
+    {(last || actionError) && <p className="q-notice" role="status">
+      {actionError || <>{last!.label}を{last!.archived ? '片付けました' : '一覧に戻しました'}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>元に戻す</button></>}
+    </p>}
     {scan.drafts.length === 0 ? <p className="dash-empty">{scan.root} に記事のフォルダがありません。</p> : <>
-      {live.length === 0 ? <p className="dash-empty">未公開の下書きはありません。</p> : <>
+      {live.length === 0 ? <p className="dash-empty">{archivedList.length ? '片付けていない未公開の下書きはありません。' : '未公開の下書きはありません。'}</p> : <>
         {section('author', `${scan.author}の番`, mine, 'いまはありません')}
         {agents.length > 0 && section('agents', 'エージェント・CI', agents)}
         {rest.length > 0 && section('rest', 'そのほか', rest)}
       </>}
       {published.length > 0 && <section className="q-section q-published" data-section="published">
         <h2><button type="button" className="q-fold" aria-expanded={showPublished} onClick={() => setShowPublished(v => !v)}>公開済み {published.length}件<span className="q-chevron" aria-hidden="true" /></button></h2>
-        {showPublished && <ul>{published.map(row)}</ul>}
+        {showPublished && <>
+          <ul>{published.map(row)}</ul>
+          <p className="q-bulk"><button type="button" className="q-archive" disabled={busy} onClick={() => void setArchived(published.map(d => d.slug), true, `公開済み ${published.length}件`)}>公開済みをまとめて片付ける</button></p>
+        </>}
+      </section>}
+      {archivedList.length > 0 && <section className="q-section q-published q-archived" data-section="archived">
+        <h2><button type="button" className="q-fold" aria-expanded={showArchived} onClick={() => setShowArchived(v => !v)}>片付けたもの {archivedList.length}件<span className="q-chevron" aria-hidden="true" /></button></h2>
+        {showArchived && <ul>{archivedList.map(row)}</ul>}
       </section>}
     </>}
     {scan.warnings.length > 0 && <ul className="dash-warnings" role="status">{scan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}

@@ -10,7 +10,7 @@ const SCOPE = { draft: '記事', medium: '媒体', global: '全体' } as const;
 const KIND: Record<string, string> = { fact: '事実', phrasing: '言い回し', structure: '構成', 'fact-policy': '事実の方針', 'tag-policy': 'タグの方針' };
 
 // 候補は台帳の外にある提案。ここで「採る」と台帳に新しい判断が1件入り、候補は adopted で残る。「捨てる」は候補を rejected にするだけ。
-export default function ProposalsPage() {
+export default function ProposalsPage({ onChanged }: { onChanged?: () => void } = {}) {
   const [data, setData] = useState<Data>();
   const [error, setError] = useState('');
   const [showResolved, setShowResolved] = useState(false);
@@ -24,9 +24,9 @@ export default function ProposalsPage() {
       : `この候補を捨てますか？\n\n${first}\n\nファイルは残り、状態が「捨てた」になります。台帳には入りません。`;
     if (!window.confirm(ask)) return;
     const r = await fetch(`/api/proposals/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: p.meta.id }) });
-    if (!r.ok) { setError((await r.json()).error); load(); return; }
+    if (!r.ok) { setError((await r.json()).error); load(); onChanged?.(); return; }
     setError('');
-    load();
+    load(); onChanged?.();
   }
 
   if (error && !data) return <main className="dash"><h1>判断の候補</h1><p role="alert" className="dash-error">候補を読めませんでした：{error}</p><p><a href="#/ledger">判断台帳へ</a></p></main>;

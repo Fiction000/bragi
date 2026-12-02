@@ -2,7 +2,7 @@ import '@fontsource/noto-serif-jp/400.css';
 import '@fontsource/noto-serif-jp/500.css';
 import '@fontsource/noto-sans-jp/400.css';
 import '@fontsource/noto-sans-jp/500.css';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './view';
 import Dashboard from './dashboard';
@@ -43,18 +43,35 @@ function Root() {
   }, []);
   const editorRoute = pathname.startsWith('/r/');
   useEffect(() => {
-    if (dashboard !== undefined) return;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { if (editorRoute) return { dashboard: true }; location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); });
+    if (editorRoute || dashboard !== undefined) return;
+    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); });
   }, [editorRoute, dashboard]);
-  // Tab counts for the ledger and the proposals are cheap file reads; refresh them whenever the page changes.
+  // An editor opened directly still shows the tabs. This check only decides the tabs: on failure it shows none and
+  // tries again on the next navigation; it never settles `dashboard`, so the list keeps its own check and recovery.
+  const [shellMode, setShellMode] = useState<{ dashboard: boolean; ledger: boolean }>();
   useEffect(() => {
-    if (!ledger) return;
+    if (!editorRoute || dashboard !== undefined || shellMode) return;
+    let live = true;
+    fetch('/api/mode').then(r => (r.ok ? r.json() : Promise.reject())).then(m => { if (live) setShellMode({ dashboard: Boolean(m.dashboard), ledger: Boolean(m.ledger) }); }).catch(() => {});
+    return () => { live = false; };
+  }, [editorRoute, dashboard, shellMode, pathname]);
+  const showShell = dashboard ?? shellMode?.dashboard ?? false;
+  const ledgerTabs = dashboard !== undefined ? ledger : Boolean(shellMode?.ledger);
+  // Tab counts for the ledger and the proposals are cheap file reads; refresh them on every page change and after a change there.
+  // A late answer from an earlier page is dropped, and a failed read keeps the last good number.
+  const [countTick, setCountTick] = useState(0);
+  const refreshCounts = useCallback(() => setCountTick(t => t + 1), []);
+  useEffect(() => {
+    if (!ledgerTabs) return;
+    let live = true;
     const n = (url: string, pick: (b: any) => number) => fetch(url).then(r => (r.ok ? r.json() : Promise.reject())).then(pick).catch(() => undefined);
     Promise.all([
       n('/api/ledger', b => b.decisions.filter((d: any) => d.meta.status === 'active').length),
       n('/api/proposals', b => b.proposals.filter((p: any) => p.meta.status === 'pending').length),
-    ]).then(([l, p]) => setCounts(c => ({ ...c, ledger: l, proposals: p })));
-  }, [ledger, page, pathname]);
+    ]).then(([l, p]) => { if (!live) return; setCounts(c => ({ ...c, ...(l !== undefined && { ledger: l }), ...(p !== undefined && { proposals: p }) })); });
+    return () => { live = false; };
+  }, [ledgerTabs, page, pathname, countTick]);
+  const onDraftCount = useCallback((n: number) => setCounts(c => (c.drafts === n ? c : { ...c, drafts: n })), []);
   useEffect(() => {
     if (dashboard && !editorRoute) setDashboardOpened(true);
   }, [dashboard, editorRoute]);
@@ -74,12 +91,12 @@ function Root() {
   updateApiBase(pathname);
   if (dashboard === undefined && !editorRoute) return <main />;
   if (dashboard === false && !editorRoute) return <App />;
-  const shell = dashboard && <Shell current={editorRoute ? null : tabOf(page)} counts={counts} ledger={ledger} inEditor={editorRoute} go={go} />;
-  if (dashboard && !editorRoute && page === '#/ledger') return <>{shell}<Ledger /></>;
-  if (dashboard && !editorRoute && page === '#/proposals') return <>{shell}<Proposals /></>;
+  const shell = showShell && <Shell current={editorRoute ? null : tabOf(page)} counts={counts} ledger={ledgerTabs} inEditor={editorRoute} go={go} />;
+  if (dashboard && !editorRoute && page === '#/ledger') return <>{shell}<Ledger onChanged={refreshCounts} /></>;
+  if (dashboard && !editorRoute && page === '#/proposals') return <>{shell}<Proposals onChanged={refreshCounts} /></>;
   return <>
     {shell}
-    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard onOpen={navigate} onCount={n => setCounts(c => (c.drafts === n ? c : { ...c, drafts: n }))} /></div>}
+    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard onOpen={navigate} onCount={onDraftCount} /></div>}
     {editorRoute && <App key={pathname} onBack={() => navigate('/')} />}
   </>;
 }

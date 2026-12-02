@@ -353,6 +353,8 @@ test('a failed mode check after leaving a directly opened editor still lets back
   await page.route('**/api/mode', route => { if (failed) return route.continue(); failed = true; return route.abort(); });
   await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
+  // The failed check must really have happened on the way to the list.
+  expect(failed).toBe(true);
   await page.goBack();
   await expect(page.locator('.ProseMirror')).toContainText('合成データ');
   await expect(page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ })).toBeVisible();

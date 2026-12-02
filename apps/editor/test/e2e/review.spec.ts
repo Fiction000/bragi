@@ -376,8 +376,14 @@ test('節レビュー starts from the heading: hover or caret shows the trigger 
     // Moving off the heading row hides it again.
     await page.locator('.ProseMirror > p').first().hover();
     await expect(trigger).toHaveCount(0);
+    // The pointer can travel from the heading across the margin to the trigger without losing it.
+    await second.hover();
+    const hb = (await second.boundingBox())!; const tb = (await trigger.boundingBox())!;
+    await page.mouse.move(hb.x + 10, hb.y + hb.height / 2);
+    await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 12 });
+    await expect(trigger).toBeVisible();
     // Clicking it picks that section and starts the review there.
-    await second.hover(); await trigger.click();
+    await page.mouse.down(); await page.mouse.up();
     await expect(page.getByRole('combobox', { name: 'レビューする節' })).toHaveValue(/s-/);
     await expect(page.getByRole('combobox', { name: 'レビューする節' }).locator('option:checked')).toHaveText('2. ## Second');
     await expect(page.getByText('見出しから始めた指摘。')).toBeVisible();
@@ -389,6 +395,30 @@ test('節レビュー starts from the heading: hover or caret shows the trigger 
     await trigger.click();
     await expect(page.getByText('見出しから始めた指摘。')).toBeVisible();
     expect(inputs).toHaveLength(1);
+    // While /session is still out for the selected section, the trigger waits for its answer instead of starting a second review.
+    await page.route('**/api/reviews/session*', async route => { await new Promise(resolve => setTimeout(resolve, 2500)); await route.continue(); });
+    await page.reload();
+    const starts: string[] = [];
+    page.on('request', request => { if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/reviews/start') starts.push(request.url()); });
+    await expect(page.getByRole('combobox', { name: 'レビューする節' })).toBeVisible();
+    await page.getByRole('combobox', { name: 'レビューする節' }).selectOption({ label: '1. # Review sample' });
+    await page.getByRole('combobox', { name: 'レビューする節' }).selectOption({ label: '2. ## Second' });
+    await page.locator('.ProseMirror > h2').hover(); await trigger.click();
+    await expect(page.getByText('見出しから始めた指摘。')).toBeVisible({ timeout: 8000 });
+    await page.waitForTimeout(800);
+    expect(starts).toHaveLength(0);
+    expect(inputs).toHaveLength(1);
+    // A start left pending by a heading click is dropped when the section is changed by hand before /session answers:
+    // click the first heading (no review yet), switch back to Second at once, then pick the first by hand — nothing starts.
+    const picker = page.getByRole('combobox', { name: 'レビューする節' });
+    await page.locator('.ProseMirror > h1').hover(); await trigger.click();
+    await picker.selectOption({ label: '2. ## Second' });
+    await page.waitForTimeout(3000);
+    await picker.selectOption({ label: '1. # Review sample' });
+    await page.waitForTimeout(3000);
+    expect(starts).toHaveLength(0);
+    expect(inputs).toHaveLength(1);
+    await page.unroute('**/api/reviews/session*');
     // Narrower desktop: no room on the left, so it sits just above the heading and stays on screen.
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.locator('.ProseMirror > h1').hover();

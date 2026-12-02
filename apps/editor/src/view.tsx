@@ -544,22 +544,35 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   // Close any open sheet once the text is finished; nothing it acts on is on screen any more.
   useEffect(() => { if (model.finish === 'finished') { setSheet('none'); setExpanded(false); } }, [model.finish]);
   // 節レビュー (spec): hovering or putting the caret in a heading shows 「この節をレビュー」 in the left margin.
-  const [reviewStart, setReviewStartState] = useState<((ordinal: number) => void) | null>(null);
-  const setReviewStart = useCallback((start: ((ordinal: number) => void) | null) => setReviewStartState(() => start), []);
+  const [reviewStart, setReviewStartState] = useState<((ordinal: number, text: string) => void) | null>(null);
+  const setReviewStart = useCallback((start: ((ordinal: number, text: string) => void) | null) => setReviewStartState(() => start), []);
   const [hoverHeading, setHoverHeading] = useState<{ ordinal: number; top: number } | null>(null);
   const [triggerFocused, setTriggerFocused] = useState<{ ordinal: number; top: number } | null>(null);
   const headingElements = () => editor && !editor.isDestroyed ? [...editor.view.dom.querySelectorAll<HTMLElement>(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6')] : [];
-  const trackHeading = (event: { clientY: number }) => {
-    const shell = shellRef.current;
-    if (!shell || !reviewStart) return;
-    const shellTop = shell.getBoundingClientRect().top;
-    const found = headingElements().map((el, ordinal) => ({ ordinal, rect: el.getBoundingClientRect() })).find(({ rect }) => event.clientY >= rect.top - 6 && event.clientY <= rect.bottom + 6);
-    setHoverHeading(current => {
-      if (!found) return current ? null : current;
-      const top = found.rect.top - shellTop;
-      return current && current.ordinal === found.ordinal && Math.abs(current.top - top) < 1 ? current : { ordinal: found.ordinal, top };
-    });
-  };
+  // Track the pointer on the whole page, not just the text column, so it can cross the margin to the trigger.
+  // The band around a heading reaches left into the margin and up over the spot where narrow layouts put the trigger.
+  useEffect(() => {
+    if (!reviewStart || !editor) { setHoverHeading(null); return; }
+    const track = (event: MouseEvent) => {
+      const shell = shellRef.current;
+      if (!shell) return;
+      const box = shell.getBoundingClientRect();
+      const inBand = event.clientX >= box.left - 160 && event.clientX <= box.right;
+      const found = inBand ? headingElements().map((el, ordinal) => ({ ordinal, rect: el.getBoundingClientRect() })).find(({ rect }) => event.clientY >= rect.top - 36 && event.clientY <= rect.bottom + 6) : undefined;
+      setHoverHeading(current => {
+        if (!found) return current ? null : current;
+        const top = found.rect.top - box.top;
+        return current && current.ordinal === found.ordinal && Math.abs(current.top - top) < 1 ? current : { ordinal: found.ordinal, top };
+      });
+    };
+    const clear = () => setHoverHeading(null);
+    window.addEventListener('mousemove', track);
+    window.addEventListener('scroll', clear, true); window.addEventListener('resize', clear);
+    editor.on('update', clear);
+    return () => { window.removeEventListener('mousemove', track); window.removeEventListener('scroll', clear, true); window.removeEventListener('resize', clear); editor.off('update', clear); };
+  }, [reviewStart, editor]);
+  // A new draft or a new review panel: nothing from the old one may linger.
+  useEffect(() => { setHoverHeading(null); setTriggerFocused(null); }, [target?.id, reviewStart]);
   // After 直し終えた: the next unfinished version in this run, or else the next draft on the author's turn in the list.
   const [nextDraft, setNextDraft] = useState<{ title: string; href: string } | null>(null);
   const nextTarget = targets.find(x => !x.finished && x.id !== target?.id);
@@ -666,12 +679,12 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
         <div className="completion-actions">{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>一覧へ</a>}
           {next && (next.targetId ? <button type="button" className="btn-secondary" onClick={() => void switchTo(next.targetId!)}>次の原稿を開く</button> : <a className="btn-secondary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!); }}>次の原稿を開く</a>)}</div></div>
       <p className="completion-note">編集版を保存しました。元の原稿も残っています。</p></section> : <>
-      <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef} onMouseMove={trackHeading} onMouseLeave={() => setHoverHeading(null)}>
+      <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
       {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label="インライン提案"><div className="suggestion-sheet-peek"><span>提案 {suggestions.filter(item => item.status === 'pending').length}件</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>次へ</button><button type="button" aria-label={sheet === 'suggestions' && expanded ? '提案を閉じる' : '提案を開く'} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{sheet === 'suggestions' && expanded ? '閉じる' : '開く'}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>捨てる</button></article>)}</div>}
       <EditorContent editor={editor} />
       <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label="閉じる" onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
       {(inlineRange || inlineError) && inlineAnchor && <form className="inline-request" role="dialog" aria-label="インライン依頼" style={{ left: Math.max(8, Math.min(inlineAnchor.left, window.innerWidth - 360)), top: Math.min(inlineAnchor.bottom + 8, window.innerHeight - 190) }} onSubmit={event => { event.preventDefault(); void sendInlineRequest(); }}><header><strong>⌘K で依頼</strong><button type="button" aria-label="閉じる" onClick={cancelInlineRequest}>×</button></header>{inlineRange && <><p><q>{inlineRange.quote}</q></p><label>依頼<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} placeholder="短くして" disabled={inlineBusy} /></label></>}{inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}{inlineBusy && <p role="status">提案を作成中…</p>}{inlineRange && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>送る</button>}</form>}
-      {sectionTrigger && <button type="button" className="section-review-trigger" aria-label={`「${headingElements()[sectionTrigger.ordinal]?.textContent ?? ''}」の節をレビュー`} style={{ top: sectionTrigger.top }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused(sectionTrigger)} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(sectionTrigger.ordinal); setTriggerFocused(null); setHoverHeading(null); }}>この節をレビュー</button>}
+      {sectionTrigger && <button type="button" className="section-review-trigger" aria-label={`「${headingElements()[sectionTrigger.ordinal]?.textContent ?? ''}」の節をレビュー`} style={{ top: sectionTrigger.top }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused(sectionTrigger)} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(sectionTrigger.ordinal, headingElements()[sectionTrigger.ordinal]?.textContent ?? ''); setTriggerFocused(null); setHoverHeading(null); }}>この節をレビュー</button>}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button className="btn-primary" disabled={finishBlocked} onClick={() => void finish()}>直し終えた</button></div></div>

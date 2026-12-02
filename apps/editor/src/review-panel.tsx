@@ -5,7 +5,7 @@ type Finding = { finding_id: string; section_id: string; base_revision: string; 
 type Session = { id: string; runId: string; status: string; section_id: string; section_sha: string; result: null | { state: string; findings?: Finding[]; reason?: string }; decisions: { findingId: string; action: string }[]; turns: { message: string; runId: string; status: string }[] };
 type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
 
-export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, mobileOpen, onMobileOpenChange, onAnchorFocus, onApplied, onAnchors, onFocusFindingReady, onApplyBusyChange, onSectionStartReady }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; mobileOpen: boolean; onMobileOpenChange: (open: boolean) => void; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number) => void) | null) => void }) {
+export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, mobileOpen, onMobileOpenChange, onAnchorFocus, onApplied, onAnchors, onFocusFindingReady, onApplyBusyChange, onSectionStartReady }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; mobileOpen: boolean; onMobileOpenChange: (open: boolean) => void; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number, headingText: string) => void) | null) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -19,6 +19,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const findingNodes = useRef(new Map<string, HTMLElement>());
   // 「この節をレビュー」 beside a heading picks that section, then starts a review once we know it has none yet.
   const pendingStart = useRef('');
+  // Whether /session has answered for the selected section; until then we cannot tell if a review exists.
+  const [sessionLoaded, setSessionLoaded] = useState(false);
   const startRef = useRef<(() => Promise<void>) | null>(null);
   const identity = useRef({ targetId, sectionId });
   identity.current = { targetId, sectionId };
@@ -78,14 +80,15 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   useEffect(() => {
     if (!enabled || !section) return;
     let live = true;
-    setSession(null);
+    setSession(null); setSessionLoaded(false);
     const target = targetId, selected = section.section_id;
     request('/session?sectionId=' + encodeURIComponent(selected)).then(data => {
       if (!(live && identity.current.targetId === target && identity.current.sectionId === selected)) return;
-      setSession(data); setStale(Boolean(data?.stale));
+      setSession(data); setStale(Boolean(data?.stale)); setSessionLoaded(true);
       if (pendingStart.current === selected) { pendingStart.current = ''; if (!data) void startRef.current?.(); }
-    }).catch(() => { if (pendingStart.current === selected) pendingStart.current = ''; });
-    return () => { live = false; };
+    }).catch(() => { if (live) setSessionLoaded(true); if (pendingStart.current === selected) pendingStart.current = ''; });
+    // A superseded lookup must not leave a start pending for later.
+    return () => { live = false; if (pendingStart.current === selected) pendingStart.current = ''; };
   }, [enabled, section?.section_id, section?.section_sha, targetId]);
   useEffect(() => {
     if (!session || stale || session.result?.state !== 'valid' || session.section_id !== section?.section_id || session.section_sha !== section?.section_sha) { onAnchors([]); return; }
@@ -102,17 +105,21 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     return () => { live = false; clearInterval(timer); stream.close(); };
   }, [session?.id, session?.status, targetId, sectionId]);
   const headingSections = sections.filter(item => item.heading.startsWith('#'));
-  const startFromHeading = useCallback((ordinal: number) => {
-    const chosen = headingSections[ordinal];
+  const startFromHeading = useCallback((ordinal: number, text: string) => {
+    // Match by position, but trust the heading text over the position if the two disagree.
+    const plain = (heading: string) => heading.replace(/^ {0,3}#{1,6}\s*/, '').replace(/\s*#*\s*$/, '').trim();
+    const byText = headingSections.filter(item => plain(item.heading) === text.trim());
+    const chosen = headingSections[ordinal] && (!byText.length || byText.includes(headingSections[ordinal])) ? headingSections[ordinal] : byText.length === 1 ? byText[0] : null;
     if (!chosen || busy) return;
     if (chosen.section_id === section?.section_id) {
-      // Already selected: start only if this section has no review yet; otherwise its findings are already here.
-      if (!session) void startRef.current?.();
+      // Already selected: start only once we know it has no review yet; if /session is still out, let its answer decide.
+      if (!sessionLoaded) pendingStart.current = chosen.section_id;
+      else if (!session) void startRef.current?.();
       return;
     }
     pendingStart.current = chosen.section_id;
     setSectionId(chosen.section_id);
-  }, [headingSections.map(item => item.section_id).join(), section?.section_id, session, busy]);
+  }, [headingSections.map(item => `${item.section_id}${item.heading}`).join(), section?.section_id, session, sessionLoaded, busy]);
   useEffect(() => {
     onSectionStartReady?.(enabled && headingSections.length ? startFromHeading : null);
   }, [enabled, headingSections.length, startFromHeading, onSectionStartReady]);
@@ -190,7 +197,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const empty = at < 0 && pendingPreviews.length === 0 && !running && !stale && !error;
   return <aside className={`review-panel${mobileOpen ? ' is-open' : ''}${at >= 0 ? ' has-focus' : ''}${empty ? ' is-empty' : ''}`} aria-label="エージェントレビュー">
     <div className="review-sheet-peek"><span>{at >= 0 ? <>この節の指摘 <span className="review-position">{at + 1} / {findings.length}</span></> : <>レビュー {pendingPreviews.length}件</>}</span>{at >= 0 ? <><button type="button" aria-label="前の指摘" disabled={at === 0} onClick={() => step(-1)}>‹</button><button type="button" aria-label="次の指摘" disabled={at === findings.length - 1} onClick={() => step(1)}>›</button></> : pendingPreviews.length > 0 && <button type="button" onClick={focusNext}>次へ</button>}<button type="button" className="review-expand" aria-label={mobileOpen ? 'レビューを閉じる' : 'レビューを開く'} onClick={() => onMobileOpenChange(!mobileOpen)}>{mobileOpen ? '×' : '開く'}</button></div>
-    <header><span>節レビュー</span><button className="review-close" type="button" aria-label="レビューを閉じる" onClick={() => onMobileOpenChange(false)}>×</button><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => setSectionId(event.target.value)}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
+    <header><span>節レビュー</span><button className="review-close" type="button" aria-label="レビューを閉じる" onClick={() => onMobileOpenChange(false)}>×</button><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => { pendingStart.current = ''; setSectionId(event.target.value); }}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
     {!session && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>この節をレビュー</button>}
     {session && <><div className="review-meta">基準版 {session.id.slice(0, 8)} · {session.status}</div>
       {!stale && session.result?.state === 'valid' && <nav className="review-navigation" aria-label="提案ナビゲーション"><button type="button" disabled={!pendingPreviews.length} onClick={focusNext}>次へ</button></nav>}

@@ -19,6 +19,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const findingNodes = useRef(new Map<string, HTMLElement>());
   // 「この節をレビュー」 beside a heading picks that section, then starts a review once we know it has none yet.
   const pendingStart = useRef('');
+  // Bumped by every start(); a /session answer that predates a start is stale and must not overwrite or restart it.
+  const startGen = useRef(0);
   // Whether /session has answered for the selected section; until then we cannot tell if a review exists.
   const [sessionLoaded, setSessionLoaded] = useState(false);
   const startRef = useRef<(() => Promise<void>) | null>(null);
@@ -81,9 +83,10 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     if (!enabled || !section) return;
     let live = true;
     setSession(null); setSessionLoaded(false);
-    const target = targetId, selected = section.section_id;
+    const target = targetId, selected = section.section_id, gen = startGen.current;
     request('/session?sectionId=' + encodeURIComponent(selected)).then(data => {
       if (!(live && identity.current.targetId === target && identity.current.sectionId === selected)) return;
+      if (startGen.current !== gen) { setSessionLoaded(true); return; }
       setSession(data); setStale(Boolean(data?.stale)); setSessionLoaded(true);
       if (pendingStart.current === selected) { pendingStart.current = ''; if (!data) void startRef.current?.(); }
     }).catch(() => {
@@ -137,6 +140,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   if (!enabled || !section) return null;
   const start = async () => {
     const target = targetId, selected = section;
+    startGen.current += 1; pendingStart.current = '';
     setError(''); setBusy(true);
     try {
       if (!await save()) throw new Error('本文を保存してからレビューを始めてください');
@@ -208,7 +212,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   return <aside className={`review-panel${mobileOpen ? ' is-open' : ''}${at >= 0 ? ' has-focus' : ''}${empty ? ' is-empty' : ''}`} aria-label="エージェントレビュー">
     <div className="review-sheet-peek"><span>{at >= 0 ? <>この節の指摘 <span className="review-position">{at + 1} / {findings.length}</span></> : <>レビュー {pendingPreviews.length}件</>}</span>{at >= 0 ? <><button type="button" aria-label="前の指摘" disabled={at === 0} onClick={() => step(-1)}>‹</button><button type="button" aria-label="次の指摘" disabled={at === findings.length - 1} onClick={() => step(1)}>›</button></> : pendingPreviews.length > 0 && <button type="button" onClick={focusNext}>次へ</button>}<button type="button" className="review-expand" aria-label={mobileOpen ? 'レビューを閉じる' : 'レビューを開く'} onClick={() => onMobileOpenChange(!mobileOpen)}>{mobileOpen ? '×' : '開く'}</button></div>
     <header><span>節レビュー</span><button className="review-close" type="button" aria-label="レビューを閉じる" onClick={() => onMobileOpenChange(false)}>×</button><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => { pendingStart.current = ''; setSectionId(event.target.value); }}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
-    {!session && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>この節をレビュー</button>}
+    {!session && <button type="button" className="review-start" disabled={busy || !sessionLoaded} onClick={() => void start()}>この節をレビュー</button>}
     {session && <><div className="review-meta">基準版 {session.id.slice(0, 8)} · {session.status}</div>
       {!stale && session.result?.state === 'valid' && <nav className="review-navigation" aria-label="提案ナビゲーション"><button type="button" disabled={!pendingPreviews.length} onClick={focusNext}>次へ</button></nav>}
       {(['failed', 'cancelled', 'interrupted', 'discarded'].includes(session.status) || session.result?.state === 'invalid') && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>最新版で再レビュー</button>}

@@ -423,6 +423,11 @@ test('節レビュー starts from the heading: hover or caret shows the trigger 
     await picker.selectOption({ label: '1. # Review sample' });
     await page.waitForTimeout(3000);
     expect(starts).toHaveLength(0);
+    // While a section's lookup is out, its own start button is not live either (no second path to a double start).
+    await picker.selectOption({ label: '2. ## Second' });
+    await picker.selectOption({ label: '1. # Review sample' });
+    await expect(page.getByRole('button', { name: 'この節をレビュー', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'この節をレビュー', exact: true })).toBeEnabled({ timeout: 8000 });
     expect(inputs).toHaveLength(1);
     await page.unroute('**/api/reviews/session*');
     // Narrower desktop: no room on the left, so it sits just above the heading and stays on screen.

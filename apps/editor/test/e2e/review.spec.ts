@@ -332,3 +332,122 @@ test('a delayed apply response cannot replace the newly selected draft', async (
     if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
   }
 });
+
+test('節レビュー starts from the heading: hover or caret shows the trigger in the left margin; phones hide the empty bar', async ({ page }) => {
+  test.setTimeout(45_000);
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  const inputs: string[] = []; const reads = new Map<string, number>();
+  const hermes = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
+    if (req.method === 'POST' && req.url === '/v1/runs') { inputs.push(JSON.parse(Buffer.concat(chunks).toString()).input); const id = `e2e-run-${inputs.length}`; res.writeHead(202, { 'content-type': 'application/json' }); res.end(json({ run_id: id, status: 'queued' })); return; }
+    const match = req.url?.match(/^\/v1\/runs\/e2e-run-(\d+)$/);
+    if (req.method === 'GET' && match) {
+      const input = inputs[Number(match[1]) - 1]; const n = (reads.get(match[1]) ?? 0) + 1; reads.set(match[1], n);
+      const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)![1]; const sectionSha = input.match(/section_sha=([a-f0-9]{64})/)![1];
+      const output = { findings: [{ finding_id: 'h-1', section_id: sectionId, base_revision: sectionSha, anchor: { quote: 'Second section remains untouched.', occurrence: 1 }, category: 'auto', rationale: '見出しから始めた指摘。', proposal: 'Second section reads better.', decision_required: false, source_refs: [] }] };
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(json({ run_id: `e2e-run-${match[1]}`, status: n > 1 ? 'completed' : 'running', ...(n > 1 ? { output: json(output) } : {}) })); return;
+    }
+    if (req.method === 'GET' && req.url?.includes('/events')) { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(''); return; }
+    res.writeHead(404); res.end();
+  });
+  const hermesPort = await listen(hermes);
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${hermesPort}`; process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-review-heading-')); const runDir = path.join(tmp, 'run'); await cp(fixture, runDir, { recursive: true });
+  const targetFile = path.join(runDir, 'editor-targets.json');
+  const listing = JSON.parse(await readFile(targetFile, 'utf8'));
+  listing.targets = [{ id: 'review-sample', title: 'Review sample', medium: 'Synthetic', version: 'test', source: '05_final/review-sample.md' }];
+  await writeFile(targetFile, json(listing));
+  await writeFile(path.join(runDir, '05_final/review-sample.md'), '# Review sample\n\nFirst sentence is unclear.\n\n## Second\n\nSecond section remains untouched.\n');
+  const server = await createEditorServer({ run: runDir, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 }); await page.goto(origin);
+    await expect(page.getByRole('combobox', { name: 'レビューする節' })).toBeVisible();
+    const trigger = page.locator('.section-review-trigger');
+    await expect(trigger).toHaveCount(0);
+    // Hover the second heading: the trigger appears in the left margin, level with it.
+    const second = page.locator('.ProseMirror > h2');
+    await second.hover();
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toHaveAccessibleName('「Second」の節をレビュー');
+    const [t, h, shell] = await Promise.all([trigger.boundingBox(), second.boundingBox(), page.locator('.editor-shell').boundingBox()]);
+    expect(t!.x + t!.width).toBeLessThanOrEqual(shell!.x);
+    expect(t!.x).toBeGreaterThanOrEqual(0);
+    expect(Math.abs((t!.y + t!.height / 2) - (h!.y + h!.height / 2))).toBeLessThan(h!.height / 2 + 1);
+    // Moving off the heading row hides it again.
+    await page.locator('.ProseMirror > p').first().hover();
+    await expect(trigger).toHaveCount(0);
+    // The pointer can travel from the heading across the margin to the trigger without losing it.
+    await second.hover();
+    const hb = (await second.boundingBox())!; const tb = (await trigger.boundingBox())!;
+    await page.mouse.move(hb.x + 10, hb.y + hb.height / 2);
+    await page.mouse.move(tb.x + tb.width / 2, tb.y + tb.height / 2, { steps: 12 });
+    await expect(trigger).toBeVisible();
+    // Clicking it picks that section and starts the review there.
+    await page.mouse.down(); await page.mouse.up();
+    await expect(page.getByRole('combobox', { name: 'レビューする節' })).toHaveValue(/s-/);
+    await expect(page.getByRole('combobox', { name: 'レビューする節' }).locator('option:checked')).toHaveText('2. ## Second');
+    await expect(page.getByText('見出しから始めた指摘。')).toBeVisible();
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).toContain('Second section remains untouched.');
+    // The caret in a heading shows it too (keyboard path), and a section that already has a review does not start another.
+    await page.locator('.ProseMirror > h2').click();
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    await expect(page.getByText('見出しから始めた指摘。')).toBeVisible();
+    expect(inputs).toHaveLength(1);
+    // While /session is still out for the selected section, the trigger waits for its answer instead of starting a second review.
+    await page.route('**/api/reviews/session*', async route => { await new Promise(resolve => setTimeout(resolve, 2500)); await route.continue(); });
+    await page.reload();
+    const starts: string[] = [];
+    page.on('request', request => { if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/reviews/start') starts.push(request.url()); });
+    await expect(page.getByRole('combobox', { name: 'レビューする節' })).toBeVisible();
+    await page.getByRole('combobox', { name: 'レビューする節' }).selectOption({ label: '1. # Review sample' });
+    await page.getByRole('combobox', { name: 'レビューする節' }).selectOption({ label: '2. ## Second' });
+    await page.locator('.ProseMirror > h2').hover();
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    // The trigger stays put under a still pointer when the panel's state changes underneath (lookup answer, polls).
+    await page.locator('.ProseMirror > h2').hover();
+    await expect(page.getByText('見出しから始めた指摘。')).toBeVisible({ timeout: 8000 });
+    await expect(trigger).toBeVisible();
+    await expect(page.getByText('見出しから始めた指摘。')).toBeVisible({ timeout: 8000 });
+    await page.waitForTimeout(800);
+    expect(starts).toHaveLength(0);
+    expect(inputs).toHaveLength(1);
+    // A start left pending by a heading click is dropped when the section is changed by hand before /session answers:
+    // click the first heading (no review yet), switch back to Second at once, then pick the first by hand — nothing starts.
+    const picker = page.getByRole('combobox', { name: 'レビューする節' });
+    await page.locator('.ProseMirror > h1').hover(); await trigger.click();
+    await picker.selectOption({ label: '2. ## Second' });
+    await page.waitForTimeout(3000);
+    await picker.selectOption({ label: '1. # Review sample' });
+    await page.waitForTimeout(3000);
+    expect(starts).toHaveLength(0);
+    // While a section's lookup is out, its own start button is not live either (no second path to a double start).
+    await picker.selectOption({ label: '2. ## Second' });
+    await picker.selectOption({ label: '1. # Review sample' });
+    await expect(page.getByRole('button', { name: 'この節をレビュー', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'この節をレビュー', exact: true })).toBeEnabled({ timeout: 8000 });
+    expect(inputs).toHaveLength(1);
+    await page.unroute('**/api/reviews/session*');
+    // Narrower desktop: no room on the left, so it sits just above the heading and stays on screen.
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.locator('.ProseMirror > h1').hover();
+    await expect(trigger).toBeVisible();
+    const [t2, h2] = await Promise.all([trigger.boundingBox(), page.locator('.ProseMirror > h1').boundingBox()]);
+    expect(t2!.x).toBeGreaterThanOrEqual(0);
+    expect(t2!.y + t2!.height).toBeLessThanOrEqual(h2!.y + 1);
+    // Phones: no trigger, and no bottom bar for a section with no review.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(origin);
+    await page.locator('.ProseMirror > h1').click();
+    await expect(trigger).toBeHidden();
+    await expect(page.locator('.review-sheet')).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  } finally {
+    await new Promise(resolve => server.close(resolve)); await new Promise(resolve => hermes.close(resolve));
+    process.env.BRAGI_HERMES_API_URL = oldUrl; process.env.BRAGI_HERMES_API_KEY = oldKey;
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY;
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

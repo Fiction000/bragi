@@ -37,7 +37,7 @@ const reducer = (m: Model, e: Event): Model => {
   if (e.type === 'finish') return { ...m, finish: 'finishing' };
   return { ...m, finish: e.type };
 };
-const statuses: Record<Save, string> = { clean: '保存済み', dirty: '', saving: '保存中…', saved: '保存済み', failed: '保存できませんでした', conflict: 'ファイルが別の場所で変更されました', backupFailed: '変更をこのMacに保持できませんでした' };
+const statuses: Record<Save, string> = { clean: '保存済み', dirty: '', saving: '保存中…', saved: '保存済み', failed: '保存できませんでした', conflict: 'ファイルが別の場所で変更されました', backupFailed: '変更をこの端末に保持できませんでした' };
 const norm = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
 const searchQuote = (value: string) => value.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/(`+)(.+?)\1/g, '$2').replace(/(^|\s)([*_~])([^*_~]+)\2(?=$|\s)/g, '$1$3').replace(/^#{1,6}\s+|^>\s+/gm, '');
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
@@ -660,7 +660,8 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   })();
   const sectionTrigger = reviewStart && model.finish !== 'finished' ? hoverHeading ?? caretHeading ?? triggerFocused : null;
   // One rule for every 直し終えた button: header, ⋯ menu and the end of the text.
-  const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished';
+  // A draft that is not safely saved cannot be finished (spec D-15): retry or resolve the conflict first.
+  const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
     <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={`${target.title}　／　${target.medium}・${target.version}`} title={`${target.title}　／　${target.medium}・${target.version}`} onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{target.medium}</span><span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statuses[model.save]}</span><button type="button" className="mobile-menu-trigger" aria-label="編集メニュー" aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />確定済み</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>直し終えた</button>}{sheet === 'menu' && <EditorMenu version={`${target.medium}・${target.version}`} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}
@@ -668,11 +669,12 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       onReview={() => { setSheet('review'); setExpanded(true); }}
       onSuggestions={() => { setSheet('suggestions'); setExpanded(false); }}
       onList={() => { setSheet('none'); goBack(); }}
-      onFinish={() => { setSheet('none'); setExpanded(false); void finish(); }} />}</header>
+      onFinish={() => { setSheet('none'); setExpanded(false); void finish(); }} />}
+    {model.save === 'failed' && <aside className="error save-notice" aria-label="保存できませんでした"><strong>保存できませんでした</strong><p>変更はこの端末に保持されています。</p><button onClick={() => void save()}>再試行</button></aside>}
+    {model.save === 'backupFailed' && <aside className="error save-notice" aria-label="変更をこの端末に保持できませんでした"><strong>変更をこの端末に保持できませんでした</strong><p>このページを閉じないでください。</p></aside>}
+    {model.save === 'conflict' && <aside className="error save-notice is-conflict" aria-label="ファイルが別の場所で変更されました"><strong>ファイルが別の場所で変更されました</strong><p>自分の変更はこの端末に保持されています。</p><button onClick={async () => { const r = await fetch(`${apiBase}/api/drafts/${target.id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }); if (r.ok) await openServerVersion(false); }}>自分の版を別に保存</button><button onClick={() => void openServerVersion(true)}>別の版を開く</button></aside>}
+    </header>
     {readonly && <p className="unsupported">この原稿には、この画面で保てない書式があります。</p>}
-    {model.save === 'failed' && <aside className="error"><strong>保存できませんでした</strong><p>変更はこのMacに保持されています。</p><button onClick={() => void save()}>再試行</button></aside>}
-    {model.save === 'backupFailed' && <aside className="error"><strong>変更をこのMacに保持できませんでした</strong><p>このページを閉じないでください。</p></aside>}
-    {model.save === 'conflict' && <aside className="error"><strong>ファイルが別の場所で変更されました</strong><p>自分の変更はこのMacに保持されています。</p><button onClick={async () => { const r = await fetch(`${apiBase}/api/drafts/${target.id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }); if (r.ok) await openServerVersion(false); }}>自分の版を別に保存</button><button onClick={() => void openServerVersion(true)}>別の版を開く</button></aside>}
     {model.finish === 'finishFailed' && <aside className="error"><strong>完了を記録できませんでした</strong><button onClick={() => void finish()}>再試行</button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label="確定しました">
       <div className="completion-band"><div><h1>確定しました</h1><p>{next ? <>次は「{next.title}」</> : '次の原稿はありません'}　／　変更 {(state.current as State & { changedBlocks?: number }).changedBlocks ?? count}か所・理由 {draft.notes.length}件</p></div>

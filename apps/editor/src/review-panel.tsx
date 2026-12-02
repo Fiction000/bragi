@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
@@ -137,6 +138,27 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     onSectionStartReady?.(canStartFromHeading ? startFromHeading : null);
   }, [canStartFromHeading, startFromHeading, onSectionStartReady]);
   useEffect(() => () => onSectionStartReady?.(null), [onSectionStartReady]);
+  // D-18: once every finding in the section is handled, the phone/iPad sheet closes itself and says so for 3 seconds.
+  const handledFindings = !stale && session?.result?.state === 'valid' ? session.result.findings ?? [] : [];
+  const allHandled = handledFindings.length > 0 && handledFindings.every(finding => session?.decisions.some(item => item.findingId === finding.finding_id));
+  // Fires only when this same session goes from "something left" to "all handled" while we watch it:
+  // reloading, switching sections or opening another draft never announces a section that was already done.
+  const seen = useRef<{ key: string | null; allHandled: boolean }>({ key: null, allHandled: false });
+  const [handledNotice, setHandledNotice] = useState(false);
+  const sessionKey = session ? `${session.id}:${session.section_id}:${session.section_sha}` : null;
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { key: sessionKey, allHandled };
+    if (!sessionKey || before.key !== sessionKey || before.allHandled || !allHandled) return;
+    if (!window.matchMedia('(max-width: 900px)').matches) return;
+    onMobileOpenChange(false); setHandledNotice(true);
+  }, [allHandled, sessionKey, onMobileOpenChange]);
+  useEffect(() => {
+    if (!handledNotice) return;
+    const t = setTimeout(() => setHandledNotice(false), 3000);
+    return () => clearTimeout(t);
+  }, [handledNotice]);
+  useEffect(() => { if (!allHandled) setHandledNotice(false); }, [allHandled]);
   if (!enabled || !section) return null;
   const start = async () => {
     const target = targetId, selected = section;
@@ -209,7 +231,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   // Phones and iPad: with nothing to look at, the bottom bar stays away (start a review from ⋯ instead).
   const running = Boolean(session && ['queued', 'running', 'in_progress'].includes(session.status));
   const empty = at < 0 && pendingPreviews.length === 0 && !running && !stale && !error;
-  return <aside className={`review-panel${mobileOpen ? ' is-open' : ''}${at >= 0 ? ' has-focus' : ''}${empty ? ' is-empty' : ''}`} aria-label="エージェントレビュー">
+  const notice = handledNotice && createPortal(<p className="review-handled-notice" role="status">この節の指摘は、すべて処理しました。</p>, document.body);
+  return <>{notice}<aside className={`review-panel${mobileOpen ? ' is-open' : ''}${at >= 0 ? ' has-focus' : ''}${empty ? ' is-empty' : ''}`} aria-label="エージェントレビュー">
     <div className="review-sheet-peek"><span>{at >= 0 ? <>この節の指摘 <span className="review-position">{at + 1} / {findings.length}</span></> : <>レビュー {pendingPreviews.length}件</>}</span>{at >= 0 ? <><button type="button" aria-label="前の指摘" disabled={at === 0} onClick={() => step(-1)}>‹</button><button type="button" aria-label="次の指摘" disabled={at === findings.length - 1} onClick={() => step(1)}>›</button></> : pendingPreviews.length > 0 && <button type="button" onClick={focusNext}>次へ</button>}<button type="button" className="review-expand" aria-label={mobileOpen ? 'レビューを閉じる' : 'レビューを開く'} onClick={() => onMobileOpenChange(!mobileOpen)}>{mobileOpen ? '×' : '開く'}</button></div>
     <header><span>節レビュー</span><button className="review-close" type="button" aria-label="レビューを閉じる" onClick={() => onMobileOpenChange(false)}>×</button><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => { pendingStart.current = ''; setSectionId(event.target.value); }}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
     {!session && <button type="button" className="review-start" disabled={busy || !sessionLoaded} onClick={() => void start()}>この節をレビュー</button>}
@@ -229,5 +252,5 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       {!stale && session.result?.state === 'valid' && <div className="review-chat"><label htmlFor="review-message">話す</label><textarea id="review-message" value={message} onChange={event => setMessage(event.target.value)} /><button disabled={busy || !message.trim()} onClick={() => void talk()}>送る</button></div>}
     </>}
     {error && <p className="review-error" role="alert">{error}</p>}
-  </aside>;
+  </aside></>;
 }

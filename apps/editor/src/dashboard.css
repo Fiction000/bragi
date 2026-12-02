@@ -135,3 +135,23 @@
   .confirm-actions .btn-secondary,.confirm-actions .btn-danger,.confirm-actions .btn-ink{min-height:44px}
 }
 
+
+/* D-13 読み込み中 / D-14 読めなかった: in place of the first row, tabs and heading stay. */
+.load-state{margin:0;color:var(--muted);font:13px/20px 'Noto Sans JP',sans-serif}
+.load-pending{min-height:20px}
+.load-error h2{margin:0 0 4px;font:500 16px/24px 'Noto Serif JP',serif;color:var(--ink)}
+.load-error p{margin:0 0 16px}
+.load-actions{display:flex;align-items:flex-start;gap:20px;flex-wrap:wrap}
+.load-actions button{height:36px;padding:0 16px;border:1px solid var(--ink);border-radius:3px;background:transparent;color:var(--ink);font:500 13px/34px 'Noto Sans JP',sans-serif;cursor:pointer}
+.load-actions button:disabled{opacity:.5;cursor:default}
+.load-actions details{font-size:12px;line-height:18px;padding-top:9px}
+.load-actions summary{cursor:pointer;list-style:none}.load-actions summary::-webkit-details-marker{display:none}
+.load-actions summary::after{content:' ›'}.load-actions details[open] summary::after{content:' ⌄'}
+.load-actions pre{margin:8px 0 0;padding-left:10px;border-left:2px solid var(--line);font:12px/18px ui-monospace,monospace;white-space:pre-wrap;word-break:break-all}
+@media(max-width:760px){.load-actions{gap:24px}.load-actions button{height:44px;padding:0 22px;font-size:14px;line-height:42px}.load-actions details{padding-top:13px}}
+
+/* D-19: a row just taken or thrown away stays in place, faded, with the result where its buttons were. */
+.decision-table tr.is-just-resolved>td:not(.cell-action){opacity:.5}
+.proposal-result{color:var(--muted);font:13px/20px 'Noto Sans JP',sans-serif}
+/* D-17: on phones the confirm buttons stack, full width, the action on top. */
+@media(max-width:560px){.confirm-dialog{width:calc(100vw - 40px)}.confirm-actions{flex-direction:column-reverse;gap:8px;margin-top:24px}.confirm-actions button{width:100%;min-height:44px;font-size:14px}}

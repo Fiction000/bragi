@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ConfirmDialog, { shortSource } from './confirm-dialog';
 import './dashboard.css';
+import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 
 type Meta = { id: string; scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null; kind: string; status: 'active' | 'retired'; decided_by: string; decided_at: string; source: string; check: { type: string }; retired_at?: string };
 type Decision = { meta: Meta; body: string; file: string };
@@ -55,7 +56,16 @@ export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {
   const [showRetired, setShowRetired] = useState(false);
   const [asking, setAsking] = useState<Decision | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => fetch('/api/ledger').then(async r => { const b = await r.json(); if (!r.ok) throw new Error(b.error); return b; }).then(setLedger).catch(e => setError(String(e.message ?? e))), []);
+  const [failure, setFailure] = useState<LoadFailure | null>(null);
+  const [loading, setLoading] = useState(false);
+  const loadSeq = useRef(0);
+  const load = useCallback(() => {
+    const seq = ++loadSeq.current; setLoading(true);
+    return getJson<Ledger>('/api/ledger', b => Array.isArray(b.decisions))
+      .then(b => { if (seq === loadSeq.current) { setLedger(b); setFailure(null); } })
+      .catch(e => { if (seq === loadSeq.current) setFailure(failureOf(e)); })
+      .finally(() => { if (seq === loadSeq.current) setLoading(false); });
+  }, []);
   useEffect(() => { load(); }, [load]);
 
   async function retire(d: Decision) {
@@ -74,14 +84,15 @@ export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {
     }
   }
 
-  if (error && !ledger) return <main className="dash"><h1>判断台帳</h1><p role="alert" className="dash-error">台帳を読めませんでした：{error}</p><p><a href="#/">一覧へ</a></p></main>;
-  if (!ledger) return <main className="dash" aria-busy="true" />;
+  if (!ledger && failure) return <main className="dash"><h1>判断台帳</h1><LoadError what="判断台帳" failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
+  if (!ledger) return <main className="dash" aria-busy="true"><h1>判断台帳</h1><Loading /></main>;
   const shown = ledger.decisions.filter(d => showRetired || d.meta.status === 'active');
   const retired = ledger.decisions.length - ledger.decisions.filter(d => d.meta.status === 'active').length;
   return <main className="dash ledger">
     <header><h1>判断台帳</h1><div className="ledger-head-side"><p className="dash-meta">有効 {ledger.decisions.length - retired}件{retired > 0 && <>　取り消し済み {retired}件</>}</p>
       <label className="ledger-toggle"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> 取り消し済みも表示</label></div></header>
     {error && <p role="alert" className="dash-error">{error}</p>}
+    {failure && <LoadError what="最新の判断台帳" failure={failure} retrying={loading} onRetry={() => void load()} />}
     <table className="decision-table">
       <thead><tr><th>範囲</th><th>種類</th><th>判断</th><th>決めた日</th><th>出どころ</th><th><span className="sr-only">操作</span></th></tr></thead>
       <tbody>{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope}>

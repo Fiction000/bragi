@@ -77,3 +77,12 @@
 .completion .completion-actions .btn-secondary:hover{border-color:var(--ink);background:#F1ECE2}
 @media(max-width:900px){section.completion{margin:0}}
 @media(max-width:760px){.top .finished-mark{margin-right:12px}}
+
+/* 節レビュー: the trigger sits in the left margin beside a hovered or focused heading (desktop only). */
+.section-review-trigger{position:absolute;z-index:3;right:calc(100% + 12px);height:28px;margin-top:4px;padding:0 8px;border:1px solid var(--line,#D8D1C5);border-radius:3px;background:#FCFAF6;color:#746E64;font:12px/26px 'Noto Sans JP',sans-serif;white-space:nowrap;cursor:pointer}
+.section-review-trigger:hover,.section-review-trigger:focus-visible{color:#302D28;border-color:#302D28;outline:none}
+/* Not enough margin on the left: put it just above the heading instead. */
+@media(max-width:1423px){.section-review-trigger{right:auto;left:0;margin-top:0;transform:translateY(calc(-100% - 4px))}}
+@media(max-width:900px),(hover:none){.section-review-trigger{display:none}}
+/* Phones and iPad: no bottom bar when the review has nothing to show (spec: 0件のときは下のバーを出さない). */
+@media(max-width:900px){.review-layout .review-sheet:has(> .review-panel.is-empty:not(.is-open)){display:none}}

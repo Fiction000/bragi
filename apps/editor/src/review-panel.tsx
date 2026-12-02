@@ -5,7 +5,7 @@ type Finding = { finding_id: string; section_id: string; base_revision: string; 
 type Session = { id: string; runId: string; status: string; section_id: string; section_sha: string; result: null | { state: string; findings?: Finding[]; reason?: string }; decisions: { findingId: string; action: string }[]; turns: { message: string; runId: string; status: string }[] };
 type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
 
-export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, mobileOpen, onMobileOpenChange, onAnchorFocus, onApplied, onAnchors, onFocusFindingReady, onApplyBusyChange }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; mobileOpen: boolean; onMobileOpenChange: (open: boolean) => void; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void }) {
+export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, mobileOpen, onMobileOpenChange, onAnchorFocus, onApplied, onAnchors, onFocusFindingReady, onApplyBusyChange, onSectionStartReady }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; mobileOpen: boolean; onMobileOpenChange: (open: boolean) => void; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number) => void) | null) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -17,6 +17,9 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const [stale, setStale] = useState(false);
   const [focusedFinding, setFocusedFinding] = useState('');
   const findingNodes = useRef(new Map<string, HTMLElement>());
+  // 「この節をレビュー」 beside a heading picks that section, then starts a review once we know it has none yet.
+  const pendingStart = useRef('');
+  const startRef = useRef<(() => Promise<void>) | null>(null);
   const identity = useRef({ targetId, sectionId });
   identity.current = { targetId, sectionId };
   useLayoutEffect(() => () => { identity.current = { targetId: '', sectionId: '' }; }, []);
@@ -77,7 +80,11 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     let live = true;
     setSession(null);
     const target = targetId, selected = section.section_id;
-    request('/session?sectionId=' + encodeURIComponent(selected)).then(data => { if (live && identity.current.targetId === target && identity.current.sectionId === selected) { setSession(data); setStale(Boolean(data?.stale)); } }).catch(() => {});
+    request('/session?sectionId=' + encodeURIComponent(selected)).then(data => {
+      if (!(live && identity.current.targetId === target && identity.current.sectionId === selected)) return;
+      setSession(data); setStale(Boolean(data?.stale));
+      if (pendingStart.current === selected) { pendingStart.current = ''; if (!data) void startRef.current?.(); }
+    }).catch(() => { if (pendingStart.current === selected) pendingStart.current = ''; });
     return () => { live = false; };
   }, [enabled, section?.section_id, section?.section_sha, targetId]);
   useEffect(() => {
@@ -94,6 +101,22 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     stream.onmessage = () => { request(`/${sessionId}`).then(receive).catch(() => {}); };
     return () => { live = false; clearInterval(timer); stream.close(); };
   }, [session?.id, session?.status, targetId, sectionId]);
+  const headingSections = sections.filter(item => item.heading.startsWith('#'));
+  const startFromHeading = useCallback((ordinal: number) => {
+    const chosen = headingSections[ordinal];
+    if (!chosen || busy) return;
+    if (chosen.section_id === section?.section_id) {
+      // Already selected: start only if this section has no review yet; otherwise its findings are already here.
+      if (!session) void startRef.current?.();
+      return;
+    }
+    pendingStart.current = chosen.section_id;
+    setSectionId(chosen.section_id);
+  }, [headingSections.map(item => item.section_id).join(), section?.section_id, session, busy]);
+  useEffect(() => {
+    onSectionStartReady?.(enabled && headingSections.length ? startFromHeading : null);
+  }, [enabled, headingSections.length, startFromHeading, onSectionStartReady]);
+  useEffect(() => () => onSectionStartReady?.(null), [onSectionStartReady]);
   if (!enabled || !section) return null;
   const start = async () => {
     const target = targetId, selected = section;
@@ -113,6 +136,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
+  startRef.current = start;
   const apply = async (finding: Finding) => {
     const target = targetId, selected = sectionId;
     if (busy) return;
@@ -161,7 +185,10 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const findings = !stale && session?.result?.state === 'valid' ? session.result.findings ?? [] : [];
   const at = findings.findIndex(finding => finding.finding_id === focusedFinding);
   const step = (delta: number) => { const next = findings[at + delta]; if (next) focusFinding(next.finding_id); };
-  return <aside className={`review-panel${mobileOpen ? ' is-open' : ''}${at >= 0 ? ' has-focus' : ''}`} aria-label="エージェントレビュー">
+  // Phones and iPad: with nothing to look at, the bottom bar stays away (start a review from ⋯ instead).
+  const running = Boolean(session && ['queued', 'running', 'in_progress'].includes(session.status));
+  const empty = at < 0 && pendingPreviews.length === 0 && !running && !stale && !error;
+  return <aside className={`review-panel${mobileOpen ? ' is-open' : ''}${at >= 0 ? ' has-focus' : ''}${empty ? ' is-empty' : ''}`} aria-label="エージェントレビュー">
     <div className="review-sheet-peek"><span>{at >= 0 ? <>この節の指摘 <span className="review-position">{at + 1} / {findings.length}</span></> : <>レビュー {pendingPreviews.length}件</>}</span>{at >= 0 ? <><button type="button" aria-label="前の指摘" disabled={at === 0} onClick={() => step(-1)}>‹</button><button type="button" aria-label="次の指摘" disabled={at === findings.length - 1} onClick={() => step(1)}>›</button></> : pendingPreviews.length > 0 && <button type="button" onClick={focusNext}>次へ</button>}<button type="button" className="review-expand" aria-label={mobileOpen ? 'レビューを閉じる' : 'レビューを開く'} onClick={() => onMobileOpenChange(!mobileOpen)}>{mobileOpen ? '×' : '開く'}</button></div>
     <header><span>節レビュー</span><button className="review-close" type="button" aria-label="レビューを閉じる" onClick={() => onMobileOpenChange(false)}>×</button><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => setSectionId(event.target.value)}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
     {!session && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>この節をレビュー</button>}

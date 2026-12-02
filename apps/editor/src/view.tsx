@@ -543,6 +543,23 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const checkedHits = selectedHitsIdentity.current === hitIdentity && selectedHits.length === search.matches.length ? selectedHits : search.matches.map(() => true);
   // Close any open sheet once the text is finished; nothing it acts on is on screen any more.
   useEffect(() => { if (model.finish === 'finished') { setSheet('none'); setExpanded(false); } }, [model.finish]);
+  // 節レビュー (spec): hovering or putting the caret in a heading shows 「この節をレビュー」 in the left margin.
+  const [reviewStart, setReviewStartState] = useState<((ordinal: number) => void) | null>(null);
+  const setReviewStart = useCallback((start: ((ordinal: number) => void) | null) => setReviewStartState(() => start), []);
+  const [hoverHeading, setHoverHeading] = useState<{ ordinal: number; top: number } | null>(null);
+  const [triggerFocused, setTriggerFocused] = useState<{ ordinal: number; top: number } | null>(null);
+  const headingElements = () => editor && !editor.isDestroyed ? [...editor.view.dom.querySelectorAll<HTMLElement>(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6')] : [];
+  const trackHeading = (event: { clientY: number }) => {
+    const shell = shellRef.current;
+    if (!shell || !reviewStart) return;
+    const shellTop = shell.getBoundingClientRect().top;
+    const found = headingElements().map((el, ordinal) => ({ ordinal, rect: el.getBoundingClientRect() })).find(({ rect }) => event.clientY >= rect.top - 6 && event.clientY <= rect.bottom + 6);
+    setHoverHeading(current => {
+      if (!found) return current ? null : current;
+      const top = found.rect.top - shellTop;
+      return current && current.ordinal === found.ordinal && Math.abs(current.top - top) < 1 ? current : { ordinal: found.ordinal, top };
+    });
+  };
   // After 直し終えた: the next unfinished version in this run, or else the next draft on the author's turn in the list.
   const [nextDraft, setNextDraft] = useState<{ title: string; href: string } | null>(null);
   const nextTarget = targets.find(x => !x.finished && x.id !== target?.id);
@@ -621,6 +638,14 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const original = blocks(source), edited = blocks(draft.markdown), count = changed(original, edited);
   const inlineAnchor = inlineRange || inlineError ? editor.view.coordsAtPos(Math.min(editor.state.doc.content.size, Math.max(0, inlineRange?.from ?? editor.state.selection.from))) : null;
   const next: { title: string; targetId?: string; href?: string } | null = nextTarget ? { title: nextTarget.title, targetId: nextTarget.id } : nextDraft;
+  const caretHeading = (() => {
+    if (!reviewStart || caretBlock < 0 || editor.state.doc.maybeChild(caretBlock)?.type.name !== 'heading' || !shellRef.current) return null;
+    let ordinal = 0;
+    for (let i = 0; i < caretBlock; i++) if (editor.state.doc.child(i).type.name === 'heading') ordinal++;
+    const el = headingElements()[ordinal];
+    return el ? { ordinal, top: el.getBoundingClientRect().top - shellRef.current.getBoundingClientRect().top } : null;
+  })();
+  const sectionTrigger = reviewStart && model.finish !== 'finished' ? hoverHeading ?? caretHeading ?? triggerFocused : null;
   // One rule for every 直し終えた button: header, ⋯ menu and the end of the text.
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished';
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
@@ -641,15 +666,16 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
         <div className="completion-actions">{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>一覧へ</a>}
           {next && (next.targetId ? <button type="button" className="btn-secondary" onClick={() => void switchTo(next.targetId!)}>次の原稿を開く</button> : <a className="btn-secondary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!); }}>次の原稿を開く</a>)}</div></div>
       <p className="completion-note">編集版を保存しました。元の原稿も残っています。</p></section> : <>
-      <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
+      <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef} onMouseMove={trackHeading} onMouseLeave={() => setHoverHeading(null)}>
       {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label="インライン提案"><div className="suggestion-sheet-peek"><span>提案 {suggestions.filter(item => item.status === 'pending').length}件</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>次へ</button><button type="button" aria-label={sheet === 'suggestions' && expanded ? '提案を閉じる' : '提案を開く'} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{sheet === 'suggestions' && expanded ? '閉じる' : '開く'}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>捨てる</button></article>)}</div>}
       <EditorContent editor={editor} />
       <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label="閉じる" onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
       {(inlineRange || inlineError) && inlineAnchor && <form className="inline-request" role="dialog" aria-label="インライン依頼" style={{ left: Math.max(8, Math.min(inlineAnchor.left, window.innerWidth - 360)), top: Math.min(inlineAnchor.bottom + 8, window.innerHeight - 190) }} onSubmit={event => { event.preventDefault(); void sendInlineRequest(); }}><header><strong>⌘K で依頼</strong><button type="button" aria-label="閉じる" onClick={cancelInlineRequest}>×</button></header>{inlineRange && <><p><q>{inlineRange.quote}</q></p><label>依頼<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} placeholder="短くして" disabled={inlineBusy} /></label></>}{inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}{inlineBusy && <p role="status">提案を作成中…</p>}{inlineRange && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>送る</button>}</form>}
+      {sectionTrigger && <button type="button" className="section-review-trigger" aria-label={`「${headingElements()[sectionTrigger.ordinal]?.textContent ?? ''}」の節をレビュー`} style={{ top: sectionTrigger.top }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused(sectionTrigger)} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(sectionTrigger.ordinal); setTriggerFocused(null); setHoverHeading(null); }}>この節をレビュー</button>}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button className="btn-primary" disabled={finishBlocked} onClick={() => void finish()}>直し終えた</button></div></div>
-      <div className="review-sheet"><ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} mobileOpen={sheet === 'review' && expanded} onMobileOpenChange={setReviewOpen} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} /></div>
+      <div className="review-sheet"><ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} mobileOpen={sheet === 'review' && expanded} onMobileOpenChange={setReviewOpen} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} /></div>
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label="原稿を開く　⌘O"><h2>原稿を開く　⌘O</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{item.medium}・{item.version}</small></button>)}</section></div>}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ConfirmDialog, { shortSource } from './confirm-dialog';
 import './dashboard.css';
+import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 
 type Meta = { id: string; scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null; kind: string; status: 'active' | 'retired'; decided_by: string; decided_at: string; source: string; check: { type: string }; retired_at?: string };
 type Decision = { meta: Meta; body: string; file: string };
@@ -55,7 +56,9 @@ export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {
   const [showRetired, setShowRetired] = useState(false);
   const [asking, setAsking] = useState<Decision | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => fetch('/api/ledger').then(async r => { const b = await r.json(); if (!r.ok) throw new Error(b.error); return b; }).then(setLedger).catch(e => setError(String(e.message ?? e))), []);
+  const [failure, setFailure] = useState<LoadFailure | null>(null);
+  const [loading, setLoading] = useState(false);
+  const load = useCallback(() => { setLoading(true); return getJson<Ledger>('/api/ledger').then(b => { setLedger(b); setFailure(null); }).catch(e => setFailure(failureOf(e))).finally(() => setLoading(false)); }, []);
   useEffect(() => { load(); }, [load]);
 
   async function retire(d: Decision) {
@@ -74,8 +77,8 @@ export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {
     }
   }
 
-  if (error && !ledger) return <main className="dash"><h1>判断台帳</h1><p role="alert" className="dash-error">台帳を読めませんでした：{error}</p><p><a href="#/">一覧へ</a></p></main>;
-  if (!ledger) return <main className="dash" aria-busy="true" />;
+  if (!ledger && failure) return <main className="dash"><h1>判断台帳</h1><LoadError what="判断台帳" failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
+  if (!ledger) return <main className="dash" aria-busy="true"><h1>判断台帳</h1><Loading /></main>;
   const shown = ledger.decisions.filter(d => showRetired || d.meta.status === 'active');
   const retired = ledger.decisions.length - ledger.decisions.filter(d => d.meta.status === 'active').length;
   return <main className="dash ledger">

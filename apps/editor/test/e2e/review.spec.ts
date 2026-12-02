@@ -451,3 +451,60 @@ test('節レビュー starts from the heading: hover or caret shows the trigger 
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('D-18 phones: after the last finding of a section is handled, the sheet closes and says so', async ({ browser }) => {
+  test.setTimeout(45_000);
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  const runs = new Map<string, { input: string; reads: number }>(); let count = 0;
+  const hermes = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
+    if (req.method === 'POST' && req.url === '/v1/runs') { const body = JSON.parse(Buffer.concat(chunks).toString()); const id = `e2e-run-${++count}`; runs.set(id, { input: body.input, reads: 0 }); res.writeHead(202, { 'content-type': 'application/json' }); res.end(json({ run_id: id, status: 'queued' })); return; }
+    const match = req.url?.match(/^\/v1\/runs\/(e2e-run-\d+)$/);
+    if (req.method === 'GET' && match) {
+      const run = runs.get(match[1])!; run.reads++;
+      const sectionId = run.input.match(/section_id=(s-[a-f0-9]+)/)![1]; const sectionSha = run.input.match(/section_sha=([a-f0-9]{64})/)![1];
+      const finding = (n: number) => ({ finding_id: `finding-${n}`, section_id: sectionId, base_revision: sectionSha, anchor: { quote: 'First sentence is unclear.', occurrence: 1 }, category: 'decision', rationale: `観点 ${n}`, proposal: `Alternative ${n}.`, decision_required: true, source_refs: [] });
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(json({ run_id: match[1], status: run.reads > 1 ? 'completed' : 'running', ...(run.reads > 1 ? { output: json({ findings: [finding(1), finding(2)] }) } : {}) })); return;
+    }
+    if (req.method === 'GET' && req.url?.includes('/events')) { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(''); return; }
+    res.writeHead(404); res.end();
+  });
+  const hermesPort = await listen(hermes);
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${hermesPort}`; process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-review-d18-')); const runDir = path.join(tmp, 'run'); await cp(fixture, runDir, { recursive: true });
+  const targetFile = path.join(runDir, 'editor-targets.json'); const listing = JSON.parse(await readFile(targetFile, 'utf8'));
+  listing.targets = [{ id: 'review-sample', title: 'Review sample', medium: 'Synthetic', version: 'test', source: '05_final/review-sample.md' }];
+  await writeFile(targetFile, json(listing));
+  await writeFile(path.join(runDir, '05_final/review-sample.md'), '# Review sample\n\nFirst sentence is unclear.\n\n## Second\nSecond section remains untouched.\n');
+  const server = await createEditorServer({ run: runDir, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  try {
+    await page.goto(origin + '/?__test=1');
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await page.getByRole('button', { name: 'この範囲をレビュー' }).click();
+    await expect(page.locator('.review-panel.is-open')).toBeVisible();
+    await page.getByRole('button', { name: 'この節をレビュー', exact: true }).click();
+    await expect(page.locator('[data-finding-id="finding-2"]')).toBeVisible({ timeout: 15000 });
+    await page.locator('.review-sheet-peek').getByRole('button', { name: '次へ' }).click();
+    await expect(page.locator('.review-sheet-peek .review-position')).toHaveText('1 / 2');
+    await page.locator('[data-finding-id="finding-1"]').getByRole('button', { name: '捨てる' }).click();
+    await expect(page.locator('.review-panel.is-open')).toBeVisible();
+    await expect(page.locator('.review-handled-notice')).toHaveCount(0);
+    await page.getByRole('button', { name: '次の指摘' }).click();
+    await expect(page.locator('.review-sheet-peek .review-position')).toHaveText('2 / 2');
+    await page.locator('[data-finding-id="finding-2"]').getByRole('button', { name: '捨てる' }).click();
+    await expect(page.locator('.review-handled-notice')).toHaveText('この節の指摘は、すべて処理しました。');
+    await expect(page.locator('.review-panel.is-open')).toHaveCount(0);
+    await expect(page.locator('.review-handled-notice')).toHaveCount(0, { timeout: 5000 });
+    // Reloading a section that was already handled does not announce it again.
+    await page.reload();
+    await page.waitForTimeout(1500);
+    await expect(page.locator('.review-handled-notice')).toHaveCount(0);
+  } finally {
+    await context.close();
+    await new Promise<void>(resolve => server.close(() => resolve())); await new Promise<void>(resolve => hermes.close(() => resolve())); await rm(tmp, { recursive: true, force: true });
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  }
+});

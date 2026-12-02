@@ -86,3 +86,15 @@
 @media(max-width:900px),(hover:none){.section-review-trigger{display:none}}
 /* Phones and iPad: no bottom bar when the review has nothing to show (spec: 0件のときは下のバーを出さない). */
 @media(max-width:900px){.review-layout .review-sheet:has(> .review-panel.is-empty:not(.is-open)){display:none}}
+
+/* D-15 保存の状態: the status word swaps in place (no accent, no red); failures float under it without pushing the text. */
+.top .save-state.failed,.top .save-state.conflict,.top .save-state.backupFailed{color:var(--ink);font-weight:500}
+.top .error.save-notice{position:absolute;z-index:9;top:calc(100% + 4px);right:var(--frame-pad);left:auto;width:276px;margin:0;padding:14px 16px 16px;background:#FCFAF6;border:1px solid var(--line);border-radius:4px;box-shadow:0 6px 20px rgba(48,45,40,.10);font:13px/20px 'Noto Sans JP',sans-serif;color:var(--muted)}
+.error.save-notice strong{display:block;color:var(--ink);font-weight:500;font-size:13px}
+.error.save-notice p{margin:4px 0 12px}
+.error.save-notice button{height:36px;padding:0 16px;border:1px solid var(--ink);border-radius:3px;font:500 13px/34px 'Noto Sans JP',sans-serif}
+.error.save-notice.is-conflict button{display:block;width:100%}
+.error.save-notice.is-conflict button+button{margin:8px 0 0}
+@media(max-width:760px){.top .error.save-notice{left:12px;right:12px;width:auto}.error.save-notice strong{font-size:14px}.error.save-notice button{height:44px;line-height:42px;font-size:14px}}
+/* D-18: after the last finding of a section, a short note where the sheet was. */
+.review-handled-notice{position:fixed;z-index:30;left:12px;right:12px;bottom:calc(var(--tabbar-h,56px) + 12px + env(safe-area-inset-bottom));margin:0;padding:12px 16px;background:var(--ink);color:#FCFAF6;border-radius:4px;font:13px/20px 'Noto Sans JP',sans-serif;text-align:center}

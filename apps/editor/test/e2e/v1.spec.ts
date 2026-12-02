@@ -223,7 +223,7 @@ test('10 conflict preserves the outside edit and forks the local version', async
   const p = editor().locator('p').first();
   await p.click(); await page.keyboard.press('End'); await page.keyboard.insertText('ローカル変更');
   await expect(page.getByRole('status')).toHaveText('ファイルが別の場所で変更されました');
-  await expect(page.getByText('自分の変更はこのMacに保持されています。')).toBeVisible();
+  await expect(page.getByText('自分の変更はこの端末に保持されています。')).toBeVisible();
   await page.getByRole('button', { name: '自分の版を別に保存' }).click();
   await expect(editor()).toContainText('外部で変更された本文');
   const files = await (await import('node:fs/promises')).readdir(folder);
@@ -238,12 +238,18 @@ test('11 failed save retains recoverable local backup and retry saves', async ()
   });
   const p = editor().locator('p').first(); await p.click(); await page.keyboard.press('End'); await page.keyboard.type('再試行対象');
   await expect(page.getByRole('status')).toHaveText('保存できませんでした');
-  await expect(page.getByText('変更はこのMacに保持されています。')).toBeVisible();
+  await expect(page.getByText('変更はこの端末に保持されています。')).toBeVisible();
+  // D-15: the notice floats over the page instead of pushing the text down, and 直し終えた waits until it is saved.
+  const notice = page.locator('aside.save-notice');
+  expect(await notice.evaluate(e => getComputedStyle(e).position)).toBe('absolute');
+  expect(await notice.evaluate(e => e.closest('header.top') !== null)).toBe(true);
+  await expect(page.getByRole('button', { name: '直し終えた' })).toBeDisabled();
   expect(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('wle:')))).toBe(true);
   await page.unroute('**/api/drafts/kawazoi');
   await page.getByRole('button', { name: '再試行' }).click();
   await waitSaved();
   expect(await readFile(path.join(run, '05_final/editor/kawazoi/nat-final.md'), 'utf8')).toContain('再試行対象');
+  await expect(page.locator('aside.save-notice')).toHaveCount(0);
 });
 
 test('12 market Markdown supported syntax round-trips byte-for-byte except edited sentence', async () => {

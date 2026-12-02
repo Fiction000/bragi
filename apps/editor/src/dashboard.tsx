@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import './dashboard.css';
+import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
 type Gate = { verdict: 'MERGE_OK' | 'NEEDS_AUTHOR' | 'MANUAL_CHECK' | 'BLOCKED'; headSha: string | null; stale: boolean; at: string; url: string | null };
@@ -28,19 +29,23 @@ const postArchived = async (slug: string, archived: boolean) => {
 // The list is a queue: the author's turn on top, then what agents and CI hold, then anything else. Published and put-away work is folded.
 export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string) => void; onCount?: (n: number) => void }) {
   const [scan, setScan] = useState<Scan>();
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState<LoadFailure | null>(null);
+  const [loading, setLoading] = useState(true);
   const [showPublished, setShowPublished] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [busy, setBusy] = useState(false);
   // The last 片付け or 戻す, for the one-line notice and its undo.
   const [last, setLast] = useState<{ slugs: string[]; archived: boolean; label: string } | null>(null);
   const [actionError, setActionError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    fetch('/api/dashboard').then(async r => { const body = await r.json(); if (!r.ok) throw new Error(body.error); return body; }).then(setScan).catch(e => setError(String(e.message ?? e)));
-  }, []);
+    let live = true; setLoading(true);
+    getJson<Scan>('/api/dashboard').then(body => { if (live) { setScan(body); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); }).finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [attempt]);
   useEffect(() => { if (scan) onCount?.(scan.drafts.filter(d => !d.archived && d.stage !== 'published').length); }, [scan, onCount]);
-  if (error) return <main className="dash"><h1>下書きの一覧</h1><p role="alert" className="dash-error">一覧を読めませんでした：{error}</p></main>;
-  if (!scan) return <main className="dash" aria-busy="true" />;
+  if (!scan && failure) return <main className="dash"><h1>下書きの一覧</h1><LoadError what="一覧" failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /></main>;
+  if (!scan) return <main className="dash" aria-busy="true"><h1>下書きの一覧</h1><Loading /></main>;
   const setArchived = async (slugs: string[], archived: boolean, label: string, undo = false) => {
     setBusy(true); setActionError('');
     const done: string[] = [];

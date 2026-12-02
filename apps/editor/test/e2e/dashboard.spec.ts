@@ -580,16 +580,26 @@ test('24 判断の候補: the list shows pending proposals, 採る asks first an
     // Adopting writes one decision and leaves the proposal as adopted.
     await row('P-2026-11-21-adopt-me').getByRole('button', { name: '採る' }).click();
     await page.getByRole('dialog', { name: 'この候補を台帳に入れますか' }).getByRole('button', { name: '採る' }).click();
-    await expect(page.locator('tbody tr')).toHaveCount(1);
+    // D-19: the handled row stays where it was, faded, with the result in place of its buttons.
+    await expect(page.locator('tbody tr')).toHaveCount(2);
+    await expect(row('P-2026-11-21-adopt-me')).toHaveClass(/is-just-resolved/);
+    await expect(row('P-2026-11-21-adopt-me').getByRole('status')).toHaveText('採りました');
+    await expect(row('P-2026-11-21-adopt-me').getByRole('button')).toHaveCount(0);
+    await expect(page.locator('.dash-meta').first()).toContainText('未決 1件');
     expect((await readdir(led)).length).toBe(1);
     expect(await readFile(path.join(led, (await readdir(led))[0]), 'utf8')).toContain('decided_by: 著者');
     expect(await readFile(path.join(prop, 'P-2026-11-21-adopt-me.md'), 'utf8')).toContain('status: adopted');
     // Rejecting keeps the file and writes nothing to the ledger.
     await row('P-2026-11-21-reject-me').getByRole('button', { name: '捨てる' }).click();
     await page.getByRole('dialog', { name: 'この候補を捨てますか' }).getByRole('button', { name: '捨てる' }).click();
-    await expect(page.locator('tbody tr')).toHaveCount(0);
+    await expect(row('P-2026-11-21-reject-me').getByRole('status')).toHaveText('捨てました');
+    await expect(page.locator('tbody tr')).toHaveCount(2);
     expect((await readdir(led)).length).toBe(1);
     expect(await readFile(path.join(prop, 'P-2026-11-21-reject-me.md'), 'utf8')).toContain('status: rejected');
+    // Coming back later, handled rows are folded away again.
+    await page.getByRole('link', { name: '判断台帳' }).click();
+    await page.getByRole('link', { name: '判断の候補' }).click();
+    await expect(page.locator('tbody tr')).toHaveCount(0);
     await page.getByLabel('採った・捨てたものも表示').check();
     await expect(row('P-2026-11-21-adopt-me')).toContainText('採った');
     await expect(row('P-2026-11-21-reject-me')).toContainText('捨てた');
@@ -653,4 +663,40 @@ test('25b 片付け on a phone: the action is always visible and 44px tall', asy
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.screenshot({ path: path.join(EVIDENCE, '25b-archive-phone.png') });
   } finally { await context.close(); }
+});
+
+test('26 D-13/D-14: loading says so after a moment; a failed read explains offline vs server and 「もう一度読む」 recovers', async ({ page }) => {
+  const led = await mkdtemp(path.join(os.tmpdir(), 'wle-load-ledger-'));
+  await new Promise(r => server.close(r));
+  server = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), port: 0, github: fakeGithub, taskNotesDir: null, ledgerDir: led });
+  origin = `http://127.0.0.1:${server.address().port}`;
+  await page.setViewportSize({ width: 1280, height: 800 });
+  let hold: (() => void) | null = null;
+  await page.route('**/api/dashboard', async route => { await new Promise<void>(r => { hold = r; }); await route.continue(); });
+  await page.goto(origin);
+  await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
+  await expect(page.getByRole('status')).toHaveText('読み込み中…');
+  hold!();
+  await expect(page.locator('.q-row').first()).toBeVisible();
+  await page.unroute('**/api/dashboard');
+  for (const [hash, what, api] of [['', '一覧', '/api/dashboard'], ['#/ledger', '判断台帳', '/api/ledger'], ['#/proposals', '判断の候補', '/api/proposals']] as const) {
+    let mode: 'offline' | 'server' | 'ok' = 'offline';
+    await page.route(`**${api}`, route => mode === 'offline' ? route.abort('internetdisconnected') : mode === 'server' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : route.continue());
+    await page.goto(origin + '/' + hash);
+    const alert = page.getByRole('alert');
+    await expect(alert.getByRole('heading', { name: `${what}を読めませんでした` })).toBeVisible();
+    await expect(alert).toContainText('通信できません。');
+    await expect(alert.locator('details')).not.toHaveAttribute('open', '');
+    mode = 'server';
+    await alert.getByRole('button', { name: 'もう一度読む' }).click();
+    await expect(alert).toContainText('サーバーでエラーが起きました。');
+    await alert.getByText('詳細').click();
+    await expect(alert.locator('pre')).toContainText('500 boom');
+    mode = 'ok';
+    await alert.getByRole('button', { name: 'もう一度読む' }).click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: what === '一覧' ? '下書きの一覧' : what })).toBeVisible();
+    await page.unroute(`**${api}`);
+  }
+  await rm(led, { recursive: true, force: true });
 });

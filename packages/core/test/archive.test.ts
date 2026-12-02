@@ -63,6 +63,32 @@ test('archive: a hand-registered article is put away in drafts.index.yaml, comme
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
 
+test('archive: a broken drafts.index.yaml is refused and left alone', async () => {
+  const { tmp, root } = await copyDrafts();
+  try {
+    const index = path.join(root, 'drafts.index.yaml');
+    const broken = 'drafts:\n  - slug: manual-1\n    title: [unclosed\n    files: []\n';
+    await writeFile(index, broken);
+    await assert.rejects(setArchived(root, 'manual-1', true), { status: 409 });
+    assert.equal(await readFile(index, 'utf8'), broken);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('archive: parallel put-aways in one index file all land, and leave no temp files', async () => {
+  const { tmp, root } = await copyDrafts();
+  try {
+    const index = path.join(root, 'drafts.index.yaml');
+    const slugs = Array.from({ length: 8 }, (_, i) => `manual-${i}`);
+    await writeFile(index, 'drafts:\n' + slugs.map((s) => `  - slug: ${s}\n    title: ${s}\n    files: []\n`).join(''));
+    await Promise.all(slugs.map((s) => setArchived(root, s, true)));
+    assert.deepEqual(await archivedSlugs(root), slugs);
+    await Promise.all([setArchived(root, 'override-sample', true), setArchived(root, 'override-sample', true)]);
+    const { readdir } = await import('node:fs/promises');
+    const leftovers = [...await readdir(root), ...await readdir(path.join(root, 'override-sample'))].filter((f) => f.endsWith('.tmp'));
+    assert.deepEqual(leftovers, []);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
 test('archive: refuses a bad slug, an unknown slug, and an override file it cannot read (and leaves it alone)', async () => {
   const { tmp, root } = await copyDrafts();
   try {

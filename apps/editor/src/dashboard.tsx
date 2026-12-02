@@ -45,10 +45,10 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
     setBusy(true); setActionError('');
     const done: string[] = [];
     try { for (const slug of slugs) { await postArchived(slug, archived); done.push(slug); } }
-    catch (e) { setActionError(`${archived ? '片付け' : '戻し'}られませんでした：${(e as Error).message}`); }
+    catch (e) { setActionError(`${done.length ? `${done.length}件は${archived ? '片付けました' : '戻しました'}が、残りは` : ''}${archived ? '片付け' : '戻し'}られませんでした：${(e as Error).message}`); }
     finally {
       setScan(s => s && { ...s, drafts: s.drafts.map(d => done.includes(d.slug) ? { ...d, archived } : d) });
-      setLast(undo || done.length === 0 ? null : { slugs: done, archived, label });
+      setLast(undo || done.length !== slugs.length ? null : { slugs: done, archived, label });
       setBusy(false);
     }
   };
@@ -90,8 +90,9 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
   </section>;
   return <main className="dash">
     <h1>下書きの一覧</h1>
-    {(last || actionError) && <p className="q-notice" role="status">
-      {actionError || <>{last!.label}を{last!.archived ? '片付けました' : '一覧に戻しました'}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>元に戻す</button></>}
+    {actionError && <p className="q-notice dash-error" role="alert">{actionError}</p>}
+    {last && !actionError && <p className="q-notice" role="status">
+      {<>{last!.label}を{last!.archived ? '片付けました' : '一覧に戻しました'}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>元に戻す</button></>}
     </p>}
     {scan.drafts.length === 0 ? <p className="dash-empty">{scan.root} に記事のフォルダがありません。</p> : <>
       {live.length === 0 ? <p className="dash-empty">{archivedList.length ? '片付けていない未公開の下書きはありません。' : '未公開の下書きはありません。'}</p> : <>

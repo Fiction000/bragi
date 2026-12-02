@@ -381,6 +381,8 @@ test('direct editor URL returns to the list when clicking 一覧へ', async ({ p
   expect(href).toMatch(/^\/r\/[A-Za-z0-9_-]+\/$/);
   await page.goto(`${origin}${href}`);
   await expect(page.locator('.ProseMirror')).toContainText('合成データ');
+  // The list was never opened, yet the tab still shows how many drafts there are.
+  await expect(page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).locator('.shell-count')).toHaveText(/^\d+$/);
   await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
 });
@@ -432,11 +434,20 @@ test('shell: one tab frame with counts; tabs on top for wide screens and at the 
     await expect(menu.getByRole('button', { name: '別の版を開く' })).toBeVisible();
     await expect(menu.getByRole('button', { name: '検索・置換', exact: true })).toBeVisible();
     await expect(menu.getByRole('button', { name: '直し終えた' })).toBeHidden();
+    // D-5: the version sits on top of the menu under a small 版 label.
+    await expect(menu.locator('.menu-version small')).toHaveText('版');
+    expect((await menu.boundingBox())?.width).toBe(340);
     // Phones: the editor hides the tab bar and the primary moves into the menu.
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(tabs).toBeHidden();
     await expect(primary).toBeHidden();
     await expect(menu.getByRole('button', { name: '直し終えた' })).toBeVisible();
+    // After 直し終えた every finish button is gone or disabled, including the one under the text.
+    await menu.getByRole('button', { name: '直し終えた' }).click();
+    await expect(page.getByRole('heading', { name: '確定しました' })).toBeVisible();
+    await expect(page.locator('.actions button')).toHaveCount(0);
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await expect(menu.getByRole('button', { name: '直し終えた' })).toBeDisabled();
     await menu.getByRole('link', { name: '一覧へ' }).click();
     await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
   } finally {

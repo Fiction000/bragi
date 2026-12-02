@@ -23,10 +23,32 @@
 .top .save-state{margin-left:auto;flex:none;white-space:nowrap;font-size:12px}
 .top .mobile-menu-trigger{display:inline-flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;border:0;background:transparent;color:var(--ink);font:20px/1 'Noto Sans JP',sans-serif;cursor:pointer}
 .top .finish-primary{flex:none}
-.top .mobile-editor-menu{position:absolute;top:calc(100% + 1px);right:var(--frame-pad);z-index:20;display:grid;min-width:240px;padding:6px 14px;background:var(--paper);border:1px solid var(--line);box-shadow:0 8px 24px rgba(48,45,40,.08)}
-.top .mobile-editor-menu .menu-version{margin:0;padding:10px 4px;color:var(--muted);font:12px 'Noto Sans JP',sans-serif;overflow-wrap:anywhere}
-.top .mobile-editor-menu button,.top .mobile-editor-menu a{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px;margin:0;padding:0 4px;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;color:var(--ink);font:14px 'Noto Sans JP',sans-serif;text-decoration:none;cursor:pointer}
-.top .mobile-editor-menu>:first-child{border-top:0}
+.top .mobile-menu-trigger[aria-expanded=true]{background:#ECE6DA;border-radius:3px}
+/* ⋯ menu (Figma D-5): 340 wide, version on top, a rule, then 40px rows (44 on touch). */
+.top .mobile-editor-menu{position:absolute;top:calc(100% + 4px);right:var(--frame-pad);z-index:20;display:grid;width:340px;max-width:calc(100vw - 16px);padding:0 0 6px;background:#FCFAF6;border:1px solid var(--line);border-radius:4px;box-shadow:0 6px 20px rgba(48,45,40,.10)}
+.top .mobile-editor-menu .menu-version{margin:0 0 6px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.top .mobile-editor-menu .menu-version small{display:block;color:var(--muted);font:11px/16px 'Noto Sans JP',sans-serif}
+.top .mobile-editor-menu .menu-version p{margin:0;color:var(--ink);font:13px/20px 'Noto Sans JP',sans-serif;overflow-wrap:anywhere}
+.top .mobile-editor-menu button,.top .mobile-editor-menu a{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:40px;margin:0;padding:0 16px;border:0;background:transparent;text-align:left;color:var(--ink);font:14px/20px 'Noto Sans JP',sans-serif;text-decoration:none;cursor:pointer}
+.top .mobile-editor-menu button:hover:not(:disabled),.top .mobile-editor-menu a:hover{background:#F1ECE2}
+.top .mobile-editor-menu button:focus-visible,.top .mobile-editor-menu a:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+.top .mobile-editor-menu .menu-chevron{color:var(--muted);font-size:16px}
+@media(pointer:coarse){.top .mobile-editor-menu button,.top .mobile-editor-menu a{min-height:44px}}
+/* After 直し終えた (Figma D-9): the primary gives way to a plain mark, and a band opens under the header. */
+.top .finished-mark{display:inline-flex;align-items:center;gap:6px;flex:none;color:var(--ink);font:500 13px/20px 'Noto Sans JP',sans-serif;white-space:nowrap}
+.top .finished-check{width:10px;height:6px;border-left:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg) translate(1px,-2px)}
+.completion{width:auto;margin:0}
+.completion .completion-band{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:72px;padding:12px var(--frame-pad);border-bottom:1px solid var(--line)}
+.completion h1{margin:0;font:500 16px/24px 'Noto Serif JP',serif}
+.completion .completion-band p{margin:0;color:var(--muted);font:12px/18px 'Noto Sans JP',sans-serif}
+.completion .completion-actions{display:flex;align-items:center;gap:20px;flex:none}
+.completion .completion-actions .to-list{color:var(--muted);font:13px/20px 'Noto Sans JP',sans-serif;text-decoration:none;margin:0}
+.completion .completion-actions .btn-secondary{display:inline-flex;align-items:center;min-height:32px;padding:0 16px;text-decoration:none;font-size:13px}
+.completion .completion-note{width:min(684px,calc(100% - 40px));margin:48px auto;color:var(--muted);font:14px/1.8 'Noto Sans JP',sans-serif}
+/* Reason notes sit in the right margin only where there is room for them; below 901px they follow the text. */
+@media(max-width:900px){.notes-layer{position:static;left:auto;width:100%;margin:0}.note{position:relative;top:0!important;width:100%;margin:0 0 20px 0}}
+/* Phones and iPad: the review sheet shows one finding at a time once one is chosen (Figma D-7, D-8). */
+@media(max-width:900px){.review-panel.has-focus .review-finding:not(.focused){display:none}.review-position{margin-left:6px;color:var(--muted);font-variant-numeric:tabular-nums}.review-sheet-peek button:disabled{opacity:.35}}
 .top .mobile-editor-menu button:disabled{opacity:.4;cursor:default}
 .top .mobile-editor-menu kbd{color:var(--muted);font:11px 'Noto Sans JP',sans-serif}
 .top .mobile-editor-menu .menu-finish{display:none}
@@ -47,5 +69,11 @@
   .top .save-state{margin-left:0;font-size:11px}
   .top .finish-primary{display:none}
   .top .mobile-editor-menu{right:8px}
+  .completion .completion-band{flex-direction:column;align-items:flex-start;gap:12px;padding:16px 20px}
+  .completion .completion-actions{width:100%;justify-content:space-between}
+  .completion .completion-actions .btn-secondary{min-height:44px}
   .top .mobile-editor-menu .menu-finish{display:flex}
 }
+.completion .completion-actions .btn-secondary:hover{border-color:var(--ink);background:#F1ECE2}
+@media(max-width:900px){section.completion{margin:0}}
+@media(max-width:760px){.top .finished-mark{margin-right:12px}}

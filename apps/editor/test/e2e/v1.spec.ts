@@ -268,16 +268,20 @@ test('13 finish records exact changed and reason counts; unchanged finish report
   const changed = editor().locator('[data-changed="true"]'); await expect(changed).toHaveCount(1); await addReasonToChanged();
   await page.getByLabel('理由').fill('確認した'); await waitSaved();
   await page.getByRole('button', { name: '直し終えた' }).click();
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
-  await expect(page.getByText('編集版を保存しました。')).toBeVisible();
-  await expect(page.getByText('元の原稿も残っています。')).toBeVisible();
-  await expect(page.getByText('変更 1か所　理由 1件')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '確定しました' })).toBeVisible();
+  await expect(page.getByText('編集版を保存しました。元の原稿も残っています。')).toBeVisible();
+  await expect(page.getByText(/変更 1か所・理由 1件/)).toBeVisible();
+  // D-9: the primary gives way to a plain mark, and the band offers the next version.
+  await expect(page.locator('.top .finished-mark')).toHaveText('確定済み');
+  await expect(page.locator('.top .finish-primary')).toHaveCount(0);
+  await expect(page.getByText(/次は「市場のひとこと/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '次の原稿を開く' })).toBeVisible();
   const record = JSON.parse(await readFile(path.join(run, '05_final/editor/kawazoi/finished.json'), 'utf8'));
   expect(record.changedBlocks).toBe(1); expect(record.notes).toBe(1); expect(record.unchanged).toBe(false);
   await page.getByRole('button', { name: /川沿いの帰り道/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: /市場のひとこと/ }).click();
   await page.getByRole('button', { name: '直し終えた' }).click();
-  await expect(page.getByText('変更 0か所　理由 0件')).toBeVisible();
+  await expect(page.getByText(/変更 0か所・理由 0件/)).toBeVisible();
 });
 
 test('14 desktop and compact screenshots render without horizontal clipping', async () => {
@@ -291,6 +295,17 @@ test('14 desktop and compact screenshots render without horizontal clipping', as
   const dimensions = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
   expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.client);
   expect(await editor().evaluate(el => getComputedStyle(el).fontSize)).toBe('17px');
+});
+
+test('14b iPad width keeps a reason note inside the page (no sideways scroll)', async () => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  const p = editor().locator('p').first(); await p.click(); await page.keyboard.press('End'); await page.keyboard.insertText('幅の確認');
+  await waitSaved(); await addReasonToChanged(); await page.getByLabel('理由').fill('iPad 幅で理由メモがはみ出さないこと。'); await waitSaved();
+  await expect(page.locator('.note')).toBeVisible();
+  const dimensions = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
+  expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.client);
+  const note = await page.locator('.note').boundingBox();
+  expect((note?.x ?? 0) + (note?.width ?? 0)).toBeLessThanOrEqual(820);
 });
 
 test('17 changed paragraph uses emphasis without a colored left stripe', async () => {

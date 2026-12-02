@@ -117,11 +117,10 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     const mobileNext = mobilePage.locator('.review-panel .review-navigation').getByRole('button', { name: '次へ' });
     await mobileNext.click();
     await expect(mobilePage.locator('[data-finding-id="finding-3"]')).toHaveClass(/focused/);
-    await expect.poll(() => mobilePage.evaluate(() => { const panel = document.querySelector('.review-panel')!; const card = document.querySelector('[data-finding-id="finding-3"]')!; return card.getBoundingClientRect().bottom <= panel.getBoundingClientRect().bottom; })).toBe(true);
-    const findingInPanel = await mobilePage.evaluate(() => { const panel = document.querySelector('.review-panel')!; const card = document.querySelector('[data-finding-id="finding-3"]')!; const panelRect = panel.getBoundingClientRect(); const cardRect = card.getBoundingClientRect(); return { scrollTop: (panel as HTMLElement).scrollTop, panelTop: panelRect.top, panelBottom: panelRect.bottom, cardTop: cardRect.top, cardBottom: cardRect.bottom }; });
-    expect(findingInPanel.scrollTop).toBeGreaterThan(0);
-    expect(findingInPanel.cardTop).toBeGreaterThanOrEqual(findingInPanel.panelTop);
-    expect(findingInPanel.cardBottom).toBeLessThanOrEqual(findingInPanel.panelBottom);
+    // D-7/D-8: once a finding is chosen the sheet shows that one alone, with its place among all of them.
+    await expect(mobilePage.locator('.review-panel .review-finding:not(.focused)').first()).toBeHidden();
+    await expect(mobilePage.locator('.review-sheet-peek .review-position')).toHaveText(/^\d+ \/ \d+$/);
+    await expect.poll(() => mobilePage.evaluate(() => { const panel = document.querySelector('.review-panel')!; const card = document.querySelector('[data-finding-id="finding-3"]')!; const p = panel.getBoundingClientRect(), c = card.getBoundingClientRect(); return c.top >= p.top && c.bottom <= p.bottom; })).toBe(true);
     const discardFinding = mobilePage.locator('[data-finding-id="finding-3"]').getByRole('button', { name: '捨てる' });
     await discardFinding.scrollIntoViewIfNeeded();
     const scrollBeforeAnchorUpdate = await mobilePage.evaluate(() => window.scrollY);

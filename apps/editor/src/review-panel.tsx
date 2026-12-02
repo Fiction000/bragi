@@ -86,7 +86,11 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       if (!(live && identity.current.targetId === target && identity.current.sectionId === selected)) return;
       setSession(data); setStale(Boolean(data?.stale)); setSessionLoaded(true);
       if (pendingStart.current === selected) { pendingStart.current = ''; if (!data) void startRef.current?.(); }
-    }).catch(() => { if (live) setSessionLoaded(true); if (pendingStart.current === selected) pendingStart.current = ''; });
+    }).catch(() => {
+      // A lookup that was already superseded must not touch the newer lookup's state.
+      if (!(live && identity.current.targetId === target && identity.current.sectionId === selected)) return;
+      setSessionLoaded(true); if (pendingStart.current === selected) pendingStart.current = '';
+    });
     // A superseded lookup must not leave a start pending for later.
     return () => { live = false; if (pendingStart.current === selected) pendingStart.current = ''; };
   }, [enabled, section?.section_id, section?.section_sha, targetId]);
@@ -105,13 +109,18 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     return () => { live = false; clearInterval(timer); stream.close(); };
   }, [session?.id, session?.status, targetId, sectionId]);
   const headingSections = sections.filter(item => item.heading.startsWith('#'));
+  // Stable for the panel's lifetime: it reads the latest state from a ref, so polls and lookups don't re-create it
+  // (which would make the editor drop the trigger under the pointer).
+  const latest = useRef({ headingSections, sectionId: section?.section_id, session, sessionLoaded, busy });
+  latest.current = { headingSections, sectionId: section?.section_id, session, sessionLoaded, busy };
   const startFromHeading = useCallback((ordinal: number, text: string) => {
+    const { headingSections, sectionId: selectedId, session, sessionLoaded, busy } = latest.current;
     // Match by position, but trust the heading text over the position if the two disagree.
     const plain = (heading: string) => heading.replace(/^ {0,3}#{1,6}\s*/, '').replace(/\s*#*\s*$/, '').trim();
     const byText = headingSections.filter(item => plain(item.heading) === text.trim());
     const chosen = headingSections[ordinal] && (!byText.length || byText.includes(headingSections[ordinal])) ? headingSections[ordinal] : byText.length === 1 ? byText[0] : null;
     if (!chosen || busy) return;
-    if (chosen.section_id === section?.section_id) {
+    if (chosen.section_id === selectedId) {
       // Already selected: start only once we know it has no review yet; if /session is still out, let its answer decide.
       if (!sessionLoaded) pendingStart.current = chosen.section_id;
       else if (!session) void startRef.current?.();
@@ -119,10 +128,11 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     }
     pendingStart.current = chosen.section_id;
     setSectionId(chosen.section_id);
-  }, [headingSections.map(item => `${item.section_id}${item.heading}`).join(), section?.section_id, session, sessionLoaded, busy]);
+  }, []);
+  const canStartFromHeading = enabled && headingSections.length > 0;
   useEffect(() => {
-    onSectionStartReady?.(enabled && headingSections.length ? startFromHeading : null);
-  }, [enabled, headingSections.length, startFromHeading, onSectionStartReady]);
+    onSectionStartReady?.(canStartFromHeading ? startFromHeading : null);
+  }, [canStartFromHeading, startFromHeading, onSectionStartReady]);
   useEffect(() => () => onSectionStartReady?.(null), [onSectionStartReady]);
   if (!enabled || !section) return null;
   const start = async () => {

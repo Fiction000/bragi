@@ -403,7 +403,13 @@ test('節レビュー starts from the heading: hover or caret shows the trigger 
     await expect(page.getByRole('combobox', { name: 'レビューする節' })).toBeVisible();
     await page.getByRole('combobox', { name: 'レビューする節' }).selectOption({ label: '1. # Review sample' });
     await page.getByRole('combobox', { name: 'レビューする節' }).selectOption({ label: '2. ## Second' });
-    await page.locator('.ProseMirror > h2').hover(); await trigger.click();
+    await page.locator('.ProseMirror > h2').hover();
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    // The trigger stays put under a still pointer when the panel's state changes underneath (lookup answer, polls).
+    await page.locator('.ProseMirror > h2').hover();
+    await expect(page.getByText('見出しから始めた指摘。')).toBeVisible({ timeout: 8000 });
+    await expect(trigger).toBeVisible();
     await expect(page.getByText('見出しから始めた指摘。')).toBeVisible({ timeout: 8000 });
     await page.waitForTimeout(800);
     expect(starts).toHaveLength(0);

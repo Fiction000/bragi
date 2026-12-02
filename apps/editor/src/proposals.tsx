@@ -10,7 +10,7 @@ const SCOPE = { draft: '記事', medium: '媒体', global: '全体' } as const;
 const KIND: Record<string, string> = { fact: '事実', phrasing: '言い回し', structure: '構成', 'fact-policy': '事実の方針', 'tag-policy': 'タグの方針' };
 
 // 候補は台帳の外にある提案。ここで「採る」と台帳に新しい判断が1件入り、候補は adopted で残る。「捨てる」は候補を rejected にするだけ。
-export default function ProposalsPage() {
+export default function ProposalsPage({ onChanged }: { onChanged?: () => void } = {}) {
   const [data, setData] = useState<Data>();
   const [error, setError] = useState('');
   const [showResolved, setShowResolved] = useState(false);
@@ -24,9 +24,9 @@ export default function ProposalsPage() {
       : `この候補を捨てますか？\n\n${first}\n\nファイルは残り、状態が「捨てた」になります。台帳には入りません。`;
     if (!window.confirm(ask)) return;
     const r = await fetch(`/api/proposals/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: p.meta.id }) });
-    if (!r.ok) { setError((await r.json()).error); load(); return; }
+    if (!r.ok) { setError((await r.json()).error); load(); onChanged?.(); return; }
     setError('');
-    load();
+    load(); onChanged?.();
   }
 
   if (error && !data) return <main className="dash"><h1>判断の候補</h1><p role="alert" className="dash-error">候補を読めませんでした：{error}</p><p><a href="#/ledger">判断台帳へ</a></p></main>;
@@ -34,7 +34,7 @@ export default function ProposalsPage() {
   const pending = data.proposals.filter(p => p.meta.status === 'pending');
   const shown = data.proposals.filter(p => showResolved || p.meta.status === 'pending');
   return <main className="dash ledger proposals">
-    <header><h1>判断の候補</h1><p className="dash-meta">未決 {pending.length}件　採った {data.proposals.filter(p => p.meta.status === 'adopted').length}件　捨てた {data.proposals.filter(p => p.meta.status === 'rejected').length}件　<a href="#/ledger">判断台帳</a>　<a href="#/">下書きの一覧へ</a></p></header>
+    <header><h1>判断の候補</h1><p className="dash-meta">未決 {pending.length}件　採った {data.proposals.filter(p => p.meta.status === 'adopted').length}件　捨てた {data.proposals.filter(p => p.meta.status === 'rejected').length}件</p></header>
     <p className="dash-meta">エージェントが出した提案です。採るまで台帳には入りません。</p>
     <label className="ledger-toggle"><input type="checkbox" checked={showResolved} onChange={e => setShowResolved(e.target.checked)} /> 採った・捨てたものも表示</label>
     {error && <p role="alert" className="dash-error">{error}</p>}

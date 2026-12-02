@@ -18,13 +18,14 @@ const PR_STATE = { open: 'open', merged: 'merged', closed: 'closed', unknown: '�
 // 著者待ちを上に。待ち先ごとに題名順。
 const ORDER = { author: 0, ci: 1, agent: 2, none: 3 } as const;
 
-export default function Dashboard({ onOpen }: { onOpen?: (path: string) => void }) {
+export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string) => void; onCount?: (n: number) => void }) {
   const [scan, setScan] = useState<Scan>();
   const [error, setError] = useState('');
   const [showPublished, setShowPublished] = useState(false);
   useEffect(() => {
     fetch('/api/dashboard').then(async r => { const body = await r.json(); if (!r.ok) throw new Error(body.error); return body; }).then(setScan).catch(e => setError(String(e.message ?? e)));
   }, []);
+  useEffect(() => { if (scan) onCount?.(scan.drafts.filter(d => d.stage !== 'published').length); }, [scan, onCount]);
   if (error) return <main className="dash"><h1>下書きの一覧</h1><p role="alert" className="dash-error">一覧を読めませんでした：{error}</p></main>;
   if (!scan) return <main className="dash" aria-busy="true" />;
   const drafts = [...scan.drafts].sort((a, b) => ORDER[a.waitingOn] - ORDER[b.waitingOn] || a.title.localeCompare(b.title, 'ja'));
@@ -32,7 +33,7 @@ export default function Dashboard({ onOpen }: { onOpen?: (path: string) => void 
   const waitingCount = visibleDrafts.filter(d => d.waitingOn === 'author').length;
   const waitLabel = waitingLabel(scan.author), gates = gateLabel(scan.author);
   return <main className="dash">
-    <header><h1>下書きの一覧</h1><p className="dash-meta"><span>{visibleDrafts.length}本</span><span>{scan.author}待ち {waitingCount}本</span><span className="dash-readonly">読み取り専用</span><a href="#/ledger">判断台帳</a></p></header>
+    <header><h1>下書きの一覧</h1><p className="dash-meta"><span>{visibleDrafts.length}本</span><span>{scan.author}待ち {waitingCount}本</span><span className="dash-readonly">読み取り専用</span></p></header>
     <label className="ledger-toggle"><input type="checkbox" checked={showPublished} onChange={e => setShowPublished(e.target.checked)} /> <span>公開済みも表示</span></label>
     <div className="draft-cards">{visibleDrafts.map(d => {
       const open = d.editorRuns.find(r => r.targets.some(t => !t.finished)) ?? d.editorRuns[0];

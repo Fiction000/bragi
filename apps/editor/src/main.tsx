@@ -2,19 +2,23 @@ import '@fontsource/noto-serif-jp/400.css';
 import '@fontsource/noto-serif-jp/500.css';
 import '@fontsource/noto-sans-jp/400.css';
 import '@fontsource/noto-sans-jp/500.css';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './view';
 import Dashboard from './dashboard';
 import Ledger from './ledger';
 import Proposals from './proposals';
+import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
 import './style.css';
+import './shell.css';
 
 // A run opened from the list (/r/<key>/) is the editor. At / the list shows when the server has a drafts folder;
 // a server started with only --run (or an old server without /api/mode) has the editor at /, as before.
 function Root() {
   const [dashboard, setDashboard] = useState<boolean>();
+  const [ledger, setLedger] = useState(false);
+  const [counts, setCounts] = useState<Counts>({});
   const [page, setPage] = useState(location.hash);
   const [pathname, setPathname] = useState(location.pathname);
   const [dashboardOpened, setDashboardOpened] = useState(!location.pathname.startsWith('/r/'));
@@ -40,8 +44,34 @@ function Root() {
   const editorRoute = pathname.startsWith('/r/');
   useEffect(() => {
     if (editorRoute || dashboard !== undefined) return;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => setDashboard(Boolean(m.dashboard)));
+    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); });
   }, [editorRoute, dashboard]);
+  // An editor opened directly still shows the tabs. This check only decides the tabs: on failure it shows none and
+  // tries again on the next navigation; it never settles `dashboard`, so the list keeps its own check and recovery.
+  const [shellMode, setShellMode] = useState<{ dashboard: boolean; ledger: boolean }>();
+  useEffect(() => {
+    if (!editorRoute || dashboard !== undefined || shellMode) return;
+    let live = true;
+    fetch('/api/mode').then(r => (r.ok ? r.json() : Promise.reject())).then(m => { if (live) setShellMode({ dashboard: Boolean(m.dashboard), ledger: Boolean(m.ledger) }); }).catch(() => {});
+    return () => { live = false; };
+  }, [editorRoute, dashboard, shellMode, pathname]);
+  const showShell = dashboard ?? shellMode?.dashboard ?? false;
+  const ledgerTabs = dashboard !== undefined ? ledger : Boolean(shellMode?.ledger);
+  // Tab counts for the ledger and the proposals are cheap file reads; refresh them on every page change and after a change there.
+  // A late answer from an earlier page is dropped, and a failed read keeps the last good number.
+  const [countTick, setCountTick] = useState(0);
+  const refreshCounts = useCallback(() => setCountTick(t => t + 1), []);
+  useEffect(() => {
+    if (!ledgerTabs) return;
+    let live = true;
+    const n = (url: string, pick: (b: any) => number) => fetch(url).then(r => (r.ok ? r.json() : Promise.reject())).then(pick).catch(() => undefined);
+    Promise.all([
+      n('/api/ledger', b => b.decisions.filter((d: any) => d.meta.status === 'active').length),
+      n('/api/proposals', b => b.proposals.filter((p: any) => p.meta.status === 'pending').length),
+    ]).then(([l, p]) => { if (!live) return; setCounts(c => ({ ...c, ...(l !== undefined && { ledger: l }), ...(p !== undefined && { proposals: p }) })); });
+    return () => { live = false; };
+  }, [ledgerTabs, page, pathname, countTick]);
+  const onDraftCount = useCallback((n: number) => setCounts(c => (c.drafts === n ? c : { ...c, drafts: n })), []);
   useEffect(() => {
     if (dashboard && !editorRoute) setDashboardOpened(true);
   }, [dashboard, editorRoute]);
@@ -51,13 +81,22 @@ function Root() {
     updateApiBase(path);
     setPathname(location.pathname);
   };
+  // From a tab: the editor asks before leaving unsaved changes; the list pages just change the hash.
+  const go = (hash: string) => {
+    if (!editorRoute) { location.hash = hash; return; }
+    if (confirmLeave && !confirmLeave()) return;
+    navigate(`/${hash}`);
+    setPage(location.hash);
+  };
   updateApiBase(pathname);
   if (dashboard === undefined && !editorRoute) return <main />;
   if (dashboard === false && !editorRoute) return <App />;
-  if (dashboard && !editorRoute && page === '#/ledger') return <Ledger />;
-  if (dashboard && !editorRoute && page === '#/proposals') return <Proposals />;
+  const shell = showShell && <Shell current={editorRoute ? null : tabOf(page)} counts={counts} ledger={ledgerTabs} inEditor={editorRoute} go={go} />;
+  if (dashboard && !editorRoute && page === '#/ledger') return <>{shell}<Ledger onChanged={refreshCounts} /></>;
+  if (dashboard && !editorRoute && page === '#/proposals') return <>{shell}<Proposals onChanged={refreshCounts} /></>;
   return <>
-    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard onOpen={navigate} /></div>}
+    {shell}
+    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard onOpen={navigate} onCount={onDraftCount} /></div>}
     {editorRoute && <App key={pathname} onBack={() => navigate('/')} />}
   </>;
 }

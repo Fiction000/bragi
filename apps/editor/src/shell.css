@@ -1,0 +1,51 @@
+/* Shared frame and parts (redesign PR 1). Spec: Agent/Projects/Agent-Human CMS/Bragi 見た目の仕様 2026-12-02.md */
+:root{--ink:#302D28;--muted:#746E64;--line:#D8D1C5;--paper:#F7F4ED;--accent:#A34432;--frame-pad:max(24px,calc((100vw - 1160px)/2))}
+
+/* Buttons: primary (one per screen, accent fill), secondary (ink outline), inline (text only). */
+.btn-primary,.actions .btn-primary{background:var(--accent);color:#FFF;border:1px solid var(--accent);border-radius:4px;padding:0 16px;min-height:36px;font:500 13px 'Noto Sans JP',sans-serif;white-space:nowrap;cursor:pointer}
+.btn-primary:hover,.actions .btn-primary:hover{background:#8E3A2A;border-color:#8E3A2A}
+.btn-secondary{background:transparent;color:var(--ink);border:1px solid var(--ink);border-radius:4px;padding:0 14px;min-height:36px;font:500 13px 'Noto Sans JP',sans-serif;white-space:nowrap;cursor:pointer}
+.btn-primary:disabled,.btn-secondary:disabled,.actions .btn-primary:disabled{opacity:.4;cursor:default}
+.btn-primary:focus-visible,.btn-secondary:focus-visible,.shell-tabs a:focus-visible,.top .mobile-menu-trigger:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+
+/* Tabs: on top for wide screens. */
+.shell-tabs{display:flex;align-items:stretch;gap:32px;height:48px;padding:0 var(--frame-pad);border-bottom:1px solid var(--line);background:var(--paper)}
+.shell-brand{display:flex;align-items:center;margin-right:8px;color:var(--ink);font:500 17px 'Noto Serif JP',serif}
+.shell-tabs a{display:flex;align-items:center;gap:6px;color:var(--muted);text-decoration:none;font:13px 'Noto Sans JP',sans-serif;white-space:nowrap;box-shadow:inset 0 -2px 0 transparent}
+.shell-tabs a:hover{color:var(--ink)}
+.shell-tabs a[aria-current=page]{color:var(--ink);font-weight:500;box-shadow:inset 0 -2px 0 var(--ink)}
+.shell-count{color:var(--muted);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
+
+/* Editor header: one row. Title (one line), medium, save state, ⋯, primary. */
+.top{display:flex;align-items:center;justify-content:flex-start;gap:16px;height:60px;padding:0 var(--frame-pad);border-top:0;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:8;background:var(--paper)}
+.top .doc-title{flex:0 1 auto;min-width:0;max-width:none;padding:12px 0;font:500 14px 'Noto Serif JP',serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.top .doc-medium{flex:none;color:var(--muted);font:12px 'Noto Sans JP',sans-serif;white-space:nowrap}
+.top .save-state{margin-left:auto;flex:none;white-space:nowrap;font-size:12px}
+.top .mobile-menu-trigger{display:inline-flex;align-items:center;justify-content:center;flex:none;width:44px;height:44px;border:0;background:transparent;color:var(--ink);font:20px/1 'Noto Sans JP',sans-serif;cursor:pointer}
+.top .finish-primary{flex:none}
+.top .mobile-editor-menu{position:absolute;top:calc(100% + 1px);right:var(--frame-pad);z-index:20;display:grid;min-width:240px;padding:6px 14px;background:var(--paper);border:1px solid var(--line);box-shadow:0 8px 24px rgba(48,45,40,.08)}
+.top .mobile-editor-menu .menu-version{margin:0;padding:10px 4px;color:var(--muted);font:12px 'Noto Sans JP',sans-serif;overflow-wrap:anywhere}
+.top .mobile-editor-menu button,.top .mobile-editor-menu a{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px;margin:0;padding:0 4px;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;color:var(--ink);font:14px 'Noto Sans JP',sans-serif;text-decoration:none;cursor:pointer}
+.top .mobile-editor-menu>:first-child{border-top:0}
+.top .mobile-editor-menu button:disabled{opacity:.4;cursor:default}
+.top .mobile-editor-menu kbd{color:var(--muted);font:11px 'Noto Sans JP',sans-serif}
+.top .mobile-editor-menu .menu-finish{display:none}
+/* The primary lives in the header on wide screens; the end-of-text button stays only on phones. */
+@media(min-width:761px){.actions{display:none}}
+
+@media(max-width:760px){
+  /* Phones: tabs become a bottom bar on the list pages; the editor keeps its own bottom bars. */
+  .shell-tabs{position:fixed;left:0;right:0;bottom:0;z-index:40;height:calc(56px + env(safe-area-inset-bottom));padding:0 0 env(safe-area-inset-bottom);gap:0;border-top:1px solid var(--line);border-bottom:0;display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+  .shell-brand{display:none}
+  .shell-tabs a{justify-content:center;font-size:12px;box-shadow:inset 0 2px 0 transparent}
+  .shell-tabs a[aria-current=page]{box-shadow:inset 0 2px 0 var(--ink)}
+  .shell-tabs.in-editor{display:none}
+  .shell-tabs:not(.in-editor)~main,.shell-tabs:not(.in-editor)~div>main{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+  .top{height:56px;padding:0 4px 0 16px;gap:8px}
+  .top .doc-title{flex:1;font-size:13px}
+  .top .doc-medium{display:none}
+  .top .save-state{margin-left:0;font-size:11px}
+  .top .finish-primary{display:none}
+  .top .mobile-editor-menu{right:8px}
+  .top .mobile-editor-menu .menu-finish{display:flex}
+}

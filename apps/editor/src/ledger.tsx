@@ -21,7 +21,7 @@ export function Markdown({ text }: { text: string }) {
   return <>{text.trim().split(/\n\s*\n/).map((para, i) => <p key={i}>{para.split('\n').flatMap((line, j) => [j > 0 ? <br key={`b${j}`} /> : null, ...inline(line, `${i}-${j}-`)])}</p>)}</>;
 }
 
-export default function LedgerPage() {
+export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {}) {
   const [ledger, setLedger] = useState<Ledger>();
   const [error, setError] = useState('');
   const [showRetired, setShowRetired] = useState(false);
@@ -33,7 +33,7 @@ export default function LedgerPage() {
     const r = await fetch('/api/ledger/retire', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: d.meta.id }) });
     if (!r.ok) { setError((await r.json()).error); return; }
     setError('');
-    load();
+    load(); onChanged?.();
   }
 
   if (error && !ledger) return <main className="dash"><h1>判断台帳</h1><p role="alert" className="dash-error">台帳を読めませんでした：{error}</p><p><a href="#/">一覧へ</a></p></main>;
@@ -41,7 +41,7 @@ export default function LedgerPage() {
   const shown = ledger.decisions.filter(d => showRetired || d.meta.status === 'active');
   const retired = ledger.decisions.length - ledger.decisions.filter(d => d.meta.status === 'active').length;
   return <main className="dash ledger">
-    <header><h1>判断台帳</h1><p className="dash-meta">有効 {ledger.decisions.length - retired}件　取り消し済み {retired}件　<a href="#/proposals">判断の候補</a>　<a href="#/">下書きの一覧へ</a></p></header>
+    <header><h1>判断台帳</h1><p className="dash-meta">有効 {ledger.decisions.length - retired}件　取り消し済み {retired}件</p></header>
     <label className="ledger-toggle"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> 取り消し済みも表示</label>
     {error && <p role="alert" className="dash-error">{error}</p>}
     <table>

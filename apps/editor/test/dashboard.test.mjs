@@ -46,6 +46,30 @@ test('GET /api/dashboard lists every article with its stage; PR state comes from
   } finally { await t.close(); }
 });
 
+test('片付け: POST /api/drafts/archive flags one article and only its override file; undo restores the folder; refusals', async () => {
+  const t = await setup();
+  const post = body => t.api('/api/drafts/archive', { method: 'POST', body: JSON.stringify(body) });
+  try {
+    const before = await snapshot(t.drafts);
+    assert.equal((await fetch(`${t.origin}/api/drafts/archive`, { method: 'POST', body: '{}' })).status, 403, 'no Origin');
+    assert.equal((await t.api('/api/drafts/archive')).status, 404, 'GET');
+    assert.equal((await post({ slug: 'writing-sample' })).status, 400);
+    assert.equal((await post({ slug: '../x', archived: true })).status, 400);
+    assert.equal((await post({ slug: 'nope', archived: true })).status, 404);
+    assert.deepEqual(await snapshot(t.drafts), before, 'refusals write nothing');
+
+    assert.equal((await post({ slug: 'writing-sample', archived: true })).status, 200);
+    const changed = (await snapshot(t.drafts)).filter(l => !before.includes(l));
+    assert.deepEqual(changed.map(l => path.relative(t.drafts, l.split(' ')[0])), ['writing-sample/status.override.json']);
+    const by = Object.fromEntries((await (await t.api('/api/dashboard')).json()).drafts.map(d => [d.slug, d]));
+    assert.equal(by['writing-sample'].archived, true);
+    assert.equal(by['editing-sample'].archived, false);
+
+    assert.equal((await post({ slug: 'writing-sample', archived: false })).status, 200);
+    assert.deepEqual(await snapshot(t.drafts), before, 'undo leaves the folder as it was');
+  } finally { await t.close(); }
+});
+
 test('the list is read-only: reading it changes nothing, and nothing but GET is accepted', async () => {
   const t = await setup();
   try {

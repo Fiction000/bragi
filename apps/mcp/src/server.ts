@@ -25,7 +25,7 @@ const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: t
 const server = new McpServer({ name: 'writing-local-editor', version: '0.1.0' });
 
 server.registerTool('list_drafts', {
-  description: 'List every article under the drafts folder: slug, title, medium, stage, who is waiting, open decisions, due date, PRs. Read-only.',
+  description: 'List every article under the drafts folder: slug, title, medium, stage, who is waiting, open decisions, due date, PRs. archived: true means the author put it away (片付け); treat it as not needing work. Read-only.',
   inputSchema: {}, annotations: readOnly,
 }, async () => { try { return text(JSON.stringify(await listDrafts(options), null, 2)); } catch (e) { return failure(e); } });
 

@@ -36,6 +36,8 @@ export const overrideSchema = z
     due: date.nullable().optional(),
     pr: z.url().nullable().optional(),
     note: z.string().optional(),
+    /** Put away from the list by the author (片付け). Not a stage: the article keeps the stage it has. */
+    archived: z.boolean().optional(),
   })
   .strict();
 export type Override = z.infer<typeof overrideSchema>;
@@ -99,6 +101,8 @@ export const draftSchema = z.object({
   prs: z.array(prInfoSchema),
   editorRuns: z.array(editorRunSchema),
   overridden: z.boolean(),
+  /** Put away by the author (status.override.json or drafts.index.yaml `archived: true`); the list folds it. */
+  archived: z.boolean(),
   /** One line per step of the derivation, so a wrong stage can be traced. */
   reasons: z.array(z.string()),
   warnings: z.array(z.string()),

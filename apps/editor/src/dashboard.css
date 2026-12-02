@@ -34,6 +34,18 @@
 .q-chevron{width:5px;height:5px;border-right:1.25px solid currentColor;border-bottom:1.25px solid currentColor;transform:rotate(-45deg)}
 .q-fold[aria-expanded=true] .q-chevron{transform:rotate(45deg) translate(-2px,-2px)}
 .q-published ul{border-top:1px solid var(--ink)}
+/* 片付け: a quiet text action per row, shown on hover or focus (always on touch); the notice carries the undo. */
+.q-row{display:flex;align-items:flex-start;gap:16px}
+.q-body{flex:1;min-width:0}
+.dash button.q-archive,.dash button.q-undo{flex:none;padding:0;border:0;background:none;color:var(--muted);font:12px/24px 'Noto Sans JP',sans-serif;white-space:nowrap;cursor:pointer}
+.dash button.q-archive:hover,.dash button.q-undo:hover{color:var(--ink);text-decoration:underline}
+.dash button.q-archive:focus-visible,.dash button.q-undo:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.dash button.q-archive:disabled,.dash button.q-undo:disabled{opacity:.5;cursor:default}
+@media(hover:hover){.q-row .q-archive{opacity:0}.q-row:hover .q-archive,.q-row:focus-within .q-archive{opacity:1}}
+.q-bulk{margin:8px 0 0;text-align:right}
+.q-notice{display:flex;align-items:baseline;gap:12px;margin:-8px 0 16px;color:var(--muted);font:12px/18px 'Noto Sans JP',sans-serif}
+.dash button.q-undo{color:var(--ink);text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+@media(max-width:760px),(pointer:coarse){.dash button.q-archive,.dash button.q-undo{min-height:44px}}
 .q-published .q-title a,.q-published .q-title span{color:var(--muted)}
 @media(max-width:760px){.dash{padding:16px 20px 24px}.dash h1{font-size:20px;line-height:30px;margin-bottom:16px}.dash footer{display:none}.dash header{display:block;border:0;padding:0}.dash-meta{margin-top:4px}}
 .dash-warnings{margin:20px 0 0;padding-left:18px;color:#A34432;font-size:12px}

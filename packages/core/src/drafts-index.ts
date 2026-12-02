@@ -27,6 +27,7 @@ export const indexEntrySchema = z
     dir: z.string().min(1).default('.'),
     files: z.array(z.string().refine(safeRelative, 'files are relative to dir, without ..')).default([]),
     due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    archived: z.boolean().optional(),
   })
   .extend(articleFieldsSchema.shape)
   .strict();

@@ -597,3 +597,60 @@ test('24 判断の候補: the list shows pending proposals, 採る asks first an
     await expect(page.locator('tbody tr')).toHaveCount(1);
   } finally { await rm(base, { recursive: true, force: true }); }
 });
+
+test('25 片付け: a row is put away and comes back; published can be put away at once; the files only gain a flag', async ({ page }) => {
+  const drafts = path.join(tmp, 'drafts');
+  const override = path.join(drafts, 'writing-sample', 'status.override.json');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(origin);
+  const row = stageRow(page, 'writing-sample');
+  const action = row.getByRole('button', { name: /を片付ける$/ });
+  await expect(action).toHaveCSS('opacity', '0');
+  await row.hover();
+  await expect(action).toHaveCSS('opacity', '1');
+  await page.screenshot({ path: path.join(EVIDENCE, '25-archive-hover.png') });
+  await action.click();
+  await expect(page.getByRole('status').filter({ hasText: 'を片付けました' })).toBeVisible();
+  await expect(row).toHaveCount(0);
+  expect(JSON.parse(await readFile(override, 'utf8'))).toEqual({ archived: true });
+  const fold = page.getByRole('button', { name: /^片付けたもの 1件/ });
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
+  await page.screenshot({ path: path.join(EVIDENCE, '25-archive-notice.png') });
+
+  await page.getByRole('button', { name: '元に戻す' }).click();
+  await expect(row).toHaveCount(1);
+  await expect(fold).toHaveCount(0);
+  await expect(readFile(override, 'utf8')).rejects.toThrow();
+
+  await page.getByRole('button', { name: /^公開済み 1件/ }).click();
+  await page.getByRole('button', { name: '公開済みをまとめて片付ける' }).click();
+  await expect(page.getByRole('button', { name: /^公開済み/ })).toHaveCount(0);
+  await fold.click();
+  const away = stageRow(page, 'override-sample');
+  await expect(away).toHaveCount(1);
+  expect(JSON.parse(await readFile(path.join(drafts, 'override-sample', 'status.override.json'), 'utf8')).archived).toBe(true);
+  await page.screenshot({ path: path.join(EVIDENCE, '25-archived-open.png') });
+
+  // A reload reads the flag back from the files.
+  await page.reload();
+  await expect(page.getByRole('button', { name: /^片付けたもの 1件/ })).toBeVisible();
+  await page.getByRole('button', { name: /^片付けたもの 1件/ }).click();
+  await away.hover();
+  await away.getByRole('button', { name: /を一覧に戻す$/ }).click();
+  await expect(page.getByRole('button', { name: /^公開済み 1件/ })).toBeVisible();
+  expect(JSON.parse(await readFile(path.join(drafts, 'override-sample', 'status.override.json'), 'utf8')).archived).toBeUndefined();
+});
+
+test('25b 片付け on a phone: the action is always visible and 44px tall', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  try {
+    await page.goto(origin);
+    const action = stageRow(page, 'writing-sample').getByRole('button', { name: /を片付ける$/ });
+    await expect(action).toHaveCSS('opacity', '1');
+    const box = await action.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.screenshot({ path: path.join(EVIDENCE, '25b-archive-phone.png') });
+  } finally { await context.close(); }
+});

@@ -71,6 +71,13 @@ function Root() {
     ]).then(([l, p]) => { if (!live) return; setCounts(c => ({ ...c, ...(l !== undefined && { ledger: l }), ...(p !== undefined && { proposals: p }) })); });
     return () => { live = false; };
   }, [ledgerTabs, page, pathname, countTick]);
+  // A page opened without the list (an editor or the ledger by URL) still shows the 下書き count: read it once.
+  useEffect(() => {
+    if (!showShell || dashboardOpened || counts.drafts !== undefined) return;
+    let live = true;
+    fetch('/api/dashboard').then(r => (r.ok ? r.json() : Promise.reject())).then(b => { if (live) setCounts(c => (c.drafts !== undefined ? c : { ...c, drafts: b.drafts.filter((d: any) => d.stage !== 'published').length })); }).catch(() => {});
+    return () => { live = false; };
+  }, [showShell, dashboardOpened, counts.drafts]);
   const onDraftCount = useCallback((n: number) => setCounts(c => (c.drafts === n ? c : { ...c, drafts: n })), []);
   useEffect(() => {
     if (dashboard && !editorRoute) setDashboardOpened(true);

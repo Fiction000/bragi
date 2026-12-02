@@ -23,60 +23,66 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => { await new Promise(r => server.close(r)); await rm(tmp, { recursive: true, force: true }); });
 
-test('20 the home screen is a read-only list, one row per article, and sends no write request', async ({ page }) => {
+test('20 the home screen is a read-only queue: the author first, then agents and CI, published folded away; it sends no write request', async ({ page }) => {
   const writes: string[] = [];
   page.on('request', r => { if (r.method() !== 'GET') writes.push(`${r.method()} ${r.url()}`); });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin);
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
-  await expect(page.getByRole('columnheader')).toHaveText(['題名', '媒体', '段階', '待ち先', '未決', '期限', 'PR', '開く']);
-  const rows = page.locator('tbody tr[data-slug]');
-  await expect(page.locator('tbody tr[data-slug]')).toHaveCount(8);
-  await expect(page.locator('.draft-cards')).toHaveCSS('display', 'none');
-  await expect(page.locator('.dash table')).toHaveCSS('display', 'table');
-  const publishedToggle = page.getByLabel('公開済みも表示');
-  await expect(publishedToggle).not.toBeChecked();
+  const rows = page.locator('.q-row[data-slug]');
+  await expect(rows).toHaveCount(8);
+  await expect(page.locator('.dash table')).toHaveCount(0);
+  // Sections in queue order; every row sits in the section its waiting side says.
+  const sections = await page.locator('[data-section]').evaluateAll(items => items.map(item => item.getAttribute('data-section')));
+  expect(sections[0]).toBe('author');
+  expect(sections.at(-1)).toBe('published');
+  for (const [section, waits] of [['author', ['author']], ['agents', ['agent', 'ci']], ['rest', ['none']]] as const) {
+    const got = await page.locator(`[data-section="${section}"] .q-row`).evaluateAll(items => items.map(item => item.getAttribute('data-waiting')));
+    for (const w of got) expect(waits).toContain(w);
+    if (got.length) await expect(page.locator(`[data-section="${section}"] .q-count`)).toHaveText(String(got.length));
+  }
+  await expect(page.getByRole('heading', { name: /の番/ })).toHaveCSS('color', 'rgb(48, 45, 40)');
+  // Published is one folded line; opening it adds the row at the end and closing hides it again.
+  const fold = page.getByRole('button', { name: /^公開済み 1件/ });
+  await expect(fold).toHaveAttribute('aria-expanded', 'false');
   await expect(stageRow(page, 'override-sample')).toHaveCount(0);
   const initiallyVisible = await rows.evaluateAll(items => items.map(item => item.getAttribute('data-slug')));
-  await publishedToggle.check();
+  await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
   await expect(rows).toHaveCount(9);
-  await expect(stageRow(page, 'override-sample')).toBeVisible();
-  const allSlugs = await rows.evaluateAll(items => items.map(item => item.getAttribute('data-slug')));
-  expect(allSlugs.filter(slug => slug !== 'override-sample')).toEqual(initiallyVisible);
-  await publishedToggle.uncheck();
+  expect(await rows.evaluateAll(items => items.map(item => item.getAttribute('data-slug')))).toEqual([...initiallyVisible, 'override-sample']);
+  await expect(stageRow(page, 'override-sample')).toContainText('公開済み');
+  await expect(stageRow(page, 'override-sample')).toContainText('期限 2026-12-01');
+  await fold.click();
   await expect(rows).toHaveCount(8);
-  expect(await rows.evaluateAll(items => items.map(item => item.getAttribute('data-slug')))).toEqual(initiallyVisible);
-  await publishedToggle.check();
-  await expect(stageRow(page, 'override-sample')).toBeVisible();
+  await fold.click();
   await page.reload();
-  await expect(publishedToggle).not.toBeChecked();
+  await expect(page.getByRole('button', { name: /^公開済み 1件/ })).toHaveAttribute('aria-expanded', 'false');
   await expect(rows).toHaveCount(8);
-  await expect(stageRow(page, 'override-sample')).toHaveCount(0);
   // The stages the files say, for the three kinds of synthetic run and the rest.
-  const stage = (slug: string) => page.locator(`tr[data-slug="${slug}"]`);
-  await expect(stage('writing-sample').locator('td').nth(2)).toHaveText('執筆中');
-  await expect(stage('deciding-sample').locator('td').nth(2)).toHaveText('著者判断待ち');
-  await expect(stage('deciding-sample').locator('td').nth(4)).toHaveText('3');
-  await expect(stage('editing-sample').locator('td').nth(2)).toHaveText('著者確定待ち');
-  await expect(stage('placeholder-sample').locator('td').nth(4)).toHaveText('1');
-  await expect(stage('deciding-sample').locator('td').nth(5)).toHaveText('2026-12-05');
-  await expect(stage('confirmed-sample').locator('td').nth(2)).toHaveText('PR不明');
-  await expect(stage('pr-sample').locator('td').nth(2)).toHaveText('ゲート/CI');
-  await publishedToggle.check();
-  await expect(stage('override-sample').locator('td').nth(2)).toContainText('公開済み');
-  await expect(stage('override-sample').locator('td').nth(5)).toHaveText('2026-12-01');
-  await publishedToggle.uncheck();
-  await expect(stage('pr-sample').getByRole('link', { name: /#7 open/ })).toHaveAttribute('href', 'https://github.com/example/site/pull/7');
-  // 著者待ち is on top.
+  const meta = (slug: string) => stageRow(page, slug).locator('.q-meta');
+  await expect(meta('writing-sample')).toContainText('執筆中');
+  await expect(meta('deciding-sample')).toContainText('著者判断待ち');
+  await expect(meta('deciding-sample')).toContainText('未決 3');
+  await expect(meta('deciding-sample')).toContainText('期限 2026-12-05');
+  await expect(meta('editing-sample')).toContainText('著者確定待ち');
+  await expect(meta('placeholder-sample')).toContainText('未決 1');
+  await expect(meta('confirmed-sample')).toContainText('PR不明');
+  await expect(meta('pr-sample')).toContainText('ゲート/CI');
+  await expect(stageRow(page, 'pr-sample').getByRole('link', { name: /PR #7 open/ })).toHaveAttribute('href', 'https://github.com/example/site/pull/7');
+  // The author's turn is on top, and the title is the way in.
   await expect(rows.first()).toHaveAttribute('data-waiting', 'author');
+  // No accent colour on the list: links are ink.
+  expect(await stageRow(page, 'editing-sample').locator('a.open').evaluate(el => getComputedStyle(el).color)).toBe('rgb(48, 45, 40)');
   await page.waitForTimeout(500);
   expect(writes).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByLabel('公開済みも表示')).toBeVisible();
-  await expect(page.locator('.draft-cards [data-slug]')).toHaveCount(8);
+  await expect(rows).toHaveCount(8);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
-  const mobileFilter = await page.getByLabel('公開済みも表示').locator('..').boundingBox();
-  expect(mobileFilter?.height ?? 0).toBeGreaterThanOrEqual(44);
+  const foldBox = await page.getByRole('button', { name: /^公開済み/ }).boundingBox();
+  expect(foldBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  // Titles wrap on phones instead of being cut.
+  expect(await rows.first().locator('.q-title').evaluate(el => getComputedStyle(el).whiteSpace)).toBe('normal');
   await mkdir(EVIDENCE, { recursive: true });
   await page.screenshot({ path: path.join(EVIDENCE, 'dashboard-390-after.png'), fullPage: false });
   await page.setViewportSize({ width: 820, height: 1180 });
@@ -86,20 +92,29 @@ test('20 the home screen is a read-only list, one row per article, and sends no 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
 
-test('20b empty states distinguish no drafts from all-published drafts', async ({ page }) => {
+test('20b empty states: nothing for the author, all published, and no drafts at all', async ({ page }) => {
+  await page.route('**/api/dashboard', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.drafts = data.drafts.filter((draft: { waitingOn: string }) => draft.waitingOn !== 'author');
+    await route.fulfill({ response, json: data });
+  });
+  await page.goto(origin);
+  await expect(page.locator('[data-section="author"] .q-count')).toHaveText('0');
+  await expect(page.locator('[data-section="author"]')).toContainText('いまはありません');
+
+  await page.unroute('**/api/dashboard');
   await page.route('**/api/dashboard', async route => {
     const response = await route.fetch();
     const data = await response.json();
     data.drafts = data.drafts.filter((draft: { stage: string }) => draft.stage === 'published');
     await route.fulfill({ response, json: data });
   });
-  await page.goto(origin);
+  await page.reload();
   await expect(page.getByText('未公開の下書きはありません。')).toBeVisible();
   await expect(page.getByText(/に記事のフォルダがありません。/)).toHaveCount(0);
-  const toggle = page.getByLabel('公開済みも表示');
-  await toggle.check();
-  await expect(page.locator('tbody tr[data-slug]')).toHaveCount(1);
-  await expect(page.getByText('未公開の下書きはありません。')).toHaveCount(0);
+  await page.getByRole('button', { name: /^公開済み 1件/ }).click();
+  await expect(page.locator('.q-row[data-slug]')).toHaveCount(1);
 
   await page.unroute('**/api/dashboard');
   await page.route('**/api/dashboard', async route => {
@@ -116,9 +131,9 @@ test('20b empty states distinguish no drafts from all-published drafts', async (
 test('21 開く opens the run in the existing editor under /r/<key>/, and 一覧へ comes back', async ({ page }) => {
   await page.goto(origin);
   await page.setViewportSize({ width: 390, height: 844 });
-  const editingCard = page.locator('.draft-cards [data-slug="editing-sample"]');
-  await expect(editingCard).toBeVisible();
-  await editingCard.click();
+  const editingTitle = stageRow(page, 'editing-sample').locator('a.open');
+  await expect(editingTitle).toBeVisible();
+  await editingTitle.click();
   await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]+\/$/);
   await expect(page.locator('.ProseMirror')).toBeVisible();
   await expect(page.locator('.ProseMirror')).toContainText('合成データ');
@@ -168,7 +183,7 @@ test('21 開く opens the run in the existing editor under /r/<key>/, and 一覧
   await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
   // An article with no editor run has nothing to open.
-  await expect(stageRow(page, 'writing-sample').getByRole('link', { name: '開く' })).toHaveCount(0);
+  await expect(stageRow(page, 'writing-sample').locator('a.open')).toHaveCount(0);
 });
 
 test('switching runs from the list displays and saves only the selected run', async ({ page }) => {
@@ -190,12 +205,12 @@ test('switching runs from the list displays and saves only the selected run', as
 
   await page.goto(origin);
   await expect(stageRow(page, 'run-a')).toBeVisible();
-  await stageRow(page, 'run-a').getByRole('link', { name: '開く' }).click();
+  await stageRow(page, 'run-a').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN A ARTICLE ONLY');
   await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
   await expect(page.locator('.app')).toHaveCount(0);
-  await stageRow(page, 'run-b').getByRole('link', { name: '開く' }).click();
+  await stageRow(page, 'run-b').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toBeVisible();
   const displayedB = await page.locator('.ProseMirror').innerText();
 
@@ -234,11 +249,11 @@ test('browser back from the list restores the prior editor run and its save targ
   const bBefore = await readFile(bPath);
 
   await page.goto(origin);
-  await stageRow(page, 'run-a').getByRole('link', { name: '開く' }).click();
+  await stageRow(page, 'run-a').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN A ARTICLE ONLY');
   await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
-  await stageRow(page, 'run-b').getByRole('link', { name: '開く' }).click();
+  await stageRow(page, 'run-b').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN B ARTICLE ONLY');
   await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
@@ -276,7 +291,7 @@ test('browser back with unsaved changes asks first and keeps the editor on cance
   let releasePut: () => void = () => {};
   await page.route('**/api/drafts/shared-v1', route => route.request().method() === 'PUT' ? new Promise<void>(r => { releasePut = () => { void route.continue(); r(); }; }) : route.continue());
   await page.goto(origin);
-  await stageRow(page, 'run-a').getByRole('link', { name: '開く' }).click();
+  await stageRow(page, 'run-a').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN A ARTICLE ONLY');
   await page.locator('.ProseMirror p').first().click();
   await page.keyboard.press('End');
@@ -306,8 +321,8 @@ test('a finish still in flight after switching runs is sent to the run it starte
   const finishes: string[] = [];
   page.on('request', req => { if (req.method() === 'POST' && req.url().endsWith('/finish')) finishes.push(new URL(req.url()).pathname); });
   await page.goto(origin);
-  const aHref = await stageRow(page, 'run-a').getByRole('link', { name: '開く' }).getAttribute('href');
-  await stageRow(page, 'run-a').getByRole('link', { name: '開く' }).click();
+  const aHref = await stageRow(page, 'run-a').locator('a.open').getAttribute('href');
+  await stageRow(page, 'run-a').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN A ARTICLE ONLY');
   await page.locator('.ProseMirror p').first().click();
   await page.keyboard.press('End');
@@ -316,7 +331,7 @@ test('a finish still in flight after switching runs is sent to the run it starte
   await expect.poll(() => held).toBe(true);
   page.once('dialog', d => void d.accept());
   await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
-  await stageRow(page, 'run-b').getByRole('link', { name: '開く' }).click();
+  await stageRow(page, 'run-b').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN B ARTICLE ONLY');
   releasePut();
   await expect.poll(() => finishes.length).toBe(1);
@@ -327,7 +342,7 @@ test('cancelling a browser forward keeps the history as it was', async ({ page }
   await makeSharedRun('run-a', 'Run A', 'RUN A ARTICLE ONLY\n');
   await page.route('**/api/drafts/shared-v1', route => route.request().method() === 'PUT' ? new Promise<void>(() => {}) : route.continue());
   await page.goto(origin);
-  await stageRow(page, 'run-a').getByRole('link', { name: '開く' }).click();
+  await stageRow(page, 'run-a').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN A ARTICLE ONLY');
   await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
@@ -346,7 +361,7 @@ test('cancelling a browser forward keeps the history as it was', async ({ page }
 
 test('a failed mode check after leaving a directly opened editor still lets back return to it', async ({ page }) => {
   await page.goto(origin);
-  const href = await stageRow(page, 'editing-sample').getByRole('link', { name: '開く' }).getAttribute('href');
+  const href = await stageRow(page, 'editing-sample').locator('a.open').getAttribute('href');
   await page.goto(`${origin}${href}`);
   await expect(page.locator('.ProseMirror')).toContainText('合成データ');
   let failed = false;
@@ -362,7 +377,7 @@ test('a failed mode check after leaving a directly opened editor still lets back
 
 test('direct editor URL returns to the list when clicking 一覧へ', async ({ page }) => {
   await page.goto(origin);
-  const href = await stageRow(page, 'editing-sample').getByRole('link', { name: '開く' }).getAttribute('href');
+  const href = await stageRow(page, 'editing-sample').locator('a.open').getAttribute('href');
   expect(href).toMatch(/^\/r\/[A-Za-z0-9_-]+\/$/);
   await page.goto(`${origin}${href}`);
   await expect(page.locator('.ProseMirror')).toContainText('合成データ');
@@ -402,7 +417,7 @@ test('shell: one tab frame with counts; tabs on top for wide screens and at the 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
     await tabs.getByRole('link', { name: /^下書き/ }).click();
     await page.setViewportSize({ width: 1440, height: 900 });
-    await stageRow(page, 'editing-sample').getByRole('link', { name: '開く' }).click();
+    await stageRow(page, 'editing-sample').locator('a.open').click();
     await expect(page.locator('.ProseMirror')).toContainText('合成データ');
     // One header row: title, medium, save state, ⋯ and the primary, all on a single line.
     const header = page.locator('header.top');
@@ -429,7 +444,7 @@ test('shell: one tab frame with counts; tabs on top for wide screens and at the 
   }
 });
 
-const stageRow = (page: import('@playwright/test').Page, slug: string) => page.locator(`tr[data-slug="${slug}"]`);
+const stageRow = (page: import('@playwright/test').Page, slug: string) => page.locator(`[data-slug="${slug}"]`);
 
 test('23 判断台帳: the list shows the decisions, 取り消す asks first, and retiring keeps the file and marks it', async ({ page }) => {
   const { createDecision } = await import('@wle/core');

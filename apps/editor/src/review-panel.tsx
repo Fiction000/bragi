@@ -39,7 +39,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   }, [mobileOpen, onAnchorFocus, onMobileOpenChange]);
   // Narrow screens show one finding at a time, so bring it into the sheet only after the others are hidden.
   useLayoutEffect(() => {
-    if (!focusedFinding || !window.matchMedia('(max-width: 900px)').matches) return;
+    if (!focusedFinding || !mobileOpen || !window.matchMedia('(max-width: 900px)').matches) return;
     const card = findingNodes.current.get(focusedFinding);
     const panel = card?.closest<HTMLElement>('.review-panel');
     if (!card || !panel) return;

@@ -541,19 +541,21 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   useEffect(() => { searchFocusIndex.current = -1; }, [hitIdentity]);
   useEffect(() => { if (selectedHitsIdentity.current === hitIdentity) return; selectedHitsIdentity.current = hitIdentity; setSelectedHits(search.matches.map(() => true)); }, [hitIdentity]);
   const checkedHits = selectedHitsIdentity.current === hitIdentity && selectedHits.length === search.matches.length ? selectedHits : search.matches.map(() => true);
+  // Close any open sheet once the text is finished; nothing it acts on is on screen any more.
+  useEffect(() => { if (model.finish === 'finished') { setSheet('none'); setExpanded(false); } }, [model.finish]);
   // After 直し終えた: the next unfinished version in this run, or else the next draft on the author's turn in the list.
   const [nextDraft, setNextDraft] = useState<{ title: string; href: string } | null>(null);
   const nextTarget = targets.find(x => !x.finished && x.id !== target?.id);
   useEffect(() => {
-    if (model.finish !== 'finished' || nextTarget || !apiBase) return;
+    if (model.finish !== 'finished' || nextTarget || !apiBase) { setNextDraft(null); return; }
     let live = true;
     fetch('/api/dashboard').then(r => (r.ok ? r.json() : Promise.reject())).then((scan: { drafts: { title: string; waitingOn: string; stage: string; editorRuns: { key: string; targets: { finished: boolean }[] }[] }[] }) => {
       const here = apiBase.replace(/\/$/, '');
       const pick = scan.drafts.filter(d => d.waitingOn === 'author' && d.stage !== 'published').sort((a, b) => a.title.localeCompare(b.title, 'ja'))
         .map(d => ({ title: d.title, run: d.editorRuns.find(r => r.targets.some(t => !t.finished)) }))
-        .find(d => d.run && `/r/${d.run.key}` !== here);
-      if (live) setNextDraft(pick ? { title: pick.title, href: `/r/${pick.run!.key}/` } : null);
-    }).catch(() => {});
+        .find(d => d.run && `/r/${encodeURIComponent(d.run.key)}` !== here && `/r/${d.run.key}` !== here);
+      if (live) setNextDraft(pick ? { title: pick.title, href: `/r/${encodeURIComponent(pick.run!.key)}/` } : null);
+    }).catch(() => { if (live) setNextDraft(null); });
     return () => { live = false; };
   }, [model.finish, nextTarget, apiBase]);
   if (targets.length === 0) return <main className="empty"><header>原稿</header><p>直す原稿はありません</p></main>;
@@ -622,7 +624,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   // One rule for every 直し終えた button: header, ⋯ menu and the end of the text.
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished';
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={`${target.title}　／　${target.medium}・${target.version}`} title={`${target.title}　／　${target.medium}・${target.version}`} onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{target.medium}</span><span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statuses[model.save]}</span><button type="button" className="mobile-menu-trigger" aria-label="編集メニュー" aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />確定済み</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>直し終えた</button>}{sheet === 'menu' && <EditorMenu version={`${target.medium}・${target.version}`} readonly={readonly} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={`${target.title}　／　${target.medium}・${target.version}`} title={`${target.title}　／　${target.medium}・${target.version}`} onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{target.medium}</span><span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statuses[model.save]}</span><button type="button" className="mobile-menu-trigger" aria-label="編集メニュー" aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />確定済み</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>直し終えた</button>}{sheet === 'menu' && <EditorMenu version={`${target.medium}・${target.version}`} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onSearch={() => { searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
       onReview={() => { setSheet('review'); setExpanded(true); }}

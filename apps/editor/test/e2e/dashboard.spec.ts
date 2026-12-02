@@ -448,6 +448,9 @@ test('shell: one tab frame with counts; tabs on top for wide screens and at the 
     await expect(page.locator('.actions button')).toHaveCount(0);
     await page.getByRole('button', { name: '編集メニュー' }).click();
     await expect(menu.getByRole('button', { name: '直し終えた' })).toBeDisabled();
+    // The text is gone after finishing, so the tools that act on it are off too.
+    await expect(menu.getByRole('button', { name: '検索・置換', exact: true })).toBeDisabled();
+    await expect(menu.getByRole('button', { name: 'この範囲をレビュー' })).toBeDisabled();
     await menu.getByRole('link', { name: '一覧へ' }).click();
     await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
   } finally {
@@ -479,23 +482,59 @@ test('23 判断台帳: the list shows the decisions, 取り消す asks first, an
     await expect(row('D-2026-11-16-syn-q02').locator('.ledger-body img')).toHaveCount(0);
     await expect(row('D-2026-11-16-syn-q02').locator('.ledger-body')).toContainText('<img src=x');
     expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
-    // The date and the button each stay on one line.
-    const height = (sel: string) => row('D-2026-11-16-syn-q02').locator(sel).first().evaluate(e => e.getBoundingClientRect().height);
+    // The date stays on one line; 範囲 is one line too (媒体・合成の媒体).
     expect(await row('D-2026-11-16-syn-q02').locator('td').nth(3).evaluate(e => getComputedStyle(e).whiteSpace)).toBe('nowrap');
-    expect(await height('button.retire')).toBeLessThan(36);
-    await expect(row('D-2026-11-16-syn-q02')).toContainText('媒体');
-    await expect(row('D-2026-11-16-syn-q03')).toContainText('記事');
+    await expect(row('D-2026-11-16-syn-q02').locator('.cell-scope')).toHaveText('媒体・合成の媒体');
+    await expect(row('D-2026-11-16-syn-q03').locator('.cell-scope')).toHaveText('記事・writing-sample');
+    // 出どころ is shortened to the file name and the Q number; the full text stays in the tooltip.
+    await expect(row('D-2026-11-16-syn-q02').locator('.ledger-source')).toHaveAttribute('title', 'synthetic#Q02');
+    await expect(row('D-2026-11-16-syn-q02').locator('.ledger-source small')).toHaveText('Q02');
+    // D-10a/b: 取り消す sits behind the row's ⋯ and asks in a dialog; やめる has the focus first.
+    await expect(row('D-2026-11-16-syn-q02').getByRole('button', { name: '取り消す' })).toHaveCount(0);
+    await row('D-2026-11-16-syn-q02').getByRole('button', { name: 'この判断の操作' }).click();
+    await page.getByRole('menuitem', { name: '取り消す…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'この判断を取り消しますか' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'やめる' })).toBeFocused();
+    expect(await dialog.getByRole('button', { name: '取り消す' }).evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(179, 38, 30)');
     // Dismissing the confirmation changes nothing.
-    page.once('dialog', d => d.dismiss());
-    await row('D-2026-11-16-syn-q02').getByRole('button', { name: '取り消す' }).click();
+    await dialog.getByRole('button', { name: 'やめる' }).click();
+    await expect(dialog).toHaveCount(0);
     await expect(page.locator('tbody tr')).toHaveCount(2);
     expect(await readFile(path.join(led, 'D-2026-11-16-syn-q02.md'), 'utf8')).toContain('status: active');
-    page.once('dialog', d => d.accept());
-    await row('D-2026-11-16-syn-q02').getByRole('button', { name: '取り消す' }).click();
+    await row('D-2026-11-16-syn-q02').getByRole('button', { name: 'この判断の操作' }).click();
+    await page.getByRole('menuitem', { name: '取り消す…' }).click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    // A click inside the dialog's own padding does not cancel it; only the backdrop does.
+    await row('D-2026-11-16-syn-q02').getByRole('button', { name: 'この判断の操作' }).click();
+    await page.getByRole('menuitem', { name: '取り消す…' }).click();
+    const box = (await dialog.boundingBox())!;
+    await page.mouse.click(box.x + 6, box.y + 6);
+    await expect(dialog).toBeVisible();
+    await page.mouse.click(4, 4);
+    await expect(dialog).toHaveCount(0);
+    // A network failure says so instead of closing silently, and the decision stays active.
+    await page.route('**/api/ledger/retire', r => r.abort());
+    await row('D-2026-11-16-syn-q02').getByRole('button', { name: 'この判断の操作' }).click();
+    await page.getByRole('menuitem', { name: '取り消す…' }).click();
+    await dialog.getByRole('button', { name: '取り消す' }).click();
+    await expect(page.getByRole('alert')).toContainText('取り消せませんでした');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('tbody tr')).toHaveCount(2);
+    await page.unroute('**/api/ledger/retire');
+    await row('D-2026-11-16-syn-q02').getByRole('button', { name: 'この判断の操作' }).click();
+    await page.getByRole('menuitem', { name: '取り消す…' }).click();
+    await dialog.getByRole('button', { name: '取り消す' }).click();
     await expect(page.locator('tbody tr')).toHaveCount(1);
     await page.getByLabel('取り消し済みも表示').check();
     await expect(row('D-2026-11-16-syn-q02')).toContainText('取り消し済み');
     expect(await readFile(path.join(led, 'D-2026-11-16-syn-q02.md'), 'utf8')).toContain('status: retired');
+    // D-11: phones stack each decision instead of hiding the table.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(row('D-2026-11-16-syn-q03').locator('.ledger-body')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+    await page.setViewportSize({ width: 1100, height: 700 });
     await mkdir(EVIDENCE, { recursive: true });
     await page.screenshot({ path: path.join(EVIDENCE, 'ledger-synthetic.png') });
   } finally { await rm(led, { recursive: true, force: true }); }
@@ -529,23 +568,25 @@ test('24 判断の候補: the list shows pending proposals, 採る asks first an
     await expect(row('P-2026-11-21-adopt-me')).toContainText('e2e-agent');
     expect(await row('P-2026-11-21-adopt-me').locator('td').nth(3).evaluate(e => getComputedStyle(e).whiteSpace)).toBe('nowrap');
     expect(await row('P-2026-11-21-adopt-me').getByRole('button', { name: '採る' }).evaluate(e => e.getBoundingClientRect().height)).toBeLessThan(36);
+    // D-12: no red on the page; 捨てる is plain text.
+    expect(await row('P-2026-11-21-reject-me').getByRole('button', { name: '捨てる' }).evaluate(e => getComputedStyle(e).borderTopWidth)).toBe('0px');
     await mkdir(EVIDENCE, { recursive: true });
     await page.screenshot({ path: path.join(EVIDENCE, 'proposals-synthetic.png') });
     // Dismissing the confirmation changes nothing.
-    page.once('dialog', d => d.dismiss());
     await row('P-2026-11-21-adopt-me').getByRole('button', { name: '採る' }).click();
+    await page.getByRole('dialog', { name: 'この候補を台帳に入れますか' }).getByRole('button', { name: 'やめる' }).click();
     await expect(page.locator('tbody tr')).toHaveCount(2);
     await expect(readdir(led).catch(() => [])).resolves.toEqual([]);
     // Adopting writes one decision and leaves the proposal as adopted.
-    page.once('dialog', d => d.accept());
     await row('P-2026-11-21-adopt-me').getByRole('button', { name: '採る' }).click();
+    await page.getByRole('dialog', { name: 'この候補を台帳に入れますか' }).getByRole('button', { name: '採る' }).click();
     await expect(page.locator('tbody tr')).toHaveCount(1);
     expect((await readdir(led)).length).toBe(1);
     expect(await readFile(path.join(led, (await readdir(led))[0]), 'utf8')).toContain('decided_by: 著者');
     expect(await readFile(path.join(prop, 'P-2026-11-21-adopt-me.md'), 'utf8')).toContain('status: adopted');
     // Rejecting keeps the file and writes nothing to the ledger.
-    page.once('dialog', d => d.accept());
     await row('P-2026-11-21-reject-me').getByRole('button', { name: '捨てる' }).click();
+    await page.getByRole('dialog', { name: 'この候補を捨てますか' }).getByRole('button', { name: '捨てる' }).click();
     await expect(page.locator('tbody tr')).toHaveCount(0);
     expect((await readdir(led)).length).toBe(1);
     expect(await readFile(path.join(prop, 'P-2026-11-21-reject-me.md'), 'utf8')).toContain('status: rejected');

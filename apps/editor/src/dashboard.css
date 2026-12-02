@@ -37,7 +37,89 @@
 .q-published .q-title a,.q-published .q-title span{color:var(--muted)}
 @media(max-width:760px){.dash{padding:16px 20px 24px}.dash h1{font-size:20px;line-height:30px;margin-bottom:16px}.dash footer{display:none}.dash header{display:block;border:0;padding:0}.dash-meta{margin-top:4px}}
 .dash-warnings{margin:20px 0 0;padding-left:18px;color:#A34432;font-size:12px}
-.dash .ledger-body{max-width:560px;line-height:1.7}.dash .ledger-body p{margin:0 0 .6em}.dash .ledger-body p:last-child{margin:0}.dash .ledger-body code{font-size:12px;background:#EFEAE0;padding:0 3px;border-radius:2px}.dash .nowrap,.dash td.nowrap small{white-space:nowrap}.dash td small{display:block;color:#9A9387;font-size:11px}.dash .ledger-source{font-size:11px;color:#746E64;word-break:break-all;max-width:240px}.dash .ledger-toggle{display:block;margin:8px 0;font-size:12px;color:#746E64}.dash button.retire{white-space:nowrap;border:1px solid #A34432;color:#A34432;background:none;padding:4px 10px;font-size:12px;border-radius:2px;cursor:pointer}.dash button.retire:hover{background:#F2D9D2}.dash tr[data-status="retired"] td{color:#9A9387}
-.dash button.adopt{white-space:nowrap;border:1px solid #D8D1C5;color:#302D28;background:none;padding:4px 10px;font-size:12px;border-radius:2px;cursor:pointer}.dash button.adopt:hover{background:#EFE9DD}.dash tr[data-status="adopted"] td,.dash tr[data-status="rejected"] td{color:#9A9387}@media(max-width:760px){.dash button.retire,.dash button.adopt{min-height:44px}}
-/* Ledger and proposals keep their old phone rule until PR 4 (the table is hidden there). */
-@media(max-width:900px){.dash table{display:none}.dash .ledger-toggle{display:flex;align-items:center;gap:10px;min-height:44px;margin:4px 0 10px}.dash .ledger-toggle input{width:20px;height:20px;margin:0}}
+/* Ledger and proposals (D-10..D-12): one table type; phones stack each row. */
+.ledger header{align-items:flex-end}
+.ledger-head-side{display:flex;align-items:center;gap:20px}
+.dash .ledger-toggle{display:flex;align-items:center;gap:6px;margin:0;color:var(--muted);font:12px/18px 'Noto Sans JP',sans-serif;cursor:pointer}
+.dash .ledger-toggle input{margin:0;accent-color:var(--ink)}
+.ledger-lead{margin:-2px 0 12px}
+.decision-table thead th{border-bottom:1px solid var(--ink)}
+.decision-table td{padding:14px 12px;border-bottom:1px solid var(--line);font:13px/20px 'Noto Sans JP',sans-serif}
+.decision-table .cell-scope{width:110px;white-space:nowrap}
+.decision-table .cell-kind{width:90px;white-space:nowrap}
+.dash .ledger-body{max-width:520px;color:var(--ink)}
+.dash .ledger-body p{margin:0 0 4px;font:14px/23px 'Noto Sans JP',sans-serif}
+.dash .ledger-body p+p{color:var(--muted);font-size:12px;line-height:19px}
+.dash .ledger-body p:last-child{margin:0}
+.dash .ledger-body code{font-size:12px;background:#EFEAE0;padding:0 3px;border-radius:2px}
+.dash .nowrap,.dash td.nowrap small{white-space:nowrap}
+.dash td small{display:block;color:var(--muted);font-size:11px;line-height:16px}
+.decision-table .cell-source{width:190px}
+.ledger-source{display:block;max-width:190px}
+.ledger-source .source-name{color:var(--ink);font-size:12px;line-height:18px;overflow-wrap:anywhere;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;cursor:help}
+.decision-table .cell-action{width:1%;text-align:right}
+.dash tr[data-status="retired"] td,.dash tr[data-status="adopted"] td,.dash tr[data-status="rejected"] td{color:var(--muted)}
+.dash tr[data-status="retired"] .ledger-body,.dash tr[data-status="adopted"] .ledger-body,.dash tr[data-status="rejected"] .ledger-body{color:var(--muted)}
+/* Row menu (D-10a) */
+.row-menu{position:relative;display:inline-block}
+.row-menu-trigger{width:32px;height:32px;border:0;border-radius:3px;background:transparent;color:var(--ink);font:16px/1 'Noto Sans JP',sans-serif;cursor:pointer}
+.row-menu-trigger[aria-expanded=true]{background:#ECE6DA}
+.row-menu-trigger:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.row-menu-list{position:absolute;top:calc(100% + 4px);right:0;z-index:10;width:180px;padding:4px 0;background:#FCFAF6;border:1px solid var(--line);border-radius:4px;box-shadow:0 6px 20px rgba(48,45,40,.10)}
+.row-menu-list button{display:block;width:100%;min-height:40px;padding:0 16px;border:0;background:transparent;color:var(--ink);text-align:left;font:14px/20px 'Noto Sans JP',sans-serif;cursor:pointer}
+.row-menu-list button:hover,.row-menu-list button:focus-visible{background:#F1ECE2;outline:none}
+/* Proposal actions (D-12): 採る in an ink outline, 捨てる as text. No red here. */
+.proposal-actions{display:inline-flex;align-items:center;gap:16px}
+.dash button.adopt{min-height:28px;padding:0 12px;border:1px solid var(--ink);border-radius:3px;background:transparent;color:var(--ink);font:500 12px/18px 'Noto Sans JP',sans-serif;white-space:nowrap;cursor:pointer}
+.dash button.adopt:hover{background:#F1ECE2}
+.dash button.reject{padding:0;border:0;background:none;color:var(--muted);font:13px/20px 'Noto Sans JP',sans-serif;cursor:pointer}
+.dash button.reject:hover{color:var(--ink);text-decoration:underline}
+.dash button.adopt:focus-visible,.dash button.reject:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+/* Confirmation dialog (D-10b) */
+.confirm-dialog{width:min(480px,calc(100vw - 32px));padding:0;border:0;border-radius:6px;background:#FCFAF6;color:var(--ink);box-shadow:0 12px 40px rgba(48,45,40,.18)}
+.confirm-box{padding:28px}
+.confirm-dialog::backdrop{background:rgba(48,45,40,.32)}
+.confirm-dialog h2{margin:0;font:500 18px/28px 'Noto Serif JP',serif}
+.confirm-dialog blockquote{margin:16px 0 0;padding:0 0 0 14px;border-left:2px solid var(--line)}
+.confirm-dialog blockquote p{margin:0;font:14px/23px 'Noto Sans JP',sans-serif}
+.confirm-meta{margin:10px 0 0;color:var(--muted);font:12px/18px 'Noto Sans JP',sans-serif}
+.confirm-note{margin:16px 0 0;color:var(--muted);font:13px/20px 'Noto Sans JP',sans-serif}
+.confirm-actions{display:flex;justify-content:flex-end;gap:12px;margin-top:28px}
+.btn-danger,.btn-ink{min-height:36px;padding:0 16px;border-radius:4px;color:#FFF;font:500 13px 'Noto Sans JP',sans-serif;white-space:nowrap;cursor:pointer}
+.btn-danger{background:#B3261E;border:1px solid #B3261E}
+.btn-ink{background:var(--ink);border:1px solid var(--ink)}
+.btn-danger:disabled,.btn-ink:disabled{opacity:.5;cursor:default}
+.btn-danger:focus-visible,.btn-ink:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+/* iPad: the table stays, the narrow columns give way. */
+@media(max-width:1000px){.decision-table .cell-kind,.decision-table th:nth-child(2){display:none}.decision-table .cell-scope{width:96px;white-space:normal}}
+/* Phones (D-11): each row stacks — 範囲 · 種類 with ⋯ on the right, then the decision, why, then source and date. */
+@media(max-width:760px){
+  .dash.ledger header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;border:0;padding:0;margin:0}
+  .dash.ledger header h1{margin:0}
+  .ledger-head-side{display:contents}
+  .ledger-head-side .dash-meta{margin:0}
+  .dash .ledger-toggle{flex-basis:100%;min-height:44px;margin:4px 0 0;padding-bottom:4px;border-bottom:1px solid var(--ink)}
+  .dash .ledger-toggle input{width:18px;height:18px}
+  .decision-table,.decision-table tbody{display:block}
+  .decision-table thead{display:none}
+  .decision-table tr{display:grid;grid-template-columns:auto auto 1fr auto;column-gap:0;align-items:start;padding:14px 0;border-bottom:1px solid var(--line)}
+  .decision-table td{display:block;padding:0;border:0}
+  .decision-table .cell-scope,.decision-table .cell-kind{display:block;width:auto;color:var(--muted);font-size:12px;line-height:18px;grid-row:1}
+  .decision-table .cell-scope{grid-column:1}
+  .decision-table .cell-kind{grid-column:2}
+  .decision-table .cell-kind::before{content:'\00a0·\00a0'}
+  .decision-table .cell-action{grid-column:4;grid-row:1;text-align:right;margin-top:-7px}
+  .decision-table .ledger-body{grid-column:1/-1;grid-row:2;margin-top:6px;max-width:none}
+  .decision-table .cell-source{grid-column:1/-1;grid-row:3;width:auto;margin-top:8px}
+  .decision-table .cell-date{grid-column:1/-1;grid-row:4;color:var(--muted);font-size:12px;line-height:18px}
+  .decision-table .cell-date small{display:inline;margin-left:6px;font-size:12px}
+  .ledger-source{max-width:none}
+  .dash .ledger-source small{display:inline;margin-left:6px}
+  .row-menu-trigger{width:44px;height:44px}
+  .dash button.adopt{min-height:44px;padding:0 16px}
+  .dash button.reject{min-height:44px}
+  .ledger-lead{margin:10px 0 4px}
+  .confirm-box{padding:24px 20px}
+  .confirm-actions .btn-secondary,.confirm-actions .btn-danger,.confirm-actions .btn-ink{min-height:44px}
+}
+

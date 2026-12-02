@@ -120,6 +120,13 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     // D-7/D-8: once a finding is chosen the sheet shows that one alone, with its place among all of them.
     await expect(mobilePage.locator('.review-panel .review-finding:not(.focused)').first()).toBeHidden();
     await expect(mobilePage.locator('.review-sheet-peek .review-position')).toHaveText(/^\d+ \/ \d+$/);
+    // ‹ and › step through the findings one at a time.
+    const position = await mobilePage.locator('.review-sheet-peek .review-position').innerText();
+    await mobilePage.getByRole('button', { name: '前の指摘' }).click();
+    await expect(mobilePage.locator('[data-finding-id="finding-3"]')).not.toHaveClass(/focused/);
+    await expect(mobilePage.locator('.review-sheet-peek .review-position')).not.toHaveText(position);
+    await mobilePage.getByRole('button', { name: '次の指摘' }).click();
+    await expect(mobilePage.locator('[data-finding-id="finding-3"]')).toHaveClass(/focused/);
     await expect.poll(() => mobilePage.evaluate(() => { const panel = document.querySelector('.review-panel')!; const card = document.querySelector('[data-finding-id="finding-3"]')!; const p = panel.getBoundingClientRect(), c = card.getBoundingClientRect(); return c.top >= p.top && c.bottom <= p.bottom; })).toBe(true);
     const discardFinding = mobilePage.locator('[data-finding-id="finding-3"]').getByRole('button', { name: '捨てる' });
     await discardFinding.scrollIntoViewIfNeeded();

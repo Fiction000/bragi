@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Markdown } from './ledger';
+import { Markdown, scopeLabel, Source } from './ledger';
+import ConfirmDialog from './confirm-dialog';
 import './dashboard.css';
 
 type Meta = { id: string; proposed_by: string; proposed_at: string; status: 'pending' | 'adopted' | 'rejected'; scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null; kind: string; source: string; check: { type: string; pattern?: string }; resolved_at?: string; adopted_as?: string };
@@ -14,45 +15,53 @@ export default function ProposalsPage({ onChanged }: { onChanged?: () => void } 
   const [data, setData] = useState<Data>();
   const [error, setError] = useState('');
   const [showResolved, setShowResolved] = useState(false);
+  const [asking, setAsking] = useState<{ p: Proposal; action: 'adopt' | 'reject' } | null>(null);
+  const [busy, setBusy] = useState(false);
   const load = useCallback(() => fetch('/api/proposals').then(async r => { const b = await r.json(); if (!r.ok) throw new Error(b.error); return b; }).then(setData).catch(e => setError(String(e.message ?? e))), []);
   useEffect(() => { load(); }, [load]);
 
   async function resolve(p: Proposal, action: 'adopt' | 'reject') {
-    const first = p.body.split('\n')[0];
-    const ask = action === 'adopt'
-      ? `この候補を判断として台帳に入れますか？\n\n${first}\n\n範囲：${SCOPE[p.meta.scope]}${p.meta.draft ?? p.meta.medium ?? ''}。以後、この範囲の記事の brief に入ります。`
-      : `この候補を捨てますか？\n\n${first}\n\nファイルは残り、状態が「捨てた」になります。台帳には入りません。`;
-    if (!window.confirm(ask)) return;
-    const r = await fetch(`/api/proposals/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: p.meta.id }) });
-    if (!r.ok) { setError((await r.json()).error); load(); onChanged?.(); return; }
-    setError('');
-    load(); onChanged?.();
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/proposals/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: p.meta.id }) });
+      if (!r.ok) { setError((await r.json()).error); load(); onChanged?.(); return; }
+      setError('');
+      load(); onChanged?.();
+    } finally { setBusy(false); setAsking(null); }
   }
 
   if (error && !data) return <main className="dash"><h1>判断の候補</h1><p role="alert" className="dash-error">候補を読めませんでした：{error}</p><p><a href="#/ledger">判断台帳へ</a></p></main>;
   if (!data) return <main className="dash" aria-busy="true" />;
   const pending = data.proposals.filter(p => p.meta.status === 'pending');
   const shown = data.proposals.filter(p => showResolved || p.meta.status === 'pending');
+  const adopted = data.proposals.filter(p => p.meta.status === 'adopted').length, rejected = data.proposals.filter(p => p.meta.status === 'rejected').length;
   return <main className="dash ledger proposals">
-    <header><h1>判断の候補</h1><p className="dash-meta">未決 {pending.length}件　採った {data.proposals.filter(p => p.meta.status === 'adopted').length}件　捨てた {data.proposals.filter(p => p.meta.status === 'rejected').length}件</p></header>
-    <p className="dash-meta">エージェントが出した提案です。採るまで台帳には入りません。</p>
-    <label className="ledger-toggle"><input type="checkbox" checked={showResolved} onChange={e => setShowResolved(e.target.checked)} /> 採った・捨てたものも表示</label>
+    <header><h1>判断の候補</h1><div className="ledger-head-side"><p className="dash-meta">未決 {pending.length}件{showResolved && <>　採った {adopted}件　捨てた {rejected}件</>}</p>
+      <label className="ledger-toggle"><input type="checkbox" checked={showResolved} onChange={e => setShowResolved(e.target.checked)} /> 採った・捨てたものも表示</label></div></header>
+    <p className="dash-meta ledger-lead">エージェントが出した提案です。採るまで台帳には入りません。</p>
     {error && <p role="alert" className="dash-error">{error}</p>}
-    <table>
-      <thead><tr><th>範囲</th><th>種類</th><th>候補</th><th>提案</th><th>出どころ</th><th><span className="sr-only">操作</span></th></tr></thead>
+    <table className="decision-table">
+      <thead><tr><th>範囲</th><th>種類</th><th>候補</th><th>提案日</th><th>出どころ</th><th><span className="sr-only">操作</span></th></tr></thead>
       <tbody>{shown.map(p => <tr key={p.meta.id} data-id={p.meta.id} data-status={p.meta.status} data-scope={p.meta.scope}>
-        <td>{SCOPE[p.meta.scope]}<small>{p.meta.scope === 'medium' ? p.meta.medium : p.meta.scope === 'draft' ? p.meta.draft : ''}</small></td>
-        <td>{KIND[p.meta.kind] ?? p.meta.kind}</td>
+        <td className="cell-scope">{scopeLabel(p.meta)}</td>
+        <td className="cell-kind">{KIND[p.meta.kind] ?? p.meta.kind}</td>
         <td className="ledger-body"><Markdown text={p.body} />{p.meta.check.type === 'regex' && <small>機械チェック：<code>{p.meta.check.pattern}</code></small>}</td>
-        <td className="nowrap">{p.meta.proposed_at}<small>{p.meta.proposed_by}</small></td>
-        <td className="ledger-source">{p.meta.source}</td>
-        <td className="nowrap">{p.meta.status === 'pending'
-          ? <><button className="adopt" onClick={() => resolve(p, 'adopt')}>採る</button> <button className="retire" onClick={() => resolve(p, 'reject')}>捨てる</button></>
+        <td className="nowrap cell-date">{p.meta.proposed_at}<small>{p.meta.proposed_by}</small></td>
+        <td className="cell-source"><Source source={p.meta.source} /></td>
+        <td className="nowrap cell-action">{p.meta.status === 'pending'
+          ? <span className="proposal-actions"><button type="button" className="adopt" onClick={() => setAsking({ p, action: 'adopt' })}>採る</button><button type="button" className="reject" onClick={() => setAsking({ p, action: 'reject' })}>捨てる</button></span>
           : <span className="tag">{p.meta.status === 'adopted' ? `採った ${p.meta.resolved_at}` : `捨てた ${p.meta.resolved_at}`}</span>}{p.meta.adopted_as && <small>{p.meta.adopted_as}</small>}</td>
       </tr>)}</tbody>
     </table>
     {shown.length === 0 && <p className="dash-empty">未決の候補はありません。</p>}
     {data.problems.length > 0 && <ul className="dash-warnings" role="status">{data.problems.map(p => <li key={p.file}>{p.file}：{p.message}</li>)}</ul>}
     <footer>{data.dir}</footer>
+    {asking && <ConfirmDialog busy={busy}
+      title={asking.action === 'adopt' ? 'この候補を台帳に入れますか' : 'この候補を捨てますか'}
+      confirm={asking.action === 'adopt' ? '採る' : '捨てる'}
+      quote={<Markdown text={asking.p.body.split(/\n\s*\n/)[0]} />}
+      meta={`${scopeLabel(asking.p.meta)} · ${KIND[asking.p.meta.kind] ?? asking.p.meta.kind} · ${asking.p.meta.proposed_at} ${asking.p.meta.proposed_by}`}
+      note={asking.action === 'adopt' ? '以後、この範囲の記事の brief に入ります。' : 'ファイルは残り、状態が「捨てた」になります。台帳には入りません。'}
+      onCancel={() => setAsking(null)} onConfirm={() => void resolve(asking.p, asking.action)} />}
   </main>;
 }

@@ -589,9 +589,16 @@ test('24 判断の候補: the list shows pending proposals, 採る asks first an
     expect((await readdir(led)).length).toBe(1);
     expect(await readFile(path.join(led, (await readdir(led))[0]), 'utf8')).toContain('decided_by: 著者');
     expect(await readFile(path.join(prop, 'P-2026-11-21-adopt-me.md'), 'utf8')).toContain('status: adopted');
-    // Rejecting keeps the file and writes nothing to the ledger.
+    // Rejecting keeps the file and writes nothing to the ledger. If the refresh after it fails, the row still
+    // shows the result (no live buttons on a decided row) and the failed refresh is said out loud.
+    await page.route('**/api/proposals', r => r.abort('internetdisconnected'));
     await row('P-2026-11-21-reject-me').getByRole('button', { name: '捨てる' }).click();
     await page.getByRole('dialog', { name: 'この候補を捨てますか' }).getByRole('button', { name: '捨てる' }).click();
+    await expect(page.getByRole('alert')).toContainText('最新の判断の候補を読めませんでした');
+    await expect(row('P-2026-11-21-reject-me').getByRole('button')).toHaveCount(0);
+    await page.unroute('**/api/proposals');
+    await page.getByRole('alert').getByRole('button', { name: 'もう一度読む' }).click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(row('P-2026-11-21-reject-me').getByRole('status')).toHaveText('捨てました');
     await expect(page.locator('tbody tr')).toHaveCount(2);
     expect((await readdir(led)).length).toBe(1);
@@ -680,8 +687,8 @@ test('26 D-13/D-14: loading says so after a moment; a failed read explains offli
   await expect(page.locator('.q-row').first()).toBeVisible();
   await page.unroute('**/api/dashboard');
   for (const [hash, what, api] of [['', '一覧', '/api/dashboard'], ['#/ledger', '判断台帳', '/api/ledger'], ['#/proposals', '判断の候補', '/api/proposals']] as const) {
-    let mode: 'offline' | 'server' | 'ok' = 'offline';
-    await page.route(`**${api}`, route => mode === 'offline' ? route.abort('internetdisconnected') : mode === 'server' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : route.continue());
+    let mode: 'offline' | 'server' | 'garbage' | 'ok' = 'offline';
+    await page.route(`**${api}`, route => mode === 'offline' ? route.abort('internetdisconnected') : mode === 'garbage' ? route.fulfill({ status: 200, contentType: 'text/html', body: '<html>login</html>' }) : mode === 'server' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : route.continue());
     await page.goto(origin + '/' + hash);
     const alert = page.getByRole('alert');
     await expect(alert.getByRole('heading', { name: `${what}を読めませんでした` })).toBeVisible();
@@ -692,6 +699,11 @@ test('26 D-13/D-14: loading says so after a moment; a failed read explains offli
     await expect(alert).toContainText('サーバーでエラーが起きました。');
     await alert.getByText('詳細').click();
     await expect(alert.locator('pre')).toContainText('500 boom');
+    // A 200 that is not the expected JSON (a proxy or login page) is a server failure, not a crash.
+    mode = 'garbage' as any;
+    await alert.getByRole('button', { name: 'もう一度読む' }).click();
+    await expect(alert).toContainText('サーバーでエラーが起きました。');
+    await expect(alert.locator('pre')).toContainText('想定と違う応答');
     mode = 'ok';
     await alert.getByRole('button', { name: 'もう一度読む' }).click();
     await expect(page.getByRole('alert')).toHaveCount(0);

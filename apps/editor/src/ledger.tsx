@@ -58,7 +58,14 @@ export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [loading, setLoading] = useState(false);
-  const load = useCallback(() => { setLoading(true); return getJson<Ledger>('/api/ledger').then(b => { setLedger(b); setFailure(null); }).catch(e => setFailure(failureOf(e))).finally(() => setLoading(false)); }, []);
+  const loadSeq = useRef(0);
+  const load = useCallback(() => {
+    const seq = ++loadSeq.current; setLoading(true);
+    return getJson<Ledger>('/api/ledger', b => Array.isArray(b.decisions))
+      .then(b => { if (seq === loadSeq.current) { setLedger(b); setFailure(null); } })
+      .catch(e => { if (seq === loadSeq.current) setFailure(failureOf(e)); })
+      .finally(() => { if (seq === loadSeq.current) setLoading(false); });
+  }, []);
   useEffect(() => { load(); }, [load]);
 
   async function retire(d: Decision) {
@@ -85,6 +92,7 @@ export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {
     <header><h1>判断台帳</h1><div className="ledger-head-side"><p className="dash-meta">有効 {ledger.decisions.length - retired}件{retired > 0 && <>　取り消し済み {retired}件</>}</p>
       <label className="ledger-toggle"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> 取り消し済みも表示</label></div></header>
     {error && <p role="alert" className="dash-error">{error}</p>}
+    {failure && <LoadError what="最新の判断台帳" failure={failure} retrying={loading} onRetry={() => void load()} />}
     <table className="decision-table">
       <thead><tr><th>範囲</th><th>種類</th><th>判断</th><th>決めた日</th><th>出どころ</th><th><span className="sr-only">操作</span></th></tr></thead>
       <tbody>{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope}>

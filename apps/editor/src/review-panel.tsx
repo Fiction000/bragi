@@ -141,19 +141,24 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   // D-18: once every finding in the section is handled, the phone/iPad sheet closes itself and says so for 3 seconds.
   const handledFindings = !stale && session?.result?.state === 'valid' ? session.result.findings ?? [] : [];
   const allHandled = handledFindings.length > 0 && handledFindings.every(finding => session?.decisions.some(item => item.findingId === finding.finding_id));
-  const wasHandled = useRef<string | null>(null);
+  // Fires only when this same session goes from "something left" to "all handled" while we watch it:
+  // reloading, switching sections or opening another draft never announces a section that was already done.
+  const seen = useRef<{ key: string | null; allHandled: boolean }>({ key: null, allHandled: false });
   const [handledNotice, setHandledNotice] = useState(false);
+  const sessionKey = session ? `${session.id}:${session.section_id}:${session.section_sha}` : null;
   useEffect(() => {
-    const key = session ? `${session.id}:${session.section_sha ?? ''}` : null;
-    if (!allHandled || !key) { if (!allHandled) wasHandled.current = null; return; }
-    if (wasHandled.current === key) return;
-    const first = wasHandled.current === null && !mobileOpen;
-    wasHandled.current = key;
-    if (first || !window.matchMedia('(max-width: 900px)').matches) return;
+    const before = seen.current;
+    seen.current = { key: sessionKey, allHandled };
+    if (!sessionKey || before.key !== sessionKey || before.allHandled || !allHandled) return;
+    if (!window.matchMedia('(max-width: 900px)').matches) return;
     onMobileOpenChange(false); setHandledNotice(true);
+  }, [allHandled, sessionKey, onMobileOpenChange]);
+  useEffect(() => {
+    if (!handledNotice) return;
     const t = setTimeout(() => setHandledNotice(false), 3000);
     return () => clearTimeout(t);
-  }, [allHandled, session?.id]);
+  }, [handledNotice]);
+  useEffect(() => { if (!allHandled) setHandledNotice(false); }, [allHandled]);
   if (!enabled || !section) return null;
   const start = async () => {
     const target = targetId, selected = section;

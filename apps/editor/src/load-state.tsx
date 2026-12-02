@@ -11,12 +11,17 @@ export function loadFailure(error: unknown, status?: number): LoadFailure {
   return { kind: 'server', detail: status ? `${status} ${detail}`.trim() : detail };
 }
 
-// GET a JSON page and keep the failure kind. Throws a tagged error so callers can tell offline from server errors.
-export async function getJson<T>(url: string): Promise<T> {
+// GET a JSON page and keep the failure kind. Anything that is not the expected JSON (a proxy or login page, a cut-off body)
+// counts as the server answering badly, so the caller shows 読めませんでした instead of crashing on a half value.
+export async function getJson<T>(url: string, valid: (body: any) => boolean): Promise<T> {
   let r: Response;
   try { r = await fetch(url); } catch (e) { throw Object.assign(new Error((e as Error).message), { failure: loadFailure(e) }); }
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(body.error ?? `HTTP ${r.status}`), { failure: loadFailure(new Error(body.error ?? ''), r.status) });
+  const text = await r.text().catch(() => '');
+  let body: any = null;
+  try { body = text ? JSON.parse(text) : null; } catch { body = null; }
+  const message = body && typeof body === 'object' && typeof body.error === 'string' ? body.error : '';
+  if (!r.ok) throw Object.assign(new Error(message || `HTTP ${r.status}`), { failure: { kind: 'server', detail: `${r.status} ${message}`.trim() } satisfies LoadFailure });
+  if (!body || typeof body !== 'object' || !valid(body)) throw Object.assign(new Error('unexpected response'), { failure: { kind: 'server', detail: `${r.status} 想定と違う応答` } satisfies LoadFailure });
   return body as T;
 }
 

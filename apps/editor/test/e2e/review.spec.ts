@@ -497,6 +497,17 @@ test('D-18 phones: after the last finding of a section is handled, the sheet clo
     await expect(page.locator('.review-handled-notice')).toHaveText('この節の指摘は、すべて処理しました。');
     await expect(page.locator('.review-panel.is-open')).toHaveCount(0);
     await expect(page.locator('.review-handled-notice')).toHaveCount(0, { timeout: 5000 });
+    // With the sheet open, moving to another section and back to the handled one does not announce it again.
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await page.getByRole('button', { name: 'この範囲をレビュー' }).click();
+    await expect(page.locator('.review-panel.is-open')).toBeVisible();
+    const picker = page.getByRole('combobox', { name: 'レビューする節' });
+    await picker.selectOption({ index: 1 });
+    await page.waitForTimeout(500);
+    await picker.selectOption({ index: 0 });
+    await page.waitForTimeout(1500);
+    await expect(page.locator('.review-handled-notice')).toHaveCount(0);
+    await expect(page.locator('.review-panel.is-open')).toBeVisible();
     // Reloading a section that was already handled does not announce it again.
     await page.reload();
     await page.waitForTimeout(1500);

@@ -40,7 +40,7 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true; setLoading(true);
-    getJson<Scan>('/api/dashboard').then(body => { if (live) { setScan(body); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); }).finally(() => { if (live) setLoading(false); });
+    getJson<Scan>('/api/dashboard', b => Array.isArray(b.drafts)).then(body => { if (live) { setScan(body); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [attempt]);
   useEffect(() => { if (scan) onCount?.(scan.drafts.filter(d => !d.archived && d.stage !== 'published').length); }, [scan, onCount]);

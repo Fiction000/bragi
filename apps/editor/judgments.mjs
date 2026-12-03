@@ -86,14 +86,19 @@ export async function startDistill(options) {
   running.set(file, null);
   try { await writeJson(file, { status: 'working', draft: options.draft, startedAt: new Date().toISOString() }); }
   catch (e) { running.delete(file); throw e; }
-  running.set(file, distill({ ...options, file }).finally(() => running.delete(file)));
+  running.set(file, distill({ ...options, file })
+    .catch(error => console.error('judgments: could not save the result', error))
+    .finally(() => running.delete(file)));
   return true;
 }
 
 /** The saved result with each candidate's current proposal status (pending / adopted / rejected). */
 export async function readJudgments(runDir, targetId, proposalsDir) {
-  const saved = await readJson(fileFor(runDir, targetId));
+  const file = fileFor(runDir, targetId);
+  const saved = await readJson(file);
   if (!saved) return null;
+  // "working" with no job in this process: the server stopped mid-run (only this process runs jobs for its drafts).
+  if (saved.status === 'working' && !running.has(file)) return { status: 'failed', draft: saved.draft, startedAt: saved.startedAt, error: 'interrupted: the editor stopped while the agent was working' };
   if (saved.status !== 'done' || !saved.candidates?.length) return saved;
   const { proposals } = await loadProposals(proposalsDir);
   const status = new Map(proposals.map(p => [p.meta.id, p.meta]));
@@ -115,6 +120,8 @@ export function claudeCliAgent({ command = process.env.BRAGI_CLAUDE_BIN || 'clau
   const argv = args ?? claudeArgs(model);
   // On Windows the CLI is usually a .cmd shim, which Node only starts through cmd.exe; a real .exe is started directly.
   const shell = process.platform === 'win32' && !/\.exe$/i.test(command);
+  // cmd.exe would still read these inside quotes; the command and model come from settings, so refuse rather than escape.
+  if (shell && [command, ...argv].some(a => /["%&|<>^!]/.test(a))) throw new Error('BRAGI_CLAUDE_BIN and BRAGI_DISTILL_MODEL may not contain " % & | < > ^ ! on Windows');
   return prompt => new Promise((resolve, reject) => {
     let settled = false;
     const done = (fn, v) => { if (!settled) { settled = true; clearTimeout(timer); fn(v); } };

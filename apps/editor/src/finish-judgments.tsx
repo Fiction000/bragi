@@ -9,6 +9,7 @@ type Recurrence = { id: string; body: string; known: 'active' | 'pending'; evide
 type Result =
   | { status: 'off' } | { status: 'none' } | { status: 'working' }
   | { status: 'failed'; error: string }
+  | { status: 'unreadable'; error: string }
   | { status: 'done'; draft: string; candidates: Candidate[]; recurrence: Recurrence[] };
 type Scope = 'draft' | 'medium' | 'global';
 
@@ -63,8 +64,8 @@ export function FinishJudgments({ apiBase, targetId, medium }: { apiBase: string
   const load = useCallback(async () => {
     const mine = ++seq.current;
     let next: Result;
-    try { const r = await fetch(url); next = r.ok ? await r.json() : { status: 'failed', error: `読み込めませんでした（${r.status}）` }; }
-    catch { next = { status: 'failed', error: '読み込めませんでした' }; }
+    try { const r = await fetch(url); next = r.ok ? await r.json() : { status: 'unreadable', error: `読み込めませんでした（${r.status}）` }; }
+    catch { next = { status: 'unreadable', error: '読み込めませんでした' }; }
     if (mine === seq.current) setResult(next);
   }, [url]);
   useEffect(() => { setResult(null); void load(); }, [load]);
@@ -82,7 +83,12 @@ export function FinishJudgments({ apiBase, targetId, medium }: { apiBase: string
   // Start (or start again): the server writes "working" before it answers, so the next load shows it.
   const start = async () => {
     setStarting(true);
-    try { await post(url, {}); await load(); }
+    try {
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      // 409: one is already running or done (another tab started it): show that instead of an error.
+      if (!r.ok && r.status !== 409) throw new Error(`始められませんでした（${r.status}）`);
+      await load();
+    }
     catch (e) { seq.current++; setResult({ status: 'failed', error: e instanceof Error ? e.message : '始められませんでした' }); }
     finally { setStarting(false); }
   };
@@ -93,6 +99,8 @@ export function FinishJudgments({ apiBase, targetId, medium }: { apiBase: string
   if (result.status === 'working') return <section className="judgments" aria-busy="true">{heading()}<p className="judgments-status" role="status">直しを読んで、判断を探しています…</p></section>;
   if (result.status === 'none') return <section className="judgments">{heading()}
     <p className="judgments-status">この確定では、まだ判断を探していません。<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>判断を探す</button></p></section>;
+  if (result.status === 'unreadable') return <section className="judgments">{heading()}
+    <p className="judgments-status judgments-failed" role="alert">{result.error}<button type="button" className="btn-secondary" onClick={() => void load()}>読み込み直す</button></p></section>;
   if (result.status === 'failed') return <section className="judgments">{heading()}
     <p className="judgments-status judgments-failed" role="alert">判断を探せませんでした（{result.error}）<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>再試行</button></p>
     <p className="judgments-status">確定は済んでいます。</p></section>;

@@ -161,7 +161,7 @@ export async function retireDecision(dir: string, id: string, at: string): Promi
   if (current.meta.status === 'retired') throw Object.assign(new Error('already retired'), { status: 409 });
   const fm = FRONTMATTER.exec(text)!;
   if (!STATUS_LINE.test(fm[1])) throw new Error('status line is not in the plain "status: active" form; edit the file by hand');
-  const eol = fm[1].includes('\r\n') ? '\r\n' : '\n';
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const frontmatter = fm[1].replace(STATUS_LINE, `status: retired${eol}retired_at: ${at}`);
   const next = text.replace(fm[1], () => frontmatter);
   parseDecision(next, file); // what is written must read back

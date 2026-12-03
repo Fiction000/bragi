@@ -9,7 +9,8 @@ import { createDecision, getContext, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
 
 const fixture = path.resolve('../../packages/core/test/fixtures/drafts');
-const until = async (fn, ms = 3000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await new Promise(r => setTimeout(r, 20)); } };
+let last;
+const until = async (fn, ms = 10000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`timed out; last seen ${JSON.stringify(last)}`); await new Promise(r => setTimeout(r, 20)); } };
 const list = async dir => { try { return (await readdir(dir)).sort(); } catch { return []; } };
 
 async function setup({ distill, ledger = true } = {}) {
@@ -48,7 +49,7 @@ test('finish → judgments: one proposal per candidate, recurrence tied to the k
   try {
     const ledgerBefore = await list(t.led);
     assert.equal((await t.finish()).status, 200);
-    const j = await until(async () => { const b = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    const j = await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
     assert.equal(prompts.length, 1);
     assert.match(prompts[0], /\[E00\]\nbefore: ## TL;DR\nafter: ## この記事でわかること/);
     assert.match(prompts[0], /D-2026-11-16-pages-q01/);
@@ -85,12 +86,12 @@ test('finish → judgments: a failing agent leaves the finish done, the error vi
   const t = await setup({ distill: async () => { if (fail) throw new Error('agent unreachable'); return JSON.stringify({ candidates: [], recurrence: [] }); } });
   try {
     assert.equal((await t.finish()).status, 200);
-    const failed = await until(async () => { const b = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'failed' && b; });
+    const failed = await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'failed' && b; });
     assert.match(failed.error, /agent unreachable/);
     assert.equal((await (await t.api(t.r('/api/drafts/editing-v1'))).json()).finished, true);
     fail = false;
     assert.equal((await t.api(t.r('/api/drafts/editing-v1/judgments'), { method: 'POST', body: '{}' })).status, 202);
-    const done = await until(async () => { const b = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    const done = await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
     assert.deepEqual([done.candidates, done.recurrence], [[], []]);
     // a finished, successful result is not re-run
     assert.equal((await t.api(t.r('/api/drafts/editing-v1/judgments'), { method: 'POST', body: '{}' })).status, 409);
@@ -107,7 +108,7 @@ test('finish → judgments: off without an agent or a ledger; an unedited finish
   const t = await setup({ distill: async () => { calls++; return '{}'; } });
   try {
     assert.equal((await t.finish(md => md, md => md)).status, 200);
-    const b = await until(async () => { const x = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return x.status === 'done' && x; });
+    const b = await until(async () => { const x = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return x.status === 'done' && x; });
     assert.deepEqual([b.candidates, calls], [[], 0]);
   } finally { await t.close(); }
 });

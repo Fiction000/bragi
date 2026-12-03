@@ -2,7 +2,7 @@
 // proposals (never into the ledger), and the person adopts one with the scope they choose.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createDecision, getContext, proposeDecision } from '@wle/core';
@@ -142,5 +142,20 @@ test('POST judgments starts one for a finish that has none (finished before it w
     assert.equal((await t.api(t.r('/api/drafts/editing-v1/judgments'), { method: 'POST', body: '{}' })).status, 202);
     await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
     assert.equal(calls, 2);
+  } finally { await t.close(); }
+});
+
+test('a "working" left by a server that stopped mid-run reads as interrupted and can be started again', async () => {
+  const t = await setup({ distill: async () => JSON.stringify({ candidates: [], recurrence: [] }) });
+  try {
+    assert.equal((await t.finish()).status, 200);
+    await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    const file = path.join(t.drafts, 'editing-sample/editor-run/05_final/editor/editing-v1/judgments.json');
+    await writeFile(file, JSON.stringify({ status: 'working', draft: 'editing-sample', startedAt: '2026-12-01T00:00:00.000Z' }));
+    const stale = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json();
+    assert.equal(stale.status, 'failed');
+    assert.match(stale.error, /interrupted/);
+    assert.equal((await t.api(t.r('/api/drafts/editing-v1/judgments'), { method: 'POST', body: '{}' })).status, 202);
+    await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
   } finally { await t.close(); }
 });

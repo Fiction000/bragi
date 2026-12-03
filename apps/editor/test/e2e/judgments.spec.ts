@@ -86,3 +86,17 @@ test('a finish without judgments offers 判断を探す instead of waiting forev
   await page.getByRole('button', { name: '判断を探す' }).click();
   await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
 });
+
+test('a read that fails offers 読み込み直す, which reads again instead of starting a new run', async ({ page }) => {
+  let failures = 1;
+  await page.route('**/api/drafts/editing-v1/judgments', async route => {
+    if (route.request().method() === 'GET' && failures > 0) { failures--; return route.abort(); }
+    return route.continue();
+  });
+  await editAndFinish(page);
+  await expect(page.getByRole('alert')).toContainText('読み込めませんでした');
+  const file = path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json');
+  await expect.poll(async () => JSON.parse(await readFile(file, 'utf8').catch(() => '{}')).status).toBe('done');
+  await page.getByRole('button', { name: '読み込み直す' }).click();
+  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
+});

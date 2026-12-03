@@ -1,7 +1,7 @@
 // Judgments distilled from this finish (T0). Shown inside the completion screen: 0-3 candidates the agent read from
 // the writer's own edits, each with the edits it rests on. Adopting writes ONE ledger decision with the scope the
 // person picks; rejecting marks the proposal. Nothing reaches the ledger without a click here or on the proposals page.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 type Pair = { id: string; before: string; after: string };
 type Candidate = { proposalId: string; scope: 'medium' | 'global'; medium: string | null; kind: string; rule: string; why: string; evidence: Pair[]; status: 'pending' | 'adopted' | 'rejected' | 'missing'; adoptedAs?: string | null };
@@ -56,15 +56,21 @@ function CandidateRow({ c, medium, onAdopt, onReject }: { c: Candidate; medium: 
 
 export function FinishJudgments({ apiBase, targetId, medium }: { apiBase: string; targetId: string; medium: string }) {
   const [result, setResult] = useState<Result | null>(null);
+  const [starting, setStarting] = useState(false);
   const url = `${apiBase}/api/drafts/${encodeURIComponent(targetId)}/judgments`;
+  // Only the newest request may set the state: an older answer (another target, or a load overtaken by an adopt) is dropped.
+  const seq = useRef(0);
   const load = useCallback(async () => {
-    try { const r = await fetch(url); setResult(r.ok ? await r.json() : { status: 'failed', error: `読み込めませんでした（${r.status}）` }); }
-    catch { setResult({ status: 'failed', error: '読み込めませんでした' }); }
+    const mine = ++seq.current;
+    let next: Result;
+    try { const r = await fetch(url); next = r.ok ? await r.json() : { status: 'failed', error: `読み込めませんでした（${r.status}）` }; }
+    catch { next = { status: 'failed', error: '読み込めませんでした' }; }
+    if (mine === seq.current) setResult(next);
   }, [url]);
-  useEffect(() => { void load(); }, [load]);
-  // While the agent is working (or the finish has only just been recorded), look again every 2 seconds.
+  useEffect(() => { setResult(null); void load(); }, [load]);
+  // While the agent is working, look again every 2 seconds.
   useEffect(() => {
-    if (!result || (result.status !== 'working' && result.status !== 'none')) return;
+    if (result?.status !== 'working') return;
     const t = setTimeout(() => void load(), 2000);
     return () => clearTimeout(t);
   }, [result, load]);
@@ -73,14 +79,22 @@ export function FinishJudgments({ apiBase, targetId, medium }: { apiBase: string
     const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error ?? `保存できませんでした（${r.status}）`); }
   };
-  const retry = async () => { setResult({ status: 'working' }); try { await post(url, {}); } finally { await load(); } };
+  // Start (or start again): the server writes "working" before it answers, so the next load shows it.
+  const start = async () => {
+    setStarting(true);
+    try { await post(url, {}); await load(); }
+    catch (e) { seq.current++; setResult({ status: 'failed', error: e instanceof Error ? e.message : '始められませんでした' }); }
+    finally { setStarting(false); }
+  };
 
   if (!result || result.status === 'off') return null;
   const heading = (n?: number) => <header className="judgments-head"><h2>この直しから見えた判断{n !== undefined && n > 0 ? `　${n}件` : ''}</h2>
     {n !== undefined && n > 0 && <p>採ったものだけが判断台帳に入り、次の下書きからエージェントが守ります。</p>}</header>;
-  if (result.status === 'working' || result.status === 'none') return <section className="judgments" aria-busy="true">{heading()}<p className="judgments-status" role="status">直しを読んで、判断を探しています…</p></section>;
+  if (result.status === 'working') return <section className="judgments" aria-busy="true">{heading()}<p className="judgments-status" role="status">直しを読んで、判断を探しています…</p></section>;
+  if (result.status === 'none') return <section className="judgments">{heading()}
+    <p className="judgments-status">この確定では、まだ判断を探していません。<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>判断を探す</button></p></section>;
   if (result.status === 'failed') return <section className="judgments">{heading()}
-    <p className="judgments-status judgments-failed" role="alert">判断を探せませんでした（{result.error}）<button type="button" className="btn-secondary" onClick={() => void retry()}>再試行</button></p>
+    <p className="judgments-status judgments-failed" role="alert">判断を探せませんでした（{result.error}）<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>再試行</button></p>
     <p className="judgments-status">確定は済んでいます。</p></section>;
   const n = result.candidates.length + result.recurrence.length;
   if (!n) return <section className="judgments">{heading()}<p className="judgments-status">今回の直しからは、次の記事にも効く判断は見つかりませんでした。</p></section>;

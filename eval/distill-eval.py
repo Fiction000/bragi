@@ -4,7 +4,7 @@ Replays real finishes in date order. Each finish sees the ledger snapshot plus t
 earlier finishes produced, so recurrence (the same judgment in a second article) is exercised.
 Data lives outside the repo (it is the writer's unpublished text); pass its folder as argv[1].
 """
-import json, re, subprocess, sys, pathlib, concurrent.futures as cf
+import json, re, subprocess, sys, pathlib
 
 DATA = pathlib.Path(sys.argv[1])
 MODEL = sys.argv[2] if len(sys.argv) > 2 else ""

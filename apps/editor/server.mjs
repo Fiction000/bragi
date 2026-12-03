@@ -310,10 +310,10 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
   if (match[2] === 'judgments') {
     const jo = reviewOptions.judgments;
     if (!jo) return req.method === 'GET' ? response(res, 200, { status: 'off' }) : response(res, 404, { error: 'Judgments are off' });
+    if (req.method !== 'GET' && req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+    if (req.method === 'POST') await readBody(req);
     const saved = await readJudgments(runDir, id, jo.proposalsDir);
     if (req.method === 'GET') return response(res, 200, saved ?? { status: 'none' });
-    if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
-    await readBody(req);
     if (saved && saved.status !== 'failed') return response(res, 409, { status: saved.status });
     const draft = await currentDraft(runDir, target);
     if (!draft.finished) return response(res, 409, { error: 'Not finished' });

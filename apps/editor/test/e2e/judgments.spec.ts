@@ -1,7 +1,7 @@
 // Finish → judgments in the browser (T0): the completion screen shows what the agent read from the writer's edits;
 // adopting with 全体 writes one global ledger decision, rejecting marks the proposal, a failure offers a retry.
 import { test, expect } from '@playwright/test';
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createDecision, proposeDecision } from '@wle/core';
@@ -72,12 +72,17 @@ test('a failing agent shows the error and 再試行 brings the judgments', async
 });
 
 test('a finish without judgments offers 判断を探す instead of waiting forever', async ({ page }) => {
+  // As if starting had failed right after the finish: the first read finds nothing, and the file is gone when 判断を探す is pressed.
+  let first = true;
+  await page.route('**/api/drafts/editing-v1/judgments', async route => {
+    if (route.request().method() === 'GET' && first) { first = false; return route.fulfill({ json: { status: 'none' } }); }
+    if (route.request().method() === 'POST') await rm(path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json'), { force: true });
+    return route.continue();
+  });
   await editAndFinish(page);
-  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
-  const run = (await (await fetch(`${origin}/api/dashboard`)).json()).drafts.find(d => d.slug === 'editing-sample').editorRuns[0];
-  await rm(path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json'));
-  await page.goto(`${origin}/r/${run.key}/`);
   await expect(page.getByText('この確定では、まだ判断を探していません。')).toBeVisible();
+  const file = path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json');
+  await expect.poll(async () => JSON.parse(await readFile(file, 'utf8').catch(() => '{}')).status).toBe('done');
   await page.getByRole('button', { name: '判断を探す' }).click();
   await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
 });

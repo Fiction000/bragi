@@ -65,6 +65,7 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
         try { ({ proposal } = await proposeDecision(proposalsDir, ledgerDir, { ...input, slug }, today())); }
         catch (e) { if (e.status !== 409 || n >= 9) throw e; }
       }
+      if (candidates.some(x => x.proposalId === proposal.meta.id)) continue;
       candidates.push({ proposalId: proposal.meta.id, scope: proposal.meta.scope, medium: proposal.meta.medium, kind: proposal.meta.kind, rule: proposal.body, why: c.why, evidence: c.evidence.map(id => byId.get(id)) });
     }
     const knownById = new Map(known.map(k => [k.id, k]));
@@ -105,22 +106,35 @@ export const judgmentsProposalsDir = (ledgerDir, proposalsDir) => proposalsDir ?
  * The Claude Code CLI as the agent: one isolated call (no settings, MCP, skills or tools), prompt on stdin.
  * BRAGI_DISTILL=claude turns it on; BRAGI_DISTILL_MODEL picks the model (default: the CLI's own).
  */
-export function claudeCliAgent({ command = process.env.BRAGI_CLAUDE_BIN || 'claude', model = process.env.BRAGI_DISTILL_MODEL || '', timeoutMs = 300_000 } = {}) {
+export const claudeArgs = model => ['-p', ...(model ? ['--model', model] : []), '--output-format', 'json', '--max-turns', '1', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands', '--system-prompt', 'Return only the JSON the user asks for.'];
+
+/** cmd.exe joins arguments with spaces and drops empty ones: quote anything that is not a plain word. */
+export const forWindowsShell = args => args.map(a => (/^[\w\-.:/\\=]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`));
+
+export function claudeCliAgent({ command = process.env.BRAGI_CLAUDE_BIN || 'claude', model = process.env.BRAGI_DISTILL_MODEL || '', args, timeoutMs = 300_000 } = {}) {
+  const argv = args ?? claudeArgs(model);
+  // On Windows the CLI is usually a .cmd shim, which Node only starts through cmd.exe; a real .exe is started directly.
+  const shell = process.platform === 'win32' && !/\.exe$/i.test(command);
   return prompt => new Promise((resolve, reject) => {
-    const child = spawn(command, ['-p', ...(model ? ['--model', model] : []), '--output-format', 'json', '--max-turns', '1', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands', '--system-prompt', 'Return only the JSON the user asks for.'], { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, shell: process.platform === 'win32' });
+    let settled = false;
+    const done = (fn, v) => { if (!settled) { settled = true; clearTimeout(timer); fn(v); } };
+    const child = shell
+      ? spawn(forWindowsShell([command])[0], forWindowsShell(argv), { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, shell: true })
+      : spawn(command, argv, { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined });
     let stdout = '', stderr = '';
-    const timer = setTimeout(() => { child.kill(); reject(new Error('the agent took too long')); }, timeoutMs);
+    const timer = setTimeout(() => { child.kill(); done(reject, new Error('the agent took too long')); }, timeoutMs);
     child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stderr += d; });
-    child.on('error', e => { clearTimeout(timer); reject(new Error(`could not start ${command}: ${e.message}`)); });
+    // A CLI that exits before reading the prompt breaks the pipe; the exit code below says why.
+    child.stdin.on('error', () => {});
+    child.on('error', e => done(reject, new Error(`could not start ${command}: ${e.message}`)));
     child.on('close', code => {
-      clearTimeout(timer);
-      if (code !== 0) return reject(new Error(`${command} exited with ${code}: ${(stderr || stdout).slice(-300)}`));
+      if (code !== 0) return done(reject, new Error(`${command} exited with ${code}: ${(stderr || stdout).slice(-300)}`));
       try {
         const data = JSON.parse(stdout);
-        if (data.is_error) return reject(new Error(String(data.result ?? 'agent error').slice(0, 300)));
-        resolve(String(data.result ?? ''));
-      } catch { reject(new Error('the agent returned something that is not JSON')); }
+        if (data.is_error) return done(reject, new Error(String(data.result ?? 'agent error').slice(0, 300)));
+        done(resolve, String(data.result ?? ''));
+      } catch { done(reject, new Error('the agent returned something that is not JSON')); }
     });
     child.stdin.end(prompt);
   });

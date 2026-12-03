@@ -128,7 +128,7 @@ test('the Claude Code CLI arguments survive cmd.exe: empty and spaced ones are q
 test('a CLI that exits before reading the prompt rejects instead of crashing the server', async () => {
   const agent = claudeCliAgent({ command: process.execPath, args: ['-e', 'process.exit(3)'] });
   await assert.rejects(agent('x'.repeat(1 << 20)), /exited with 3/);
-  await assert.rejects(claudeCliAgent({ command: path.join(os.tmpdir(), 'no-such-agent-bin') })('x'), /could not start/);
+  await assert.rejects(claudeCliAgent({ command: path.join(os.tmpdir(), 'no-such-agent-bin') })('x'), /could not start|exited with/);
 });
 
 test('POST judgments starts one for a finish that has none (finished before it was turned on)', async () => {

@@ -76,15 +76,17 @@ export function buildDistillPrompt(input: { pairs: EditPair[]; known: KnownJudgm
     : '（なし）';
   const notes = input.notes?.filter(n => n.trim()).length ? `書き手が直しに付けたメモ:\n${input.notes.filter(n => n.trim()).map(n => `- ${n.trim()}`).join('\n')}\n\n` : '';
   const pairs = input.pairs.map(p => `[${p.id}]\nbefore: ${p.before || '（なし）'}\nafter: ${p.after || '（削除）'}`).join('\n\n');
-  return PROMPT.replace('{known}', known).replace('{slug}', input.slug).replace('{medium}', input.medium ?? '-').replace('{notes}', notes).replace('{pairs}', pairs);
+  // One pass with a function: text from the article may hold $& or {pairs}, and must be inserted as it is.
+  const values: Record<string, string> = { known, slug: input.slug, medium: input.medium ?? '-', notes, pairs };
+  return PROMPT.replace(/\{(known|slug|medium|notes|pairs)\}/g, (_, key: string) => values[key]);
 }
 
 function firstJsonObject(text: string): unknown {
-  const start = text.indexOf('{');
-  if (start < 0) throw new Error('the agent did not return JSON');
-  // Try each closing brace from the end so prose after the object does not break the parse.
-  for (let end = text.lastIndexOf('}'); end > start; end = text.lastIndexOf('}', end - 1)) {
-    try { return JSON.parse(text.slice(start, end + 1)); } catch { /* try a shorter span */ }
+  // Try each opening brace, and for it each closing brace from the end, so prose around the object does not break the parse.
+  for (let start = text.indexOf('{'); start >= 0; start = text.indexOf('{', start + 1)) {
+    for (let end = text.lastIndexOf('}'); end > start; end = text.lastIndexOf('}', end - 1)) {
+      try { const v = JSON.parse(text.slice(start, end + 1)); if (v && typeof v === 'object' && !Array.isArray(v)) return v; } catch { /* try a shorter span */ }
+    }
   }
   throw new Error('the agent did not return JSON');
 }
@@ -107,7 +109,7 @@ export function parseDistillOutput(text: string, ctx: { pairIds: string[]; known
   const recurrence: DistilledRecurrence[] = [];
   for (const r of Array.isArray(raw?.recurrence) ? raw.recurrence : []) {
     const evidence = ids(r?.evidence, pairIds);
-    if (typeof r?.id === 'string' && knownIds.has(r.id) && evidence) recurrence.push({ id: r.id, evidence });
+    if (typeof r?.id === 'string' && knownIds.has(r.id) && evidence && !recurrence.some(x => x.id === r.id)) recurrence.push({ id: r.id, evidence });
   }
   return { candidates, recurrence };
 }

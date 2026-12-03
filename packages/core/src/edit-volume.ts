@@ -259,7 +259,7 @@ export async function getEditVolume(dir: string): Promise<EditVolumeReport> {
     else runs.add(run);
   }
   for (const run of [...runs].sort((x, y) => path.relative(root, x).localeCompare(path.relative(root, y)))) {
-    const label = path.relative(root, run) || path.basename(root);
+    const label = path.relative(root, run).split(path.sep).join('/') || path.basename(root);
     try { results.push(...(await measureRun(run, label))); } catch (e) { warnings.push(`${label}: ${(e as Error).message}`); }
   }
   return { root, results, warnings, note: EDIT_VOLUME_NOTE };

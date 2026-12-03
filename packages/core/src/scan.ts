@@ -70,7 +70,7 @@ async function findEditorRuns(root: string, articleDir: string, depth = 0): Prom
       parsed = null;
     }
     if (parsed?.success) {
-      const relPath = path.relative(root, articleDir);
+      const relPath = path.relative(root, articleDir).split(path.sep).join('/');
       const targets = [];
       for (const t of parsed.data.targets) {
         targets.push({

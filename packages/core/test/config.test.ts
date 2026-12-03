@@ -25,7 +25,7 @@ test('settings: relative names are resolved against BRAGI_VAULT; an absolute pat
     const file = path.join(dir, 'bragi.json');
     await writeFile(file, JSON.stringify({ vault: '/from/file', drafts: 'articles', ledger: 'decisions', proposals: 'ideas/proposed', taskNotes: 'tasks', author: 'Sam', taskIds: ['\\bWORK-\\d+\\b'], stageLabels: { writing: 'Drafting', 'awaiting-decision': '{author} to decide' } }));
     const a = loadSettings({ BRAGI_CONFIG: file });
-    assert.deepEqual([a.draftsRoot, a.ledgerDir, a.proposalsDir, a.taskNotesDir, a.proposalsName, a.author], ['/from/file/articles', '/from/file/decisions', '/from/file/ideas/proposed', '/from/file/tasks', 'proposed', 'Sam']);
+    assert.deepEqual([a.draftsRoot, a.ledgerDir, a.proposalsDir, a.taskNotesDir, a.proposalsName, a.author], [path.resolve('/from/file/articles'), path.resolve('/from/file/decisions'), path.resolve('/from/file/ideas/proposed'), path.resolve('/from/file/tasks'), 'proposed', 'Sam']);
     assert.deepEqual([a.stageLabels.writing, a.stageLabels['awaiting-decision'], a.stageLabels.published], ['Drafting', 'Sam to decide', '公開済み']);
     assert.deepEqual(mentionedIds('see WORK-12, TASK-3', a.taskIdPatterns), ['WORK-12']);
     const b = loadSettings({ BRAGI_CONFIG: file, BRAGI_VAULT: '/v', BRAGI_LEDGER: '/elsewhere/ledger', BRAGI_AUTHOR: 'Kim', BRAGI_TASK_IDS: '\\bT-\\d+\\b|||\\bU-\\d+\\b' });
@@ -47,7 +47,7 @@ test('settings: a broken or unknown-keyed config file is refused with its name i
 });
 
 test('proposals sit next to the ledger folder under the configured name', () => {
-  assert.equal(proposalsDirFor('/x/y/ledger', 'ideas'), '/x/y/ideas');
+  assert.equal(proposalsDirFor('/x/y/ledger', 'ideas'), path.resolve('/x/y/ideas'));
   assert.equal(proposalsDirFor('/x/y/ledger'), '/x/y/proposals');
 });
 
@@ -93,7 +93,7 @@ test('bragi with no configuration says what to set and exits 1; with BRAGI_VAULT
 
 test('the committed example config is valid and says what the README says it does', () => {
   const s = loadSettings({ BRAGI_CONFIG: path.resolve('../../bragi.config.example.json') });
-  assert.deepEqual([s.draftsRoot, s.ledgerDir, s.proposalsDir, s.author, s.stageLabels['awaiting-decision'], s.stageLabels.writing], ['/path/to/your/vault/blog/drafts', '/path/to/your/vault/blog/decisions', '/path/to/your/vault/blog/proposed', 'Sam', 'Sam to decide', 'Drafting']);
+  assert.deepEqual([s.draftsRoot, s.ledgerDir, s.proposalsDir, s.author, s.stageLabels['awaiting-decision'], s.stageLabels.writing], [path.resolve('/path/to/your/vault/blog/drafts'), path.resolve('/path/to/your/vault/blog/decisions'), path.resolve('/path/to/your/vault/blog/proposed'), 'Sam', 'Sam to decide', 'Drafting']);
 });
 
 test('the candidates text names the author it is given (and the configured one by default)', () => {

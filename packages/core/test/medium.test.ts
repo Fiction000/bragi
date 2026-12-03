@@ -108,3 +108,24 @@ test('bragi context: an unknown medium prints one warning on stderr and leaves s
     assert.equal(known.stderr, '');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('article.yaml: a refused file names the offending key instead of a bare "["', async () => {
+  const { dir, drafts } = await root({
+    'unknown-key-20260101': { 'article.yaml': 'title: 見出し\nrepo: example/site\nbranch: content/x\n' },
+    'bad-repo-20260101': { 'article.yaml': 'repo: not a repo\n' },
+  });
+  try {
+    const unknown = (await mediumOf(drafts, 'unknown-key-20260101'))?.warnings.join() ?? '';
+    assert.match(unknown, /article\.yaml を読めなかった（無視して推測に戻る）: unknown key title/);
+    const badRepo = (await mediumOf(drafts, 'bad-repo-20260101'))?.warnings.join() ?? '';
+    assert.match(badRepo, /: repo: repo is owner\/name/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('status.override.json: a refused file names the offending key', async () => {
+  const { dir, drafts } = await root({ 'override-20260101': { 'status.override.json': '{"surprise": 1}', 'a.md': 'x\n' } });
+  try {
+    const w = (await mediumOf(drafts, 'override-20260101'))?.warnings.join() ?? '';
+    assert.match(w, /status\.override\.json を読めなかった（無視）: unknown key surprise/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

@@ -3,6 +3,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { summarizeError } from './ledger.ts';
 import { loadDraftsIndex, type IndexEntry } from './drafts-index.ts';
 import { hasRecord, readArticleYaml, resolveRecord, type ArticleRecord } from './article.ts';
 import type { GithubClient, GithubResult, PrRequest } from './github.ts';
@@ -161,7 +162,7 @@ async function folderMaterial(root: string, slug: string): Promise<Material> {
     try {
       override = overrideSchema.parse(JSON.parse(overrideFile.text));
     } catch (e) {
-      warnings.push(`status.override.json を読めなかった（無視）: ${String((e as Error).message).split('\n')[0].slice(0, 120)}`);
+      warnings.push(`status.override.json を読めなかった（無視）: ${summarizeError(e)}`);
     }
   }
   const article = await readArticleYaml(path.join(dir, 'article.yaml'));
@@ -218,7 +219,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
         else materials.push(await manualMaterial(entry));
       }
     } catch (e) {
-      scanWarnings.push(`${path.basename(indexFile)} を読めなかった（手で登録した記事は出ない）: ${String((e as Error).message).split('\n')[0].slice(0, 160)}`);
+      scanWarnings.push(`${path.basename(indexFile)} を読めなかった（手で登録した記事は出ない）: ${summarizeError(e)}`);
     }
   }
 
@@ -227,7 +228,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
     try {
       notes = await loadTaskNotes(taskNotesDir);
     } catch (e) {
-      scanWarnings.push(`TaskNotes を読めなかった（期限は出ない）: ${String((e as Error).message).split('\n')[0].slice(0, 120)}`);
+      scanWarnings.push(`TaskNotes を読めなかった（期限は出ない）: ${summarizeError(e)}`);
     }
   }
 

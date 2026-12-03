@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDecision, getContext, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
-import { claudeArgs, claudeCliAgent, forWindowsShell } from '../judgments.mjs';
+import { claudeArgs, claudeCliAgent, distillFromEnv, forWindowsShell, startDistill } from '../judgments.mjs';
 
 const fixture = path.resolve('../../packages/core/test/fixtures/drafts');
 let last;
@@ -158,4 +158,50 @@ test('a "working" left by a server that stopped mid-run reads as interrupted and
     assert.equal((await t.api(t.r('/api/drafts/editing-v1/judgments'), { method: 'POST', body: '{}' })).status, 202);
     await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
   } finally { await t.close(); }
+});
+
+test('a retry that lost the race to a finished run does not distill again', async () => {
+  const t = await setup({ distill: async () => JSON.stringify({ candidates: [], recurrence: [] }) });
+  try {
+    assert.equal((await t.finish()).status, 200);
+    await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    // the retry read "failed" before the other run finished; by the time it starts, the result is done
+    let calls = 0, release;
+    const held = new Promise(r => { release = r; });
+    const options = { runDir: path.join(t.drafts, 'editing-sample/editor-run'), target: { id: 'editing-v1', medium: 'エッセイ' }, draft: 'editing-sample', draftsRoot: t.drafts, ledgerDir: t.led, proposalsDir: t.prop, agent: async () => { calls++; await held; return '{}'; }, sourceMarkdown: 'a', finalMarkdown: 'b', notes: [] };
+    // the caller is told what it lost to, so the 409 carries the real status
+    assert.equal(await startDistill({ ...options, unlessDone: true }), 'done');
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(calls, 0);
+    assert.equal(await startDistill(options), 'started');
+    assert.equal(await startDistill({ ...options, unlessDone: true }), 'working');
+    release();
+    await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    assert.equal(calls, 1);
+    assert.equal((await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json()).status, 'done');
+  } finally { await t.close(); }
+});
+
+test('distillFromEnv reads the command from the env it is given, not only process.env', async () => {
+  const before = process.env.BRAGI_CLAUDE_BIN;
+  process.env.BRAGI_CLAUDE_BIN = path.join(os.tmpdir(), 'no-such-agent-from-process-env');
+  try {
+    assert.equal(distillFromEnv({}), null);
+    const agent = distillFromEnv({ BRAGI_DISTILL: 'claude', BRAGI_CLAUDE_BIN: path.join(os.tmpdir(), 'no-such-agent-from-given-env') });
+    await assert.rejects(agent('x'), /no-such-agent-from-given-env/);
+  } finally { if (before === undefined) delete process.env.BRAGI_CLAUDE_BIN; else process.env.BRAGI_CLAUDE_BIN = before; }
+});
+
+test('a timed-out CLI started through cmd.exe is stopped with everything it started', { skip: process.platform !== 'win32' }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wle-kill-'));
+  try {
+    const pidFile = path.join(dir, 'pid'), script = path.join(dir, 'hang.mjs'), shim = path.join(dir, 'hang.cmd');
+    await writeFile(script, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+    await writeFile(shim, `@"${process.execPath}" "${script}"\r\n`);
+    await assert.rejects(claudeCliAgent({ command: shim, args: [], timeoutMs: 5000 })('x'), /took too long/);
+    const pid = Number(await readFile(pidFile, 'utf8'));
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    await until(async () => !alive(), 5000).catch(() => {});
+    assert.equal(alive(), false, 'the node process behind cmd.exe was left running');
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

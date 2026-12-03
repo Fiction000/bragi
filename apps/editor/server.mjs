@@ -317,8 +317,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     if (saved && saved.status !== 'failed') return response(res, 409, { status: saved.status });
     const draft = await currentDraft(runDir, target);
     if (!draft.finished) return response(res, 409, { error: 'Not finished' });
-    const started = await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown: (await readSource(target)).body, finalMarkdown: draft.state.markdown, notes: draft.state.notes });
-    return response(res, started ? 202 : 409, { status: 'working' });
+    const started = await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown: (await readSource(target)).body, finalMarkdown: draft.state.markdown, notes: draft.state.notes, unlessDone: true });
+    return response(res, started === 'started' ? 202 : 409, { status: started === 'started' ? 'working' : started });
   }
   if (req.method === 'POST' && match[2] === 'finish') {
     const body = await readBody(req), existingFiles = await draftFiles(runDir, id);

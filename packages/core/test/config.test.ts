@@ -29,7 +29,7 @@ test('settings: relative names are resolved against BRAGI_VAULT; an absolute pat
     assert.deepEqual([a.stageLabels.writing, a.stageLabels['awaiting-decision'], a.stageLabels.published], ['Drafting', 'Sam to decide', '公開済み']);
     assert.deepEqual(mentionedIds('see WORK-12, TASK-3', a.taskIdPatterns), ['WORK-12']);
     const b = loadSettings({ BRAGI_CONFIG: file, BRAGI_VAULT: '/v', BRAGI_LEDGER: '/elsewhere/ledger', BRAGI_AUTHOR: 'Kim', BRAGI_TASK_IDS: '\\bT-\\d+\\b|||\\bU-\\d+\\b' });
-    assert.deepEqual([b.draftsRoot, b.ledgerDir, b.author, b.taskIdPatterns.length], ['/v/articles', '/elsewhere/ledger', 'Kim', 2]);
+    assert.deepEqual([b.draftsRoot, b.ledgerDir, b.author, b.taskIdPatterns.length], [path.resolve('/v/articles'), path.normalize('/elsewhere/ledger'), 'Kim', 2]);
     assert.equal(b.stageLabels['awaiting-decision'], 'Kim to decide');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -48,7 +48,7 @@ test('settings: a broken or unknown-keyed config file is refused with its name i
 
 test('proposals sit next to the ledger folder under the configured name', () => {
   assert.equal(proposalsDirFor('/x/y/ledger', 'ideas'), path.resolve('/x/y/ideas'));
-  assert.equal(proposalsDirFor('/x/y/ledger'), '/x/y/proposals');
+  assert.equal(proposalsDirFor('/x/y/ledger'), path.resolve('/x/y/proposals'));
 });
 
 test('today is a YYYY-MM-DD date in the named time zone', () => {

@@ -1,0 +1,115 @@
+// Judgments distilled at finish (T0 of the growth loop). When the writer finishes an article, the blocks they changed
+// are paired (before → after) and an agent is asked which of those edits show a judgment the next draft should keep.
+// This module is pure: it builds the pairs, the prompt and checks the agent's answer. Calling the agent and writing
+// proposals is the editor's job; nothing here touches the ledger. Only a person adopts a judgment.
+import { KINDS } from './ledger.ts';
+
+export type EditPair = { id: string; before: string; after: string };
+export type KnownJudgment = { id: string; status: string; scope: string; medium?: string | null; body: string };
+export type DistilledCandidate = { scope: 'medium' | 'global'; kind: (typeof KINDS)[number]; rule: string; why: string; evidence: string[] };
+export type DistilledRecurrence = { id: string; evidence: string[] };
+export type Distilled = { candidates: DistilledCandidate[]; recurrence: DistilledRecurrence[] };
+
+export const MAX_CANDIDATES = 3;
+
+const blocks = (text: string) => text.replace(/\r\n?/g, '\n').split(/\n{2,}/).map(b => b.trim()).filter(Boolean);
+
+/** Changed blocks between the agent's draft and the writer's final text. Adjacent changed blocks form one pair. */
+export function editPairs(source: string, final: string): EditPair[] {
+  const a = blocks(source), b = blocks(final);
+  // Longest common subsequence over whole blocks; drafts are a few hundred blocks at most.
+  const lcs: number[][] = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
+    lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  const pairs: EditPair[] = [];
+  let del: string[] = [], ins: string[] = [];
+  const flush = () => {
+    if (del.length || ins.length) pairs.push({ id: `E${String(pairs.length).padStart(2, '0')}`, before: del.join('\n\n'), after: ins.join('\n\n') });
+    del = []; ins = [];
+  };
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { flush(); i++; j++; }
+    else if (j < b.length && (i >= a.length || lcs[i][j + 1] >= lcs[i + 1][j])) ins.push(b[j++]);
+    else del.push(a[i++]);
+  }
+  flush();
+  return pairs;
+}
+
+const PROMPT = `あなたは書き手の編集エージェントです。書き手が記事を確定しました。下の「直し」は、エージェントが書いた下書き（before）を書き手が自分で直した結果（after）です。
+
+仕事: この直しから、**次の記事でもエージェントが守るべき書き手の判断**を0〜${MAX_CANDIDATES}件だけ取り出してください。
+
+取り出すもの:
+- 別の記事にもそのまま効く、言い回し・構成・事実の扱い・表記の方針。
+- 1つの直しだけからでも、方針がはっきり読み取れるなら取り出してよい。
+
+取り出さないもの:
+- 書き手が自分の体験や意見、新しい情報を書き足しただけのもの（それは内容で、方針ではない）。
+- この記事の題材にしか当てはまらない事実の修正。
+- 誤字、改行、細かい語尾の揺れのように、方針として言えないもの。
+- 既にある判断・候補と同じもの。その場合は新しく作らず recurrence に、その id と根拠の直しを入れる。
+
+迷ったら出さないでください。0件は正しい答えです。
+
+書き方:
+- rule は、次の下書きを書くエージェントへの指示として、1〜2文の日本語で書く。「〜する」「〜しない」で終える。
+- why は、書き手が何をどう直していたかを1文で書く。
+- scope は global（どの媒体でも）か medium（この媒体だけ）。
+- kind は ${KINDS.join(' / ')} のどれか。表記や言い回しは phrasing、順序や節の立て方は structure、事実の扱いは fact-policy。
+- evidence には、根拠にした直しの id を全部入れる。
+
+既にある判断・候補:
+{known}
+
+この記事: {slug}（媒体: {medium}）
+{notes}直し:
+{pairs}
+
+JSON だけを返してください。形:
+{"candidates":[{"scope":"global|medium","kind":"phrasing","rule":"…","why":"…","evidence":["E00"]}],"recurrence":[{"id":"P-…またはD-…","evidence":["E00"]}]}`;
+
+export function buildDistillPrompt(input: { pairs: EditPair[]; known: KnownJudgment[]; slug: string; medium: string | null; notes?: string[] }): string {
+  const known = input.known.length
+    ? input.known.map(k => `- ${k.id}（${k.status}・${k.scope}・${k.medium ?? '-'}）${k.body.replace(/\s+/g, ' ').slice(0, 160)}`).join('\n')
+    : '（なし）';
+  const notes = input.notes?.filter(n => n.trim()).length ? `書き手が直しに付けたメモ:\n${input.notes.filter(n => n.trim()).map(n => `- ${n.trim()}`).join('\n')}\n\n` : '';
+  const pairs = input.pairs.map(p => `[${p.id}]\nbefore: ${p.before || '（なし）'}\nafter: ${p.after || '（削除）'}`).join('\n\n');
+  // One pass with a function: text from the article may hold $& or {pairs}, and must be inserted as it is.
+  const values: Record<string, string> = { known, slug: input.slug, medium: input.medium ?? '-', notes, pairs };
+  return PROMPT.replace(/\{(known|slug|medium|notes|pairs)\}/g, (_, key: string) => values[key]);
+}
+
+function firstJsonObject(text: string): unknown {
+  // Try each opening brace, and for it each closing brace from the end, so prose around the object does not break the parse.
+  for (let start = text.indexOf('{'); start >= 0; start = text.indexOf('{', start + 1)) {
+    for (let end = text.lastIndexOf('}'); end > start; end = text.lastIndexOf('}', end - 1)) {
+      try { const v = JSON.parse(text.slice(start, end + 1)); if (v && typeof v === 'object' && !Array.isArray(v)) return v; } catch { /* try a shorter span */ }
+    }
+  }
+  throw new Error('the agent did not return JSON');
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const ids = (v: unknown, allowed: Set<string>) => Array.isArray(v) && v.length > 0 && v.every(x => typeof x === 'string' && allowed.has(x)) ? [...new Set(v as string[])] : null;
+
+/** Keep only what can be trusted: real evidence ids, known recurrence targets, allowed scope, at most MAX_CANDIDATES. */
+export function parseDistillOutput(text: string, ctx: { pairIds: string[]; knownIds: string[] }): Distilled {
+  const raw = firstJsonObject(text) as { candidates?: unknown; recurrence?: unknown };
+  const pairIds = new Set(ctx.pairIds), knownIds = new Set(ctx.knownIds);
+  const candidates: DistilledCandidate[] = [];
+  for (const c of Array.isArray(raw?.candidates) ? raw.candidates : []) {
+    const rule = str(c?.rule), evidence = ids(c?.evidence, pairIds);
+    if (!rule || !evidence || !['medium', 'global'].includes(c?.scope)) continue;
+    const kind = (KINDS as readonly string[]).includes(c?.kind) ? c.kind : 'phrasing';
+    candidates.push({ scope: c.scope, kind, rule, why: str(c?.why), evidence });
+    if (candidates.length === MAX_CANDIDATES) break;
+  }
+  const recurrence: DistilledRecurrence[] = [];
+  for (const r of Array.isArray(raw?.recurrence) ? raw.recurrence : []) {
+    const evidence = ids(r?.evidence, pairIds);
+    if (typeof r?.id === 'string' && knownIds.has(r.id) && evidence && !recurrence.some(x => x.id === r.id)) recurrence.push({ id: r.id, evidence });
+  }
+  return { candidates, recurrence };
+}

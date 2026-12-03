@@ -98,3 +98,42 @@
 @media(max-width:760px){.top .error.save-notice{left:12px;right:12px;width:auto}.error.save-notice strong{font-size:14px}.error.save-notice button{height:44px;line-height:42px;font-size:14px}}
 /* D-18: after the last finding of a section, a short note where the sheet was. */
 .review-handled-notice{position:fixed;z-index:30;left:12px;right:12px;bottom:calc(var(--tabbar-h,56px) + 12px + env(safe-area-inset-bottom));margin:0;padding:12px 16px;background:var(--ink);color:#FCFAF6;border-radius:4px;font:13px/20px 'Noto Sans JP',sans-serif;text-align:center}
+
+/* Judgments distilled at finish (T0). Figma GfEpe2kzp2cd3ajBRs3Fpg, page 「2026-12-03 確定後の判断候補」. */
+.completion .judgments{width:min(684px,calc(100% - 40px));margin:28px auto 0;font-family:'Noto Sans JP',sans-serif}
+.completion .judgments-head{padding-bottom:14px;border-bottom:1px solid var(--line)}
+.completion .judgments-head h2{margin:0;font:500 13px/20px 'Noto Sans JP',sans-serif;color:var(--ink)}
+.completion .judgments-head p{margin:6px 0 0;color:var(--muted);font:12px/20px 'Noto Sans JP',sans-serif}
+.completion .judgments-status{margin:12px 0 0;color:var(--muted);font:12px/20px 'Noto Sans JP',sans-serif;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.completion .judgments-failed{color:#A34432}
+.completion .judgment{display:grid;gap:10px;padding:22px 0;border-bottom:1px solid var(--line)}
+.completion .judgment.is-resolved{opacity:.55}
+.completion .judgment p{margin:0}
+.completion .judgment-meta{color:var(--muted);font:11px/16px 'Noto Sans JP',sans-serif}
+.completion .judgment-rule{font:17px/30px 'Noto Serif JP',serif;color:var(--ink)}
+.completion .judgment-why{color:var(--muted);font:12px/20px 'Noto Sans JP',sans-serif}
+.completion .judgment-why a{color:inherit}
+.completion .judgment-evidence{display:grid;gap:8px}
+.completion .judgment-evidence-toggle{justify-self:start;border:0;background:none;padding:0;color:var(--muted);font:500 12px/20px 'Noto Sans JP',sans-serif;cursor:pointer}
+.completion .judgment-pair{display:grid;gap:6px;padding:12px 14px;background:#EFEBE2;border-radius:3px;font:14px/24px 'Noto Serif JP',serif;overflow-wrap:anywhere;white-space:pre-wrap}
+.completion .judgment-pair del{color:#9E5445}
+.completion .judgment-pair ins{text-decoration:none;color:var(--ink)}
+.completion .judgment-pair-empty{color:var(--muted);font-size:12px}
+.completion .judgment-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.completion .judgment-scope{display:flex;align-items:center;gap:8px;color:var(--muted);font:12px 'Noto Sans JP',sans-serif}
+.completion .judgment-scope>div{display:flex;padding:2px;border:1px solid var(--line);border-radius:4px}
+.completion .judgment .judgment-scope button{border:0;border-radius:3px;background:none;padding:4px 10px;color:var(--muted);font:12px/18px 'Noto Sans JP',sans-serif;cursor:pointer}
+.completion .judgment .judgment-scope button.is-on{background:#E7E2D7;color:var(--ink);font-weight:500}
+.completion .judgment-buttons{display:flex;gap:4px}
+.completion .judgment .judgment-reject{border:0;background:none;padding:6px 8px;color:var(--muted);font:13px 'Noto Sans JP',sans-serif}
+.completion .judgment .judgment-adopt{border:0;border-radius:3px;background:var(--ink);color:#F7F4ED;padding:6px 14px;font:500 13px 'Noto Sans JP',sans-serif}
+.completion .judgment .judgment-adopt:hover{background:#000;border-color:transparent}
+.completion .judgment-done{font:500 12px/20px 'Noto Sans JP',sans-serif;color:var(--ink)}
+.completion .judgment-error{color:#A34432;font:12px/20px 'Noto Sans JP',sans-serif}
+.completion .judgments+.completion-note{margin-top:20px}
+@media(max-width:760px){
+  .completion .judgment-actions{flex-direction:column;align-items:flex-start}
+  .completion .judgment-rule{font-size:16px;line-height:28px}
+  .completion .judgment .judgment-scope button,.completion .judgment .judgment-reject,.completion .judgment .judgment-adopt,.completion .judgment-evidence-toggle{min-height:44px}
+}
+.completion .judgments-status .btn-secondary{padding:0 14px;min-height:32px;font-size:12px}

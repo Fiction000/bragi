@@ -7,6 +7,7 @@ import { createAccessVerifier } from './access.mjs';
 import { createFinishedEvent, listPendingOutboxes, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
 import { handleReviewApi, reviewSections } from './review.mjs';
 import { handleEditsApi } from './edits.mjs';
+import { distillFromEnv, judgmentsProposalsDir, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -276,7 +277,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     }
     return response(res, 404, { error: 'Not found' });
   }
-  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish))?$/);
+  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments))?$/);
   if (apiPath.startsWith('/api/') && !match && req.method === 'GET') return response(res, 404, { error: 'Not found' });
   if (!match) return false;
   const id = decodeURIComponent(match[1]);
@@ -306,6 +307,19 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     await atomicWrite(path.join(files.dir, notesFile), JSON.stringify(body.state.notes, null, 2) + '\n');
     return response(res, 200, { paths: [path.relative(runDir, path.join(files.dir, markdownFile)), path.relative(runDir, path.join(files.dir, notesFile))] });
   }
+  if (match[2] === 'judgments') {
+    const jo = reviewOptions.judgments;
+    if (!jo) return req.method === 'GET' ? response(res, 200, { status: 'off' }) : response(res, 404, { error: 'Judgments are off' });
+    if (req.method !== 'GET' && req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+    if (req.method === 'POST') await readBody(req);
+    const saved = await readJudgments(runDir, id, jo.proposalsDir);
+    if (req.method === 'GET') return response(res, 200, saved ?? { status: 'none' });
+    if (saved && saved.status !== 'failed') return response(res, 409, { status: saved.status });
+    const draft = await currentDraft(runDir, target);
+    if (!draft.finished) return response(res, 409, { error: 'Not finished' });
+    const started = await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown: (await readSource(target)).body, finalMarkdown: draft.state.markdown, notes: draft.state.notes });
+    return response(res, started ? 202 : 409, { status: 'working' });
+  }
   if (req.method === 'POST' && match[2] === 'finish') {
     const body = await readBody(req), existingFiles = await draftFiles(runDir, id);
     if (await exists(existingFiles.finished)) return response(res, 409, { error: 'Already finished' });
@@ -315,6 +329,9 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     const src = await readSource(target), sourceMarkdown = src.body;
     const record = { id, finishedAt: new Date().toISOString(), sourceSha256: createHash('sha256').update(src.raw).digest('hex'), finalSha256: createHash('sha256').update(src.front + draft.state.markdown).digest('hex'), changedBlocks: changedCount(sourceMarkdown, draft.state.markdown), notes: draft.state.notes.length, unchanged: sourceMarkdown === draft.state.markdown };
     if (!await atomicWriteOnce(finishFiles.finished, JSON.stringify(record, null, 2) + '\n')) return response(res, 409, { error: 'Already finished' });
+    const jo = reviewOptions.judgments;
+    // The finish is already saved; distilling is extra and must never turn it into an error.
+    if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
     if (webhookEnabled) {
       const outbox = await createFinishedEvent({ runDir, target, runId, record, eventId: randomUUID() });
       void sendOutboxEvent({ file: outbox.file ?? path.join(finishFiles.dir, 'finished-event.json'), url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch }).catch(() => {});
@@ -339,7 +356,7 @@ async function serveStatic(res, pathname) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv() }) {
   if (!runPath && draftsRoot === undefined) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   if (webhookUrl) webhookUrl = validateWebhookUrl(webhookUrl);
@@ -355,6 +372,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     currentDraft, readBody, send: response,
     saveDraft: (target, state, baseRevision) => saveDraftIfCurrent(runDir, target, state, baseRevision),
     slug: path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article',
+    judgments: draftsRoot && ledgerDir && distill ? { draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), agent: distill } : null,
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
   const keyed = new Map();
@@ -428,7 +446,15 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           const body = await readBody(req);
           const id = String(body?.id ?? '');
           if (rawPath === '/api/proposals/reject') return response(res, 200, { proposal: out(await rejectProposal(pdir, id, localDate())) });
-          const { proposal, decision } = await adoptProposal(pdir, ledgerDir, id, localDate(), loadSettings().author);
+          let override;
+          if (body?.scope !== undefined) {
+            if (!['draft', 'medium', 'global'].includes(body.scope)) return response(res, 400, { error: 'scope is draft, medium or global' });
+            override = { scope: body.scope, medium: typeof body.medium === 'string' ? body.medium : undefined, draft: typeof body.draft === 'string' ? body.draft : undefined };
+          }
+          let adopted;
+          try { adopted = await adoptProposal(pdir, ledgerDir, id, localDate(), loadSettings().author, override); }
+          catch (e) { if (e?.name === 'ZodError') return response(res, 400, { error: 'that scope cannot hold this decision' }); throw e; }
+          const { proposal, decision } = adopted;
           return response(res, 200, { proposal: out(proposal), decision: out(decision) });
         }
         return response(res, 404, { error: 'Not found' });

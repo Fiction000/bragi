@@ -212,11 +212,19 @@ export async function rejectProposal(proposalsDir: string, id: string, at: strin
  * Adopt: one new ledger file (a new decision, exclusive create, decided by the person) and the proposal marked adopted.
  * Nothing else is touched. The proposal stays, with adopted_as pointing at the decision.
  */
-export async function adoptProposal(proposalsDir: string, ledgerDir: string, id: string, at: string, decidedBy: string): Promise<{ proposal: Proposal; decision: Decision }> {
+/** The scope the person chose when adopting. Fields the scope does not use are cleared, so widening to global just works. */
+export type ScopeOverride = { scope: (typeof SCOPES)[number]; medium?: string | null; draft?: string | null };
+
+export async function adoptProposal(proposalsDir: string, ledgerDir: string, id: string, at: string, decidedBy: string, override?: ScopeOverride): Promise<{ proposal: Proposal; decision: Decision }> {
   assertOutsideLedger(proposalsDir, ledgerDir);
   DATE.parse(at);
   const { file, text, proposal } = await readPending(proposalsDir, id);
-  const meta = decisionMetaSchema.parse(toDecisionMeta(proposal.meta, decidedBy, at));
+  const scoped = override
+    ? { ...proposal.meta, scope: override.scope,
+        medium: override.scope === 'medium' ? (override.medium ?? proposal.meta.medium) : null,
+        draft: override.scope === 'draft' ? (override.draft ?? proposal.meta.draft) : null }
+    : proposal.meta;
+  const meta = decisionMetaSchema.parse(toDecisionMeta(scoped, decidedBy, at));
   const next = resolvedText(text, file, 'adopted', at, meta.id); // checked before the ledger is touched
   let decision: Decision;
   try {

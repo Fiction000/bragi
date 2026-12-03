@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDecision, getContext, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
+import { claudeArgs, claudeCliAgent, forWindowsShell } from '../judgments.mjs';
 
 const fixture = path.resolve('../../packages/core/test/fixtures/drafts');
 let last;
@@ -110,5 +111,36 @@ test('finish → judgments: off without an agent or a ledger; an unedited finish
     assert.equal((await t.finish(md => md, md => md)).status, 200);
     const b = await until(async () => { const x = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return x.status === 'done' && x; });
     assert.deepEqual([b.candidates, calls], [[], 0]);
+  } finally { await t.close(); }
+});
+
+test('the Claude Code CLI arguments survive cmd.exe: empty and spaced ones are quoted on Windows', () => {
+  const args = claudeArgs('');
+  assert.ok(args.includes('--system-prompt'));
+  assert.deepEqual(args.slice(args.indexOf('--tools'), args.indexOf('--tools') + 2), ['--tools', '']);
+  const win = forWindowsShell(args);
+  assert.deepEqual(win.slice(win.indexOf('--tools'), win.indexOf('--tools') + 2), ['--tools', '""']);
+  assert.equal(win[win.indexOf('--system-prompt') + 1], '"Return only the JSON the user asks for."');
+  assert.ok(!claudeArgs('').includes('--model'));
+  assert.deepEqual(claudeArgs('opus').slice(1, 3), ['--model', 'opus']);
+});
+
+test('a CLI that exits before reading the prompt rejects instead of crashing the server', async () => {
+  const agent = claudeCliAgent({ command: process.execPath, args: ['-e', 'process.exit(3)'] });
+  await assert.rejects(agent('x'.repeat(1 << 20)), /exited with 3/);
+  await assert.rejects(claudeCliAgent({ command: path.join(os.tmpdir(), 'no-such-agent-bin') })('x'), /could not start/);
+});
+
+test('POST judgments starts one for a finish that has none (finished before it was turned on)', async () => {
+  let calls = 0;
+  const t = await setup({ distill: async () => { calls++; return JSON.stringify({ candidates: [], recurrence: [] }); } });
+  try {
+    assert.equal((await t.finish()).status, 200);
+    await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    await rm(path.join(t.drafts, 'editing-sample/editor-run/05_final/editor/editing-v1/judgments.json'));
+    assert.deepEqual(await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(), { status: 'none' });
+    assert.equal((await t.api(t.r('/api/drafts/editing-v1/judgments'), { method: 'POST', body: '{}' })).status, 202);
+    await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    assert.equal(calls, 2);
   } finally { await t.close(); }
 });

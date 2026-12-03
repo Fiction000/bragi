@@ -70,3 +70,14 @@ test('a failing agent shows the error and 再試行 brings the judgments', async
   await page.getByRole('button', { name: '再試行' }).click();
   await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
 });
+
+test('a finish without judgments offers 判断を探す instead of waiting forever', async ({ page }) => {
+  await editAndFinish(page);
+  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
+  const run = (await (await fetch(`${origin}/api/dashboard`)).json()).drafts.find(d => d.slug === 'editing-sample').editorRuns[0];
+  await rm(path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json'));
+  await page.goto(`${origin}/r/${run.key}/`);
+  await expect(page.getByText('この確定では、まだ判断を探していません。')).toBeVisible();
+  await page.getByRole('button', { name: '判断を探す' }).click();
+  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
+});

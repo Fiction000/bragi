@@ -64,3 +64,17 @@ test('parseDistillOutput: drops what it cannot trust instead of failing the whol
 test('parseDistillOutput: output that is not JSON is an error', () => {
   assert.throws(() => parseDistillOutput('I could not find anything.', { pairIds: [], knownIds: [] }), /JSON/);
 });
+
+test('prompt: text from the article is inserted as it is, even with $& or a {placeholder} in it', () => {
+  const pairs = editPairs('価格は $& と {notes} を含む。\n', '価格は $$ と {pairs} を含む。\n');
+  const prompt = buildDistillPrompt({ pairs, known: [{ id: 'D-1', status: 'active', scope: 'global', medium: null, body: '{slug} は書かない。' }], slug: 's', medium: 'エッセイ', notes: ["$' を残す"] });
+  assert.ok(prompt.includes('before: 価格は $& と {notes} を含む。'), 'before');
+  assert.ok(prompt.includes('after: 価格は $$ と {pairs} を含む。'), 'after');
+  assert.ok(prompt.includes('{slug} は書かない。'), 'known');
+  assert.ok(prompt.includes("- $' を残す"), 'notes');
+});
+
+test('parse: prose with a brace before the JSON; a repeated recurrence id is kept once', () => {
+  const out = parseDistillOutput('見たのは {E00} です。\n{"candidates":[],"recurrence":[{"id":"D-1","evidence":["E00"]},{"id":"D-1","evidence":["E00"]}]}', { pairIds: ['E00'], knownIds: ['D-1'] });
+  assert.deepEqual(out.recurrence, [{ id: 'D-1', evidence: ['E00'] }]);
+});

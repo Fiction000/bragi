@@ -78,14 +78,17 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
 
 /**
  * Start distilling in the background (one at a time per target). Resolves once "working" is on disk, so a read right
- * after never sees the previous result; false when one is already running.
+ * after never sees the previous result; false when one is already running, or with unlessDone when a run finished
+ * between the caller's read and this start (checked while holding the slot).
  */
-export async function startDistill(options) {
+export async function startDistill({ unlessDone = false, ...options }) {
   const file = fileFor(options.runDir, options.target.id);
   if (running.has(file)) return false;
   running.set(file, null);
-  try { await writeJson(file, { status: 'working', draft: options.draft, startedAt: new Date().toISOString() }); }
-  catch (e) { running.delete(file); throw e; }
+  try {
+    if (unlessDone && (await readJson(file))?.status === 'done') { running.delete(file); return false; }
+    await writeJson(file, { status: 'working', draft: options.draft, startedAt: new Date().toISOString() });
+  } catch (e) { running.delete(file); throw e; }
   running.set(file, distill({ ...options, file })
     .catch(error => console.error('judgments: could not save the result', error))
     .finally(() => running.delete(file)));
@@ -116,7 +119,7 @@ export const claudeArgs = model => ['-p', ...(model ? ['--model', model] : []), 
 /** cmd.exe joins arguments with spaces and drops empty ones: quote anything that is not a plain word. */
 export const forWindowsShell = args => args.map(a => (/^[\w\-.:/\\=]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`));
 
-export function claudeCliAgent({ command = process.env.BRAGI_CLAUDE_BIN || 'claude', model = process.env.BRAGI_DISTILL_MODEL || '', args, timeoutMs = 300_000 } = {}) {
+export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs = 300_000 } = {}) {
   const argv = args ?? claudeArgs(model);
   // On Windows the CLI is usually a .cmd shim, which Node only starts through cmd.exe; a real .exe is started directly.
   const shell = process.platform === 'win32' && !/\.exe$/i.test(command);
@@ -129,7 +132,9 @@ export function claudeCliAgent({ command = process.env.BRAGI_CLAUDE_BIN || 'clau
       ? spawn(forWindowsShell([command])[0], forWindowsShell(argv), { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, shell: true })
       : spawn(command, argv, { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined });
     let stdout = '', stderr = '';
-    const timer = setTimeout(() => { child.kill(); done(reject, new Error('the agent took too long')); }, timeoutMs);
+    // Through cmd.exe, child.kill() would stop only cmd.exe and leave the CLI running: end the whole tree.
+    const stop = () => (shell ? spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill()) : child.kill());
+    const timer = setTimeout(() => { stop(); done(reject, new Error('the agent took too long')); }, timeoutMs);
     child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stderr += d; });
     // A CLI that exits before reading the prompt breaks the pipe; the exit code below says why.
@@ -148,5 +153,5 @@ export function claudeCliAgent({ command = process.env.BRAGI_CLAUDE_BIN || 'clau
 }
 
 export function distillFromEnv(env = process.env) {
-  return env.BRAGI_DISTILL === 'claude' ? claudeCliAgent() : null;
+  return env.BRAGI_DISTILL === 'claude' ? claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '' }) : null;
 }

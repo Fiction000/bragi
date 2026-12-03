@@ -37,7 +37,6 @@ async function knownFor(ledgerDir, proposalsDir, medium, draft) {
 
 async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, proposalsDir, agent, sourceMarkdown, finalMarkdown, notes }) {
   const startedAt = new Date().toISOString();
-  await writeJson(file, { status: 'working', draft, startedAt });
   try {
     const pairs = editPairs(sourceMarkdown, finalMarkdown);
     const byId = new Map(pairs.map(p => [p.id, p]));
@@ -69,12 +68,17 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
   }
 }
 
-/** Start distilling in the background (one at a time per target). Returns false when it is off or already running. */
-export function startDistill(options) {
+/**
+ * Start distilling in the background (one at a time per target). Resolves once "working" is on disk, so a read right
+ * after never sees the previous result; false when one is already running.
+ */
+export async function startDistill(options) {
   const file = fileFor(options.runDir, options.target.id);
   if (running.has(file)) return false;
-  const job = distill({ ...options, file }).finally(() => running.delete(file));
-  running.set(file, job);
+  running.set(file, null);
+  try { await writeJson(file, { status: 'working', draft: options.draft, startedAt: new Date().toISOString() }); }
+  catch (e) { running.delete(file); throw e; }
+  running.set(file, distill({ ...options, file }).finally(() => running.delete(file)));
   return true;
 }
 

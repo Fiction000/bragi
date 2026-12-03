@@ -317,7 +317,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     if (saved && saved.status !== 'failed') return response(res, 409, { status: saved.status });
     const draft = await currentDraft(runDir, target);
     if (!draft.finished) return response(res, 409, { error: 'Not finished' });
-    const started = startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown: (await readSource(target)).body, finalMarkdown: draft.state.markdown, notes: draft.state.notes });
+    const started = await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown: (await readSource(target)).body, finalMarkdown: draft.state.markdown, notes: draft.state.notes });
     return response(res, started ? 202 : 409, { status: 'working' });
   }
   if (req.method === 'POST' && match[2] === 'finish') {
@@ -330,7 +330,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     const record = { id, finishedAt: new Date().toISOString(), sourceSha256: createHash('sha256').update(src.raw).digest('hex'), finalSha256: createHash('sha256').update(src.front + draft.state.markdown).digest('hex'), changedBlocks: changedCount(sourceMarkdown, draft.state.markdown), notes: draft.state.notes.length, unchanged: sourceMarkdown === draft.state.markdown };
     if (!await atomicWriteOnce(finishFiles.finished, JSON.stringify(record, null, 2) + '\n')) return response(res, 409, { error: 'Already finished' });
     const jo = reviewOptions.judgments;
-    if (jo) startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes });
+    // The finish is already saved; distilling is extra and must never turn it into an error.
+    if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
     if (webhookEnabled) {
       const outbox = await createFinishedEvent({ runDir, target, runId, record, eventId: randomUUID() });
       void sendOutboxEvent({ file: outbox.file ?? path.join(finishFiles.dir, 'finished-event.json'), url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch }).catch(() => {});

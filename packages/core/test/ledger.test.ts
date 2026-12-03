@@ -140,3 +140,15 @@ test('ledger: retiring a file that carries Vault metadata changes only the statu
     assert.equal(await readFile(path.join(dir, vaultFile), 'utf8'), text.replace('status: active\n', 'status: retired\nretired_at: 2026-11-19\n'));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('ledger: retiring a CRLF file keeps every line ending CRLF', async () => {
+  const dir = await tmpdir();
+  try {
+    const text = (await readFile(path.join(vaultFixture, vaultFile), 'utf8')).replace(/\r?\n/g, '\r\n');
+    await writeFile(path.join(dir, vaultFile), text);
+    await retireDecision(dir, 'D-2026-11-16-vault-q01', '2026-11-19');
+    const written = await readFile(path.join(dir, vaultFile), 'utf8');
+    assert.equal(written, text.replace('status: active\r\n', 'status: retired\r\nretired_at: 2026-11-19\r\n'));
+    assert.doesNotMatch(written, /[^\r]\n/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

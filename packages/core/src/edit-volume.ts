@@ -258,8 +258,9 @@ export async function getEditVolume(dir: string): Promise<EditVolumeReport> {
     if (path.basename(editorDir) !== 'editor' || path.basename(path.dirname(editorDir)) !== '05_final') warnings.push(`finished.json の置き場所が <run>/05_final/editor/<id>/ ではないので数えません: ${path.relative(root, file)}`);
     else runs.add(run);
   }
-  for (const run of [...runs].sort((x, y) => path.relative(root, x).localeCompare(path.relative(root, y)))) {
-    const label = path.relative(root, run) || path.basename(root);
+  const rel = (run: string) => path.relative(root, run).split(path.sep).join('/');
+  for (const run of [...runs].sort((x, y) => rel(x).localeCompare(rel(y)))) {
+    const label = rel(run) || path.basename(root);
     try { results.push(...(await measureRun(run, label))); } catch (e) { warnings.push(`${label}: ${(e as Error).message}`); }
   }
   return { root, results, warnings, note: EDIT_VOLUME_NOTE };

@@ -60,7 +60,7 @@ test('片付け: POST /api/drafts/archive flags one article and only its overrid
 
     assert.equal((await post({ slug: 'writing-sample', archived: true })).status, 200);
     const changed = (await snapshot(t.drafts)).filter(l => !before.includes(l));
-    assert.deepEqual(changed.map(l => path.relative(t.drafts, l.split(' ')[0])), ['writing-sample/status.override.json']);
+    assert.deepEqual(changed.map(l => path.relative(t.drafts, l.split(' ')[0]).split(path.sep).join('/')), ['writing-sample/status.override.json']);
     const by = Object.fromEntries((await (await t.api('/api/dashboard')).json()).drafts.map(d => [d.slug, d]));
     assert.equal(by['writing-sample'].archived, true);
     assert.equal(by['editing-sample'].archived, false);

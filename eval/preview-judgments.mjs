@@ -10,7 +10,7 @@ const port = Number(process.argv[2] ?? 4391);
 const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-preview-'));
 const drafts = path.join(tmp, 'drafts'), led = path.join(tmp, 'ledger'), prop = path.join(tmp, 'proposals');
 await cp(path.resolve('packages/core/test/fixtures/drafts'), drafts, { recursive: true });
-await writeFile(path.join(drafts, 'editing-sample/editor-run/05_final/e.md'), '## TL;DR\n\n明治の訳詩集を三冊選んで読む。\n\n辞典の説明では、66人の詩人による340篇を収めた訳詩集とされています。\n\n訳詩集は編んだ人の目的で中身が大きく変わる。\n\n篇数の多さで優劣を比べるよりも、編んだ目的に目を向けるほうが、役割をつかみやすくなります。\n');
+await writeFile(path.join(drafts, 'editing-sample/editor-run/05_final/e.md'), '## TL;DR\n\n昭和の時刻表を三冊選んで読む。\n\n辞典の説明では、12社の340路線を収めた時刻表とされています。\n\n時刻表は編んだ人の目的で中身が大きく変わる。\n\n路線の多さで優劣を比べるよりも、編んだ目的に目を向けるほうが、役割をつかみやすくなります。\n');
 await createDecision(led, { id: 'D-2026-11-16-pages-q01', scope: 'global', kind: 'phrasing', status: 'active', decided_by: '著者', decided_at: '2026-11-16', source: 'synthetic', body: 'ページ番号を本文に書かない。' });
 await proposeDecision(prop, led, { slug: 'no-negation-tail', proposed_by: 'Bragi', scope: 'medium', medium: 'エッセイ', kind: 'phrasing', source: 'synthetic', body: '事実を示したあとに「〜に絞ることはできません」のような打ち消しの一文を足さない。' }, '2026-11-15');
 const answer = {

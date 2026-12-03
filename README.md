@@ -66,7 +66,7 @@ Nothing is found by a built-in path. Point Bragi at your folders with environmen
 | `BRAGI_AUTHOR` | `author` | what the deciding person is called in labels and in `decided_by` | `著者` |
 | `BRAGI_TIMEZONE` | | IANA time zone for the dates written into files | the machine's |
 | `BRAGI_DISTILL` | | `claude` turns on judgments from your edits after a finish (Claude Code CLI); environment only | off |
-| `BRAGI_DISTILL_MODEL` | | the model for `BRAGI_DISTILL=claude` | `sonnet` |
+| `BRAGI_DISTILL_MODEL` | | the model for `BRAGI_DISTILL=claude` | the CLI's default |
 | | `stageLabels` | names of the stages; `{author}` is replaced by the author | see below |
 
 A relative path is resolved against the vault; an absolute path stands alone. With nothing configured, `bragi` exits 1 and says which setting is missing.

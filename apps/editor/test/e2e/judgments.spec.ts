@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createDecision, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../../server.mjs';
 
-const SOURCE = '## TL;DR\n\n明治の訳詩集を三冊選んで読む。\n\n辞典の説明では、340篇を収めた訳詩集とされています。\n\n訳詩集は編んだ人の目的で中身が変わる。\n\n単一の完成年に絞ることはできません。\n';
+const SOURCE = '## TL;DR\n\n昭和の時刻表を三冊選んで読む。\n\n辞典の説明では、340路線を収めた時刻表とされています。\n\n時刻表は編んだ人の目的で中身が変わる。\n\n単一の完成年に絞ることはできません。\n';
 const answer = {
   candidates: [
     { scope: 'medium', kind: 'phrasing', rule: '要点まとめの見出しは「TL;DR」とせず「この記事でわかること」と書く。', why: '見出しを日本語に直していた。', evidence: ['E00'] },
@@ -34,7 +34,7 @@ async function editAndFinish(page) {
   const run = (await (await fetch(`${origin}/api/dashboard`)).json()).drafts.find(d => d.slug === 'editing-sample').editorRuns[0];
   const base = `${origin}/r/${run.key}`;
   const first = await (await fetch(`${base}/api/drafts/editing-v1`)).json();
-  const markdown = SOURCE.replace('## TL;DR', '## この記事でわかること').replace('辞典の説明では、340篇を収めた訳詩集とされています。', '340篇を収めた訳詩集となっています。').replace('\n\n単一の完成年に絞ることはできません。', '').trimEnd();
+  const markdown = SOURCE.replace('## TL;DR', '## この記事でわかること').replace('辞典の説明では、340路線を収めた時刻表とされています。', '340路線を収めた時刻表となっています。').replace('\n\n単一の完成年に絞ることはできません。', '').trimEnd();
   const put = await fetch(`${base}/api/drafts/editing-v1`, { method: 'PUT', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ state: { markdown, notes: [] }, baseRevision: first.revision }) });
   expect(put.status).toBe(200);
   await page.goto(`${base}/`);

@@ -27,11 +27,11 @@ const pairs = [
   { id: 'E00', before: '## TL;DR', after: '## この記事でわかること' },
   { id: 'E01', before: '単一の完成年を1点に絞ることはできません。', after: '' },
 ];
-const known = [{ id: 'P-2026-11-15-no-negation-tail', status: 'pending', scope: 'medium', medium: '詩と詩人', body: '打ち消しの一文を足さない。' }];
+const known = [{ id: 'P-2026-11-15-no-negation-tail', status: 'pending', scope: 'medium', medium: 'エッセイ', body: '打ち消しの一文を足さない。' }];
 
 test('buildDistillPrompt: carries every pair id, the known judgments and the allowed kinds', () => {
-  const prompt = buildDistillPrompt({ pairs, notes: ['見出しは日本語で'], known, slug: 'meiji-hub', medium: '詩と詩人' });
-  for (const s of ['[E00]', '[E01]', 'P-2026-11-15-no-negation-tail', 'meiji-hub', '詩と詩人', 'phrasing', 'structure', '見出しは日本語で']) assert.ok(prompt.includes(s), s);
+  const prompt = buildDistillPrompt({ pairs, notes: ['見出しは日本語で'], known, slug: 'timetable-hub', medium: 'エッセイ' });
+  for (const s of ['[E00]', '[E01]', 'P-2026-11-15-no-negation-tail', 'timetable-hub', 'エッセイ', 'phrasing', 'structure', '見出しは日本語で']) assert.ok(prompt.includes(s), s);
 });
 
 test('parseDistillOutput: keeps valid candidates and recurrence, reads JSON inside prose', () => {

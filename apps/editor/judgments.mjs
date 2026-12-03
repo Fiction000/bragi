@@ -96,11 +96,11 @@ export const judgmentsProposalsDir = (ledgerDir, proposalsDir) => proposalsDir ?
 
 /**
  * The Claude Code CLI as the agent: one isolated call (no settings, MCP, skills or tools), prompt on stdin.
- * BRAGI_DISTILL=claude turns it on; BRAGI_DISTILL_MODEL picks the model (default sonnet).
+ * BRAGI_DISTILL=claude turns it on; BRAGI_DISTILL_MODEL picks the model (default: the CLI's own).
  */
-export function claudeCliAgent({ command = process.env.BRAGI_CLAUDE_BIN || 'claude', model = process.env.BRAGI_DISTILL_MODEL || 'sonnet', timeoutMs = 300_000 } = {}) {
+export function claudeCliAgent({ command = process.env.BRAGI_CLAUDE_BIN || 'claude', model = process.env.BRAGI_DISTILL_MODEL || '', timeoutMs = 300_000 } = {}) {
   return prompt => new Promise((resolve, reject) => {
-    const child = spawn(command, ['-p', '--model', model, '--output-format', 'json', '--max-turns', '1', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands', '--system-prompt', 'Return only the JSON the user asks for.'], { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, shell: process.platform === 'win32' });
+    const child = spawn(command, ['-p', ...(model ? ['--model', model] : []), '--output-format', 'json', '--max-turns', '1', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands', '--system-prompt', 'Return only the JSON the user asks for.'], { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, shell: process.platform === 'win32' });
     let stdout = '', stderr = '';
     const timer = setTimeout(() => { child.kill(); reject(new Error('the agent took too long')); }, timeoutMs);
     child.stdout.on('data', d => { stdout += d; });

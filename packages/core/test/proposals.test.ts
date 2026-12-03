@@ -194,8 +194,8 @@ test('adopt: one new ledger file and one changed proposal file (status lines onl
 test('adopt: the person can widen or narrow the scope when adopting; the decision gets the scope they chose', async () => {
   const t = await setup();
   try {
-    await proposeDecision(t.proposals, t.ledger, input({ slug: 'tldr', scope: 'medium', medium: '詩と詩人', draft: null, kind: 'phrasing', body: '「TL;DR」とせず「この記事でわかること」と書く。' }), NOW);
-    await proposeDecision(t.proposals, t.ledger, input({ slug: 'pages', scope: 'medium', medium: '詩と詩人', draft: null, kind: 'phrasing', body: 'ページ番号を本文に書かない。' }), NOW);
+    await proposeDecision(t.proposals, t.ledger, input({ slug: 'tldr', scope: 'medium', medium: 'エッセイ', draft: null, kind: 'phrasing', body: '「TL;DR」とせず「この記事でわかること」と書く。' }), NOW);
+    await proposeDecision(t.proposals, t.ledger, input({ slug: 'pages', scope: 'medium', medium: 'エッセイ', draft: null, kind: 'phrasing', body: 'ページ番号を本文に書かない。' }), NOW);
     await proposeDecision(t.proposals, t.ledger, input({ slug: 'narrow', scope: 'global', draft: null, kind: 'phrasing', body: 'この記事だけの判断。' }), NOW);
     const g = await adoptProposal(t.proposals, t.ledger, 'P-2026-11-21-tldr', '2026-11-22', '著者', { scope: 'global' });
     assert.deepEqual([g.decision.meta.scope, g.decision.meta.medium, g.decision.meta.draft], ['global', null, null]);

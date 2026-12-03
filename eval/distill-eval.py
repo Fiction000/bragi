@@ -7,8 +7,8 @@ Data lives outside the repo (it is the writer's unpublished text); pass its fold
 import json, re, subprocess, sys, pathlib, concurrent.futures as cf
 
 DATA = pathlib.Path(sys.argv[1])
-MODEL = sys.argv[2] if len(sys.argv) > 2 else "sonnet"
-OUT = DATA / f"run-{MODEL}.json"
+MODEL = sys.argv[2] if len(sys.argv) > 2 else ""
+OUT = DATA / f"run-{MODEL or 'default'}.json"
 
 PROMPT = """あなたは書き手の編集エージェントです。書き手が記事を確定しました。下の「直し」は、エージェントが書いた下書き（before）を書き手が自分で直した結果（after）です。
 
@@ -57,7 +57,7 @@ def fmt_ledger(items):
 
 def ask(prompt):
     # Isolated call: no settings, MCP, skills or tools, so the eval measures the prompt and nothing else.
-    r = subprocess.run(["claude", "-p", "--model", MODEL, "--output-format", "json", "--max-turns", "1", "--tools", "",
+    r = subprocess.run(["claude", "-p", *(["--model", MODEL] if MODEL else []), "--output-format", "json", "--max-turns", "1", "--tools", "",
                         "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
                         "--system-prompt", "Return only the JSON the user asks for."],
                        input=prompt, capture_output=True, text=True, timeout=600, cwd="/tmp")

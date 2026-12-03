@@ -25,6 +25,13 @@ function inside(parent, child) {
   return child === parent || child.startsWith(parent + path.sep);
 }
 
+// Windows cannot fsync a directory (EPERM); NTFS journals the rename itself.
+async function syncDir(dir) {
+  if (process.platform === 'win32') return;
+  const handle = await fs.open(dir, 'r');
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
 async function atomicWrite(file, contents) {
   const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   const handle = await fs.open(temp, 'wx', 0o600);
@@ -35,8 +42,7 @@ async function atomicWrite(file, contents) {
     await handle.close();
   }
   await fs.rename(temp, file);
-  const dir = await fs.open(path.dirname(file), 'r');
-  try { await dir.sync(); } finally { await dir.close(); }
+  await syncDir(path.dirname(file));
 }
 
 async function atomicWriteOnce(file, contents) {
@@ -56,8 +62,7 @@ async function atomicWriteOnce(file, contents) {
     throw error;
   }
   await fs.unlink(temp);
-  const dir = await fs.open(path.dirname(file), 'r');
-  try { await dir.sync(); } finally { await dir.close(); }
+  await syncDir(path.dirname(file));
   return true;
 }
 

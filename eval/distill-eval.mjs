@@ -12,7 +12,7 @@ import { claudeCliAgent } from '../apps/editor/judgments.mjs';
 
 const [data, model = ''] = process.argv.slice(2);
 if (!data) { console.error('usage: node eval/distill-eval.mjs <data-dir> [model]'); process.exit(2); }
-const out = path.join(data, `run-${model || 'default'}.json`);
+const out = path.join(data, `run-${(model || 'default').replace(/[^\w.-]/g, '_')}.json`);
 const agent = claudeCliAgent({ command: process.env.BRAGI_CLAUDE_BIN || 'claude', model, timeoutMs: 600_000 });
 
 const pairs = JSON.parse(await readFile(path.join(data, 'edit-pairs.json'), 'utf8'));

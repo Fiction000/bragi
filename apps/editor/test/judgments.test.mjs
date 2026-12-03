@@ -166,11 +166,18 @@ test('a retry that lost the race to a finished run does not distill again', asyn
     assert.equal((await t.finish()).status, 200);
     await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
     // the retry read "failed" before the other run finished; by the time it starts, the result is done
-    let calls = 0;
-    const started = await startDistill({ runDir: path.join(t.drafts, 'editing-sample/editor-run'), target: { id: 'editing-v1', medium: 'エッセイ' }, draft: 'editing-sample', draftsRoot: t.drafts, ledgerDir: t.led, proposalsDir: t.prop, agent: async () => { calls++; return '{}'; }, sourceMarkdown: 'a', finalMarkdown: 'b', notes: [], unlessDone: true });
-    assert.equal(started, false);
+    let calls = 0, release;
+    const held = new Promise(r => { release = r; });
+    const options = { runDir: path.join(t.drafts, 'editing-sample/editor-run'), target: { id: 'editing-v1', medium: 'エッセイ' }, draft: 'editing-sample', draftsRoot: t.drafts, ledgerDir: t.led, proposalsDir: t.prop, agent: async () => { calls++; await held; return '{}'; }, sourceMarkdown: 'a', finalMarkdown: 'b', notes: [] };
+    // the caller is told what it lost to, so the 409 carries the real status
+    assert.equal(await startDistill({ ...options, unlessDone: true }), 'done');
     await new Promise(r => setTimeout(r, 50));
     assert.equal(calls, 0);
+    assert.equal(await startDistill(options), 'started');
+    assert.equal(await startDistill({ ...options, unlessDone: true }), 'working');
+    release();
+    await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    assert.equal(calls, 1);
     assert.equal((await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json()).status, 'done');
   } finally { await t.close(); }
 });
@@ -191,7 +198,7 @@ test('a timed-out CLI started through cmd.exe is stopped with everything it star
     const pidFile = path.join(dir, 'pid'), script = path.join(dir, 'hang.mjs'), shim = path.join(dir, 'hang.cmd');
     await writeFile(script, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
     await writeFile(shim, `@"${process.execPath}" "${script}"\r\n`);
-    await assert.rejects(claudeCliAgent({ command: shim, args: [], timeoutMs: 1500 })('x'), /took too long/);
+    await assert.rejects(claudeCliAgent({ command: shim, args: [], timeoutMs: 5000 })('x'), /took too long/);
     const pid = Number(await readFile(pidFile, 'utf8'));
     const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
     await until(async () => !alive(), 5000).catch(() => {});

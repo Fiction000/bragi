@@ -78,21 +78,21 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
 
 /**
  * Start distilling in the background (one at a time per target). Resolves once "working" is on disk, so a read right
- * after never sees the previous result; false when one is already running, or with unlessDone when a run finished
- * between the caller's read and this start (checked while holding the slot).
+ * after never sees the previous result. Returns 'started', or why not: 'working' when one is already running, 'done'
+ * with unlessDone when a run finished between the caller's read and this start (checked while holding the slot).
  */
 export async function startDistill({ unlessDone = false, ...options }) {
   const file = fileFor(options.runDir, options.target.id);
-  if (running.has(file)) return false;
+  if (running.has(file)) return 'working';
   running.set(file, null);
   try {
-    if (unlessDone && (await readJson(file))?.status === 'done') { running.delete(file); return false; }
+    if (unlessDone && (await readJson(file))?.status === 'done') { running.delete(file); return 'done'; }
     await writeJson(file, { status: 'working', draft: options.draft, startedAt: new Date().toISOString() });
   } catch (e) { running.delete(file); throw e; }
   running.set(file, distill({ ...options, file })
     .catch(error => console.error('judgments: could not save the result', error))
     .finally(() => running.delete(file)));
-  return true;
+  return 'started';
 }
 
 /** The saved result with each candidate's current proposal status (pending / adopted / rejected). */
@@ -133,7 +133,7 @@ export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs
       : spawn(command, argv, { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined });
     let stdout = '', stderr = '';
     // Through cmd.exe, child.kill() would stop only cmd.exe and leave the CLI running: end the whole tree.
-    const stop = () => (shell ? spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill()) : child.kill());
+    const stop = () => (shell && child.pid ? spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill()) : child.kill());
     const timer = setTimeout(() => { stop(); done(reject, new Error('the agent took too long')); }, timeoutMs);
     child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stderr += d; });

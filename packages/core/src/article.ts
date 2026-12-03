@@ -8,6 +8,7 @@
 import { promises as fs } from 'node:fs';
 import { parse } from 'yaml';
 import { z } from 'zod';
+import { summarizeError } from './ledger.ts';
 import { prUrl, type PrRef } from './pr.ts';
 
 export const repoSchema = z.string().regex(/^[\w.-]+\/[\w.-]+$/, 'repo is owner/name');
@@ -52,7 +53,7 @@ export async function readArticleYaml(file: string): Promise<{ record: ArticleRe
     const fields = articleYamlSchema.parse(parse(text) ?? {});
     return { ...resolveRecord(fields), medium: fields.medium ?? null };
   } catch (e) {
-    return { record: { repo: null, branch: null, prs: [] }, medium: null, problems: [`article.yaml を読めなかった（無視して推測に戻る）: ${String((e as Error).message).split('\n')[0].slice(0, 140)}`] };
+    return { record: { repo: null, branch: null, prs: [] }, medium: null, problems: [`article.yaml を読めなかった（無視して推測に戻る）: ${summarizeError(e)}`] };
   }
 }
 

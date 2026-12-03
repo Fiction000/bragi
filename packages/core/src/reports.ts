@@ -8,6 +8,7 @@
 //             bullets  Q01（E01・label）: title  /  - 根拠: …  - 決めること: …  - 選択肢: A) … B) …  - 推奨案: A
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { summarizeError } from './ledger.ts';
 import { loadDraftsIndex } from './drafts-index.ts';
 import { reportStatus } from './scan.ts';
 
@@ -201,7 +202,7 @@ export async function listReportFiles(root: string, indexFile?: string | null): 
         }
       }
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') warnings.push(`drafts.index.yaml を読めなかった（無視）: ${String((e as Error).message).split('\n')[0].slice(0, 120)}`);
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') warnings.push(`drafts.index.yaml を読めなかった（無視）: ${summarizeError(e)}`);
     }
   }
   const unowned: string[] = [];
@@ -220,7 +221,7 @@ export async function readReports(files: ReportFile[]): Promise<{ parsed: Parsed
       if (st.size > MAX_REPORT_BYTES) { warnings.push(`${r.slug}/${r.name}: 大きすぎるので読まなかった`); continue; }
       parsed.push(parseReport(await fs.readFile(r.file, 'utf8'), r.slug, r.name));
     } catch (e) {
-      warnings.push(`${r.slug}/${r.name}: 読めなかった（${(e as Error).message.split('\n')[0].slice(0, 100)}）`);
+      warnings.push(`${r.slug}/${r.name}: 読めなかった（${summarizeError(e)}）`);
     }
   }
   return { parsed, warnings };

@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { t } from './i18n';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
 type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
@@ -18,7 +19,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const [stale, setStale] = useState(false);
   const [focusedFinding, setFocusedFinding] = useState('');
   const findingNodes = useRef(new Map<string, HTMLElement>());
-  // 「この節をレビュー」 beside a heading picks that section, then starts a review once we know it has none yet.
+  // The "review this section" trigger beside a heading picks that section, then starts a review once we know it has none yet.
   const pendingStart = useRef('');
   // Bumped by every start(); a /session answer that predates a start is stale and must not overwrite or restart it.
   const startGen = useRef(0);
@@ -62,7 +63,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const request = async (route: string, body?: unknown) => {
     const response = await fetch(url(route), body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(data.error || 'レビューに接続できません'), { status: response.status, code: data.code });
+    if (!response.ok) throw Object.assign(new Error(data.error || t('review.connectFailed')), { status: response.status, code: data.code });
     return data;
   };
   useEffect(() => { let live = true; setSections([]); setSectionId(''); setSession(null); setStale(false); setAnswers({}); setMessage(''); fetch(url('/enabled')).then(response => response.json()).then(data => { if (live) setEnabled(data.enabled); }).catch(() => { if (live) setEnabled(false); }); return () => { live = false; }; }, [apiBase, targetId]);
@@ -70,9 +71,9 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     if (!enabled) return;
     let live = true;
     fetch(url('/sections')).then(async response => {
-      if (!response.ok) throw new Error('節を読み込めません');
+      if (!response.ok) throw new Error(t('review.sectionsFailed'));
       const data = await response.json();
-      if (!Array.isArray(data.sections) || typeof data.revision !== 'string') throw new Error('節の応答が不正です');
+      if (!Array.isArray(data.sections) || typeof data.revision !== 'string') throw new Error(t('review.sectionsInvalid'));
       if (live) setSections(data.sections);
     }).catch(() => { if (live) setSections([]); });
     return () => { live = false; };
@@ -165,15 +166,15 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     startGen.current += 1; pendingStart.current = '';
     setError(''); setBusy(true);
     try {
-      if (!await save()) throw new Error('本文を保存してからレビューを始めてください');
+      if (!await save()) throw new Error(t('review.saveFirstStart'));
       if (identity.current.targetId !== target || identity.current.sectionId !== selected.section_id) return;
       const draftResponse = await fetch(`${apiBase}/api/drafts/${target}`);
-      if (!draftResponse.ok) throw new Error('保存済みの本文を読み込めません');
+      if (!draftResponse.ok) throw new Error(t('review.savedLoadFailed'));
       const saved = await draftResponse.json();
       const sectionResponse = await request('/sections');
       const savedSections = sectionResponse.sections as Section[];
       if (identity.current.targetId !== target || identity.current.sectionId !== selected.section_id) return;
-      if (sectionResponse.revision !== saved.revision || !savedSections.some(item => item.section_id === selected.section_id)) throw new Error('節の構成が変わりました。最新版から選び直してください');
+      if (sectionResponse.revision !== saved.revision || !savedSections.some(item => item.section_id === selected.section_id)) throw new Error(t('review.sectionsChanged'));
       const started = await request('/start', { sectionId: selected.section_id, baseRevision: saved.revision });
       if (identity.current.targetId === target && identity.current.sectionId === selected.section_id) { setSession(started); setStale(false); }
     } catch (e) { setError((e as Error).message); }
@@ -185,7 +186,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     if (busy) return;
     setError(''); setBusy(true); onApplyBusyChange(true);
     try {
-      if (!await save()) throw new Error('本文を保存してから採用してください');
+      if (!await save()) throw new Error(t('review.saveFirstApply'));
       if (identity.current.targetId !== target || identity.current.sectionId !== selected) return;
       const result = await request(`/${session!.id}/apply`, { findingId: finding.finding_id });
       if (identity.current.targetId !== target || identity.current.sectionId !== selected) return;
@@ -231,25 +232,25 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   // Phones and iPad: with nothing to look at, the bottom bar stays away (start a review from ⋯ instead).
   const running = Boolean(session && ['queued', 'running', 'in_progress'].includes(session.status));
   const empty = at < 0 && pendingPreviews.length === 0 && !running && !stale && !error;
-  const notice = handledNotice && createPortal(<p className="review-handled-notice" role="status">この節の指摘は、すべて処理しました。</p>, document.body);
-  return <>{notice}<aside className={`review-panel${mobileOpen ? ' is-open' : ''}${at >= 0 ? ' has-focus' : ''}${empty ? ' is-empty' : ''}`} aria-label="エージェントレビュー">
-    <div className="review-sheet-peek"><span>{at >= 0 ? <>この節の指摘 <span className="review-position">{at + 1} / {findings.length}</span></> : <>レビュー {pendingPreviews.length}件</>}</span>{at >= 0 ? <><button type="button" aria-label="前の指摘" disabled={at === 0} onClick={() => step(-1)}>‹</button><button type="button" aria-label="次の指摘" disabled={at === findings.length - 1} onClick={() => step(1)}>›</button></> : pendingPreviews.length > 0 && <button type="button" onClick={focusNext}>次へ</button>}<button type="button" className="review-expand" aria-label={mobileOpen ? 'レビューを閉じる' : 'レビューを開く'} onClick={() => onMobileOpenChange(!mobileOpen)}>{mobileOpen ? '×' : '開く'}</button></div>
-    <header><span>節レビュー</span><button className="review-close" type="button" aria-label="レビューを閉じる" onClick={() => onMobileOpenChange(false)}>×</button><label>対象の節<select aria-label="レビューする節" value={section.section_id} disabled={busy} onChange={event => { pendingStart.current = ''; setSectionId(event.target.value); }}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
-    {!session && <button type="button" className="review-start" disabled={busy || !sessionLoaded} onClick={() => void start()}>この節をレビュー</button>}
-    {session && <><div className="review-meta">基準版 {session.id.slice(0, 8)} · {session.status}</div>
-      {!stale && session.result?.state === 'valid' && <nav className="review-navigation" aria-label="提案ナビゲーション"><button type="button" disabled={!pendingPreviews.length} onClick={focusNext}>次へ</button></nav>}
-      {(['failed', 'cancelled', 'interrupted', 'discarded'].includes(session.status) || session.result?.state === 'invalid') && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>最新版で再レビュー</button>}
-      {['queued', 'running', 'in_progress'].includes(session.status) && <p className="review-progress" role="status">レビューを生成中<br />指摘を受け取っています…</p>}
-      {session.result?.state === 'invalid' && <p role="alert">形式が合わないため、提案を採用できません。</p>}
-      {session.result?.state === 'failed' && <p role="alert">レビューに失敗しました。もう一度開始してください。</p>}
-      {stale && <div className="review-stale"><strong>節が更新されています</strong><p>この案は適用できません。</p><button disabled={busy} onClick={() => void start()}>最新版で再レビュー</button><button disabled={busy} onClick={() => void discardAll()}>この案を捨てる</button></div>}
+  const notice = handledNotice && createPortal(<p className="review-handled-notice" role="status">{t('review.allHandled')}</p>, document.body);
+  return <>{notice}<aside className={`review-panel${mobileOpen ? ' is-open' : ''}${at >= 0 ? ' has-focus' : ''}${empty ? ' is-empty' : ''}`} aria-label={t('review.aria')}>
+    <div className="review-sheet-peek"><span>{at >= 0 ? <>{t('review.peek')} <span className="review-position">{at + 1} / {findings.length}</span></> : <>{t('review.pending', { n: pendingPreviews.length })}</>}</span>{at >= 0 ? <><button type="button" aria-label={t('review.prev')} disabled={at === 0} onClick={() => step(-1)}>‹</button><button type="button" aria-label={t('review.next')} disabled={at === findings.length - 1} onClick={() => step(1)}>›</button></> : pendingPreviews.length > 0 && <button type="button" onClick={focusNext}>{t('action.next')}</button>}<button type="button" className="review-expand" aria-label={t(mobileOpen ? 'review.close' : 'review.open')} onClick={() => onMobileOpenChange(!mobileOpen)}>{mobileOpen ? '×' : t('action.open')}</button></div>
+    <header><span>{t('review.title')}</span><button className="review-close" type="button" aria-label={t('review.close')} onClick={() => onMobileOpenChange(false)}>×</button><label>{t('review.sectionLabel')}<select aria-label={t('review.sectionSelect')} value={section.section_id} disabled={busy} onChange={event => { pendingStart.current = ''; setSectionId(event.target.value); }}>{sections.map((item, index) => <option key={item.section_id} value={item.section_id}>{index + 1}. {item.heading}</option>)}</select></label></header>
+    {!session && <button type="button" className="review-start" disabled={busy || !sessionLoaded} onClick={() => void start()}>{t('review.start')}</button>}
+    {session && <><div className="review-meta">{t('review.base', { id: session.id.slice(0, 8), status: session.status })}</div>
+      {!stale && session.result?.state === 'valid' && <nav className="review-navigation" aria-label={t('review.navigation')}><button type="button" disabled={!pendingPreviews.length} onClick={focusNext}>{t('action.next')}</button></nav>}
+      {(['failed', 'cancelled', 'interrupted', 'discarded'].includes(session.status) || session.result?.state === 'invalid') && <button type="button" className="review-start" disabled={busy} onClick={() => void start()}>{t('review.again')}</button>}
+      {['queued', 'running', 'in_progress'].includes(session.status) && <p className="review-progress" role="status">{t('review.generating')}<br />{t('review.receiving')}</p>}
+      {session.result?.state === 'invalid' && <p role="alert">{t('review.invalid')}</p>}
+      {session.result?.state === 'failed' && <p role="alert">{t('review.failed')}</p>}
+      {stale && <div className="review-stale"><strong>{t('review.stale')}</strong><p>{t('review.staleNote')}</p><button disabled={busy} onClick={() => void start()}>{t('review.again')}</button><button disabled={busy} onClick={() => void discardAll()}>{t('review.discardAll')}</button></div>}
       {!stale && session.result?.state === 'valid' && session.result.findings?.map((finding, index) => <article className={`review-finding${focusedFinding === finding.finding_id ? ' focused' : ''}`} key={finding.finding_id} data-finding-id={finding.finding_id} ref={node => { if (node) findingNodes.current.set(finding.finding_id, node); else findingNodes.current.delete(finding.finding_id); }} tabIndex={-1}>
-        <h3>{['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'][index] ?? `#${index + 1}`} {finding.category === 'decision' ? '判断が必要' : '修正案'}</h3><p>{finding.rationale}</p><p className="review-current">現在: {finding.anchor.quote}</p><p className="review-proposal">案: {finding.proposal}</p>
-        {done(finding) ? <p className="review-decision">{session.decisions.find(item => item.findingId === finding.finding_id)?.action === 'applied' ? '採用しました' : session.decisions.find(item => item.findingId === finding.finding_id)?.action === 'proposed' ? '判断の候補を作成しました' : 'この案を処理しました'}</p> : <div className="review-actions"><button disabled={busy} onClick={() => void apply(finding)}>採る</button><button disabled={busy} onClick={() => void discard(finding)}>捨てる</button><button disabled={busy} onClick={openTalk}>話す</button></div>}
-        {finding.decision_required && session.turns.some(turn => turn.runId === session.runId && ['completed', 'succeeded'].includes(turn.status)) && !done(finding) && <div className="review-answer"><label htmlFor={`review-answer-${index}`}>回答から判断の候補を作る</label><textarea id={`review-answer-${index}`} value={answers[finding.finding_id] ?? ''} onChange={event => setAnswers(current => ({ ...current, [finding.finding_id]: event.target.value }))} /><button disabled={busy || !(answers[finding.finding_id] ?? '').trim()} onClick={() => void propose(finding)}>候補を作る</button></div>}
+        <h3>{['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'][index] ?? `#${index + 1}`} {t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</h3><p>{finding.rationale}</p><p className="review-current">{t('review.current', { quote: finding.anchor.quote })}</p><p className="review-proposal">{t('review.proposal', { proposal: finding.proposal })}</p>
+        {done(finding) ? <p className="review-decision">{session.decisions.find(item => item.findingId === finding.finding_id)?.action === 'applied' ? t('review.applied') : session.decisions.find(item => item.findingId === finding.finding_id)?.action === 'proposed' ? t('review.proposed') : t('review.handled')}</p> : <div className="review-actions"><button disabled={busy} onClick={() => void apply(finding)}>{t('action.adopt')}</button><button disabled={busy} onClick={() => void discard(finding)}>{t('action.reject')}</button><button disabled={busy} onClick={openTalk}>{t('review.talk')}</button></div>}
+        {finding.decision_required && session.turns.some(turn => turn.runId === session.runId && ['completed', 'succeeded'].includes(turn.status)) && !done(finding) && <div className="review-answer"><label htmlFor={`review-answer-${index}`}>{t('review.answerLabel')}</label><textarea id={`review-answer-${index}`} value={answers[finding.finding_id] ?? ''} onChange={event => setAnswers(current => ({ ...current, [finding.finding_id]: event.target.value }))} /><button disabled={busy || !(answers[finding.finding_id] ?? '').trim()} onClick={() => void propose(finding)}>{t('review.makeProposal')}</button></div>}
       </article>)}
-      {session.turns?.map((turn, index) => <p className="review-turn" key={index}>あなた: {turn.message}</p>)}
-      {!stale && session.result?.state === 'valid' && <div className="review-chat"><label htmlFor="review-message">話す</label><textarea id="review-message" value={message} onChange={event => setMessage(event.target.value)} /><button disabled={busy || !message.trim()} onClick={() => void talk()}>送る</button></div>}
+      {session.turns?.map((turn, index) => <p className="review-turn" key={index}>{t('review.you', { message: turn.message })}</p>)}
+      {!stale && session.result?.state === 'valid' && <div className="review-chat"><label htmlFor="review-message">{t('review.talk')}</label><textarea id="review-message" value={message} onChange={event => setMessage(event.target.value)} /><button disabled={busy || !message.trim()} onClick={() => void talk()}>{t('action.send')}</button></div>}
     </>}
     {error && <p className="review-error" role="alert">{error}</p>}
   </aside></>;

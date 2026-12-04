@@ -2,16 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { validateLinkUrl } from './link-url.mjs';
 import { canMutateAt } from './mutation-guard.mjs';
+import { t, type MessageKey } from './i18n';
 import './toolbar.css';
 
-const insertItems = [
-  { label: '見出し', run: (editor: Editor) => editor.chain().focus().toggleHeading({ level: 2 }).run() },
-  { label: '箇条書き', run: (editor: Editor) => editor.chain().focus().toggleBulletList().run() },
-  { label: '番号リスト', run: (editor: Editor) => editor.chain().focus().toggleOrderedList().run() },
-  { label: '引用', run: (editor: Editor) => editor.chain().focus().toggleBlockquote().run() },
-  { label: 'コード', run: (editor: Editor) => editor.chain().focus().toggleCodeBlock().run() },
-  { label: '区切り', run: (editor: Editor) => editor.chain().focus().setHorizontalRule().run() },
-  { label: '画像', run: (_editor: Editor) => false },
+const insertItems: { id: string; label: MessageKey; run: (editor: Editor) => boolean }[] = [
+  { id: 'heading', label: 'block.heading', run: (editor: Editor) => editor.chain().focus().toggleHeading({ level: 2 }).run() },
+  { id: 'bullets', label: 'insert.bullets', run: (editor: Editor) => editor.chain().focus().toggleBulletList().run() },
+  { id: 'numbers', label: 'insert.numbers', run: (editor: Editor) => editor.chain().focus().toggleOrderedList().run() },
+  { id: 'quote', label: 'insert.quote', run: (editor: Editor) => editor.chain().focus().toggleBlockquote().run() },
+  { id: 'code', label: 'insert.code', run: (editor: Editor) => editor.chain().focus().toggleCodeBlock().run() },
+  { id: 'divider', label: 'insert.divider', run: (editor: Editor) => editor.chain().focus().setHorizontalRule().run() },
+  { id: 'image', label: 'insert.image', run: (_editor: Editor) => false },
 ];
 
 export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, targetKey }: { editor: Editor; onInlineRequest: () => void; onImageFiles: (files: File[], pos: number) => void; targetKey: string }) {
@@ -182,7 +183,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, t
     if (!range || !canMutateAt(editor, range.from, range.to)) return;
     editor.commands.setTextSelection(range);
     if (!canMutateAt(editor, range.from, range.to)) return;
-    if (insertItems[index].label === '画像') {
+    if (insertItems[index].id === 'image') {
       // The picker opens from this click; the image goes where the menu was opened once a file is chosen.
       imagePos.current = range.to; setMenu(false); rangeRef.current = null;
       fileRef.current?.click();
@@ -213,41 +214,41 @@ export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, t
 
   return <>
     <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden data-testid="image-file-input" onChange={event => { const files = [...(event.target.files ?? [])]; const pos = imagePos.current; event.target.value = ''; imagePos.current = null; if (files.length && pos !== null) onImageFiles(files, pos); }} />
-    {!mobile && hasSelection && focused && <div className="writer-selection-tools" style={{ left: position.left, top: position.top + 4 }} role="toolbar" aria-label="書式">
-      <select aria-label="ブロックの種類" value={editor.isActive('heading', { level: 3 }) ? 'h3' : editor.isActive('heading', { level: 2 }) ? 'h2' : 'p'} disabled={!canFormat} onChange={event => mutateSelection(() => event.target.value === 'p' ? editor.chain().focus().setParagraph().run() : editor.chain().focus().toggleHeading({ level: Number(event.target.value.slice(1)) as 2 | 3 }).run())}>
-        <option value="p">本文</option><option value="h2">見出し2</option><option value="h3">見出し3</option>
+    {!mobile && hasSelection && focused && <div className="writer-selection-tools" style={{ left: position.left, top: position.top + 4 }} role="toolbar" aria-label={t('toolbar.format')}>
+      <select aria-label={t('toolbar.blockType')} value={editor.isActive('heading', { level: 3 }) ? 'h3' : editor.isActive('heading', { level: 2 }) ? 'h2' : 'p'} disabled={!canFormat} onChange={event => mutateSelection(() => event.target.value === 'p' ? editor.chain().focus().setParagraph().run() : editor.chain().focus().toggleHeading({ level: Number(event.target.value.slice(1)) as 2 | 3 }).run())}>
+        <option value="p">{t('toolbar.body')}</option><option value="h2">{t('toolbar.h2')}</option><option value="h3">{t('toolbar.h3')}</option>
       </select>
-      <button type="button" aria-label="太字" aria-pressed={editor.isActive('bold')} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
-      <button type="button" aria-label="斜体" aria-pressed={editor.isActive('italic')} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
-      <button type="button" disabled={!canEditLink} onMouseDown={event => event.preventDefault()} onClick={openLink}>{hasLink ? 'リンクを編集' : 'リンク'}</button>
-      <button type="button" disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={requestInline}>頼む</button>
+      <button type="button" aria-label={t('toolbar.bold')} aria-pressed={editor.isActive('bold')} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
+      <button type="button" aria-label={t('toolbar.italic')} aria-pressed={editor.isActive('italic')} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
+      <button type="button" disabled={!canEditLink} onMouseDown={event => event.preventDefault()} onClick={openLink}>{t(hasLink ? 'toolbar.editLink' : 'toolbar.link')}</button>
+      <button type="button" disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={requestInline}>{t('toolbar.ask')}</button>
     </div>}
-    {!mobile && focused && selection.empty && editor.state.selection.$from.parent.type.name === 'paragraph' && editor.state.selection.$from.parent.content.size === 0 && <button type="button" className="writer-empty-plus" aria-label="挿入メニュー" style={{ left: Math.max(8, position.left - 350), top: position.top + 2 }} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={openMenu}>＋</button>}
-    {menu && <div ref={menuRef} tabIndex={-1} className={`writer-insert-menu${mobile ? ' mobile' : ''}`} role="menu" aria-label="挿入" onKeyDown={menuKeys}>
-      {insertItems.map((item, index) => <button type="button" role="menuitem" key={item.label} autoFocus={index === active} tabIndex={index === active ? 0 : -1} disabled={!rangeCanMutate(rangeRef.current)} aria-label={item.label} className={index === active ? 'active' : ''} onFocus={() => setActive(index)} onClick={() => insert(index)}>{item.label}</button>)}
+    {!mobile && focused && selection.empty && editor.state.selection.$from.parent.type.name === 'paragraph' && editor.state.selection.$from.parent.content.size === 0 && <button type="button" className="writer-empty-plus" aria-label={t('toolbar.insertMenu')} style={{ left: Math.max(8, position.left - 350), top: position.top + 2 }} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={openMenu}>{t('icon.plus')}</button>}
+    {menu && <div ref={menuRef} tabIndex={-1} className={`writer-insert-menu${mobile ? ' mobile' : ''}`} role="menu" aria-label={t('toolbar.insert')} onKeyDown={menuKeys}>
+      {insertItems.map((item, index) => <button type="button" role="menuitem" key={item.id} autoFocus={index === active} tabIndex={index === active ? 0 : -1} disabled={!rangeCanMutate(rangeRef.current)} aria-label={t(item.label)} className={index === active ? 'active' : ''} onFocus={() => setActive(index)} onClick={() => insert(index)}>{t(item.label)}</button>)}
     </div>}
-    {mobile && focused && <div className="writer-mobile-toolbar" role="toolbar" aria-label="編集" onPointerDown={event => event.preventDefault()}>
-      <button type="button" aria-label="挿入" disabled={!canFormat} onClick={openMenu}>＋</button>
-      <button type="button" aria-label="見出し" disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleHeading({ level: 2 }).run())}>見出し</button>
-      <button type="button" aria-label="太字" disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
-      <button type="button" aria-label="斜体" disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
-      <button type="button" aria-label="リスト" disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBulletList().run())}>リスト</button>
-      <button type="button" aria-label="リンク" disabled={!canEditLink} onClick={openLink}>リンク</button>
-      <button type="button" aria-label="頼む" disabled={!canFormat} onClick={requestInline}>頼む</button>
-      <button type="button" aria-label="キーボードを閉じる" onClick={() => { (document.activeElement as HTMLElement | null)?.blur(); setMenu(false); setLinkOpen(false); rangeRef.current = null; setFocused(false); }}>↓</button>
+    {mobile && focused && <div className="writer-mobile-toolbar" role="toolbar" aria-label={t('toolbar.edit')} onPointerDown={event => event.preventDefault()}>
+      <button type="button" aria-label={t('toolbar.insert')} disabled={!canFormat} onClick={openMenu}>{t('icon.plus')}</button>
+      <button type="button" aria-label={t('block.heading')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleHeading({ level: 2 }).run())}>{t('block.heading')}</button>
+      <button type="button" aria-label={t('toolbar.bold')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
+      <button type="button" aria-label={t('toolbar.italic')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
+      <button type="button" aria-label={t('toolbar.list')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBulletList().run())}>{t('toolbar.list')}</button>
+      <button type="button" aria-label={t('toolbar.link')} disabled={!canEditLink} onClick={openLink}>{t('toolbar.link')}</button>
+      <button type="button" aria-label={t('toolbar.ask')} disabled={!canFormat} onClick={requestInline}>{t('toolbar.ask')}</button>
+      <button type="button" aria-label={t('toolbar.hideKeyboard')} onClick={() => { (document.activeElement as HTMLElement | null)?.blur(); setMenu(false); setLinkOpen(false); rangeRef.current = null; setFocused(false); }}>↓</button>
     </div>}
-    {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label="リンク" style={mobile ? undefined : { left: position.left, top: position.top + 8 }}>
+    {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label={t('toolbar.link')} style={mobile ? undefined : { left: position.left, top: position.top + 8 }}>
       <label>URL<input autoFocus value={url} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') { event.preventDefault(); setLinkOpen(false); rangeRef.current = null; if (editor.isEditable) editor.commands.focus(); } }} /></label>
-      {badUrl && <p role="alert">http、https、mailto のURLを入力してください。</p>}
-      <button type="button" onClick={() => { if (validateLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer'); else setBadUrl(true); }}>開く</button>
+      {badUrl && <p role="alert">{t('toolbar.badUrl')}</p>}
+      <button type="button" onClick={() => { if (validateLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer'); else setBadUrl(true); }}>{t('action.open')}</button>
       <button type="button" disabled={!hasLink || !rangeCanMutate(rangeRef.current)} onClick={() => {
         const range = rangeRef.current;
         if (!range || !canMutateAt(editor, range.from, range.to)) return;
         editor.commands.setTextSelection(range);
         if (!canMutateAt(editor, range.from, range.to)) return;
         editor.chain().focus().unsetLink().run(); setLinkOpen(false); rangeRef.current = null;
-      }}>外す</button>
-      <button type="button" disabled={!rangeCanMutate(rangeRef.current)} onClick={applyLink}>保存</button>
+      }}>{t('toolbar.unlink')}</button>
+      <button type="button" disabled={!rangeCanMutate(rangeRef.current)} onClick={applyLink}>{t('action.save')}</button>
     </div>}
   </>;
 }

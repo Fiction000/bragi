@@ -1,0 +1,28 @@
+{
+  "name": "bragi-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bragi as a Mac app: an Electron shell around the editor server.",
+  "author": "Bragi",
+  "license": "MIT",
+  "main": "main.cjs",
+  "scripts": {
+    "bundle": "node build.mjs",
+    "start": "npm run bundle && electron .",
+    "dist": "npm run bundle && electron-builder --mac dmg --arm64 -c.mac.identity=null",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2"
+  },
+  "build": {
+    "appId": "dev.bragi.desktop",
+    "productName": "Bragi",
+    "files": ["main.cjs", "preload.cjs", "server-process.cjs"],
+    "extraResources": [{ "from": "bundle", "to": "server" }],
+    "directories": { "output": "dist" },
+    "mac": { "target": [{ "target": "dmg", "arch": ["arm64"] }], "identity": null, "category": "public.app-category.productivity" }
+  }
+}

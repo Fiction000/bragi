@@ -317,7 +317,7 @@ In the plain layout every `.md` in the folder (three levels deep, at most 500; d
 ## Develop
 
 ```sh
-npm test            # packages/core, apps/editor, apps/mcp
+npm test            # packages/core, apps/editor, apps/mcp, apps/desktop
 npm run typecheck
 npm run build
 npm run test:e2e    # needs Playwright's browsers; screenshots go to apps/editor/test-results/evidence (or $WLE_EVIDENCE_DIR)
@@ -332,8 +332,20 @@ The tests use only invented articles and decisions. Run them with the `BRAGI_*` 
 | `packages/core` | scanner, ledger, proposals, report parsing, settings; the `bragi` command |
 | `apps/mcp` | the MCP server |
 | `apps/editor` | the HTTP server and the React front end |
+| `apps/desktop` | the Mac app: an Electron shell around the editor server (not an npm workspace) |
 
 The packages are named `@wle/*` after the project's first name, "writing local editor".
+
+### Mac app
+
+`apps/desktop` wraps the editor server in an Electron window, so it can be installed from a dmg and started without a terminal. The server runs in its own process (`utilityProcess`) on `127.0.0.1:43170`, or on a free port when that one is taken. The shell passes it `BRAGI_CONFIG=<userData>/bragi.config.json` and a random `BRAGI_DESKTOP_TOKEN`; the server then answers only requests that carry the matching cookie, which only the app's window has. If the server stops, the window says so and offers a restart.
+
+```sh
+npm run build                  # at the repo root: the page the server serves
+cd apps/desktop && npm ci      # Electron and electron-builder live here only, so the root `npm ci` stays light
+npm start                      # bundle the server, run the app unpackaged
+npm run dist                   # an unsigned arm64 dmg in apps/desktop/dist (no signing, no notarization, no auto-update)
+```
 
 ## Licence
 

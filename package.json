@@ -9,13 +9,14 @@
   },
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/editor",
+    "apps/mcp"
   ],
   "scripts": {
     "start": "npm start -w @wle/editor --",
     "build": "npm run build -w @wle/editor",
     "typecheck": "npm run typecheck -w @wle/core && npm run typecheck -w @wle/editor && npm run typecheck -w @wle/mcp",
-    "test": "npm test -w @wle/core && npm test -w @wle/editor && npm test -w @wle/mcp",
+    "test": "npm test -w @wle/core && npm test -w @wle/editor && npm test -w @wle/mcp && npm test --prefix apps/desktop",
     "test:e2e": "npm run test:e2e -w @wle/editor"
   }
 }

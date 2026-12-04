@@ -153,7 +153,7 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByRole('status').filter({ hasText: d['save.saved'] })).toBeVisible();
       await page.getByRole('button', { name: d['finish.button'] }).first().click();
 
-      await expect(page.getByRole('status').filter({ hasText: /^(確定しました|Confirmed and committed)/ })).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('status').filter({ hasText: d['finish.git.done'].split('{sha}')[0] })).toBeVisible({ timeout: 15_000 });
       expect(Number(git(repo, 'rev-list', '--count', 'HEAD'))).toBe(countBefore + 1);
       expect(git(repo, '-c', 'core.quotepath=off', 'show', '--name-only', '--format=', 'HEAD')).toBe('content/posts/timetable.md');
       expect(git(repo, 'status', '--porcelain')).toBe('');

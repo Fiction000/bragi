@@ -10,6 +10,7 @@ import { handleEditsApi } from './edits.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { checkOrigin, originPath, reopen, serialized, slugFor, syncWorkspace, writeBack } from './plain.mjs';
+import { commitFile } from './git.mjs';
 import { applyAgentSettings, applySetup, distillForAgent, setupFacts } from './setup.mjs';
 import { distillFromEnv, judgmentsProposalsDir, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
@@ -333,6 +334,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
       if (!await atomicWriteOnce(finishFiles.finished, JSON.stringify(record, null, 2) + '\n')) return response(res, 409, { error: 'Already finished' });
       // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
       const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, src.front + draft.state.markdown).catch(error => ({ written: false, reason: error.message })) : null;
+      // A GitHub clone also gets one commit of that file. It can fail for reasons outside Bragi; the finish stands either way.
+      if (writeBackResult?.written && reviewOptions.git?.commit) writeBackResult.git = await commitFile(reviewOptions.plainRoot, writeBackResult.path).catch(error => ({ committed: false, reason: 'failed', message: error.message }));
       const jo = reviewOptions.judgments;
       // The finish is already saved; distilling is extra and must never turn it into an error.
       if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
@@ -383,7 +386,7 @@ async function serveStatic(res, pathname) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, scope = null, setup = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, scope = null, git = null, setup = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   if (webhookUrl) webhookUrl = validateWebhookUrl(webhookUrl);
@@ -398,7 +401,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const notesDir = taskNotesDir === undefined ? defaultTaskNotesDir() : taskNotesDir;
   const slugOf = runDir => path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article';
   const reviewOptions = (runDir) => ({
-    plainRoot, draftsRoot,
+    plainRoot, draftsRoot, git,
     invalidateRuns: () => { runsCache = { at: 0, runs: [] }; },
     currentDraft, readBody, send: response,
     saveDraft: (target, state, baseRevision) => saveDraftIfCurrent(runDir, target, state, baseRevision),

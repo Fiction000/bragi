@@ -1,0 +1,146 @@
+// GitHub plan A: no login. The writer picks a local clone; finishing an article commits that one file, and nothing is ever pushed.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createEditorServer } from '../server.mjs';
+import { slugFor } from '../plain.mjs';
+import { detectGit, commitFile } from '../git.mjs';
+
+const runKey = rel => Buffer.from(rel, 'utf8').toString('base64url');
+const isolated = tmp => ({ ...process.env, HOME: tmp, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
+const git = (cwd, env, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
+
+async function repo({ identity = true } = {}) {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-git-')));
+  const env = isolated(tmp);
+  const remote = path.join(tmp, 'remote.git'), root = path.join(tmp, 'blog');
+  execFileSync('git', ['init', '--bare', '-b', 'main', remote], { env });
+  await mkdir(path.join(root, 'content', 'posts'), { recursive: true });
+  await writeFile(path.join(root, 'content', 'posts', '終電の設計.md'), '# 終電の設計\n\n初稿。\n');
+  await writeFile(path.join(root, 'content', 'posts', '時刻表を読む楽しみ.md'), '# 時刻表を読む楽しみ\n\n初稿。\n');
+  git(root, env, 'init', '-b', 'main');
+  git(root, env, 'config', 'user.name', 'Writer');
+  git(root, env, 'config', 'user.email', 'writer@example.com');
+  git(root, env, 'add', '.');
+  git(root, env, 'commit', '-m', 'first');
+  git(root, env, 'remote', 'add', 'origin', remote);
+  git(root, env, 'push', '-u', 'origin', 'main');
+  if (!identity) { git(root, env, 'config', '--unset', 'user.name'); git(root, env, 'config', '--unset', 'user.email'); git(root, env, 'config', 'user.useConfigOnly', 'true'); }
+  return { tmp, env, root, remote };
+}
+
+test('detectGit names the repository and the branch, and says why a folder is not one', async () => {
+  const { tmp, env, root } = await repo();
+  try {
+    const found = await detectGit(root, { env });
+    assert.deepEqual(found, { available: true, repo: true, name: 'blog', branch: 'main' });
+    assert.deepEqual((await detectGit(path.join(root, 'content', 'posts'), { env })).name, 'blog', 'a folder inside a clone belongs to it');
+    await mkdir(path.join(tmp, 'plain'));
+    assert.deepEqual(await detectGit(path.join(tmp, 'plain'), { env }), { available: true, repo: false, name: null, branch: null });
+    git(root, env, 'checkout', '--detach');
+    assert.equal((await detectGit(root, { env })).branch, null, 'a detached HEAD has no branch name');
+    assert.deepEqual(await detectGit(root, { env: { ...env, PATH: path.join(tmp, 'nowhere') } }), { available: false, repo: false, name: null, branch: null }, 'no git program at all');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('git commands run outside any GIT_DIR the host process carries', async () => {
+  const { tmp, env, root } = await repo();
+  try {
+    const other = path.join(tmp, 'other');
+    await mkdir(other);
+    execFileSync('git', ['init', '-b', 'trunk', other], { env });
+    assert.deepEqual(await detectGit(root, { env: { ...env, GIT_DIR: path.join(other, '.git') } }), { available: true, repo: true, name: 'blog', branch: 'main' });
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('commitFile commits that one file only, and never pushes', async () => {
+  const { tmp, env, root, remote } = await repo();
+  try {
+    const before = git(root, env, 'rev-list', '--count', 'HEAD');
+    const remoteBefore = git(remote, env, 'rev-parse', 'refs/heads/main');
+    await writeFile(path.join(root, 'content', 'posts', '終電の設計.md'), '# 終電の設計\n\n直した。\n');
+    await writeFile(path.join(root, 'content', 'posts', '時刻表を読む楽しみ.md'), '# 時刻表を読む楽しみ\n\nまだ直していない。\n');
+    await writeFile(path.join(root, 'new.txt'), 'staged by the writer');
+    git(root, env, 'add', 'new.txt');
+    const result = await commitFile(root, 'content/posts/終電の設計.md', { env });
+    assert.equal(result.committed, true);
+    assert.match(result.sha, /^[0-9a-f]{7,40}$/);
+    assert.equal(git(root, env, 'rev-list', '--count', 'HEAD'), String(Number(before) + 1));
+    assert.deepEqual(git(root, env, '-c', 'core.quotepath=off', 'show', '--name-only', '--format=', 'HEAD').split('\n'), ['content/posts/終電の設計.md']);
+    assert.match(git(root, env, 'log', '-1', '--format=%s'), /終電の設計\.md/);
+    assert.match(git(root, env, 'status', '--porcelain'), /A  new\.txt/, 'what the writer had staged is still staged');
+    assert.equal(git(remote, env, 'rev-parse', 'refs/heads/main'), remoteBefore, 'the remote did not move');
+    assert.match(git(root, env, 'status', '-sb').split('\n')[0], /ahead 1/);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('commitFile reports a failure with its reason instead of throwing', async () => {
+  const { tmp, env, root } = await repo({ identity: false });
+  try {
+    await writeFile(path.join(root, 'content', 'posts', '終電の設計.md'), '# 終電の設計\n\n直した。\n');
+    const noName = await commitFile(root, 'content/posts/終電の設計.md', { env });
+    assert.deepEqual([noName.committed, noName.reason], [false, 'identity']);
+    git(root, env, 'config', 'user.name', 'Writer'); git(root, env, 'config', 'user.email', 'writer@example.com');
+    const same = await commitFile(root, 'content/posts/時刻表を読む楽しみ.md', { env });
+    assert.deepEqual([same.committed, same.reason], [false, 'nothing'], 'a file identical to HEAD has nothing to commit');
+    const gone = await commitFile(root, 'content/posts/nothing.md', { env });
+    assert.equal(gone.committed, false);
+    const noGit = await commitFile(root, 'content/posts/終電の設計.md', { env: { ...env, PATH: path.join(tmp, 'nowhere') } });
+    assert.deepEqual([noGit.committed, noGit.reason], [false, 'noGit']);
+    await writeFile(path.join(root, '.git', 'MERGE_HEAD'), git(root, env, 'rev-parse', 'HEAD') + '\n');
+    await writeFile(path.join(root, 'content', 'posts', '終電の設計.md'), '# 終電の設計\n\nもう一度。\n');
+    const merging = await commitFile(root, 'content/posts/終電の設計.md', { env });
+    assert.equal(merging.committed, false, 'a half-finished merge refuses a partial commit, and says so');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+async function serveRepo({ identity = true } = {}) {
+  const made = await repo({ identity });
+  const old = {};
+  for (const [key, value] of Object.entries({ HOME: made.tmp, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' })) { old[key] = process.env[key]; process.env[key] = value; }
+  const server = await createEditorServer({ draftsRoot: path.join(made.root, '.bragi', 'runs'), ledgerDir: path.join(made.root, '.bragi', 'ledger'), plainRoot: made.root, scope: { kind: 'github', folders: ['content/posts'] }, git: { commit: true }, port: 0, github: null, taskNotesDir: null, distill: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
+  const finish = async rel => {
+    await api('/api/dashboard');
+    const base = `/r/${runKey(`${slugFor(rel)}/v1`)}`;
+    const draft = await (await api(`${base}/api/drafts/text`)).json();
+    const put = await api(`${base}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown: '# 終電の設計\n\n直した。\n', notes: [] }, baseRevision: draft.revision }) });
+    const { revision } = await put.json();
+    return api(`${base}/api/drafts/text/finish`, { method: 'POST', body: JSON.stringify({ baseRevision: revision }) });
+  };
+  const close = async () => { await new Promise(r => server.close(r)); for (const [key, value] of Object.entries(old)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } await rm(made.tmp, { recursive: true, force: true }); };
+  return { ...made, finish, close };
+}
+
+test('finishing an article in a GitHub clone adds one commit and pushes nothing', async () => {
+  const s = await serveRepo();
+  try {
+    const before = git(s.root, s.env, 'rev-list', '--count', 'HEAD'), remoteBefore = git(s.remote, s.env, 'rev-parse', 'refs/heads/main');
+    const res = await s.finish('content/posts/終電の設計.md');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.writeBack.written, true);
+    assert.equal(body.writeBack.git.committed, true);
+    assert.equal(git(s.root, s.env, 'rev-list', '--count', 'HEAD'), String(Number(before) + 1));
+    assert.equal(git(s.remote, s.env, 'rev-parse', 'refs/heads/main'), remoteBefore);
+    assert.equal(git(s.root, s.env, 'status', '--porcelain', '--', 'content'), '');
+  } finally { await s.close(); }
+});
+
+test('a commit that fails leaves the finish and the written file as they are, and the answer says why', async () => {
+  const s = await serveRepo({ identity: false });
+  try {
+    const res = await s.finish('content/posts/終電の設計.md');
+    assert.equal(res.status, 200, 'the finish is not undone');
+    const body = await res.json();
+    assert.equal(body.writeBack.written, true);
+    assert.equal(body.writeBack.git.committed, false);
+    assert.equal(body.writeBack.git.reason, 'identity');
+    assert.equal(await readFile(path.join(s.root, 'content', 'posts', '終電の設計.md'), 'utf8'), '# 終電の設計\n\n直した。\n');
+    assert.equal((await s.finish('content/posts/終電の設計.md')).status, 409, 'it stays finished');
+  } finally { await s.close(); }
+});

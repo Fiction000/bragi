@@ -492,7 +492,22 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     cancelInlineRequest();
     if (onBack) onBack(); else location.assign('/');
   };
-  const finish = async () => { if (inlineBusyRef.current) return; cancelInlineRequest(); if (['dirty', 'failed'].includes(status.current.save) && !await save()) return; dispatch({ type: 'finish' }); try { const r = await fetch(`${apiBase}/api/drafts/${target!.id}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current }) }); if (!r.ok) throw new Error(); const result = await r.json(); (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; setGitResult(result.writeBack?.git ?? null); dispatch({ type: 'finished' }); setTargets(xs => xs.map(x => x.id === target!.id ? { ...x, finished: true } : x)); } catch { dispatch({ type: 'finishFailed' }); } };
+  const finish = async () => {
+    if (inlineBusyRef.current) return;
+    cancelInlineRequest();
+    const id = target!.id;
+    if (['dirty', 'failed'].includes(status.current.save) && !await save()) return;
+    // The previous article's commit result is not this one's; and an answer is only read by the article it was asked for.
+    setGitResult(null); dispatch({ type: 'finish' });
+    try {
+      const r = await fetch(`${apiBase}/api/drafts/${id}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current }) });
+      if (!r.ok) throw new Error();
+      const result = await r.json();
+      setTargets(xs => xs.map(x => x.id === id ? { ...x, finished: true } : x));
+      if (targetIdRef.current !== id) return;
+      (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; setGitResult(result.writeBack?.git ?? null); dispatch({ type: 'finished' });
+    } catch { if (targetIdRef.current === id) dispatch({ type: 'finishFailed' }); }
+  };
   const openServerVersion = async (saveBackup: boolean) => { cancelInlineRequest(); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} await load(target!.id); };
 
   // Align each note to the real top of its anchored block; stack downward so notes never overlap.

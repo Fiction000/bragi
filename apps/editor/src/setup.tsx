@@ -27,7 +27,7 @@ export default function Setup({ onDone }: { onDone: () => void }) {
   const submit = async () => {
     setBusy(true); setError('');
     try {
-      const response = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder, agent, apiKey: agent === 'anthropic' ? apiKey : undefined, lang: getLang() }) });
+      const response = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder, agent, apiKey: agent === 'anthropic' ? apiKey.trim() || undefined : undefined, lang: getLang() }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.code ? t(`setup.err.${body.code}` as MessageKey) : body.error || String(response.status));
       onDone();

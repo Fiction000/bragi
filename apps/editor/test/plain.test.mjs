@@ -140,7 +140,6 @@ test('reopen starts the next version from the finished file', async () => {
     assert.equal(reopened.status, 200);
     const { key } = await reopened.json();
     assert.equal(key, runKey(`${slugFor('post.md')}/v2`));
-    await api('/api/dashboard');
     const next = await (await api(`/r/${key}/api/drafts/text`)).json();
     assert.equal(next.state.markdown, '# T\n\ntwo\n');
     assert.equal(next.finished, false);
@@ -206,4 +205,14 @@ test('originPath refuses each way out of the workspace on its own', async () => 
     if (linked) await assert.rejects(originPath(root, 'link.md'), /outside/, 'a symlink out is caught by the real path');
     for (const bad of ['../secret.md', '/etc/hosts', '.bragi/x.md', 'a\0b.md', '']) await assert.rejects(originPath(root, bad), /Unsafe/, bad);
   } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('one unreadable file does not take the list down', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const { tmp, root } = await workspace({ 'a.md': '# A\n', 'b.md': '# B\n' });
+  const { chmod } = await import('node:fs/promises');
+  try {
+    await chmod(path.join(root, 'b.md'), 0o000);
+    await syncWorkspace(root);
+    assert.deepEqual(await readdir(path.join(root, '.bragi', 'runs')), [slugFor('a.md')]);
+  } finally { await chmod(path.join(root, 'b.md'), 0o644); await rm(tmp, { recursive: true, force: true }); }
 });

@@ -102,7 +102,10 @@ async function syncFile(root, relPath) {
 export async function syncWorkspace(rootInput) {
   const root = await fs.realpath(rootInput);
   await fs.mkdir(path.join(root, RUNS_DIR), { recursive: true });
-  for (const relPath of await listMarkdown(root)) await syncFile(root, relPath);
+  // A file deleted or unreadable since the listing is skipped, so one file never takes the whole list down.
+  for (const relPath of await listMarkdown(root)) {
+    try { await syncFile(root, relPath); } catch (error) { if (!['ENOENT', 'EACCES', 'EPERM', 'EISDIR'].includes(error.code)) throw error; }
+  }
 }
 
 /** Opens a new version of a finished file on request (the writer wants to edit it again). Returns the new run folder. */
@@ -118,7 +121,8 @@ export async function reopen(rootInput, runDir) {
 }
 
 /** The real path of a run's original file, which must be a regular file inside the workspace. */
-export async function originPath(root, relPath) {
+export async function originPath(rootInput, relPath) {
+  const root = await fs.realpath(rootInput);
   if (typeof relPath !== 'string' || !relPath || path.isAbsolute(relPath) || relPath.includes('\0') || relPath.split(/[\\/]/).some(p => p === '..' || p.startsWith('.'))) throw new Error('Unsafe origin');
   const real = await fs.realpath(path.join(root, relPath));
   if (!inside(root, real) || !(await fs.stat(real)).isFile()) throw new Error('Origin outside the workspace');

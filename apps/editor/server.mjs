@@ -316,6 +316,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     if (!reviewOptions.plainRoot || !target.origin) return response(res, 404, { error: 'Not found' });
     await readBody(req);
     const next = await reopen(reviewOptions.plainRoot, runDir);
+    // The new version must open by its key right away, without waiting for the list to be read again.
+    reviewOptions.invalidateRuns?.();
     return response(res, 200, { key: encodeRunKey(path.relative(reviewOptions.draftsRoot, next).split(path.sep).join('/')) });
   }
   return false;
@@ -358,6 +360,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const slugOf = runDir => path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article';
   const reviewOptions = (runDir) => ({
     plainRoot, draftsRoot,
+    invalidateRuns: () => { runsCache = { at: 0, runs: [] }; },
     currentDraft, readBody, send: response,
     saveDraft: (target, state, baseRevision) => saveDraftIfCurrent(runDir, target, state, baseRevision),
     slug: slugOf(runDir),

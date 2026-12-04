@@ -150,5 +150,7 @@ test('an error message split inside a multi-byte character is reported whole', a
 test('the app is signed ad hoc as a whole, so a downloaded copy is not reported as damaged', async () => {
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.build.mac.identity, '-');
+  // Ad hoc plus hardened runtime needs disable-library-validation or the app may not launch; it stays off until notarization.
+  assert.equal(pkg.build.mac.hardenedRuntime, false);
   assert.doesNotMatch(pkg.scripts.dist, /identity/);
 });

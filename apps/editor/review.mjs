@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { agentFromEnv, hermesApiConfig, proxyRunsEvents } from './agent.mjs';
+
+export { hermesApiConfig, proxyRunsEvents as proxyAgentEvents };
+
+/** The section prompt every agent receives: the instruction, then the fixed section identity and its text. */
+export const reviewInput = (instruction, section) => `${instruction}\n\n対象節 ${section.heading}\nsection_id=${section.section_id}\nsection_sha=${section.section_sha}\n\n${section.content}`;
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const sectionId = (index, heading) => `s-${sha(`${index}\0${heading}`).slice(0, 16)}`;
@@ -79,14 +85,6 @@ export function applyFinding(markdown, finding) {
   return { markdown: next, section: reviewSections(next).find(item => item.index === section.index) };
 }
 
-export function hermesApiConfig(env = process.env) {
-  if (!env.BRAGI_HERMES_API_URL || !env.BRAGI_HERMES_API_KEY) return null;
-  let url;
-  try { url = new URL(env.BRAGI_HERMES_API_URL); } catch { throw Object.assign(new Error('BRAGI_HERMES_API_URL is invalid'), { status: 503 }); }
-  if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.username || url.password || url.search || url.hash) throw Object.assign(new Error('Agent API URL must use loopback HTTP'), { status: 503 });
-  return { base: url.toString().replace(/\/$/, ''), key: env.BRAGI_HERMES_API_KEY };
-}
-
 export async function readReviewSession(runDir, targetId, sessionId) {
   if (!/^[a-f0-9]{32}$/.test(sessionId)) return null;
   try { return JSON.parse(await fs.readFile(path.join(runDir, '05_final', 'editor', targetId, 'reviews', `${sessionId}.json`), 'utf8')); }
@@ -124,20 +122,6 @@ export async function updateReviewSession(runDir, targetId, sessionId, update, i
   }
 }
 
-export async function startAgentReview(config, { section, target, idempotencyKey, conversationKey, instruction }) {
-  const response = await fetch(`${config.base}/v1/runs`, { method: 'POST', headers: { Authorization: `Bearer ${config.key}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, 'x-hermes-session-key': conversationKey }, body: JSON.stringify({ input: `${instruction}\n\n対象節 ${section.heading}\nsection_id=${section.section_id}\nsection_sha=${section.section_sha}\n\n${section.content}` }) });
-  if (!response.ok) throw Object.assign(new Error(`Agent API returned ${response.status}`), { status: response.status === 401 || response.status === 403 ? 502 : response.status === 429 || response.status >= 500 ? 503 : 502 });
-  const data = await response.json();
-  if (typeof data.run_id !== 'string' || !data.run_id) throw Object.assign(new Error('Agent API response omitted run_id'), { status: 502 });
-  return { runId: data.run_id, status: data.status ?? 'queued' };
-}
-
-export async function getAgentRun(config, runId) {
-  const response = await fetch(`${config.base}/v1/runs/${encodeURIComponent(runId)}`, { headers: { Authorization: `Bearer ${config.key}` } });
-  if (!response.ok) throw Object.assign(new Error(`Agent API returned ${response.status}`), { status: response.status === 401 || response.status === 403 ? 502 : 503 });
-  return response.json();
-}
-
 export function parseStructuredOutput(output, section) {
   let value;
   try { value = JSON.parse(output); } catch { return { valid: false, reason: '出力をJSONとして読めません' }; }
@@ -146,46 +130,11 @@ export function parseStructuredOutput(output, section) {
 
 export function sessionIdFor(runId, targetId, section) { return sha(`${runId}\0${targetId}\0${section.section_id}\0${section.section_sha}`).slice(0, 32); }
 
-export async function proxyAgentEvents(config, runId, lastEventId, res) {
-  const headers = { Authorization: `Bearer ${config.key}`, Accept: 'text/event-stream' };
-  if (lastEventId) headers['Last-Event-ID'] = lastEventId;
-  const controller = new AbortController();
-  const disconnected = () => { if (!res.writableEnded) controller.abort(); };
-  res.once('close', disconnected);
-  try {
-    const upstream = await fetch(`${config.base}/v1/runs/${encodeURIComponent(runId)}/events`, { headers, signal: controller.signal });
-    if (!upstream.ok || !upstream.body) return { status: upstream.status || 502 };
-    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive' });
-    for await (const chunk of upstream.body) {
-      if (controller.signal.aborted) break;
-      if (!res.write(Buffer.from(chunk))) await new Promise((resolve, reject) => {
-        const cleanup = () => { res.removeListener('drain', drained); res.removeListener('close', closed); res.removeListener('error', failed); controller.signal.removeEventListener('abort', aborted); };
-        const drained = () => { cleanup(); resolve(); };
-        const closed = () => { cleanup(); reject(new Error('client disconnected')); };
-        const failed = error => { cleanup(); reject(error); };
-        const aborted = () => { cleanup(); reject(new Error('client disconnected')); };
-        if (controller.signal.aborted) { reject(new Error('client disconnected')); return; }
-        res.once('drain', drained); res.once('close', closed); res.once('error', failed); controller.signal.addEventListener('abort', aborted, { once: true });
-      });
-    }
-    if (!controller.signal.aborted && !res.destroyed) res.end();
-    return { status: 200 };
-  } catch (error) {
-    if (res.headersSent) {
-      if (!res.destroyed) res.destroy();
-      return { status: 200 };
-    }
-    throw error;
-  } finally {
-    res.removeListener('close', disconnected);
-  }
-}
-
 export async function handleReviewApi({ req, res, apiPath, runDir, targets, currentDraft, saveDraft, readBody, send, slug, proposalOptions }) {
   if (!apiPath.startsWith('/api/reviews')) return false;
-  const config = hermesApiConfig();
-  if (req.method === 'GET' && apiPath === '/api/reviews/enabled') return send(res, 200, { enabled: Boolean(config) });
-  if (!config) return send(res, 503, { error: 'Agent API is not configured' });
+  const agent = agentFromEnv();
+  if (req.method === 'GET' && apiPath === '/api/reviews/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
+  if (!agent) return send(res, 503, { error: 'Agent API is not configured' });
   const targetId = new URL(req.url, `http://${req.headers.host}`).searchParams.get('target') || '';
   const target = targets.get(targetId);
   if (!target) return send(res, 404, { error: 'Unknown target' });
@@ -198,7 +147,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
   const refreshSessionState = async latest => {
     if (!latest.runId || ['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || (['completed', 'succeeded'].includes(latest.status) && latest.result)) return latest;
     const runId = latest.runId;
-    const status = await getAgentRun(config, runId);
+    const status = await agent.get(runId);
     if (latest.runId !== runId || latest.status === 'discarded') return latest;
     const nextStatus = status.status ?? latest.status;
     const turn = latest.turns?.find(item => item.runId === runId);
@@ -244,7 +193,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       latest = await refreshSessionState(latest);
       if (latest.runId && !(['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || latest.result?.state === 'invalid')) { responseStatus = 200; return latest; }
       const attempt = (latest.attempt ?? 0) + 1;
-      const launched = await startAgentReview(config, { section, target, idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: `bragi-review-${id}`, instruction });
+      const launched = await agent.start({ input: reviewInput(instruction, section), idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: `bragi-review-${id}` });
       return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, createdAt: latest.createdAt ?? new Date().toISOString() };
     }, initial);
     return send(res, responseStatus, session);
@@ -256,7 +205,9 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
   if (!session) return send(res, 404, { error: 'Review session not found' });
   if (req.method === 'GET' && !action) return send(res, 200, await refresh(session));
   if (req.method === 'GET' && action === 'events') {
-    const result = await proxyAgentEvents(config, session.runId, req.headers['last-event-id'], res);
+    // Agents without a live stream answer 204, which tells EventSource not to reconnect; the client polls instead.
+    if (!agent.events) { res.writeHead(204); res.end(); return true; }
+    const result = await agent.events(session.runId, req.headers['last-event-id'], res);
     return result.status === 200 ? true : send(res, result.status, { error: 'Agent event stream unavailable' });
   }
   if (req.method === 'POST' && action === 'apply') {
@@ -306,7 +257,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     session = await updateReviewSession(runDir, targetId, id, async latest => {
       if (latest.status === 'discarded') { rejected = true; return latest; }
       const turn = latest.turns.length;
-      const launched = await startAgentReview(config, { section: { heading: latest.heading, section_id: latest.section_id, section_sha: latest.section_sha, content: latest.section_content }, target, idempotencyKey: `bragi-review-${id}-a${latest.attempt}-talk-${turn}`, conversationKey: latest.conversationKey, instruction: `Continue the review conversation. The reviewed section is fixed to sha ${latest.section_sha}. Respond with the structured review JSON contract, and include any reply in rationale. User: ${body.message}` });
+      const launched = await agent.start({ input: reviewInput(`Continue the review conversation. The reviewed section is fixed to sha ${latest.section_sha}. Respond with the structured review JSON contract, and include any reply in rationale. User: ${body.message}`, { heading: latest.heading, section_id: latest.section_id, section_sha: latest.section_sha, content: latest.section_content }), idempotencyKey: `bragi-review-${id}-a${latest.attempt}-talk-${turn}`, conversationKey: latest.conversationKey });
       latest.turns.push({ message: body.message, runId: launched.runId, status: launched.status, at: new Date().toISOString() });
       latest.runId = launched.runId; latest.status = launched.status; latest.result = null;
       return latest;

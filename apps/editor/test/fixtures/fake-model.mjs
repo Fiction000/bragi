@@ -1,0 +1,15 @@
+// A deterministic stand-in for a model, shared by every fake agent in the contract test.
+// It reads the same prompt the real agent would get and answers in the JSON shape that prompt asks for.
+export function fakeModel(prompt) {
+  const latest = prompt.split('Answer the new request below.\n\n').at(-1);
+  if (latest.startsWith('Edit only the exact quoted text')) {
+    const quote = latest.match(/^Quoted text: (.*)$/m)[1];
+    return JSON.stringify({ quote, replacement: '夕方、川沿いを歩きました。', rationale: '短くしました。' });
+  }
+  const sectionId = latest.match(/section_id=(s-[a-f0-9]+)/)[1];
+  const sectionSha = latest.match(/section_sha=([a-f0-9]{64})/)[1];
+  const talk = latest.startsWith('Continue the review conversation');
+  // A talk turn reviews the same fixed section, so it anchors to the same original sentence.
+  const quote = '夕方、買い物の帰りに川沿いの道へ回りました。';
+  return JSON.stringify({ findings: [{ finding_id: talk ? 'f2' : 'f1', section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'auto', rationale: talk ? '前の指摘を受けて、もう一度読みました。' : '文を簡潔にします。', proposal: talk ? '夕方、川沿いを歩いて帰りました。' : '夕方、買い物の帰りに川沿いを歩きました。', decision_required: false, source_refs: [] }] });
+}

@@ -216,7 +216,7 @@ test('unconfigured review API reports disabled and refuses a review start', asyn
   const origin = `http://127.0.0.1:${server.address().port}`;
   const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
   try {
-    assert.deepEqual(await (await api('/api/reviews/enabled?target=kawazoi')).json(), { enabled: false });
+    assert.deepEqual(await (await api('/api/reviews/enabled?target=kawazoi')).json(), { enabled: false, agent: null });
     assert.equal((await api('/api/reviews/start?target=kawazoi', { method: 'POST', body: json({}) })).status, 503);
   } finally {
     await new Promise(resolve => server.close(resolve)); await rm(tmp, { recursive: true, force: true });

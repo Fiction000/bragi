@@ -10,10 +10,12 @@ import path from 'node:path';
 
 const RULE = '機能の説明は、押すボタンの名前から書きはじめる。';
 
-const FAKE = `import { appendFileSync } from 'node:fs';
+const FAKE = `import { appendFileSync, existsSync } from 'node:fs';
 let input = '';
 process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {
+  // What the real CLI prints when it is installed but nobody has logged in.
+  if (existsSync(process.env.FAKE_LOGGED_OUT)) return void process.stdout.write(JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }));
   appendFileSync(process.env.FAKE_MODEL_LOG, JSON.stringify(input) + '\\n');
   let result;
   const pair = input.match(/\\[(E\\d+)\\]/);
@@ -41,7 +43,7 @@ test.beforeEach(async () => {
   await writeFile(path.join(bin, 'fake-claude.mjs'), FAKE);
   await writeFile(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake-claude.mjs')}" "$@"\n`);
   await chmod(path.join(bin, 'claude'), 0o755);
-  const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, TMPDIR: tmp, BRAGI_CONFIG: path.join(home, 'Library', 'Bragi', 'bragi.config.json'), FAKE_MODEL_LOG: log };
+  const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, TMPDIR: tmp, BRAGI_CONFIG: path.join(home, 'Library', 'Bragi', 'bragi.config.json'), FAKE_MODEL_LOG: log, FAKE_LOGGED_OUT: path.join(tmp, 'logged-out') };
   server = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr!.on('data', d => { errors += d; });
@@ -111,4 +113,16 @@ test('a folder that does not exist is refused on screen and nothing is written',
   await expect(page.getByRole('alert')).toHaveText('そのフォルダは見つかりません。');
   await expect(page.getByRole('heading', { name: 'Bragi をはじめる' })).toBeVisible();
   expect(await readdir(notes)).toEqual([]);
+});
+
+test('Claude Code installed but not logged in: the review says to log in, not only that it failed', async ({ page }) => {
+  await writeFile(path.join(tmp, 'logged-out'), '');
+  await page.goto(origin);
+  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(notes);
+  await page.getByRole('button', { name: 'はじめる' }).click();
+  await page.getByText('Bragi へようこそ').first().click();
+  const select = page.getByRole('combobox', { name: 'レビューする節' });
+  await select.selectOption({ index: 1 });
+  await page.getByRole('button', { name: 'この節をレビュー' }).click();
+  await expect(page.getByRole('alert')).toContainText('ターミナルで claude を一度起動してログインしてから', { timeout: 15_000 });
 });

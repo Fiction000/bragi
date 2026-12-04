@@ -159,7 +159,11 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       const section = { section_id: latest.section_id, section_sha: latest.section_sha, content: latest.section_content };
       const checked = parseStructuredOutput(output, section);
       latest.result = checked.valid ? { state: 'valid', findings: checked.findings } : { state: 'invalid', reason: checked.reason };
-    } else if (['failed', 'cancelled', 'interrupted'].includes(nextStatus)) latest.result = { state: 'failed' };
+    } else if (['failed', 'cancelled', 'interrupted'].includes(nextStatus)) {
+      // Keep why, so the writer sees it ("Not logged in") instead of only "failed".
+      const reason = typeof status.error === 'string' ? status.error.trim().slice(0, 300) : '';
+      latest.result = reason ? { state: 'failed', reason } : { state: 'failed' };
+    }
     return latest;
   };
   const refresh = async session => await updateReviewSession(runDir, targetId, session.id, refreshSessionState) ?? session;

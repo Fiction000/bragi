@@ -129,7 +129,7 @@ test('talk starts one continued run and only a completed answer creates a dedupl
       const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)[1];
       const sectionSha = input.match(/section_sha=([a-f0-9]{64})/)[1];
       const output = { findings: [{ finding_id: 'f-decision', section_id: sectionId, base_revision: sectionSha, anchor: { quote: 'Source line.', occurrence: 1 }, category: 'decision', rationale: '判断の根拠を確認します。', proposal: 'Use a checked fact.', decision_required: true, source_refs: [] }] };
-      res.writeHead(200, { 'content-type': 'application/json' }); res.end(json({ run_id: match[1], status: failedRunId === match[1] ? 'failed' : 'completed', ...(failedRunId === match[1] ? {} : { output: json(output) }) })); return;
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(json({ run_id: match[1], status: failedRunId === match[1] ? 'failed' : 'completed', ...(failedRunId === match[1] ? { error: 'Not logged in · Please run /login' } : { output: json(output) }) })); return;
     }
     res.writeHead(404); res.end();
   });
@@ -164,7 +164,8 @@ test('talk starts one continued run and only a completed answer creates a dedupl
     assert.equal(posts.length, 3);
     assert.deepEqual(new Set(posts.slice(1).map(post => post.headers['idempotency-key'])), new Set([`bragi-review-${session.id}-a1-talk-0`, `bragi-review-${session.id}-a1-talk-1`]));
     failedRunId = posts[2].runId;
-    await api(`/api/reviews/${session.id}?target=review-sample`);
+    const failedView = await (await api(`/api/reviews/${session.id}?target=review-sample`)).json();
+    assert.deepEqual(failedView.result, { state: 'failed', reason: 'Not logged in · Please run /login' }, 'the agent\'s reason is kept with the failure');
     const retried = await api('/api/reviews/start?target=review-sample', { method: 'POST', body: json({ sectionId: section.section_id, baseRevision: draft.revision }) });
     assert.equal(retried.status, 202);
     assert.equal(posts.length, 4);

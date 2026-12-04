@@ -3,6 +3,7 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { ReplaceAroundStep } from '@tiptap/pm/transform';
 import { canMutateAt } from './mutation-guard.mjs';
+import { t } from './i18n';
 
 const MAX_SIDE = 2400;
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -10,17 +11,17 @@ const RASTER = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 
 export const imageFiles = (list: FileList | File[] | null | undefined) => [...(list ?? [])].filter(file => file.type.startsWith('image/') && file.type !== 'image/svg+xml');
 
-const toBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) => new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('画像を変換できませんでした'))), type, quality));
+const toBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) => new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error(t('image.convertFailed')))), type, quality));
 
 // Re-encode through a canvas: phone photos shrink to a sane size and lose EXIF (including GPS) before they leave
 // the device. GIFs keep their frames, so they pass through as they are.
 export async function prepareImage(file: File): Promise<Blob> {
   if (file.type === 'image/gif') {
-    if (file.size > MAX_BYTES) throw new Error('GIF は 4MB までです');
+    if (file.size > MAX_BYTES) throw new Error(t('image.gifTooLarge'));
     return file;
   }
   let bitmap: ImageBitmap;
-  try { bitmap = await createImageBitmap(file); } catch { throw new Error('この形式の画像は読み込めません'); }
+  try { bitmap = await createImageBitmap(file); } catch { throw new Error(t('image.unreadable')); }
   const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -29,7 +30,7 @@ export async function prepareImage(file: File): Promise<Blob> {
   bitmap.close();
   let blob = await toBlob(canvas, file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.86);
   if (blob.size > MAX_BYTES) blob = await toBlob(canvas, 'image/jpeg', 0.8);
-  if (blob.size > MAX_BYTES || !RASTER.includes(blob.type)) throw new Error('画像が大きすぎます');
+  if (blob.size > MAX_BYTES || !RASTER.includes(blob.type)) throw new Error(t('image.tooLarge'));
   return blob;
 }
 
@@ -43,7 +44,7 @@ const base64 = async (blob: Blob) => {
 export async function uploadImage(apiBase: string, targetId: string, file: File): Promise<string> {
   const blob = await prepareImage(file);
   const res = await fetch(`${apiBase}/api/drafts/${encodeURIComponent(targetId)}/assets`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name || 'image', data: await base64(blob) }) });
-  if (!res.ok) throw new Error(res.status === 409 ? '仕上げ済みの原稿には追加できません' : res.status === 413 ? '画像が大きすぎます' : '画像を保存できませんでした');
+  if (!res.ok) throw new Error(t(res.status === 409 ? 'image.finished' : res.status === 413 ? 'image.tooLarge' : 'image.saveFailed'));
   return (await res.json()).src;
 }
 
@@ -88,14 +89,14 @@ export async function uploadAndInsert(editor: Editor, files: File[], pos: number
   try {
     for (const [index, file] of files.entries()) {
       if (!alive()) return;
-      say(files.length > 1 ? `画像を追加中… ${index + 1}/${files.length}` : '画像を追加中…');
+      say(files.length > 1 ? `${t('image.adding')} ${index + 1}/${files.length}` : t('image.adding'));
       const src = await upload(file);
       if (!alive()) return;
-      if (!insertImageAt(editor, tracked.get(), src)) { say('挿入位置がなくなったため、画像を入れられませんでした'); return; }
+      if (!insertImageAt(editor, tracked.get(), src)) { say(t('image.noPosition')); return; }
     }
     say('');
   } catch (error) {
-    say(error instanceof Error ? error.message : '画像を追加できませんでした');
+    say(error instanceof Error ? error.message : t('image.addFailed'));
   } finally { tracked.stop(); }
 }
 

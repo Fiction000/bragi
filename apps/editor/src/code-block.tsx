@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from '@tiptap/react';
 import CodeBlock from '@tiptap/extension-code-block';
 import { canMutateAt } from './mutation-guard.mjs';
+import { t } from './i18n';
 
 const languages = ['text', 'javascript', 'typescript', 'python', 'bash', 'json', 'html', 'css', 'sql', 'yaml', 'markdown', 'rust', 'go'];
 
@@ -16,14 +17,14 @@ function LanguageCodeBlock({ node, updateAttributes, editor, getPos }: ReactNode
     if (value !== '__custom' && canMutateAt(editor, from, to)) updateAttributes({ language: value || null });
   };
   return <NodeViewWrapper className="language-code-block" as="pre">
-    <button type="button" className="code-language" aria-label={`コード言語: ${language || '未指定'}`} onClick={() => setEditing(value => !value)}>{language || 'text'}</button>
+    <button type="button" className="code-language" aria-label={t('code.langLabel', { lang: language || t('code.langUnset') })} onClick={() => setEditing(value => !value)}>{language || 'text'}</button>
     {editing && <span className="code-language-picker">
-      <select aria-label="コード言語を選択" disabled={!canChangeLanguage} value={languages.includes(language) ? language : '__custom'} onChange={event => { if (event.target.value !== '__custom') { setLanguage(event.target.value); setEditing(false); } }}>
+      <select aria-label={t('code.langSelect')} disabled={!canChangeLanguage} value={languages.includes(language) ? language : '__custom'} onChange={event => { if (event.target.value !== '__custom') { setLanguage(event.target.value); setEditing(false); } }}>
         {languages.map(item => <option key={item} value={item}>{item}</option>)}
-        <option value="__custom">その他…</option>
+        <option value="__custom">{t('code.other')}</option>
       </select>
-      <input aria-label="コード言語を入力" disabled={!canChangeLanguage} value={language} onChange={event => setLanguage(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') setEditing(false); }} placeholder="言語" />
-      <button type="button" disabled={!canChangeLanguage} onClick={() => setEditing(false)}>完了</button>
+      <input aria-label={t('code.langInput')} disabled={!canChangeLanguage} value={language} onChange={event => setLanguage(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') setEditing(false); }} placeholder={t('code.langPlaceholder')} />
+      <button type="button" disabled={!canChangeLanguage} onClick={() => setEditing(false)}>{t('code.done')}</button>
     </span>}
     <NodeViewContent<'code'> as="code" />
   </NodeViewWrapper>;

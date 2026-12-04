@@ -1,13 +1,15 @@
+import { t } from './i18n.ts';
+
 export function inlineRequestRange(editor) {
   const { doc, selection } = editor.state;
   const { $from, $to, from, to } = selection;
-  if ($from.parent !== $to.parent || $from.parent.type.name !== 'paragraph') return { error: 'この範囲は今は頼めません（段落内の装飾なしの文だけ）' };
+  if ($from.parent !== $to.parent || $from.parent.type.name !== 'paragraph') return { error: t('inline.unsupported') };
   const paragraph = $from.parent;
   let plain = paragraph.childCount > 0;
   paragraph.forEach(node => { if (!node.isText || node.marks.length) plain = false; });
-  if (!plain) return { error: 'この範囲は今は頼めません（段落内の装飾なしの文だけ）' };
+  if (!plain) return { error: t('inline.unsupported') };
   const quote = from === to ? paragraph.textContent : doc.textBetween(from, to, '');
-  if (!quote || !quote.trim()) return { error: 'この範囲は今は頼めません（段落内の装飾なしの文だけ）' };
+  if (!quote || !quote.trim()) return { error: t('inline.unsupported') };
   const offsetFrom = from === to ? 0 : $from.parentOffset;
   const offsetTo = from === to ? paragraph.content.size : $to.parentOffset;
   const start = $from.start();
@@ -30,7 +32,7 @@ export function inlineRequestRange(editor) {
       }
     }
   });
-  if (matches !== 1) return { error: 'この文を一意に特定できないため、依頼を送れません。前後の文脈を加えて選択してください。' };
+  if (matches !== 1) return { error: t('inline.ambiguous') };
   return { from: rangeFrom, to: rangeTo, quote, context_before, context_after, occurrence };
 }
 

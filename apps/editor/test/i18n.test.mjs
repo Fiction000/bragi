@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ja from '../src/locales/ja.ts';
+import en from '../src/locales/en.ts';
+import { t, getLang, setLang, resolveLang, localeTag } from '../src/i18n.ts';
+
+const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
+const JAPANESE = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
+const forms = value => (typeof value === 'string' ? [value] : Object.values(value));
+const placeholders = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort().join(',');
+
+test('ja and en have exactly the same keys', () => {
+  const only = (a, b) => Object.keys(a).filter(key => !(key in b));
+  assert.deepEqual(only(ja, en), [], 'keys only in ja');
+  assert.deepEqual(only(en, ja), [], 'keys only in en');
+  assert.ok(Object.keys(ja).length > 100, 'the dictionary is actually populated');
+});
+
+test('every en message has the same placeholders as its ja message and no Japanese', () => {
+  for (const key of Object.keys(ja)) {
+    const want = placeholders(forms(ja[key]).join(' '));
+    for (const form of forms(en[key])) {
+      assert.ok(form.trim() !== '', `${key} is empty in en`);
+      assert.equal(placeholders(form), want, `${key}: placeholders differ`);
+      assert.doesNotMatch(form, JAPANESE, `${key}: Japanese in en`);
+    }
+    for (const form of forms(ja[key])) assert.ok(form !== '' || key.endsWith('.empty'), `${key} is empty in ja`);
+  }
+});
+
+test('resolveLang: ?lang= beats the stored choice, which beats the browser language', () => {
+  assert.equal(resolveLang({ search: '?lang=en', stored: 'ja', languages: ['ja-JP'] }), 'en');
+  assert.equal(resolveLang({ search: '', stored: 'en', languages: ['ja-JP'] }), 'en');
+  assert.equal(resolveLang({ search: '?a=1&lang=ja', stored: null, languages: ['en-US'] }), 'ja');
+  assert.equal(resolveLang({ search: '', stored: null, languages: ['ja-JP', 'en-US'] }), 'ja');
+  assert.equal(resolveLang({ search: '', stored: null, languages: ['fr-FR', 'ja'] }), 'ja');
+  assert.equal(resolveLang({ search: '', stored: null, languages: ['en-GB'] }), 'en');
+});
+
+test('resolveLang: unsupported values fall through; unknown browser languages get English', () => {
+  assert.equal(resolveLang({ search: '?lang=xx', stored: 'zz', languages: ['ja'] }), 'ja');
+  assert.equal(resolveLang({ search: '?lang=auto', stored: 'en', languages: ['ja'] }), 'ja');
+  assert.equal(resolveLang({ search: '', stored: null, languages: ['fr-FR'] }), 'en');
+  assert.equal(resolveLang({}), 'en');
+});
+
+test('t(): ja is the default outside a browser, interpolates, and picks plural forms in en', () => {
+  assert.equal(getLang(), 'ja');
+  assert.equal(t('shell.tab.drafts'), ja['shell.tab.drafts']);
+  setLang('en');
+  try {
+    assert.equal(getLang(), 'en');
+    assert.equal(localeTag(), 'en-US');
+    assert.equal(t('shell.tab.drafts'), en['shell.tab.drafts']);
+    assert.equal(t('suggestion.count', { n: 1 }), en['suggestion.count'].one.replace('{n}', '1'));
+    assert.equal(t('suggestion.count', { n: 3 }), en['suggestion.count'].other.replace('{n}', '3'));
+    assert.equal(t('no.such.key'), 'no.such.key');
+  } finally { setLang('ja'); }
+  assert.equal(localeTag(), 'ja-JP');
+  assert.equal(t('suggestion.count', { n: 3 }), ja['suggestion.count'].replace('{n}', '3'));
+});
+
+// Japanese that must stay in code: it is data produced by another component, not screen text. Each entry needs a reason.
+const ALLOWED = [
+  { file: 'review-panel.tsx', text: "'本文'", reason: 'heading packages/core gives the part before the first heading; compared, never shown' },
+];
+
+function sources(dir) {
+  return readdirSync(dir).flatMap(name => {
+    const full = path.join(dir, name);
+    if (statSync(full).isDirectory()) return name === 'locales' ? [] : sources(full);
+    return /\.(tsx?|mts|mjs)$/.test(name) ? [full] : [];
+  });
+}
+
+test('no Japanese is left outside the dictionaries in apps/editor/src', () => {
+  const found = [];
+  for (const file of sources(src)) {
+    const rel = path.relative(src, file);
+    readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+      if (!JAPANESE.test(line)) return;
+      const rest = ALLOWED.filter(a => a.file === rel).reduce((l, a) => l.split(a.text).join(''), line);
+      if (JAPANESE.test(rest)) found.push(`${rel}:${i + 1}: ${line.trim().slice(0, 100)}`);
+    });
+  }
+  assert.deepEqual(found, []);
+});
+
+test('every literal t() key used in src exists in the dictionary', () => {
+  const missing = [];
+  for (const file of sources(src)) {
+    for (const m of readFileSync(file, 'utf8').matchAll(/\bt\(\s*'([\w.-]+)'/g)) if (!(m[1] in ja)) missing.push(`${path.relative(src, file)}: ${m[1]}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test('resolveLang: the server-set language (BRAGI_LANG) beats the browser but not an explicit or stored choice', () => {
+  assert.equal(resolveLang({ search: '', stored: null, configured: 'ja', languages: ['en-JP', 'ja-JP'] }), 'ja');
+  assert.equal(resolveLang({ search: '', stored: 'en', configured: 'ja', languages: ['ja-JP'] }), 'en');
+  assert.equal(resolveLang({ search: '?lang=en', stored: null, configured: 'ja', languages: [] }), 'en');
+  assert.equal(resolveLang({ search: '', stored: null, configured: 'xx', languages: ['ja-JP'] }), 'ja');
+});

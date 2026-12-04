@@ -71,7 +71,7 @@ function Root() {
     ]).then(([l, p]) => { if (!live) return; setCounts(c => ({ ...c, ...(l !== undefined && { ledger: l }), ...(p !== undefined && { proposals: p }) })); });
     return () => { live = false; };
   }, [ledgerTabs, page, pathname, countTick]);
-  // A page opened without the list (an editor or the ledger by URL) still shows the 下書き count: read it once.
+  // A page opened without the list (an editor or the ledger by URL) still shows the drafts count: read it once.
   useEffect(() => {
     if (!showShell || dashboardOpened || counts.drafts !== undefined) return;
     let live = true;

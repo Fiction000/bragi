@@ -347,7 +347,13 @@ async function serveStatic(res, pathname) {
   let real;
   try { real = await fs.realpath(file); } catch { return response(res, 404, { error: 'Not found' }); }
   if (!inside(realRoot, real)) return response(res, 404, { error: 'Not found' });
-  const bytes = await fs.readFile(real);
+  let bytes = await fs.readFile(real);
+  if (path.basename(real) === 'index.html') {
+    // The configured interface language reaches the page before any script runs; a bad config leaves the browser to decide.
+    let lang = null;
+    try { lang = loadSettings().lang; } catch { /* reported where the setting is needed */ }
+    if (lang) bytes = Buffer.from(bytes.toString('utf8').replace(/<html lang="[^"]*">/, `<html lang="${lang}" data-bragi-lang="${lang}">`));
+  }
   res.writeHead(200, { 'content-type': real.endsWith('.html') ? 'text/html; charset=utf-8' : real.endsWith('.css') ? 'text/css; charset=utf-8' : real.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'application/octet-stream', 'content-length': bytes.length });
   return res.end(bytes);
 }

@@ -8,6 +8,7 @@ import { ImageExtension } from './image-view';
 import { imageUrlFor } from './image-node.mjs';
 import { imageDropExtension, uploadAndInsert, uploadImage } from './images';
 import { Markdown } from '@tiptap/markdown';
+import { t, type MessageKey } from './i18n';
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -38,7 +39,8 @@ const reducer = (m: Model, e: Event): Model => {
   if (e.type === 'finish') return { ...m, finish: 'finishing' };
   return { ...m, finish: e.type };
 };
-const statuses: Record<Save, string> = { clean: '保存済み', dirty: '', saving: '保存中…', saved: '保存済み', failed: '保存できませんでした', conflict: 'ファイルが別の場所で変更されました', backupFailed: '変更をこの端末に保持できませんでした' };
+const STATUS_KEY: Record<Save, MessageKey | null> = { clean: 'save.saved', dirty: null, saving: 'save.saving', saved: 'save.saved', failed: 'save.failed', conflict: 'save.conflict', backupFailed: 'save.backupFailed' };
+const statusText = (save: Save) => { const key = STATUS_KEY[save]; return key ? t(key) : ''; };
 const norm = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
 const searchQuote = (value: string) => value.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/(`+)(.+?)\1/g, '$2').replace(/(^|\s)([*_~])([^*_~]+)\2(?=$|\s)/g, '$1$3').replace(/^#{1,6}\s+|^>\s+/gm, '');
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
@@ -101,7 +103,7 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
     decorations.push(Decoration.widget(matches[0].to, () => {
       const element = document.createElement('span');
       element.className = 'review-anchor-widget';
-      element.setAttribute('aria-label', `指摘 ${anchor.number}`);
+      element.setAttribute('aria-label', t('review.finding', { n: anchor.number }));
       const label = document.createElement('span');
       label.className = 'review-anchor-badge';
       label.textContent = badge;
@@ -112,7 +114,7 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
         preview.dataset.previewFindingId = anchor.findingId;
         preview.setAttribute('role', 'button');
         preview.setAttribute('tabindex', '0');
-        preview.setAttribute('aria-label', `提案を確認: ${anchor.proposal}`);
+        preview.setAttribute('aria-label', t('review.previewAria', { proposal: anchor.proposal }));
         preview.textContent = anchor.proposal;
         preview.addEventListener('click', activate);
         preview.addEventListener('keydown', activate);
@@ -174,7 +176,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     // An error stays until the writer closes it or leaves the draft; progress and success from other batches don't replace it.
     const report = (message: string) => {
       if (draftGenRef.current !== generation || imageErrorRef.current) return;
-      if (message && !message.startsWith('画像を追加中')) { imageErrorRef.current = true; setImageStatus(message); return; }
+      if (message && !message.startsWith(t('image.adding'))) { imageErrorRef.current = true; setImageStatus(message); return; }
       if (message || uploadsRef.current <= 1) setImageStatus(message);
     };
     void uploadAndInsert(e as never, files, pos, file => uploadImage(apiBase, id, file), report, () => draftGenRef.current === generation && !e.isDestroyed)
@@ -190,7 +192,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   reviewAnchorsRef.current = reviewAnchors;
   const publishReviewAnchors = useCallback((anchors: ReviewAnchor[]) => setReviewAnchors(anchors), []);
   const setReviewFindingFocus = useCallback((focus: (id: string) => void) => { reviewFindingFocus.current = focus; }, []);
-  const focusReviewAnchor = useCallback((id: string) => { const anchor = reviewAnchorsRef.current.find(item => item.findingId === id); if (!anchor) return; document.querySelector<HTMLElement>(`.review-anchor-widget[aria-label="指摘 ${anchor.number}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, []);
+  const focusReviewAnchor = useCallback((id: string) => { const anchor = reviewAnchorsRef.current.find(item => item.findingId === id); if (!anchor) return; document.querySelector<HTMLElement>(`.review-anchor-widget[aria-label="${t('review.finding', { n: anchor.number })}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, []);
   const setReviewOpen = useCallback((open: boolean) => { setSheet(open ? 'review' : 'none'); setExpanded(open); }, []);
   const [plusTops, setPlusTops] = useState<{ index: number; top: number }[]>([]);
   const [activeBlock, setActiveBlock] = useState(-1);
@@ -424,23 +426,23 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     try {
       const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision, quote: requestedRange.quote, occurrence: requestedRange.occurrence, context_before: requestedRange.context_before, context_after: requestedRange.context_after, request: requestText }), signal: controller.signal });
       if (generation !== inlineGeneration.current) return;
-      if (started.status === 409) throw new Error('本文が更新されています。もう一度選択してください。');
-      if (!started.ok) throw new Error('依頼を送れませんでした。');
+      if (started.status === 409) throw new Error(t('inline.textChanged'));
+      if (!started.ok) throw new Error(t('inline.sendFailed'));
       const session = await started.json();
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
         const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error('依頼の結果を取得できませんでした。');
+        if (!response.ok) throw new Error(t('inline.resultFailed'));
         const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(result.error || '依頼に失敗しました。');
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(result.error || t('inline.failed'));
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
-        if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error('編集中または読み取り専用のため、提案を作れません。');
+        if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
         if (composing.current || editor.view.composing) continue;
         const range = locateInlineQuote(editor.state.doc, requestedRange.quote, requestedRange.occurrence, requestedRange.context_before, requestedRange.context_after);
-        if (!range || editor.state.doc.textBetween(range.from, range.to, '') !== requestedRange.quote) throw new Error('対象の文が編集されたため、提案を作れません。');
+        if (!range || editor.state.doc.textBetween(range.from, range.to, '') !== requestedRange.quote) throw new Error(t('inline.sentenceEdited'));
         const id = randomUUID();
         addSuggestion(editor, { id, origin: 'inline', request: requestText, base_revision: base.current, ...range, quote: requestedRange.quote, replacement: result.replacement, rationale: result.rationale, author: 'Agent', status: 'pending', created_at: new Date().toISOString() });
         setFocusedSuggestion(id);
@@ -450,9 +452,9 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
         editor.commands.focus();
         return;
       }
-      throw new Error('依頼の結果を待てませんでした。');
+      throw new Error(t('inline.timedOut'));
     } catch (error) {
-      if (generation === inlineGeneration.current && !(error instanceof DOMException && error.name === 'AbortError')) setInlineError(error instanceof Error ? error.message : '依頼に失敗しました。');
+      if (generation === inlineGeneration.current && !(error instanceof DOMException && error.name === 'AbortError')) setInlineError(error instanceof Error ? error.message : t('inline.failed'));
     } finally {
       if (generation === inlineGeneration.current) {
         inlineAbort.current = undefined;
@@ -480,7 +482,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     setSwitcher(false);
     await load(id);
   };
-  const canLeave = useCallback(() => !['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) || window.confirm('未保存の変更があります。ページを移動しますか？'), []);
+  const canLeave = useCallback(() => !['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) || window.confirm(t('leave.confirm')), []);
   useEffect(() => { setConfirmLeave(canLeave); return () => setConfirmLeave(undefined); }, [canLeave]);
   const goBack = () => {
     if (!canLeave()) return;
@@ -520,7 +522,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     return () => ro.disconnect();
   });
 
-  // The ＋ lives in the right margin, outside the paragraph box, so track the row band (column + both margins) rather than CSS :hover.
+  // The plus button lives in the right margin, outside the paragraph box, so track the row band (column + both margins) rather than CSS :hover.
   useEffect(() => {
     if (!editor) return;
     const rowAt = (y: number) => (Array.from(editor.view.dom.children) as HTMLElement[]).findIndex(el => { const r = el.getBoundingClientRect(); return y >= r.top - 15 && y <= r.bottom + 15; });
@@ -544,7 +546,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const checkedHits = selectedHitsIdentity.current === hitIdentity && selectedHits.length === search.matches.length ? selectedHits : search.matches.map(() => true);
   // Close any open sheet once the text is finished; nothing it acts on is on screen any more.
   useEffect(() => { if (model.finish === 'finished') { setSheet('none'); setExpanded(false); } }, [model.finish]);
-  // 節レビュー (spec): hovering or putting the caret in a heading shows 「この節をレビュー」 in the left margin.
+  // Section review (spec): hovering or putting the caret in a heading shows the "review this section" trigger in the left margin.
   const [reviewStart, setReviewStartState] = useState<((ordinal: number, text: string) => void) | null>(null);
   const setReviewStart = useCallback((start: ((ordinal: number, text: string) => void) | null) => setReviewStartState(() => start), []);
   const [hoverHeading, setHoverHeading] = useState<{ ordinal: number; top: number } | null>(null);
@@ -574,7 +576,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   }, [reviewStart, editor]);
   // A new draft or a new review panel: nothing from the old one may linger.
   useEffect(() => { setHoverHeading(null); setTriggerFocused(null); }, [target?.id, reviewStart]);
-  // After 直し終えた: the next unfinished version in this run, or else the next draft on the author's turn in the list.
+  // After finishing: the next unfinished version in this run, or else the next draft on the author's turn in the list.
   const [nextDraft, setNextDraft] = useState<{ title: string; href: string } | null>(null);
   const nextTarget = targets.find(x => !x.finished && x.id !== target?.id);
   useEffect(() => {
@@ -589,7 +591,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     }).catch(() => { if (live) setNextDraft(null); });
     return () => { live = false; };
   }, [model.finish, nextTarget, apiBase]);
-  if (targets.length === 0) return <main className="empty"><header>原稿</header><p>直す原稿はありません</p></main>;
+  if (targets.length === 0) return <main className="empty"><header>{t('app.title')}</header><p>{t('app.noTargets')}</p></main>;
   if (!target || !editor) return <main />;
   const applyBulk = () => {
     if (readonlyRef.current) return;
@@ -608,7 +610,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     markChanged(editor, source, serialized);
     setDraft(s => ({ ...s, markdown: serialized }));
     dispatch({ type: 'edit' }); planSave();
-    setBulkResult(`${count}件を置換しました。`);
+    setBulkResult(t('search.replaced', { n: count }));
     setSelectedHits([]);
   };
   const undoBulk = () => {
@@ -617,7 +619,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     bulkUndo.current = undefined;
     bulkUndoApplied.current = undefined;
     editor.commands.setContent(previous, { contentType: 'markdown', emitUpdate: true });
-    setBulkResult('置換を元に戻しました。');
+    setBulkResult(t('search.undone'));
   };
   const scrollEditorTo = (pos: number) => {
     if (pos < 0 || pos > editor.state.doc.content.size) return;
@@ -660,42 +662,42 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     return el ? { ordinal, top: el.getBoundingClientRect().top - shellRef.current.getBoundingClientRect().top } : null;
   })();
   const sectionTrigger = reviewStart && model.finish !== 'finished' ? hoverHeading ?? caretHeading ?? triggerFocused : null;
-  // One rule for every 直し終えた button: header, ⋯ menu and the end of the text.
+  // One rule for every finish button: header, ⋯ menu and the end of the text.
   // A draft that is not safely saved cannot be finished (spec D-15): retry or resolve the conflict first.
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={`${target.title}　／　${target.medium}・${target.version}`} title={`${target.title}　／　${target.medium}・${target.version}`} onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{target.medium}</span><span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statuses[model.save]}</span><button type="button" className="mobile-menu-trigger" aria-label="編集メニュー" aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />確定済み</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>直し終えた</button>}{sheet === 'menu' && <EditorMenu version={`${target.medium}・${target.version}`} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: target.medium, version: target.version })} title={t('doc.label', { title: target.title, medium: target.medium, version: target.version })} onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{target.medium}</span><span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: target.medium, version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onSearch={() => { searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
       onReview={() => { setSheet('review'); setExpanded(true); }}
       onSuggestions={() => { setSheet('suggestions'); setExpanded(false); }}
       onList={() => { setSheet('none'); goBack(); }}
       onFinish={() => { setSheet('none'); setExpanded(false); void finish(); }} />}
-    {model.save === 'failed' && <aside className="error save-notice" aria-label="保存できませんでした"><strong>保存できませんでした</strong><p>変更はこの端末に保持されています。</p><button onClick={() => void save()}>再試行</button></aside>}
-    {model.save === 'backupFailed' && <aside className="error save-notice" aria-label="変更をこの端末に保持できませんでした"><strong>変更をこの端末に保持できませんでした</strong><p>このページを閉じないでください。</p></aside>}
-    {model.save === 'conflict' && <aside className="error save-notice is-conflict" aria-label="ファイルが別の場所で変更されました"><strong>ファイルが別の場所で変更されました</strong><p>自分の変更はこの端末に保持されています。</p><button onClick={async () => { const r = await fetch(`${apiBase}/api/drafts/${target.id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }); if (r.ok) await openServerVersion(false); }}>自分の版を別に保存</button><button onClick={() => void openServerVersion(true)}>別の版を開く</button></aside>}
+    {model.save === 'failed' && <aside className="error save-notice" aria-label={t('save.failed')}><strong>{t('save.failed')}</strong><p>{t('save.keptHere')}</p><button onClick={() => void save()}>{t('action.retry')}</button></aside>}
+    {model.save === 'backupFailed' && <aside className="error save-notice" aria-label={t('save.backupFailed')}><strong>{t('save.backupFailed')}</strong><p>{t('save.keepOpen')}</p></aside>}
+    {model.save === 'conflict' && <aside className="error save-notice is-conflict" aria-label={t('save.conflict')}><strong>{t('save.conflict')}</strong><p>{t('save.conflictKept')}</p><button onClick={async () => { const r = await fetch(`${apiBase}/api/drafts/${target.id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }); if (r.ok) await openServerVersion(false); }}>{t('save.forkMine')}</button><button onClick={() => void openServerVersion(true)}>{t('menu.switch')}</button></aside>}
     </header>
-    {readonly && <p className="unsupported">この原稿には、この画面で保てない書式があります。</p>}
-    {model.finish === 'finishFailed' && <aside className="error"><strong>完了を記録できませんでした</strong><button onClick={() => void finish()}>再試行</button></aside>}
-    {model.finish === 'finished' ? <section className="completion" aria-label="確定しました">
-      <div className="completion-band"><div><h1>確定しました</h1><p>{next ? <>次は「{next.title}」</> : '次の原稿はありません'}　／　変更 {(state.current as State & { changedBlocks?: number }).changedBlocks ?? count}か所・理由 {draft.notes.length}件</p></div>
-        <div className="completion-actions">{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>一覧へ</a>}
-          {next && (next.targetId ? <button type="button" className="btn-secondary" onClick={() => void switchTo(next.targetId!)}>次の原稿を開く</button> : <a className="btn-secondary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!); }}>次の原稿を開く</a>)}</div></div>
+    {readonly && <p className="unsupported">{t('doc.unsupported')}</p>}
+    {model.finish === 'finishFailed' && <aside className="error"><strong>{t('finish.failed')}</strong><button onClick={() => void finish()}>{t('action.retry')}</button></aside>}
+    {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
+      <div className="completion-band"><div><h1>{t('completion.title')}</h1><p>{t('completion.summary', { next: next ? t('completion.next', { title: next.title }) : t('completion.noNext'), changes: (state.current as State & { changedBlocks?: number }).changedBlocks ?? count, notes: draft.notes.length })}</p></div>
+        <div className="completion-actions">{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('nav.toList')}</a>}
+          {next && (next.targetId ? <button type="button" className="btn-secondary" onClick={() => void switchTo(next.targetId!)}>{t('completion.openNext')}</button> : <a className="btn-secondary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!); }}>{t('completion.openNext')}</a>)}</div></div>
       <FinishJudgments key={target.id} apiBase={apiBase} targetId={target.id} medium={target.medium} />
-      <p className="completion-note">編集版を保存しました。元の原稿も残っています。</p></section> : <>
+      <p className="completion-note">{t('completion.note')}</p></section> : <>
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
-      {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label="インライン提案"><div className="suggestion-sheet-peek"><span>提案 {suggestions.filter(item => item.status === 'pending').length}件</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>次へ</button><button type="button" aria-label={sheet === 'suggestions' && expanded ? '提案を閉じる' : '提案を開く'} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{sheet === 'suggestions' && expanded ? '閉じる' : '開く'}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>範囲が編集されたため無効</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>採る</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>捨てる</button></article>)}</div>}
+      {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
       <EditorContent editor={editor} />
-      <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label="閉じる" onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
-      {(inlineRange || inlineError) && inlineAnchor && <form className="inline-request" role="dialog" aria-label="インライン依頼" style={{ left: Math.max(8, Math.min(inlineAnchor.left, window.innerWidth - 360)), top: Math.min(inlineAnchor.bottom + 8, window.innerHeight - 190) }} onSubmit={event => { event.preventDefault(); void sendInlineRequest(); }}><header><strong>⌘K で依頼</strong><button type="button" aria-label="閉じる" onClick={cancelInlineRequest}>×</button></header>{inlineRange && <><p><q>{inlineRange.quote}</q></p><label>依頼<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} placeholder="短くして" disabled={inlineBusy} /></label></>}{inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}{inlineBusy && <p role="status">提案を作成中…</p>}{inlineRange && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>送る</button>}</form>}
-      {sectionTrigger && <button type="button" className="section-review-trigger" aria-label={`「${headingElements()[sectionTrigger.ordinal]?.textContent ?? ''}」の節をレビュー`} style={{ top: sectionTrigger.top }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused(sectionTrigger)} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(sectionTrigger.ordinal, headingElements()[sectionTrigger.ordinal]?.textContent ?? ''); setTriggerFocused(null); setHoverHeading(null); }}>この節をレビュー</button>}
-      <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label="理由を書く" onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>＋</button>)}</div>
-      <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label="理由" disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
-      <div className="actions"><button className="btn-primary" disabled={finishBlocked} onClick={() => void finish()}>直し終えた</button></div></div>
+      <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
+      {(inlineRange || inlineError) && inlineAnchor && <form className="inline-request" role="dialog" aria-label={t('inline.aria')} style={{ left: Math.max(8, Math.min(inlineAnchor.left, window.innerWidth - 360)), top: Math.min(inlineAnchor.bottom + 8, window.innerHeight - 190) }} onSubmit={event => { event.preventDefault(); void sendInlineRequest(); }}><header><strong>{t('inline.title')}</strong><button type="button" aria-label={t('action.close')} onClick={cancelInlineRequest}>×</button></header>{inlineRange && <><p><q>{inlineRange.quote}</q></p><label>{t('inline.label')}<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} placeholder={t('inline.placeholder')} disabled={inlineBusy} /></label></>}{inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}{inlineBusy && <p role="status">{t('inline.busy')}</p>}{inlineRange && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}</form>}
+      {sectionTrigger && <button type="button" className="section-review-trigger" aria-label={t('review.sectionAria', { heading: headingElements()[sectionTrigger.ordinal]?.textContent ?? '' })} style={{ top: sectionTrigger.top }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused(sectionTrigger)} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(sectionTrigger.ordinal, headingElements()[sectionTrigger.ordinal]?.textContent ?? ''); setTriggerFocused(null); setHoverHeading(null); }}>{t('review.start')}</button>}
+      <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>
+      <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
+      <div className="actions"><button className="btn-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button></div></div>
       <div className="review-sheet"><ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} mobileOpen={sheet === 'review' && expanded} onMobileOpenChange={setReviewOpen} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} /></div>
       </div>
     </>}
-    {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label="原稿を開く　⌘O"><h2>原稿を開く　⌘O</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{item.medium}・{item.version}</small></button>)}</section></div>}
-    {sheet === 'search' && !readonly && <div className={`switcher-backdrop search-replace-backdrop${!expanded ? ' is-collapsed' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) { setSheet('none'); setExpanded(false); } }}><section className={`search-replace${!expanded ? ' is-collapsed' : ''}`} role="dialog" aria-modal="true" aria-label="検索・置換"><div className="search-sheet-peek"><span>検索・置換 {search.matches.length}件</span><button type="button" disabled={!search.matches.length} onClick={focusNextSearchHit}>次へ</button><button type="button" aria-label={!expanded ? '検索・置換を展開' : '検索・置換を折りたたむ'} onClick={() => setExpanded(value => !value)}>{expanded ? '閉じる' : '開く'}</button><button type="button" aria-label="閉じる" onClick={() => { setSheet('none'); setExpanded(false); }}>×</button></div><header><h2>検索・置換</h2><button type="button" onClick={() => { setSheet('none'); setExpanded(false); }} aria-label="閉じる">閉じる</button></header><label>検索語<input autoFocus value={searchText} onChange={e => { setSearchText(e.target.value); setBulkResult(''); }} /></label><label>置換後<input value={replaceText} onChange={e => { setReplaceText(e.target.value); setBulkResult(''); }} /></label><fieldset><legend>検索オプション</legend><label><input type="checkbox" checked={bulkOptions.caseSensitive} onChange={e => { setBulkOptions(o => ({ ...o, caseSensitive: e.target.checked })); setBulkResult(''); }} />大文字小文字を区別</label><label><input type="checkbox" checked={bulkOptions.wordBoundary} onChange={e => { setBulkOptions(o => ({ ...o, wordBoundary: e.target.checked })); setBulkResult(''); }} />単語単位</label><label><input type="checkbox" checked={bulkOptions.regex} onChange={e => { setBulkOptions(o => ({ ...o, regex: e.target.checked })); setBulkResult(''); }} />正規表現</label><label><input type="checkbox" checked={bulkOptions.excludeCode} onChange={e => { setBulkOptions(o => ({ ...o, excludeCode: e.target.checked })); setBulkResult(''); }} />コード部分を除外</label></fieldset>{search.error && <p className="search-error" role="alert">正規表現エラー：{search.error}</p>}<p className="search-count">該当 {search.matches.length} 件</p><ol className="search-hits">{search.matches.map((match, i) => { const context = previewContext(draft.markdown, match); return <li key={`${match.start}-${match.end}`}><label><input type="checkbox" aria-label={`置換候補 ${i + 1}`} checked={checkedHits[i] ?? true} onChange={e => setSelectedHits(search.matches.map((_, index) => index === i ? e.target.checked : (checkedHits[index] ?? true)))} /><span className="search-context">{context.before}<mark>{context.hit}</mark><span className="replacement-preview"> → {match.replacement ?? replaceText}</span>{context.after}</span></label></li>; })}</ol><p role="status" className="bulk-result">{bulkResult}</p><footer><button type="button" disabled={readonly || !checkedHits.some(Boolean) || !!search.error} onClick={applyBulk}>選択した {checkedHits.filter(Boolean).length} 件を置換</button>{bulkUndo.current !== undefined && <button type="button" disabled={readonly} onClick={undoBulk}>元に戻す</button>}</footer></section></div>}
+    {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: item.medium, version: item.version })}</small></button>)}</section></div>}
+    {sheet === 'search' && !readonly && <div className={`switcher-backdrop search-replace-backdrop${!expanded ? ' is-collapsed' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) { setSheet('none'); setExpanded(false); } }}><section className={`search-replace${!expanded ? ' is-collapsed' : ''}`} role="dialog" aria-modal="true" aria-label={t('search.title')}><div className="search-sheet-peek"><span>{t('search.peek', { n: search.matches.length })}</span><button type="button" disabled={!search.matches.length} onClick={focusNextSearchHit}>{t('action.next')}</button><button type="button" aria-label={t(!expanded ? 'search.expand' : 'search.collapse')} onClick={() => setExpanded(value => !value)}>{t(expanded ? 'action.close' : 'action.open')}</button><button type="button" aria-label={t('action.close')} onClick={() => { setSheet('none'); setExpanded(false); }}>×</button></div><header><h2>{t('search.title')}</h2><button type="button" onClick={() => { setSheet('none'); setExpanded(false); }} aria-label={t('action.close')}>{t('action.close')}</button></header><label>{t('search.find')}<input autoFocus value={searchText} onChange={e => { setSearchText(e.target.value); setBulkResult(''); }} /></label><label>{t('search.replaceWith')}<input value={replaceText} onChange={e => { setReplaceText(e.target.value); setBulkResult(''); }} /></label><fieldset><legend>{t('search.options')}</legend><label><input type="checkbox" checked={bulkOptions.caseSensitive} onChange={e => { setBulkOptions(o => ({ ...o, caseSensitive: e.target.checked })); setBulkResult(''); }} />{t('search.matchCase')}</label><label><input type="checkbox" checked={bulkOptions.wordBoundary} onChange={e => { setBulkOptions(o => ({ ...o, wordBoundary: e.target.checked })); setBulkResult(''); }} />{t('search.wholeWord')}</label><label><input type="checkbox" checked={bulkOptions.regex} onChange={e => { setBulkOptions(o => ({ ...o, regex: e.target.checked })); setBulkResult(''); }} />{t('search.regex')}</label><label><input type="checkbox" checked={bulkOptions.excludeCode} onChange={e => { setBulkOptions(o => ({ ...o, excludeCode: e.target.checked })); setBulkResult(''); }} />{t('search.excludeCode')}</label></fieldset>{search.error && <p className="search-error" role="alert">{t('search.regexError', { error: search.error })}</p>}<p className="search-count">{t('search.count', { n: search.matches.length })}</p><ol className="search-hits">{search.matches.map((match, i) => { const context = previewContext(draft.markdown, match); return <li key={`${match.start}-${match.end}`}><label><input type="checkbox" aria-label={t('search.candidate', { n: i + 1 })} checked={checkedHits[i] ?? true} onChange={e => setSelectedHits(search.matches.map((_, index) => index === i ? e.target.checked : (checkedHits[index] ?? true)))} /><span className="search-context">{context.before}<mark>{context.hit}</mark><span className="replacement-preview"> → {match.replacement ?? replaceText}</span>{context.after}</span></label></li>; })}</ol><p role="status" className="bulk-result">{bulkResult}</p><footer><button type="button" disabled={readonly || !checkedHits.some(Boolean) || !!search.error} onClick={applyBulk}>{t('search.replaceSelected', { n: checkedHits.filter(Boolean).length })}</button>{bulkUndo.current !== undefined && <button type="button" disabled={readonly} onClick={undoBulk}>{t('action.undo')}</button>}</footer></section></div>}
   </main>;
 }

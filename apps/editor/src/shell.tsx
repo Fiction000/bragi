@@ -1,10 +1,12 @@
+import { t, type MessageKey } from './i18n';
+
 export type Tab = 'drafts' | 'ledger' | 'proposals';
 export type Counts = Partial<Record<Tab, number>>;
 
-const TABS: { id: Tab; label: string; hash: string }[] = [
-  { id: 'drafts', label: '下書き', hash: '#/' },
-  { id: 'ledger', label: '判断台帳', hash: '#/ledger' },
-  { id: 'proposals', label: '判断の候補', hash: '#/proposals' },
+const TABS: { id: Tab; label: MessageKey; hash: string }[] = [
+  { id: 'drafts', label: 'shell.tab.drafts', hash: '#/' },
+  { id: 'ledger', label: 'shell.tab.ledger', hash: '#/ledger' },
+  { id: 'proposals', label: 'shell.tab.proposals', hash: '#/proposals' },
 ];
 
 export const tabOf = (hash: string): Tab => (hash === '#/ledger' ? 'ledger' : hash === '#/proposals' ? 'proposals' : 'drafts');
@@ -15,8 +17,8 @@ export default function Shell({ current, counts, ledger, inEditor, go }: { curre
   const tabs = ledger ? TABS : TABS.slice(0, 1);
   return <nav className={`shell-tabs${inEditor ? ' in-editor' : ''}`} aria-label="Bragi">
     <span className="shell-brand">Bragi</span>
-    {tabs.map(t => <a key={t.id} href={`/${t.hash}`} aria-current={current === t.id ? 'page' : undefined} onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); go(t.hash); }}>
-      {t.label}{counts[t.id] !== undefined && <span className="shell-count">{counts[t.id]}</span>}
+    {tabs.map(tab => <a key={tab.id} href={`/${tab.hash}`} aria-current={current === tab.id ? 'page' : undefined} onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); go(tab.hash); }}>
+      {t(tab.label)}{counts[tab.id] !== undefined && <span className="shell-count">{counts[tab.id]}</span>}
     </a>)}
   </nav>;
 }

@@ -269,3 +269,20 @@ test('proposal endpoints: list, adopt (one new ledger file, one proposal file ch
   const off = await setup();
   try { assert.equal((await off.api('/api/proposals')).status, 404); } finally { await off.close(); }
 });
+
+test('BRAGI_LANG is handed to the page on index.html, so the first paint is already in that language', async () => {
+  const old = process.env.BRAGI_LANG;
+  const server = await createEditorServer({ run: path.resolve('test/fixtures/run'), port: 0 });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    delete process.env.BRAGI_LANG;
+    assert.doesNotMatch(await (await fetch(`${origin}/`)).text(), /data-bragi-lang/);
+    process.env.BRAGI_LANG = 'ja';
+    assert.match(await (await fetch(`${origin}/`)).text(), /<html lang="ja" data-bragi-lang="ja">/);
+    process.env.BRAGI_LANG = 'en';
+    assert.match(await (await fetch(`${origin}/`)).text(), /<html lang="en" data-bragi-lang="en">/);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    if (old === undefined) delete process.env.BRAGI_LANG; else process.env.BRAGI_LANG = old;
+  }
+});

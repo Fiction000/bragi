@@ -36,6 +36,8 @@ function storeKey(key) {
   if (process.platform !== 'darwin') return Promise.resolve(false);
   return new Promise((resolve, reject) => {
     const child = execFile('security', ['-i'], { timeout: 10_000 }, error => (error ? reject(fail('Could not save the key to Keychain', 500, 'keychain')) : resolve(true)));
+    // If security exits early, the write fails with EPIPE; the exit callback already reports it.
+    child.stdin.on('error', () => {});
     child.stdin.end(`add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${KEYCHAIN_ACCOUNT} -w ${key}\n`);
   });
 }

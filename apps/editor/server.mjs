@@ -208,7 +208,7 @@ async function serveAsset(res, runDir, target, relPath) {
   try { real = await fs.realpath(path.resolve(target.assetBase ?? path.dirname(target.source), relPath)); } catch { return response(res, 404, { error: 'Not found' }); }
   if (!inside(target.assetRoot ?? runDir, real)) return response(res, 404, { error: 'Not found' });
   // Bragi's own state is not part of a plain workspace's pictures.
-  if (target.assetRoot && path.relative(target.assetRoot, real).split(path.sep)[0].startsWith('.')) return response(res, 404, { error: 'Not found' });
+  if (target.assetRoot && path.relative(target.assetRoot, real).split(path.sep).some(part => part.startsWith('.'))) return response(res, 404, { error: 'Not found' });
   const bytes = await fs.readFile(real);
   if (!sniffImage(bytes)) return response(res, 404, { error: 'Not found' });
   res.writeHead(200, { 'content-type': IMAGE_TYPES[ext], 'content-length': bytes.length, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
@@ -221,7 +221,12 @@ async function saveAsset(runDir, target, body) {
   if (!bytes.length || bytes.length > MAX_IMAGE) throw Object.assign(new Error('Image too large'), { status: 413 });
   const kind = sniffImage(bytes);
   if (!kind) throw Object.assign(new Error('Unsupported image'), { status: 415 });
-  const dir = path.join(target.assetBase ?? path.dirname(target.source), 'images');
+  const base = target.assetBase ?? path.dirname(target.source);
+  // The folder the images go in is checked before anything is created in it.
+  let realBase;
+  try { realBase = await fs.realpath(base); } catch { throw Object.assign(new Error('Image folder not found'), { status: 409 }); }
+  if (!inside(target.assetRoot ?? runDir, realBase)) throw new Error('Image folder outside run');
+  const dir = path.join(realBase, 'images');
   await fs.mkdir(dir, { recursive: true });
   const realDir = await fs.realpath(dir);
   if (!inside(target.assetRoot ?? runDir, realDir)) throw new Error('Image folder outside run');

@@ -165,6 +165,35 @@ test('images resolve next to the writer\'s file and never outside the workspace'
   } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
 });
 
+test('pictures inside a dot folder at any depth are not served', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n' });
+  await mkdir(path.join(root, 'pics', '.git'), { recursive: true });
+  await writeFile(path.join(root, 'pics', '.git', 'a.png'), PNG);
+  await writeFile(path.join(root, 'pics', 'b.png'), PNG);
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    const base = `/r/${runKey(`${slugFor('post.md')}/v1`)}`;
+    assert.equal((await api(`${base}/api/drafts/text/assets?src=pics/b.png`)).status, 200);
+    assert.equal((await api(`${base}/api/drafts/text/assets?src=${encodeURIComponent('pics/.git/a.png')}`)).status, 404);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('an upload creates nothing when the article\'s folder became a link out of the workspace', { skip: process.platform === 'win32' }, async () => {
+  const { tmp, root } = await workspace({ 'sub/post.md': '# T\n' });
+  await mkdir(path.join(tmp, 'outside'));
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    await rm(path.join(root, 'sub'), { recursive: true });
+    await symlink(path.join(tmp, 'outside'), path.join(root, 'sub'));
+    const base = `/r/${runKey(`${slugFor('sub/post.md')}/v1`)}`;
+    const up = await api(`${base}/api/drafts/text/assets`, { method: 'POST', body: JSON.stringify({ name: 'b.png', data: PNG.toString('base64') }) });
+    assert.notEqual(up.status, 200);
+    assert.deepEqual(await readdir(path.join(tmp, 'outside')), []);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
 test('a run whose origin points outside the workspace is refused', async () => {
   const { tmp, root } = await workspace({ 'post.md': '# T\n' });
   await writeFile(path.join(tmp, 'secret.md'), 'secret\n');

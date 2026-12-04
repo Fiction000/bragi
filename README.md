@@ -68,6 +68,7 @@ Nothing is found by a built-in path. Point Bragi at your folders with environmen
 | `BRAGI_DISTILL` | | `claude` turns on judgments from your edits after a finish (Claude Code CLI); environment only | off |
 | `BRAGI_DISTILL_MODEL` | | the model for `BRAGI_DISTILL=claude` | the CLI's default |
 | `BRAGI_AGENT` | | the agent behind ⌘K edits and section review: `claude` (Claude Code CLI, `BRAGI_CLAUDE_BIN`), `anthropic` (Anthropic API; key in `BRAGI_ANTHROPIC_API_KEY` or the macOS Keychain item `security add-generic-password -s bragi -a anthropic-api-key -w`) or `hermes` (`BRAGI_HERMES_API_URL` and `BRAGI_HERMES_API_KEY`, loopback only); environment only | `hermes` when its URL and key are set, otherwise off |
+| `BRAGI_ANTHROPIC_BASE_URL` | | another endpoint for `BRAGI_AGENT=anthropic` that speaks the Messages API | `https://api.anthropic.com` |
 | `BRAGI_AGENT_MODEL` | | the model for `BRAGI_AGENT=claude` or `anthropic` | the CLI's default; `claude-opus-5-5` for the API |
 | | `stageLabels` | names of the stages; `{author}` is replaced by the author | see below |
 

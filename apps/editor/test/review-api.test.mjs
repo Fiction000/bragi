@@ -179,6 +179,9 @@ test('talk starts one continued run and only a completed answer creates a dedupl
     assert.notEqual(posts[0].headers['x-hermes-session-key'], '');
     assert.equal(posts[1].headers['x-hermes-session-key'], posts[0].headers['x-hermes-session-key']);
     assert.equal(posts[2].headers['x-hermes-session-key'], posts[0].headers['x-hermes-session-key']);
+    // A retry is a fresh conversation, and its talk turns stay in it.
+    assert.equal(posts[3].headers["x-hermes-session-key"], `bragi-review-${session.id}-a2`);
+    assert.equal(posts[4].headers["x-hermes-session-key"], posts[3].headers["x-hermes-session-key"]);
     const answered = await (await api(`/api/reviews/${session.id}?target=review-sample`)).json();
     assert.equal(answered.result.state, 'valid');
     assert.equal(answered.turns.length, 2);

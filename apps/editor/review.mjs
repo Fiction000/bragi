@@ -193,8 +193,10 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       latest = await refreshSessionState(latest);
       if (latest.runId && !(['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || latest.result?.state === 'invalid')) { responseStatus = 200; return latest; }
       const attempt = (latest.attempt ?? 0) + 1;
-      const launched = await agent.start({ input: reviewInput(instruction, section), idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: `bragi-review-${id}` });
-      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, createdAt: latest.createdAt ?? new Date().toISOString() };
+      // A retry starts a fresh conversation, so an agent that replays history does not see the failed answer.
+      const retryKey = attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-a${attempt}`;
+      const launched = await agent.start({ input: reviewInput(instruction, section), idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: retryKey });
+      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: retryKey, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, createdAt: latest.createdAt ?? new Date().toISOString() };
     }, initial);
     return send(res, responseStatus, session);
   }

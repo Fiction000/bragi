@@ -106,8 +106,12 @@ export function oneShotProvider(name, complete, { now = () => Date.now() } = {})
       if ([...runs.values()].filter(run => run.status === 'running').length >= MAX_RUNS) throw fail('Too many agent runs; try again later', 503);
       const runId = `${name}-${randomUUID()}`;
       const history = conversations.get(conversationKey) ?? Object.assign([], { at: now() });
-      const prompt = history.length
-        ? `${history.map((turn, i) => `<turn ${i + 1}>\n<request>\n${turn.input}\n</request>\n<your_answer>\n${turn.output}\n</your_answer>\n</turn ${i + 1}>`).join('\n').slice(-MAX_TRANSCRIPT)}\n\nThe earlier turns of this conversation are above. Answer the new request below.\n\n${input}`
+      // Replay whole turns only, newest kept first, so a long conversation never starts mid-tag.
+      const blocks = history.map((turn, i) => `<turn ${i + 1}>\n<request>\n${turn.input}\n</request>\n<your_answer>\n${turn.output}\n</your_answer>\n</turn ${i + 1}>`);
+      const kept = [];
+      for (let i = blocks.length - 1, size = 0; i >= 0 && size + blocks[i].length <= MAX_TRANSCRIPT; i--) { kept.unshift(blocks[i]); size += blocks[i].length + 1; }
+      const prompt = kept.length
+        ? `${kept.join('\n')}\n\nThe earlier turns of this conversation are above. Answer the new request below.\n\n${input}`
         : input;
       const run = { key: idempotencyKey, status: 'running', output: null, at: now() };
       runs.set(runId, run); byKey.set(idempotencyKey, runId);
@@ -138,24 +142,29 @@ export function keychainAnthropicKey({ platform = process.platform, exec = execF
   catch { return null; }
 }
 
-export function anthropicComplete({ apiKey, model = ANTHROPIC_DEFAULT_MODEL, baseUrl = 'https://api.anthropic.com', maxTokens = 4096, fetchImpl = fetch }) {
+/** Models sometimes wrap JSON in a Markdown fence despite the instruction; the review and edit parsers want bare JSON. */
+export const unfence = text => { const m = text.trim().match(/^```(?:json)?\s*\n([\s\S]*?)\n?```$/); return m ? m[1] : text; };
+
+export function anthropicComplete({ apiKey, model = ANTHROPIC_DEFAULT_MODEL, baseUrl = 'https://api.anthropic.com', maxTokens = 4096, timeoutMs = 300_000, fetchImpl = fetch }) {
   return async prompt => {
     const response = await fetchImpl(`${baseUrl.replace(/\/$/, '')}/v1/messages`, {
       method: 'POST',
       headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({ model, max_tokens: maxTokens, system: 'Return only the JSON the user asks for.', messages: [{ role: 'user', content: prompt }] }),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) throw new Error(`Anthropic API returned ${response.status}`);
     const data = await response.json();
     const text = Array.isArray(data.content) ? data.content.filter(part => part?.type === 'text').map(part => part.text).join('') : '';
     if (!text) throw new Error('Anthropic API returned no text');
-    return text;
+    return unfence(text);
   };
 }
 
 // ---- Choosing one ---------------------------------------------------------------------------------------------------
 
 const cache = new Map();
+let keychainMemo;
 const cached = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 
 /** The configured agent, or null when none is. Throws (status 503) when one is chosen but cannot be used. */
@@ -171,7 +180,9 @@ export function agentFromEnv(env = process.env, { keychain = keychainAnthropicKe
     return cached(`claude\0${command}\0${model}`, () => oneShotProvider('claude', claudeCliAgent({ command, model })));
   }
   if (kind === 'anthropic') {
-    const apiKey = env.BRAGI_ANTHROPIC_API_KEY || keychain();
+    // The Keychain read is a synchronous child process: do it once per process, not on every poll.
+    if (!env.BRAGI_ANTHROPIC_API_KEY && (keychainMemo === undefined || keychainMemo.fn !== keychain || !keychainMemo.key)) keychainMemo = { fn: keychain, key: keychain() };
+    const apiKey = env.BRAGI_ANTHROPIC_API_KEY || keychainMemo.key;
     if (!apiKey) throw fail('BRAGI_AGENT=anthropic needs an API key (BRAGI_ANTHROPIC_API_KEY or the Keychain item "bragi")', 503);
     const model = env.BRAGI_AGENT_MODEL || ANTHROPIC_DEFAULT_MODEL, baseUrl = env.BRAGI_ANTHROPIC_BASE_URL || 'https://api.anthropic.com';
     return cached(`anthropic\0${baseUrl}\0${model}\0${apiKey}`, () => oneShotProvider('anthropic', anthropicComplete({ apiKey, model, baseUrl })));

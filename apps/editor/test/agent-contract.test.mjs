@@ -177,3 +177,26 @@ test('one-shot runs: idempotent start, failure and restart are reported, old run
   assert.equal((await agent.get(first.runId)).status, 'interrupted');
   assert.equal(calls.filter(prompt => prompt === 'a').length, 1);
 });
+
+test('follow-ups: Keychain read once, fenced JSON unwrapped, history trimmed by whole turns', async () => {
+  const { anthropicComplete } = await import('../agent.mjs');
+  let reads = 0;
+  const keychain = () => { reads++; return 'kc-key'; };
+  const a = agentFromEnv({ BRAGI_AGENT: 'anthropic', BRAGI_ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' }, { keychain });
+  const b = agentFromEnv({ BRAGI_AGENT: 'anthropic', BRAGI_ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' }, { keychain });
+  assert.equal(a, b);
+  assert.equal(reads, 1, 'the Keychain is not read on every poll');
+
+  const fenced = anthropicComplete({ apiKey: 'k', fetchImpl: async () => ({ ok: true, json: async () => ({ content: [{ type: 'text', text: '```json\n{"a":1}\n```' }] }) }) });
+  assert.equal(await fenced('x'), '{"a":1}');
+
+  const prompts = [];
+  const agent = oneShotProvider('trim', async prompt => { prompts.push(prompt); return 'y'.repeat(25_000); });
+  for (let i = 0; i < 4; i++) {
+    const { runId } = await agent.start({ input: `request ${i}`, idempotencyKey: `t${i}`, conversationKey: 'c' });
+    for (let j = 0; j < 50 && (await agent.get(runId)).status === 'running'; j++) await new Promise(r => setTimeout(r, 1));
+  }
+  const last = prompts.at(-1);
+  assert.ok(last.length < 70_000);
+  assert.ok(!/^[^<]*<\/your_answer>/.test(last) && last.trimStart().startsWith('<turn '), 'the replay starts at a whole turn');
+});

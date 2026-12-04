@@ -9,7 +9,7 @@ import { handleReviewApi, reviewSections } from './review.mjs';
 import { handleEditsApi } from './edits.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
-import { checkOrigin, originPath, reopen, serialized, syncWorkspace, writeBack } from './plain.mjs';
+import { checkOrigin, originPath, reopen, serialized, slugFor, syncWorkspace, writeBack } from './plain.mjs';
 import { applyAgentSettings, applySetup, distillForAgent, setupFacts } from './setup.mjs';
 import { distillFromEnv, judgmentsProposalsDir, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
@@ -355,6 +355,13 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
   return false;
 }
 
+// A scope hides the runs an earlier range left in .bragi/runs (nothing is deleted); the answer also says what the range
+// holds and whether a limit cut it, so the screen never shows a short list without saying so.
+function withScope(scan, scope, listing, root) {
+  const slugs = scope ? new Set(listing.files.map(slugFor)) : null;
+  return { ...scan, drafts: slugs ? scan.drafts.filter(d => slugs.has(d.slug)) : scan.drafts, scope: { kind: scope?.kind ?? null, folders: scope?.folders ?? null, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}), root: path.basename(root), count: listing.files.length, limits: listing.limits } };
+}
+
 async function serveStatic(res, pathname) {
   const file = pathname === '/' ? path.join(root, 'dist', 'index.html') : path.resolve(root, 'dist', `.${decodeURIComponent(pathname)}`);
   const realRoot = await fs.realpath(path.join(root, 'dist'));
@@ -376,7 +383,7 @@ async function serveStatic(res, pathname) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, setup = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, scope = null, setup = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   if (webhookUrl) webhookUrl = validateWebhookUrl(webhookUrl);
@@ -384,7 +391,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const runDir = runPath ? await fs.realpath(path.resolve(runPath)) : null;
   const targets = runDir ? await loadTargets(runDir) : null;
   let dashboard = draftsRoot !== undefined;
-  if (plainRoot) { plainRoot = await fs.realpath(plainRoot); await syncWorkspace(plainRoot); }
+  if (plainRoot) { plainRoot = await fs.realpath(plainRoot); await syncWorkspace(plainRoot, scope); }
   // github: undefined -> `gh api graphql` (one call, cached 60 s); null -> do not ask GitHub; or a function (tests).
   const gh = github === undefined ? createGhGraphql() : github;
   // taskNotesDir: undefined -> the configured TaskNotes folder (BRAGI_TASKNOTES), if any; null -> none. draftsIndex: undefined -> <root>/drafts.index.yaml if present.
@@ -450,7 +457,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           ledgerDir = path.join(done.root, done.settings.ledger);
           proposalsDir = path.join(done.root, done.settings.proposals);
           distill = distillForAgent();
-          await syncWorkspace(plainRoot);
+          await syncWorkspace(plainRoot, scope);
           runsCache = { at: 0, runs: [] };
           dashboard = true;
           return response(res, 200, { folder: done.root, sample: done.sample });
@@ -459,9 +466,12 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       if (setup && !dashboard && (rawPath.startsWith('/api/') || /^\/r\/[^/]+\/api\//.test(rawPath))) return response(res, 409, { error: 'Setup needed' });
       if (req.method === 'GET' && rawPath === '/api/dashboard') {
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });
-        if (plainRoot) { await syncWorkspace(plainRoot); runsCache = { at: 0, runs: [] }; keyed.clear(); }
-        try { return response(res, 200, await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex })); }
-        catch (error) { return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
+        let listing = null;
+        if (plainRoot) { listing = await syncWorkspace(plainRoot, scope); runsCache = { at: 0, runs: [] }; keyed.clear(); }
+        try {
+          const scan = await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex });
+          return response(res, 200, listing ? withScope(scan, scope, listing, plainRoot) : scan);
+        } catch (error) { return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
       }
       // 片付け: the one write the list makes. It flags the article (status.override.json or its drafts.index.yaml entry); nothing is moved or deleted.
       if (rawPath === '/api/drafts/archive') {

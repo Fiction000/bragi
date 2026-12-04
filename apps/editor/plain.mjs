@@ -5,35 +5,19 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { atomicWrite } from './atomic.mjs';
+import { listScoped } from './scope.mjs';
 
 export const STATE_DIR = '.bragi';
 export const RUNS_DIR = path.join(STATE_DIR, 'runs');
 export const TARGET_ID = 'text';
-const MAX_DEPTH = 3;
-const MAX_FILES = 500;
 const MAX_BYTES = 2 * 1024 * 1024;
-const SKIP = new Set(['node_modules']);
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
 const exists = file => fs.access(file).then(() => true, () => false);
 
 /** The workspace's Markdown files as forward-slash paths relative to the root, sorted. Dot folders are never read. */
-export async function listMarkdown(root) {
-  const out = [];
-  const walk = async (dir, depth) => {
-    let entries;
-    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (out.length >= MAX_FILES || entry.name.startsWith('.')) continue;
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory() && !SKIP.has(entry.name) && depth < MAX_DEPTH) await walk(full, depth + 1);
-      else if (entry.isFile() && /\.md$/i.test(entry.name)) out.push(path.relative(root, full).split(path.sep).join('/'));
-    }
-  };
-  await walk(root, 1);
-  return out;
-}
+export const listMarkdown = async root => (await listScoped(root, null)).files;
 
 /** A folder name that is stable for one path and never collides with another: readable ASCII plus a hash of the path. */
 export function slugFor(relPath) {
@@ -109,15 +93,18 @@ export function serialized(fn) {
   return run;
 }
 
-export const syncWorkspace = rootInput => serialized(() => syncNow(rootInput));
+// Only the files of the scope are copied (null: all of them). Returns that listing, so the caller can report a limit that cut it.
+export const syncWorkspace = (rootInput, scope = null) => serialized(() => syncNow(rootInput, scope));
 
-async function syncNow(rootInput) {
+async function syncNow(rootInput, scope) {
   const root = await fs.realpath(rootInput);
   await fs.mkdir(path.join(root, RUNS_DIR), { recursive: true });
+  const listing = await listScoped(root, scope);
   // A file deleted or unreadable since the listing is skipped, so one file never takes the whole list down.
-  for (const relPath of await listMarkdown(root)) {
+  for (const relPath of listing.files) {
     try { await syncFile(root, relPath); } catch (error) { if (!['ENOENT', 'EACCES', 'EPERM', 'EISDIR'].includes(error.code)) throw error; }
   }
+  return listing;
 }
 
 /** Opens a new version of a finished file on request (the writer wants to edit it again). Returns the new run folder. */

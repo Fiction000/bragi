@@ -113,3 +113,19 @@ test('settings: the interface language comes from BRAGI_LANG or the file key "la
     assert.equal(loadSettings({ BRAGI_CONFIG: file, BRAGI_LANG: 'en' }).lang, 'en');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('settings: the range chosen on the first-launch screen (scope, git) is read; a file without them reads as null', async () => {
+  const dir = await tmp();
+  try {
+    const file = path.join(dir, 'bragi.json');
+    await writeFile(file, JSON.stringify({ vault: '/v', layout: 'plain', scope: { kind: 'github', folders: ['content/posts'], frontmatter: { key: 'status', value: 'draft' } }, git: { commit: true } }));
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual(s.scope, { kind: 'github', folders: ['content/posts'], frontmatter: { key: 'status', value: 'draft' } });
+    assert.deepEqual(s.git, { commit: true });
+    await writeFile(file, JSON.stringify({ vault: '/v', layout: 'plain' }));
+    const old = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual([old.scope, old.git], [null, null]);
+    await writeFile(file, JSON.stringify({ scope: { kind: 'nonsense', folders: [] } }));
+    assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

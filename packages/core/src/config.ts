@@ -33,6 +33,15 @@ export const DEFAULT_STAGE_LABELS: Record<(typeof STAGE_KEYS)[number], string> =
   published: '公開済み',
 };
 
+// Which of a folder's .md files are the writer's articles. `folders` are relative to the vault ('' is the vault itself);
+// each one contributes the .md files directly inside it, not its subfolders.
+const scopeSchema = z.object({
+  kind: z.enum(['obsidian', 'github', 'folder', 'sample']),
+  folders: z.array(z.string()),
+  frontmatter: z.object({ key: z.string().min(1), value: z.string() }).optional(),
+});
+export type Scope = z.infer<typeof scopeSchema>;
+
 const fileSchema = z
   .object({
     vault: z.string().min(1),
@@ -48,6 +57,9 @@ const fileSchema = z
     layout: z.enum(['plain']),
     agent: z.enum(['claude', 'anthropic', 'hermes']),
     claudeBin: z.string().min(1),
+    scope: scopeSchema,
+    // GitHub kind: finishing a draft also commits that one file (never pushes).
+    git: z.object({ commit: z.boolean() }),
   })
   .partial()
   .strict();
@@ -72,6 +84,9 @@ export type Settings = {
   layout: 'plain' | null;
   agent: 'claude' | 'anthropic' | 'hermes' | null;
   claudeBin: string | null;
+  /** The articles the list shows; null shows every .md in the vault, as before this setting existed. */
+  scope: Scope | null;
+  git: { commit: boolean } | null;
 };
 
 function readFile(file: string | undefined): z.infer<typeof fileSchema> {
@@ -123,6 +138,8 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     layout: file.layout ?? null,
     agent: file.agent ?? null,
     claudeBin: file.claudeBin ?? null,
+    scope: file.scope ?? null,
+    git: file.git ?? null,
   };
 }
 

@@ -4,6 +4,9 @@ import { t } from './i18n';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
 type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
+// What the Claude Code CLI says when it is installed but nobody has logged in (it ends up in the agent's error).
+const CLAUDE_LOGGED_OUT = /\bNot logged in\b.*\/login/i;
+
 type Session = { id: string; runId: string; status: string; section_id: string; section_sha: string; result: null | { state: string; findings?: Finding[]; reason?: string }; decisions: { findingId: string; action: string }[]; turns: { message: string; runId: string; status: string }[]; judgments?: number };
 type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
 
@@ -244,7 +247,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       {['queued', 'running', 'in_progress'].includes(session.status) && <p className="review-progress" role="status">{t('review.generating')}<br />{t('review.receiving')}</p>}
       {session.result?.state === 'invalid' && <p role="alert">{t('review.invalid')}</p>}
       {session.result?.state === 'failed' && <p role="alert">{t('review.failed')}{session.result.reason && <>
-        <br /><span className="review-reason">{/not logged in|\/login/i.test(session.result.reason) ? t('review.loginNeeded') : session.result.reason}</span></>}</p>}
+        <br /><span className="review-reason">{CLAUDE_LOGGED_OUT.test(session.result.reason) ? t('review.loginNeeded') : session.result.reason}</span></>}</p>}
       {stale && <div className="review-stale"><strong>{t('review.stale')}</strong><p>{t('review.staleNote')}</p><button disabled={busy} onClick={() => void start()}>{t('review.again')}</button><button disabled={busy} onClick={() => void discardAll()}>{t('review.discardAll')}</button></div>}
       {!stale && session.result?.state === 'valid' && session.result.findings?.map((finding, index) => <article className={`review-finding${focusedFinding === finding.finding_id ? ' focused' : ''}`} key={finding.finding_id} data-finding-id={finding.finding_id} ref={node => { if (node) findingNodes.current.set(finding.finding_id, node); else findingNodes.current.delete(finding.finding_id); }} tabIndex={-1}>
         <h3>{['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'][index] ?? `#${index + 1}`} {t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</h3><p>{finding.rationale}</p><p className="review-current">{t('review.current', { quote: finding.anchor.quote })}</p><p className="review-proposal">{t('review.proposal', { proposal: finding.proposal })}</p>

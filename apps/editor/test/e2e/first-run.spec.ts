@@ -16,6 +16,7 @@ process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {
   // What the real CLI prints when it is installed but nobody has logged in.
   if (existsSync(process.env.FAKE_LOGGED_OUT)) return void process.stdout.write(JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }));
+  if (existsSync(process.env.FAKE_OVERLOADED)) return void process.stdout.write(JSON.stringify({ is_error: true, result: 'API Error: 529 Overloaded. See /login docs elsewhere' }));
   appendFileSync(process.env.FAKE_MODEL_LOG, JSON.stringify(input) + '\\n');
   let result;
   const pair = input.match(/\\[(E\\d+)\\]/);
@@ -43,7 +44,7 @@ test.beforeEach(async () => {
   await writeFile(path.join(bin, 'fake-claude.mjs'), FAKE);
   await writeFile(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake-claude.mjs')}" "$@"\n`);
   await chmod(path.join(bin, 'claude'), 0o755);
-  const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, TMPDIR: tmp, BRAGI_CONFIG: path.join(home, 'Library', 'Bragi', 'bragi.config.json'), FAKE_MODEL_LOG: log, FAKE_LOGGED_OUT: path.join(tmp, 'logged-out') };
+  const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, TMPDIR: tmp, BRAGI_CONFIG: path.join(home, 'Library', 'Bragi', 'bragi.config.json'), FAKE_MODEL_LOG: log, FAKE_LOGGED_OUT: path.join(tmp, 'logged-out'), FAKE_OVERLOADED: path.join(tmp, 'overloaded') };
   server = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr!.on('data', d => { errors += d; });
@@ -125,4 +126,17 @@ test('Claude Code installed but not logged in: the review says to log in, not on
   await select.selectOption({ index: 1 });
   await page.getByRole('button', { name: 'この節をレビュー' }).click();
   await expect(page.getByRole('alert')).toContainText('ターミナルで claude を一度起動してログインしてから', { timeout: 15_000 });
+});
+
+test('any other failure shows the agent\'s own reason, even one that mentions /login', async ({ page }) => {
+  await writeFile(path.join(tmp, 'overloaded'), '');
+  await page.goto(origin);
+  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(notes);
+  await page.getByRole('button', { name: 'はじめる' }).click();
+  await page.getByText('Bragi へようこそ').first().click();
+  await page.getByRole('combobox', { name: 'レビューする節' }).selectOption({ index: 1 });
+  await page.getByRole('button', { name: 'この節をレビュー' }).click();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('API Error: 529 Overloaded', { timeout: 15_000 });
+  await expect(alert).not.toContainText('ログインしてから');
 });

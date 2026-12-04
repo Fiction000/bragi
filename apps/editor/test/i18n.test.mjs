@@ -96,3 +96,10 @@ test('every literal t() key used in src exists in the dictionary', () => {
   }
   assert.deepEqual(missing, []);
 });
+
+test('resolveLang: the server-set language (BRAGI_LANG) beats the browser but not an explicit or stored choice', () => {
+  assert.equal(resolveLang({ search: '', stored: null, configured: 'ja', languages: ['en-JP', 'ja-JP'] }), 'ja');
+  assert.equal(resolveLang({ search: '', stored: 'en', configured: 'ja', languages: ['ja-JP'] }), 'en');
+  assert.equal(resolveLang({ search: '?lang=en', stored: null, configured: 'ja', languages: [] }), 'en');
+  assert.equal(resolveLang({ search: '', stored: null, configured: 'xx', languages: ['ja-JP'] }), 'ja');
+});

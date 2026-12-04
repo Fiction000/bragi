@@ -100,3 +100,16 @@ test('the candidates text names the author it is given (and the configured one b
   assert.match(renderCandidates('my-note', [], [], 'Sam'), /^台帳には入れていません。採るのはSamだけ/m);
   assert.match(renderCandidates('my-note', [], []), new RegExp(`採るのは${DEFAULT_AUTHOR}だけ`));
 });
+
+test('settings: the interface language comes from BRAGI_LANG or the file key "lang"; anything but ja or en is refused', async () => {
+  assert.equal(loadSettings({}).lang, null);
+  assert.equal(loadSettings({ BRAGI_LANG: 'en' }).lang, 'en');
+  assert.throws(() => loadSettings({ BRAGI_LANG: 'fr' }), ConfigError);
+  const dir = await tmp();
+  try {
+    const file = path.join(dir, 'bragi.json');
+    await writeFile(file, JSON.stringify({ lang: 'ja' }));
+    assert.equal(loadSettings({ BRAGI_CONFIG: file }).lang, 'ja');
+    assert.equal(loadSettings({ BRAGI_CONFIG: file, BRAGI_LANG: 'en' }).lang, 'en');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

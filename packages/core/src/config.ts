@@ -43,6 +43,7 @@ const fileSchema = z
     author: z.string().min(1),
     taskIds: z.array(z.string().min(1)),
     stageLabels: z.partialRecord(z.enum(STAGE_KEYS), z.string().min(1)),
+    lang: z.enum(['ja', 'en']),
   })
   .partial()
   .strict();
@@ -61,6 +62,8 @@ export type Settings = {
   author: string;
   taskIdPatterns: RegExp[];
   stageLabels: Record<(typeof STAGE_KEYS)[number], string>;
+  /** The editor's interface language when set; otherwise the browser decides. */
+  lang: 'ja' | 'en' | null;
 };
 
 function readFile(file: string | undefined): z.infer<typeof fileSchema> {
@@ -95,6 +98,8 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   } catch (e) {
     throw new ConfigError(`task id pattern is not a regular expression: ${(e as Error).message}`);
   }
+  const lang = (pick('BRAGI_LANG', 'lang') as string | undefined) ?? null;
+  if (lang !== null && lang !== 'ja' && lang !== 'en') throw new ConfigError(`BRAGI_LANG must be ja or en (got ${lang})`);
   const stageLabels = Object.fromEntries(STAGE_KEYS.map((k) => [k, (file.stageLabels?.[k] ?? DEFAULT_STAGE_LABELS[k]).replaceAll('{author}', author)])) as Settings['stageLabels'];
   return {
     vault,
@@ -106,6 +111,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     author,
     taskIdPatterns,
     stageLabels,
+    lang,
   };
 }
 

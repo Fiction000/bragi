@@ -65,6 +65,7 @@ Nothing is found by a built-in path. Point Bragi at your folders with environmen
 | `BRAGI_TASK_IDS` | `taskIds` | regular expressions for the task ids an article's files may mention (environment: separated by `\|\|\|`) | none |
 | `BRAGI_AUTHOR` | `author` | what the deciding person is called in labels and in `decided_by` | `著者` |
 | `BRAGI_TIMEZONE` | | IANA time zone for the dates written into files | the machine's |
+| `BRAGI_LANG` | `lang` | the editor's interface language, `ja` or `en`; a `?lang=` choice in the browser still wins | the browser's language, else English |
 | `BRAGI_DISTILL` | | `claude` turns on judgments from your edits after a finish (Claude Code CLI); environment only | off |
 | `BRAGI_DISTILL_MODEL` | | the model for `BRAGI_DISTILL=claude` | the CLI's default |
 | `BRAGI_AGENT` | | the agent behind ⌘K edits and section review: `claude` (Claude Code CLI, `BRAGI_CLAUDE_BIN`), `anthropic` (Anthropic API; key in `BRAGI_ANTHROPIC_API_KEY` or the macOS Keychain item `security add-generic-password -s bragi -a anthropic-api-key -w`) or `hermes` (`BRAGI_HERMES_API_URL` and `BRAGI_HERMES_API_KEY`, loopback only); environment only | `hermes` when its URL and key are set, otherwise off |

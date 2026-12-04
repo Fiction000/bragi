@@ -10,12 +10,14 @@ const LOCALES: Record<Lang, string> = { ja: 'ja-JP', en: 'en-US' };
 const STORAGE_KEY = 'bragi.lang';
 const isLang = (value: unknown): value is Lang => value === 'ja' || value === 'en';
 
-// ?lang= wins (and is remembered), then the remembered choice, then the first browser language we have, else English.
+// ?lang= wins (and is remembered), then the remembered choice, then the server's BRAGI_LANG, then the first browser
+// language we have, else English.
 // ?lang=auto forgets the remembered choice.
-export function resolveLang({ search = '', stored = null, languages = [] }: { search?: string; stored?: string | null; languages?: readonly string[] } = {}): Lang {
+export function resolveLang({ search = '', stored = null, configured = null, languages = [] }: { search?: string; stored?: string | null; configured?: string | null; languages?: readonly string[] } = {}): Lang {
   const asked = new URLSearchParams(search).get('lang');
   if (isLang(asked)) return asked;
   if (asked !== 'auto' && isLang(stored)) return stored;
+  if (isLang(configured)) return configured;
   for (const tag of languages) {
     const base = tag.toLowerCase().split('-')[0];
     if (isLang(base)) return base;
@@ -29,7 +31,7 @@ function detect(): Lang {
   let stored: string | null = null;
   try { stored = localStorage.getItem(STORAGE_KEY); } catch { /* storage can be blocked */ }
   const search = location.search;
-  const lang = resolveLang({ search, stored, languages: navigator.languages?.length ? navigator.languages : [navigator.language] });
+  const lang = resolveLang({ search, stored, configured: document.documentElement.dataset.bragiLang ?? null, languages: navigator.languages?.length ? navigator.languages : [navigator.language] });
   const asked = new URLSearchParams(search).get('lang');
   try {
     if (isLang(asked)) localStorage.setItem(STORAGE_KEY, asked);

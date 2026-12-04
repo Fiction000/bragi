@@ -149,7 +149,7 @@ export async function folderTree(rootInput) {
     node.children.forEach(flatten);
   };
   flatten(top);
-  return { folders, total: top.sub, capped: state.capped, deeper: state.deeper };
+  return { folders, top: top.children.filter(c => c.sub > 0).map(c => ({ path: c.path, sub: c.sub })), total: top.sub, capped: state.capped, deeper: state.deeper };
 }
 
 /** The folders a writer most likely wants for this kind of place, so that the usual choice is one click. */
@@ -170,7 +170,7 @@ export function suggestedFolders(kind, tree) {
 /** Validates a scope from the screen or the settings file against the real folder and returns it in its canonical form. */
 export async function checkScope(rootInput, raw, { allowEmpty = false } = {}) {
   if (!raw || typeof raw !== 'object' || !KINDS.includes(raw.kind) || !Array.isArray(raw.folders) || raw.folders.length > MAX_FILES) throw fail('That range is not valid', 'scope');
-  if (raw.kind === 'github' && raw.folders.length !== 1) throw fail('Choose one folder for the articles', 'scope');
+  if (raw.kind === 'github' && raw.folders.length > 1) throw fail('Choose one folder for the articles', 'scope');
   const root = await fs.realpath(rootInput);
   const folders = [];
   for (const folder of raw.folders) {
@@ -187,8 +187,8 @@ export async function checkScope(rootInput, raw, { allowEmpty = false } = {}) {
     if (typeof front !== 'object' || typeof front.key !== 'string' || typeof front.value !== 'string' || front.value.length > 200 || (front.key !== '' && !/^[A-Za-z0-9_-]{1,40}$/.test(front.key))) throw fail('That condition is not valid', 'scope');
     if (front.key !== '') scope.frontmatter = { key: front.key, value: front.value };
   }
-  const { files, limits } = await listScoped(root, scope);
-  if (limits.files) throw fail(`More than ${MAX_FILES} files`, 'tooMany');
+  // More than MAX_FILES in range is not refused: the list shows the first MAX_FILES and says that it was cut.
+  const { files } = await listScoped(root, scope);
   if (files.length === 0 && !allowEmpty) throw fail('No .md files in that range', 'emptyScope');
   return scope;
 }

@@ -1,6 +1,7 @@
 // Writing into a local git clone without any login: Bragi only ever runs `rev-parse`, `symbolic-ref`, `add` and `commit`.
 // There is no push, fetch or remote call anywhere in this file, and none may be added: the writer decides what leaves the machine.
 import { execFile } from 'node:child_process';
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 const TIMEOUT_MS = 30_000;
@@ -50,4 +51,18 @@ export async function commitFile(root, relPath, { env = process.env, message = `
   }
   const head = await run(root, ['rev-parse', '--short', 'HEAD'], env);
   return { committed: true, sha: head.ok ? head.stdout : null };
+}
+
+/** Keeps Bragi's own folder out of the clone's `git status` without touching any tracked file (.git/info/exclude is local to this clone). */
+export async function excludeBragi(root, { env = process.env } = {}) {
+  const where = await run(root, ['rev-parse', '--git-path', 'info/exclude'], env);
+  if (!where.ok || !where.stdout) return false;
+  const file = path.resolve(root, where.stdout);
+  try {
+    const current = await fs.readFile(file, 'utf8').catch(error => (error.code === 'ENOENT' ? '' : Promise.reject(error)));
+    if (current.split(/\r?\n/).includes('.bragi/')) return true;
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.appendFile(file, `${current === '' || current.endsWith('\n') ? '' : '\n'}.bragi/\n`);
+    return true;
+  } catch { return false; }
 }

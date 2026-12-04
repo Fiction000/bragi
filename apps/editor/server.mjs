@@ -11,7 +11,7 @@ import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { checkOrigin, originPath, reopen, serialized, slugFor, syncWorkspace, writeBack } from './plain.mjs';
 import { commitFile } from './git.mjs';
-import { applyAgentSettings, applySetup, distillForAgent, setupFacts } from './setup.mjs';
+import { applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, setupFacts } from './setup.mjs';
 import { distillFromEnv, judgmentsProposalsDir, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
@@ -442,8 +442,28 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     }
     try {
       const rawPath = req.url.split('?')[0];
-      if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(plainRoot ? { plain: true } : {}) });
+      if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(setup && plainRoot ? { rescope: true } : {}), ...(plainRoot ? { plain: true } : {}) });
       // First launch (desktop): until a folder is chosen, the setup API is the only one that answers.
+      // The range screens read the folder (inspect, preview) and, once set up, change the range; none of them writes outside the settings.
+      if (rawPath.startsWith('/api/setup/')) {
+        if (!setup) return response(res, 404, { error: 'Not found' });
+        const known = { '/api/setup/inspect': 'GET', '/api/setup/preview': 'POST', '/api/setup/scope': 'POST' };
+        if (!known[rawPath]) return response(res, 404, { error: 'Not found' });
+        if (req.method !== known[rawPath]) return response(res, 405, { error: 'Method not allowed' });
+        try {
+          const body = req.method === 'POST' ? await readBody(req) : null;
+          // Once a folder is chosen it is the only folder these look at, whatever the request names.
+          const folder = plainRoot ?? (req.method === 'GET' ? new URL(req.url, 'http://local').searchParams.get('folder') : body?.folder);
+          if (rawPath === '/api/setup/inspect') return response(res, 200, await inspectFolder(folder, { home: setup.home }));
+          if (rawPath === '/api/setup/preview') return response(res, 200, await previewScope(folder, body?.scope, { home: setup.home }));
+          if (!dashboard || !plainRoot) return response(res, 409, { error: 'Setup needed' });
+          const done = await applyScope({ configFile: setup.configFile, root: plainRoot, scope: body?.scope });
+          scope = done.scope; git = done.git;
+          await syncWorkspace(plainRoot, scope);
+          runsCache = { at: 0, runs: [] }; keyed.clear();
+          return response(res, 200, { scope });
+        } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
+      }
       if (rawPath === '/api/setup') {
         if (!setup) return response(res, 404, { error: 'Not found' });
         if (req.method === 'GET') return response(res, 200, { needed: !dashboard, ...(await setupFacts()) });
@@ -453,9 +473,10 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         try {
           const body = await readBody(req);
           let done;
-          try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, agent: body?.agent, apiKey: body?.apiKey, lang: body?.lang }); }
+          try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, scope: body?.scope, sample: body?.sample === true, home: setup.home, agent: body?.agent, apiKey: body?.apiKey, lang: body?.lang }); }
           catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
           plainRoot = done.root;
+          scope = done.scope; git = done.git;
           draftsRoot = path.join(done.root, done.settings.drafts);
           ledgerDir = path.join(done.root, done.settings.ledger);
           proposalsDir = path.join(done.root, done.settings.proposals);
@@ -463,7 +484,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           await syncWorkspace(plainRoot, scope);
           runsCache = { at: 0, runs: [] };
           dashboard = true;
-          return response(res, 200, { folder: done.root, sample: done.sample });
+          return response(res, 200, { folder: done.root, sample: done.sample, scope: done.scope });
         } finally { settingUp = false; }
       }
       if (setup && !dashboard && (rawPath.startsWith('/api/') || /^\/r\/[^/]+\/api\//.test(rawPath))) return response(res, 409, { error: 'Setup needed' });
@@ -567,7 +588,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       applyAgentSettings(settings);
       const common = { port, github: null, taskNotesDir: null, setup: { configFile }, distill: distillForAgent() };
       return settings.vault
-        ? createEditorServer({ ...common, draftsRoot: settings.draftsRoot, ledgerDir: settings.ledgerDir, proposalsDir: settings.proposalsDir, plainRoot: settings.layout === 'plain' ? settings.vault : null })
+        ? createEditorServer({ ...common, draftsRoot: settings.draftsRoot, ledgerDir: settings.ledgerDir, proposalsDir: settings.proposalsDir, plainRoot: settings.layout === 'plain' ? settings.vault : null, scope: settings.scope, git: settings.git })
         : createEditorServer(common);
     })();
   } else {

@@ -79,3 +79,15 @@ test('two setup requests at once: one sets up, the other is refused', async () =
     assert.deepEqual((await readdir(folder)).filter(n => n.endsWith('.md')).length, 1);
   } finally { process.env.PATH = oldPath; delete process.env.BRAGI_AGENT; delete process.env.BRAGI_CLAUDE_BIN; await new Promise(r => server.close(r)); await rm(tmp, { recursive: true, force: true }); }
 });
+
+test('the agent chosen on the setup screen replaces one set in the environment', async () => {
+  const { tmp, env } = await scratch();
+  try {
+    await mkdir(path.join(tmp, 'notes'));
+    env.BRAGI_AGENT = 'hermes';
+    env.BRAGI_CLAUDE_BIN = '/old/claude';
+    await applySetup({ configFile: path.join(tmp, 'c.json'), folder: path.join(tmp, 'notes'), agent: 'claude', env });
+    assert.equal(env.BRAGI_AGENT, 'claude');
+    assert.equal(env.BRAGI_CLAUDE_BIN, path.join(tmp, 'bin', CLAUDE));
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});

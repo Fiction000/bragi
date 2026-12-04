@@ -144,7 +144,7 @@ export async function originPath(rootInput, relPath) {
   const root = await fs.realpath(rootInput);
   checkOrigin(relPath);
   const real = await fs.realpath(path.join(root, relPath));
-  if (!inside(root, real) || !(await fs.stat(real)).isFile()) throw new Error('Origin outside the workspace');
+  if (!inside(root, real) || path.relative(root, real).split(path.sep).some(p => p.startsWith('.')) || !(await fs.stat(real)).isFile()) throw new Error('Origin outside the workspace');
   return real;
 }
 

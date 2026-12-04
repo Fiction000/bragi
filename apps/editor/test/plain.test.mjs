@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, stat, realpa
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
-import { listMarkdown, originPath, slugFor, syncWorkspace } from '../plain.mjs';
+import { serialized, listMarkdown, originPath, slugFor, syncWorkspace } from '../plain.mjs';
 
 const FRONT = '---\ntags: [a]\ncreated: 2026-12-04\n---\n\n';
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
@@ -279,4 +279,36 @@ test('a deleted file keeps its draft openable, and finish says the file could no
     assert.equal((await finish.json()).writeBack.written, false);
     await assert.rejects(readFile(path.join(root, 'post.md')), { code: 'ENOENT' });
   } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('finish waits for a sync in progress and goes through the same queue', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n\nfirst\n' });
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    const base = `/r/${runKey(`${slugFor('post.md')}/v1`)}`;
+    const draft = await (await api(`${base}/api/drafts/text`)).json();
+    const put = await (await api(`${base}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown: '# T\n\nsecond\n', notes: [] }, baseRevision: draft.revision }) })).json();
+    let release;
+    const held = serialized(() => new Promise(r => { release = r; }));
+    const finish = api(`${base}/api/drafts/text/finish`, { method: 'POST', body: JSON.stringify({ baseRevision: put.revision }) });
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(await readFile(path.join(root, 'post.md'), 'utf8'), '# T\n\nfirst\n', 'nothing is written while a sync holds the queue');
+    release(); await held;
+    const res = await finish;
+    assert.equal((await res.json()).writeBack.written, true);
+    assert.equal(await readFile(path.join(root, 'post.md'), 'utf8'), '# T\n\nsecond\n');
+    await api('/api/dashboard');
+    assert.deepEqual(await readdir(path.join(root, '.bragi', 'runs', slugFor('post.md'))), ['v1']);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('an origin that resolves into .bragi is refused', { skip: process.platform === 'win32' }, async () => {
+  const { tmp, root } = await workspace({ 'ok.md': '# ok\n' });
+  try {
+    await mkdir(path.join(root, '.bragi'), { recursive: true });
+    await writeFile(path.join(root, '.bragi', 'x.md'), '# x\n');
+    await symlink(path.join(root, '.bragi', 'x.md'), path.join(root, 'in.md'));
+    await assert.rejects(originPath(root, 'in.md'), /outside/);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
 });

@@ -302,24 +302,29 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     return response(res, started === 'started' ? 202 : 409, { status: started === 'started' ? 'working' : started });
   }
   if (req.method === 'POST' && match[2] === 'finish') {
-    const body = await readBody(req), existingFiles = await draftFiles(runDir, id);
-    if (await exists(existingFiles.finished)) return response(res, 409, { error: 'Already finished' });
-    const draft = await currentDraft(runDir, target);
-    if (body.baseRevision !== draft.revision) return response(res, 409, { revision: draft.revision });
-    const finishFiles = await draftFiles(runDir, id, { create: true });
-    const src = await readSource(target), sourceMarkdown = src.body;
-    const record = { id, finishedAt: new Date().toISOString(), sourceSha256: createHash('sha256').update(src.raw).digest('hex'), finalSha256: createHash('sha256').update(src.front + draft.state.markdown).digest('hex'), changedBlocks: changedCount(sourceMarkdown, draft.state.markdown), notes: draft.state.notes.length, unchanged: sourceMarkdown === draft.state.markdown };
-    if (!await atomicWriteOnce(finishFiles.finished, JSON.stringify(record, null, 2) + '\n')) return response(res, 409, { error: 'Already finished' });
-    // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
-    const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, src.front + draft.state.markdown).catch(error => ({ written: false, reason: error.message })) : null;
-    const jo = reviewOptions.judgments;
-    // The finish is already saved; distilling is extra and must never turn it into an error.
-    if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
-    if (webhookEnabled) {
-      const outbox = await createFinishedEvent({ runDir, target, runId, record, eventId: randomUUID() });
-      void sendOutboxEvent({ file: outbox.file ?? path.join(finishFiles.dir, 'finished-event.json'), url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch }).catch(() => {});
-    }
-    return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult } : record);
+    // In a plain workspace, finishing and writing the file back is one step in the same queue as syncing, so a sync
+    // never sees the finish record before the file is written, nor refreshes the snapshot the write-back compares to.
+    const finishNow = async () => {
+      const body = await readBody(req), existingFiles = await draftFiles(runDir, id);
+      if (await exists(existingFiles.finished)) return response(res, 409, { error: 'Already finished' });
+      const draft = await currentDraft(runDir, target);
+      if (body.baseRevision !== draft.revision) return response(res, 409, { revision: draft.revision });
+      const finishFiles = await draftFiles(runDir, id, { create: true });
+      const src = await readSource(target), sourceMarkdown = src.body;
+      const record = { id, finishedAt: new Date().toISOString(), sourceSha256: createHash('sha256').update(src.raw).digest('hex'), finalSha256: createHash('sha256').update(src.front + draft.state.markdown).digest('hex'), changedBlocks: changedCount(sourceMarkdown, draft.state.markdown), notes: draft.state.notes.length, unchanged: sourceMarkdown === draft.state.markdown };
+      if (!await atomicWriteOnce(finishFiles.finished, JSON.stringify(record, null, 2) + '\n')) return response(res, 409, { error: 'Already finished' });
+      // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
+      const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, src.front + draft.state.markdown).catch(error => ({ written: false, reason: error.message })) : null;
+      const jo = reviewOptions.judgments;
+      // The finish is already saved; distilling is extra and must never turn it into an error.
+      if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
+      if (webhookEnabled) {
+        const outbox = await createFinishedEvent({ runDir, target, runId, record, eventId: randomUUID() });
+        void sendOutboxEvent({ file: outbox.file ?? path.join(finishFiles.dir, 'finished-event.json'), url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch }).catch(() => {});
+      }
+      return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult } : record);
+    };
+    return target.origin !== undefined ? serialized(finishNow) : finishNow();
   }
   if (req.method === 'POST' && match[2] === 'reopen') {
     if (!reviewOptions.plainRoot || !target.origin) return response(res, 404, { error: 'Not found' });

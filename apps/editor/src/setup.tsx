@@ -21,10 +21,12 @@ export default function Setup({ onDone }: { onDone: () => void }) {
     }).catch(() => setError(t('setup.loadFailed')));
   }, []);
   const choose = async () => {
+    setBusy(true);
     try {
       const picked = await desktop()?.chooseFolder?.();
       if (picked) setFolder(picked);
     } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
   };
   const submit = async () => {
     setBusy(true); setError('');

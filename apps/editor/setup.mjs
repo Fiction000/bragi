@@ -74,14 +74,14 @@ export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja
   const settings = { layout: 'plain', vault: root, ...LAYOUT, agent, ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}) };
   await fs.mkdir(path.dirname(configFile), { recursive: true });
   await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');
-  applyAgentSettings(settings, env);
+  applyAgentSettings(settings, env, { override: true });
   return { root, sample, settings };
 }
 
-/** The desktop settings choose the agent unless the environment already does. */
-export function applyAgentSettings(settings, env = process.env) {
-  if (settings.agent && !env.BRAGI_AGENT) env.BRAGI_AGENT = settings.agent;
-  if (settings.claudeBin && !env.BRAGI_CLAUDE_BIN) env.BRAGI_CLAUDE_BIN = settings.claudeBin;
+/** At startup the environment wins over the saved settings; a choice made on the setup screen wins over both. */
+export function applyAgentSettings(settings, env = process.env, { override = false } = {}) {
+  if (settings.agent && (override || !env.BRAGI_AGENT)) env.BRAGI_AGENT = settings.agent;
+  if (settings.claudeBin && (override || !env.BRAGI_CLAUDE_BIN)) env.BRAGI_CLAUDE_BIN = settings.claudeBin;
 }
 
 /** Judgment candidates come from the same agent the writer chose, unless BRAGI_DISTILL says otherwise. */

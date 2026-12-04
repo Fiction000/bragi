@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { listScoped, obsidianFolders, folderTree, suggestedFolders, checkScope, MAX_FILES } from '../scope.mjs';
+import { listScoped, obsidianFolders, folderTree, suggestedFolders, checkScope, MAX_FILES, TREE_CAP } from '../scope.mjs';
 import { listMarkdown, syncWorkspace, slugFor } from '../plain.mjs';
 import { createEditorServer } from '../server.mjs';
 import { makeVault, VAULT_FILES } from './fixtures/vault.mjs';
@@ -145,6 +145,20 @@ test('checkScope accepts a clean scope and refuses every way out of the folder',
     await refuse({ kind: 'folder', folders: [] }, 'emptyScope');
     await refuse({ kind: 'folder', folders: ['Templates'], frontmatter: { key: 'status', value: 'nothing-has-this' } }, 'emptyScope');
     await refuse(null, 'scope');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a range may name more folders than the file limit (one folder per article), up to the size the folder tree reads', async () => {
+  const tmp = await tmpdir();
+  try {
+    const folders = [], files = {};
+    for (let i = 0; i < MAX_FILES + 1; i++) { folders.push(`post-${i}`); files[`post-${i}/index.md`] = `# n${i}\n`; }
+    await put(tmp, files);
+    const checked = await checkScope(tmp, { kind: 'folder', folders });
+    assert.equal(checked.folders.length, MAX_FILES + 1);
+    assert.equal((await listScoped(tmp, checked)).files.length, MAX_FILES, 'the list is still cut at the file limit');
+    // The check on the count comes before any folder is read, so the over-limit case needs no folders on disk.
+    await assert.rejects(checkScope(tmp, { kind: 'folder', folders: Array.from({ length: TREE_CAP + 1 }, (_, i) => `f${i}`) }), e => e.code === 'scope');
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
 

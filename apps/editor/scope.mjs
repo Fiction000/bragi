@@ -6,7 +6,7 @@ import path from 'node:path';
 
 export const MAX_FILES = 500;
 export const MAX_DEPTH = 3;
-const TREE_CAP = 5000;
+export const TREE_CAP = 5000;
 const FRONT_HEAD_BYTES = 16 * 1024;
 const SKIP = new Set(['node_modules']);
 
@@ -169,7 +169,7 @@ export function suggestedFolders(kind, tree) {
 
 /** Validates a scope from the screen or the settings file against the real folder and returns it in its canonical form. */
 export async function checkScope(rootInput, raw, { allowEmpty = false } = {}) {
-  if (!raw || typeof raw !== 'object' || !KINDS.includes(raw.kind) || !Array.isArray(raw.folders) || raw.folders.length > MAX_FILES) throw fail('That range is not valid', 'scope');
+  if (!raw || typeof raw !== 'object' || !KINDS.includes(raw.kind) || !Array.isArray(raw.folders) || raw.folders.length > TREE_CAP) throw fail('That range is not valid', 'scope');
   if (raw.kind === 'github' && raw.folders.length > 1) throw fail('Choose one folder for the articles', 'scope');
   const root = await fs.realpath(rootInput);
   const folders = [];
@@ -187,7 +187,7 @@ export async function checkScope(rootInput, raw, { allowEmpty = false } = {}) {
     if (typeof front !== 'object' || typeof front.key !== 'string' || typeof front.value !== 'string' || front.value.length > 200 || (front.key !== '' && !/^[A-Za-z0-9_-]{1,40}$/.test(front.key))) throw fail('That condition is not valid', 'scope');
     if (front.key !== '') scope.frontmatter = { key: front.key, value: front.value };
   }
-  // More than MAX_FILES in range is not refused: the list shows the first MAX_FILES and says that it was cut.
+  // A range with more folders than the tree reads (TREE_CAP) is refused above; more than MAX_FILES files in range is not refused: the list shows the first MAX_FILES and says that it was cut.
   const { files } = await listScoped(root, scope);
   if (files.length === 0 && !allowEmpty) throw fail('No .md files in that range', 'emptyScope');
   return scope;

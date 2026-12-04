@@ -344,7 +344,7 @@ The packages are named `@wle/*` after the project's first name, "writing local e
 npm run build                  # at the repo root: the page the server serves
 cd apps/desktop && npm ci      # Electron and electron-builder live here only, so the root `npm ci` stays light
 npm start                      # bundle the server, run the app unpackaged
-npm run dist                   # an unsigned arm64 dmg in apps/desktop/dist (no signing, no notarization, no auto-update)
+npm run dist                   # an arm64 dmg in apps/desktop/dist, signed ad hoc (no Developer ID, no notarization, no auto-update)
 ```
 
 ## Licence

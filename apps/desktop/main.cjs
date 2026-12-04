@@ -50,6 +50,7 @@ async function launch() {
     started.child.on('exit', () => {
       if (server !== started.child) return;
       server = null;
+      origin = null;
       if (!quitting) showStopped('');
     });
     try {
@@ -60,8 +61,9 @@ async function launch() {
       // If the server has already exited, its exit handler has shown the stopped page; otherwise stop it and say why.
       if (server !== started.child) return;
       server = null;
+      origin = null;
       started.child.kill();
-      showStopped(error.message);
+      if (!quitting) showStopped(error.message);
     }
   } finally { starting = false; }
 }

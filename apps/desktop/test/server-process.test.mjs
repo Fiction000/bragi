@@ -120,3 +120,35 @@ setTimeout(() => process.stderr.write('something went wrong later\\n'), 100);`);
     assert.equal(child.exitCode, null);
   } finally { child.kill(); await fake.done(); }
 });
+
+test('a server that only printed Node notices before timing out is reported by the timeout, not the notice', async () => {
+  const fake = await fakeServer(`process.stderr.write('(node:1234) ExperimentalWarning: something\\n'); setInterval(() => {}, 1000);`);
+  try {
+    await assert.rejects(startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't', timeoutMs: 400, graceMs: 100 }), /did not report a port/);
+  } finally { await fake.done(); }
+});
+
+test('a crash reported the utilityProcess way (a type string, not an Error) still has a message', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill() {} });
+  const started = startServer({ fork: () => child, entry: 'x', configFile: 'c', token: 't' });
+  child.emit('error', 'FatalError', 'main.mjs:1');
+  await assert.rejects(started, /crashed \(FatalError at main\.mjs:1\)/);
+});
+
+test('an error message split inside a multi-byte character is reported whole', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+  const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill() {} });
+  const started = startServer({ fork: () => child, entry: 'x', configFile: 'c', token: 't', graceMs: 50 });
+  const bytes = Buffer.from('設定を読めません\n');
+  child.stderr.write(bytes.subarray(0, 4)); child.stderr.write(bytes.subarray(4));
+  await assert.rejects(started, /^Error: 設定を読めません$/);
+});
+
+test('the app is signed ad hoc as a whole, so a downloaded copy is not reported as damaged', async () => {
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.build.mac.identity, '-');
+  assert.doesNotMatch(pkg.scripts.dist, /identity/);
+});

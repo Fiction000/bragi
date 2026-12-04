@@ -14,12 +14,17 @@ function attempt({ fork, entry, configFile, token, baseEnv, timeoutMs, graceMs }
       stdio: 'pipe',
       serviceName: 'Bragi server',
     });
+    // Decode as UTF-8 per stream, so a character split across two chunks stays whole.
+    child.stdout.setEncoding?.('utf8');
+    child.stderr.setEncoding?.('utf8');
     let out = '';
     let err = '';
     let settled = false;
     let failTimer = null;
     const timers = [];
-    const fail = message => Object.assign(new Error(err.trim() || message), { busy: /EADDRINUSE/.test(err) });
+    // Node's own notices are not the reason a start failed; the timeout or exit message is, unless the server said more.
+    const said = () => err.split('\n').filter(line => line.trim() && !NODE_NOTICE.test(line)).join('\n').trim();
+    const fail = message => Object.assign(new Error(said() || message), { busy: /EADDRINUSE/.test(err) });
     const settle = (finish, value) => { if (settled) return; settled = true; timers.forEach(clearTimeout); finish(value); };
     const giveUp = message => { child.kill(); settle(reject, fail(message)); };
     timers.push(setTimeout(() => giveUp(`the server did not report a port within ${timeoutMs} ms`), timeoutMs));
@@ -36,7 +41,8 @@ function attempt({ fork, entry, configFile, token, baseEnv, timeoutMs, graceMs }
       failTimer = setTimeout(() => giveUp('the server failed'), graceMs);
       timers.push(failTimer);
     });
-    child.on('error', error => settle(reject, fail(error.message)));
+    // utilityProcess reports ('FatalError', location, report) rather than an Error.
+    child.on('error', (error, location) => settle(reject, fail(error instanceof Error ? error.message : `the server crashed (${String(error)}${location ? ` at ${location}` : ''})`)));
     child.on('exit', code => settle(reject, fail(`the server exited with code ${code}`)));
   });
 }

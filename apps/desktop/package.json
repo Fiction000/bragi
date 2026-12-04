@@ -9,7 +9,7 @@
   "scripts": {
     "bundle": "node build.mjs",
     "start": "npm run bundle && electron .",
-    "dist": "npm run bundle && electron-builder --mac dmg --arm64 -c.mac.identity=null",
+    "dist": "npm run bundle && electron-builder --mac dmg --arm64",
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
@@ -23,6 +23,6 @@
     "files": ["main.cjs", "preload.cjs", "server-process.cjs"],
     "extraResources": [{ "from": "bundle", "to": "server" }],
     "directories": { "output": "dist" },
-    "mac": { "target": [{ "target": "dmg", "arch": ["arm64"] }], "identity": null, "category": "public.app-category.productivity" }
+    "mac": { "target": [{ "target": "dmg", "arch": ["arm64"] }], "identity": "-", "hardenedRuntime": false, "category": "public.app-category.productivity" }
   }
 }

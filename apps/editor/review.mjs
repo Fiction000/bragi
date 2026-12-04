@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { agentFromEnv, hermesApiConfig, proxyRunsEvents } from './agent.mjs';
+import { withJudgments } from './brief.mjs';
 
 export { hermesApiConfig, proxyRunsEvents as proxyAgentEvents };
 
@@ -130,7 +131,7 @@ export function parseStructuredOutput(output, section) {
 
 export function sessionIdFor(runId, targetId, section) { return sha(`${runId}\0${targetId}\0${section.section_id}\0${section.section_sha}`).slice(0, 32); }
 
-export async function handleReviewApi({ req, res, apiPath, runDir, targets, currentDraft, saveDraft, readBody, send, slug, proposalOptions }) {
+export async function handleReviewApi({ req, res, apiPath, runDir, targets, currentDraft, saveDraft, readBody, send, slug, proposalOptions, briefFor = async () => ({ count: 0, text: '' }) }) {
   if (!apiPath.startsWith('/api/reviews')) return false;
   const agent = agentFromEnv();
   if (req.method === 'GET' && apiPath === '/api/reviews/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
@@ -187,6 +188,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     if (!section) return send(res, 404, { error: 'Unknown section' });
     const id = sessionIdFor(path.basename(runDir), targetId, section);
     const instruction = 'Review this article section only. Return only JSON matching {"findings":[{"finding_id":"f1","section_id":"...","base_revision":"...","anchor":{"quote":"exact unique text","occurrence":1},"category":"auto|decision","rationale":"...","proposal":"...","decision_required":false,"source_refs":[]}]} . Do not invent facts. Use category decision when meaning or judgment changes. Keep proposals in the same language as the source.';
+    const brief = await briefFor(target);
     let responseStatus = 202;
     const initial = { id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: null, status: 'queued', result: null, decisions: [], turns: [], attempt: 0, createdAt: new Date().toISOString() };
     const session = await updateReviewSession(runDir, targetId, id, async latest => {
@@ -195,8 +197,8 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       const attempt = (latest.attempt ?? 0) + 1;
       // A retry starts a fresh conversation, so an agent that replays history does not see the failed answer.
       const retryKey = attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-a${attempt}`;
-      const launched = await agent.start({ input: reviewInput(instruction, section), idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: retryKey });
-      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: retryKey, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, createdAt: latest.createdAt ?? new Date().toISOString() };
+      const launched = await agent.start({ input: reviewInput(withJudgments(instruction, brief), section), idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: retryKey });
+      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: retryKey, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, judgments: brief.count, createdAt: latest.createdAt ?? new Date().toISOString() };
     }, initial);
     return send(res, responseStatus, session);
   }

@@ -44,6 +44,10 @@ const fileSchema = z
     taskIds: z.array(z.string().min(1)),
     stageLabels: z.partialRecord(z.enum(STAGE_KEYS), z.string().min(1)),
     lang: z.enum(['ja', 'en']),
+    // Written by the desktop app's first-launch screen.
+    layout: z.enum(['plain']),
+    agent: z.enum(['claude', 'anthropic', 'hermes']),
+    claudeBin: z.string().min(1),
   })
   .partial()
   .strict();
@@ -64,6 +68,10 @@ export type Settings = {
   stageLabels: Record<(typeof STAGE_KEYS)[number], string>;
   /** The editor's interface language when set; otherwise the browser decides. */
   lang: 'ja' | 'en' | null;
+  /** 'plain': the vault is a folder of ordinary .md files (the desktop app). null: one folder per article (the default). */
+  layout: 'plain' | null;
+  agent: 'claude' | 'anthropic' | 'hermes' | null;
+  claudeBin: string | null;
 };
 
 function readFile(file: string | undefined): z.infer<typeof fileSchema> {
@@ -112,6 +120,9 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     taskIdPatterns,
     stageLabels,
     lang,
+    layout: file.layout ?? null,
+    agent: file.agent ?? null,
+    claudeBin: file.claudeBin ?? null,
   };
 }
 

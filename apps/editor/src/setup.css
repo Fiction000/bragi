@@ -1,0 +1,16 @@
+.setup{width:min(620px,calc(100% - 40px));margin:96px auto;color:#302D28;font:15px/1.8 'Noto Sans JP',sans-serif}
+.setup h1{font:500 30px/1.5 'Noto Serif JP',serif;margin:0 0 12px}
+.setup-lead{color:#746E64;margin:0 0 40px}
+.setup section{border-top:1px solid #D8D1C5;padding:24px 0}
+.setup h2{font:500 17px 'Noto Sans JP',sans-serif;margin:0 0 6px}
+.setup section>p{color:#746E64;font-size:13px;margin:0 0 14px}
+.setup-row{display:flex;gap:10px}
+.setup input[type=text],.setup input:not([type]),.setup input[type=password]{flex:1;width:100%;border:1px solid #D8D1C5;background:#FBF9F4;color:#302D28;padding:10px;font:14px 'Noto Sans JP',sans-serif;min-height:44px}
+.setup button{border:1px solid #D8D1C5;background:transparent;color:#302D28;padding:10px 16px;font:500 14px 'Noto Sans JP',sans-serif;cursor:pointer;min-height:44px;white-space:nowrap}
+.setup button:disabled{opacity:.5;cursor:default}
+.setup-choice{display:flex;gap:12px;align-items:flex-start;padding:10px 0;cursor:pointer}
+.setup-choice input{margin-top:6px}
+.setup-choice span{display:grid}
+.setup-choice small{color:#746E64;font-size:12px;overflow-wrap:anywhere}
+.setup-error{color:#A34432}
+.setup-go{margin-top:16px;background:#302D28!important;color:#F7F4ED!important;padding:13px 28px!important}

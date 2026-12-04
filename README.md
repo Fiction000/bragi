@@ -304,6 +304,12 @@ An adopted candidate becomes a ledger file; a decision you no longer want is ret
 
 `npm start` serves the list at `/`; each article's manuscript opens at `/r/<key>/`. The server binds only to `127.0.0.1` (port 4317, or `--port`). Original files stay untouched: edits and reasons are stored under `05_final/editor/<id>/`, and finishing is an explicit action; autosave alone never marks a draft finished. A key is opaque and never a path; only runs the scanner found can be opened. `npm start -- --run <dir>` opens a single run.
 
+### A plain folder of Markdown (the desktop app)
+
+`node apps/editor/server.mjs --desktop` takes everything from the file named by `BRAGI_CONFIG`. When that file is missing or has no `vault`, `/` shows a first-launch screen: choose a folder and an agent (the Claude Code CLI if it is found, or an Anthropic API key, saved to Keychain on macOS). It writes `{"layout": "plain", "vault": <folder>, ...}` and switches to the list without a restart; an empty folder gets one sample article.
+
+In the plain layout every `.md` in the folder (three levels deep, at most 500; dot folders and `node_modules` skipped) is an article. Bragi keeps its own state in `<folder>/.bragi/`: one run per version under `runs/`, the ledger, the candidates, and `backups/`. Your file is written only when you finish, after a copy of the old file goes to `backups/`; if the file changed elsewhere since the version started, it is left alone and the next list opens the change as a new version. Decisions in the ledger that apply to an article are added to the in-editor agent's prompt, and the review panel says how many.
+
 ### Behind Cloudflare Access
 
 `--public-host <name>` makes the server also answer for that hostname (for example through a Cloudflare Tunnel to the loopback port). It must come with `--access-team <team>.cloudflareaccess.com`, `--access-aud <application AUD>` and one or more `--access-email <owner>`; without them the server does not start. Every request with that Host needs a `Cf-Access-Jwt-Assertion` signed by the team (RS256, keys from `/cdn-cgi/access/certs`), for that AUD, unexpired, from a listed email; service tokens are refused. Writes also need `Origin: https://<name>`. Requests to `127.0.0.1` keep working.

@@ -54,6 +54,8 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   const [overPick, setOverPick] = useState<string | null>(null);
   const [fm, setFm] = useState({ open: Boolean(rescope?.frontmatter), key: rescope?.frontmatter?.key ?? '', value: rescope?.frontmatter?.value ?? '' });
   const [preview, setPreview] = useState<Preview>();
+  // The count the writer saw on the range step; the preview itself is dropped once that step is left.
+  const [chosenCount, setChosenCount] = useState(0);
   const [agent, setAgent] = useState<'claude' | 'anthropic'>('claude');
   const [apiKey, setApiKey] = useState('');
   const [said, setSaid] = useState<{ id: string; text: string } | null>(null);
@@ -135,7 +137,8 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   if (!facts) return <main className="setup">{error && <p role="alert" className="setup-error">{error}</p>}</main>;
   const kindName = t(`setup.kind.${kind}.name` as MessageKey);
   const rootLabel = (path: string) => (path === '' ? t(`setup.root.${kind}` as MessageKey) : path);
-  const rows = info ? [...info.folders.filter(f => f.path !== ''), ...info.folders.filter(f => f.path === '')] : [];
+  // A folder with no .md of its own (only subfolders) has nothing to pick, so it is left out; ones already picked stay.
+  const rows = info ? [...info.folders.filter(f => f.path !== ''), ...info.folders.filter(f => f.path === '')].filter(f => f.count > 0 || sel.includes(f.path)) : [];
   const gitBad = kind === 'github' && info && (!info.git.available || !info.git.repo);
   const count = kind === 'folder' && info && !info.over ? info.total : preview?.count ?? 0;
 
@@ -143,7 +146,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   if (step === 'where') primary = { label: t('setup.next'), disabled: busy || (!canPick && folder.trim() === ''), run: () => void chooseAndInspect() };
   else if (step === 'scope') {
     const noneChosen = kind === 'folder' ? Boolean(info?.over) && overPick === null : sel.length === 0 || preview?.count === 0;
-    primary = { label: rescope ? t('setup.rescope.save') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || noneChosen || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : (setError(''), setStep('agent'))) };
+    primary = { label: rescope ? t('setup.rescope.save') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || noneChosen || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : (setError(''), setChosenCount(count), setStep('agent'))) };
   } else {
     const needsKey = agent === 'anthropic' && !facts.hasKey;
     primary = { label: t('setup.start'), disabled: busy || (agent === 'claude' ? !facts.claude : needsKey && apiKey.trim() === ''), run: () => void submit() };
@@ -161,7 +164,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   };
   const footNote = () => {
     if (step === 'scope') return kind === 'folder' && info && !info.over ? null : kind === 'folder' && info?.over && overPick === null ? <p className="setup-titles">{t('setup.over.hint')}</p> : previewLine();
-    if (step === 'agent') return <p className="setup-summary">{sample ? t('setup.summary.sample', { path: '~/Documents/Bragi' }) : t('setup.summary', { kind: kindName, name: info?.name ?? '', n: count })}</p>;
+    if (step === 'agent') return <p className="setup-summary">{sample ? t('setup.summary.sample', { path: '~/Documents/Bragi' }) : t('setup.summary', { kind: kindName, name: info?.name ?? '', n: chosenCount })}</p>;
     return null;
   };
 
@@ -224,7 +227,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
             <Radio checked={agent === 'claude'} disabled={!facts.claude} />
             <span className="setup-card-head"><strong>{t('setup.claude.name')}</strong></span>
             {facts.claude ? <><span className="setup-opens">{t('setup.claude.found')}</span><span className="setup-who mono">{facts.claude}</span></>
-              : <><span className="setup-opens">{t('setup.claude.missing')}</span><span className="setup-who actions">
+              : <><span className="setup-opens">{t('setup.claude.missing')}</span><span className="setup-who setup-acts">
                 <a href="https://docs.claude.com/en/docs/claude-code/setup" target="_blank" rel="noreferrer">{t('setup.claude.install')} ›</a>
                 <button type="button" className="setup-link small" onClick={e => { e.preventDefault(); void loadFacts(); }}>{t('setup.claude.retry')}</button></span></>}
           </label>

@@ -1,6 +1,6 @@
-// The adopted judgments that apply to one article, as a short block for the in-editor agent's prompt. Hermes reads
-// them over MCP itself; the Claude Code CLI and API-key agents only see what the prompt carries, so this is how a
-// decision made on one article reaches the next.
+// The adopted judgments that apply to one article, as a short block for the in-editor agent's prompt. An agent with
+// the MCP tools can read them itself; the Claude Code CLI and API-key agents only see what the prompt carries, so this
+// is how a decision made on one article reaches the next.
 import { decisionsFor, loadLedger } from '@wle/core';
 
 const MAX_DECISIONS = 30;

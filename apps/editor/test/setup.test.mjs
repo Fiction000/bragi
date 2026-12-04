@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile, chmod } fro
 import os from 'node:os';
 import path from 'node:path';
 import { applySetup, findClaude } from '../setup.mjs';
+import { createEditorServer } from '../server.mjs';
 
 // What findClaude looks for: Windows installs a .cmd shim, elsewhere an executable named claude.
 const CLAUDE = process.platform === 'win32' ? 'claude.cmd' : 'claude';
@@ -60,4 +61,21 @@ test('findClaude looks on PATH and in the usual install places a Finder-launched
     assert.equal(await findClaude({ env: { PATH: '' }, home: tmp, systemDirs: [] }), path.join(tmp, '.local', 'bin', CLAUDE));
     assert.equal(await findClaude({ env: { PATH: '' }, home: path.join(tmp, 'none'), systemDirs: [] }), null);
   } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('two setup requests at once: one sets up, the other is refused', async () => {
+  const { tmp, env } = await scratch();
+  const folder = path.join(tmp, 'notes');
+  await mkdir(folder);
+  const oldPath = process.env.PATH;
+  process.env.PATH = env.PATH;
+  const server = await createEditorServer({ port: 0, github: null, taskNotesDir: null, distill: null, setup: { configFile: path.join(tmp, 'bragi.config.json') } });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const post = () => fetch(`${origin}/api/setup`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ folder, agent: 'claude' }) });
+    assert.equal((await fetch(`${origin}/r/abc/api/drafts/x`)).status, 409, 'run APIs wait for setup too');
+    const statuses = (await Promise.all([post(), post()])).map(r => r.status).sort();
+    assert.deepEqual(statuses, [200, 409]);
+    assert.deepEqual((await readdir(folder)).filter(n => n.endsWith('.md')).length, 1);
+  } finally { process.env.PATH = oldPath; delete process.env.BRAGI_AGENT; delete process.env.BRAGI_CLAUDE_BIN; await new Promise(r => server.close(r)); await rm(tmp, { recursive: true, force: true }); }
 });

@@ -181,8 +181,10 @@ test('a run whose origin points outside the workspace is refused', async () => {
       await mkdir(tampered, { recursive: true });
       await writeFile(path.join(tampered, 'editor-targets.json'), JSON.stringify(listing));
       await writeFile(path.join(tampered, 'source.md'), '# T\n');
+      await api('/api/dashboard');
       const res = await api(`/r/${runKey(`t${origin.length}/v1`)}/api/drafts/text`);
-      assert.notEqual(res.status, 200, `origin ${origin}`);
+      assert.equal(res.status, 500, `origin ${origin}`);
+      assert.match((await res.json()).error, /Unsafe origin|outside/);
     }
   } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
 });
@@ -215,4 +217,66 @@ test('one unreadable file does not take the list down', { skip: process.platform
     await syncWorkspace(root);
     assert.deepEqual(await readdir(path.join(root, '.bragi', 'runs')), [slugFor('a.md')]);
   } finally { await chmod(path.join(root, 'b.md'), 0o644); await rm(tmp, { recursive: true, force: true }); }
+});
+
+async function finishWith(api, base, markdown) {
+  const draft = await (await api(`${base}/api/drafts/text`)).json();
+  const put = await api(`${base}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown, notes: [] }, baseRevision: draft.revision }) });
+  return api(`${base}/api/drafts/text/finish`, { method: 'POST', body: JSON.stringify({ baseRevision: (await put.json()).revision }) });
+}
+
+test('a finished file put back to the text it started from opens as a new version', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n\nfirst\n' });
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    assert.equal((await finishWith(api, `/r/${runKey(`${slugFor('post.md')}/v1`)}`, '# T\n\nsecond\n')).status, 200);
+    await writeFile(path.join(root, 'post.md'), '# T\n\nfirst\n');
+    await api('/api/dashboard');
+    assert.deepEqual((await readdir(path.join(root, '.bragi', 'runs', slugFor('post.md')))).sort(), ['v1', 'v2']);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('reopen returns a key that opens when the workspace was given through a symlink', { skip: process.platform === 'win32' }, async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n\none\n' });
+  await symlink(root, path.join(tmp, 'alias'));
+  const alias = path.join(tmp, 'alias');
+  const server = await createEditorServer({ draftsRoot: path.join(alias, '.bragi', 'runs'), ledgerDir: path.join(alias, '.bragi', 'ledger'), plainRoot: alias, port: 0, github: null, taskNotesDir: null, distill: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
+  try {
+    await api('/api/dashboard');
+    const base = `/r/${runKey(`${slugFor('post.md')}/v1`)}`;
+    await finishWith(api, base, '# T\n\ntwo\n');
+    const { key } = await (await api(`${base}/api/drafts/text/reopen`, { method: 'POST', body: '{}' })).json();
+    assert.equal(key, runKey(`${slugFor('post.md')}/v2`));
+    assert.equal((await api(`/r/${key}/api/drafts/text`)).status, 200);
+  } finally { await new Promise(r => server.close(r)); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('lists read at the same time create each next version once', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n\nfirst\n' });
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    await finishWith(api, `/r/${runKey(`${slugFor('post.md')}/v1`)}`, '# T\n\nsecond\n');
+    await writeFile(path.join(root, 'post.md'), '# T\n\nthird\n');
+    await Promise.all(Array.from({ length: 8 }, () => api('/api/dashboard')));
+    assert.deepEqual((await readdir(path.join(root, '.bragi', 'runs', slugFor('post.md')))).sort(), ['v1', 'v2']);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a deleted file keeps its draft openable, and finish says the file could not be written', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n\nfirst\n' });
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    await rm(path.join(root, 'post.md'));
+    const base = `/r/${runKey(`${slugFor('post.md')}/v1`)}`;
+    assert.equal((await api(`${base}/api/drafts/text`)).status, 200);
+    const finish = await finishWith(api, base, '# T\n\nsecond\n');
+    assert.equal(finish.status, 200);
+    assert.equal((await finish.json()).writeBack.written, false);
+    await assert.rejects(readFile(path.join(root, 'post.md')), { code: 'ENOENT' });
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
 });

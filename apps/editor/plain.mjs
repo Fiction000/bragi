@@ -90,16 +90,28 @@ async function syncFile(root, relPath) {
   const target = await readRun(runDir);
   const sha = sha256(bytes);
   if (!target) return void await createVersion(articleDir, latest + 1, relPath, bytes);
-  if (sha === target.originSha256) return;
+  // Finished first: a file put back to the text the version started from is still a change from the finished text.
   const finished = await readFinished(runDir);
   if (finished) {
     if (sha !== finished.finalSha256) await createVersion(articleDir, latest + 1, relPath, bytes);
     return;
   }
+  if (sha === target.originSha256) return;
   if (!(await exists(path.join(runDir, '05_final', 'editor', TARGET_ID, 'nat-final.md')))) await createVersion(articleDir, latest, relPath, bytes);
 }
 
-export async function syncWorkspace(rootInput) {
+// Syncing, saving a plain draft and reopening all go through one queue, so a sync never refreshes a snapshot between a
+// save's revision check and its write, and two syncs never create the same next version.
+let queue = Promise.resolve();
+export function serialized(fn) {
+  const run = queue.then(fn, fn);
+  queue = run.catch(() => {});
+  return run;
+}
+
+export const syncWorkspace = rootInput => serialized(() => syncNow(rootInput));
+
+async function syncNow(rootInput) {
   const root = await fs.realpath(rootInput);
   await fs.mkdir(path.join(root, RUNS_DIR), { recursive: true });
   // A file deleted or unreadable since the listing is skipped, so one file never takes the whole list down.
@@ -109,7 +121,9 @@ export async function syncWorkspace(rootInput) {
 }
 
 /** Opens a new version of a finished file on request (the writer wants to edit it again). Returns the new run folder. */
-export async function reopen(rootInput, runDir) {
+export const reopen = (rootInput, runDir) => serialized(() => reopenNow(rootInput, runDir));
+
+async function reopenNow(rootInput, runDir) {
   const root = await fs.realpath(rootInput);
   const target = await readRun(runDir);
   if (!target || !(await readFinished(runDir))) throw Object.assign(new Error('Only a finished version can be reopened'), { status: 409 });
@@ -121,9 +135,14 @@ export async function reopen(rootInput, runDir) {
 }
 
 /** The real path of a run's original file, which must be a regular file inside the workspace. */
+/** Throws unless the origin is a plain relative path inside the workspace by its text alone. */
+export function checkOrigin(relPath) {
+  if (typeof relPath !== 'string' || !relPath || path.isAbsolute(relPath) || relPath.includes('\0') || relPath.split(/[\\/]/).some(p => p === '..' || p.startsWith('.'))) throw new Error('Unsafe origin');
+}
+
 export async function originPath(rootInput, relPath) {
   const root = await fs.realpath(rootInput);
-  if (typeof relPath !== 'string' || !relPath || path.isAbsolute(relPath) || relPath.includes('\0') || relPath.split(/[\\/]/).some(p => p === '..' || p.startsWith('.'))) throw new Error('Unsafe origin');
+  checkOrigin(relPath);
   const real = await fs.realpath(path.join(root, relPath));
   if (!inside(root, real) || !(await fs.stat(real)).isFile()) throw new Error('Origin outside the workspace');
   return real;

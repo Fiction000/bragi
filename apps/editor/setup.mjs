@@ -60,7 +60,9 @@ export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja
     claudeBin = await findClaude({ env, ...lookup });
     if (!claudeBin) throw fail('Claude Code was not found. Install it, or choose an API key.', 400, 'noClaude');
   } else if (apiKey) {
-    if (!(await storeKey(String(apiKey)))) env.BRAGI_ANTHROPIC_API_KEY = String(apiKey);
+    await storeKey(String(apiKey));
+    // This process uses the new key at once, even when an older one is in the environment.
+    env.BRAGI_ANTHROPIC_API_KEY = String(apiKey);
   } else if (!(env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey())) throw fail('Enter an API key', 400, 'noKey');
   for (const dir of Object.values(LAYOUT)) await fs.mkdir(path.join(root, dir), { recursive: true });
   let sample = null;

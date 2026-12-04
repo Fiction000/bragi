@@ -9,7 +9,7 @@ import { handleReviewApi, reviewSections } from './review.mjs';
 import { handleEditsApi } from './edits.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
-import { originPath, reopen, syncWorkspace, writeBack } from './plain.mjs';
+import { checkOrigin, originPath, reopen, serialized, syncWorkspace, writeBack } from './plain.mjs';
 import { applyAgentSettings, applySetup, distillForAgent, setupFacts } from './setup.mjs';
 import { distillFromEnv, judgmentsProposalsDir, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
@@ -42,7 +42,10 @@ async function loadTargets(runDir, plainRoot = null) {
     // A plain workspace's images sit next to the writer's own file, anywhere inside the workspace.
     if (target.origin !== undefined) {
       if (!plainRoot) throw new Error(`Unexpected origin for ${target.id}`);
-      const origin = await originPath(plainRoot, target.origin);
+      checkOrigin(target.origin);
+      // A file deleted or renamed since keeps its saved draft openable; images then resolve where it was, and finish
+      // reports that the file could not be written.
+      const origin = await originPath(plainRoot, target.origin).catch(error => { if (error.code === 'ENOENT') return path.join(plainRoot, target.origin); throw error; });
       targets.set(target.id, { ...target, source, assetBase: path.dirname(origin), assetRoot: plainRoot });
     } else targets.set(target.id, { ...target, source });
   }
@@ -136,6 +139,10 @@ async function writeState(files, state, front = '', suggestions = []) {
 }
 
 export async function saveDraftIfCurrent(runDir, target, state, baseRevision, suggestions) {
+  return target.origin === undefined ? saveNow(runDir, target, state, baseRevision, suggestions) : serialized(() => saveNow(runDir, target, state, baseRevision, suggestions));
+}
+
+async function saveNow(runDir, target, state, baseRevision, suggestions) {
   const current = await currentDraft(runDir, target);
   if (baseRevision !== current.revision) return { saved: false, revision: current.revision };
   const nextSuggestions = suggestions ?? current.suggestions;
@@ -200,6 +207,8 @@ async function serveAsset(res, runDir, target, relPath) {
   let real;
   try { real = await fs.realpath(path.resolve(target.assetBase ?? path.dirname(target.source), relPath)); } catch { return response(res, 404, { error: 'Not found' }); }
   if (!inside(target.assetRoot ?? runDir, real)) return response(res, 404, { error: 'Not found' });
+  // Bragi's own state is not part of a plain workspace's pictures.
+  if (target.assetRoot && path.relative(target.assetRoot, real).split(path.sep)[0].startsWith('.')) return response(res, 404, { error: 'Not found' });
   const bytes = await fs.readFile(real);
   if (!sniffImage(bytes)) return response(res, 404, { error: 'Not found' });
   res.writeHead(200, { 'content-type': IMAGE_TYPES[ext], 'content-length': bytes.length, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
@@ -318,7 +327,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     const next = await reopen(reviewOptions.plainRoot, runDir);
     // The new version must open by its key right away, without waiting for the list to be read again.
     reviewOptions.invalidateRuns?.();
-    return response(res, 200, { key: encodeRunKey(path.relative(reviewOptions.draftsRoot, next).split(path.sep).join('/')) });
+    return response(res, 200, { key: encodeRunKey(path.relative(await fs.realpath(reviewOptions.draftsRoot), await fs.realpath(next)).split(path.sep).join('/')) });
   }
   return false;
 }
@@ -369,6 +378,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
   const keyed = new Map();
+  let settingUp = false;
   let runsCache = { at: 0, runs: [] };
   const scannedRuns = async () => {
     if (Date.now() - runsCache.at > 3000) runsCache = { at: Date.now(), runs: await listEditorRuns(draftsRoot) };
@@ -404,25 +414,28 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!setup) return response(res, 404, { error: 'Not found' });
         if (req.method === 'GET') return response(res, 200, { needed: !dashboard, ...(await setupFacts()) });
         if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
-        if (dashboard) return response(res, 409, { error: 'Already set up' });
-        const body = await readBody(req);
-        let done;
-        try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, agent: body?.agent, apiKey: body?.apiKey, lang: body?.lang }); }
-        catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
-        plainRoot = done.root;
-        draftsRoot = path.join(done.root, done.settings.drafts);
-        ledgerDir = path.join(done.root, done.settings.ledger);
-        proposalsDir = path.join(done.root, done.settings.proposals);
-        distill = distillForAgent();
-        await syncWorkspace(plainRoot);
-        runsCache = { at: 0, runs: [] };
-        dashboard = true;
-        return response(res, 200, { folder: done.root, sample: done.sample });
+        if (dashboard || settingUp) return response(res, 409, { error: 'Already set up' });
+        settingUp = true;
+        try {
+          const body = await readBody(req);
+          let done;
+          try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, agent: body?.agent, apiKey: body?.apiKey, lang: body?.lang }); }
+          catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
+          plainRoot = done.root;
+          draftsRoot = path.join(done.root, done.settings.drafts);
+          ledgerDir = path.join(done.root, done.settings.ledger);
+          proposalsDir = path.join(done.root, done.settings.proposals);
+          distill = distillForAgent();
+          await syncWorkspace(plainRoot);
+          runsCache = { at: 0, runs: [] };
+          dashboard = true;
+          return response(res, 200, { folder: done.root, sample: done.sample });
+        } finally { settingUp = false; }
       }
-      if (setup && !dashboard && rawPath.startsWith('/api/')) return response(res, 409, { error: 'Setup needed' });
+      if (setup && !dashboard && (rawPath.startsWith('/api/') || /^\/r\/[^/]+\/api\//.test(rawPath))) return response(res, 409, { error: 'Setup needed' });
       if (req.method === 'GET' && rawPath === '/api/dashboard') {
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });
-        if (plainRoot) { await syncWorkspace(plainRoot); runsCache = { at: 0, runs: [] }; }
+        if (plainRoot) { await syncWorkspace(plainRoot); runsCache = { at: 0, runs: [] }; keyed.clear(); }
         try { return response(res, 200, await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex })); }
         catch (error) { return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
       }

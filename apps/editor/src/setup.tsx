@@ -67,7 +67,10 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   useEffect(() => { loadFacts().catch(() => setError(t('setup.loadFailed'))); }, [loadFacts]);
 
   const startScope = useCallback((found: Inspect, k: Kind) => {
-    setInfo(found); setCounted(undefined); setOverPick(null);
+    setInfo(found); setCounted(undefined);
+    // Changing the range of a folder over 500: the top folder already chosen is the one that starts picked.
+    const kept = rescope && rescope.kind === k && k === 'folder' ? found.top.find(f => rescope.folders.length > 0 && rescope.folders.every(p => p === f.path || p.startsWith(`${f.path}/`)))?.path : undefined;
+    setOverPick(kept ?? null);
     setSel(rescope && rescope.kind === k && rescope.folders.length ? rescope.folders : found.suggested[k]);
   }, [rescope]);
   const inspect = useCallback(async (path?: string): Promise<Inspect> => {

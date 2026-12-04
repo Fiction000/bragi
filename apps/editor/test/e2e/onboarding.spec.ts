@@ -268,6 +268,21 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByText(summary(d['setup.kind.folder.name'], 'many', 205), { exact: true })).toBeVisible();
     });
 
+    test('changing the range of a folder over 500 starts on the folder already chosen', async ({ page }) => {
+      const many = await manyFolder();
+      await whereAndNext(page, 'folder', many);
+      await page.getByRole('radio', { name: 'b', exact: true }).check();
+      await expect(page.getByText(say('setup.count', 205), { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: d['setup.go.folder'] }).click();
+      await toAgentAndStart(page);
+      await page.getByRole('button', { name: d['dash.scope.change'] }).click();
+      await expect(page.getByRole('heading', { name: d['setup.over.title'] })).toBeVisible();
+      await expect(page.getByRole('radio', { name: 'b', exact: true })).toBeChecked();
+      await expect(page.getByRole('radio', { name: 'a', exact: true })).not.toBeChecked();
+      await expect(page.getByText(say('setup.count', 205), { exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: d['setup.rescope.save'] })).toBeEnabled();
+    });
+
     test('looking for the agent again with the server out of reach says so, and nothing is left unhandled', async ({ page }) => {
       const problems: string[] = [];
       page.on('pageerror', e => problems.push(e.message));

@@ -92,10 +92,31 @@ test('the real server starts from a config file and only answers a request that 
   } finally { child.kill(); await rm(dir, { recursive: true, force: true }); }
 });
 
-test('the real server exits with a readable message when the config file is missing', async () => {
+test('the real server starts without a config file (first launch): it creates an empty one for the setup screen', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'bragi-desktop-real-'));
+  const configFile = path.join(dir, 'new', 'bragi.config.json');
   const entry = path.resolve(import.meta.dirname, '../../editor/server.mjs');
+  const { child, port } = await startServer({ fork: forkWithPipes, entry, configFile, token: 'real-token', ports: [0] });
   try {
-    await assert.rejects(startServer({ fork: forkWithPipes, entry, configFile: path.join(dir, 'bragi.config.json'), token: 't', ports: [0] }), /BRAGI_CONFIG .*bragi\.config\.json cannot be read/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+    assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 403);
+    assert.deepEqual(JSON.parse(await readFile(configFile, 'utf8')), {});
+  } finally { child.kill(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a port line that arrives in two chunks is read whole', async () => {
+  const fake = await fakeServer(`process.stdout.write('Local Editor listening at http://127.0.0.1:43');
+setTimeout(() => { process.stdout.write('170\\n'); setInterval(() => {}, 1000); }, 150);`);
+  const { child, port } = await startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't', ports: [0] });
+  try { assert.equal(port, 43170); } finally { child.kill(); await fake.done(); }
+});
+
+test('output on stderr after the server is up does not kill it', async () => {
+  const fake = await fakeServer(`${listening(61236)}
+setTimeout(() => process.stderr.write('something went wrong later\\n'), 100);`);
+  const { child } = await startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't', ports: [0], graceMs: 100 });
+  try {
+    await new Promise(r => setTimeout(r, 600));
+    assert.equal(alive(child.pid), true);
+    assert.equal(child.exitCode, null);
+  } finally { child.kill(); await fake.done(); }
 });

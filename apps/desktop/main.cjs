@@ -13,7 +13,7 @@ let origin = null;
 let quitting = false;
 let starting = false;
 
-const escapeHtml = text => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const escapeHtml = text => String(text ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 function stoppedPage(detail) {
   const html = `<!doctype html><meta charset="utf-8"><title>Bragi</title>
@@ -22,10 +22,14 @@ function stoppedPage(detail) {
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
 }
 
+const windowAlive = () => win !== null && !win.isDestroyed();
+const showStopped = detail => (windowAlive() ? win.loadURL(stoppedPage(detail)).catch(() => {}) : undefined);
+
 async function launch() {
   if (starting) return;
   starting = true;
   try {
+    if (server) { const old = server; server = null; old.kill(); }
     const token = crypto.randomBytes(32).toString('hex');
     let started;
     try {
@@ -36,18 +40,29 @@ async function launch() {
         token,
       });
     } catch (error) {
-      await win.loadURL(stoppedPage(error.message));
+      if (!quitting) await showStopped(error.message);
       return;
     }
+    // The window may have been closed, or the app asked to quit, while the server was starting.
+    if (quitting || !windowAlive()) { started.child.kill(); return; }
     server = started.child;
     origin = `http://127.0.0.1:${started.port}`;
     started.child.on('exit', () => {
-      if (server !== started.child || quitting) return;
+      if (server !== started.child) return;
       server = null;
-      win.loadURL(stoppedPage('')).catch(() => {});
+      if (!quitting) showStopped('');
     });
-    await session.defaultSession.cookies.set({ url: origin, name: 'bragi_desktop', value: token, httpOnly: true, sameSite: 'strict' });
-    await win.loadURL(origin + '/');
+    try {
+      await session.defaultSession.cookies.set({ url: origin, name: 'bragi_desktop', value: token, httpOnly: true, sameSite: 'strict' });
+      if (server !== started.child || !windowAlive()) return;
+      await win.loadURL(origin + '/');
+    } catch (error) {
+      // If the server has already exited, its exit handler has shown the stopped page; otherwise stop it and say why.
+      if (server !== started.child) return;
+      server = null;
+      started.child.kill();
+      showStopped(error.message);
+    }
   } finally { starting = false; }
 }
 
@@ -64,8 +79,10 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (event, url) => {
-    if (url === RESTART_URL) { event.preventDefault(); launch(); return; }
-    if (origin && new URL(url).origin === origin) return;
+    if (url === RESTART_URL) { event.preventDefault(); launch().catch(error => showStopped(error.message)); return; }
+    let sameOrigin = false;
+    try { sameOrigin = Boolean(origin) && new URL(url).origin === origin; } catch { /* not a URL: treated as external */ }
+    if (sameOrigin) return;
     event.preventDefault();
     openOutside(url);
   });
@@ -73,7 +90,7 @@ function createWindow() {
 }
 
 ipcMain.handle('bragi:choose-folder', async event => {
-  if (!origin || !event.senderFrame?.url.startsWith(origin + '/')) return null;
+  if (!origin || !windowAlive() || !event.senderFrame?.url.startsWith(origin + '/')) return null;
   const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
   return result.canceled ? null : result.filePaths[0] ?? null;
 });

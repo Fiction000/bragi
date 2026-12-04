@@ -171,6 +171,103 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByRole('button', { name: d['setup.go.scope'] })).toBeDisabled();
     });
 
+    // Holds the range previews that follow (the first `first` of them) until release(); `arrived` settles once one is waiting.
+    async function holdPreviews(page: Page, first = Infinity) {
+      let seen = 0, open!: () => void, arrive!: () => void;
+      const gate = new Promise<void>(resolve => { open = resolve; });
+      const arrived = new Promise<void>(resolve => { arrive = resolve; });
+      await page.route('**/api/setup/preview', async route => {
+        if (seen++ < first) { arrive(); await gate; }
+        await route.continue().catch(() => {});
+      });
+      return { arrived, release: open };
+    }
+    const summary = (kind: string, name: string, n: number) => say('setup.summary', n).replace('{kind}', kind).replace('{name}', name);
+    async function manyFolder(): Promise<string> {
+      const dir = path.join(home, 'many');
+      await mkdir(path.join(dir, 'a'), { recursive: true });
+      await mkdir(path.join(dir, 'b'));
+      await Promise.all(Array.from({ length: 505 }, (_, i) => writeFile(path.join(dir, i < 300 ? 'a' : 'b', `n${i}.md`), `# n${i}\n`)));
+      return dir;
+    }
+
+    test('while a range is being counted the old count is gone and the button waits for the new one', async ({ page }) => {
+      const vault = path.join(home, 'vault');
+      await makeVault(vault);
+      await whereAndNext(page, 'obsidian', vault);
+      await expect(page.getByText(say('setup.count', 5), { exact: true })).toBeVisible();
+      const go = page.getByRole('button', { name: d['setup.go.scope'] });
+      await expect(go).toBeEnabled();
+
+      const held = await holdPreviews(page);
+      await rowChecked(page, 'Notes/Books').uncheck();
+      await held.arrived;
+      await expect(go).toBeDisabled();
+      await expect(page.getByText(say('setup.count', 5), { exact: true })).toHaveCount(0);
+      held.release();
+      await expect(page.getByText(say('setup.count', 2), { exact: true })).toBeVisible();
+      await expect(go).toBeEnabled();
+      await go.click();
+      await expect(page.getByText(summary(d['setup.kind.obsidian.name'], 'vault', 2), { exact: true })).toBeVisible();
+    });
+
+    test('a condition the server refuses leaves no count and no way forward, and fixing it brings both back', async ({ page }) => {
+      const vault = path.join(home, 'vault');
+      await makeVault(vault);
+      await whereAndNext(page, 'obsidian', vault);
+      await expect(page.getByText(say('setup.count', 5), { exact: true })).toBeVisible();
+      const go = page.getByRole('button', { name: d['setup.go.scope'] });
+      await page.getByRole('button', { name: d['setup.fm.toggle'] }).click();
+      await page.getByRole('textbox', { name: d['setup.fm.key'] }).fill('bad key');
+      await page.getByRole('textbox', { name: d['setup.fm.value'] }).fill('x');
+      await expect(page.getByRole('alert')).toHaveText(d['setup.err.scope']);
+      await expect(go).toBeDisabled();
+      await expect(page.getByText(say('setup.count', 5), { exact: true })).toHaveCount(0);
+
+      await page.getByRole('textbox', { name: d['setup.fm.key'] }).fill('status');
+      await expect(page.getByText(d['setup.count.none'], { exact: true })).toBeVisible();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await expect(go).toBeDisabled();
+
+      await page.getByRole('textbox', { name: d['setup.fm.key'] }).fill('');
+      await expect(page.getByText(say('setup.count', 5), { exact: true })).toBeVisible();
+      await expect(go).toBeEnabled();
+    });
+
+    test('a count that arrives after the range has moved on does not replace the newer one', async ({ page }) => {
+      const vault = path.join(home, 'vault');
+      await makeVault(vault);
+      await whereAndNext(page, 'obsidian', vault);
+      await expect(page.getByText(say('setup.count', 5), { exact: true })).toBeVisible();
+      const held = await holdPreviews(page, 1);
+      await rowChecked(page, 'Notes/Books').uncheck();   // Drafts only: 2, held
+      await held.arrived;
+      await rowChecked(page, 'Daily').check();           // Daily and Drafts: 7, answered at once
+      await expect(page.getByText(say('setup.count', 7), { exact: true })).toBeVisible();
+      held.release();
+      await page.waitForTimeout(300);
+      await expect(page.getByText(say('setup.count', 7), { exact: true })).toBeVisible();
+      await expect(page.getByText(say('setup.count', 2), { exact: true })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: d['setup.go.scope'] })).toBeEnabled();
+    });
+
+    test('a folder over 500: choosing one waits for its count, and the next screen carries that count', async ({ page }) => {
+      const many = await manyFolder();
+      await whereAndNext(page, 'folder', many);
+      await expect(page.getByRole('heading', { name: d['setup.over.title'] })).toBeVisible();
+      const go = page.getByRole('button', { name: d['setup.go.folder'] });
+      await expect(go).toBeDisabled();
+      const held = await holdPreviews(page);
+      await page.getByRole('radio', { name: 'b', exact: true }).check();
+      await held.arrived;
+      await expect(go).toBeDisabled();
+      held.release();
+      await expect(page.getByText(say('setup.count', 205), { exact: true })).toBeVisible();
+      await expect(go).toBeEnabled();
+      await go.click();
+      await expect(page.getByText(summary(d['setup.kind.folder.name'], 'many', 205), { exact: true })).toBeVisible();
+    });
+
     test('the sample: from nothing to the agent\'s first reply, without choosing a folder', async ({ page }) => {
       test.setTimeout(90_000);
       await page.goto(`${origin}/?lang=${lang}`);

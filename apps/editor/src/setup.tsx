@@ -12,6 +12,8 @@ type Inspect = {
   git: { available: boolean; repo: boolean; name?: string; branch?: string | null }; suggested: Record<Kind, string[]>; preview: { path: string; title: string }[];
 };
 type Preview = { count: number; titles: string[]; limits: { files: boolean; deeper: boolean } };
+// What the server said about one range. `key` names that range, so an answer is only read for the range it was asked of.
+type Counted = { key: string; preview?: Preview; error?: string };
 type Desktop = { chooseFolder?: () => Promise<string | null> };
 const desktop = (): Desktop | undefined => (window as unknown as { bragiDesktop?: Desktop }).bragiDesktop;
 
@@ -53,7 +55,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   const [sel, setSel] = useState<string[]>([]);
   const [overPick, setOverPick] = useState<string | null>(null);
   const [fm, setFm] = useState({ open: Boolean(rescope?.frontmatter), key: rescope?.frontmatter?.key ?? '', value: rescope?.frontmatter?.value ?? '' });
-  const [preview, setPreview] = useState<Preview>();
+  const [counted, setCounted] = useState<Counted>();
   // The count the writer saw on the range step; the preview itself is dropped once that step is left.
   const [chosenCount, setChosenCount] = useState(0);
   const [agent, setAgent] = useState<'claude' | 'anthropic'>('claude');
@@ -65,7 +67,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   useEffect(() => { loadFacts().catch(() => setError(t('setup.loadFailed'))); }, [loadFacts]);
 
   const startScope = useCallback((found: Inspect, k: Kind) => {
-    setInfo(found); setPreview(undefined); setOverPick(null);
+    setInfo(found); setCounted(undefined); setOverPick(null);
     setSel(rescope && rescope.kind === k && rescope.folders.length ? rescope.folders : found.suggested[k]);
   }, [rescope]);
   const inspect = useCallback(async (path?: string): Promise<Inspect> => {
@@ -93,14 +95,23 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     return { kind, folders, ...(kind === 'obsidian' && fm.key.trim() && fm.value.trim() ? { frontmatter: { key: fm.key.trim(), value: fm.value.trim() } } : {}) };
   }, [info, kind, sel, overPick, fm.key, fm.value]);
   const needsPreview = step === 'scope' && info && scope !== null && !(kind === 'folder' && !info.over);
+  const scopeKey = needsPreview && scope ? JSON.stringify([info.root, scope]) : null;
   useEffect(() => {
-    if (!needsPreview || !scope) { setPreview(undefined); return; }
-    if (scope.folders.length === 0) { setPreview({ count: 0, titles: [], limits: { files: false, deeper: false } }); return; }
+    if (scopeKey === null || !scope) return;
+    if (scope.folders.length === 0) { setCounted({ key: scopeKey, preview: { count: 0, titles: [], limits: { files: false, deeper: false } } }); return; }
     let live = true;
-    const timer = setTimeout(() => { post('/api/setup/preview', { folder: info!.root, scope }).then(p => { if (live) { setPreview(p); setError(''); } }).catch(e => { if (live) setError((e as Error).message); }); }, 120);
+    const timer = setTimeout(() => {
+      post('/api/setup/preview', { folder: info!.root, scope })
+        .then(p => { if (live) setCounted({ key: scopeKey, preview: p }); })
+        .catch(e => { if (live) setCounted({ key: scopeKey, error: (e as Error).message }); });
+    }, 120);
     return () => { live = false; clearTimeout(timer); };
-  }, [needsPreview, scope, info]);
-
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeKey]);
+  // The answer for the range on screen now; while it is being asked, or if it failed, there is none.
+  const current = scopeKey !== null && counted?.key === scopeKey ? counted : undefined;
+  const preview = current?.preview;
+  const shownError = error || current?.error || '';
   const canPick = Boolean(desktop()?.chooseFolder);
   const chooseAndInspect = async () => {
     setBusy(true); setError('');
@@ -141,12 +152,15 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   const rows = info ? [...info.folders.filter(f => f.path !== ''), ...info.folders.filter(f => f.path === '')].filter(f => f.count > 0 || sel.includes(f.path)) : [];
   const gitBad = kind === 'github' && info && (!info.git.available || !info.git.repo);
   const count = kind === 'folder' && info && !info.over ? info.total : preview?.count ?? 0;
+  // A range that must be asked can be taken only once its own answer says there is something in it. A plain folder with every .md of its own
+  // needs no asking, and an empty one is allowed: the first launch puts the welcome article in it.
+  const wholeFolder = kind === 'folder' && Boolean(info) && !info?.over;
+  const hasArticles = wholeFolder || (scope !== null && count > 0);
 
   let primary: { label: string; disabled: boolean; run: () => void };
   if (step === 'where') primary = { label: t('setup.next'), disabled: busy || (!canPick && folder.trim() === ''), run: () => void chooseAndInspect() };
   else if (step === 'scope') {
-    const noneChosen = kind === 'folder' ? Boolean(info?.over) && overPick === null : sel.length === 0 || preview?.count === 0;
-    primary = { label: rescope ? t('setup.rescope.save') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || noneChosen || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : (setError(''), setChosenCount(count), setStep('agent'))) };
+    primary = { label: rescope ? t('setup.rescope.save') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : (setError(''), setChosenCount(count), setStep('agent'))) };
   } else {
     const needsKey = agent === 'anthropic' && !facts.hasKey;
     primary = { label: t('setup.start'), disabled: busy || (agent === 'claude' ? !facts.claude : needsKey && apiKey.trim() === ''), run: () => void submit() };
@@ -241,7 +255,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
           </label>
         </div>
       </>}
-      {error && <p role="alert" className="setup-error">{error}</p>}
+      {shownError && <p role="alert" className="setup-error">{shownError}</p>}
     </main>
     <footer className="setup-foot">
       {(step !== 'where' || rescope) && <button type="button" className="setup-back" onClick={back} disabled={busy}>‹ {t('setup.back')}</button>}

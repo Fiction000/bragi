@@ -155,3 +155,11 @@
 .proposal-result{color:var(--muted);font:13px/20px 'Noto Sans JP',sans-serif}
 /* D-17: on phones the confirm buttons stack, full width, the action on top. */
 @media(max-width:560px){.confirm-dialog{width:calc(100vw - 40px)}.confirm-actions{flex-direction:column-reverse;gap:8px;margin-top:24px}.confirm-actions button{width:100%;min-height:44px;font-size:14px}}
+/* First-launch hint on the first row, and the line that says what the list holds. */
+.q-hinted{background:#F1ECE2;margin:0 -12px;padding-left:12px;padding-right:12px;align-items:center}
+.q-hint{flex:none;max-width:320px;text-align:right;font:13px/20px 'Noto Sans JP',sans-serif}
+.q-hint a{color:var(--ink);font-weight:500}
+.q-hint p{margin:0;color:var(--muted);font-size:12px}
+.dash button.q-hint-close{flex:none;padding:0 4px;border:0;background:none;color:var(--muted);font:16px/24px 'Noto Sans JP',sans-serif;cursor:pointer}
+.dash-scope{margin:24px 0 0;color:var(--muted);font:13px/20px 'Noto Sans JP',sans-serif}
+.dash button.dash-scope-change{margin-left:12px;padding:0;border:0;background:none;color:var(--ink);font:13px/20px 'Noto Sans JP',sans-serif;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;cursor:pointer}

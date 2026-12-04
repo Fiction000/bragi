@@ -8,7 +8,7 @@ import App from './view';
 import Dashboard from './dashboard';
 import Ledger from './ledger';
 import Proposals from './proposals';
-import Setup from './setup';
+import Setup, { type Scope } from './setup';
 import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
 import './style.css';
@@ -20,6 +20,9 @@ function Root() {
   const [dashboard, setDashboard] = useState<boolean>();
   const [ledger, setLedger] = useState(false);
   const [setup, setSetup] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [rescope, setRescope] = useState<Scope | null>(null);
+  const [canRescope, setCanRescope] = useState(false);
   const [counts, setCounts] = useState<Counts>({});
   const [page, setPage] = useState(location.hash);
   const [pathname, setPathname] = useState(location.pathname);
@@ -46,7 +49,7 @@ function Root() {
   const editorRoute = pathname.startsWith('/r/');
   useEffect(() => {
     if (editorRoute || dashboard !== undefined) return;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); setSetup(Boolean(m.setup)); });
+    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); setSetup(Boolean(m.setup)); setCanRescope(Boolean(m.rescope)); });
   }, [editorRoute, dashboard]);
   // An editor opened directly still shows the tabs. This check only decides the tabs: on failure it shows none and
   // tries again on the next navigation; it never settles `dashboard`, so the list keeps its own check and recovery.
@@ -99,6 +102,7 @@ function Root() {
   };
   updateApiBase(pathname);
   if (dashboard === undefined && !editorRoute) return <main />;
+  if (rescope && !editorRoute) return <Setup rescope={rescope} onCancel={() => setRescope(null)} onDone={() => { setRescope(null); setRefresh(n => n + 1); }} />;
   if (setup && !editorRoute) return <Setup onDone={() => { setSetup(false); setDashboard(undefined); }} />;
   if (dashboard === false && !editorRoute) return <App />;
   const shell = showShell && <Shell current={editorRoute ? null : tabOf(page)} counts={counts} ledger={ledgerTabs} inEditor={editorRoute} go={go} />;
@@ -106,7 +110,7 @@ function Root() {
   if (dashboard && !editorRoute && page === '#/proposals') return <>{shell}<Proposals onChanged={refreshCounts} /></>;
   return <>
     {shell}
-    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard onOpen={navigate} onCount={onDraftCount} /></div>}
+    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} onOpen={navigate} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} /></div>}
     {editorRoute && <App key={pathname} onBack={() => navigate('/')} onOpen={navigate} />}
   </>;
 }

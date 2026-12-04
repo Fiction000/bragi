@@ -137,3 +137,4 @@
   .completion .judgment .judgment-scope button,.completion .judgment .judgment-reject,.completion .judgment .judgment-adopt,.completion .judgment-evidence-toggle{min-height:44px}
 }
 .completion .judgments-status .btn-secondary{padding:0 14px;min-height:32px;font-size:12px}
+.git-result{margin:8px var(--frame-pad) 0;color:var(--muted);font:12px/18px 'Noto Sans JP',sans-serif}

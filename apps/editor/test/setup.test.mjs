@@ -91,3 +91,226 @@ test('the agent chosen on the setup screen replaces one set in the environment',
     assert.equal(env.BRAGI_CLAUDE_BIN, path.join(tmp, 'bin', CLAUDE));
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
+
+// ---- the first-launch flow by integration (Obsidian / GitHub / folder / sample) ----
+import { execFileSync } from 'node:child_process';
+import { stat } from 'node:fs/promises';
+import { inspectFolder, previewScope, applyScope } from '../setup.mjs';
+import { makeVault, VAULT_FILES } from './fixtures/vault.mjs';
+import { MAX_FILES } from '../scope.mjs';
+
+// The scratch env has only the fake claude on PATH; the GitHub cases also need the real git.
+const withGit = env => ({ ...env, PATH: `${env.PATH}${path.delimiter}${process.env.PATH}` });
+const gitEnv = tmp => ({ ...process.env, HOME: tmp, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' });
+const exists = file => stat(file).then(() => true, () => false);
+
+async function home() {
+  const { tmp, env } = await scratch();
+  const home = path.join(tmp, 'home');
+  await mkdir(home);
+  return { tmp, env, home, vault: path.join(home, 'vault'), configFile: path.join(tmp, 'config', 'bragi.config.json') };
+}
+
+test('inspecting a folder reads it and writes nothing', async () => {
+  const { tmp, home: h, vault } = await home();
+  try {
+    await makeVault(vault);
+    const before = (await readdir(vault)).sort();
+    const found = await inspectFolder(vault, { home: h });
+    assert.equal(found.root, vault);
+    assert.equal(found.name, 'vault');
+    assert.equal(found.obsidian, true);
+    assert.equal(found.total, 13);
+    assert.equal(found.over, false);
+    assert.deepEqual(found.obsidianFolders, { template: 'Templates', daily: 'Daily' });
+    assert.deepEqual(found.suggested, { obsidian: ['Drafts', 'Notes/Books'], github: ['Daily'], folder: ['', 'Daily', 'Drafts', 'Notes/Books', 'Templates'] });
+    assert.deepEqual(found.top.map(t => [t.path, t.sub]), [['Daily', 5], ['Drafts', 2], ['Notes', 3], ['Templates', 2]]);
+    assert.equal(found.preview.length, 5);
+    assert.deepEqual(found.preview[0], { path: 'Daily/2026-12-01.md', title: '2026-12-01' });
+    assert.equal(found.git.repo, false);
+    assert.deepEqual((await readdir(vault)).sort(), before, 'no .bragi, no sample: nothing was written');
+    await assert.rejects(inspectFolder(h, { home: h }), { code: 'tooBroad' });
+    await assert.rejects(inspectFolder(path.join(h, 'nope'), { home: h }), { code: 'missing' });
+    await assert.rejects(inspectFolder('relative', { home: h }), { code: 'folder' });
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('inspecting a folder with more than 500 files says so and offers its subfolders to narrow to', async () => {
+  const { tmp, home: h, vault } = await home();
+  try {
+    for (let i = 0; i < MAX_FILES + 5; i++) { await mkdir(path.join(vault, i < 300 ? 'a' : 'b'), { recursive: true }); await writeFile(path.join(vault, i < 300 ? 'a' : 'b', `n${i}.md`), `# n${i}\n`); }
+    const found = await inspectFolder(vault, { home: h });
+    assert.equal(found.over, true);
+    assert.equal(found.total, MAX_FILES + 5);
+    assert.deepEqual(found.top.map(t => [t.path, t.sub]), [['a', 300], ['b', 205]]);
+    assert.equal(found.preview.length, 5);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('previewing a range counts what the list would hold, with the front matter condition, and writes nothing', async () => {
+  const { tmp, home: h, vault } = await home();
+  try {
+    await makeVault(vault, { files: { 'Drafts/a.md': '---\nstatus: draft\n---\n# 改札の前\n', 'Drafts/b.md': '# b\n', 'Notes/c.md': '---\nstatus: draft\n---\n# c\n' } });
+    const wide = await previewScope(vault, { kind: 'obsidian', folders: ['Drafts', 'Notes'] }, { home: h });
+    assert.deepEqual([wide.count, wide.titles, wide.limits.files], [3, ['改札の前', 'b', 'c'], false]);
+    const narrow = await previewScope(vault, { kind: 'obsidian', folders: ['Drafts', 'Notes'], frontmatter: { key: 'status', value: 'draft' } }, { home: h });
+    assert.equal(narrow.count, 2);
+    assert.equal((await previewScope(vault, { kind: 'obsidian', folders: [] }, { home: h })).count, 0, 'nothing chosen is a count of zero, not an error');
+    await assert.rejects(previewScope(vault, { kind: 'obsidian', folders: ['../x'] }, { home: h }), { code: 'scopeFolder' });
+    assert.equal(await exists(path.join(vault, '.bragi')), false);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('setup with a scope keeps it in the settings and adds no sample file to the folder', async () => {
+  const { tmp, env, home: h, vault, configFile } = await home();
+  try {
+    await makeVault(vault);
+    const scope = { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'] };
+    const done = await applySetup({ configFile, folder: vault, agent: 'claude', scope, env, home: h });
+    assert.equal(done.sample, null);
+    assert.deepEqual(done.scope, scope);
+    const saved = JSON.parse(await readFile(configFile, 'utf8'));
+    assert.deepEqual(saved.scope, scope);
+    assert.equal('git' in saved, false);
+    assert.equal((await readdir(vault)).filter(n => n.endsWith('.md')).length, 1, 'only the vault\'s own top-level note');
+    await rm(configFile);
+    await assert.rejects(applySetup({ configFile, folder: vault, agent: 'claude', scope: { kind: 'obsidian', folders: [] }, env, home: h }), { code: 'emptyScope' });
+    await assert.rejects(applySetup({ configFile, folder: vault, agent: 'claude', scope: { kind: 'obsidian', folders: ['../../etc'] }, env, home: h }), { code: 'scopeFolder' });
+    await assert.rejects(readFile(configFile), { code: 'ENOENT' }, 'a refused range leaves no settings behind');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('GitHub setup needs a git clone, keeps the commit choice, and keeps .bragi out of the clone\'s status', async () => {
+  const { tmp, env, home: h, vault, configFile } = await home();
+  try {
+    await makeVault(vault, { obsidian: false });
+    const scope = { kind: 'github', folders: ['Drafts'] };
+    await assert.rejects(applySetup({ configFile, folder: vault, agent: 'claude', scope, env: withGit(env), home: h }), { code: 'notRepo' });
+    await assert.rejects(readFile(configFile), { code: 'ENOENT' });
+    const genv = gitEnv(tmp);
+    execFileSync('git', ['init', '-b', 'main', vault], { env: genv });
+    const done = await applySetup({ configFile, folder: vault, agent: 'claude', scope, env: withGit(env), home: h });
+    assert.deepEqual(JSON.parse(await readFile(configFile, 'utf8')).git, { commit: true });
+    assert.deepEqual(done.git, { commit: true });
+    execFileSync('git', ['add', '.'], { cwd: vault, env: genv });
+    assert.doesNotMatch(execFileSync('git', ['status', '--porcelain'], { cwd: vault, env: genv, encoding: 'utf8' }), /\.bragi/);
+    assert.equal((await readFile(path.join(vault, '.git', 'info', 'exclude'), 'utf8')).split('\n').filter(l => l === '.bragi/').length, 1);
+    await applySetup({ configFile, folder: vault, agent: 'claude', scope, env: withGit(env), home: h });
+    assert.equal((await readFile(path.join(vault, '.git', 'info', 'exclude'), 'utf8')).split('\n').filter(l => l === '.bragi/').length, 1, 'once only');
+    const plain = path.join(h, 'plain');
+    await mkdir(plain); await writeFile(path.join(plain, 'a.md'), '# a\n');
+    await assert.rejects(applySetup({ configFile, folder: plain, agent: 'claude', scope: { kind: 'github', folders: [''] }, env: { ...env, PATH: path.join(tmp, 'nowhere') }, home: h }), { code: 'noGit' }, 'no git program is told apart from no clone');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('the sample goes to ~/Documents/Bragi, and an existing folder there is never emptied or overwritten', async () => {
+  const { tmp, env, home: h, configFile } = await home();
+  try {
+    const dir = path.join(h, 'Documents', 'Bragi');
+    const first = await applySetup({ configFile, sample: true, agent: 'claude', lang: 'ja', env, home: h });
+    assert.equal(first.root, dir);
+    assert.equal(first.sample, 'Bragi へようこそ.md');
+    assert.deepEqual(first.scope, { kind: 'sample', folders: [''] });
+    assert.deepEqual((await readdir(dir)).sort(), ['.bragi', 'Bragi へようこそ.md']);
+    await writeFile(path.join(dir, 'Bragi へようこそ.md'), '# 書き換えた\n');
+    await writeFile(path.join(dir, '終電の設計.md'), '# 終電の設計\n');
+    await mkdir(path.join(dir, 'Nested')); await writeFile(path.join(dir, 'Nested', 'x.md'), '# x\n');
+    const again = await applySetup({ configFile, sample: true, agent: 'claude', lang: 'ja', env, home: h });
+    assert.equal(again.sample, null, 'the existing sample is left as the writer changed it');
+    assert.equal(await readFile(path.join(dir, 'Bragi へようこそ.md'), 'utf8'), '# 書き換えた\n');
+    assert.equal(await readFile(path.join(dir, '終電の設計.md'), 'utf8'), '# 終電の設計\n');
+    assert.equal(await readFile(path.join(dir, 'Nested', 'x.md'), 'utf8'), '# x\n');
+    const en = path.join(tmp, 'en-home');
+    await mkdir(en);
+    assert.equal((await applySetup({ configFile, sample: true, agent: 'claude', lang: 'en', env, home: en })).sample, 'Welcome to Bragi.md');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('the sample is refused, not forced, when ~/Documents/Bragi is a file', async () => {
+  const { tmp, env, home: h, configFile } = await home();
+  try {
+    await mkdir(path.join(h, 'Documents'));
+    await writeFile(path.join(h, 'Documents', 'Bragi'), 'not a folder');
+    await assert.rejects(applySetup({ configFile, sample: true, agent: 'claude', env, home: h }), { code: 'notFolder' });
+    assert.equal(await readFile(path.join(h, 'Documents', 'Bragi'), 'utf8'), 'not a folder');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('changing the range later rewrites only the scope in the settings', async () => {
+  const { tmp, env, home: h, vault, configFile } = await home();
+  try {
+    await makeVault(vault, { files: { ...VAULT_FILES, 'Drafts/改札の前.md': '---\nstatus: draft\n---\n# 改札の前\n' } });
+    await applySetup({ configFile, folder: vault, agent: 'claude', scope: { kind: 'obsidian', folders: ['Drafts'] }, env, home: h });
+    const before = JSON.parse(await readFile(configFile, 'utf8'));
+    const { scope } = await applyScope({ configFile, root: vault, scope: { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'], frontmatter: { key: 'status', value: 'draft' } }, env });
+    const after = JSON.parse(await readFile(configFile, 'utf8'));
+    assert.deepEqual(after, { ...before, scope });
+    assert.deepEqual(scope.frontmatter, { key: 'status', value: 'draft' });
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+async function serveSetup(extra = {}) {
+  const made = await home();
+  const oldPath = process.env.PATH;
+  process.env.PATH = made.env.PATH;
+  const server = await createEditorServer({ port: 0, github: null, taskNotesDir: null, distill: null, setup: { configFile: made.configFile, home: made.home }, ...extra });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, body) => fetch(origin + url, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) });
+  const close = async () => { process.env.PATH = oldPath; delete process.env.BRAGI_AGENT; delete process.env.BRAGI_CLAUDE_BIN; await new Promise(r => server.close(r)); await rm(made.tmp, { recursive: true, force: true }); };
+  return { ...made, api, close };
+}
+
+test('first launch through the API: inspect, preview, set up with a range, and the list holds only that range', async () => {
+  const s = await serveSetup();
+  try {
+    await makeVault(s.vault);
+    const inspect = await (await s.api(`/api/setup/inspect?folder=${encodeURIComponent(s.vault)}`)).json();
+    assert.deepEqual(inspect.suggested.obsidian, ['Drafts', 'Notes/Books']);
+    assert.equal(await exists(path.join(s.vault, '.bragi')), false, 'inspecting created nothing');
+    const preview = await (await s.api('/api/setup/preview', { folder: s.vault, scope: { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'] } })).json();
+    assert.equal(preview.count, 5);
+    assert.equal((await s.api('/api/setup/preview', { folder: s.vault, scope: { kind: 'obsidian', folders: ['../..'] } })).status, 400);
+    assert.equal((await s.api('/api/setup/scope', { scope: { kind: 'obsidian', folders: ['Drafts'] } })).status, 409, 'nothing to re-scope before a folder is chosen');
+    const done = await s.api('/api/setup', { folder: s.vault, agent: 'claude', scope: { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'] } });
+    assert.equal(done.status, 200);
+    const list = await (await s.api('/api/dashboard')).json();
+    assert.equal(list.drafts.length, 5);
+    assert.deepEqual(list.scope, { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'], root: 'vault', count: 5, limits: { files: false, deeper: false } });
+    assert.equal((await (await s.api('/api/mode')).json()).rescope, true);
+    // after setup, the range can be changed, and only for the folder already chosen
+    const other = path.join(s.home, 'other');
+    await mkdir(other); await writeFile(path.join(other, 'x.md'), '# x\n');
+    assert.equal((await (await s.api(`/api/setup/inspect?folder=${encodeURIComponent(other)}`)).json()).root, s.vault, 'a folder argument is ignored once set up');
+    const changed = await s.api('/api/setup/scope', { scope: { kind: 'obsidian', folders: ['Drafts'] } });
+    assert.equal(changed.status, 200);
+    assert.equal((await (await s.api('/api/dashboard')).json()).drafts.length, 2);
+    assert.deepEqual(JSON.parse(await readFile(s.configFile, 'utf8')).scope, { kind: 'obsidian', folders: ['Drafts'] });
+    assert.equal((await s.api('/api/setup/scope', { scope: { kind: 'obsidian', folders: ['../../etc'] } })).status, 400);
+    assert.equal((await s.api('/api/setup/scope', { scope: { kind: 'obsidian', folders: [] } })).status, 400);
+  } finally { await s.close(); }
+});
+
+test('first launch with the sample goes straight to a list of one article', async () => {
+  const s = await serveSetup();
+  try {
+    const done = await s.api('/api/setup', { sample: true, agent: 'claude', lang: 'en' });
+    assert.equal(done.status, 200);
+    assert.equal((await done.json()).sample, 'Welcome to Bragi.md');
+    const list = await (await s.api('/api/dashboard')).json();
+    assert.deepEqual(list.drafts.map(d => d.title), ['Welcome to Bragi']);
+    assert.equal(list.scope.kind, 'sample');
+  } finally { await s.close(); }
+});
+
+test('the setup routes answer 404 when the server was not started for first launch (cms mode)', async () => {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-cms-')));
+  try {
+    const server = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), ledgerDir: null, port: 0, github: null, taskNotesDir: null, distill: null });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    try {
+      assert.equal((await fetch(`${origin}/api/setup/inspect?folder=${encodeURIComponent(tmp)}`)).status, 404);
+      assert.equal((await fetch(`${origin}/api/setup/scope`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: '{}' })).status, 404);
+      assert.equal('rescope' in (await (await fetch(`${origin}/api/mode`)).json()), false);
+    } finally { await new Promise(r => server.close(r)); }
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});

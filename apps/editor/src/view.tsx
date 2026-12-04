@@ -8,7 +8,7 @@ import { ImageExtension } from './image-view';
 import { imageUrlFor } from './image-node.mjs';
 import { imageDropExtension, uploadAndInsert, uploadImage } from './images';
 import { Markdown } from '@tiptap/markdown';
-import { t, type MessageKey } from './i18n';
+import { t, tLabel, type MessageKey } from './i18n';
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -30,6 +30,7 @@ type Save = 'clean' | 'dirty' | 'saving' | 'saved' | 'failed' | 'conflict' | 'ba
 type Finish = 'idle' | 'finishing' | 'finished' | 'finishFailed';
 type Model = { save: Save; finish: Finish };
 type Event = { type: 'edit' | 'saving' | 'saved' | 'failed' | 'conflict' | 'backupFailed' | 'finish' | 'finished' | 'finishFailed' | 'reset' };
+const gitReason = (g: { reason?: string; message?: string }) => { const key = `finish.git.reason.${g.reason}` as MessageKey; return t(key) !== key ? t(key) : g.message ?? ''; };
 const reducer = (m: Model, e: Event): Model => {
   if (e.type === 'reset') return { save: 'clean', finish: 'idle' };
   if (e.type === 'edit') return { save: 'dirty', finish: 'idle' };
@@ -158,6 +159,8 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   // Fixed for this editor's lifetime: work still in flight after leaving must reach the run it started in.
   const [apiBase] = useState(routeApiBase);
   const [targets, setTargets] = useState<Target[]>([]);
+  // The git side of a finish in a GitHub range: the article is confirmed either way, and this says whether it was committed.
+  const [gitResult, setGitResult] = useState<{ committed: boolean; sha?: string | null; reason?: string; message?: string } | null>(null);
   const [target, setTarget] = useState<Target>();
   const [source, setSource] = useState('');
   const [draft, setDraft] = useState<State>({ markdown: '', notes: [] });
@@ -297,7 +300,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     readonlyReviewApplied.current = false;
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
     trailingNewlines.current = data.state.markdown.match(/\n*$/)?.[0] ?? '';
-    targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus('');
+    targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus(''); setGitResult(null);
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
     const parsed = editor?.markdown?.parse(data.sourceMarkdown);
     const serialized = parsed ? editor?.markdown?.serialize(parsed) : data.sourceMarkdown;
@@ -489,7 +492,24 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     cancelInlineRequest();
     if (onBack) onBack(); else location.assign('/');
   };
-  const finish = async () => { if (inlineBusyRef.current) return; cancelInlineRequest(); if (['dirty', 'failed'].includes(status.current.save) && !await save()) return; dispatch({ type: 'finish' }); try { const r = await fetch(`${apiBase}/api/drafts/${target!.id}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current }) }); if (!r.ok) throw new Error(); const result = await r.json(); (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; dispatch({ type: 'finished' }); setTargets(xs => xs.map(x => x.id === target!.id ? { ...x, finished: true } : x)); } catch { dispatch({ type: 'finishFailed' }); } };
+  const finish = async () => {
+    if (inlineBusyRef.current) return;
+    cancelInlineRequest();
+    const id = target!.id;
+    if (['dirty', 'failed'].includes(status.current.save) && !await save()) return;
+    // Another article may have been opened while the save was on its way; this finish belongs to the one it started on.
+    if (targetIdRef.current !== id) return;
+    // The previous article's commit result is not this one's; and an answer is only read by the article it was asked for.
+    setGitResult(null); dispatch({ type: 'finish' });
+    try {
+      const r = await fetch(`${apiBase}/api/drafts/${id}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current }) });
+      if (!r.ok) throw new Error();
+      const result = await r.json();
+      setTargets(xs => xs.map(x => x.id === id ? { ...x, finished: true } : x));
+      if (targetIdRef.current !== id) return;
+      (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; setGitResult(result.writeBack?.git ?? null); dispatch({ type: 'finished' });
+    } catch { if (targetIdRef.current === id) dispatch({ type: 'finishFailed' }); }
+  };
   const openServerVersion = async (saveBackup: boolean) => { cancelInlineRequest(); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} await load(target!.id); };
 
   // Align each note to the real top of its anchored block; stack downward so notes never overlap.
@@ -666,7 +686,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   // A draft that is not safely saved cannot be finished (spec D-15): retry or resolve the conflict first.
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: target.medium, version: target.version })} title={t('doc.label', { title: target.title, medium: target.medium, version: target.version })} onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{target.medium}</span><span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: target.medium, version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span><span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onSearch={() => { searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
       onReview={() => { setSheet('review'); setExpanded(true); }}
@@ -678,6 +698,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     {model.save === 'conflict' && <aside className="error save-notice is-conflict" aria-label={t('save.conflict')}><strong>{t('save.conflict')}</strong><p>{t('save.conflictKept')}</p><button onClick={async () => { const r = await fetch(`${apiBase}/api/drafts/${target.id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }); if (r.ok) await openServerVersion(false); }}>{t('save.forkMine')}</button><button onClick={() => void openServerVersion(true)}>{t('menu.switch')}</button></aside>}
     </header>
     {readonly && <p className="unsupported">{t('doc.unsupported')}</p>}
+    {model.finish === 'finished' && gitResult && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
     {model.finish === 'finishFailed' && <aside className="error"><strong>{t('finish.failed')}</strong><button onClick={() => void finish()}>{t('action.retry')}</button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-band"><div><h1>{t('completion.title')}</h1><p>{t('completion.summary', { next: next ? t('completion.next', { title: next.title }) : t('completion.noNext'), changes: (state.current as State & { changedBlocks?: number }).changedBlocks ?? count, notes: draft.notes.length })}</p></div>
@@ -697,7 +718,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       <div className="review-sheet"><ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} mobileOpen={sheet === 'review' && expanded} onMobileOpenChange={setReviewOpen} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} /></div>
       </div>
     </>}
-    {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: item.medium, version: item.version })}</small></button>)}</section></div>}
+    {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: tLabel('dash.medium', item.medium), version: item.version })}</small></button>)}</section></div>}
     {sheet === 'search' && !readonly && <div className={`switcher-backdrop search-replace-backdrop${!expanded ? ' is-collapsed' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) { setSheet('none'); setExpanded(false); } }}><section className={`search-replace${!expanded ? ' is-collapsed' : ''}`} role="dialog" aria-modal="true" aria-label={t('search.title')}><div className="search-sheet-peek"><span>{t('search.peek', { n: search.matches.length })}</span><button type="button" disabled={!search.matches.length} onClick={focusNextSearchHit}>{t('action.next')}</button><button type="button" aria-label={t(!expanded ? 'search.expand' : 'search.collapse')} onClick={() => setExpanded(value => !value)}>{t(expanded ? 'action.close' : 'action.open')}</button><button type="button" aria-label={t('action.close')} onClick={() => { setSheet('none'); setExpanded(false); }}>×</button></div><header><h2>{t('search.title')}</h2><button type="button" onClick={() => { setSheet('none'); setExpanded(false); }} aria-label={t('action.close')}>{t('action.close')}</button></header><label>{t('search.find')}<input autoFocus value={searchText} onChange={e => { setSearchText(e.target.value); setBulkResult(''); }} /></label><label>{t('search.replaceWith')}<input value={replaceText} onChange={e => { setReplaceText(e.target.value); setBulkResult(''); }} /></label><fieldset><legend>{t('search.options')}</legend><label><input type="checkbox" checked={bulkOptions.caseSensitive} onChange={e => { setBulkOptions(o => ({ ...o, caseSensitive: e.target.checked })); setBulkResult(''); }} />{t('search.matchCase')}</label><label><input type="checkbox" checked={bulkOptions.wordBoundary} onChange={e => { setBulkOptions(o => ({ ...o, wordBoundary: e.target.checked })); setBulkResult(''); }} />{t('search.wholeWord')}</label><label><input type="checkbox" checked={bulkOptions.regex} onChange={e => { setBulkOptions(o => ({ ...o, regex: e.target.checked })); setBulkResult(''); }} />{t('search.regex')}</label><label><input type="checkbox" checked={bulkOptions.excludeCode} onChange={e => { setBulkOptions(o => ({ ...o, excludeCode: e.target.checked })); setBulkResult(''); }} />{t('search.excludeCode')}</label></fieldset>{search.error && <p className="search-error" role="alert">{t('search.regexError', { error: search.error })}</p>}<p className="search-count">{t('search.count', { n: search.matches.length })}</p><ol className="search-hits">{search.matches.map((match, i) => { const context = previewContext(draft.markdown, match); return <li key={`${match.start}-${match.end}`}><label><input type="checkbox" aria-label={t('search.candidate', { n: i + 1 })} checked={checkedHits[i] ?? true} onChange={e => setSelectedHits(search.matches.map((_, index) => index === i ? e.target.checked : (checkedHits[index] ?? true)))} /><span className="search-context">{context.before}<mark>{context.hit}</mark><span className="replacement-preview"> → {match.replacement ?? replaceText}</span>{context.after}</span></label></li>; })}</ol><p role="status" className="bulk-result">{bulkResult}</p><footer><button type="button" disabled={readonly || !checkedHits.some(Boolean) || !!search.error} onClick={applyBulk}>{t('search.replaceSelected', { n: checkedHits.filter(Boolean).length })}</button>{bulkUndo.current !== undefined && <button type="button" disabled={readonly} onClick={undoBulk}>{t('action.undo')}</button>}</footer></section></div>}
   </main>;
 }

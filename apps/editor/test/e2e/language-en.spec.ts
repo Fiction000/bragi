@@ -60,3 +60,13 @@ test('a browser in an unsupported language gets English; ?lang=ja still gives Ja
   await expect(frPage.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
   await french.close();
 });
+
+test('?lang=en: stage names, the author and the medium on the list carry no Japanese from the server defaults', async ({ page }) => {
+  await page.goto(`${origin}/?lang=en`);
+  await expect(page.getByRole('heading', { name: 'Drafts' })).toBeVisible();
+  const row = (slug: string) => page.locator(`.q-row[data-slug="${slug}"] .q-meta`);
+  await expect(row('editing-sample')).toContainText('Waiting for Author to confirm');
+  await expect(row('deciding-sample')).toContainText('Waiting for Author to decide');
+  await expect(page.getByRole('heading', { name: /^Author's turn/ })).toBeVisible();
+  expect(await page.locator('main.dash').innerText()).not.toMatch(/著者/);
+});

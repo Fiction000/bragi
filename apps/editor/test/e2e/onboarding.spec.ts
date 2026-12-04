@@ -10,6 +10,8 @@ import ja from '../../src/locales/ja.ts';
 import en from '../../src/locales/en.ts';
 // @ts-expect-error a plain .mjs fixture shared with the unit tests
 import { makeVault } from '../fixtures/vault.mjs';
+// @ts-expect-error a plain .mjs fixture shared with the unit tests
+import { stopServer } from '../fixtures/stop-server.mjs';
 
 const FAKE = `import { appendFileSync } from 'node:fs';
 let input = '';
@@ -64,7 +66,7 @@ for (const lang of ['ja', 'en'] as const) {
         server.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
       });
     });
-    test.afterEach(async () => { server.kill(); await rm(tmp, { recursive: true, force: true }); });
+    test.afterEach(async () => { await stopServer(server); await rm(tmp, { recursive: true, force: true }); });
 
     const pickKind = (page: Page, kind: 'obsidian' | 'github' | 'folder') => page.getByRole('radio', { name: d[`setup.kind.${kind}.name`] });
     async function whereAndNext(page: Page, kind: 'obsidian' | 'github' | 'folder', folder: string) {

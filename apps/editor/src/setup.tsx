@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getLang, t, type MessageKey } from './i18n';
 import './setup.css';
 
@@ -63,8 +63,26 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   const [said, setSaid] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const loadFacts = useCallback(() => fetch('/api/setup').then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((f: Facts) => { setFacts(f); setAgent(a => (!f.claude ? 'anthropic' : a)); }), []);
-  useEffect(() => { loadFacts().catch(() => setError(t('setup.loadFailed'))); }, [loadFacts]);
+  // Everything here that waits on the server is one request at a time, and only the newest one may show its result. `busy` is what the
+  // screen shows; `busyRef` is what a handler reads, because a press can run before the screen has redrawn. `turn` numbers the requests
+  // that read a folder (leaving the screen takes a turn too, so a late answer finds nobody).
+  const busyRef = useRef(false), turn = useRef(0);
+  const hold = (on: boolean) => { busyRef.current = on; setBusy(on); };
+  const [looking, setLooking] = useState(false);
+  const lookingRef = useRef(false);
+  const loadFacts = useCallback(async () => {
+    if (lookingRef.current) return;
+    lookingRef.current = true; setLooking(true);
+    try {
+      const r = await fetch('/api/setup');
+      if (!r.ok) throw new Error(String(r.status));
+      const f: Facts = await r.json();
+      setFacts(f); setAgent(a => (!f.claude ? 'anthropic' : a));
+    } catch { setError(t('setup.loadFailed')); }
+    finally { lookingRef.current = false; setLooking(false); }
+  }, []);
+  useEffect(() => { void loadFacts(); }, [loadFacts]);
+  useEffect(() => () => { turn.current += 1; }, []);
 
   const startScope = useCallback((found: Inspect, k: Kind) => {
     setInfo(found); setCounted(undefined);
@@ -82,7 +100,8 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   // Rescope: the folder is the one already chosen, so there is nothing to ask for.
   useEffect(() => {
     if (!rescope) return;
-    inspect().then(found => startScope(found, kind)).catch(e => setError((e as Error).message));
+    const mine = ++turn.current;
+    inspect().then(found => { if (mine === turn.current) startScope(found, kind); }).catch(e => { if (mine === turn.current) setError((e as Error).message); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -116,35 +135,42 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   const preview = current?.preview;
   const shownError = error || current?.error || '';
   const canPick = Boolean(desktop()?.chooseFolder);
-  const chooseAndInspect = async () => {
-    setBusy(true); setError('');
+  // `k` is the kind the writer chose when this was pressed: the answer is read as that, not as whatever the screen has become since.
+  const chooseAndInspect = async (k: Kind) => {
+    if (busyRef.current) return;
+    const mine = ++turn.current;
+    hold(true); setError('');
     try {
       const picked = canPick ? await desktop()!.chooseFolder!() : folder.trim();
       if (!picked) return;
       const found = await inspect(picked);
-      setFolder(found.root); startScope(found, kind); setSample(false); setStep('scope');
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+      if (mine !== turn.current) return;
+      setFolder(found.root); startScope(found, k); setSample(false); setStep('scope');
+    } catch (e) { if (mine === turn.current) setError((e as Error).message); }
+    finally { if (mine === turn.current) hold(false); }
   };
-  const goSample = () => { setSample(true); setInfo(undefined); setError(''); setStep('agent'); };
+  const goSample = () => { if (busyRef.current) return; setSample(true); setInfo(undefined); setError(''); setStep('agent'); };
   const back = () => {
+    if (busyRef.current) return;
     setError('');
     if (rescope) return onCancel?.();
     setStep(step === 'agent' && !sample ? 'scope' : 'where');
   };
   const submit = async () => {
-    setBusy(true); setError('');
+    if (busyRef.current) return;
+    hold(true); setError('');
     try {
       await post('/api/setup', {
         ...(sample ? { sample: true } : { folder: info!.root, ...(scope ? { scope } : {}) }),
         agent, apiKey: agent === 'anthropic' ? apiKey.trim() || undefined : undefined, lang: getLang(),
       });
       onDone();
-    } catch (e) { setError((e as Error).message); setBusy(false); }
+    } catch (e) { setError((e as Error).message); hold(false); }
   };
   const saveScope = async () => {
-    setBusy(true); setError('');
-    try { await post('/api/setup/scope', { scope }); onDone(); } catch (e) { setError((e as Error).message); setBusy(false); }
+    if (busyRef.current) return;
+    hold(true); setError('');
+    try { await post('/api/setup/scope', { scope }); onDone(); } catch (e) { setError((e as Error).message); hold(false); }
   };
   const toggle = (path: string, one: boolean) => setSel(cur => (one ? [path] : cur.includes(path) ? cur.filter(p => p !== path) : [...cur, path]));
 
@@ -157,11 +183,12 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   const count = kind === 'folder' && info && !info.over ? info.total : preview?.count ?? 0;
   // A range that must be asked can be taken only once its own answer says there is something in it. A plain folder with every .md of its own
   // needs no asking, and an empty one is allowed: the first launch puts the welcome article in it.
-  const wholeFolder = kind === 'folder' && Boolean(info) && !info?.over;
+  // Changing the range of a folder that has since lost its last .md is not that first launch: there is nothing to keep, so it cannot be saved.
+  const wholeFolder = kind === 'folder' && Boolean(info) && !info?.over && !(rescope && info?.total === 0);
   const hasArticles = wholeFolder || (scope !== null && count > 0);
 
   let primary: { label: string; disabled: boolean; run: () => void };
-  if (step === 'where') primary = { label: t('setup.next'), disabled: busy || (!canPick && folder.trim() === ''), run: () => void chooseAndInspect() };
+  if (step === 'where') primary = { label: t('setup.next'), disabled: busy || (!canPick && folder.trim() === ''), run: () => void chooseAndInspect(kind) };
   else if (step === 'scope') {
     primary = { label: rescope ? t('setup.rescope.save') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : (setError(''), setChosenCount(count), setStep('agent'))) };
   } else {
@@ -196,7 +223,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
         <h1>{t('setup.where.title')}</h1>
         <div className="setup-cards" role="radiogroup" aria-label={t('setup.where.title')}>
           {KINDS.map(k => <label key={k} className={`setup-card${kind === k ? ' on' : ''}`}>
-            <input type="radio" name="kind" className="setup-card-input" checked={kind === k} onChange={() => setKind(k)} disabled={busy} aria-label={t(`setup.kind.${k}.name` as MessageKey)} />
+            <input type="radio" name="kind" className="setup-card-input" checked={kind === k} onChange={() => { if (!busyRef.current) setKind(k); }} disabled={busy} aria-label={t(`setup.kind.${k}.name` as MessageKey)} />
             <Radio checked={kind === k} />
             <span className="setup-card-head">{CARD_ICONS[k] && <span className="setup-icon">{CARD_ICONS[k]}</span>}<strong>{t(`setup.kind.${k}.name` as MessageKey)}</strong></span>
             <span className="setup-opens">{t(`setup.kind.${k}.opens` as MessageKey)}</span>
@@ -209,30 +236,30 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
           {said && <span className="setup-soon-said" role="status">{said.text}</span>}
         </div>
         {!canPick && <div className="setup-path">
-          <input aria-label={t('setup.folderPath')} placeholder={`${facts.home}/Documents/notes`} value={folder} onChange={e => setFolder(e.target.value)} disabled={busy} onKeyDown={e => { if (e.key === 'Enter' && folder.trim()) void chooseAndInspect(); }} />
+          <input aria-label={t('setup.folderPath')} placeholder={`${facts.home}/Documents/notes`} value={folder} onChange={e => setFolder(e.target.value)} disabled={busy} onKeyDown={e => { if (e.key === 'Enter' && folder.trim()) void chooseAndInspect(kind); }} />
         </div>}
         <div className="setup-sample"><button type="button" className="setup-link" onClick={goSample} disabled={busy}>{t('setup.sample.link')} ›</button><p>{t('setup.sample.note')}</p></div>
       </>}
       {step === 'scope' && info && <>
         <h1>{kind === 'github' ? t('setup.github.title') : kind === 'folder' ? (info.over ? t('setup.over.title') : t('setup.folder.title')) : t('setup.obsidian.title')}</h1>
         <p className="setup-where"><span className="setup-path-text" title={info.root}>{homeShort(info.root, facts.home)}</span>
-          {!rescope && <button type="button" className="setup-link small" onClick={() => (canPick ? void chooseAndInspect() : setStep('where'))}>{t('setup.change')}</button>}
+          {!rescope && <button type="button" className="setup-link small" disabled={busy} onClick={() => { if (!busyRef.current) { if (canPick) void chooseAndInspect(kind); else setStep('where'); } }}>{t('setup.change')}</button>}
           {kind === 'folder' && info.over && <span className="setup-pill">{t('setup.over.exceeds')}</span>}</p>
         {kind === 'github' && info.git.repo && <p className="setup-git"><span className="setup-git-label">{t('setup.git.label')}</span><span>{info.git.name}</span><span className="setup-git-branch">{info.git.branch ? t('setup.git.branch', { branch: info.git.branch }) : t('setup.git.detached')}</span></p>}
         {kind === 'obsidian' && !info.obsidian && <p className="setup-note">{t('setup.obsidian.missing')}</p>}
-        {asVault && !rescope && <p className="setup-note">{t('setup.folder.obsidian')} <button type="button" className="setup-link small" onClick={() => { setKind('obsidian'); startScope(info, 'obsidian'); }}>{t('setup.folder.asObsidian')} ›</button></p>}
+        {asVault && !rescope && <p className="setup-note">{t('setup.folder.obsidian')} <button type="button" className="setup-link small" disabled={busy} onClick={() => { if (busyRef.current) return; setKind('obsidian'); startScope(info, 'obsidian'); }}>{t('setup.folder.asObsidian')} ›</button></p>}
         {kind === 'folder' && !info.over && <table className="setup-table"><thead><tr><th>{t('setup.folder.count', { n: info.total })}</th><th className="num">{t('setup.folder.first', { n: info.preview.length })}</th></tr></thead>
           <tbody>{info.preview.map(p => <tr key={p.path} className="title-row"><td colSpan={2}>{p.title}</td></tr>)}{info.total > info.preview.length && <tr><td colSpan={2} className="muted">{t('setup.folder.more', { n: info.total - info.preview.length })}</td></tr>}</tbody></table>}
         {kind === 'folder' && info.over && <>
           <p className="setup-lead">{t('setup.over.note')}</p>
           <table className="setup-table"><thead><tr><th>{t('setup.table.folder')}</th><th className="num">{t('setup.table.md')}</th></tr></thead>
-            <tbody>{info.top.map(f => <tr key={f.path}><td><label className="setup-pick"><input type="radio" name="over" checked={overPick === f.path} onChange={() => setOverPick(f.path)} /><span>{f.path}</span></label></td><td className="num">{t('setup.n', { n: f.sub })}</td></tr>)}</tbody></table>
+            <tbody>{info.top.map(f => <tr key={f.path}><td><label className="setup-pick"><input type="radio" name="over" checked={overPick === f.path} onChange={() => setOverPick(f.path)} disabled={busy} /><span>{f.path}</span></label></td><td className="num">{t('setup.n', { n: f.sub })}</td></tr>)}</tbody></table>
         </>}
         {kind !== 'folder' && <table className="setup-table"><thead><tr><th>{t(kind === 'github' ? 'setup.github.table' : 'setup.table.folder')}</th><th className="num">{t('setup.table.md')}</th></tr></thead>
-          <tbody>{rows.map(r => <tr key={r.path} className={r.tag ? 'muted' : ''}><td><label className="setup-pick"><input type={kind === 'github' ? 'radio' : 'checkbox'} name="pick" checked={sel.includes(r.path)} onChange={() => toggle(r.path, kind === 'github')} /><span>{rootLabel(r.path)}</span>
+          <tbody>{rows.map(r => <tr key={r.path} className={r.tag ? 'muted' : ''}><td><label className="setup-pick"><input type={kind === 'github' ? 'radio' : 'checkbox'} name="pick" checked={sel.includes(r.path)} onChange={() => toggle(r.path, kind === 'github')} disabled={busy} /><span>{rootLabel(r.path)}</span>
             {r.tag && <span className="setup-pill">{t(`setup.tag.${r.tag}` as MessageKey)}</span>}</label></td><td className="num">{t('setup.n', { n: r.count })}</td></tr>)}</tbody></table>}
-        {kind === 'obsidian' && <div className="setup-fm"><button type="button" className="setup-link small" aria-expanded={fm.open} onClick={() => setFm(f => ({ ...f, open: !f.open }))}>{fm.open ? '⌄' : '›'} {t('setup.fm.toggle')}</button>
-          {fm.open && <div className="setup-fm-body"><input aria-label={t('setup.fm.key')} placeholder={t('setup.fm.key')} value={fm.key} onChange={e => setFm(f => ({ ...f, key: e.target.value }))} /><input aria-label={t('setup.fm.value')} placeholder={t('setup.fm.value')} value={fm.value} onChange={e => setFm(f => ({ ...f, value: e.target.value }))} /><p>{t('setup.fm.note')}</p></div>}</div>}
+        {kind === 'obsidian' && <div className="setup-fm"><button type="button" className="setup-link small" aria-expanded={fm.open} disabled={busy} onClick={() => setFm(f => ({ ...f, open: !f.open }))}>{fm.open ? '⌄' : '›'} {t('setup.fm.toggle')}</button>
+          {fm.open && <div className="setup-fm-body"><input aria-label={t('setup.fm.key')} placeholder={t('setup.fm.key')} value={fm.key} onChange={e => setFm(f => ({ ...f, key: e.target.value }))} disabled={busy} /><input aria-label={t('setup.fm.value')} placeholder={t('setup.fm.value')} value={fm.value} onChange={e => setFm(f => ({ ...f, value: e.target.value }))} disabled={busy} /><p>{t('setup.fm.note')}</p></div>}</div>}
         {kind === 'github' && info.git.repo && <p className="setup-commit">{t('setup.github.commit')}</p>}
         {gitBad && <p className="setup-error" role="alert">{t(info.git.available ? 'setup.err.notRepo' : 'setup.err.noGit')}</p>}
       </>}
@@ -246,7 +273,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
             {facts.claude ? <><span className="setup-opens">{t('setup.claude.found')}</span><span className="setup-who mono">{facts.claude}</span></>
               : <><span className="setup-opens">{t('setup.claude.missing')}</span><span className="setup-who setup-acts">
                 <a href="https://docs.claude.com/en/docs/claude-code/setup" target="_blank" rel="noreferrer">{t('setup.claude.install')} ›</a>
-                <button type="button" className="setup-link small" onClick={e => { e.preventDefault(); setError(''); loadFacts().catch(() => setError(t('setup.loadFailed'))); }}>{t('setup.claude.retry')}</button></span></>}
+                <button type="button" className="setup-link small" disabled={looking} onClick={e => { e.preventDefault(); if (lookingRef.current) return; setError(''); void loadFacts(); }}>{t('setup.claude.retry')}</button></span></>}
           </label>
           <label className={`setup-card${agent === 'anthropic' ? ' on' : ''}`}>
             <input type="radio" name="agent" className="setup-card-input" checked={agent === 'anthropic'} onChange={() => setAgent('anthropic')} disabled={busy} aria-label={t('setup.apiKey')} />

@@ -283,6 +283,125 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByRole('button', { name: d['setup.rescope.save'] })).toBeEnabled();
     });
 
+    // The desktop app has a folder picker, so the range step can ask the server again ("change", "open as Obsidian").
+    // This stands in for it with a picker that answers at once; the folder inspection that follows is what the tests hold.
+    async function withPicker(page: Page, folder: string) {
+      await page.addInitScript(f => { (window as unknown as { bragiDesktop: unknown }).bragiDesktop = { chooseFolder: async () => f }; }, folder);
+    }
+    // Lets the first `after` folder inspections through and holds the rest; `count()` is every inspection the page has asked for.
+    async function holdInspect(page: Page, after: number) {
+      let seen = 0, open!: () => void, arrive!: () => void;
+      const gate = new Promise<void>(resolve => { open = resolve; });
+      const arrived = new Promise<void>(resolve => { arrive = resolve; });
+      await page.route(/\/api\/setup\/inspect/, async route => {
+        if (seen++ >= after) { arrive(); await gate; }
+        await route.continue().catch(() => {});
+      });
+      return { arrived, release: open, count: () => seen };
+    }
+    // A switched-off control, pressed anyway: React drops a click on one, so its handler is called the way a press that came in before
+    // the page had been redrawn would reach it.
+    const pressDisabled = (button: ReturnType<Page['getByRole']>) => button.evaluate(el => {
+      const key = Object.keys(el).find(k => k.startsWith('__reactProps$'))!;
+      (el as unknown as Record<string, { onClick: (e: { preventDefault(): void }) => void }>)[key].onClick({ preventDefault() {} });
+    });
+    async function rangeStepOfVault(page: Page) {
+      const vault = path.join(home, 'vault');
+      await makeVault(vault);
+      await withPicker(page, vault);
+      const held = await holdInspect(page, 1);
+      await page.goto(`${origin}/?lang=${lang}`);
+      await pickKind(page, 'folder').check();
+      await page.getByRole('button', { name: d['setup.next'] }).click();
+      await expect(page.getByRole('heading', { name: d['setup.folder.title'] })).toBeVisible();
+      return {
+        held,
+        change: page.getByRole('button', { name: d['setup.change'], exact: true }),
+        asObsidian: page.getByRole('button', { name: d['setup.folder.asObsidian'] }),
+        back: page.getByRole('button', { name: d['setup.back'] }),
+        go: page.getByRole('button', { name: d['setup.go.folder'] }),
+      };
+    }
+
+    test('while the range step waits for a folder to be read, nothing on it can start another read', async ({ page }) => {
+      const s = await rangeStepOfVault(page);
+      for (const idle of [s.change, s.asObsidian, s.back, s.go]) await expect(idle).toBeEnabled();
+      await s.change.click();
+      await s.held.arrived;
+      for (const waiting of [s.change, s.asObsidian, s.back, s.go]) await expect(waiting).toBeDisabled();
+      s.held.release();
+      for (const idle of [s.change, s.asObsidian, s.back, s.go]) await expect(idle).toBeEnabled();
+    });
+
+    test('a press that comes in while a folder is being read starts nothing, and the answer is read as what was asked', async ({ page }) => {
+      const s = await rangeStepOfVault(page);
+      await s.change.click();
+      await s.held.arrived;
+      expect(s.held.count()).toBe(2);
+      await pressDisabled(s.change);
+      await pressDisabled(s.asObsidian);
+      await pressDisabled(s.back);
+      await page.waitForTimeout(300);
+      expect(s.held.count(), 'no second read was asked for').toBe(2);
+      s.held.release();
+      // Still the folder range it was asked as (not the Obsidian one the press tried to switch to), and the page works on from there.
+      await expect(s.asObsidian).toBeEnabled();
+      await expect(page.getByRole('heading', { name: d['setup.folder.title'] })).toBeVisible();
+      await expect(page.getByRole('heading', { name: d['setup.obsidian.title'] })).toHaveCount(0);
+      await s.asObsidian.click();
+      await expect(page.getByRole('heading', { name: d['setup.obsidian.title'] })).toBeVisible();
+      await expect(rowChecked(page, 'Drafts')).toBeChecked();
+    });
+
+    test('changing the range of a folder whose .md files are gone cannot be saved', async ({ page }) => {
+      const dir = path.join(home, 'memo');
+      await mkdir(dir);
+      await writeFile(path.join(dir, 'memo.md'), '# 読書メモ\n\n本文です。\n');
+      await whereAndNext(page, 'folder', dir);
+      await page.getByRole('button', { name: d['setup.go.folder'] }).click();
+      await toAgentAndStart(page);
+      await expect(page.locator('.q-row')).toHaveCount(1);
+      const save = page.getByRole('button', { name: d['setup.rescope.save'] });
+      await page.getByRole('button', { name: d['dash.scope.change'] }).click();
+      await expect(page.getByRole('heading', { name: d['setup.folder.title'] })).toBeVisible();
+      await expect(save).toBeEnabled();
+      await page.getByRole('button', { name: d['setup.back'] }).click();
+      await expect(page.locator('.q-row')).toHaveCount(1);
+
+      await rm(path.join(dir, 'memo.md'));
+      await page.getByRole('button', { name: d['dash.scope.change'] }).click();
+      await expect(page.getByRole('heading', { name: d['setup.folder.title'] })).toBeVisible();
+      await expect(page.getByText(say('setup.folder.count', 0))).toBeVisible();
+      await expect(save).toBeDisabled();
+    });
+
+    test('looking for the agent again waits for its answer, and a second press meanwhile asks nothing more', async ({ page }) => {
+      let calls = 0, open!: () => void, arrive!: () => void;
+      const gate = new Promise<void>(resolve => { open = resolve; });
+      const arrived = new Promise<void>(resolve => { arrive = resolve; });
+      await page.route('**/api/setup', async route => {
+        if (route.request().method() !== 'GET') return route.continue();
+        const n = calls++;
+        const real = await route.fetch();
+        if (n === 0) return route.fulfill({ response: real, json: { ...(await real.json()), claude: null } });
+        arrive(); await gate;
+        return route.fulfill({ response: real });
+      });
+      await page.goto(`${origin}/?lang=${lang}`);
+      await page.getByRole('button', { name: d['setup.sample.link'] }).click();
+      await expect(page.getByText(d['setup.claude.missing'])).toBeVisible();
+      const retry = page.getByRole('button', { name: d['setup.claude.retry'] });
+      await retry.click();
+      await arrived;
+      await expect(retry).toBeDisabled();
+      await pressDisabled(retry);
+      await page.waitForTimeout(300);
+      expect(calls, 'no second look was asked for').toBe(2);
+      open();
+      await expect(page.getByText(d['setup.claude.found'])).toBeVisible();
+      await expect(retry).toHaveCount(0);
+    });
+
     test('looking for the agent again with the server out of reach says so, and nothing is left unhandled', async ({ page }) => {
       const problems: string[] = [];
       page.on('pageerror', e => problems.push(e.message));

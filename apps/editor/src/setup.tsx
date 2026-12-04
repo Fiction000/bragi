@@ -243,7 +243,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
             {facts.claude ? <><span className="setup-opens">{t('setup.claude.found')}</span><span className="setup-who mono">{facts.claude}</span></>
               : <><span className="setup-opens">{t('setup.claude.missing')}</span><span className="setup-who setup-acts">
                 <a href="https://docs.claude.com/en/docs/claude-code/setup" target="_blank" rel="noreferrer">{t('setup.claude.install')} ›</a>
-                <button type="button" className="setup-link small" onClick={e => { e.preventDefault(); void loadFacts(); }}>{t('setup.claude.retry')}</button></span></>}
+                <button type="button" className="setup-link small" onClick={e => { e.preventDefault(); setError(''); loadFacts().catch(() => setError(t('setup.loadFailed'))); }}>{t('setup.claude.retry')}</button></span></>}
           </label>
           <label className={`setup-card${agent === 'anthropic' ? ' on' : ''}`}>
             <input type="radio" name="agent" className="setup-card-input" checked={agent === 'anthropic'} onChange={() => setAgent('anthropic')} disabled={busy} aria-label={t('setup.apiKey')} />

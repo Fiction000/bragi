@@ -268,6 +268,23 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByText(summary(d['setup.kind.folder.name'], 'many', 205), { exact: true })).toBeVisible();
     });
 
+    test('looking for the agent again with the server out of reach says so, and nothing is left unhandled', async ({ page }) => {
+      const problems: string[] = [];
+      page.on('pageerror', e => problems.push(e.message));
+      let calls = 0;
+      await page.route('**/api/setup', async route => {
+        if (route.request().method() !== 'GET') return route.continue();
+        if (calls++ === 0) { const real = await route.fetch(); return route.fulfill({ response: real, json: { ...(await real.json()), claude: null } }); }
+        return route.abort();
+      });
+      await page.goto(`${origin}/?lang=${lang}`);
+      await page.getByRole('button', { name: d['setup.sample.link'] }).click();
+      await expect(page.getByText(d['setup.claude.missing'])).toBeVisible();
+      await page.getByRole('button', { name: d['setup.claude.retry'] }).click();
+      await expect(page.getByRole('alert')).toHaveText(d['setup.loadFailed']);
+      expect(problems).toEqual([]);
+    });
+
     test('the sample: from nothing to the agent\'s first reply, without choosing a folder', async ({ page }) => {
       test.setTimeout(90_000);
       await page.goto(`${origin}/?lang=${lang}`);

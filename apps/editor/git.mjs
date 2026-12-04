@@ -40,11 +40,12 @@ const reasonOf = text => (/Author identity unknown|unable to auto-detect email|e
  * { committed: false, reason, message }, so finishing an article is never undone by git.
  */
 export async function commitFile(root, relPath, { env = process.env, message = `Edit ${relPath} (Bragi)` } = {}) {
-  const added = await run(root, ['add', '--', relPath], env);
+  // The name is a file, never a pattern: `[draft] post.md` or a name with `*` in it would otherwise also match its neighbours.
+  const added = await run(root, ['--literal-pathspecs', 'add', '--', relPath], env);
   if (added.missing) return { committed: false, reason: 'noGit', message: 'git was not found' };
   if (!added.ok) return { committed: false, reason: reasonOf(added.stderr), message: added.stderr };
   // `--only` with a path commits that path's content and leaves anything else the writer has staged where it is.
-  const commit = await run(root, ['commit', '--only', '-m', message, '--', relPath], env);
+  const commit = await run(root, ['--literal-pathspecs', 'commit', '--only', '-m', message, '--', relPath], env);
   if (!commit.ok) {
     const text = `${commit.stderr}\n${commit.stdout}`;
     return { committed: false, reason: reasonOf(text), message: text.trim().split('\n').slice(0, 3).join(' ') };

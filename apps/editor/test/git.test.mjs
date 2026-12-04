@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
@@ -77,6 +77,22 @@ test('commitFile commits that one file only, and never pushes', async () => {
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
 
+test('commitFile takes a name literally: brackets and spaces are not a pattern, and no other file rides along', async () => {
+  const { tmp, env, root } = await repo();
+  try {
+    const dir = path.join(root, 'content', 'posts');
+    // `[draft] 下書き.md` read as a pattern also matches `d 下書き.md`, which the writer has edited but not confirmed.
+    for (const name of ['[draft] 下書き.md', 'd 下書き.md']) await writeFile(path.join(dir, name), '# メモ\n\n初稿。\n');
+    git(root, env, 'add', '.'); git(root, env, 'commit', '-m', 'add both');
+    for (const name of ['[draft] 下書き.md', 'd 下書き.md']) await writeFile(path.join(dir, name), '# メモ\n\n直した。\n');
+    const result = await commitFile(root, 'content/posts/[draft] 下書き.md', { env });
+    assert.equal(result.committed, true);
+    assert.deepEqual(git(root, env, '-c', 'core.quotepath=off', 'show', '--name-only', '--format=', 'HEAD').split('\n'), ['content/posts/[draft] 下書き.md']);
+    assert.equal(git(root, env, '-c', 'core.quotepath=off', 'diff', '--name-only'), 'content/posts/d 下書き.md', 'the neighbour is still only edited');
+    assert.equal(git(root, env, 'diff', '--cached', '--name-only'), '', 'and was not staged');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
 test('commitFile reports a failure with its reason instead of throwing', async () => {
   const { tmp, env, root } = await repo({ identity: false });
   try {
@@ -104,16 +120,18 @@ async function serveRepo({ identity = true } = {}) {
   const server = await createEditorServer({ draftsRoot: path.join(made.root, '.bragi', 'runs'), ledgerDir: path.join(made.root, '.bragi', 'ledger'), plainRoot: made.root, scope: { kind: 'github', folders: ['content/posts'] }, git: { commit: true }, port: 0, github: null, taskNotesDir: null, distill: null });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
-  const finish = async rel => {
+  // The article is made ready (listed and saved); the returned function is the confirming request itself.
+  const prepare = async rel => {
     await api('/api/dashboard');
     const base = `/r/${runKey(`${slugFor(rel)}/v1`)}`;
     const draft = await (await api(`${base}/api/drafts/text`)).json();
     const put = await api(`${base}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown: '# 終電の設計\n\n直した。\n', notes: [] }, baseRevision: draft.revision }) });
     const { revision } = await put.json();
-    return api(`${base}/api/drafts/text/finish`, { method: 'POST', body: JSON.stringify({ baseRevision: revision }) });
+    return () => api(`${base}/api/drafts/text/finish`, { method: 'POST', body: JSON.stringify({ baseRevision: revision }) });
   };
+  const finish = async rel => (await prepare(rel))();
   const close = async () => { await new Promise(r => server.close(r)); for (const [key, value] of Object.entries(old)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } await rm(made.tmp, { recursive: true, force: true }); };
-  return { ...made, finish, close };
+  return { ...made, finish, prepare, close };
 }
 
 test('finishing an article in a GitHub clone adds one commit and pushes nothing', async () => {
@@ -129,6 +147,33 @@ test('finishing an article in a GitHub clone adds one commit and pushes nothing'
     assert.equal(git(s.remote, s.env, 'rev-parse', 'refs/heads/main'), remoteBefore);
     assert.equal(git(s.root, s.env, 'status', '--porcelain', '--', 'content'), '');
   } finally { await s.close(); }
+});
+
+test('two articles confirmed at once are committed one after the other, the second waiting while the first is being committed', async () => {
+  const s = await serveRepo();
+  const started = path.join(s.root, '.hook-started'), release = path.join(s.root, '.hook-release');
+  try {
+    const first = 'content/posts/終電の設計.md', second = 'content/posts/時刻表を読む楽しみ.md';
+    const confirmFirst = await s.prepare(first), confirmSecond = await s.prepare(second);
+    // A commit that stays open until released: while it is open the index is locked, so a second commit started then would fail.
+    const hook = path.join(s.root, '.git', 'hooks', 'pre-commit');
+    await mkdir(path.dirname(hook), { recursive: true });
+    await writeFile(hook, '#!/bin/sh\n: > .hook-started\nwhile [ ! -f .hook-release ]; do sleep 0.05; done\n');
+    await chmod(hook, 0o755);
+    const before = Number(git(s.root, s.env, 'rev-list', '--count', 'HEAD'));
+    const one = confirmFirst();
+    for (let i = 0; i < 400 && !await access(started).then(() => true, () => false); i += 1) await new Promise(r => setTimeout(r, 50));
+    assert.ok(await access(started).then(() => true, () => false), 'the first commit is open');
+    let answered = false;
+    const two = confirmSecond().then(r => { answered = true; return r; });
+    await Promise.race([two, new Promise(r => setTimeout(r, 1500))]);
+    assert.equal(answered, false, 'the second article is not confirmed while the first commit is open');
+    await writeFile(release, '');
+    const bodies = await Promise.all([one, two].map(async r => (await r).json()));
+    assert.deepEqual(bodies.map(b => b.writeBack.git.committed), [true, true], bodies.map(b => b.writeBack.git.message ?? '').join(' '));
+    assert.equal(git(s.root, s.env, 'rev-list', '--count', 'HEAD'), String(before + 2));
+    assert.deepEqual(git(s.root, s.env, '-c', 'core.quotepath=off', 'log', '-2', '--name-only', '--format=').split('\n').filter(Boolean).sort(), [first, second].sort());
+  } finally { await writeFile(release, '').catch(() => {}); await s.close(); }
 });
 
 test('a commit that fails leaves the finish and the written file as they are, and the answer says why', async () => {

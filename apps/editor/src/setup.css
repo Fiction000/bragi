@@ -16,6 +16,8 @@
 .setup-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
 .setup-cards.two{grid-template-columns:repeat(2,1fr)}
 .setup-card{position:relative;box-sizing:border-box;min-height:184px;padding:20px;border:1px solid #D8D1C5;border-radius:6px;background:#FCFAF6;cursor:pointer;display:grid;grid-template-rows:auto auto 1fr;align-content:start;row-gap:4px}
+.setup-card-input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:inherit}
+.setup-who a,.setup-who button,.setup-key{position:relative;z-index:1}
 .setup-card:hover{background:#F1ECE2}
 .setup-card.on{border:1.5px solid #302D28;padding:19.5px}
 .setup-card:has(input:focus-visible){outline:2px solid #302D28;outline-offset:2px}

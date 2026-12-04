@@ -30,6 +30,7 @@ type Save = 'clean' | 'dirty' | 'saving' | 'saved' | 'failed' | 'conflict' | 'ba
 type Finish = 'idle' | 'finishing' | 'finished' | 'finishFailed';
 type Model = { save: Save; finish: Finish };
 type Event = { type: 'edit' | 'saving' | 'saved' | 'failed' | 'conflict' | 'backupFailed' | 'finish' | 'finished' | 'finishFailed' | 'reset' };
+const gitReason = (g: { reason?: string; message?: string }) => { const key = `finish.git.reason.${g.reason}` as MessageKey; return t(key) !== key ? t(key) : g.message ?? ''; };
 const reducer = (m: Model, e: Event): Model => {
   if (e.type === 'reset') return { save: 'clean', finish: 'idle' };
   if (e.type === 'edit') return { save: 'dirty', finish: 'idle' };
@@ -158,6 +159,8 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   // Fixed for this editor's lifetime: work still in flight after leaving must reach the run it started in.
   const [apiBase] = useState(routeApiBase);
   const [targets, setTargets] = useState<Target[]>([]);
+  // The git side of a finish in a GitHub range: the article is confirmed either way, and this says whether it was committed.
+  const [gitResult, setGitResult] = useState<{ committed: boolean; sha?: string | null; reason?: string; message?: string } | null>(null);
   const [target, setTarget] = useState<Target>();
   const [source, setSource] = useState('');
   const [draft, setDraft] = useState<State>({ markdown: '', notes: [] });
@@ -489,7 +492,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     cancelInlineRequest();
     if (onBack) onBack(); else location.assign('/');
   };
-  const finish = async () => { if (inlineBusyRef.current) return; cancelInlineRequest(); if (['dirty', 'failed'].includes(status.current.save) && !await save()) return; dispatch({ type: 'finish' }); try { const r = await fetch(`${apiBase}/api/drafts/${target!.id}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current }) }); if (!r.ok) throw new Error(); const result = await r.json(); (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; dispatch({ type: 'finished' }); setTargets(xs => xs.map(x => x.id === target!.id ? { ...x, finished: true } : x)); } catch { dispatch({ type: 'finishFailed' }); } };
+  const finish = async () => { if (inlineBusyRef.current) return; cancelInlineRequest(); if (['dirty', 'failed'].includes(status.current.save) && !await save()) return; dispatch({ type: 'finish' }); try { const r = await fetch(`${apiBase}/api/drafts/${target!.id}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current }) }); if (!r.ok) throw new Error(); const result = await r.json(); (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; setGitResult(result.writeBack?.git ?? null); dispatch({ type: 'finished' }); setTargets(xs => xs.map(x => x.id === target!.id ? { ...x, finished: true } : x)); } catch { dispatch({ type: 'finishFailed' }); } };
   const openServerVersion = async (saveBackup: boolean) => { cancelInlineRequest(); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} await load(target!.id); };
 
   // Align each note to the real top of its anchored block; stack downward so notes never overlap.
@@ -678,6 +681,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     {model.save === 'conflict' && <aside className="error save-notice is-conflict" aria-label={t('save.conflict')}><strong>{t('save.conflict')}</strong><p>{t('save.conflictKept')}</p><button onClick={async () => { const r = await fetch(`${apiBase}/api/drafts/${target.id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }); if (r.ok) await openServerVersion(false); }}>{t('save.forkMine')}</button><button onClick={() => void openServerVersion(true)}>{t('menu.switch')}</button></aside>}
     </header>
     {readonly && <p className="unsupported">{t('doc.unsupported')}</p>}
+    {model.finish === 'finished' && gitResult && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
     {model.finish === 'finishFailed' && <aside className="error"><strong>{t('finish.failed')}</strong><button onClick={() => void finish()}>{t('action.retry')}</button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-band"><div><h1>{t('completion.title')}</h1><p>{t('completion.summary', { next: next ? t('completion.next', { title: next.title }) : t('completion.noNext'), changes: (state.current as State & { changedBlocks?: number }).changedBlocks ?? count, notes: draft.notes.length })}</p></div>

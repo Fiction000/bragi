@@ -438,6 +438,12 @@ const en: Record<keyof typeof ja, Message> = {
   "dash.stage.gate-ci": "Gate / CI",
   "dash.stage.merge-ready": "Ready to merge",
   "dash.stage.published": "Published",
+  "finish.git.done": "Confirmed and committed ({sha}). Nothing was pushed.",
+  "finish.git.failed": "Confirmed. The commit could not be made: {reason}",
+  "finish.git.reason.identity": "git has no user.name or user.email set.",
+  "finish.git.reason.nothing": "There is no change to commit.",
+  "finish.git.reason.noGit": "git was not found.",
+  "finish.git.reason.conflict": "There is an unresolved conflict.",
 };
 
 export default en;

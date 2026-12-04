@@ -61,6 +61,18 @@ test.afterEach(async () => {
 
 const prompts = async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line) as string);
 
+// The three steps for a plain folder: where (the path typed, as there is no desktop folder picker here), range, agent.
+async function setUpFolder(page, folder: string) {
+  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(folder);
+  await page.getByRole('radio', { name: 'フォルダ' }).check();
+  await page.getByRole('button', { name: '次へ' }).click();
+}
+async function startWithFolder(page, folder: string) {
+  await setUpFolder(page, folder);
+  await page.getByRole('button', { name: 'このフォルダで進む' }).click();
+  await page.getByRole('button', { name: 'Bragi を始める' }).click();
+}
+
 async function reviewFirstSection(page) {
   const select = page.getByRole('combobox', { name: 'レビューする節' });
   await expect(select).toBeVisible();
@@ -73,10 +85,12 @@ test('first launch to a judgment reaching the next article, on screen only', asy
   test.setTimeout(90_000);
   expect((await (await fetch(`${origin}/api/dashboard`)).json()).error).toBe('Setup needed');
   await page.goto(origin);
-  await expect(page.getByRole('heading', { name: 'Bragi をはじめる' })).toBeVisible();
-  await expect(page.getByText(/見つかりました：.*claude/)).toBeVisible();
-  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(notes);
-  await page.getByRole('button', { name: 'はじめる' }).click();
+  await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
+  await setUpFolder(page, notes);
+  await page.getByRole('button', { name: 'このフォルダで進む' }).click();
+  await expect(page.getByText('見つかりました')).toBeVisible();
+  await expect(page.getByText(/\/claude$/)).toBeVisible();
+  await page.getByRole('button', { name: 'Bragi を始める' }).click();
 
   await page.getByText('Bragi へようこそ').first().click();
   await reviewFirstSection(page);
@@ -109,18 +123,16 @@ test('first launch to a judgment reaching the next article, on screen only', asy
 
 test('a folder that does not exist is refused on screen and nothing is written', async ({ page }) => {
   await page.goto(origin);
-  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(path.join(notes, 'missing'));
-  await page.getByRole('button', { name: 'はじめる' }).click();
+  await setUpFolder(page, path.join(notes, 'missing'));
   await expect(page.getByRole('alert')).toHaveText('そのフォルダは見つかりません。');
-  await expect(page.getByRole('heading', { name: 'Bragi をはじめる' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
   expect(await readdir(notes)).toEqual([]);
 });
 
 test('Claude Code installed but not logged in: the review says to log in, not only that it failed', async ({ page }) => {
   await writeFile(path.join(tmp, 'logged-out'), '');
   await page.goto(origin);
-  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(notes);
-  await page.getByRole('button', { name: 'はじめる' }).click();
+  await startWithFolder(page, notes);
   await page.getByText('Bragi へようこそ').first().click();
   const select = page.getByRole('combobox', { name: 'レビューする節' });
   await select.selectOption({ index: 1 });
@@ -131,8 +143,7 @@ test('Claude Code installed but not logged in: the review says to log in, not on
 test('any other failure shows the agent\'s own reason, even one that mentions /login', async ({ page }) => {
   await writeFile(path.join(tmp, 'overloaded'), '');
   await page.goto(origin);
-  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(notes);
-  await page.getByRole('button', { name: 'はじめる' }).click();
+  await startWithFolder(page, notes);
   await page.getByText('Bragi へようこそ').first().click();
   await page.getByRole('combobox', { name: 'レビューする節' }).selectOption({ index: 1 });
   await page.getByRole('button', { name: 'この節をレビュー' }).click();

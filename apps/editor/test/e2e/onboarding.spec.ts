@@ -1,0 +1,206 @@
+// First launch by integration, from an empty HOME, in Japanese and in English: an Obsidian vault narrowed to its articles,
+// a git clone whose finished article is committed (and never pushed), and the sample through to the agent's first reply.
+// The server is started the way the desktop app starts it (--desktop, BRAGI_CONFIG); the agent is a stand-in `claude` on PATH.
+import { test, expect, type Page } from '@playwright/test';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import ja from '../../src/locales/ja.ts';
+import en from '../../src/locales/en.ts';
+// @ts-expect-error a plain .mjs fixture shared with the unit tests
+import { makeVault } from '../fixtures/vault.mjs';
+
+const FAKE = `import { appendFileSync } from 'node:fs';
+let input = '';
+process.stdin.on('data', d => { input += d; });
+process.stdin.on('end', () => {
+  appendFileSync(process.env.FAKE_MODEL_LOG, JSON.stringify(input) + '\\n');
+  let result;
+  const pair = input.match(/\\[(E\\d+)\\]/);
+  if (pair) result = { candidates: [], recurrence: [] };
+  else {
+    const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)[1];
+    const sectionSha = input.match(/section_sha=([a-f0-9]{64})/)[1];
+    const body = input.split(/section_sha=[a-f0-9]{64}\\n\\n/)[1];
+    const quote = body.split('\\n').find(l => l.trim() && !l.startsWith('#')).match(/^[^。.]+[。.]/)[0];
+    result = { findings: [{ finding_id: 'f1', section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'auto', rationale: 'FAKE-RATIONALE', proposal: quote.replace(/[。.]$/, '') + ' (改)。', decision_required: false, source_refs: [] }] };
+  }
+  process.stdout.write(JSON.stringify({ result: JSON.stringify(result) }));
+});
+`;
+
+let tmp: string, home: string, server: ChildProcess, origin: string, log: string;
+const gitEnv = () => ({ ...process.env, HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' });
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env: gitEnv(), encoding: 'utf8' }).trim();
+
+for (const lang of ['ja', 'en'] as const) {
+  const d: Record<string, any> = lang === 'ja' ? ja : en;
+  const say = (key: string, n?: number) => {
+    const entry = d[key];
+    const text = typeof entry === 'string' ? entry : n === 1 ? entry.one : entry.other;
+    return text.replace('{n}', String(n));
+  };
+
+  test.describe(`first launch (${lang})`, () => {
+    test.use({ locale: lang === 'en' ? 'en-US' : 'ja-JP' });
+
+    test.beforeEach(async () => {
+      tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-onboarding-'));
+      home = path.join(tmp, 'home');
+      const bin = path.join(tmp, 'bin');
+      log = path.join(tmp, 'prompts.jsonl');
+      await mkdir(home, { recursive: true });
+      await mkdir(bin);
+      await writeFile(path.join(bin, 'fake-claude.mjs'), FAKE);
+      await writeFile(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake-claude.mjs')}" "$@"\n`);
+      await chmod(path.join(bin, 'claude'), 0o755);
+      const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, TMPDIR: tmp, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', BRAGI_CONFIG: path.join(home, 'Library', 'Bragi', 'bragi.config.json'), FAKE_MODEL_LOG: log };
+      server = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+      let errors = '';
+      server.stderr!.on('data', c => { errors += c; });
+      origin = await new Promise((resolve, reject) => {
+        server.stdout!.on('data', c => { const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(String(c)); if (m) resolve(m[1]); });
+        server.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
+      });
+    });
+    test.afterEach(async () => { server.kill(); await rm(tmp, { recursive: true, force: true }); });
+
+    const pickKind = (page: Page, kind: 'obsidian' | 'github' | 'folder') => page.getByRole('radio', { name: d[`setup.kind.${kind}.name`] });
+    async function whereAndNext(page: Page, kind: 'obsidian' | 'github' | 'folder', folder: string) {
+      await page.goto(`${origin}/?lang=${lang}`);
+      await expect(page.getByRole('heading', { name: d['setup.where.title'] })).toBeVisible();
+      await pickKind(page, kind).check();
+      await page.getByRole('textbox', { name: d['setup.folderPath'] }).fill(folder);
+      await page.getByRole('button', { name: d['setup.next'] }).click();
+    }
+    const rowChecked = (page: Page, label: string) => page.getByRole('row').filter({ hasText: label }).first().getByRole('checkbox');
+    async function toAgentAndStart(page: Page) {
+      await expect(page.getByRole('heading', { name: d['setup.agent.title'] })).toBeVisible();
+      await expect(page.getByRole('radio', { name: 'Claude Code' })).toBeChecked();
+      await page.getByRole('button', { name: d['setup.start'] }).click();
+    }
+    async function reviewFirstSection(page: Page) {
+      const select = page.getByRole('combobox', { name: d['review.sectionSelect'] });
+      await expect(select).toBeVisible();
+      await select.selectOption({ index: 1 });
+      await page.getByRole('button', { name: d['review.start'] }).click();
+      await expect(page.getByText('FAKE-RATIONALE')).toBeVisible({ timeout: 15_000 });
+    }
+
+    test('an Obsidian vault: the default checks leave only the five articles on the list', async ({ page }) => {
+      const vault = path.join(home, 'vault');
+      await makeVault(vault);
+      await whereAndNext(page, 'obsidian', vault);
+      await expect(page.getByRole('heading', { name: d['setup.obsidian.title'] })).toBeVisible();
+      for (const on of ['Drafts', 'Notes/Books']) await expect(rowChecked(page, on)).toBeChecked();
+      for (const off of ['Daily', 'Templates', d['setup.root.obsidian']]) await expect(rowChecked(page, off)).not.toBeChecked();
+      await expect(page.getByRole('row').filter({ hasText: 'Daily' }).locator('.setup-pill')).toHaveText(d['setup.tag.daily']);
+      await expect(page.getByRole('row').filter({ hasText: 'Templates' }).locator('.setup-pill')).toHaveText(d['setup.tag.template']);
+      await expect(page.getByText(say('setup.count', 5), { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: d['setup.go.scope'] }).click();
+      await toAgentAndStart(page);
+
+      await expect(page.locator('.q-row')).toHaveCount(5);
+      await expect(page.locator('.dash-scope')).toContainText('vault');
+      const saved = JSON.parse(await readFile(path.join(home, 'Library', 'Bragi', 'bragi.config.json'), 'utf8'));
+      expect(saved.scope).toEqual({ kind: 'obsidian', folders: ['Drafts', 'Notes/Books'] });
+      // Nothing the vault did not already hold was added to it, apart from Bragi's own folder.
+      expect((await readdir(vault)).filter(n => n.endsWith('.md'))).toHaveLength(1);
+
+      // The range can be changed from the list, and only the range step is shown.
+      await page.getByRole('button', { name: d['dash.scope.change'] }).click();
+      await expect(page.getByRole('heading', { name: d['setup.obsidian.title'] })).toBeVisible();
+      await rowChecked(page, 'Notes/Books').uncheck();
+      await expect(page.getByText(say('setup.count', 2), { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: d['setup.rescope.save'] }).click();
+      await expect(page.locator('.q-row')).toHaveCount(2);
+    });
+
+    test('a git clone: confirming an article commits that file once and pushes nothing', async ({ page }) => {
+      test.setTimeout(90_000);
+      const remote = path.join(tmp, 'remote.git');
+      const repo = path.join(home, 'blog');
+      git(tmp, 'init', '--bare', '-b', 'main', remote);
+      await mkdir(path.join(repo, 'content', 'posts'), { recursive: true });
+      await mkdir(path.join(repo, 'content', 'pages'), { recursive: true });
+      await writeFile(path.join(repo, 'content', 'posts', 'timetable.md'), '# 時刻表メモ\n\n前書き。\n\n## 始発\n\n駅の掲示板を見ると、始発は五時十二分に出ます。\n');
+      await writeFile(path.join(repo, 'content', 'posts', 'last-train.md'), '# 終電の話\n\n本文です。\n');
+      await writeFile(path.join(repo, 'content', 'pages', 'about.md'), '# このサイトについて\n\n本文です。\n');
+      git(home, 'init', '-b', 'main', repo);
+      git(repo, 'config', 'user.name', 'Test Writer');
+      git(repo, 'config', 'user.email', 'writer@example.com');
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-m', 'first');
+      git(repo, 'remote', 'add', 'origin', remote);
+      git(repo, 'push', 'origin', 'main');
+      const remoteBefore = git(remote, 'rev-parse', 'main');
+      const countBefore = Number(git(repo, 'rev-list', '--count', 'HEAD'));
+
+      await whereAndNext(page, 'github', repo);
+      await expect(page.getByRole('heading', { name: d['setup.github.title'] })).toBeVisible();
+      await expect(page.getByText('blog', { exact: true })).toBeVisible();
+      await expect(page.getByText(lang === 'ja' ? 'ブランチ main' : 'Branch main')).toBeVisible();
+      await expect(page.getByText(d['setup.github.commit'])).toBeVisible();
+      await page.getByRole('radio', { name: /content\/posts/ }).check();
+      await page.getByRole('button', { name: d['setup.go.scope'] }).click();
+      await toAgentAndStart(page);
+
+      await expect(page.locator('.q-row')).toHaveCount(2);
+      await page.getByText('時刻表メモ').first().click();
+      await reviewFirstSection(page);
+      await page.getByRole('button', { name: d['action.adopt'] }).first().click();
+      await expect(page.getByRole('status').filter({ hasText: d['save.saved'] })).toBeVisible();
+      await page.getByRole('button', { name: d['finish.button'] }).first().click();
+
+      await expect(page.getByRole('status').filter({ hasText: /^(確定しました|Confirmed and committed)/ })).toBeVisible({ timeout: 15_000 });
+      expect(Number(git(repo, 'rev-list', '--count', 'HEAD'))).toBe(countBefore + 1);
+      expect(git(repo, '-c', 'core.quotepath=off', 'show', '--name-only', '--format=', 'HEAD')).toBe('content/posts/timetable.md');
+      expect(git(repo, 'status', '--porcelain')).toBe('');
+      expect(git(remote, 'rev-parse', 'main'), 'the remote was never pushed to').toBe(remoteBefore);
+    });
+
+    test('a folder that is not a git clone is refused for GitHub, with its reason', async ({ page }) => {
+      const plain = path.join(home, 'plain');
+      await mkdir(plain);
+      await writeFile(path.join(plain, 'a.md'), '# 読書メモ\n');
+      await whereAndNext(page, 'github', plain);
+      await expect(page.getByRole('alert')).toHaveText(d['setup.err.notRepo']);
+      await expect(page.getByRole('button', { name: d['setup.go.scope'] })).toBeDisabled();
+    });
+
+    test('the sample: from nothing to the agent\'s first reply, without choosing a folder', async ({ page }) => {
+      test.setTimeout(90_000);
+      await page.goto(`${origin}/?lang=${lang}`);
+      await page.getByRole('button', { name: d['setup.sample.link'] }).click();
+      await expect(page.getByRole('heading', { name: d['setup.agent.title'] })).toBeVisible();
+      await expect(page.getByText(d['setup.summary.sample'].replace('{path}', '~/Documents/Bragi'))).toBeVisible();
+      await page.getByRole('button', { name: d['setup.start'] }).click();
+
+      const dir = path.join(home, 'Documents', 'Bragi');
+      await expect(page.locator('.q-row')).toHaveCount(1);
+      // The first row carries the one-line invitation; following it opens the sample.
+      await page.getByRole('link', { name: d['dash.hint.title'] }).click();
+      await reviewFirstSection(page);
+      expect((await readdir(dir)).sort()).toEqual(['.bragi', lang === 'ja' ? 'Bragi へようこそ.md' : 'Welcome to Bragi.md']);
+      expect((await readFile(log, 'utf8')).trim().split('\n').length).toBeGreaterThanOrEqual(1);
+    });
+
+    test('the Soon cards say so on screen, and the list hint can be closed for good', async ({ page }) => {
+      await page.goto(`${origin}/?lang=${lang}`);
+      await page.getByRole('button', { name: d['setup.soon.notion'] }).click();
+      await expect(page.getByRole('status').filter({ hasText: d['setup.soon.said'].replace('{name}', d['setup.soon.notion']) })).toBeVisible();
+      await page.getByRole('button', { name: d['setup.soon.gdocs'] }).click();
+      await expect(page.getByRole('status').filter({ hasText: d['setup.soon.said'].replace('{name}', d['setup.soon.gdocs']) })).toBeVisible();
+      expect(await page.evaluate(() => [localStorage.getItem('bragi.soon.notion'), localStorage.getItem('bragi.soon.gdocs')])).toEqual(['1', '1']);
+      await page.getByRole('button', { name: d['setup.sample.link'] }).click();
+      await page.getByRole('button', { name: d['setup.start'] }).click();
+      await expect(page.getByRole('link', { name: d['dash.hint.title'] })).toBeVisible();
+      await page.getByRole('button', { name: d['dash.hint.dismiss'] }).click();
+      await expect(page.getByRole('link', { name: d['dash.hint.title'] })).toHaveCount(0);
+      await page.reload();
+      await expect(page.locator('.q-row')).toHaveCount(1);
+      await expect(page.getByRole('link', { name: d['dash.hint.title'] })).toHaveCount(0);
+    });
+  });
+}

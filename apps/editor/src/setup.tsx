@@ -176,7 +176,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
         <h1>{t('setup.where.title')}</h1>
         <div className="setup-cards" role="radiogroup" aria-label={t('setup.where.title')}>
           {KINDS.map(k => <label key={k} className={`setup-card${kind === k ? ' on' : ''}`}>
-            <input type="radio" name="kind" className="sr-only" checked={kind === k} onChange={() => setKind(k)} disabled={busy} aria-label={t(`setup.kind.${k}.name` as MessageKey)} />
+            <input type="radio" name="kind" className="setup-card-input" checked={kind === k} onChange={() => setKind(k)} disabled={busy} aria-label={t(`setup.kind.${k}.name` as MessageKey)} />
             <Radio checked={kind === k} />
             <span className="setup-card-head">{CARD_ICONS[k] && <span className="setup-icon">{CARD_ICONS[k]}</span>}<strong>{t(`setup.kind.${k}.name` as MessageKey)}</strong></span>
             <span className="setup-opens">{t(`setup.kind.${k}.opens` as MessageKey)}</span>
@@ -220,7 +220,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
         <h1>{t('setup.agent.title')}</h1>
         <div className="setup-cards two" role="radiogroup" aria-label={t('setup.agent.title')}>
           <label className={`setup-card${agent === 'claude' ? ' on' : ''}${facts.claude ? '' : ' unavailable'}`}>
-            <input type="radio" name="agent" className="sr-only" checked={agent === 'claude'} onChange={() => setAgent('claude')} disabled={busy || !facts.claude} aria-label={t('setup.claude.name')} />
+            <input type="radio" name="agent" className="setup-card-input" checked={agent === 'claude'} onChange={() => setAgent('claude')} disabled={busy || !facts.claude} aria-label={t('setup.claude.name')} />
             <Radio checked={agent === 'claude'} disabled={!facts.claude} />
             <span className="setup-card-head"><strong>{t('setup.claude.name')}</strong></span>
             {facts.claude ? <><span className="setup-opens">{t('setup.claude.found')}</span><span className="setup-who mono">{facts.claude}</span></>
@@ -229,7 +229,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
                 <button type="button" className="setup-link small" onClick={e => { e.preventDefault(); void loadFacts(); }}>{t('setup.claude.retry')}</button></span></>}
           </label>
           <label className={`setup-card${agent === 'anthropic' ? ' on' : ''}`}>
-            <input type="radio" name="agent" className="sr-only" checked={agent === 'anthropic'} onChange={() => setAgent('anthropic')} disabled={busy} aria-label={t('setup.apiKey')} />
+            <input type="radio" name="agent" className="setup-card-input" checked={agent === 'anthropic'} onChange={() => setAgent('anthropic')} disabled={busy} aria-label={t('setup.apiKey')} />
             <Radio checked={agent === 'anthropic'} />
             <span className="setup-card-head"><strong>{t('setup.apiKey')}</strong></span>
             <span className="setup-opens">{t('setup.agent.use')}</span>

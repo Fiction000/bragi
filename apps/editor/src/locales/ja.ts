@@ -435,4 +435,10 @@ export default {
   "dash.stage.gate-ci": "ゲート/CI",
   "dash.stage.merge-ready": "マージ待ち",
   "dash.stage.published": "公開済み",
+  "finish.git.done": "確定しました。commit しました（{sha}）。push はしていません。",
+  "finish.git.failed": "確定は済みました。commit は作れませんでした：{reason}",
+  "finish.git.reason.identity": "git の user.name と user.email が未設定です。",
+  "finish.git.reason.nothing": "commit する変更がありません。",
+  "finish.git.reason.noGit": "git が見つかりません。",
+  "finish.git.reason.conflict": "コンフリクトが残っています。",
 } as const satisfies Record<string, string>;

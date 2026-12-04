@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +24,19 @@ export function revisionFor(state, suggestions = []) {
 
 function safeId(id) {
   return /^[a-z0-9-]{1,64}$/.test(id);
+}
+
+// The desktop shell sets BRAGI_DESKTOP_TOKEN and puts the same value in a cookie of its own window, so other local
+// programs and browser tabs that reach 127.0.0.1:<port> are refused.
+function hasDesktopCookie(header, token) {
+  const expected = Buffer.from(token);
+  for (const part of (header ?? '').split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name !== 'bragi_desktop') continue;
+    const given = Buffer.from(rest.join('='));
+    if (given.length === expected.length && timingSafeEqual(given, expected)) return true;
+  }
+  return false;
 }
 
 function inside(parent, child) {
@@ -363,7 +376,7 @@ async function serveStatic(res, pathname) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, setup = null }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, setup = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   if (webhookUrl) webhookUrl = validateWebhookUrl(webhookUrl);
@@ -408,6 +421,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     const host = req.headers.host;
     const isPublic = Boolean(publicHost) && host === publicHost;
     if (!isPublic && host !== `127.0.0.1:${actualPort}` && host !== `localhost:${actualPort}`) return response(res, 403, { error: 'Bad Host' });
+    if (desktopToken && !hasDesktopCookie(req.headers.cookie, desktopToken)) return response(res, 403, { error: 'Desktop token required' });
     if (isPublic && !(await verifyAccess(req.headers['cf-access-jwt-assertion']))) return response(res, 403, { error: 'Access required' });
     let url;
     try { url = new URL(req.url, `http://${host}`); } catch { return response(res, 400, { error: 'Bad URL' }); }

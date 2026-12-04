@@ -1,0 +1,101 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+const { startServer, FIXED_PORT } = createRequire(import.meta.url)('../server-process.cjs');
+
+const forkWithPipes = (entry, args, options) => fork(entry, args, { env: options.env, silent: true });
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+async function fakeServer(source) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'bragi-desktop-test-'));
+  const entry = path.join(dir, 'fake-server.mjs');
+  await writeFile(entry, source);
+  return { dir, entry, done: () => rm(dir, { recursive: true, force: true }) };
+}
+
+const listening = port => `process.stdout.write('Local Editor listening at http://127.0.0.1:' + ${port} + '\\n'); setInterval(() => {}, 1000);`;
+
+test('passes --desktop --port, BRAGI_CONFIG and BRAGI_DESKTOP_TOKEN, and starts on the fixed port first', async () => {
+  const fake = await fakeServer(`import { writeFileSync } from 'node:fs';
+const port = process.argv[process.argv.indexOf('--port') + 1];
+writeFileSync(process.env.SEEN, JSON.stringify({ argv: process.argv.slice(2), config: process.env.BRAGI_CONFIG, token: process.env.BRAGI_DESKTOP_TOKEN }));
+${listening('port')}`);
+  const seen = path.join(fake.dir, 'seen.json');
+  const { child, port } = await startServer({ fork: forkWithPipes, entry: fake.entry, configFile: '/tmp/user-data/bragi.config.json', token: 'tok', baseEnv: { ...process.env, SEEN: seen } });
+  try {
+    assert.equal(port, FIXED_PORT);
+    assert.equal(FIXED_PORT, 43170);
+    assert.deepEqual(JSON.parse(await readFile(seen, 'utf8')), { argv: ['--desktop', '--port', '43170'], config: '/tmp/user-data/bragi.config.json', token: 'tok' });
+  } finally { child.kill(); await fake.done(); }
+});
+
+test('falls back to port 0 when the fixed port is busy, even if the server stays alive after reporting it, and reads the port it reports', async () => {
+  const fake = await fakeServer(`const port = process.argv[process.argv.indexOf('--port') + 1];
+if (port === '43170') { process.stderr.write('listen EADDRINUSE: address already in use 127.0.0.1:43170\\n'); setInterval(() => {}, 1000); }
+else { ${listening(61234)} }`);
+  const { child, port } = await startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't', graceMs: 200 });
+  try { assert.equal(port, 61234); } finally { child.kill(); await fake.done(); }
+});
+
+test('a server that fails for another reason is reported with its message and is not retried, even if it stays alive', async () => {
+  const fake = await fakeServer(`import { appendFileSync } from 'node:fs';
+appendFileSync(process.env.TRIES, 'x');
+process.stderr.write('BRAGI_CONFIG /x/bragi.config.json cannot be read\\n'); setInterval(() => {}, 1000);`);
+  const tries = path.join(fake.dir, 'tries');
+  try {
+    await assert.rejects(startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't', graceMs: 200, baseEnv: { ...process.env, TRIES: tries } }), /cannot be read/);
+    assert.equal(await readFile(tries, 'utf8'), 'x');
+  } finally { await fake.done(); }
+});
+
+test('a Node warning on stderr does not fail a server that then reports its port', async () => {
+  const fake = await fakeServer(`process.stderr.write('(node:1234) ExperimentalWarning: something\\n(Use \`node --trace-warnings ...\` to show where the warning was created)\\n');
+setTimeout(() => { ${listening(61235)} }, 400);`);
+  const { child, port } = await startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't', graceMs: 100 });
+  try { assert.equal(port, 61235); } finally { child.kill(); await fake.done(); }
+});
+
+test('a server that exits on its own without a port is reported too', async () => {
+  const fake = await fakeServer(`process.exit(3);`);
+  try { await assert.rejects(startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't' }), /exited with code 3/); } finally { await fake.done(); }
+});
+
+test('a server that never reports a port is killed after the timeout', async () => {
+  const fake = await fakeServer(`import { writeFileSync } from 'node:fs'; writeFileSync(process.env.PIDFILE, String(process.pid)); setInterval(() => {}, 1000);`);
+  const pidfile = path.join(fake.dir, 'pid');
+  try {
+    await assert.rejects(startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't', timeoutMs: 1500, baseEnv: { ...process.env, PIDFILE: pidfile } }), /did not report a port/);
+    const pid = Number(await readFile(pidfile, 'utf8'));
+    for (let i = 0; i < 40 && alive(pid); i++) await new Promise(r => setTimeout(r, 50));
+    assert.equal(alive(pid), false);
+  } finally { await fake.done(); }
+});
+
+test('the real server starts from a config file and only answers a request that carries the token cookie', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'bragi-desktop-real-'));
+  const configFile = path.join(dir, 'bragi.config.json');
+  await mkdir(path.join(dir, 'vault', 'drafts'), { recursive: true });
+  await writeFile(configFile, JSON.stringify({ vault: path.join(dir, 'vault'), drafts: 'drafts' }));
+  const entry = path.resolve(import.meta.dirname, '../../editor/server.mjs');
+  const { child, port } = await startServer({ fork: forkWithPipes, entry, configFile, token: 'real-token', ports: [0] });
+  try {
+    const origin = `http://127.0.0.1:${port}`;
+    assert.equal((await fetch(origin + '/api/mode')).status, 403);
+    const ok = await fetch(origin + '/api/mode', { headers: { cookie: 'bragi_desktop=real-token' } });
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).dashboard, true);
+  } finally { child.kill(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('the real server exits with a readable message when the config file is missing', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'bragi-desktop-real-'));
+  const entry = path.resolve(import.meta.dirname, '../../editor/server.mjs');
+  try {
+    await assert.rejects(startServer({ fork: forkWithPipes, entry, configFile: path.join(dir, 'bragi.config.json'), token: 't', ports: [0] }), /BRAGI_CONFIG .*bragi\.config\.json cannot be read/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

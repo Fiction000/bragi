@@ -1,0 +1,88 @@
+'use strict';
+const { app, BrowserWindow, dialog, ipcMain, session, shell, utilityProcess } = require('electron');
+const crypto = require('node:crypto');
+const path = require('node:path');
+const { startServer } = require('./server-process.cjs');
+
+const RESTART_URL = 'bragi-desktop://restart';
+const serverEntry = app.isPackaged ? path.join(process.resourcesPath, 'server', 'server.mjs') : path.join(__dirname, 'bundle', 'server.mjs');
+
+let win = null;
+let server = null;
+let origin = null;
+let quitting = false;
+let starting = false;
+
+const escapeHtml = text => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function stoppedPage(detail) {
+  const html = `<!doctype html><meta charset="utf-8"><title>Bragi</title>
+<style>body{font:15px/1.7 -apple-system,sans-serif;max-width:34rem;margin:15vh auto;padding:0 1.5rem;color:#222}pre{white-space:pre-wrap;background:#f3f3f3;padding:.75rem;border-radius:6px;font-size:12px}a{display:inline-block;padding:.45rem 1.2rem;border-radius:6px;background:#222;color:#fff;text-decoration:none}</style>
+<h1>サーバーが止まりました</h1><p>Bragi のサーバーが動いていません。再起動してください。</p>${detail ? `<pre>${escapeHtml(detail)}</pre>` : ''}<p><a href="${RESTART_URL}">再起動</a></p>`;
+  return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
+}
+
+async function launch() {
+  if (starting) return;
+  starting = true;
+  try {
+    const token = crypto.randomBytes(32).toString('hex');
+    let started;
+    try {
+      started = await startServer({
+        fork: (entry, args, options) => utilityProcess.fork(entry, args, options),
+        entry: serverEntry,
+        configFile: path.join(app.getPath('userData'), 'bragi.config.json'),
+        token,
+      });
+    } catch (error) {
+      await win.loadURL(stoppedPage(error.message));
+      return;
+    }
+    server = started.child;
+    origin = `http://127.0.0.1:${started.port}`;
+    started.child.on('exit', () => {
+      if (server !== started.child || quitting) return;
+      server = null;
+      win.loadURL(stoppedPage('')).catch(() => {});
+    });
+    await session.defaultSession.cookies.set({ url: origin, name: 'bragi_desktop', value: token, httpOnly: true, sameSite: 'strict' });
+    await win.loadURL(origin + '/');
+  } finally { starting = false; }
+}
+
+function openOutside(url) {
+  if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1100,
+    height: 800,
+    title: 'Bragi',
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') },
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url === RESTART_URL) { event.preventDefault(); launch(); return; }
+    if (origin && new URL(url).origin === origin) return;
+    event.preventDefault();
+    openOutside(url);
+  });
+  win.on('closed', () => { win = null; });
+}
+
+ipcMain.handle('bragi:choose-folder', async event => {
+  if (!origin || !event.senderFrame?.url.startsWith(origin + '/')) return null;
+  const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+  return result.canceled ? null : result.filePaths[0] ?? null;
+});
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.on('before-quit', () => { quitting = true; server?.kill(); });
+  app.on('window-all-closed', () => app.quit());
+  app.whenReady().then(() => { createWindow(); return launch(); }).catch(error => { console.error(error); app.exit(1); });
+}

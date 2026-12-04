@@ -300,7 +300,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     readonlyReviewApplied.current = false;
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
     trailingNewlines.current = data.state.markdown.match(/\n*$/)?.[0] ?? '';
-    targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus('');
+    targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus(''); setGitResult(null);
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
     const parsed = editor?.markdown?.parse(data.sourceMarkdown);
     const serialized = parsed ? editor?.markdown?.serialize(parsed) : data.sourceMarkdown;
@@ -497,6 +497,8 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     cancelInlineRequest();
     const id = target!.id;
     if (['dirty', 'failed'].includes(status.current.save) && !await save()) return;
+    // Another article may have been opened while the save was on its way; this finish belongs to the one it started on.
+    if (targetIdRef.current !== id) return;
     // The previous article's commit result is not this one's; and an answer is only read by the article it was asked for.
     setGitResult(null); dispatch({ type: 'finish' });
     try {

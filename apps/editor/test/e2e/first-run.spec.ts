@@ -1,0 +1,114 @@
+// T3 activation from nothing: an empty HOME and no settings, the real server started the way the desktop app starts it
+// (--desktop, BRAGI_CONFIG). Everything after the start is done on screen: choose the folder, open the sample, review a
+// section, finish (the .md is written back), adopt a judgment, then review a second article and see the judgment reach the
+// agent's prompt. The agent is a stand-in `claude` on PATH, so the app finds it the same way it finds the real one.
+import { test, expect } from '@playwright/test';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const RULE = '機能の説明は、押すボタンの名前から書きはじめる。';
+
+const FAKE = `import { appendFileSync } from 'node:fs';
+let input = '';
+process.stdin.on('data', d => { input += d; });
+process.stdin.on('end', () => {
+  appendFileSync(process.env.FAKE_MODEL_LOG, JSON.stringify(input) + '\\n');
+  let result;
+  const pair = input.match(/\\[(E\\d+)\\]/);
+  if (pair) result = { candidates: [{ scope: 'global', kind: 'phrasing', rule: ${JSON.stringify(RULE)}, why: 'ボタン名を先に出していた。', evidence: [pair[1]] }], recurrence: [] };
+  else {
+    const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)[1];
+    const sectionSha = input.match(/section_sha=([a-f0-9]{64})/)[1];
+    const body = input.split(/section_sha=[a-f0-9]{64}\\n\\n/)[1];
+    const quote = body.split('\\n').find(l => l.trim() && !l.startsWith('#')).match(/^[^。]+。/)[0];
+    result = { findings: [{ finding_id: 'f1', section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'auto', rationale: '前置きを削ります。', proposal: quote.replace(/^.*?「/, '「'), decision_required: false, source_refs: [] }] };
+  }
+  process.stdout.write(JSON.stringify({ result: JSON.stringify(result) }));
+});
+`;
+
+let tmp: string, server: ChildProcess, origin: string, notes: string, log: string;
+
+test.beforeEach(async () => {
+  tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-first-run-'));
+  const home = path.join(tmp, 'home'), bin = path.join(tmp, 'bin');
+  notes = path.join(home, 'notes');
+  log = path.join(tmp, 'prompts.jsonl');
+  await mkdir(notes, { recursive: true });
+  await mkdir(bin);
+  await writeFile(path.join(bin, 'fake-claude.mjs'), FAKE);
+  await writeFile(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake-claude.mjs')}" "$@"\n`);
+  await chmod(path.join(bin, 'claude'), 0o755);
+  const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, TMPDIR: tmp, BRAGI_CONFIG: path.join(home, 'Library', 'Bragi', 'bragi.config.json'), FAKE_MODEL_LOG: log };
+  server = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let errors = '';
+  server.stderr!.on('data', d => { errors += d; });
+  origin = await new Promise((resolve, reject) => {
+    server.stdout!.on('data', d => { const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(String(d)); if (m) resolve(m[1]); });
+    server.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
+  });
+});
+
+test.afterEach(async () => {
+  server.kill();
+  await rm(tmp, { recursive: true, force: true });
+});
+
+const prompts = async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line) as string);
+
+async function reviewFirstSection(page) {
+  const select = page.getByRole('combobox', { name: 'レビューする節' });
+  await expect(select).toBeVisible();
+  await select.selectOption({ index: 1 });
+  await page.getByRole('button', { name: 'この節をレビュー' }).click();
+  await expect(page.getByText('前置きを削ります。')).toBeVisible({ timeout: 15_000 });
+}
+
+test('first launch to a judgment reaching the next article, on screen only', async ({ page }) => {
+  test.setTimeout(90_000);
+  expect((await (await fetch(`${origin}/api/dashboard`)).json()).error).toBe('Setup needed');
+  await page.goto(origin);
+  await expect(page.getByRole('heading', { name: 'Bragi をはじめる' })).toBeVisible();
+  await expect(page.getByText(/見つかりました：.*claude/)).toBeVisible();
+  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(notes);
+  await page.getByRole('button', { name: 'はじめる' }).click();
+
+  await page.getByText('Bragi へようこそ').first().click();
+  await reviewFirstSection(page);
+  expect((await prompts()).at(-1)).not.toContain('Decisions the writer adopted');
+  await page.getByRole('button', { name: '採る' }).first().click();
+  await expect(page.locator('.ProseMirror')).not.toContainText('節の見出しの横にある');
+  await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
+  await page.getByRole('button', { name: '直し終えた' }).click();
+
+  await expect(page.getByRole('heading', { name: /この直しから見えた判断/ })).toBeVisible({ timeout: 15_000 });
+  const judgment = page.locator('article.judgment').first();
+  await expect(judgment).toContainText(RULE);
+  await judgment.getByRole('button', { name: '採る' }).click();
+  await expect(judgment.getByText(/台帳に入れました/)).toBeVisible();
+
+  const written = await readFile(path.join(notes, 'Bragi へようこそ.md'), 'utf8');
+  expect(written).toContain('「この節をレビュー」を押すと、エージェントが直しを提案します。');
+  expect(written).not.toContain('節の見出しの横にある');
+  expect(await readdir(path.join(notes, '.bragi', 'backups'))).toHaveLength(1);
+
+  await writeFile(path.join(notes, '時刻表メモ.md'), '# 時刻表メモ\n\n前書き。\n\n## 始発\n\n駅の掲示板を見ると、始発は五時十二分に出ます。\n');
+  await page.goto(origin);
+  await page.getByText('時刻表メモ').first().click();
+  await reviewFirstSection(page);
+  await expect(page.getByTestId('review-judgments')).toHaveText('判断 1 件を踏まえています');
+  const last = (await prompts()).at(-1)!;
+  expect(last).toContain('Decisions the writer adopted');
+  expect(last).toContain(RULE);
+});
+
+test('a folder that does not exist is refused on screen and nothing is written', async ({ page }) => {
+  await page.goto(origin);
+  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(path.join(notes, 'missing'));
+  await page.getByRole('button', { name: 'はじめる' }).click();
+  await expect(page.getByRole('alert')).toHaveText('そのフォルダは見つかりません。');
+  await expect(page.getByRole('heading', { name: 'Bragi をはじめる' })).toBeVisible();
+  expect(await readdir(notes)).toEqual([]);
+});

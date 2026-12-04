@@ -1,14 +1,18 @@
 import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAccessVerifier } from './access.mjs';
 import { createFinishedEvent, listPendingOutboxes, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
 import { handleReviewApi, reviewSections } from './review.mjs';
 import { handleEditsApi } from './edits.mjs';
+import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
+import { judgmentBrief } from './brief.mjs';
+import { originPath, reopen, syncWorkspace, writeBack } from './plain.mjs';
+import { applyAgentSettings, applySetup, distillForAgent, setupFacts } from './setup.mjs';
 import { distillFromEnv, judgmentsProposalsDir, readJudgments, startDistill } from './judgments.mjs';
-import { createGhGraphql, decodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
+import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4317);
@@ -26,48 +30,7 @@ function inside(parent, child) {
   return child === parent || child.startsWith(parent + path.sep);
 }
 
-// Windows cannot fsync a directory (EPERM); NTFS journals the rename itself.
-async function syncDir(dir) {
-  if (process.platform === 'win32') return;
-  const handle = await fs.open(dir, 'r');
-  try { await handle.sync(); } finally { await handle.close(); }
-}
-
-async function atomicWrite(file, contents) {
-  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  const handle = await fs.open(temp, 'wx', 0o600);
-  try {
-    await handle.writeFile(contents);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  await fs.rename(temp, file);
-  await syncDir(path.dirname(file));
-}
-
-async function atomicWriteOnce(file, contents) {
-  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  const handle = await fs.open(temp, 'wx', 0o600);
-  try {
-    await handle.writeFile(contents);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
-    await fs.link(temp, file);
-  } catch (error) {
-    await fs.unlink(temp);
-    if (error.code === 'EEXIST') return false;
-    throw error;
-  }
-  await fs.unlink(temp);
-  await syncDir(path.dirname(file));
-  return true;
-}
-
-async function loadTargets(runDir) {
+async function loadTargets(runDir, plainRoot = null) {
   const listing = JSON.parse(await fs.readFile(path.join(runDir, 'editor-targets.json'), 'utf8'));
   if (!Array.isArray(listing.targets)) throw new Error('editor-targets.json must contain targets');
   const targets = new Map();
@@ -76,7 +39,12 @@ async function loadTargets(runDir) {
     if (typeof target.source !== 'string' || path.isAbsolute(target.source) || target.source.split(/[\\/]/).includes('..')) throw new Error(`Unsafe source for ${target.id}`);
     const source = await fs.realpath(path.resolve(runDir, target.source));
     if (!inside(runDir, source)) throw new Error(`Source outside run for ${target.id}`);
-    targets.set(target.id, { ...target, source });
+    // A plain workspace's images sit next to the writer's own file, anywhere inside the workspace.
+    if (target.origin !== undefined) {
+      if (!plainRoot) throw new Error(`Unexpected origin for ${target.id}`);
+      const origin = await originPath(plainRoot, target.origin);
+      targets.set(target.id, { ...target, source, assetBase: path.dirname(origin), assetRoot: plainRoot });
+    } else targets.set(target.id, { ...target, source });
   }
   return targets;
 }
@@ -139,9 +107,13 @@ async function currentDraft(runDir, target) {
   try { suggestions = JSON.parse(await fs.readFile(files.suggestions, 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (!validateSuggestions(suggestions)) throw new Error('Invalid saved suggestions');
-  const revision = state.markdown === (await readSource(target)).body && state.notes.length === 0 && suggestions.length === 0 && !(await exists(files.markdown)) ? 'source' : revisionFor(state, suggestions);
+  const revision = state.markdown === (await readSource(target)).body && state.notes.length === 0 && suggestions.length === 0 && !(await exists(files.markdown)) ? sourceRevision(target, state.markdown) : revisionFor(state, suggestions);
   return { files, state, suggestions, revision, finished: await exists(files.finished) };
 }
+
+// A plain workspace refreshes an unedited snapshot when its file changes, so its untouched revision names the text it
+// holds: a save based on the old text then fails instead of landing on the new one.
+const sourceRevision = (target, markdown) => (target.origin ? `source:${createHash('sha256').update(markdown).digest('hex').slice(0, 16)}` : 'source');
 
 async function exists(file) {
   try { await fs.access(file); return true; } catch { return false; }
@@ -226,8 +198,8 @@ async function serveAsset(res, runDir, target, relPath) {
   const ext = path.extname(relPath).slice(1).toLowerCase();
   if (!IMAGE_TYPES[ext]) return response(res, 404, { error: 'Not found' });
   let real;
-  try { real = await fs.realpath(path.resolve(path.dirname(target.source), relPath)); } catch { return response(res, 404, { error: 'Not found' }); }
-  if (!inside(runDir, real)) return response(res, 404, { error: 'Not found' });
+  try { real = await fs.realpath(path.resolve(target.assetBase ?? path.dirname(target.source), relPath)); } catch { return response(res, 404, { error: 'Not found' }); }
+  if (!inside(target.assetRoot ?? runDir, real)) return response(res, 404, { error: 'Not found' });
   const bytes = await fs.readFile(real);
   if (!sniffImage(bytes)) return response(res, 404, { error: 'Not found' });
   res.writeHead(200, { 'content-type': IMAGE_TYPES[ext], 'content-length': bytes.length, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
@@ -240,10 +212,10 @@ async function saveAsset(runDir, target, body) {
   if (!bytes.length || bytes.length > MAX_IMAGE) throw Object.assign(new Error('Image too large'), { status: 413 });
   const kind = sniffImage(bytes);
   if (!kind) throw Object.assign(new Error('Unsupported image'), { status: 415 });
-  const dir = path.join(path.dirname(target.source), 'images');
+  const dir = path.join(target.assetBase ?? path.dirname(target.source), 'images');
   await fs.mkdir(dir, { recursive: true });
   const realDir = await fs.realpath(dir);
-  if (!inside(runDir, realDir)) throw new Error('Image folder outside run');
+  if (!inside(target.assetRoot ?? runDir, realDir)) throw new Error('Image folder outside run');
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   for (let attempt = 0; attempt < 5; attempt++) {
     const file = `${imageBaseName(body.name)}-${stamp}-${randomUUID().slice(0, 6)}.${kind}`;
@@ -277,7 +249,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     }
     return response(res, 404, { error: 'Not found' });
   }
-  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments))?$/);
+  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|reopen))?$/);
   if (apiPath.startsWith('/api/') && !match && req.method === 'GET') return response(res, 404, { error: 'Not found' });
   if (!match) return false;
   const id = decodeURIComponent(match[1]);
@@ -329,6 +301,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     const src = await readSource(target), sourceMarkdown = src.body;
     const record = { id, finishedAt: new Date().toISOString(), sourceSha256: createHash('sha256').update(src.raw).digest('hex'), finalSha256: createHash('sha256').update(src.front + draft.state.markdown).digest('hex'), changedBlocks: changedCount(sourceMarkdown, draft.state.markdown), notes: draft.state.notes.length, unchanged: sourceMarkdown === draft.state.markdown };
     if (!await atomicWriteOnce(finishFiles.finished, JSON.stringify(record, null, 2) + '\n')) return response(res, 409, { error: 'Already finished' });
+    // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
+    const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, src.front + draft.state.markdown).catch(error => ({ written: false, reason: error.message })) : null;
     const jo = reviewOptions.judgments;
     // The finish is already saved; distilling is extra and must never turn it into an error.
     if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
@@ -336,7 +310,13 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
       const outbox = await createFinishedEvent({ runDir, target, runId, record, eventId: randomUUID() });
       void sendOutboxEvent({ file: outbox.file ?? path.join(finishFiles.dir, 'finished-event.json'), url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch }).catch(() => {});
     }
-    return response(res, 200, record);
+    return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult } : record);
+  }
+  if (req.method === 'POST' && match[2] === 'reopen') {
+    if (!reviewOptions.plainRoot || !target.origin) return response(res, 404, { error: 'Not found' });
+    await readBody(req);
+    const next = await reopen(reviewOptions.plainRoot, runDir);
+    return response(res, 200, { key: encodeRunKey(path.relative(reviewOptions.draftsRoot, next).split(path.sep).join('/')) });
   }
   return false;
 }
@@ -362,22 +342,26 @@ async function serveStatic(res, pathname) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv() }) {
-  if (!runPath && draftsRoot === undefined) throw new Error('--run <dir> is required');
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, setup = null }) {
+  if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   if (webhookUrl) webhookUrl = validateWebhookUrl(webhookUrl);
   const webhookEnabled = Boolean(webhookUrl && typeof webhookSecret === 'string' && webhookSecret.trim());
   const runDir = runPath ? await fs.realpath(path.resolve(runPath)) : null;
   const targets = runDir ? await loadTargets(runDir) : null;
-  const dashboard = draftsRoot !== undefined;
+  let dashboard = draftsRoot !== undefined;
+  if (plainRoot) { plainRoot = await fs.realpath(plainRoot); await syncWorkspace(plainRoot); }
   // github: undefined -> `gh api graphql` (one call, cached 60 s); null -> do not ask GitHub; or a function (tests).
   const gh = github === undefined ? createGhGraphql() : github;
   // taskNotesDir: undefined -> the configured TaskNotes folder (BRAGI_TASKNOTES), if any; null -> none. draftsIndex: undefined -> <root>/drafts.index.yaml if present.
   const notesDir = taskNotesDir === undefined ? defaultTaskNotesDir() : taskNotesDir;
+  const slugOf = runDir => path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article';
   const reviewOptions = (runDir) => ({
+    plainRoot, draftsRoot,
     currentDraft, readBody, send: response,
     saveDraft: (target, state, baseRevision) => saveDraftIfCurrent(runDir, target, state, baseRevision),
-    slug: path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article',
+    slug: slugOf(runDir),
+    briefFor: target => judgmentBrief(ledgerDir, { draft: slugOf(runDir), medium: target.medium ?? null }).catch(() => ({ count: 0, text: '' })),
     judgments: draftsRoot && ledgerDir && distill ? { draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), agent: distill } : null,
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
@@ -393,7 +377,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     const found = (await scannedRuns()).find(r => r.relPath === relPath && r.key === key);
     if (!found) return null;
     const dir = await fs.realpath(found.dir);
-    if (!keyed.has(dir)) keyed.set(dir, loadTargets(dir).catch(error => { keyed.delete(dir); throw error; }));
+    if (!keyed.has(dir)) keyed.set(dir, loadTargets(dir, plainRoot).catch(error => { keyed.delete(dir); throw error; }));
     return { dir, targets: await keyed.get(dir), runId: key };
   };
   const server = http.createServer(async (req, res) => {
@@ -411,9 +395,31 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     }
     try {
       const rawPath = req.url.split('?')[0];
-      if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir) });
+      if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(plainRoot ? { plain: true } : {}) });
+      // First launch (desktop): until a folder is chosen, the setup API is the only one that answers.
+      if (rawPath === '/api/setup') {
+        if (!setup) return response(res, 404, { error: 'Not found' });
+        if (req.method === 'GET') return response(res, 200, { needed: !dashboard, ...(await setupFacts()) });
+        if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+        if (dashboard) return response(res, 409, { error: 'Already set up' });
+        const body = await readBody(req);
+        let done;
+        try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, agent: body?.agent, apiKey: body?.apiKey, lang: body?.lang }); }
+        catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
+        plainRoot = done.root;
+        draftsRoot = path.join(done.root, done.settings.drafts);
+        ledgerDir = path.join(done.root, done.settings.ledger);
+        proposalsDir = path.join(done.root, done.settings.proposals);
+        distill = distillForAgent();
+        await syncWorkspace(plainRoot);
+        runsCache = { at: 0, runs: [] };
+        dashboard = true;
+        return response(res, 200, { folder: done.root, sample: done.sample });
+      }
+      if (setup && !dashboard && rawPath.startsWith('/api/')) return response(res, 409, { error: 'Setup needed' });
       if (req.method === 'GET' && rawPath === '/api/dashboard') {
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });
+        if (plainRoot) { await syncWorkspace(plainRoot); runsCache = { at: 0, runs: [] }; }
         try { return response(res, 200, await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex })); }
         catch (error) { return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
       }
@@ -495,18 +501,37 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const option = name => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
-  // --run alone keeps the original behaviour (the editor at /). Without --run, or with --drafts-root, / is the read-only list.
-  const run = option('--run');
-  const draftsRoot = option('--drafts-root') ?? (run ? undefined : defaultDraftsRoot());
-  const ledgerDir = draftsRoot === undefined ? null : (option('--ledger') ?? defaultLedgerDir());
-  const prRepos = args.flatMap((a, i) => (a === '--pr-repo' ? [args[i + 1]] : []));
-  const publicHost = option('--public-host');
-  const verifyAccess = publicHost ? createAccessVerifier({
-    teamDomain: option('--access-team'),
-    audience: option('--access-aud'),
-    emails: args.flatMap((a, i) => (a === '--access-email' ? [args[i + 1]] : [])),
-  }) : null;
-  createEditorServer({ run, draftsRoot, port: Number(option('--port') ?? PORT), prRepos, ledgerDir, proposalsDir: option('--proposals') ?? null, draftsIndex: option('--drafts-index') ?? undefined, taskNotesDir: option('--tasknotes') ?? undefined, publicHost, verifyAccess }).then(server => {
+  const port = Number(option('--port') ?? PORT);
+  let started;
+  if (args.includes('--desktop')) {
+    // The desktop app: everything comes from the settings file (BRAGI_CONFIG), which the first-launch screen writes.
+    started = (async () => {
+      const configFile = process.env.BRAGI_CONFIG;
+      if (!configFile) throw new Error('--desktop needs BRAGI_CONFIG (the settings file)');
+      // The first launch has no settings file yet: start from an empty one, which the setup screen then fills in.
+      if (!existsSync(configFile)) { mkdirSync(path.dirname(configFile), { recursive: true }); writeFileSync(configFile, '{}\n', { flag: 'wx' }); }
+      const settings = loadSettings();
+      applyAgentSettings(settings);
+      const common = { port, github: null, taskNotesDir: null, setup: { configFile }, distill: distillForAgent() };
+      return settings.vault
+        ? createEditorServer({ ...common, draftsRoot: settings.draftsRoot, ledgerDir: settings.ledgerDir, proposalsDir: settings.proposalsDir, plainRoot: settings.layout === 'plain' ? settings.vault : null })
+        : createEditorServer(common);
+    })();
+  } else {
+    // --run alone keeps the original behaviour (the editor at /). Without --run, or with --drafts-root, / is the read-only list.
+    const run = option('--run');
+    const draftsRoot = option('--drafts-root') ?? (run ? undefined : defaultDraftsRoot());
+    const ledgerDir = draftsRoot === undefined ? null : (option('--ledger') ?? defaultLedgerDir());
+    const prRepos = args.flatMap((a, i) => (a === '--pr-repo' ? [args[i + 1]] : []));
+    const publicHost = option('--public-host');
+    const verifyAccess = publicHost ? createAccessVerifier({
+      teamDomain: option('--access-team'),
+      audience: option('--access-aud'),
+      emails: args.flatMap((a, i) => (a === '--access-email' ? [args[i + 1]] : [])),
+    }) : null;
+    started = createEditorServer({ run, draftsRoot, port, prRepos, ledgerDir, proposalsDir: option('--proposals') ?? null, draftsIndex: option('--drafts-index') ?? undefined, taskNotesDir: option('--tasknotes') ?? undefined, publicHost, verifyAccess });
+  }
+  started.then(server => {
     process.stdout.write(`Local Editor listening at http://127.0.0.1:${server.address().port}\n`);
   }).catch(error => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; });
 }

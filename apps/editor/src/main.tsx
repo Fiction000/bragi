@@ -8,6 +8,7 @@ import App from './view';
 import Dashboard from './dashboard';
 import Ledger from './ledger';
 import Proposals from './proposals';
+import Setup from './setup';
 import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
 import './style.css';
@@ -18,6 +19,7 @@ import './shell.css';
 function Root() {
   const [dashboard, setDashboard] = useState<boolean>();
   const [ledger, setLedger] = useState(false);
+  const [setup, setSetup] = useState(false);
   const [counts, setCounts] = useState<Counts>({});
   const [page, setPage] = useState(location.hash);
   const [pathname, setPathname] = useState(location.pathname);
@@ -44,7 +46,7 @@ function Root() {
   const editorRoute = pathname.startsWith('/r/');
   useEffect(() => {
     if (editorRoute || dashboard !== undefined) return;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); });
+    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); setSetup(Boolean(m.setup)); });
   }, [editorRoute, dashboard]);
   // An editor opened directly still shows the tabs. This check only decides the tabs: on failure it shows none and
   // tries again on the next navigation; it never settles `dashboard`, so the list keeps its own check and recovery.
@@ -97,6 +99,7 @@ function Root() {
   };
   updateApiBase(pathname);
   if (dashboard === undefined && !editorRoute) return <main />;
+  if (setup && !editorRoute) return <Setup onDone={() => { setSetup(false); setDashboard(undefined); }} />;
   if (dashboard === false && !editorRoute) return <App />;
   const shell = showShell && <Shell current={editorRoute ? null : tabOf(page)} counts={counts} ledger={ledgerTabs} inEditor={editorRoute} go={go} />;
   if (dashboard && !editorRoute && page === '#/ledger') return <>{shell}<Ledger onChanged={refreshCounts} /></>;

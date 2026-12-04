@@ -1,0 +1,209 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, stat, realpath } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createEditorServer } from '../server.mjs';
+import { listMarkdown, originPath, slugFor, syncWorkspace } from '../plain.mjs';
+
+const FRONT = '---\ntags: [a]\ncreated: 2026-12-04\n---\n\n';
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
+
+async function workspace(files = {}) {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-plain-')));
+  const root = path.join(tmp, 'notes');
+  await mkdir(root);
+  for (const [name, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+    await writeFile(path.join(root, name), text);
+  }
+  return { tmp, root };
+}
+
+async function serve(root) {
+  const server = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, port: 0, github: null, taskNotesDir: null, distill: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
+  return { server, api, close: () => new Promise(resolve => server.close(resolve)) };
+}
+
+// Windows lets only an administrator (or developer mode) make symlinks; there the symlink cases are skipped.
+async function trySymlink(target, link) {
+  try { await symlink(target, link); return true; } catch (e) { if (process.platform === 'win32' && e.code === 'EPERM') return false; throw e; }
+}
+
+const runKey = rel => Buffer.from(rel, 'utf8').toString('base64url');
+const listing = async dir => (await readdir(dir, { recursive: true })).sort();
+
+test('only ordinary .md files outside dot folders and node_modules become articles', async () => {
+  const { tmp, root } = await workspace({ 'a.md': '# A\n', 'sub/b.md': 'b\n', '.hidden/c.md': 'c\n', 'node_modules/d.md': 'd\n', 'e.txt': 'e\n' });
+  try {
+    await mkdir(path.join(tmp, 'outside'));
+    await writeFile(path.join(tmp, 'outside', 'x.md'), 'secret\n');
+    await trySymlink(path.join(tmp, 'outside', 'x.md'), path.join(root, 'link.md'));
+    await trySymlink(path.join(tmp, 'outside'), path.join(root, 'linkdir'));
+    assert.deepEqual(await listMarkdown(root), ['a.md', 'sub/b.md']);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('syncing twice changes nothing; an unedited version follows the file', async () => {
+  const { tmp, root } = await workspace({ 'a.md': '# A\n\none\n' });
+  try {
+    await syncWorkspace(root);
+    const runs = path.join(root, '.bragi', 'runs');
+    const first = await listing(runs);
+    const targets = path.join(runs, slugFor('a.md'), 'v1', 'editor-targets.json');
+    const before = await readFile(targets, 'utf8');
+    await syncWorkspace(root);
+    assert.deepEqual(await listing(runs), first);
+    assert.equal(await readFile(targets, 'utf8'), before);
+    await writeFile(path.join(root, 'a.md'), '# A\n\ntwo\n');
+    await syncWorkspace(root);
+    assert.deepEqual(await listing(runs), first, 'no new version for an unedited one');
+    assert.equal(await readFile(path.join(runs, slugFor('a.md'), 'v1', 'source.md'), 'utf8'), '# A\n\ntwo\n');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('finish writes the text back to the file, keeps the front matter byte-for-byte and backs up the old file', async () => {
+  const original = `${FRONT}# Title\n\nFirst draft.\n`;
+  const { tmp, root } = await workspace({ 'post.md': original });
+  const { api, close } = await serve(root);
+  try {
+    const dash = await (await api('/api/dashboard')).json();
+    assert.equal(dash.drafts.length, 1);
+    const base = `/r/${runKey(`${slugFor('post.md')}/v1`)}`;
+    const draft = await (await api(`${base}/api/drafts/text`)).json();
+    assert.equal(draft.sourceMarkdown, '# Title\n\nFirst draft.\n');
+    const put = await api(`${base}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown: '# Title\n\nSecond draft.\n', notes: [] }, baseRevision: draft.revision }) });
+    assert.equal(put.status, 200);
+    assert.equal(await readFile(path.join(root, 'post.md'), 'utf8'), original, 'saving does not touch the file');
+    const { revision } = await put.json();
+    const finish = await api(`${base}/api/drafts/text/finish`, { method: 'POST', body: JSON.stringify({ baseRevision: revision }) });
+    assert.equal(finish.status, 200);
+    assert.deepEqual((await finish.json()).writeBack, { written: true, path: 'post.md' });
+    assert.equal(await readFile(path.join(root, 'post.md'), 'utf8'), `${FRONT}# Title\n\nSecond draft.\n`);
+    const backups = await readdir(path.join(root, '.bragi', 'backups'));
+    assert.equal(backups.length, 1);
+    assert.equal(await readFile(path.join(root, '.bragi', 'backups', backups[0]), 'utf8'), original);
+    await api('/api/dashboard');
+    assert.deepEqual(await readdir(path.join(root, '.bragi', 'runs', slugFor('post.md'))), ['v1'], 'the finished text is not a new version');
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('finish leaves a file changed elsewhere alone and says so', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n\nmine\n' });
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    const base = `/r/${runKey(`${slugFor('post.md')}/v1`)}`;
+    const draft = await (await api(`${base}/api/drafts/text`)).json();
+    const put = await api(`${base}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown: '# T\n\nedited in Bragi\n', notes: [] }, baseRevision: draft.revision }) });
+    await writeFile(path.join(root, 'post.md'), '# T\n\nedited elsewhere\n');
+    const finish = await api(`${base}/api/drafts/text/finish`, { method: 'POST', body: JSON.stringify({ baseRevision: (await put.json()).revision }) });
+    assert.equal(finish.status, 200);
+    assert.deepEqual((await finish.json()).writeBack, { written: false, reason: 'changed' });
+    assert.equal(await readFile(path.join(root, 'post.md'), 'utf8'), '# T\n\nedited elsewhere\n');
+    await api('/api/dashboard');
+    assert.deepEqual((await readdir(path.join(root, '.bragi', 'runs', slugFor('post.md')))).sort(), ['v1', 'v2'], 'the outside edit opens as a new version');
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a save based on the text before the file changed is refused', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n\nold\n' });
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    const base = `/r/${runKey(`${slugFor('post.md')}/v1`)}`;
+    const stale = await (await api(`${base}/api/drafts/text`)).json();
+    await writeFile(path.join(root, 'post.md'), '# T\n\nnew\n');
+    await api('/api/dashboard');
+    const fresh = await (await api(`${base}/api/drafts/text`)).json();
+    assert.equal(fresh.state.markdown, '# T\n\nnew\n');
+    assert.notEqual(fresh.revision, stale.revision);
+    const put = await api(`${base}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown: '# T\n\nold, edited\n', notes: [] }, baseRevision: stale.revision }) });
+    assert.equal(put.status, 409);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('reopen starts the next version from the finished file', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n\none\n' });
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    const base = `/r/${runKey(`${slugFor('post.md')}/v1`)}`;
+    const draft = await (await api(`${base}/api/drafts/text`)).json();
+    const early = await api(`${base}/api/drafts/text/reopen`, { method: 'POST', body: '{}' });
+    assert.equal(early.status, 409, 'an unfinished version cannot be reopened');
+    const put = await api(`${base}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown: '# T\n\ntwo\n', notes: [] }, baseRevision: draft.revision }) });
+    await api(`${base}/api/drafts/text/finish`, { method: 'POST', body: JSON.stringify({ baseRevision: (await put.json()).revision }) });
+    const reopened = await api(`${base}/api/drafts/text/reopen`, { method: 'POST', body: '{}' });
+    assert.equal(reopened.status, 200);
+    const { key } = await reopened.json();
+    assert.equal(key, runKey(`${slugFor('post.md')}/v2`));
+    await api('/api/dashboard');
+    const next = await (await api(`/r/${key}/api/drafts/text`)).json();
+    assert.equal(next.state.markdown, '# T\n\ntwo\n');
+    assert.equal(next.finished, false);
+    assert.equal((await api(`${base}/api/drafts/text/reopen`, { method: 'POST', body: '{}' })).status, 409, 'only the latest version reopens');
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('images resolve next to the writer\'s file and never outside the workspace', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n\n![a](pics/a.png)\n' });
+  await mkdir(path.join(root, 'pics'));
+  await writeFile(path.join(root, 'pics', 'a.png'), PNG);
+  await writeFile(path.join(tmp, 'outside.png'), PNG);
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    const base = `/r/${runKey(`${slugFor('post.md')}/v1`)}`;
+    assert.equal((await api(`${base}/api/drafts/text/assets?src=pics/a.png`)).status, 200);
+    assert.equal((await api(`${base}/api/drafts/text/assets?src=${encodeURIComponent('../outside.png')}`)).status, 404);
+    const up = await api(`${base}/api/drafts/text/assets`, { method: 'POST', body: JSON.stringify({ name: 'b.png', data: PNG.toString('base64') }) });
+    assert.equal(up.status, 200);
+    const { src } = await up.json();
+    await stat(path.join(root, src));
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a run whose origin points outside the workspace is refused', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n' });
+  await writeFile(path.join(tmp, 'secret.md'), 'secret\n');
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    const run = path.join(root, '.bragi', 'runs', slugFor('post.md'), 'v1');
+    const file = path.join(run, 'editor-targets.json');
+    const listing = JSON.parse(await readFile(file, 'utf8'));
+    for (const origin of ['../secret.md', '/etc/hosts', '.bragi/runs/x.md']) {
+      listing.targets[0].origin = origin;
+      await writeFile(file, JSON.stringify(listing));
+      const tampered = path.join(root, '.bragi', 'runs', `t${origin.length}`, 'v1');
+      await mkdir(tampered, { recursive: true });
+      await writeFile(path.join(tampered, 'editor-targets.json'), JSON.stringify(listing));
+      await writeFile(path.join(tampered, 'source.md'), '# T\n');
+      const res = await api(`/r/${runKey(`t${origin.length}/v1`)}/api/drafts/text`);
+      assert.notEqual(res.status, 200, `origin ${origin}`);
+    }
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a server without a plain workspace refuses runs that carry an origin', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n' });
+  try {
+    await syncWorkspace(root);
+    const run = path.join(root, '.bragi', 'runs', slugFor('post.md'), 'v1');
+    await assert.rejects(createEditorServer({ run, port: 0, github: null, taskNotesDir: null, distill: null }), /Unexpected origin/);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('originPath refuses each way out of the workspace on its own', async () => {
+  const { tmp, root } = await workspace({ 'ok.md': '# T\n', '.bragi/x.md': 'x\n' });
+  try {
+    await writeFile(path.join(tmp, 'secret.md'), 'secret\n');
+    const linked = await trySymlink(path.join(tmp, 'secret.md'), path.join(root, 'link.md'));
+    assert.equal(await originPath(root, 'ok.md'), path.join(root, 'ok.md'));
+    if (linked) await assert.rejects(originPath(root, 'link.md'), /outside/, 'a symlink out is caught by the real path');
+    for (const bad of ['../secret.md', '/etc/hosts', '.bragi/x.md', 'a\0b.md', '']) await assert.rejects(originPath(root, bad), /Unsafe/, bad);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});

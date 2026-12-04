@@ -1,66 +1,248 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getLang, t, type MessageKey } from './i18n';
 import './setup.css';
 
+type Kind = 'obsidian' | 'github' | 'folder';
+type Step = 'where' | 'scope' | 'agent';
+export type Scope = { kind: Kind | 'sample'; folders: string[]; frontmatter?: { key: string; value: string } };
 type Facts = { needed: boolean; home: string; claude: string | null; keychain: boolean; hasKey: boolean };
+type Row = { path: string; count: number; tag: 'template' | 'daily' | null };
+type Inspect = {
+  root: string; name: string; obsidian: boolean; total: number; over: boolean; folders: Row[]; top: { path: string; sub: number }[];
+  git: { available: boolean; repo: boolean; name?: string; branch?: string | null }; suggested: Record<Kind, string[]>; preview: { path: string; title: string }[];
+};
+type Preview = { count: number; titles: string[]; limits: { files: boolean; deeper: boolean } };
 type Desktop = { chooseFolder?: () => Promise<string | null> };
 const desktop = (): Desktop | undefined => (window as unknown as { bragiDesktop?: Desktop }).bragiDesktop;
 
-// First launch: pick the folder of .md files, pick the agent, then the list. Nothing else is asked.
-export default function Setup({ onDone }: { onDone: () => void }) {
+const KINDS: Kind[] = ['obsidian', 'github', 'folder'];
+const STEPS: Step[] = ['where', 'scope', 'agent'];
+const SOON = [{ id: 'notion', name: 'setup.soon.notion' }, { id: 'gdocs', name: 'setup.soon.gdocs' }] as const;
+
+// One slot per card, so a logo is swapped in one place. Obsidian, Notion and Google Docs have none: their name is the whole card.
+const CARD_ICONS: Partial<Record<Kind, ReactNode>> = {
+  github: <svg viewBox="0 0 98 96" aria-hidden="true"><path fillRule="evenodd" clipRule="evenodd" d="M48.854 0C21.839 0 0 22 0 49.217c0 21.756 13.993 40.172 33.405 46.69 2.427.49 3.316-1.059 3.316-2.362 0-1.141-.08-5.052-.08-9.127-13.59 2.934-16.42-5.867-16.42-5.867-2.184-5.704-5.42-7.17-5.42-7.17-4.448-3.015.324-3.015.324-3.015 4.934.326 7.523 5.052 7.523 5.052 4.367 7.496 11.404 5.378 14.235 4.074.404-3.178 1.699-5.378 3.074-6.6-10.839-1.141-22.243-5.378-22.243-24.283 0-5.378 1.94-9.778 5.014-13.2-.485-1.222-2.184-6.275.486-13.038 0 0 4.125-1.304 13.426 5.052a46.97 46.97 0 0 1 12.214-1.63c4.125 0 8.33.571 12.213 1.63 9.302-6.356 13.427-5.052 13.427-5.052 2.67 6.763.97 11.816.485 13.038 3.155 3.422 5.015 7.822 5.015 13.2 0 18.905-11.404 23.06-22.324 24.283 1.78 1.548 3.316 4.481 3.316 9.126 0 6.6-.08 11.897-.08 13.526 0 1.304.89 2.853 3.316 2.364 19.412-6.52 33.405-24.935 33.405-46.691C97.707 22 75.788 0 48.854 0z" fill="currentColor" /></svg>,
+  folder: <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1 1 0 0 1 1-1h4l1.8 2h7.2a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>,
+};
+
+const bump = (id: string) => { try { localStorage.setItem(`bragi.soon.${id}`, String(Number(localStorage.getItem(`bragi.soon.${id}`) ?? 0) + 1)); } catch { /* the count is only a note to ourselves */ } };
+const homeShort = (p: string, home: string) => (home && p.startsWith(home) ? `~${p.slice(home.length)}` : p);
+// A server code the screen has words for is shown in the writer's language; anything else shows the server's own sentence.
+const reason = (body: { code?: string; error?: string }, status: number) => {
+  const key = `setup.err.${body.code}` as MessageKey;
+  return body.code && t(key) !== key ? t(key) : body.error || String(status);
+};
+const post = async (url: string, body: unknown) => {
+  const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(reason(data, response.status));
+  return data;
+};
+
+function Radio({ checked, disabled }: { checked: boolean; disabled?: boolean }) { return <span className={`setup-radio${checked ? ' on' : ''}${disabled ? ' off' : ''}`} aria-hidden="true" />; }
+
+// First launch: where you write, which part of it is an article, which agent. Nothing else is asked.
+// With `rescope` it is only the middle step, for the folder already chosen, and it saves the range back.
+export default function Setup({ onDone, rescope, onCancel }: { onDone: () => void; rescope?: Scope; onCancel?: () => void }) {
   const [facts, setFacts] = useState<Facts>();
+  const [step, setStep] = useState<Step>(rescope ? 'scope' : 'where');
+  const [kind, setKind] = useState<Kind>(rescope ? (rescope.kind === 'sample' ? 'folder' : rescope.kind) : 'obsidian');
   const [folder, setFolder] = useState('');
+  const [sample, setSample] = useState(false);
+  const [info, setInfo] = useState<Inspect>();
+  const [sel, setSel] = useState<string[]>([]);
+  const [overPick, setOverPick] = useState<string | null>(null);
+  const [fm, setFm] = useState({ open: Boolean(rescope?.frontmatter), key: rescope?.frontmatter?.key ?? '', value: rescope?.frontmatter?.value ?? '' });
+  const [preview, setPreview] = useState<Preview>();
   const [agent, setAgent] = useState<'claude' | 'anthropic'>('claude');
   const [apiKey, setApiKey] = useState('');
+  const [said, setSaid] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    fetch('/api/setup').then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((f: Facts) => {
-      setFacts(f);
-      if (!f.claude) setAgent('anthropic');
-    }).catch(() => setError(t('setup.loadFailed')));
+  const loadFacts = useCallback(() => fetch('/api/setup').then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))).then((f: Facts) => { setFacts(f); setAgent(a => (!f.claude ? 'anthropic' : a)); }), []);
+  useEffect(() => { loadFacts().catch(() => setError(t('setup.loadFailed'))); }, [loadFacts]);
+
+  const startScope = useCallback((found: Inspect, k: Kind) => {
+    setInfo(found); setPreview(undefined); setOverPick(null);
+    setSel(rescope && rescope.kind === k && rescope.folders.length ? rescope.folders : found.suggested[k]);
+  }, [rescope]);
+  const inspect = useCallback(async (path?: string): Promise<Inspect> => {
+    const r = await fetch(`/api/setup/inspect${path ? `?folder=${encodeURIComponent(path)}` : ''}`);
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(reason(body, r.status));
+    return body;
   }, []);
-  const choose = async () => {
-    setBusy(true);
+  // Rescope: the folder is the one already chosen, so there is nothing to ask for.
+  useEffect(() => {
+    if (!rescope) return;
+    inspect().then(found => startScope(found, kind)).catch(e => setError((e as Error).message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const asVault = kind === 'folder' && info?.obsidian;
+  const scope = useMemo((): Scope | null => {
+    if (!info) return null;
+    if (kind === 'folder') {
+      if (info.total === 0) return null;
+      if (!info.over) return { kind, folders: info.suggested.folder };
+      return overPick === null ? null : { kind, folders: info.folders.filter(f => f.path === overPick || f.path.startsWith(`${overPick}/`)).map(f => f.path) };
+    }
+    const folders = info.folders.map(f => f.path).filter(p => sel.includes(p));
+    return { kind, folders, ...(kind === 'obsidian' && fm.key.trim() && fm.value.trim() ? { frontmatter: { key: fm.key.trim(), value: fm.value.trim() } } : {}) };
+  }, [info, kind, sel, overPick, fm.key, fm.value]);
+  const needsPreview = step === 'scope' && info && scope !== null && !(kind === 'folder' && !info.over);
+  useEffect(() => {
+    if (!needsPreview || !scope) { setPreview(undefined); return; }
+    if (scope.folders.length === 0) { setPreview({ count: 0, titles: [], limits: { files: false, deeper: false } }); return; }
+    let live = true;
+    const timer = setTimeout(() => { post('/api/setup/preview', { folder: info!.root, scope }).then(p => { if (live) { setPreview(p); setError(''); } }).catch(e => { if (live) setError((e as Error).message); }); }, 120);
+    return () => { live = false; clearTimeout(timer); };
+  }, [needsPreview, scope, info]);
+
+  const canPick = Boolean(desktop()?.chooseFolder);
+  const chooseAndInspect = async () => {
+    setBusy(true); setError('');
     try {
-      const picked = await desktop()?.chooseFolder?.();
-      if (picked) setFolder(picked);
+      const picked = canPick ? await desktop()!.chooseFolder!() : folder.trim();
+      if (!picked) return;
+      const found = await inspect(picked);
+      setFolder(found.root); startScope(found, kind); setSample(false); setStep('scope');
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
+  };
+  const goSample = () => { setSample(true); setInfo(undefined); setError(''); setStep('agent'); };
+  const back = () => {
+    setError('');
+    if (rescope) return onCancel?.();
+    setStep(step === 'agent' && !sample ? 'scope' : 'where');
   };
   const submit = async () => {
     setBusy(true); setError('');
     try {
-      const response = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder: folder.trim(), agent, apiKey: agent === 'anthropic' ? apiKey.trim() || undefined : undefined, lang: getLang() }) });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.code ? t(`setup.err.${body.code}` as MessageKey) : body.error || String(response.status));
+      await post('/api/setup', {
+        ...(sample ? { sample: true } : { folder: info!.root, ...(scope ? { scope } : {}) }),
+        agent, apiKey: agent === 'anthropic' ? apiKey.trim() || undefined : undefined, lang: getLang(),
+      });
       onDone();
     } catch (e) { setError((e as Error).message); setBusy(false); }
   };
-  if (!facts) return <main className="setup">{error && <p role="alert">{error}</p>}</main>;
-  const canPick = Boolean(desktop()?.chooseFolder);
-  const needsKey = agent === 'anthropic' && !facts.hasKey;
-  const ready = folder.trim() !== '' && (agent === 'claude' ? Boolean(facts.claude) : !needsKey || apiKey.trim() !== '') && !busy;
-  return <main className="setup">
-    <h1>{t('setup.title')}</h1>
-    <p className="setup-lead">{t('setup.lead')}</p>
-    <section>
-      <h2>{t('setup.folder')}</h2>
-      <p>{t('setup.folderNote')}</p>
-      <div className="setup-row">
-        {canPick && <button type="button" onClick={() => void choose()} disabled={busy}>{t('setup.choose')}</button>}
-        <input aria-label={t('setup.folderPath')} placeholder={canPick ? '' : `${facts.home}/Documents/notes`} value={folder} onChange={e => setFolder(e.target.value)} readOnly={canPick} disabled={busy} />
-      </div>
-    </section>
-    <section>
-      <h2>{t('setup.agent')}</h2>
-      <label className="setup-choice"><input type="radio" name="agent" checked={agent === 'claude'} onChange={() => setAgent('claude')} disabled={busy || !facts.claude} />
-        <span><strong>{t('setup.claude')}</strong><small>{facts.claude ? t('setup.claudeFound', { path: facts.claude }) : t('setup.claudeMissing')}</small></span></label>
-      <label className="setup-choice"><input type="radio" name="agent" checked={agent === 'anthropic'} onChange={() => setAgent('anthropic')} disabled={busy} />
-        <span><strong>{t('setup.apiKey')}</strong><small>{facts.hasKey ? t('setup.keySaved') : t(facts.keychain ? 'setup.keyKeychain' : 'setup.keySession')}</small></span></label>
-      {agent === 'anthropic' && !facts.hasKey && <input type="password" autoComplete="off" aria-label={t('setup.apiKey')} placeholder="sk-ant-…" value={apiKey} onChange={e => setApiKey(e.target.value)} disabled={busy} />}
-    </section>
-    {error && <p role="alert" className="setup-error">{error}</p>}
-    <button type="button" className="setup-go" disabled={!ready} onClick={() => void submit()}>{t('setup.start')}</button>
-  </main>;
+  const saveScope = async () => {
+    setBusy(true); setError('');
+    try { await post('/api/setup/scope', { scope }); onDone(); } catch (e) { setError((e as Error).message); setBusy(false); }
+  };
+  const toggle = (path: string, one: boolean) => setSel(cur => (one ? [path] : cur.includes(path) ? cur.filter(p => p !== path) : [...cur, path]));
+
+  if (!facts) return <main className="setup">{error && <p role="alert" className="setup-error">{error}</p>}</main>;
+  const kindName = t(`setup.kind.${kind}.name` as MessageKey);
+  const rootLabel = (path: string) => (path === '' ? t(`setup.root.${kind}` as MessageKey) : path);
+  const rows = info ? [...info.folders.filter(f => f.path !== ''), ...info.folders.filter(f => f.path === '')] : [];
+  const gitBad = kind === 'github' && info && (!info.git.available || !info.git.repo);
+  const count = kind === 'folder' && info && !info.over ? info.total : preview?.count ?? 0;
+
+  let primary: { label: string; disabled: boolean; run: () => void };
+  if (step === 'where') primary = { label: t('setup.next'), disabled: busy || (!canPick && folder.trim() === ''), run: () => void chooseAndInspect() };
+  else if (step === 'scope') {
+    const noneChosen = kind === 'folder' ? Boolean(info?.over) && overPick === null : sel.length === 0 || preview?.count === 0;
+    primary = { label: rescope ? t('setup.rescope.save') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || noneChosen || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : (setError(''), setStep('agent'))) };
+  } else {
+    const needsKey = agent === 'anthropic' && !facts.hasKey;
+    primary = { label: t('setup.start'), disabled: busy || (agent === 'claude' ? !facts.claude : needsKey && apiKey.trim() === ''), run: () => void submit() };
+  }
+  const stepIndex = STEPS.indexOf(step);
+
+  const previewLine = () => {
+    if (!preview) return null;
+    if (preview.count === 0) return <p className="setup-count">{t('setup.count.none')}</p>;
+    const titles = preview.titles.join(t('setup.count.join'));
+    return <>
+      <p className="setup-count">{t('setup.count', { n: preview.count })}</p>
+      <p className="setup-titles">{preview.count > 3 ? t('setup.count.more', { titles, n: preview.count - 3 }) : titles}{preview.limits.files && ` ${t('setup.count.limit')}`}</p>
+    </>;
+  };
+  const footNote = () => {
+    if (step === 'scope') return kind === 'folder' && info && !info.over ? null : kind === 'folder' && info?.over && overPick === null ? <p className="setup-titles">{t('setup.over.hint')}</p> : previewLine();
+    if (step === 'agent') return <p className="setup-summary">{sample ? t('setup.summary.sample', { path: '~/Documents/Bragi' }) : t('setup.summary', { kind: kindName, name: info?.name ?? '', n: count })}</p>;
+    return null;
+  };
+
+  return <div className="setup">
+    <header className="setup-top">
+      <span className="setup-brand">Bragi</span>
+      {!rescope && <nav aria-label={t('setup.steps')}><ol>{STEPS.map((s, i) => <li key={s} aria-current={i === stepIndex ? 'step' : undefined} className={i === stepIndex ? 'now' : i < stepIndex ? 'done' : ''}>
+        {i > 0 && <span className="setup-sep" aria-hidden="true">›</span>}<span className="setup-step">{i < stepIndex ? '✓' : i + 1} {t(`setup.step.${s}` as MessageKey)}</span></li>)}</ol></nav>}
+    </header>
+    <main className="setup-body">
+      {step === 'where' && <>
+        <h1>{t('setup.where.title')}</h1>
+        <div className="setup-cards" role="radiogroup" aria-label={t('setup.where.title')}>
+          {KINDS.map(k => <label key={k} className={`setup-card${kind === k ? ' on' : ''}`}>
+            <input type="radio" name="kind" className="sr-only" checked={kind === k} onChange={() => setKind(k)} disabled={busy} aria-label={t(`setup.kind.${k}.name` as MessageKey)} />
+            <Radio checked={kind === k} />
+            <span className="setup-card-head">{CARD_ICONS[k] && <span className="setup-icon">{CARD_ICONS[k]}</span>}<strong>{t(`setup.kind.${k}.name` as MessageKey)}</strong></span>
+            <span className="setup-opens">{t(`setup.kind.${k}.opens` as MessageKey)}</span>
+            <span className="setup-who">{t(`setup.kind.${k}.who` as MessageKey)}</span>
+          </label>)}
+        </div>
+        <div className="setup-soon">
+          <span className="setup-soon-label">{t('setup.soon')}</span>
+          {SOON.map(s => <button key={s.id} type="button" className={said?.id === s.id ? 'pressed' : ''} onClick={() => { bump(s.id); setSaid({ id: s.id, text: t('setup.soon.said', { name: t(s.name) }) }); }}>{t(s.name)}</button>)}
+          {said && <span className="setup-soon-said" role="status">{said.text}</span>}
+        </div>
+        {!canPick && <div className="setup-path">
+          <input aria-label={t('setup.folderPath')} placeholder={`${facts.home}/Documents/notes`} value={folder} onChange={e => setFolder(e.target.value)} disabled={busy} onKeyDown={e => { if (e.key === 'Enter' && folder.trim()) void chooseAndInspect(); }} />
+        </div>}
+        <div className="setup-sample"><button type="button" className="setup-link" onClick={goSample} disabled={busy}>{t('setup.sample.link')} ›</button><p>{t('setup.sample.note')}</p></div>
+      </>}
+      {step === 'scope' && info && <>
+        <h1>{kind === 'github' ? t('setup.github.title') : kind === 'folder' ? (info.over ? t('setup.over.title') : t('setup.folder.title')) : t('setup.obsidian.title')}</h1>
+        <p className="setup-where"><span className="setup-path-text" title={info.root}>{homeShort(info.root, facts.home)}</span>
+          {!rescope && <button type="button" className="setup-link small" onClick={() => (canPick ? void chooseAndInspect() : setStep('where'))}>{t('setup.change')}</button>}
+          {kind === 'folder' && info.over && <span className="setup-pill">{t('setup.over.exceeds')}</span>}</p>
+        {kind === 'github' && info.git.repo && <p className="setup-git"><span className="setup-git-label">{t('setup.git.label')}</span><span>{info.git.name}</span><span className="setup-git-branch">{info.git.branch ? t('setup.git.branch', { branch: info.git.branch }) : t('setup.git.detached')}</span></p>}
+        {kind === 'obsidian' && !info.obsidian && <p className="setup-note">{t('setup.obsidian.missing')}</p>}
+        {asVault && !rescope && <p className="setup-note">{t('setup.folder.obsidian')} <button type="button" className="setup-link small" onClick={() => { setKind('obsidian'); startScope(info, 'obsidian'); }}>{t('setup.folder.asObsidian')} ›</button></p>}
+        {kind === 'folder' && !info.over && <table className="setup-table"><thead><tr><th>{t('setup.folder.count', { n: info.total })}</th><th className="num">{t('setup.folder.first', { n: info.preview.length })}</th></tr></thead>
+          <tbody>{info.preview.map(p => <tr key={p.path} className="title-row"><td colSpan={2}>{p.title}</td></tr>)}{info.total > info.preview.length && <tr><td colSpan={2} className="muted">{t('setup.folder.more', { n: info.total - info.preview.length })}</td></tr>}</tbody></table>}
+        {kind === 'folder' && info.over && <>
+          <p className="setup-lead">{t('setup.over.note')}</p>
+          <table className="setup-table"><thead><tr><th>{t('setup.table.folder')}</th><th className="num">{t('setup.table.md')}</th></tr></thead>
+            <tbody>{info.top.map(f => <tr key={f.path}><td><label className="setup-pick"><input type="radio" name="over" checked={overPick === f.path} onChange={() => setOverPick(f.path)} /><span>{f.path}</span></label></td><td className="num">{t('setup.n', { n: f.sub })}</td></tr>)}</tbody></table>
+        </>}
+        {kind !== 'folder' && <table className="setup-table"><thead><tr><th>{t(kind === 'github' ? 'setup.github.table' : 'setup.table.folder')}</th><th className="num">{t('setup.table.md')}</th></tr></thead>
+          <tbody>{rows.map(r => <tr key={r.path} className={r.tag ? 'muted' : ''}><td><label className="setup-pick"><input type={kind === 'github' ? 'radio' : 'checkbox'} name="pick" checked={sel.includes(r.path)} onChange={() => toggle(r.path, kind === 'github')} /><span>{rootLabel(r.path)}</span>
+            {r.tag && <span className="setup-pill">{t(`setup.tag.${r.tag}` as MessageKey)}</span>}</label></td><td className="num">{t('setup.n', { n: r.count })}</td></tr>)}</tbody></table>}
+        {kind === 'obsidian' && <div className="setup-fm"><button type="button" className="setup-link small" aria-expanded={fm.open} onClick={() => setFm(f => ({ ...f, open: !f.open }))}>{fm.open ? '⌄' : '›'} {t('setup.fm.toggle')}</button>
+          {fm.open && <div className="setup-fm-body"><input aria-label={t('setup.fm.key')} placeholder={t('setup.fm.key')} value={fm.key} onChange={e => setFm(f => ({ ...f, key: e.target.value }))} /><input aria-label={t('setup.fm.value')} placeholder={t('setup.fm.value')} value={fm.value} onChange={e => setFm(f => ({ ...f, value: e.target.value }))} /><p>{t('setup.fm.note')}</p></div>}</div>}
+        {kind === 'github' && info.git.repo && <p className="setup-commit">{t('setup.github.commit')}</p>}
+        {gitBad && <p className="setup-error" role="alert">{t(info.git.available ? 'setup.err.notRepo' : 'setup.err.noGit')}</p>}
+      </>}
+      {step === 'agent' && <>
+        <h1>{t('setup.agent.title')}</h1>
+        <div className="setup-cards two" role="radiogroup" aria-label={t('setup.agent.title')}>
+          <label className={`setup-card${agent === 'claude' ? ' on' : ''}${facts.claude ? '' : ' unavailable'}`}>
+            <input type="radio" name="agent" className="sr-only" checked={agent === 'claude'} onChange={() => setAgent('claude')} disabled={busy || !facts.claude} aria-label={t('setup.claude.name')} />
+            <Radio checked={agent === 'claude'} disabled={!facts.claude} />
+            <span className="setup-card-head"><strong>{t('setup.claude.name')}</strong></span>
+            {facts.claude ? <><span className="setup-opens">{t('setup.claude.found')}</span><span className="setup-who mono">{facts.claude}</span></>
+              : <><span className="setup-opens">{t('setup.claude.missing')}</span><span className="setup-who actions">
+                <a href="https://docs.claude.com/en/docs/claude-code/setup" target="_blank" rel="noreferrer">{t('setup.claude.install')} ›</a>
+                <button type="button" className="setup-link small" onClick={e => { e.preventDefault(); void loadFacts(); }}>{t('setup.claude.retry')}</button></span></>}
+          </label>
+          <label className={`setup-card${agent === 'anthropic' ? ' on' : ''}`}>
+            <input type="radio" name="agent" className="sr-only" checked={agent === 'anthropic'} onChange={() => setAgent('anthropic')} disabled={busy} aria-label={t('setup.apiKey')} />
+            <Radio checked={agent === 'anthropic'} />
+            <span className="setup-card-head"><strong>{t('setup.apiKey')}</strong></span>
+            <span className="setup-opens">{t('setup.agent.use')}</span>
+            <span className="setup-who">{facts.hasKey ? t('setup.key.saved') : t(facts.keychain ? 'setup.key.keychain' : 'setup.key.session')}</span>
+            {agent === 'anthropic' && !facts.hasKey && <input type="password" className="setup-key" autoComplete="off" aria-label={t('setup.apiKey')} placeholder="sk-ant-…" value={apiKey} onChange={e => setApiKey(e.target.value)} disabled={busy} />}
+          </label>
+        </div>
+      </>}
+      {error && <p role="alert" className="setup-error">{error}</p>}
+    </main>
+    <footer className="setup-foot">
+      {(step !== 'where' || rescope) && <button type="button" className="setup-back" onClick={back} disabled={busy}>‹ {t('setup.back')}</button>}
+      <div className="setup-foot-body"><div className="setup-foot-note" aria-live="polite">{footNote()}</div><button type="button" className="setup-go" disabled={primary.disabled} onClick={primary.run}>{primary.label}</button></div>
+    </footer>
+  </div>;
 }

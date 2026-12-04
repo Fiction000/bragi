@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import './dashboard.css';
-import { t, getLang, localeTag, type MessageKey } from './i18n';
+import { t, getLang, localeTag, tLabel, type MessageKey } from './i18n';
+import ja from './locales/ja';
+import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
@@ -11,7 +13,13 @@ type Draft = {
   slug: string; title: string; medium: string | null; stage: string; stageLabel: string; waitingOn: 'agent' | 'author' | 'ci' | 'none';
   openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
 };
-type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; skippedFiles: string[]; warnings: string[] };
+type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; limits: { files: boolean; deeper: boolean } };
+type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; skippedFiles: string[]; warnings: string[]; scope?: ScanScope };
+const HINT_KEY = 'bragi.hint.review.dismissed';
+const hintDismissed = () => { try { return localStorage.getItem(HINT_KEY) === '1'; } catch { return false; } };
+// The server's stage names and the default author come in Japanese; they read in the writer's language unless the settings changed them.
+const STAGE_KEYS = ['writing', 'awaiting-decision', 'awaiting-confirm', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'];
+const DEFAULT_AUTHOR = ja['dash.author'];
 
 const CI_LABEL: Record<Ci['state'], MessageKey> = { success: 'dash.ci.success', failure: 'dash.ci.failure', pending: 'dash.ci.pending', none: 'dash.ci.none' };
 const GATE_LABEL: Record<Gate['verdict'], MessageKey> = { MERGE_OK: 'dash.gate.MERGE_OK', NEEDS_AUTHOR: 'dash.gate.NEEDS_AUTHOR', MANUAL_CHECK: 'dash.gate.MANUAL_CHECK', BLOCKED: 'dash.gate.BLOCKED' };
@@ -28,7 +36,7 @@ const postArchived = async (slug: string, archived: boolean) => {
 };
 
 // The list is a queue: the author's turn on top, then what agents and CI hold, then anything else. Published and put-away work is folded.
-export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string) => void; onCount?: (n: number) => void }) {
+export default function Dashboard({ onOpen, onCount, onRescope }: { onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void }) {
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [loading, setLoading] = useState(true);
@@ -39,6 +47,7 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
   const [last, setLast] = useState<{ slugs: string[]; archived: boolean; label: string } | null>(null);
   const [actionError, setActionError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const [hint, setHint] = useState(!hintDismissed());
   useEffect(() => {
     let live = true; setLoading(true);
     getJson<Scan>('/api/dashboard', b => Array.isArray(b.drafts)).then(body => { if (live) { setScan(body); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); }).finally(() => { if (live) setLoading(false); });
@@ -65,11 +74,18 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
   const mine = live.filter(d => d.waitingOn === 'author').sort(byTitle);
   const agents = live.filter(d => d.waitingOn === 'agent' || d.waitingOn === 'ci').sort((a, b) => AGENT_ORDER[a.waitingOn] - AGENT_ORDER[b.waitingOn] || byTitle(a, b));
   const rest = live.filter(d => d.waitingOn === 'none').sort(byTitle);
+  const author = scan.author === DEFAULT_AUTHOR ? t('dash.author') : scan.author;
+  const stageText = (d: Draft) => {
+    const key = `dash.stage.${d.stage}` as MessageKey;
+    return STAGE_KEYS.includes(d.stage) && d.stageLabel === (ja[key] as string).replaceAll('{author}', scan.author) ? t(key, { author }) : d.stageLabel;
+  };
+  const firstSlug = scan.scope?.kind && hint ? (mine[0] ?? agents[0] ?? rest[0])?.slug : undefined;
   const row = (d: Draft) => {
     const run = openRun(d);
     const href = run ? `/r/${run.key}/` : undefined;
-    const meta = [d.medium, d.stageLabel, d.due && t('dash.due', { date: d.due })].filter(Boolean);
-    return <li className="q-row" key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
+    const meta = [d.medium && tLabel('dash.medium', d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
+    const hinted = d.slug === firstSlug && href;
+    return <li className={`q-row${hinted ? ' q-hinted' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
       <div className="q-body">
       <h3 className="q-title">{href ? <a className="open" href={href} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } }}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</h3>
       <p className="q-meta">
@@ -86,6 +102,8 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
         </span>)}
       </p>
       </div>
+      {hinted && <div className="q-hint"><a href={href} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href!); } }}>{t('dash.hint.title')} ›</a><p>{t('dash.hint.note')}</p></div>}
+      {hinted && <button type="button" className="q-hint-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}>×</button>}
       <button type="button" className="q-archive" disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
     </li>;
   };
@@ -101,7 +119,7 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
     </p>}
     {scan.drafts.length === 0 ? <p className="dash-empty">{t('dash.emptyRoot', { root: scan.root })}</p> : <>
       {live.length === 0 ? <p className="dash-empty">{t(archivedList.length ? 'dash.emptyLive' : 'dash.emptyAll')}</p> : <>
-        {section('author', t('dash.sectionAuthor', { author: scan.author }), mine, t('dash.sectionEmpty'))}
+        {section('author', t('dash.sectionAuthor', { author }), mine, t('dash.sectionEmpty'))}
         {agents.length > 0 && section('agents', t('dash.sectionAgents'), agents)}
         {rest.length > 0 && section('rest', t('dash.sectionRest'), rest)}
       </>}
@@ -117,6 +135,8 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
         {showArchived && <ul>{archivedList.map(row)}</ul>}
       </section>}
     </>}
+    {scan.scope?.kind && <ScopeLine scope={scan.scope} onRescope={onRescope} />}
+    {scan.scope?.limits && (scan.scope.limits.files || scan.scope.limits.deeper) && <ul className="dash-warnings" role="status">{scan.scope.limits.files && <li>{t('dash.scope.limitFiles')}</li>}{scan.scope.limits.deeper && <li>{t('dash.scope.limitDeep')}</li>}</ul>}
     {scan.warnings.length > 0 && <ul className="dash-warnings" role="status">{scan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
     <footer>{t('dash.loadedAt', { date: new Date(scan.scannedAt).toLocaleString(localeTag()) })}{scan.skippedFiles.length > 0 && t('dash.skipped', { n: scan.skippedFiles.length })}</footer>
   </main>;
@@ -124,3 +144,12 @@ export default function Dashboard({ onOpen, onCount }: { onOpen?: (path: string)
 
 // Cmd/Ctrl/Shift/Alt or a non-primary click keeps the browser's own link behavior (new tab, new window).
 const newTab = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) => e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+
+// What the list holds, in a line, with the way to change it. The range is the writer's own choice, so it is always said.
+function ScopeLine({ scope, onRescope }: { scope: ScanScope; onRescope?: (scope: RescopeScope) => void }) {
+  const named = scope.kind === 'obsidian' || scope.kind === 'github';
+  const folders = (scope.folders ?? []).map(f => (f === '' ? t('dash.scope.top') : f));
+  const list = folders.length > 2 ? t('dash.scope.more', { first: folders[0], n: folders.length - 1 }) : folders.join(t('sep'));
+  const where = named && folders.length ? t('dash.scope.line', { root: scope.root, folders: list, n: scope.count }) : t('dash.scope.whole', { root: scope.root, n: scope.count });
+  return <p className="dash-scope">{where}{scope.frontmatter && t('dash.scope.fm', scope.frontmatter)}{onRescope && <button type="button" className="dash-scope-change" onClick={() => onRescope({ kind: scope.kind!, folders: scope.folders ?? [], ...(scope.frontmatter ? { frontmatter: scope.frontmatter } : {}) })}>{t('dash.scope.change')}</button>}</p>;
+}

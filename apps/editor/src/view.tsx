@@ -10,7 +10,7 @@ import { imageDropExtension, uploadAndInsert, uploadImage } from './images';
 import { Markdown } from '@tiptap/markdown';
 import { t, tLabel, type MessageKey } from './i18n';
 import { Extension, type Editor } from '@tiptap/core';
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { NodeSelection, Plugin, PluginKey, TextSelection, type Selection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { changedBlockIndices, randomUUID } from './model';
 import { apiBase as routeApiBase, setConfirmLeave } from './base';
@@ -20,6 +20,7 @@ import { inlineRequestRange, locateInlineQuote } from './inline-request.mjs';
 import { validateLinkUrl } from './link-url.mjs';
 import ReviewPanel from './review-panel';
 import EditorMenu from './editor-menu';
+import HeadingJump, { collectHeadings, currentHeadingIndex, type HeadingItem, type JumpOrigin } from './heading-jump';
 import './suggestions.css';
 import { acceptSuggestion, addSuggestion, inlineSuggestionPlugin, locateQuote, rejectSuggestion, restoreSuggestions, serializeSuggestions, suggestionKey, suggestionsFor } from './suggestions.mjs';
 
@@ -209,9 +210,15 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const [focusedSuggestion, setFocusedSuggestion] = useState('');
   const [readonly, setReadonly] = useState(false);
   const [switcher, setSwitcher] = useState(false);
-  const [sheet, setSheet] = useState<'none' | 'review' | 'suggestions' | 'search' | 'menu'>('none');
+  const [sheet, setSheet] = useState<'none' | 'review' | 'suggestions' | 'search' | 'menu' | 'headings'>('none');
   const sheetRef = useRef(sheet); sheetRef.current = sheet;
   const [expanded, setExpanded] = useState(false);
+  const [diffLegendOpen, setDiffLegendOpen] = useState(false);
+  const diffLegendTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const diffLegendPopoverRef = useRef<HTMLParagraphElement | null>(null);
+  const headingOriginRef = useRef<JumpOrigin | null>(null);
+  const lastJumpOriginRef = useRef<JumpOrigin | null>(null);
+  const [canReturnToOrigin, setCanReturnToOrigin] = useState(false);
   const searchFocusIndex = useRef(-1);
   const suggestionFocusIndex = useRef(-1);
   const [headerHidden, setHeaderHidden] = useState(false);
@@ -252,6 +259,22 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     content: '',
     onTransaction: ({ editor: e, transaction }) => {
       setSuggestions(suggestionsFor(e));
+      if (!loading.current && transaction.docChanged) {
+        if (headingOriginRef.current) {
+          headingOriginRef.current = {
+            ...headingOriginRef.current,
+            bookmark: headingOriginRef.current.bookmark.map(transaction.mapping),
+            docChanged: true,
+          };
+        }
+        if (lastJumpOriginRef.current) {
+          lastJumpOriginRef.current = {
+            ...lastJumpOriginRef.current,
+            bookmark: lastJumpOriginRef.current.bookmark.map(transaction.mapping),
+            docChanged: true,
+          };
+        }
+      }
       if (!loading.current && transaction.getMeta(suggestionKey) !== undefined) { dispatch({ type: 'edit' }); planSave(); }
     },
     onUpdate: ({ editor: e }) => { if (loading.current || e.view.composing) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source, markdown); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
@@ -298,7 +321,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     if (!r.ok) return;
     const data = await r.json();
     readonlyReviewApplied.current = false;
-    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
+    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
     trailingNewlines.current = data.state.markdown.match(/\n*$/)?.[0] ?? '';
     targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus(''); setGitResult(null);
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
@@ -342,16 +365,29 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   useEffect(() => { const fn = (e: BeforeUnloadEvent) => { if (['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(model.save)) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', fn); return () => window.removeEventListener('beforeunload', fn); }, [model.save]);
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
-      if (e.isComposing || e.defaultPrevented) return;
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const inField = target?.matches('input, textarea, [contenteditable="true"]') && !target.closest('.ProseMirror');
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); cancelInlineRequest(); setSheet('none'); setExpanded(false); setSwitcher(true); return; }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') { e.preventDefault(); cancelInlineRequest(); if (!readonlyRef.current && currentTarget.current) { setSwitcher(false); setSheet('search'); setExpanded(true); } return; }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        if (e.shiftKey) { openHeadings(); return; }
+        headingOriginRef.current = null; cancelInlineRequest(); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        if (!readonlyRef.current && currentTarget.current && status.current.finish !== 'finished') {
+          headingOriginRef.current = null; cancelInlineRequest(); setDiffLegendOpen(false);
+          setSwitcher(false); setSheet('search'); setExpanded(true);
+        }
+        return;
+      }
       if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
         if (inlineRange || inlineError || inlineBusy) { e.preventDefault(); cancelInlineRequest(); return; }
         if (switcher) { e.preventDefault(); setSwitcher(false); return; }
+        if (sheet === 'headings') { e.preventDefault(); cancelHeadings(); return; }
         if (sheet === 'search') { e.preventDefault(); setSheet('none'); setExpanded(false); return; }
         if (sheet !== 'none') { e.preventDefault(); setSheet('none'); setExpanded(false); return; }
+        if (diffLegendOpen) { e.preventDefault(); setDiffLegendOpen(false); return; }
       }
       if (inField) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
@@ -364,7 +400,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     };
     window.addEventListener('keydown', fn);
     return () => window.removeEventListener('keydown', fn);
-  }, [editor, inlineRange, inlineError, inlineBusy, focusedSuggestion, suggestions, switcher, sheet, reviewApplyBusy]);
+  }, [editor, inlineRange, inlineError, inlineBusy, focusedSuggestion, suggestions, switcher, sheet, reviewApplyBusy, diffLegendOpen]);
   useEffect(() => {
     if (!editor) return;
     const fn = (e: KeyboardEvent) => {
@@ -413,6 +449,113 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     setInlineRange(undefined);
     setInlineError('');
     setInlineRequestText('');
+  };
+  const openHeadings = () => {
+    if (!editor || editor.isDestroyed || !currentTarget.current || status.current.finish === 'finished' || composing.current || editor.view.composing) return;
+    if (sheetRef.current !== 'headings') {
+      headingOriginRef.current = {
+        scrollY: window.scrollY,
+        bookmark: editor.state.selection.getBookmark(),
+        docChanged: false,
+      };
+    }
+    cancelInlineRequest();
+    setSwitcher(false);
+    setDiffLegendOpen(false);
+    setSheet('headings');
+    setExpanded(false);
+  };
+  const selectionTop = (selection: Selection): number | null => {
+    if (!editor || editor.isDestroyed) return null;
+    const pos = Math.min(Math.max(0, selection.from), editor.state.doc.content.size);
+    if (selection instanceof NodeSelection) {
+      const domNode = editor.view.nodeDOM(pos);
+      if (domNode instanceof HTMLElement) return domNode.getBoundingClientRect().top;
+    }
+    try {
+      return editor.view.coordsAtPos(pos).top;
+    } catch {
+      const at = editor.view.domAtPos(pos).node;
+      const el = at instanceof HTMLElement ? at : at.parentElement;
+      return el?.getBoundingClientRect().top ?? null;
+    }
+  };
+  const scrollToSelection = (selection: Selection) => {
+    const top = selectionTop(selection);
+    if (top === null) return;
+    const header = document.querySelector<HTMLElement>('.top');
+    const headerOffset = header ? Math.max(header.getBoundingClientRect().bottom, header.offsetHeight) : 0;
+    window.scrollTo({ top: Math.max(0, window.scrollY + top - headerOffset - 16), behavior: 'instant' });
+  };
+  const restoreJumpOrigin = (origin: JumpOrigin, ensureSelectionVisible = false) => {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dom.focus({ preventScroll: true });
+    let selection: Selection;
+    try {
+      selection = origin.bookmark.resolve(editor.state.doc);
+    } catch {
+      selection = TextSelection.near(editor.state.doc.resolve(0));
+    }
+    editor.view.dispatch(editor.state.tr.setSelection(selection).setMeta('addToHistory', false));
+    if (origin.docChanged) {
+      scrollToSelection(selection);
+      return;
+    }
+    window.scrollTo({ top: origin.scrollY, behavior: 'instant' });
+    if (ensureSelectionVisible) {
+      const header = document.querySelector<HTMLElement>('.top');
+      const headerOffset = header ? Math.max(header.getBoundingClientRect().bottom, header.offsetHeight) : 0;
+      const top = selectionTop(selection);
+      if (top !== null && (top < headerOffset || top > window.innerHeight - 16)) {
+        scrollToSelection(selection);
+      }
+    }
+  };
+  const cancelHeadings = () => {
+    const origin = headingOriginRef.current;
+    headingOriginRef.current = null;
+    setSheet('none');
+    setExpanded(false);
+    if (origin) restoreJumpOrigin(origin, false);
+  };
+  const selectHeading = (item: HeadingItem) => {
+    if (!editor || editor.isDestroyed) return;
+    const origin = headingOriginRef.current;
+    headingOriginRef.current = null;
+    if (origin) {
+      lastJumpOriginRef.current = origin;
+      setCanReturnToOrigin(true);
+    }
+    setSheet('none');
+    setExpanded(false);
+    const max = editor.state.doc.content.size;
+    const targetPos = Math.min(item.pos + 1, max);
+    const sel = TextSelection.near(editor.state.doc.resolve(targetPos));
+    editor.view.dom.focus({ preventScroll: true });
+    editor.view.dispatch(editor.state.tr.setSelection(sel).setMeta('addToHistory', false));
+    const domNode = editor.view.nodeDOM(item.pos);
+    const headingEl = domNode instanceof HTMLElement
+      ? domNode
+      : (() => {
+          const at = editor.view.domAtPos(targetPos).node;
+          const el = at instanceof HTMLElement ? at : at.parentElement;
+          return el?.closest<HTMLElement>('h1,h2,h3,h4,h5,h6') ?? el;
+        })();
+    if (headingEl) {
+      const header = document.querySelector<HTMLElement>('.top');
+      const headerOffset = header ? Math.max(header.getBoundingClientRect().bottom, header.offsetHeight) : 0;
+      const desiredTop = Math.max(0, window.scrollY + headingEl.getBoundingClientRect().top - headerOffset - 16);
+      window.scrollTo({ top: desiredTop, behavior: 'instant' });
+    }
+  };
+  const returnToJumpOrigin = () => {
+    const origin = lastJumpOriginRef.current;
+    headingOriginRef.current = null;
+    lastJumpOriginRef.current = null;
+    setCanReturnToOrigin(false);
+    setSheet('none');
+    setExpanded(false);
+    if (origin) restoreJumpOrigin(origin, true);
   };
   const sendInlineRequest = async () => {
     if (!editor || editor.isDestroyed || !target || !inlineRange || !inlineRequestText.trim() || inlineBusyRef.current || composing.current || editor.view.composing || reviewApplyBusyRef.current) return;
@@ -559,14 +702,28 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   useEffect(() => { if (!editor) return; const f = () => setFocusTick(t => t + 1); editor.on('focus', f); editor.on('blur', f); editor.on('selectionUpdate', f); return () => { editor.off('focus', f); editor.off('blur', f); editor.off('selectionUpdate', f); }; }, [editor]);
   const caretBlock = editor && !editor.isDestroyed && editor.isFocused ? editor.state.selection.$from.index(0) : -1;
 
-  useEffect(() => { const onResize = () => { if (window.innerWidth > 900 && sheet !== 'none' && sheet !== 'search') { setSheet('none'); setExpanded(false); } }; window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize); }, [sheet]);
+  useEffect(() => { const onResize = () => { if (window.innerWidth > 900 && sheet !== 'none' && sheet !== 'search' && sheet !== 'headings') { setSheet('none'); setExpanded(false); } }; window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize); }, [sheet]);
+  useEffect(() => {
+    if (!diffLegendOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const node = event.target as Node | null;
+      if (!node) return;
+      if (diffLegendTriggerRef.current?.contains(node) || diffLegendPopoverRef.current?.contains(node)) return;
+      setDiffLegendOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [diffLegendOpen]);
+  useEffect(() => {
+    if (changed(blocks(source), blocks(draft.markdown)) === 0) setDiffLegendOpen(false);
+  }, [source, draft.markdown]);
   const search = sheet === 'search' ? findReplacements(draft.markdown, searchText, { ...bulkOptions, replacement: replaceText }) : { matches: [], error: '' };
   const hitIdentity = JSON.stringify([target?.id ?? '', search.matches.map(({ start, end, text }) => [start, end, text])]);
   useEffect(() => { searchFocusIndex.current = -1; }, [hitIdentity]);
   useEffect(() => { if (selectedHitsIdentity.current === hitIdentity) return; selectedHitsIdentity.current = hitIdentity; setSelectedHits(search.matches.map(() => true)); }, [hitIdentity]);
   const checkedHits = selectedHitsIdentity.current === hitIdentity && selectedHits.length === search.matches.length ? selectedHits : search.matches.map(() => true);
   // Close any open sheet once the text is finished; nothing it acts on is on screen any more.
-  useEffect(() => { if (model.finish === 'finished') { setSheet('none'); setExpanded(false); } }, [model.finish]);
+  useEffect(() => { if (model.finish === 'finished') { headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); } }, [model.finish]);
   // Section review (spec): hovering or putting the caret in a heading shows the "review this section" trigger in the left margin.
   const [reviewStart, setReviewStartState] = useState<((ordinal: number, text: string) => void) | null>(null);
   const setReviewStart = useCallback((start: ((ordinal: number, text: string) => void) | null) => setReviewStartState(() => start), []);
@@ -686,12 +843,14 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   // One rule for every finish button: header, ⋯ menu and the end of the text.
   // A draft that is not safely saved cannot be finished (spec D-15): retry or resolve the conflict first.
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
+  const finishedChanges = (state.current as State & { changedBlocks?: number }).changedBlocks ?? count;
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span><span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
-      onSwitch={() => { setSheet('none'); setExpanded(false); setSwitcher(true); }}
-      onSearch={() => { searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
-      onReview={() => { setSheet('review'); setExpanded(true); }}
-      onSuggestions={() => { setSheet('suggestions'); setExpanded(false); }}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+      onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
+      onHeadings={() => { openHeadings(); }}
+      onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
+      onReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('review'); setExpanded(true); }}
+      onSuggestions={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('suggestions'); setExpanded(false); }}
       onList={() => { setSheet('none'); goBack(); }}
       onFinish={() => { setSheet('none'); setExpanded(false); void finish(); }} />}
     {model.save === 'failed' && <aside className="error save-notice" aria-label={t('save.failed')}><strong>{t('save.failed')}</strong><p>{t('save.keptHere')}</p><button onClick={() => void save()}>{t('action.retry')}</button></aside>}
@@ -702,13 +861,13 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     {model.finish === 'finished' && gitResult && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
     {model.finish === 'finishFailed' && <aside className="error"><strong>{t('finish.failed')}</strong><button onClick={() => void finish()}>{t('action.retry')}</button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
-      <div className="completion-band"><div><h1>{t('completion.title')}</h1><p>{t('completion.summary', { next: next ? t('completion.next', { title: next.title }) : t('completion.noNext'), changes: (state.current as State & { changedBlocks?: number }).changedBlocks ?? count, notes: draft.notes.length })}</p></div>
+      <div className="completion-band"><div><h1>{t('completion.title')}</h1><p>{t('completion.summary', { next: next ? t('completion.next', { title: next.title }) : t('completion.noNext'), changes: finishedChanges, notes: draft.notes.length })}</p>{finishedChanges > 0 && <p className="completion-legend">{t('diff.legend')}</p>}</div>
         <div className="completion-actions">{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('nav.toList')}</a>}
           {next && (next.targetId ? <button type="button" className="btn-secondary" onClick={() => void switchTo(next.targetId!)}>{t('completion.openNext')}</button> : <a className="btn-secondary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!); }}>{t('completion.openNext')}</a>)}</div></div>
       <FinishJudgments key={target.id} apiBase={apiBase} targetId={target.id} medium={target.medium} />
       <p className="completion-note">{t('completion.note')}</p></section> : <>
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
-      {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
+      {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
       <EditorContent editor={editor} />
       <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
       {(inlineRange || inlineError) && inlineAnchor && <form className="inline-request" role="dialog" aria-label={t('inline.aria')} style={{ left: Math.max(8, Math.min(inlineAnchor.left, window.innerWidth - 360)), top: Math.min(inlineAnchor.bottom + 8, window.innerHeight - 190) }} onSubmit={event => { event.preventDefault(); void sendInlineRequest(); }}><header><strong>{t('inline.title')}</strong><button type="button" aria-label={t('action.close')} onClick={cancelInlineRequest}>×</button></header>{inlineRange && <><p><q>{inlineRange.quote}</q></p><label>{t('inline.label')}<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} placeholder={t('inline.placeholder')} disabled={inlineBusy} /></label></>}{inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}{inlineBusy && <p role="status">{t('inline.busy')}</p>}{inlineRange && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}</form>}
@@ -720,6 +879,15 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: tLabel('dash.medium', item.medium), version: item.version })}</small></button>)}</section></div>}
+    {sheet === 'headings' && model.finish !== 'finished' && (() => {
+      const items = collectHeadings(editor.state.doc);
+      let originPos = editor.state.selection.from;
+      if (headingOriginRef.current) {
+        try { originPos = headingOriginRef.current.bookmark.resolve(editor.state.doc).from; } catch {}
+      }
+      const activeIndex = currentHeadingIndex(items, originPos);
+      return <HeadingJump items={items} activeIndex={activeIndex} canReturn={canReturnToOrigin} onSelect={selectHeading} onReturn={returnToJumpOrigin} onCancel={cancelHeadings} />;
+    })()}
     {sheet === 'search' && !readonly && <div className={`switcher-backdrop search-replace-backdrop${!expanded ? ' is-collapsed' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) { setSheet('none'); setExpanded(false); } }}><section className={`search-replace${!expanded ? ' is-collapsed' : ''}`} role="dialog" aria-modal="true" aria-label={t('search.title')}><div className="search-sheet-peek"><span>{t('search.peek', { n: search.matches.length })}</span><button type="button" disabled={!search.matches.length} onClick={focusNextSearchHit}>{t('action.next')}</button><button type="button" aria-label={t(!expanded ? 'search.expand' : 'search.collapse')} onClick={() => setExpanded(value => !value)}>{t(expanded ? 'action.close' : 'action.open')}</button><button type="button" aria-label={t('action.close')} onClick={() => { setSheet('none'); setExpanded(false); }}>×</button></div><header><h2>{t('search.title')}</h2><button type="button" onClick={() => { setSheet('none'); setExpanded(false); }} aria-label={t('action.close')}>{t('action.close')}</button></header><label>{t('search.find')}<input autoFocus value={searchText} onChange={e => { setSearchText(e.target.value); setBulkResult(''); }} /></label><label>{t('search.replaceWith')}<input value={replaceText} onChange={e => { setReplaceText(e.target.value); setBulkResult(''); }} /></label><fieldset><legend>{t('search.options')}</legend><label><input type="checkbox" checked={bulkOptions.caseSensitive} onChange={e => { setBulkOptions(o => ({ ...o, caseSensitive: e.target.checked })); setBulkResult(''); }} />{t('search.matchCase')}</label><label><input type="checkbox" checked={bulkOptions.wordBoundary} onChange={e => { setBulkOptions(o => ({ ...o, wordBoundary: e.target.checked })); setBulkResult(''); }} />{t('search.wholeWord')}</label><label><input type="checkbox" checked={bulkOptions.regex} onChange={e => { setBulkOptions(o => ({ ...o, regex: e.target.checked })); setBulkResult(''); }} />{t('search.regex')}</label><label><input type="checkbox" checked={bulkOptions.excludeCode} onChange={e => { setBulkOptions(o => ({ ...o, excludeCode: e.target.checked })); setBulkResult(''); }} />{t('search.excludeCode')}</label></fieldset>{search.error && <p className="search-error" role="alert">{t('search.regexError', { error: search.error })}</p>}<p className="search-count">{t('search.count', { n: search.matches.length })}</p><ol className="search-hits">{search.matches.map((match, i) => { const context = previewContext(draft.markdown, match); return <li key={`${match.start}-${match.end}`}><label><input type="checkbox" aria-label={t('search.candidate', { n: i + 1 })} checked={checkedHits[i] ?? true} onChange={e => setSelectedHits(search.matches.map((_, index) => index === i ? e.target.checked : (checkedHits[index] ?? true)))} /><span className="search-context">{context.before}<mark>{context.hit}</mark><span className="replacement-preview"> → {match.replacement ?? replaceText}</span>{context.after}</span></label></li>; })}</ol><p role="status" className="bulk-result">{bulkResult}</p><footer><button type="button" disabled={readonly || !checkedHits.some(Boolean) || !!search.error} onClick={applyBulk}>{t('search.replaceSelected', { n: checkedHits.filter(Boolean).length })}</button>{bulkUndo.current !== undefined && <button type="button" disabled={readonly} onClick={undoBulk}>{t('action.undo')}</button>}</footer></section></div>}
   </main>;
 }

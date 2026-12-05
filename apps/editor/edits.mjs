@@ -31,7 +31,7 @@ function parseEdit(output, quote) {
   return { valid: true, quote, replacement: value.replacement, rationale: value.rationale };
 }
 
-export async function handleEditsApi({ req, res, apiPath, runDir, targets, currentDraft, readBody, send, briefFor = async () => ({ count: 0, text: '' }) }) {
+export async function handleEditsApi({ req, res, apiPath, runDir, targets, currentDraft, readBody, send, activity = null, briefFor = async () => ({ count: 0, text: '' }) }) {
   if (!apiPath.startsWith('/api/edits')) return false;
   const agent = agentFromEnv();
   if (req.method === 'GET' && apiPath === '/api/edits/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
@@ -51,6 +51,8 @@ export async function handleEditsApi({ req, res, apiPath, runDir, targets, curre
     const brief = await briefFor(target);
     const launched = await agent.start({ input: reviewInput(withJudgments(instruction, brief), section), idempotencyKey: `bragi-edit-${sessionId}`, conversationKey: `bragi-edit-${sessionId}` });
     requests.set(sessionId, { runDir, createdAt: Date.now(), targetId: body.target, runId: launched.runId, quote: body.quote, revision: body.revision, status: launched.status, result: null });
+    activity?.record('inline_start');
+    if (brief.count > 0) activity?.record('judgment_applied', { count: brief.count, via: 'inline' });
     return send(res, 202, { id: sessionId, status: launched.status, judgments: brief.count });
   }
   const match = apiPath.match(/^\/api\/edits\/([a-f0-9]{32})$/);

@@ -131,7 +131,7 @@ export function parseStructuredOutput(output, section) {
 
 export function sessionIdFor(runId, targetId, section) { return sha(`${runId}\0${targetId}\0${section.section_id}\0${section.section_sha}`).slice(0, 32); }
 
-export async function handleReviewApi({ req, res, apiPath, runDir, targets, currentDraft, saveDraft, readBody, send, slug, proposalOptions, briefFor = async () => ({ count: 0, text: '' }) }) {
+export async function handleReviewApi({ req, res, apiPath, runDir, targets, currentDraft, saveDraft, readBody, send, slug, proposalOptions, activity = null, briefFor = async () => ({ count: 0, text: '' }) }) {
   if (!apiPath.startsWith('/api/reviews')) return false;
   const agent = agentFromEnv();
   if (req.method === 'GET' && apiPath === '/api/reviews/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
@@ -166,7 +166,16 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     }
     return latest;
   };
-  const refresh = async session => await updateReviewSession(runDir, targetId, session.id, refreshSessionState) ?? session;
+  // review_ready is logged once per session, after the session that says so has been saved.
+  let ready = null;
+  const refreshState = async latest => {
+    const wasValid = latest.result?.state === 'valid';
+    const next = await refreshSessionState(latest);
+    if (activity && !wasValid && next.result?.state === 'valid' && !next.readyLogged) { next.readyLogged = true; ready = next.result.findings.length; }
+    return next;
+  };
+  const noteReady = () => { if (ready !== null) activity.record('review_ready', { findings: ready }); ready = null; };
+  const refresh = async session => { const saved = await updateReviewSession(runDir, targetId, session.id, refreshState); noteReady(); return saved ?? session; };
   if (req.method === 'GET' && apiPath === '/api/reviews/session') {
     const draft = await current();
     const section = await sectionFor(draft.state, new URL(req.url, `http://${req.headers.host}`).searchParams.get('sectionId'));
@@ -196,7 +205,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     let responseStatus = 202;
     const initial = { id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: null, status: 'queued', result: null, decisions: [], turns: [], attempt: 0, createdAt: new Date().toISOString() };
     const session = await updateReviewSession(runDir, targetId, id, async latest => {
-      latest = await refreshSessionState(latest);
+      latest = await refreshState(latest);
       if (latest.runId && !(['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || latest.result?.state === 'invalid')) { responseStatus = 200; return latest; }
       const attempt = (latest.attempt ?? 0) + 1;
       // A retry starts a fresh conversation, so an agent that replays history does not see the failed answer.
@@ -204,6 +213,11 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       const launched = await agent.start({ input: reviewInput(withJudgments(instruction, brief), section), idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: retryKey });
       return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: retryKey, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, judgments: brief.count, createdAt: latest.createdAt ?? new Date().toISOString() };
     }, initial);
+    noteReady();
+    if (responseStatus === 202) {
+      activity?.record('review_start');
+      if (brief.count > 0) activity?.record('judgment_applied', { count: brief.count, via: 'review' });
+    }
     return send(res, responseStatus, session);
   }
   const sessionMatch = apiPath.match(/^\/api\/reviews\/([a-f0-9]{32})(?:\/(events|apply|discard|talk|propose))?$/);
@@ -238,24 +252,32 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
         return latest;
       });
     } catch (error) { if (error.status === 409) return send(res, 409, { error: error.message, code: 'stale' }); throw error; }
+    if (outcome?.status === 200) activity?.record('finding_apply');
     return send(res, outcome?.status ?? 404, outcome?.body ?? { error: 'Review session not found' });
   }
   if (req.method === 'POST' && action === 'discard') {
     const body = await readBody(req);
+    let discarded = 0;
+    const noteDiscarded = () => { for (let i = 0; i < discarded; i++) activity?.record('finding_discard'); };
     if (body.discardAll === true) {
       session = await updateReviewSession(runDir, targetId, id, latest => {
         latest.status = 'discarded';
-        latest.decisions.push(...(latest.result?.findings ?? []).filter(item => !latest.decisions.some(decision => decision.findingId === item.finding_id)).map(item => ({ findingId: item.finding_id, action: 'discarded', at: new Date().toISOString() })));
+        const open = (latest.result?.findings ?? []).filter(item => !latest.decisions.some(decision => decision.findingId === item.finding_id));
+        latest.decisions.push(...open.map(item => ({ findingId: item.finding_id, action: 'discarded', at: new Date().toISOString() })));
+        discarded = open.length;
         return latest;
       });
+      noteDiscarded();
       return send(res, 200, session);
     }
     if (!session.result?.findings?.some(item => item.finding_id === body.findingId)) return send(res, 404, { error: 'Finding unavailable' });
     session = await updateReviewSession(runDir, targetId, id, latest => {
       if (!latest.result?.findings?.some(item => item.finding_id === body.findingId) || latest.decisions.some(item => item.findingId === body.findingId)) return latest;
       latest.decisions.push({ findingId: body.findingId, action: 'discarded', at: new Date().toISOString() });
+      discarded = 1;
       return latest;
     });
+    noteDiscarded();
     return send(res, 200, session);
   }
   if (req.method === 'POST' && action === 'talk') {

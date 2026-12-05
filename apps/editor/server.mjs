@@ -9,6 +9,7 @@ import { handleReviewApi, reviewSections } from './review.mjs';
 import { handleEditsApi } from './edits.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
+import { createActivityLog } from './activity.mjs';
 import { checkOrigin, originPath, reopen, serialized, slugFor, syncWorkspace, writeBack } from './plain.mjs';
 import { commitFile } from './git.mjs';
 import { applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, setupFacts } from './setup.mjs';
@@ -332,6 +333,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
       const src = await readSource(target), sourceMarkdown = src.body;
       const record = { id, finishedAt: new Date().toISOString(), sourceSha256: createHash('sha256').update(src.raw).digest('hex'), finalSha256: createHash('sha256').update(src.front + draft.state.markdown).digest('hex'), changedBlocks: changedCount(sourceMarkdown, draft.state.markdown), notes: draft.state.notes.length, unchanged: sourceMarkdown === draft.state.markdown };
       if (!await atomicWriteOnce(finishFiles.finished, JSON.stringify(record, null, 2) + '\n')) return response(res, 409, { error: 'Already finished' });
+      reviewOptions.activity?.record('finish');
       // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
       const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, src.front + draft.state.markdown).catch(error => ({ written: false, reason: error.message })) : null;
       // A GitHub clone also gets one commit of that file. It can fail for reasons outside Bragi; the finish stands either way.
@@ -386,7 +388,7 @@ async function serveStatic(res, pathname) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, scope = null, git = null, setup = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   if (webhookUrl) webhookUrl = validateWebhookUrl(webhookUrl);
@@ -401,13 +403,13 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const notesDir = taskNotesDir === undefined ? defaultTaskNotesDir() : taskNotesDir;
   const slugOf = runDir => path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article';
   const reviewOptions = (runDir) => ({
-    plainRoot, draftsRoot, git,
+    plainRoot, draftsRoot, git, activity: activityLog,
     invalidateRuns: () => { runsCache = { at: 0, runs: [] }; },
     currentDraft, readBody, send: response,
     saveDraft: (target, state, baseRevision) => saveDraftIfCurrent(runDir, target, state, baseRevision),
     slug: slugOf(runDir),
     briefFor: target => judgmentBrief(ledgerDir, { draft: slugOf(runDir), medium: target.medium ?? null }).catch(() => ({ count: 0, text: '' })),
-    judgments: draftsRoot && ledgerDir && distill ? { draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), agent: distill } : null,
+    judgments: draftsRoot && ledgerDir && distill ? { draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), agent: distill, activity: activityLog } : null,
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
   const keyed = new Map();
@@ -448,7 +450,13 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     }
     try {
       const rawPath = req.url.split('?')[0];
-      if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(setup && plainRoot ? { rescope: true } : {}), ...(plainRoot ? { plain: true } : {}) });
+      if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(setup && plainRoot ? { rescope: true } : {}), ...(plainRoot ? { plain: true } : {}), ...(setup && activityLog ? { activity: true } : {}) });
+      // Where the local activation log is, for a tester to hand over. Only the desktop app (it has `setup`) answers, also before setup is done.
+      if (rawPath === '/api/activity/info') {
+        if (!setup || !activityLog) return response(res, 404, { error: 'Not found' });
+        if (req.method !== 'GET') return response(res, 405, { error: 'Method not allowed' });
+        return response(res, 200, { enabled: true, ...activityLog.info() });
+      }
       // First launch (desktop): until a folder is chosen, the setup API is the only one that answers.
       // The range screens read the folder (inspect, preview) and, once set up, change the range; none of them writes outside the settings.
       if (rawPath.startsWith('/api/setup/')) {
@@ -492,6 +500,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           await syncWorkspace(plainRoot, scope);
           runsCache = { at: 0, runs: [] };
           dashboard = true;
+          activityLog?.record('setup_done', { kind: done.scope?.kind ?? 'folder', agent: done.settings.agent, sample: Boolean(done.sample) });
           return response(res, 200, { folder: done.root, sample: done.sample, scope: done.scope });
         } finally { settingUp = false; }
       }
@@ -539,7 +548,13 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (req.method === 'POST' && rawPath !== '/api/proposals') {
           const body = await readBody(req);
           const id = String(body?.id ?? '');
-          if (rawPath === '/api/proposals/reject') return response(res, 200, { proposal: out(await rejectProposal(pdir, id, localDate())) });
+          // The finish screen says it is the finish screen; every other caller is the proposals page.
+          const from = body?.from === 'finish' ? 'finish' : 'proposals';
+          if (rawPath === '/api/proposals/reject') {
+            const rejected = await rejectProposal(pdir, id, localDate());
+            activityLog?.record('candidate_reject', { scope: rejected.meta.scope, kind: rejected.meta.kind, from });
+            return response(res, 200, { proposal: out(rejected) });
+          }
           let override;
           if (body?.scope !== undefined) {
             if (!['draft', 'medium', 'global'].includes(body.scope)) return response(res, 400, { error: 'scope is draft, medium or global' });
@@ -549,6 +564,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           try { adopted = await adoptProposal(pdir, ledgerDir, id, localDate(), loadSettings().author, override); }
           catch (e) { if (e?.name === 'ZodError') return response(res, 400, { error: 'that scope cannot hold this decision' }); throw e; }
           const { proposal, decision } = adopted;
+          activityLog?.record('candidate_adopt', { scope: decision.meta.scope, kind: decision.meta.kind, from });
           return response(res, 200, { proposal: out(proposal), decision: out(decision) });
         }
         return response(res, 404, { error: 'Not found' });
@@ -590,11 +606,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     started = (async () => {
       const configFile = process.env.BRAGI_CONFIG;
       if (!configFile) throw new Error('--desktop needs BRAGI_CONFIG (the settings file)');
+      // Next to the settings file, not in the writing folder, so changing folders keeps one log.
+      const activityLog = createActivityLog(path.join(path.dirname(configFile), 'activation.jsonl'));
+      activityLog.record('app_start', { first_run: !existsSync(configFile) });
       // The first launch has no settings file yet: start from an empty one, which the setup screen then fills in.
       if (!existsSync(configFile)) { mkdirSync(path.dirname(configFile), { recursive: true }); writeFileSync(configFile, '{}\n', { flag: 'wx' }); }
       const settings = loadSettings();
       applyAgentSettings(settings);
-      const common = { port, github: null, taskNotesDir: null, setup: { configFile }, distill: distillForAgent() };
+      const common = { port, github: null, taskNotesDir: null, setup: { configFile }, distill: distillForAgent(), activityLog };
       return settings.vault
         ? createEditorServer({ ...common, draftsRoot: settings.draftsRoot, ledgerDir: settings.ledgerDir, proposalsDir: settings.proposalsDir, plainRoot: settings.layout === 'plain' ? settings.vault : null, scope: settings.scope, git: settings.git })
         : createEditorServer(common);
@@ -611,7 +630,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       audience: option('--access-aud'),
       emails: args.flatMap((a, i) => (a === '--access-email' ? [args[i + 1]] : [])),
     }) : null;
-    started = createEditorServer({ run, draftsRoot, port, prRepos, ledgerDir, proposalsDir: option('--proposals') ?? null, draftsIndex: option('--drafts-index') ?? undefined, taskNotesDir: option('--tasknotes') ?? undefined, publicHost, verifyAccess });
+    // A server logs nothing unless it is told where to.
+    const activityPath = option('--activity-log');
+    if (args.includes('--activity-log') && (!activityPath || activityPath.startsWith('--'))) started = Promise.reject(new Error('--activity-log needs a file path'));
+    else started = createEditorServer({ run, draftsRoot, port, prRepos, ledgerDir, proposalsDir: option('--proposals') ?? null, draftsIndex: option('--drafts-index') ?? undefined, taskNotesDir: option('--tasknotes') ?? undefined, publicHost, verifyAccess, activityLog: createActivityLog(activityPath && path.resolve(activityPath)) });
   }
   started.then(server => {
     process.stdout.write(`Local Editor listening at http://127.0.0.1:${server.address().port}\n`);

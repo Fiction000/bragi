@@ -42,12 +42,16 @@ async function knownFor(ledgerDir, proposalsDir, medium, draft) {
   ];
 }
 
-async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, proposalsDir, agent, sourceMarkdown, finalMarkdown, notes }) {
+async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, proposalsDir, agent, activity = null, sourceMarkdown, finalMarkdown, notes }) {
   const startedAt = new Date().toISOString();
+  const done = async (pairs, candidates, recurrence) => {
+    await writeJson(file, { status: 'done', draft, startedAt, finishedAt: new Date().toISOString(), pairs, candidates, recurrence });
+    activity?.record('judgments_ready', { candidates: candidates.length, recurrence: recurrence.length, pairs });
+  };
   try {
     const pairs = editPairs(sourceMarkdown, finalMarkdown);
     const byId = new Map(pairs.map(p => [p.id, p]));
-    if (!pairs.length) return await writeJson(file, { status: 'done', draft, startedAt, finishedAt: new Date().toISOString(), pairs: 0, candidates: [], recurrence: [] });
+    if (!pairs.length) return await done(0, [], []);
     const known = await knownFor(ledgerDir, proposalsDir, target.medium, draft);
     const prompt = buildDistillPrompt({ pairs, known, slug: draft, medium: target.medium, notes: notes.map(n => (typeof n === 'string' ? n : n?.text ?? n?.body ?? '')).filter(Boolean) });
     const out = parseDistillOutput(await agent(prompt), { pairIds: pairs.map(p => p.id), knownIds: known.map(k => k.id) });
@@ -70,7 +74,7 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
     }
     const knownById = new Map(known.map(k => [k.id, k]));
     const recurrence = out.recurrence.map(r => ({ id: r.id, body: knownById.get(r.id).body, known: knownById.get(r.id).status, evidence: r.evidence.map(id => byId.get(id)) }));
-    await writeJson(file, { status: 'done', draft, startedAt, finishedAt: new Date().toISOString(), pairs: pairs.length, candidates, recurrence });
+    await done(pairs.length, candidates, recurrence);
   } catch (error) {
     await writeJson(file, { status: 'failed', draft, startedAt, error: String(error?.message ?? error).slice(0, 500) });
   }

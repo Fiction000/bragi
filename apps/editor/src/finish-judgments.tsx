@@ -108,8 +108,8 @@ export function FinishJudgments({ apiBase, targetId, medium }: { apiBase: string
   if (!n) return <section className="judgments">{heading()}<p className="judgments-status">{t('judge.empty')}</p></section>;
   return <section className="judgments">{heading(n)}
     {result.candidates.map(c => <CandidateRow key={c.proposalId} c={c} medium={medium}
-      onAdopt={async scope => { await post('/api/proposals/adopt', { id: c.proposalId, scope, medium, draft: result.draft }); await load(); }}
-      onReject={async () => { await post('/api/proposals/reject', { id: c.proposalId }); await load(); }} />)}
+      onAdopt={async scope => { await post('/api/proposals/adopt', { id: c.proposalId, scope, medium, draft: result.draft, from: 'finish' }); await load(); }}
+      onReject={async () => { await post('/api/proposals/reject', { id: c.proposalId, from: 'finish' }); await load(); }} />)}
     {result.recurrence.map(r => <article className="judgment" key={r.id} aria-label={r.body}>
       <p className="judgment-meta">{t(r.known === 'active' ? 'judge.recurActive' : 'judge.recurPending')}</p>
       <p className="judgment-rule">{r.body}</p>

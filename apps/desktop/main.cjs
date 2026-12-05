@@ -1,6 +1,7 @@
 'use strict';
 const { app, BrowserWindow, dialog, ipcMain, session, shell, utilityProcess } = require('electron');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
 const { startServer } = require('./server-process.cjs');
 
@@ -91,10 +92,21 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
+const fromOurPage = event => Boolean(origin) && windowAlive() && event.senderFrame?.url.startsWith(origin + '/');
+
 ipcMain.handle('bragi:choose-folder', async event => {
-  if (!origin || !windowAlive() || !event.senderFrame?.url.startsWith(origin + '/')) return null;
+  if (!fromOurPage(event)) return null;
   const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
   return result.canceled ? null : result.filePaths[0] ?? null;
+});
+
+// Shows the activation log (the server writes it next to the settings file) in Finder or Explorer; the folder when there is no log yet.
+ipcMain.handle('bragi:reveal-activity-log', async event => {
+  if (!fromOurPage(event)) return false;
+  const file = path.join(app.getPath('userData'), 'activation.jsonl');
+  if (fs.existsSync(file)) { shell.showItemInFolder(file); return true; }
+  // openPath answers with an error message, or '' when it worked.
+  return (await shell.openPath(app.getPath('userData'))) === '';
 });
 
 if (!app.requestSingleInstanceLock()) {

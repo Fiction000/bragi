@@ -111,9 +111,9 @@ export function locateQuote(doc, quote, occurrence) {
 }
 
 export function serializeSuggestions(doc, suggestions) {
-  return suggestions.map(({ id, origin, request, base_revision, from, to, quote, replacement, rationale, author, status, created_at }) => {
+  return suggestions.map(({ id, origin, request, base_revision, from, to, quote, replacement, rationale, author, status, created_at, judgments }) => {
     const actualQuote = status === 'pending' ? doc.textBetween(from, to, '\n') : quote;
-    return { id, origin, request, base_revision, quote: actualQuote || quote, occurrence: doc.textBetween(0, from, '\n').split(actualQuote || quote).length, replacement, rationale, author, status, created_at };
+    return { id, origin, request, base_revision, quote: actualQuote || quote, occurrence: doc.textBetween(0, from, '\n').split(actualQuote || quote).length, replacement, rationale, author, status, created_at, ...(judgments ? { judgments } : {}) };
   });
 }
 

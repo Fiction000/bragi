@@ -14,6 +14,7 @@ type Suggestion = {
   rationale?: string;
   author?: string;
   created_at?: string;
+  judgments?: number;
 };
 
 export const suggestionKey: import('@tiptap/pm/state').PluginKey<Suggestion[]>;

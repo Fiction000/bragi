@@ -11,6 +11,12 @@
 .dash .tag{margin-left:6px;padding:0 6px;border:1px solid #9A9387;color:var(--muted);font-size:10px;border-radius:2px}
 .dash-empty,.dash-error{margin-top:32px;color:var(--muted)}.dash-error{color:var(--ink)}
 .dash footer{margin-top:32px;color:#9A9387;font-size:11px;overflow-wrap:anywhere}
+.dash-activity{margin-top:12px;color:var(--muted);font:12px/20px 'Noto Sans JP',sans-serif;overflow-wrap:anywhere}
+.dash-activity p{margin:6px 0}
+.dash-activity code{user-select:all}
+.dash .dash-activity button{padding:0;border:0;background:none;color:var(--muted);font:inherit;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;cursor:pointer}
+.dash .dash-activity-info button{margin-left:12px;color:var(--ink)}
+@media(max-width:760px){.dash .dash-activity button{min-height:44px}}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 /* Queue (D-1..D-4) */
 .q-section{margin-top:28px}.q-section:first-of-type{margin-top:0}

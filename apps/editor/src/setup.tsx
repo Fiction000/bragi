@@ -8,7 +8,7 @@ export type Scope = { kind: Kind | 'sample'; folders: string[]; frontmatter?: { 
 type Facts = { needed: boolean; home: string; claude: string | null; keychain: boolean; hasKey: boolean };
 type Row = { path: string; count: number; tag: 'template' | 'daily' | null };
 type Inspect = {
-  root: string; name: string; obsidian: boolean; total: number; over: boolean; folders: Row[]; top: { path: string; sub: number }[];
+  root: string; name: string; obsidian: boolean; total: number; over: boolean; deeper?: boolean; folders: Row[]; top: { path: string; sub: number }[];
   git: { available: boolean; repo: boolean; name?: string; branch?: string | null }; suggested: Record<Kind, string[]>; preview: { path: string; title: string }[];
 };
 type Preview = { count: number; titles: string[]; limits: { files: boolean; deeper: boolean } };
@@ -56,6 +56,8 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   const [overPick, setOverPick] = useState<string | null>(null);
   const [fm, setFm] = useState({ open: Boolean(rescope?.frontmatter), key: rescope?.frontmatter?.key ?? '', value: rescope?.frontmatter?.value ?? '' });
   const [counted, setCounted] = useState<Counted>();
+  const [previewTry, setPreviewTry] = useState(0);
+  const retriedKeyRef = useRef('');
   // The count the writer saw on the range step; the preview itself is dropped once that step is left.
   const [chosenCount, setChosenCount] = useState(0);
   const [agent, setAgent] = useState<'claude' | 'anthropic'>('claude');
@@ -118,22 +120,29 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   }, [info, kind, sel, overPick, fm.key, fm.value]);
   const needsPreview = step === 'scope' && info && scope !== null && !(kind === 'folder' && !info.over);
   const scopeKey = needsPreview && scope ? JSON.stringify([info.root, scope]) : null;
+  const previewKey = scopeKey !== null ? `${previewTry}:${scopeKey}` : null;
   useEffect(() => {
-    if (scopeKey === null || !scope) return;
-    if (scope.folders.length === 0) { setCounted({ key: scopeKey, preview: { count: 0, titles: [], limits: { files: false, deeper: false } } }); return; }
+    if (previewKey === null || !scope) return;
+    if (scope.folders.length === 0) { setCounted({ key: previewKey, preview: { count: 0, titles: [], limits: { files: false, deeper: false } } }); return; }
     let live = true;
     const timer = setTimeout(() => {
       post('/api/setup/preview', { folder: info!.root, scope })
-        .then(p => { if (live) setCounted({ key: scopeKey, preview: p }); })
-        .catch(e => { if (live) setCounted({ key: scopeKey, error: (e as Error).message }); });
+        .then(p => { if (live) setCounted({ key: previewKey, preview: p }); })
+        .catch(e => { if (live) setCounted({ key: previewKey, error: (e as Error).message }); });
     }, 120);
     return () => { live = false; clearTimeout(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopeKey]);
+  }, [previewKey]);
   // The answer for the range on screen now; while it is being asked, or if it failed, there is none.
-  const current = scopeKey !== null && counted?.key === scopeKey ? counted : undefined;
+  const current = previewKey !== null && counted?.key === previewKey ? counted : undefined;
   const preview = current?.preview;
   const shownError = error || current?.error || '';
+  const retryPreview = () => {
+    if (busyRef.current || !previewKey || !current?.error || retriedKeyRef.current === previewKey) return;
+    retriedKeyRef.current = previewKey;
+    setCounted(undefined);
+    setPreviewTry(n => n + 1);
+  };
   const canPick = Boolean(desktop()?.chooseFolder);
   // `k` is the kind the writer chose when this was pressed: the answer is read as that, not as whatever the screen has become since.
   const chooseAndInspect = async (k: Kind) => {
@@ -260,6 +269,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
             {r.tag && <span className="setup-pill">{t(`setup.tag.${r.tag}` as MessageKey)}</span>}</label></td><td className="num">{t('setup.n', { n: r.count })}</td></tr>)}</tbody></table>}
         {kind === 'obsidian' && <div className="setup-fm"><button type="button" className="setup-link small" aria-expanded={fm.open} disabled={busy} onClick={() => setFm(f => ({ ...f, open: !f.open }))}>{fm.open ? '⌄' : '›'} {t('setup.fm.toggle')}</button>
           {fm.open && <div className="setup-fm-body"><input aria-label={t('setup.fm.key')} placeholder={t('setup.fm.key')} value={fm.key} onChange={e => setFm(f => ({ ...f, key: e.target.value }))} disabled={busy} /><input aria-label={t('setup.fm.value')} placeholder={t('setup.fm.value')} value={fm.value} onChange={e => setFm(f => ({ ...f, value: e.target.value }))} disabled={busy} /><p>{t('setup.fm.note')}</p></div>}</div>}
+        {(info.deeper || preview?.limits.deeper) && <p className="setup-note setup-deeper" role="status">{t('dash.scope.limitDeep')}</p>}
         {kind === 'github' && info.git.repo && <p className="setup-commit">{t('setup.github.commit')}</p>}
         {gitBad && <p className="setup-error" role="alert">{t(info.git.available ? 'setup.err.notRepo' : 'setup.err.noGit')}</p>}
       </>}
@@ -285,7 +295,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
           </label>
         </div>
       </>}
-      {shownError && <p role="alert" className="setup-error">{shownError}</p>}
+      {shownError && <div className="setup-error-row"><p role="alert" className="setup-error">{shownError}</p>{current?.error && !error && <button type="button" className="setup-link small" disabled={busy} onClick={retryPreview}>{t('action.retry')}</button>}</div>}
     </main>
     <footer className="setup-foot">
       {(step !== 'where' || rescope) && <button type="button" className="setup-back" onClick={back} disabled={busy}>‹ {t('setup.back')}</button>}

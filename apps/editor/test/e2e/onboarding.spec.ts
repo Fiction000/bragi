@@ -283,6 +283,73 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByRole('button', { name: d['setup.rescope.save'] })).toBeEnabled();
     });
 
+    test('a folder over 500 narrowed to a subfolder names that subfolder on the list', async ({ page }) => {
+      const dir = path.join(home, 'many-nested');
+      await mkdir(path.join(dir, 'a'), { recursive: true });
+      await mkdir(path.join(dir, 'b', 'nested'), { recursive: true });
+      await Promise.all([
+        ...Array.from({ length: 500 }, (_, i) => writeFile(path.join(dir, 'a', `a${i}.md`), `# a${i}\n`)),
+        ...Array.from({ length: 2 }, (_, i) => writeFile(path.join(dir, 'b', `b${i}.md`), `# b${i}\n`)),
+        writeFile(path.join(dir, 'b', 'nested', 'c0.md'), '# c0\n'),
+      ]);
+      await whereAndNext(page, 'folder', dir);
+      await page.getByRole('radio', { name: 'b', exact: true }).check();
+      await expect(page.getByText(say('setup.count', 3), { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: d['setup.go.folder'] }).click();
+      await toAgentAndStart(page);
+      const expected = d['dash.scope.line'].replace('{root}', 'many-nested').replace('{folders}', 'b').replace('{n}', '3');
+      await expect(page.locator('.dash-scope')).toContainText(expected);
+    });
+
+    test('a GitHub repository with one article folder can retry preview after a failure and continue', async ({ page }) => {
+      const repo = path.join(home, 'solo-blog');
+      await mkdir(path.join(repo, 'posts'), { recursive: true });
+      await writeFile(path.join(repo, 'posts', 'one.md'), '# First\n\nBody.\n');
+      await writeFile(path.join(repo, 'posts', 'two.md'), '# Second\n\nBody.\n');
+      git(home, 'init', '-b', 'main', repo);
+      git(repo, 'config', 'user.name', 'Test Writer');
+      git(repo, 'config', 'user.email', 'writer@example.com');
+      git(repo, 'add', '.');
+      git(repo, 'commit', '-m', 'init');
+
+      let attempts = 0;
+      await page.route('**/api/setup/preview', async route => {
+        if (attempts++ === 0) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'preview down' }) });
+        return route.continue();
+      });
+
+      await whereAndNext(page, 'github', repo);
+      await expect(page.getByRole('heading', { name: d['setup.github.title'] })).toBeVisible();
+      await expect(page.getByRole('radio', { name: 'posts', exact: true })).toBeChecked();
+      await expect(page.getByRole('alert')).toHaveText('preview down');
+      const go = page.getByRole('button', { name: d['setup.go.scope'] });
+      await expect(go).toBeDisabled();
+      const retry = page.getByRole('button', { name: d['action.retry'] });
+      await expect(retry).toBeVisible();
+      await retry.click();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      await expect(page.getByText(say('setup.count', 2), { exact: true })).toBeVisible();
+      expect(attempts).toBe(2);
+      await expect(go).toBeEnabled();
+      await go.click();
+      await toAgentAndStart(page);
+      await expect(page.locator('.q-row')).toHaveCount(2);
+    });
+
+    test('a folder with .md files deeper than three levels warns on the scope screen and on the list', async ({ page }) => {
+      const deep = path.join(home, 'deep-notes');
+      await mkdir(path.join(deep, 'a', 'b', 'c'), { recursive: true });
+      await writeFile(path.join(deep, 'top.md'), '# Top\n\nBody.\n');
+      await writeFile(path.join(deep, 'a', 'b', 'c', 'hidden.md'), '# Hidden\n\nBody.\n');
+      await whereAndNext(page, 'folder', deep);
+      await expect(page.getByRole('heading', { name: d['setup.folder.title'] })).toBeVisible();
+      await expect(page.getByText(d['dash.scope.limitDeep'])).toBeVisible();
+      await page.getByRole('button', { name: d['setup.go.folder'] }).click();
+      await toAgentAndStart(page);
+      await expect(page.locator('.q-row')).toHaveCount(1);
+      await expect(page.locator('.dash-warnings')).toContainText(d['dash.scope.limitDeep']);
+    });
+
     // The desktop app has a folder picker, so the range step can ask the server again ("change", "open as Obsidian").
     // This stands in for it with a picker that answers at once; the folder inspection that follows is what the tests hold.
     async function withPicker(page: Page, folder: string) {

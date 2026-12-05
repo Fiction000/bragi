@@ -412,6 +412,12 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   });
   const keyed = new Map();
   let settingUp = false;
+  let scopeQueue = Promise.resolve();
+  const serializeScope = fn => {
+    const run = scopeQueue.then(fn, fn);
+    scopeQueue = run.catch(() => {});
+    return run;
+  };
   let runsCache = { at: 0, runs: [] };
   const scannedRuns = async () => {
     if (Date.now() - runsCache.at > 3000) runsCache = { at: Date.now(), runs: await listEditorRuns(draftsRoot) };
@@ -457,11 +463,13 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           if (rawPath === '/api/setup/inspect') return response(res, 200, await inspectFolder(folder, { home: setup.home }));
           if (rawPath === '/api/setup/preview') return response(res, 200, await previewScope(folder, body?.scope, { home: setup.home }));
           if (!dashboard || !plainRoot) return response(res, 409, { error: 'Setup needed' });
-          const done = await applyScope({ configFile: setup.configFile, root: plainRoot, scope: body?.scope });
-          scope = done.scope; git = done.git;
-          await syncWorkspace(plainRoot, scope);
-          runsCache = { at: 0, runs: [] }; keyed.clear();
-          return response(res, 200, { scope });
+          return await serializeScope(async () => {
+            const done = await (setup.applyScope ?? applyScope)({ configFile: setup.configFile, root: plainRoot, scope: body?.scope });
+            scope = done.scope; git = done.git;
+            await syncWorkspace(plainRoot, scope);
+            runsCache = { at: 0, runs: [] }; keyed.clear();
+            return response(res, 200, { scope });
+          });
         } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
       }
       if (rawPath === '/api/setup') {

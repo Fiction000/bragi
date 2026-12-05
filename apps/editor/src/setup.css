@@ -66,7 +66,10 @@
 .setup-fm-body{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.setup-fm-body p{flex-basis:100%;margin:0;color:#746E64;font-size:13px}
 .setup-fm-body input{width:200px;height:36px;box-sizing:border-box;border:1px solid #D8D1C5;border-radius:2px;background:#FCFAF6;color:#302D28;padding:0 10px;font:14px 'Noto Sans JP',sans-serif}
 .setup-commit{margin:24px 0 0;font-size:14px;color:#302D28}
+.setup-deeper{margin:12px 0 0}
 .setup-error{margin:16px 0 0;color:#302D28;border-left:0;font-size:13px}
+.setup-error-row{display:flex;align-items:baseline;gap:12px;margin:16px 0 0;flex-wrap:wrap}
+.setup-error-row .setup-error{margin:0}
 
 .setup-foot{position:fixed;left:0;right:0;bottom:0;height:88px;box-sizing:border-box;border-top:1px solid #D8D1C5;background:#F7F4ED;z-index:2}
 .setup-back{position:absolute;left:40px;top:24px;height:40px;padding:0;border:0;background:none;color:#746E64;font-size:14px;cursor:pointer}

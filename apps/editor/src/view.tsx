@@ -496,9 +496,10 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     if (inlineBusyRef.current) return;
     cancelInlineRequest();
     const id = target!.id;
+    const gen = draftGenRef.current;
     if (['dirty', 'failed'].includes(status.current.save) && !await save()) return;
-    // Another article may have been opened while the save was on its way; this finish belongs to the one it started on.
-    if (targetIdRef.current !== id) return;
+    // Another article or a fresh reload of this one may have opened while the save was on its way.
+    if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
     // The previous article's commit result is not this one's; and an answer is only read by the article it was asked for.
     setGitResult(null); dispatch({ type: 'finish' });
     try {
@@ -506,9 +507,9 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       if (!r.ok) throw new Error();
       const result = await r.json();
       setTargets(xs => xs.map(x => x.id === id ? { ...x, finished: true } : x));
-      if (targetIdRef.current !== id) return;
+      if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
       (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; setGitResult(result.writeBack?.git ?? null); dispatch({ type: 'finished' });
-    } catch { if (targetIdRef.current === id) dispatch({ type: 'finishFailed' }); }
+    } catch { if (targetIdRef.current === id && draftGenRef.current === gen) dispatch({ type: 'finishFailed' }); }
   };
   const openServerVersion = async (saveBackup: boolean) => { cancelInlineRequest(); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} await load(target!.id); };
 

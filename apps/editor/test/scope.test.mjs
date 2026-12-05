@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } f
 import os from 'node:os';
 import path from 'node:path';
 import { listScoped, obsidianFolders, folderTree, suggestedFolders, checkScope, MAX_FILES, TREE_CAP } from '../scope.mjs';
+import * as scopeMod from '../scope.mjs';
 import { listMarkdown, syncWorkspace, slugFor } from '../plain.mjs';
 import { createEditorServer } from '../server.mjs';
 import { makeVault, VAULT_FILES } from './fixtures/vault.mjs';
@@ -239,4 +240,47 @@ test('the list of a server without a plain folder (cms mode) has no scope field'
       assert.equal('scope' in body, false);
     } finally { await new Promise(r => server.close(r)); }
   } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('inside handles filesystem roots, trailing separators, siblings, and Windows drive roots', () => {
+  assert.equal(typeof scopeMod.inside, 'function', 'inside is exported from scope.mjs');
+  const { inside } = scopeMod;
+  assert.equal(inside('/', '/a/b', path.posix), true);
+  assert.equal(inside('/', '/', path.posix), true);
+  assert.equal(inside('/a/', '/a/b', path.posix), true);
+  assert.equal(inside('/a', '/a/b', path.posix), true);
+  assert.equal(inside('/a', '/a', path.posix), true);
+  assert.equal(inside('/a', '/ab', path.posix), false);
+  assert.equal(inside('/a/b', '/a', path.posix), false);
+  assert.equal(inside('/a', '/a/..hidden', path.posix), true);
+
+  assert.equal(inside('C:\\', 'C:\\a\\b', path.win32), true);
+  assert.equal(inside('C:\\', 'C:\\', path.win32), true);
+  assert.equal(inside('C:\\a\\', 'C:\\a\\b', path.win32), true);
+  assert.equal(inside('C:\\a', 'C:\\ab', path.win32), false);
+  assert.equal(inside('C:\\', 'D:\\a', path.win32), false);
+  assert.equal(inside('C:\\a', 'C:\\a\\..hidden', path.win32), true);
+});
+
+test('a scoped listing reports when .md files exist deeper than three levels', async () => {
+  const deep = await tmpdir();
+  const deepOnly = await tmpdir();
+  const calm = await tmpdir();
+  try {
+    await put(deep, { 'a.md': 'x', 'l1/l2/b.md': 'x', 'l1/l2/l3/hidden.md': 'x', 'other/c.md': 'x' });
+    assert.equal((await listScoped(deep, { kind: 'folder', folders: ['', 'l1/l2', 'other'] })).limits.deeper, true);
+    assert.equal((await listScoped(deep, { kind: 'folder', folders: ['l1/l2'] })).limits.deeper, true);
+    assert.equal((await listScoped(deep, { kind: 'obsidian', folders: ['l1/l2'] })).limits.deeper, true);
+    assert.equal((await listScoped(deep, { kind: 'folder', folders: ['other'] })).limits.deeper, false);
+
+    await put(deepOnly, { 'a.md': 'x', 'l1/l2/l3/hidden.md': 'x' });
+    assert.equal((await listScoped(deepOnly, { kind: 'folder', folders: [''] })).limits.deeper, true);
+
+    await put(calm, { 'a.md': 'x', 'l1/l2/b.md': 'x', 'l1/l2/assets/pics/none.txt': 'x' });
+    assert.equal((await listScoped(calm, { kind: 'folder', folders: ['', 'l1/l2'] })).limits.deeper, false);
+  } finally {
+    await rm(deep, { recursive: true, force: true });
+    await rm(deepOnly, { recursive: true, force: true });
+    await rm(calm, { recursive: true, force: true });
+  }
 });

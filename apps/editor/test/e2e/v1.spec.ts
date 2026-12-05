@@ -582,3 +582,30 @@ test('a finish that is answered after another article was opened does not finish
   await expect(page.locator('.top .finished-mark')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: '確定しました' })).toHaveCount(0);
 });
+
+test('a finish answered after switching away and back to the same article does not finish the reloaded session', async () => {
+  let open!: () => void, held!: () => void;
+  const gate = new Promise<void>(resolve => { open = resolve; });
+  const arrived = new Promise<void>(resolve => { held = resolve; });
+  await page.route('**/api/drafts/kawazoi/finish', async route => {
+    held(); await gate;
+    const response = await route.fetch();
+    await route.fulfill({ response });
+  });
+  const answer = page.waitForResponse(r => r.url().endsWith('/api/drafts/kawazoi/finish'));
+  await page.getByRole('button', { name: '直し終えた' }).click();
+  await arrived;
+  await page.getByRole('button', { name: /川沿いの帰り道/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /市場のひとこと/ }).click();
+  await expect(page.getByRole('button', { name: /市場のひとこと/ }).first()).toBeVisible();
+  await page.getByRole('button', { name: /市場のひとこと/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /川沿いの帰り道/ }).click();
+  await expect(page.getByRole('button', { name: /川沿いの帰り道/ }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: '直し終えた' })).toBeEnabled();
+  open();
+  await (await answer).body();
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(page.getByRole('button', { name: '直し終えた' }), 'the reloaded session of the same article is not finished by the stale response').toBeEnabled();
+  await expect(page.locator('.top .finished-mark')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '確定しました' })).toHaveCount(0);
+});

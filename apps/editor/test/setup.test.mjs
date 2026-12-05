@@ -314,3 +314,53 @@ test('the setup routes answer 404 when the server was not started for first laun
     } finally { await new Promise(r => server.close(r)); }
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
+
+test('two concurrent /api/setup/scope requests serialize so config and in-memory state stay in sync', async () => {
+  const made = await home();
+  const oldPath = process.env.PATH;
+  process.env.PATH = made.env.PATH;
+  await makeVault(made.vault);
+  let calls = 0, active = 0, maxActive = 0;
+  let req1Wrote, req2Done;
+  const req1AfterWrite = new Promise(resolve => { req1Wrote = resolve; });
+  const req2Finished = new Promise(resolve => { req2Done = resolve; });
+  const wrappedApplyScope = async args => {
+    const n = ++calls;
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    try {
+      const done = await applyScope(args);
+      if (n === 1) {
+        req1Wrote();
+        await Promise.race([req2Finished, new Promise(resolve => setTimeout(resolve, 150))]);
+      }
+      return done;
+    } finally { active -= 1; }
+  };
+  const server = await createEditorServer({
+    port: 0, github: null, taskNotesDir: null, distill: null,
+    setup: { configFile: made.configFile, home: made.home, applyScope: wrappedApplyScope },
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, body) => fetch(origin + url, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) });
+  try {
+    const init = await api('/api/setup', { folder: made.vault, agent: 'claude', scope: { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'] } });
+    assert.equal(init.status, 200);
+    const first = api('/api/setup/scope', { scope: { kind: 'obsidian', folders: ['Drafts'] } });
+    await req1AfterWrite;
+    const second = api('/api/setup/scope', { scope: { kind: 'obsidian', folders: ['Notes/Books'] } }).then(r => { req2Done(); return r; });
+    const [r1, r2] = await Promise.all([first, second]);
+    assert.equal(r1.status, 200);
+    assert.equal(r2.status, 200);
+    const saved = JSON.parse(await readFile(made.configFile, 'utf8'));
+    const list = await (await api('/api/dashboard')).json();
+    assert.deepEqual(saved.scope, { kind: 'obsidian', folders: ['Notes/Books'] });
+    assert.deepEqual(list.scope.folders, saved.scope.folders, 'in-memory scope must match saved config');
+    assert.equal(list.drafts.length, 3);
+    assert.equal(maxActive, 1, 'concurrent scope updates must not overlap');
+  } finally {
+    process.env.PATH = oldPath; delete process.env.BRAGI_AGENT; delete process.env.BRAGI_CLAUDE_BIN;
+    await new Promise(r => server.close(r));
+    await rm(made.tmp, { recursive: true, force: true });
+  }
+});

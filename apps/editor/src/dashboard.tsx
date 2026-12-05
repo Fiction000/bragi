@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import './dashboard.css';
+import ActivityLog from './activity-log';
 import { t, getLang, localeTag, tLabel, type MessageKey } from './i18n';
 import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
@@ -36,7 +37,7 @@ const postArchived = async (slug: string, archived: boolean) => {
 };
 
 // The list is a queue: the author's turn on top, then what agents and CI hold, then anything else. Published and put-away work is folded.
-export default function Dashboard({ onOpen, onCount, onRescope }: { onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void }) {
+export default function Dashboard({ onOpen, onCount, onRescope, activityLog = false }: { onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean }) {
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [loading, setLoading] = useState(true);
@@ -139,6 +140,7 @@ export default function Dashboard({ onOpen, onCount, onRescope }: { onOpen?: (pa
     {scan.scope?.limits && (scan.scope.limits.files || scan.scope.limits.deeper) && <ul className="dash-warnings" role="status">{scan.scope.limits.files && <li>{t('dash.scope.limitFiles')}</li>}{scan.scope.limits.deeper && <li>{t('dash.scope.limitDeep')}</li>}</ul>}
     {scan.warnings.length > 0 && <ul className="dash-warnings" role="status">{scan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
     <footer>{t('dash.loadedAt', { date: new Date(scan.scannedAt).toLocaleString(localeTag()) })}{scan.skippedFiles.length > 0 && t('dash.skipped', { n: scan.skippedFiles.length })}</footer>
+    {activityLog && <ActivityLog />}
   </main>;
 }
 
@@ -147,9 +149,12 @@ const newTab = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKe
 
 // What the list holds, in a line, with the way to change it. The range is the writer's own choice, so it is always said.
 function ScopeLine({ scope, onRescope }: { scope: ScanScope; onRescope?: (scope: RescopeScope) => void }) {
+  const raw = scope.folders ?? [];
+  const tops = new Set(raw.map(f => f.split('/')[0]));
+  const folderSub = scope.kind === 'folder' && raw.length > 0 && raw.every(f => f !== '') && tops.size === 1 ? (raw.length === 1 ? raw[0] : [...tops][0]) : null;
   const named = scope.kind === 'obsidian' || scope.kind === 'github';
-  const folders = (scope.folders ?? []).map(f => (f === '' ? t('dash.scope.top') : f));
-  const list = folders.length > 2 ? t('dash.scope.more', { first: folders[0], n: folders.length - 1 }) : folders.join(t('sep'));
-  const where = named && folders.length ? t('dash.scope.line', { root: scope.root, folders: list, n: scope.count }) : t('dash.scope.whole', { root: scope.root, n: scope.count });
-  return <p className="dash-scope">{where}{scope.frontmatter && t('dash.scope.fm', scope.frontmatter)}{onRescope && <button type="button" className="dash-scope-change" onClick={() => onRescope({ kind: scope.kind!, folders: scope.folders ?? [], ...(scope.frontmatter ? { frontmatter: scope.frontmatter } : {}) })}>{t('dash.scope.change')}</button>}</p>;
+  const folders = raw.map(f => (f === '' ? t('dash.scope.top') : f));
+  const list = folderSub ?? (folders.length > 2 ? t('dash.scope.more', { first: folders[0], n: folders.length - 1 }) : folders.join(t('sep')));
+  const where = (folderSub || (named && folders.length)) ? t('dash.scope.line', { root: scope.root, folders: list, n: scope.count }) : t('dash.scope.whole', { root: scope.root, n: scope.count });
+  return <p className="dash-scope">{where}{scope.frontmatter && t('dash.scope.fm', scope.frontmatter)}{onRescope && <button type="button" className="dash-scope-change" onClick={() => onRescope({ kind: scope.kind!, folders: raw, ...(scope.frontmatter ? { frontmatter: scope.frontmatter } : {}) })}>{t('dash.scope.change')}</button>}</p>;
 }

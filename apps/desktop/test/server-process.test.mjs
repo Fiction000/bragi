@@ -100,6 +100,12 @@ test('the real server starts without a config file (first launch): it creates an
   try {
     assert.equal((await fetch(`http://127.0.0.1:${port}/`)).status, 403);
     assert.deepEqual(JSON.parse(await readFile(configFile, 'utf8')), {});
+    // The activation log starts next to the settings file, and where it is answers only to the app's cookie.
+    const log = path.join(dir, 'new', 'activation.jsonl');
+    assert.deepEqual((await readFile(log, 'utf8')).trim().split('\n').map(line => { const { event, first_run } = JSON.parse(line); return { event, first_run }; }), [{ event: 'app_start', first_run: true }]);
+    const info = `http://127.0.0.1:${port}/api/activity/info`;
+    assert.equal((await fetch(info)).status, 403);
+    assert.deepEqual(await (await fetch(info, { headers: { cookie: 'bragi_desktop=real-token' } })).json(), { enabled: true, path: log, eventCount: 1 });
   } finally { child.kill(); await rm(dir, { recursive: true, force: true }); }
 });
 

@@ -38,6 +38,9 @@ async function launch() {
         entry: serverEntry,
         configFile: path.join(app.getPath('userData'), 'bragi.config.json'),
         token,
+        // The server writes this path into other programs' settings as the way to start Bragi's MCP server; inside a
+        // utility process its own execPath is a helper binary.
+        appExecutable: process.execPath,
       });
     } catch (error) {
       if (!quitting) await showStopped(error.message);

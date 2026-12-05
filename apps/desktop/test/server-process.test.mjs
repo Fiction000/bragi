@@ -147,6 +147,14 @@ test('an error message split inside a multi-byte character is reported whole', a
   await assert.rejects(started, /^Error: 設定を読めません$/);
 });
 
+test('the server is told which executable is the app, for the MCP entry it writes', async () => {
+  const fake = await fakeServer(`process.stderr.write('');
+import { writeFileSync } from 'node:fs'; writeFileSync(process.env.SEEN, process.env.BRAGI_APP_EXECUTABLE ?? ''); ${listening(61237)}`);
+  const seen = path.join(fake.dir, 'seen');
+  const { child } = await startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't', ports: [0], appExecutable: '/Applications/Bragi.app/Contents/MacOS/Bragi', baseEnv: { ...process.env, SEEN: seen } });
+  try { assert.equal(await readFile(seen, 'utf8'), '/Applications/Bragi.app/Contents/MacOS/Bragi'); } finally { child.kill(); await fake.done(); }
+});
+
 test('the app is signed ad hoc as a whole, so a downloaded copy is not reported as damaged', async () => {
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.build.mac.identity, '-');

@@ -23,3 +23,8 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
+      # The MCP server the desktop app ships and registers: bundled here, then registered in a temporary home and asked for
+      # get_context. Electron itself is not downloaded.
+      - run: npm ci --ignore-scripts --prefix apps/desktop
+      - run: npm run bundle --prefix apps/desktop
+      - run: npm run smoke:mcp --prefix apps/desktop

@@ -7,10 +7,10 @@ const NODE_NOTICE = /^\(node:\d+\) |^\(Use `/;
 // fork has the shape of utilityProcess.fork (child_process.fork in tests): it returns an object with stdout, stderr, on('exit') and kill().
 // The server prints its error to stderr and then sets process.exitCode, but a utility process does not exit by itself.
 // So a failure is recognised by what the server writes to stderr (after a short grace period for a late ready line), not only by its exit.
-function attempt({ fork, entry, configFile, token, baseEnv, timeoutMs, graceMs }, port) {
+function attempt({ fork, entry, configFile, token, appExecutable, baseEnv, timeoutMs, graceMs }, port) {
   return new Promise((resolve, reject) => {
     const child = fork(entry, ['--desktop', '--port', String(port)], {
-      env: { ...baseEnv, BRAGI_CONFIG: configFile, BRAGI_DESKTOP_TOKEN: token },
+      env: { ...baseEnv, BRAGI_CONFIG: configFile, BRAGI_DESKTOP_TOKEN: token, ...(appExecutable ? { BRAGI_APP_EXECUTABLE: appExecutable } : {}) },
       stdio: 'pipe',
       serviceName: 'Bragi server',
     });
@@ -48,10 +48,10 @@ function attempt({ fork, entry, configFile, token, baseEnv, timeoutMs, graceMs }
 }
 
 // Tries the fixed port first, so the page origin (and its localStorage) survives restarts; only a busy port moves on to the next one (0: the OS picks).
-async function startServer({ fork, entry, configFile, token, ports = [FIXED_PORT, 0], baseEnv = process.env, timeoutMs = 15000, graceMs = 1000 }) {
+async function startServer({ fork, entry, configFile, token, appExecutable, ports = [FIXED_PORT, 0], baseEnv = process.env, timeoutMs = 15000, graceMs = 1000 }) {
   let last;
   for (const port of ports) {
-    try { return await attempt({ fork, entry, configFile, token, baseEnv, timeoutMs, graceMs }, port); }
+    try { return await attempt({ fork, entry, configFile, token, appExecutable, baseEnv, timeoutMs, graceMs }, port); }
     catch (error) { last = error; if (!error.busy) break; }
   }
   throw last;

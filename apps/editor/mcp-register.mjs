@@ -42,8 +42,9 @@ export function mcpConfigPath(id, { home, env = process.env, platform = process.
   return clientOf(id).file({ join, isAbsolute, home, env, platform });
 }
 
-// macOS runs a quarantined app from a random read-only copy, and the disk image goes away when ejected.
-const temporary = (command, platform) => platform === 'darwin' && (command.includes('/AppTranslocation/') || /^\/Volumes\/Bragi \d/.test(command));
+// macOS runs a quarantined app from a random read-only copy, and the disk image (mounted as Bragi, with or without the
+// version) goes away when ejected.
+const temporary = (command, platform) => platform === 'darwin' && (command.includes('/AppTranslocation/') || /^\/Volumes\/Bragi(?: \d[^/]*)?(?:\/|$)/.test(command));
 
 /**
  * How an MCP client starts Bragi's server. The desktop app is its own Node (ELECTRON_RUN_AS_NODE) and ships the bundled
@@ -76,7 +77,7 @@ async function readConfig(file) {
   } catch (error) { throw fail('read', `Cannot read ${file}: ${error.message}`); }
   if (raw === null) return { target, raw, mode, data: {} };
   let data;
-  try { data = JSON.parse(raw.replace(/^﻿/, '')); } catch (error) { throw fail('parse', `${file} is not valid JSON: ${error.message}`); }
+  try { data = JSON.parse(raw.replace(/^\ufeff/, '')); } catch (error) { throw fail('parse', `${file} is not valid JSON: ${error.message}`); }
   if (!isObject(data) || (data.mcpServers !== undefined && !isObject(data.mcpServers))) throw fail('shape', `${file} does not hold the settings object expected`);
   return { target, raw, mode, data };
 }

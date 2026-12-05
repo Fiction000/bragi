@@ -25,29 +25,36 @@ export default function Connect() {
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<ClientId | null>(null);
   const busyRef = useRef(false);
+  // A registration starts a new generation and ends it: a read of the state sent before either moment may describe the
+  // files before the write, so its answer is not shown.
+  const generation = useRef(0);
   // What the last press said, per client: success or the reason it was refused.
   const [said, setSaid] = useState<Partial<Record<ClientId, { ok: boolean; text: string }>>>({});
   useEffect(() => {
     let live = true; setLoading(true);
-    getJson<Status>('/api/mcp', b => Array.isArray(b.clients)).then(body => { if (live) { setStatus(body); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); }).finally(() => { if (live) setLoading(false); });
+    const asked = generation.current, current = () => live && asked === generation.current;
+    getJson<Status>('/api/mcp', b => Array.isArray(b.clients)).then(body => { if (current()) { setStatus(body); setFailure(null); } }).catch(e => { if (current()) setFailure(failureOf(e)); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [attempt]);
-  if (!status) return <main className="dash connect" aria-busy={!failure || undefined}><h1>{t('connect.title')}</h1>{failure ? <LoadError what={t('connect.what')} failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /> : <Loading />}</main>;
-  const recheck = () => { setSaid({}); setAttempt(n => n + 1); };
+  // `loading` is set with the request for a new read, so no frame in between offers the buttons.
+  const reload = () => { setLoading(true); setAttempt(n => n + 1); };
+  if (!status) return <main className="dash connect" aria-busy={!failure || undefined}><h1>{t('connect.title')}</h1>{failure ? <LoadError what={t('connect.what')} failure={failure} retrying={loading} onRetry={reload} /> : <Loading />}</main>;
+  const recheck = () => { setSaid({}); reload(); };
   const register = async (id: ClientId) => {
     if (busyRef.current) return;
-    busyRef.current = true; setBusy(id); setSaid(s => ({ ...s, [id]: undefined }));
+    busyRef.current = true; generation.current++; setBusy(id); setSaid(s => ({ ...s, [id]: undefined }));
     try {
       const response = await fetch('/api/mcp/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client: id }) });
       const body = await response.json().catch(() => ({}));
+      generation.current++;
       if (response.ok) {
         setStatus(s => s && { ...s, clients: s.clients.map(c => (c.id === id ? body as Client : c)) });
         setSaid(s => ({ ...s, [id]: { ok: true, text: t(`connect.done.${id}`) } }));
       } else {
         setSaid(s => ({ ...s, [id]: { ok: false, text: reason(body.code, body.error || String(response.status)) } }));
-        setAttempt(n => n + 1);
+        reload();
       }
-    } catch (e) { setSaid(s => ({ ...s, [id]: { ok: false, text: (e as Error).message } })); }
+    } catch (e) { generation.current++; setSaid(s => ({ ...s, [id]: { ok: false, text: (e as Error).message } })); }
     finally { busyRef.current = false; setBusy(null); }
   };
   return <main className="dash connect">
@@ -68,7 +75,7 @@ export default function Connect() {
         </div>
         {c.state === 'error'
           ? <button type="button" className="btn-secondary" disabled={loading || busy !== null} onClick={recheck}>{t('connect.recheck')}</button>
-          : <button type="button" className={c.state === 'current' ? 'btn-secondary' : 'btn-ink'} disabled={busy !== null || status.blocked !== null} onClick={() => void register(c.id)}>{t(busy === c.id ? 'connect.writing' : ACTION[c.state])}</button>}
+          : <button type="button" className={c.state === 'current' ? 'btn-secondary' : 'btn-ink'} disabled={loading || busy !== null || status.blocked !== null} onClick={() => void register(c.id)}>{t(busy === c.id ? 'connect.writing' : ACTION[c.state])}</button>}
       </li>;
     })}</ul>
     {failure && <p className="connect-problem" role="alert">{failure.detail}</p>}

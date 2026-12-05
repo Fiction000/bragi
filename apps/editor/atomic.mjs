@@ -9,16 +9,25 @@ export async function syncDir(dir) {
   try { await handle.sync(); } finally { await handle.close(); }
 }
 
-export async function atomicWrite(file, contents) {
+// `mode` keeps the permissions of a file that is not Bragi's own. `beforeRename` runs with the new contents ready; if it
+// throws, the old file stays and the temporary one is removed.
+export async function atomicWrite(file, contents, { mode = null, beforeRename } = {}) {
   const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   const handle = await fs.open(temp, 'wx', 0o600);
   try {
-    await handle.writeFile(contents);
-    await handle.sync();
-  } finally {
-    await handle.close();
+    try {
+      await handle.writeFile(contents);
+      if (mode !== null) await handle.chmod(mode);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await beforeRename?.();
+    await fs.rename(temp, file);
+  } catch (error) {
+    await fs.rm(temp, { force: true });
+    throw error;
   }
-  await fs.rename(temp, file);
   await syncDir(path.dirname(file));
 }
 

@@ -1,6 +1,7 @@
 import http from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAccessVerifier } from './access.mjs';
@@ -11,6 +12,7 @@ import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { checkOrigin, originPath, reopen, serialized, slugFor, syncWorkspace, writeBack } from './plain.mjs';
 import { commitFile } from './git.mjs';
+import { mcpLaunch, mcpRegister, mcpStatus } from './mcp-register.mjs';
 import { applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, setupFacts } from './setup.mjs';
 import { distillFromEnv, judgmentsProposalsDir, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
@@ -442,7 +444,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     }
     try {
       const rawPath = req.url.split('?')[0];
-      if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(setup && plainRoot ? { rescope: true } : {}), ...(plainRoot ? { plain: true } : {}) });
+      if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(setup && dashboard ? { mcp: true } : {}), ...(setup && plainRoot ? { rescope: true } : {}), ...(plainRoot ? { plain: true } : {}) });
       // First launch (desktop): until a folder is chosen, the setup API is the only one that answers.
       // The range screens read the folder (inspect, preview) and, once set up, change the range; none of them writes outside the settings.
       if (rawPath.startsWith('/api/setup/')) {
@@ -488,6 +490,16 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         } finally { settingUp = false; }
       }
       if (setup && !dashboard && (rawPath.startsWith('/api/') || /^\/r\/[^/]+\/api\//.test(rawPath))) return response(res, 409, { error: 'Setup needed' });
+      // "Connect your agent": the desktop app only. A server started with flags (server mode) has no such API.
+      if (rawPath === '/api/mcp' || rawPath.startsWith('/api/mcp/')) {
+        if (!setup || (rawPath !== '/api/mcp' && rawPath !== '/api/mcp/register')) return response(res, 404, { error: 'Not found' });
+        if (req.method !== (rawPath === '/api/mcp' ? 'GET' : 'POST')) return response(res, 405, { error: 'Method not allowed' });
+        const options = { home: setup.home ?? os.homedir(), env: setup.env ?? process.env, launch: mcpLaunch({ configFile: setup.configFile, here: root, env: setup.env ?? process.env }) };
+        if (req.method === 'GET') return response(res, 200, await mcpStatus(options));
+        const body = await readBody(req);
+        try { return response(res, 200, await mcpRegister(body?.client, options)); }
+        catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
+      }
       if (req.method === 'GET' && rawPath === '/api/dashboard') {
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });
         let listing = null;

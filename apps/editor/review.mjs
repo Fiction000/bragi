@@ -166,9 +166,10 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     }
     return latest;
   };
-  // review_ready is logged once per session, after the session that says so has been saved.
+  // review_ready is logged once per started review, after the session that says so has been saved.
   let ready = null;
   const refreshState = async latest => {
+    ready = null;
     const wasValid = latest.result?.state === 'valid';
     const next = await refreshSessionState(latest);
     if (activity && !wasValid && next.result?.state === 'valid' && !next.readyLogged) { next.readyLogged = true; ready = next.result.findings.length; }
@@ -211,7 +212,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       // A retry starts a fresh conversation, so an agent that replays history does not see the failed answer.
       const retryKey = attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-a${attempt}`;
       const launched = await agent.start({ input: reviewInput(withJudgments(instruction, brief), section), idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: retryKey });
-      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: retryKey, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, judgments: brief.count, createdAt: latest.createdAt ?? new Date().toISOString() };
+      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: retryKey, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, readyLogged: false, judgments: brief.count, createdAt: latest.createdAt ?? new Date().toISOString() };
     }, initial);
     noteReady();
     if (responseStatus === 202) {
@@ -261,6 +262,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     const noteDiscarded = () => { for (let i = 0; i < discarded; i++) activity?.record('finding_discard'); };
     if (body.discardAll === true) {
       session = await updateReviewSession(runDir, targetId, id, latest => {
+        discarded = 0;
         latest.status = 'discarded';
         const open = (latest.result?.findings ?? []).filter(item => !latest.decisions.some(decision => decision.findingId === item.finding_id));
         latest.decisions.push(...open.map(item => ({ findingId: item.finding_id, action: 'discarded', at: new Date().toISOString() })));
@@ -272,6 +274,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     }
     if (!session.result?.findings?.some(item => item.finding_id === body.findingId)) return send(res, 404, { error: 'Finding unavailable' });
     session = await updateReviewSession(runDir, targetId, id, latest => {
+      discarded = 0;
       if (!latest.result?.findings?.some(item => item.finding_id === body.findingId) || latest.decisions.some(item => item.findingId === body.findingId)) return latest;
       latest.decisions.push({ findingId: body.findingId, action: 'discarded', at: new Date().toISOString() });
       discarded = 1;

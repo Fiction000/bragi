@@ -18,7 +18,7 @@ export default function ActivityLog() {
       const r = await fetch('/api/activity/info');
       if (!r.ok) throw new Error();
       setInfo(await r.json());
-    } catch { setFailed(true); }
+    } catch { setInfo(null); setFailed(true); }
   };
   const copy = async (path: string) => {
     // Without clipboard access the path stays on screen to select by hand.

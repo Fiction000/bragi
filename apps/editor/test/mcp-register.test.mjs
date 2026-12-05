@@ -125,12 +125,22 @@ for (const client of CLIENTS) {
 }
 
 test('a file saved with a byte order mark is read and kept', async () => {
-  await withHome(async ({ ctx }) => {
-    const file = mcpConfigPath('claude-desktop', ctx);
-    await put(file, '\ufeff{"keep":true}');
-    await mcpRegister('claude-desktop', ctx);
-    assert.equal((await json(file)).keep, true);
-  });
+  for (const client of CLIENTS) {
+    await withHome(async ({ ctx }) => {
+      const file = mcpConfigPath(client, ctx);
+      await put(file, '\ufeff{"keep":true}');
+      assert.equal((await stateOf(ctx, client)).state, 'absent');
+      assert.equal((await mcpRegister(client, ctx)).state, 'current');
+      assert.equal((await json(file)).keep, true);
+    });
+  }
+});
+
+// An invisible character in the source is lost by tools and unreadable in a diff.
+test('the byte order mark is written as an escape in the source', async () => {
+  const source = await readFile(new URL('../mcp-register.mjs', import.meta.url), 'utf8');
+  assert.ok(!source.includes(String.fromCharCode(0xfeff)), 'a literal U+FEFF is in the source');
+  assert.ok(source.includes('replace(/^\\ufeff/'), 'the escape is missing');
 });
 
 test('a settings path that is a folder is reported as unreadable', async () => {
@@ -209,10 +219,12 @@ test('how the server is started: the app executable as Node in the desktop app, 
     assert.deepEqual(checkout.env, { BRAGI_CONFIG: path.resolve('bragi.config.json') });
 
     assert.equal(mcpLaunch({ configFile: '/c.json', here: path.join(home, 'nothing', 'here'), env: {}, execPath: '/node', electron: false }).blocked, 'noServer');
-    for (const command of ['/private/var/folders/ab/T/AppTranslocation/1-2/d/Bragi.app/Contents/MacOS/Bragi', '/Volumes/Bragi 0.1.0-arm64/Bragi.app/Contents/MacOS/Bragi']) {
+    for (const command of ['/private/var/folders/ab/T/AppTranslocation/1-2/d/Bragi.app/Contents/MacOS/Bragi', '/Volumes/Bragi 0.1.0-arm64/Bragi.app/Contents/MacOS/Bragi', '/Volumes/Bragi/Bragi.app/Contents/MacOS/Bragi']) {
       assert.equal(mcpLaunch({ configFile: '/c.json', here: bundle, env: { BRAGI_APP_EXECUTABLE: command }, execPath: '/helper', electron: true, platform: 'darwin' }).blocked, 'temporary', command);
     }
-    assert.equal(mcpLaunch({ configFile: '/c.json', here: bundle, env: { BRAGI_APP_EXECUTABLE: '/Volumes/Work/Applications/Bragi.app/Contents/MacOS/Bragi' }, execPath: '/helper', electron: true, platform: 'darwin' }).blocked, null);
+    for (const command of ['/Applications/Bragi.app/Contents/MacOS/Bragi', '/Volumes/Work/Applications/Bragi.app/Contents/MacOS/Bragi', '/Volumes/BragiWork/Bragi.app/Contents/MacOS/Bragi', '/Volumes/Bragi Backup/Applications/Bragi.app/Contents/MacOS/Bragi', '/Volumes/Work/Volumes/Bragi/Bragi.app/Contents/MacOS/Bragi']) {
+      assert.equal(mcpLaunch({ configFile: '/c.json', here: bundle, env: { BRAGI_APP_EXECUTABLE: command }, execPath: '/helper', electron: true, platform: 'darwin' }).blocked, null, command);
+    }
   });
 });
 

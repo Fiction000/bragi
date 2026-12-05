@@ -1,7 +1,7 @@
 // "Connect your agent", in Japanese and in English, against the server started the way the desktop app starts it, in a
 // temporary home: one press registers, it stays registered after a reload, pressing again changes nothing, a broken file
 // is shown and left alone. The same build started with flags (server mode) has no entry point and no API.
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -115,6 +115,128 @@ for (const lang of ['ja', 'en'] as const) {
       await row.getByRole('button', { name: d['connect.register'] }).click();
       await expect(row.getByRole('alert')).toHaveText(d['connect.err.shape']);
       expect(await readFile(file, 'utf8')).toBe('[1]');
+    });
+
+    // A read of the state that the test holds: it is answered by the server at once (so it describes that moment) and
+    // reaches the page only when released.
+    async function holdNextRead(page: Page, change: (body: any) => void = () => {}) {
+      let release!: () => void, arrived!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; }), held = new Promise<void>(resolve => { arrived = resolve; });
+      await page.route('**/api/mcp', async route => {
+        const response = await route.fetch(), body = await response.json();
+        change(body);
+        arrived();
+        await gate;
+        await route.fulfill({ response, json: body });
+      }, { times: 1 });
+      return { held, async release() { const delivered = page.waitForResponse('**/api/mcp'); release(); await (await delivered).finished(); } };
+    }
+    async function twoRows(page: Page) {
+      await desktop();
+      const broken = path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+      const other = process.platform === 'darwin' ? broken : process.platform === 'win32' ? path.join(home, 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json') : path.join(home, '.config', 'Claude', 'claude_desktop_config.json');
+      await mkdir(path.dirname(other), { recursive: true });
+      await writeFile(other, '{ broken');
+      await page.goto(`${origin}/?lang=${lang}#/connect`);
+      const code = page.locator('li[data-client="claude-code"]'), app = page.locator('li[data-client="claude-desktop"]');
+      await expect(app.locator('.connect-state')).toHaveText(d['connect.state.error']);
+      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.absent']);
+      return { code, app, other, register: code.getByRole('button'), recheck: app.getByRole('button', { name: d['connect.recheck'] }) };
+    }
+    // Runs the button's own handler even while the button is disabled, so the order of answers can be tested apart from
+    // what the screen lets a person press.
+    const invoke = (button: Locator) => button.evaluate(element => {
+      const props = Object.keys(element).find(key => key.startsWith('__reactProps$'))!;
+      (element as any)[props].onClick();
+    });
+
+    test('register waits while the state is being read again', async ({ page }) => {
+      const { register, recheck } = await twoRows(page);
+      await expect(register).toBeEnabled();
+      const read = await holdNextRead(page);
+      await recheck.click();
+      await read.held;
+      await expect(register).toBeDisabled();
+      await read.release();
+      await expect(register).toBeEnabled();
+    });
+
+    test('register waits while the state is read after a refused press', async ({ page }) => {
+      await desktop();
+      await page.goto(`${origin}/?lang=${lang}#/connect`);
+      const code = page.locator('li[data-client="claude-code"]'), app = page.locator('li[data-client="claude-desktop"]');
+      await expect(app.getByRole('button', { name: d['connect.register'] })).toBeEnabled();
+      await writeFile(path.join(home, '.claude.json'), '[1]');
+      const read = await holdNextRead(page);
+      // Every drawing of the page from the refusal until the new read is answered: the other button is never offered.
+      await page.evaluate(() => {
+        const seen = window as unknown as { offered: boolean };
+        seen.offered = false;
+        new MutationObserver(() => {
+          if (document.querySelector('li[data-client="claude-code"] [role=alert]') && !document.querySelector<HTMLButtonElement>('li[data-client="claude-desktop"] button')!.disabled) seen.offered = true;
+        }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+      });
+      await code.getByRole('button').click();
+      await read.held;
+      await expect(code.getByRole('alert')).toHaveText(d['connect.err.shape']);
+      await expect(app.getByRole('button', { name: d['connect.register'] })).toBeDisabled();
+      expect(await page.evaluate(() => (window as unknown as { offered: boolean }).offered)).toBe(false);
+      await read.release();
+      await expect(app.getByRole('button', { name: d['connect.register'] })).toBeEnabled();
+    });
+
+    test('an older read that arrives after a registration does not undo it', async ({ page }) => {
+      const { code, register, recheck } = await twoRows(page);
+      const read = await holdNextRead(page);
+      await recheck.click();
+      await read.held;
+      await invoke(register);
+      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.current']);
+      await read.release();
+      await expect(recheck).toBeEnabled();
+      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.current']);
+    });
+
+    // Marked so that applying the held read would show: the broken row would read as not registered.
+    const marked = (body: any) => { body.clients[1] = { ...body.clients[1], state: 'absent', code: undefined }; };
+    async function holdRegistration(page: Page) {
+      let finish!: () => void;
+      const gate = new Promise<void>(resolve => { finish = resolve; });
+      await page.route('**/api/mcp/register', async route => { await gate; await route.continue(); });
+      return () => finish();
+    }
+
+    test('a read that arrives while a registration is running is dropped', async ({ page }) => {
+      const { code, app, register, recheck } = await twoRows(page);
+      const finish = await holdRegistration(page);
+      const read = await holdNextRead(page, marked);
+      await recheck.click();
+      await read.held;
+      await invoke(register);
+      await expect(register).toHaveText(d['connect.writing']);
+      await read.release();
+      // Nothing on the screen marks a dropped answer, so the page gets time to handle it before the registration ends.
+      await page.waitForTimeout(300);
+      await expect(app.locator('.connect-state')).toHaveText(d['connect.state.error']);
+      finish();
+      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.current']);
+      await expect(app.locator('.connect-state')).toHaveText(d['connect.state.error']);
+    });
+
+    test('a read started while a registration is running is dropped when it arrives after it', async ({ page }) => {
+      const { code, app, register, recheck } = await twoRows(page);
+      const finish = await holdRegistration(page);
+      await register.click();
+      await expect(register).toHaveText(d['connect.writing']);
+      const read = await holdNextRead(page, marked);
+      await invoke(recheck);
+      await read.held;
+      finish();
+      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.current']);
+      await read.release();
+      await expect(recheck).toBeEnabled();
+      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.current']);
+      await expect(app.locator('.connect-state')).toHaveText(d['connect.state.error']);
     });
 
     test('on a phone the tab and the page fit', async ({ page }) => {

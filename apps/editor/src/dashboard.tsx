@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import './dashboard.css';
+import ActivityLog from './activity-log';
 import { t, getLang, localeTag, tLabel, type MessageKey } from './i18n';
 import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
@@ -36,7 +37,7 @@ const postArchived = async (slug: string, archived: boolean) => {
 };
 
 // The list is a queue: the author's turn on top, then what agents and CI hold, then anything else. Published and put-away work is folded.
-export default function Dashboard({ onOpen, onCount, onRescope }: { onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void }) {
+export default function Dashboard({ onOpen, onCount, onRescope, activityLog = false }: { onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean }) {
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [loading, setLoading] = useState(true);
@@ -139,6 +140,7 @@ export default function Dashboard({ onOpen, onCount, onRescope }: { onOpen?: (pa
     {scan.scope?.limits && (scan.scope.limits.files || scan.scope.limits.deeper) && <ul className="dash-warnings" role="status">{scan.scope.limits.files && <li>{t('dash.scope.limitFiles')}</li>}{scan.scope.limits.deeper && <li>{t('dash.scope.limitDeep')}</li>}</ul>}
     {scan.warnings.length > 0 && <ul className="dash-warnings" role="status">{scan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
     <footer>{t('dash.loadedAt', { date: new Date(scan.scannedAt).toLocaleString(localeTag()) })}{scan.skippedFiles.length > 0 && t('dash.skipped', { n: scan.skippedFiles.length })}</footer>
+    {activityLog && <ActivityLog />}
   </main>;
 }
 

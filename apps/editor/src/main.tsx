@@ -23,6 +23,7 @@ function Root() {
   const [refresh, setRefresh] = useState(0);
   const [rescope, setRescope] = useState<Scope | null>(null);
   const [canRescope, setCanRescope] = useState(false);
+  const [activityLog, setActivityLog] = useState(false);
   const [counts, setCounts] = useState<Counts>({});
   const [page, setPage] = useState(location.hash);
   const [pathname, setPathname] = useState(location.pathname);
@@ -49,7 +50,7 @@ function Root() {
   const editorRoute = pathname.startsWith('/r/');
   useEffect(() => {
     if (editorRoute || dashboard !== undefined) return;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); setSetup(Boolean(m.setup)); setCanRescope(Boolean(m.rescope)); });
+    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); setSetup(Boolean(m.setup)); setCanRescope(Boolean(m.rescope)); setActivityLog(Boolean(m.activity)); });
   }, [editorRoute, dashboard]);
   // An editor opened directly still shows the tabs. This check only decides the tabs: on failure it shows none and
   // tries again on the next navigation; it never settles `dashboard`, so the list keeps its own check and recovery.
@@ -110,7 +111,7 @@ function Root() {
   if (dashboard && !editorRoute && page === '#/proposals') return <>{shell}<Proposals onChanged={refreshCounts} /></>;
   return <>
     {shell}
-    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} onOpen={navigate} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} /></div>}
+    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} onOpen={navigate} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} /></div>}
     {editorRoute && <App key={pathname} onBack={() => navigate('/')} onOpen={navigate} />}
   </>;
 }

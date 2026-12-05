@@ -310,6 +310,18 @@ An adopted candidate becomes a ledger file; a decision you no longer want is ret
 
 In the plain layout every `.md` in the folder (three levels deep, at most 500; dot folders and `node_modules` skipped) is an article. Bragi keeps its own state in `<folder>/.bragi/`: one run per version under `runs/`, the ledger, the candidates, and `backups/`. Your file is written only when you finish, after a copy of the old file goes to `backups/`; if the file changed elsewhere since the version started, it is left alone and the next list opens the change as a new version. Decisions in the ledger that apply to an article are added to the in-editor agent's prompt, and the review panel says how many.
 
+#### Activation log
+
+The desktop app (`--desktop`) writes the time of each step to `activation.jsonl` next to `bragi.config.json` (the app's `userData` folder), so changing the writing folder keeps one log. Nothing is sent anywhere. A line holds a random install id, a sequence number, a time, the event name and, where the event has them, counts and fixed choices (`apps/editor/activity.mjs` lists every one). Paths, folder names, titles, article text, an agent's words and keys are not written. The list screen shows where the file is. A server started without `--desktop` writes no log unless `--activity-log <file>` is given, and never serves it.
+
+Testers hand over the file, and the summary is computed from the files alone:
+
+```sh
+node apps/editor/scripts/activation-median.mjs tester1.jsonl tester2.jsonl   # add --json for machine reading
+```
+
+Activation is: app start, setup, a first request to the agent, a first adopted candidate, then a request that carries an adopted decision, in that order. The log does not name articles, so it cannot tell whether that last request was on a different article.
+
 ### Behind Cloudflare Access
 
 `--public-host <name>` makes the server also answer for that hostname (for example through a Cloudflare Tunnel to the loopback port). It must come with `--access-team <team>.cloudflareaccess.com`, `--access-aud <application AUD>` and one or more `--access-email <owner>`; without them the server does not start. Every request with that Host needs a `Cf-Access-Jwt-Assertion` signed by the team (RS256, keys from `/cdn-cgi/access/certs`), for that AUD, unexpired, from a listed email; service tokens are refused. Writes also need `Origin: https://<name>`. Requests to `127.0.0.1` keep working.

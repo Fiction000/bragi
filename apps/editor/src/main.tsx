@@ -8,6 +8,7 @@ import App from './view';
 import Dashboard from './dashboard';
 import Ledger from './ledger';
 import Proposals from './proposals';
+import Connect from './connect';
 import Setup, { type Scope } from './setup';
 import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
@@ -20,6 +21,7 @@ function Root() {
   const [dashboard, setDashboard] = useState<boolean>();
   const [ledger, setLedger] = useState(false);
   const [setup, setSetup] = useState(false);
+  const [mcp, setMcp] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [rescope, setRescope] = useState<Scope | null>(null);
   const [canRescope, setCanRescope] = useState(false);
@@ -49,19 +51,20 @@ function Root() {
   const editorRoute = pathname.startsWith('/r/');
   useEffect(() => {
     if (editorRoute || dashboard !== undefined) return;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); setSetup(Boolean(m.setup)); setCanRescope(Boolean(m.rescope)); });
+    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); setSetup(Boolean(m.setup)); setCanRescope(Boolean(m.rescope)); setMcp(Boolean(m.mcp)); });
   }, [editorRoute, dashboard]);
   // An editor opened directly still shows the tabs. This check only decides the tabs: on failure it shows none and
   // tries again on the next navigation; it never settles `dashboard`, so the list keeps its own check and recovery.
-  const [shellMode, setShellMode] = useState<{ dashboard: boolean; ledger: boolean }>();
+  const [shellMode, setShellMode] = useState<{ dashboard: boolean; ledger: boolean; mcp: boolean }>();
   useEffect(() => {
     if (!editorRoute || dashboard !== undefined || shellMode) return;
     let live = true;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : Promise.reject())).then(m => { if (live) setShellMode({ dashboard: Boolean(m.dashboard), ledger: Boolean(m.ledger) }); }).catch(() => {});
+    fetch('/api/mode').then(r => (r.ok ? r.json() : Promise.reject())).then(m => { if (live) setShellMode({ dashboard: Boolean(m.dashboard), ledger: Boolean(m.ledger), mcp: Boolean(m.mcp) }); }).catch(() => {});
     return () => { live = false; };
   }, [editorRoute, dashboard, shellMode, pathname]);
   const showShell = dashboard ?? shellMode?.dashboard ?? false;
   const ledgerTabs = dashboard !== undefined ? ledger : Boolean(shellMode?.ledger);
+  const connectTab = dashboard !== undefined ? mcp : Boolean(shellMode?.mcp);
   // Tab counts for the ledger and the proposals are cheap file reads; refresh them on every page change and after a change there.
   // A late answer from an earlier page is dropped, and a failed read keeps the last good number.
   const [countTick, setCountTick] = useState(0);
@@ -105,9 +108,10 @@ function Root() {
   if (rescope && !editorRoute) return <Setup rescope={rescope} onCancel={() => setRescope(null)} onDone={() => { setRescope(null); setRefresh(n => n + 1); }} />;
   if (setup && !editorRoute) return <Setup onDone={() => { setSetup(false); setDashboard(undefined); }} />;
   if (dashboard === false && !editorRoute) return <App />;
-  const shell = showShell && <Shell current={editorRoute ? null : tabOf(page)} counts={counts} ledger={ledgerTabs} inEditor={editorRoute} go={go} />;
+  const shell = showShell && <Shell current={editorRoute ? null : tabOf(page) === 'connect' && !connectTab ? 'drafts' : tabOf(page)} counts={counts} ledger={ledgerTabs} connect={connectTab} inEditor={editorRoute} go={go} />;
   if (dashboard && !editorRoute && page === '#/ledger') return <>{shell}<Ledger onChanged={refreshCounts} /></>;
   if (dashboard && !editorRoute && page === '#/proposals') return <>{shell}<Proposals onChanged={refreshCounts} /></>;
+  if (dashboard && mcp && !editorRoute && page === '#/connect') return <>{shell}<Connect /></>;
   return <>
     {shell}
     {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} onOpen={navigate} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} /></div>}

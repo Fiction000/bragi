@@ -148,7 +148,7 @@ test('desktop mode logs the activation path in order, and nothing of the writing
       { event: 'finding_discard' },
       { event: 'finding_discard' },
       { event: 'finish' },
-      { event: 'judgments_ready', candidates: 2, recurrence: 0, pairs: log.find(r => r.event === 'judgments_ready')?.pairs },
+      { event: 'judgments_ready', candidates: 2, recurrence: 0, pairs: 1 },
       { event: 'candidate_adopt', scope: 'global', kind: 'phrasing', from: 'finish' },
       { event: 'candidate_reject', scope: 'global', kind: 'structure', from: 'proposals' },
       { event: 'app_start', first_run: false },
@@ -166,6 +166,33 @@ test('desktop mode logs the activation path in order, and nothing of the writing
     assert.ok([...text].every(c => c.charCodeAt(0) < 128), 'no Japanese text at all');
     for (const name of [os.hostname(), path.basename(tmp), os.userInfo().username]) assert.ok(name.length < 3 || !text.includes(name), 'no host, user or folder name');
     assert.ok(!(await readdir(path.join(folder, '.bragi'))).some(name => name.startsWith('activation')), 'nothing is logged inside the writing folder');
+  } finally { await server.stop(); await new Promise(r => agent.server.close(r)); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a review started again after a discard logs its own review_ready, once; a talk turn in it does not add one', async () => {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-flow-')));
+  const agent = await fakeAnthropic();
+  const folder = path.join(tmp, 'notes'), data = path.join(tmp, 'userData');
+  await mkdir(folder);
+  await writeFile(path.join(folder, 'one.md'), '# ZZTITLE\n\n## H\n\nZZBODY-alpha。\n');
+  const server = await startServer(['--desktop', '--port', '0'], childEnv({ HOME: tmp, BRAGI_CONFIG: path.join(data, 'bragi.config.json'), BRAGI_ANTHROPIC_API_KEY: 'fake', BRAGI_ANTHROPIC_BASE_URL: agent.url }));
+  try {
+    const api = client(server.origin);
+    assert.equal((await api.post('/api/setup', { folder, agent: 'anthropic' })).status, 200);
+    const one = await openArticle(api, 'ZZTITLE');
+    const events = async () => (await rows(path.join(data, 'activation.jsonl'))).map(r => r.event).filter(e => e.startsWith('review_') || e === 'finding_discard');
+    const first = await reviewSection(api, one);
+    await first.read();
+    assert.deepEqual(await events(), ['review_start', 'review_ready']);
+    assert.equal((await api.post(`${one.base}/reviews/${first.id}/discard?${first.q}`, { discardAll: true })).status, 200);
+    const second = await reviewSection(api, one);
+    assert.equal(second.id, first.id, 'the same section is the same session');
+    await Promise.all([second.read(), second.read(), second.read()]);
+    const twice = ['review_start', 'review_ready', 'finding_discard', 'review_start', 'review_ready'];
+    assert.deepEqual(await events(), twice);
+    assert.equal((await api.post(`${one.base}/reviews/${second.id}/talk?${second.q}`, { message: 'ZZTALK' })).status, 202);
+    await until(second.read, s => s.result?.state === 'valid');
+    assert.deepEqual(await events(), twice);
   } finally { await server.stop(); await new Promise(r => agent.server.close(r)); await rm(tmp, { recursive: true, force: true }); }
 });
 

@@ -71,6 +71,11 @@ for (const lang of ['ja', 'en'] as const) {
     await page.setViewportSize({ width: 375, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
     await page.screenshot({ path: path.join(process.env.WLE_EVIDENCE_DIR ?? 'test-results/evidence', `activity-log-${lang}-phone.png`), fullPage: true });
+    // A later look that fails shows only the failure, not the earlier answer beside it.
+    await page.route('**/api/activity/info', route => route.fulfill({ status: 500, body: '{}' }));
+    await page.getByRole('button', { name: WORDS[lang].open }).click();
+    await expect(page.getByTestId('activity-log').getByRole('alert')).toBeVisible();
+    await expect(page.getByTestId('activity-path')).toHaveCount(0);
   });
 
   test(`desktop (${lang}): in the shell the button asks the app to show the file, and shows the path if that fails`, async ({ page }) => {

@@ -11,6 +11,7 @@ export type EditorMenuProps = {
   showList: boolean;
   finishBlocked: boolean;
   onSwitch: () => void;
+  onHeadings: () => void;
   onSearch: () => void;
   onReview: () => void;
   onSuggestions: () => void;
@@ -24,6 +25,7 @@ export default function EditorMenu(p: EditorMenuProps) {
   return <nav className="mobile-editor-menu" aria-label={t('menu.aria')}>
     <div className="menu-version"><small>{t('menu.version')}</small><p>{p.version}</p></div>
     <button type="button" onClick={p.onSwitch}>{t('menu.switch')}<span className="menu-chevron" aria-hidden="true">›</span></button>
+    <button type="button" disabled={p.finished} onClick={p.onHeadings}>{t('headings.title')}<kbd aria-hidden="true">⌘⇧O</kbd></button>
     <button type="button" disabled={p.readonly || p.finished} onClick={p.onSearch}>{t('search.title')}<kbd aria-hidden="true">⌘⇧H</kbd></button>
     <button type="button" disabled={p.finished} onClick={p.onReview}>{t('menu.review')}</button>
     {p.pendingSuggestions !== null && <button type="button" disabled={p.finished} onClick={p.onSuggestions}>{t('suggestion.count', { n: p.pendingSuggestions })}</button>}

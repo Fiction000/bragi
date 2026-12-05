@@ -188,6 +188,10 @@ test('heading jump opens from menu and Cmd+Shift+O, jumps by pointer and keyboar
   await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'clean');
   await page.waitForTimeout(900);
   expect(writes).toBe(0);
+
+  await page.keyboard.insertText('陽性対照');
+  await waitSaved(page);
+  expect(writes).toBeGreaterThan(0);
 });
 
 test('Escape restores scroll position and caret, respects IME composition, and shows empty state when no headings exist', async ({ browser }) => {
@@ -289,8 +293,10 @@ test('diff legend tracks changed paragraph count, explains bold without left str
   await page.keyboard.press('End');
   await page.keyboard.insertText('追記一');
   await expect(legendTrigger).toHaveText('変更 1 か所');
+  await expect(legendTrigger).not.toHaveAttribute('aria-controls');
 
   await legendTrigger.click();
+  await expect(legendTrigger).toHaveAttribute('aria-controls', 'diff-legend-popover');
   const popover = page.locator('.diff-legend-popover');
   await expect(popover).toBeVisible();
   await expect(popover).toHaveText('太字＝元稿から変えた段落');
@@ -410,11 +416,10 @@ test('responsive viewports (1440, 820, 390) keep heading jump and diff legend fr
     const popBox = await popover.boundingBox();
     const saveBox = await page.locator('.save-state').boundingBox();
     expect(popBox).not.toBeNull();
+    expect(saveBox).not.toBeNull();
     expect(popBox!.x).toBeGreaterThanOrEqual(0);
     expect(popBox!.x + popBox!.width).toBeLessThanOrEqual(viewport.width + 1);
-    if (saveBox) {
-      expect(popBox!.y).toBeGreaterThanOrEqual(saveBox.y + saveBox.height - 1);
-    }
+    expect(popBox!.y).toBeGreaterThanOrEqual(saveBox!.y + saveBox!.height - 1);
     await page.screenshot({ path: path.join(EVIDENCE, `diff-legend-${viewport.width}.png`) });
     await page.keyboard.press('Escape');
     await expect(popover).toHaveCount(0);
@@ -440,4 +445,137 @@ test('responsive viewports (1440, 820, 390) keep heading jump and diff legend fr
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
   }
+});
+
+test('return to origin maps bookmark across edits made before the origin and scrolls it into view', async ({ browser }) => {
+  await start();
+  const page = await openPage(browser);
+  const editor = page.locator('.ProseMirror');
+
+  const lastParagraph = editor.locator('p').last();
+  await lastParagraph.scrollIntoViewIfNeeded();
+  await lastParagraph.click();
+  const originText = await page.evaluate(() => {
+    const node = window.getSelection()?.anchorNode;
+    const el = node instanceof HTMLElement ? node : node?.parentElement;
+    return el?.closest('p')?.textContent ?? '';
+  });
+  expect(originText).toContain('玄関の前に着いたころには');
+
+  await page.keyboard.press('Meta+Shift+o');
+  const dialog = page.getByRole('dialog', { name: '見出しへ移動' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '朝の散歩' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.keyboard.press('End');
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText(`追加段落${i + 1}：見出しの直後に長い段落を複数差し込んで元の段落の文書オフセットと縦位置を大きくずらします。`);
+  }
+
+  await page.keyboard.press('Meta+Shift+o');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '元の位置へ戻る' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  const restoredText = await page.evaluate(() => {
+    const node = window.getSelection()?.anchorNode;
+    const el = node instanceof HTMLElement ? node : node?.parentElement;
+    return el?.closest('p')?.textContent ?? '';
+  });
+  expect(restoredText).toContain('玄関の前に着いたころには');
+  await expect(editor).toBeFocused();
+
+  const headerBottom = await page.locator('.top').evaluate(el => el.getBoundingClientRect().bottom);
+  const lastBox = await lastParagraph.boundingBox();
+  expect(lastBox).not.toBeNull();
+  expect(lastBox!.y).toBeGreaterThanOrEqual(headerBottom - 1);
+  expect(lastBox!.y).toBeLessThan(640);
+});
+
+test('Escape preserves NodeSelection on a horizontal rule', async ({ browser }) => {
+  const hrArticle = [
+    '# 区切りのある原稿',
+    '',
+    '上の段落です。',
+    '',
+    '---',
+    '',
+    '## 次の節',
+    '',
+    '下の段落です。',
+    '',
+  ].join('\n');
+  await start([
+    { id: 'hr-doc', title: '区切りのある原稿', medium: 'Zenn', version: 'draft', source: 'hr-doc.md', markdown: hrArticle },
+  ]);
+  const page = await openPage(browser);
+  const editor = page.locator('.ProseMirror');
+
+  const hr = editor.locator('hr');
+  await hr.click();
+  await expect(editor.locator('hr.ProseMirror-selectednode')).toHaveCount(1);
+
+  await page.keyboard.press('Meta+Shift+o');
+  const dialog = page.getByRole('dialog', { name: '見出しへ移動' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  await expect(editor.locator('hr.ProseMirror-selectednode')).toHaveCount(1);
+});
+
+test('Cmd+Shift+H on a readonly draft does not discard heading jump origin before Escape', async ({ browser }) => {
+  const readonlyArticle = [
+    LONG_ARTICLE,
+    '| col1 | col2 |',
+    '| --- | --- |',
+    '| a | b |',
+    '',
+  ].join('\n');
+  await start([
+    { id: 'ro-long', title: '読み取り専用の長文', medium: 'Zenn', version: 'draft', source: 'ro-long.md', markdown: readonlyArticle },
+  ]);
+  const page = await openPage(browser);
+  const editor = page.locator('.ProseMirror');
+  await expect(page.locator('.unsupported')).toBeVisible();
+  await expect(editor).toHaveAttribute('contenteditable', 'false');
+
+  await editor.locator('p').nth(6).scrollIntoViewIfNeeded();
+  const beforeScrollY = await page.evaluate(() => window.scrollY);
+  expect(beforeScrollY).toBeGreaterThan(150);
+
+  await page.keyboard.press('Meta+Shift+o');
+  const dialog = page.getByRole('dialog', { name: '見出しへ移動' });
+  await expect(dialog).toBeVisible();
+
+  await page.keyboard.press('Meta+Shift+h');
+  await expect(dialog).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '検索・置換' })).toHaveCount(0);
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  const afterScrollY = await page.evaluate(() => window.scrollY);
+  expect(Math.abs(afterScrollY - beforeScrollY)).toBeLessThanOrEqual(4);
+});
+
+test('clicking the heading jump backdrop restores focus so typing works immediately', async ({ browser }) => {
+  await start();
+  const page = await openPage(browser);
+  const editor = page.locator('.ProseMirror');
+
+  await editor.locator('p').first().click();
+  await page.keyboard.press('Meta+Shift+o');
+  const dialog = page.getByRole('dialog', { name: '見出しへ移動' });
+  await expect(dialog).toBeVisible();
+
+  await page.mouse.click(10, 10);
+  await expect(dialog).toHaveCount(0);
+  await expect(editor).toBeFocused();
+
+  await page.keyboard.insertText('背景クリック後入力');
+  await expect(editor).toContainText('背景クリック後入力');
 });

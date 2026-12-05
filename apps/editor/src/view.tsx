@@ -10,7 +10,7 @@ import { imageDropExtension, uploadAndInsert, uploadImage } from './images';
 import { Markdown } from '@tiptap/markdown';
 import { t, tLabel, type MessageKey } from './i18n';
 import { Extension, type Editor } from '@tiptap/core';
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { NodeSelection, Plugin, PluginKey, TextSelection, type Selection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { changedBlockIndices, randomUUID } from './model';
 import { apiBase as routeApiBase, setConfirmLeave } from './base';
@@ -217,7 +217,8 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const diffLegendTriggerRef = useRef<HTMLButtonElement | null>(null);
   const diffLegendPopoverRef = useRef<HTMLParagraphElement | null>(null);
   const headingOriginRef = useRef<JumpOrigin | null>(null);
-  const [lastJumpOrigin, setLastJumpOrigin] = useState<JumpOrigin | null>(null);
+  const lastJumpOriginRef = useRef<JumpOrigin | null>(null);
+  const [canReturnToOrigin, setCanReturnToOrigin] = useState(false);
   const searchFocusIndex = useRef(-1);
   const suggestionFocusIndex = useRef(-1);
   const [headerHidden, setHeaderHidden] = useState(false);
@@ -258,6 +259,22 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     content: '',
     onTransaction: ({ editor: e, transaction }) => {
       setSuggestions(suggestionsFor(e));
+      if (!loading.current && transaction.docChanged) {
+        if (headingOriginRef.current) {
+          headingOriginRef.current = {
+            ...headingOriginRef.current,
+            bookmark: headingOriginRef.current.bookmark.map(transaction.mapping),
+            docChanged: true,
+          };
+        }
+        if (lastJumpOriginRef.current) {
+          lastJumpOriginRef.current = {
+            ...lastJumpOriginRef.current,
+            bookmark: lastJumpOriginRef.current.bookmark.map(transaction.mapping),
+            docChanged: true,
+          };
+        }
+      }
       if (!loading.current && transaction.getMeta(suggestionKey) !== undefined) { dispatch({ type: 'edit' }); planSave(); }
     },
     onUpdate: ({ editor: e }) => { if (loading.current || e.view.composing) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source, markdown); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
@@ -304,7 +321,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     if (!r.ok) return;
     const data = await r.json();
     readonlyReviewApplied.current = false;
-    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; setLastJumpOrigin(null); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
+    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
     trailingNewlines.current = data.state.markdown.match(/\n*$/)?.[0] ?? '';
     targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus(''); setGitResult(null);
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
@@ -358,8 +375,10 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'h') {
         e.preventDefault();
-        headingOriginRef.current = null; cancelInlineRequest(); setDiffLegendOpen(false);
-        if (!readonlyRef.current && currentTarget.current && status.current.finish !== 'finished') { setSwitcher(false); setSheet('search'); setExpanded(true); }
+        if (!readonlyRef.current && currentTarget.current && status.current.finish !== 'finished') {
+          headingOriginRef.current = null; cancelInlineRequest(); setDiffLegendOpen(false);
+          setSwitcher(false); setSheet('search'); setExpanded(true);
+        }
         return;
       }
       if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
@@ -436,7 +455,8 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     if (sheetRef.current !== 'headings') {
       headingOriginRef.current = {
         scrollY: window.scrollY,
-        selection: { anchor: editor.state.selection.anchor, head: editor.state.selection.head },
+        bookmark: editor.state.selection.getBookmark(),
+        docChanged: false,
       };
     }
     cancelInlineRequest();
@@ -445,31 +465,67 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     setSheet('headings');
     setExpanded(false);
   };
-  const restoreJumpOrigin = (origin: JumpOrigin) => {
-    if (!editor || editor.isDestroyed) return;
-    const max = editor.state.doc.content.size;
-    const anchor = Math.min(Math.max(0, origin.selection.anchor), max);
-    const head = Math.min(Math.max(0, origin.selection.head), max);
-    editor.view.dom.focus({ preventScroll: true });
+  const selectionTop = (selection: Selection): number | null => {
+    if (!editor || editor.isDestroyed) return null;
+    const pos = Math.min(Math.max(0, selection.from), editor.state.doc.content.size);
+    if (selection instanceof NodeSelection) {
+      const domNode = editor.view.nodeDOM(pos);
+      if (domNode instanceof HTMLElement) return domNode.getBoundingClientRect().top;
+    }
     try {
-      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, anchor, head)).setMeta('addToHistory', false));
+      return editor.view.coordsAtPos(pos).top;
     } catch {
-      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(anchor))).setMeta('addToHistory', false));
+      const at = editor.view.domAtPos(pos).node;
+      const el = at instanceof HTMLElement ? at : at.parentElement;
+      return el?.getBoundingClientRect().top ?? null;
+    }
+  };
+  const scrollToSelection = (selection: Selection) => {
+    const top = selectionTop(selection);
+    if (top === null) return;
+    const header = document.querySelector<HTMLElement>('.top');
+    const headerOffset = header ? Math.max(header.getBoundingClientRect().bottom, header.offsetHeight) : 0;
+    window.scrollTo({ top: Math.max(0, window.scrollY + top - headerOffset - 16), behavior: 'instant' });
+  };
+  const restoreJumpOrigin = (origin: JumpOrigin, ensureSelectionVisible = false) => {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dom.focus({ preventScroll: true });
+    let selection: Selection;
+    try {
+      selection = origin.bookmark.resolve(editor.state.doc);
+    } catch {
+      selection = TextSelection.near(editor.state.doc.resolve(0));
+    }
+    editor.view.dispatch(editor.state.tr.setSelection(selection).setMeta('addToHistory', false));
+    if (origin.docChanged) {
+      scrollToSelection(selection);
+      return;
     }
     window.scrollTo({ top: origin.scrollY, behavior: 'instant' });
+    if (ensureSelectionVisible) {
+      const header = document.querySelector<HTMLElement>('.top');
+      const headerOffset = header ? Math.max(header.getBoundingClientRect().bottom, header.offsetHeight) : 0;
+      const top = selectionTop(selection);
+      if (top !== null && (top < headerOffset || top > window.innerHeight - 16)) {
+        scrollToSelection(selection);
+      }
+    }
   };
   const cancelHeadings = () => {
     const origin = headingOriginRef.current;
     headingOriginRef.current = null;
     setSheet('none');
     setExpanded(false);
-    if (origin) restoreJumpOrigin(origin);
+    if (origin) restoreJumpOrigin(origin, false);
   };
   const selectHeading = (item: HeadingItem) => {
     if (!editor || editor.isDestroyed) return;
     const origin = headingOriginRef.current;
     headingOriginRef.current = null;
-    if (origin) setLastJumpOrigin(origin);
+    if (origin) {
+      lastJumpOriginRef.current = origin;
+      setCanReturnToOrigin(true);
+    }
     setSheet('none');
     setExpanded(false);
     const max = editor.state.doc.content.size;
@@ -493,12 +549,13 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     }
   };
   const returnToJumpOrigin = () => {
-    const origin = lastJumpOrigin;
+    const origin = lastJumpOriginRef.current;
     headingOriginRef.current = null;
-    setLastJumpOrigin(null);
+    lastJumpOriginRef.current = null;
+    setCanReturnToOrigin(false);
     setSheet('none');
     setExpanded(false);
-    if (origin) restoreJumpOrigin(origin);
+    if (origin) restoreJumpOrigin(origin, true);
   };
   const sendInlineRequest = async () => {
     if (!editor || editor.isDestroyed || !target || !inlineRange || !inlineRequestText.trim() || inlineBusyRef.current || composing.current || editor.view.composing || reviewApplyBusyRef.current) return;
@@ -665,7 +722,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   useEffect(() => { if (selectedHitsIdentity.current === hitIdentity) return; selectedHitsIdentity.current = hitIdentity; setSelectedHits(search.matches.map(() => true)); }, [hitIdentity]);
   const checkedHits = selectedHitsIdentity.current === hitIdentity && selectedHits.length === search.matches.length ? selectedHits : search.matches.map(() => true);
   // Close any open sheet once the text is finished; nothing it acts on is on screen any more.
-  useEffect(() => { if (model.finish === 'finished') { headingOriginRef.current = null; setLastJumpOrigin(null); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); } }, [model.finish]);
+  useEffect(() => { if (model.finish === 'finished') { headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); } }, [model.finish]);
   // Section review (spec): hovering or putting the caret in a heading shows the "review this section" trigger in the left margin.
   const [reviewStart, setReviewStartState] = useState<((ordinal: number, text: string) => void) | null>(null);
   const setReviewStart = useCallback((start: ((ordinal: number, text: string) => void) | null) => setReviewStartState(() => start), []);
@@ -787,7 +844,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
   const finishedChanges = (state.current as State & { changedBlocks?: number }).changedBlocks ?? count;
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls="diff-legend-popover" onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onHeadings={() => { openHeadings(); }}
       onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
@@ -823,8 +880,12 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: tLabel('dash.medium', item.medium), version: item.version })}</small></button>)}</section></div>}
     {sheet === 'headings' && model.finish !== 'finished' && (() => {
       const items = collectHeadings(editor.state.doc);
-      const activeIndex = currentHeadingIndex(items, headingOriginRef.current?.selection.anchor ?? editor.state.selection.from);
-      return <HeadingJump items={items} activeIndex={activeIndex} canReturn={lastJumpOrigin !== null} onSelect={selectHeading} onReturn={returnToJumpOrigin} onCancel={cancelHeadings} />;
+      let originPos = editor.state.selection.from;
+      if (headingOriginRef.current) {
+        try { originPos = headingOriginRef.current.bookmark.resolve(editor.state.doc).from; } catch {}
+      }
+      const activeIndex = currentHeadingIndex(items, originPos);
+      return <HeadingJump items={items} activeIndex={activeIndex} canReturn={canReturnToOrigin} onSelect={selectHeading} onReturn={returnToJumpOrigin} onCancel={cancelHeadings} />;
     })()}
     {sheet === 'search' && !readonly && <div className={`switcher-backdrop search-replace-backdrop${!expanded ? ' is-collapsed' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) { setSheet('none'); setExpanded(false); } }}><section className={`search-replace${!expanded ? ' is-collapsed' : ''}`} role="dialog" aria-modal="true" aria-label={t('search.title')}><div className="search-sheet-peek"><span>{t('search.peek', { n: search.matches.length })}</span><button type="button" disabled={!search.matches.length} onClick={focusNextSearchHit}>{t('action.next')}</button><button type="button" aria-label={t(!expanded ? 'search.expand' : 'search.collapse')} onClick={() => setExpanded(value => !value)}>{t(expanded ? 'action.close' : 'action.open')}</button><button type="button" aria-label={t('action.close')} onClick={() => { setSheet('none'); setExpanded(false); }}>×</button></div><header><h2>{t('search.title')}</h2><button type="button" onClick={() => { setSheet('none'); setExpanded(false); }} aria-label={t('action.close')}>{t('action.close')}</button></header><label>{t('search.find')}<input autoFocus value={searchText} onChange={e => { setSearchText(e.target.value); setBulkResult(''); }} /></label><label>{t('search.replaceWith')}<input value={replaceText} onChange={e => { setReplaceText(e.target.value); setBulkResult(''); }} /></label><fieldset><legend>{t('search.options')}</legend><label><input type="checkbox" checked={bulkOptions.caseSensitive} onChange={e => { setBulkOptions(o => ({ ...o, caseSensitive: e.target.checked })); setBulkResult(''); }} />{t('search.matchCase')}</label><label><input type="checkbox" checked={bulkOptions.wordBoundary} onChange={e => { setBulkOptions(o => ({ ...o, wordBoundary: e.target.checked })); setBulkResult(''); }} />{t('search.wholeWord')}</label><label><input type="checkbox" checked={bulkOptions.regex} onChange={e => { setBulkOptions(o => ({ ...o, regex: e.target.checked })); setBulkResult(''); }} />{t('search.regex')}</label><label><input type="checkbox" checked={bulkOptions.excludeCode} onChange={e => { setBulkOptions(o => ({ ...o, excludeCode: e.target.checked })); setBulkResult(''); }} />{t('search.excludeCode')}</label></fieldset>{search.error && <p className="search-error" role="alert">{t('search.regexError', { error: search.error })}</p>}<p className="search-count">{t('search.count', { n: search.matches.length })}</p><ol className="search-hits">{search.matches.map((match, i) => { const context = previewContext(draft.markdown, match); return <li key={`${match.start}-${match.end}`}><label><input type="checkbox" aria-label={t('search.candidate', { n: i + 1 })} checked={checkedHits[i] ?? true} onChange={e => setSelectedHits(search.matches.map((_, index) => index === i ? e.target.checked : (checkedHits[index] ?? true)))} /><span className="search-context">{context.before}<mark>{context.hit}</mark><span className="replacement-preview"> → {match.replacement ?? replaceText}</span>{context.after}</span></label></li>; })}</ol><p role="status" className="bulk-result">{bulkResult}</p><footer><button type="button" disabled={readonly || !checkedHits.some(Boolean) || !!search.error} onClick={applyBulk}>{t('search.replaceSelected', { n: checkedHits.filter(Boolean).length })}</button>{bulkUndo.current !== undefined && <button type="button" disabled={readonly} onClick={undoBulk}>{t('action.undo')}</button>}</footer></section></div>}
   </main>;

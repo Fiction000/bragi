@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { Editor } from '@tiptap/core';
+import type { SelectionBookmark } from '@tiptap/pm/state';
 import { t } from './i18n';
 
 export type HeadingItem = {
@@ -11,7 +12,8 @@ export type HeadingItem = {
 
 export type JumpOrigin = {
   scrollY: number;
-  selection: { anchor: number; head: number };
+  bookmark: SelectionBookmark;
+  docChanged: boolean;
 };
 
 export function collectHeadings(doc: Editor['state']['doc']): HeadingItem[] {
@@ -76,7 +78,10 @@ export default function HeadingJump({ items, activeIndex, canReturn, onSelect, o
     <div
       className="switcher-backdrop heading-jump-backdrop"
       onMouseDown={event => {
-        if (event.target === event.currentTarget) onCancel();
+        if (event.target === event.currentTarget) {
+          event.preventDefault();
+          onCancel();
+        }
       }}
     >
       <section className="heading-jump" role="dialog" aria-modal="true" aria-label={t('headings.title')}>

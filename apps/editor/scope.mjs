@@ -13,7 +13,10 @@ const SKIP = new Set(['node_modules']);
 export const KINDS = ['obsidian', 'github', 'folder', 'sample'];
 const isMd = name => /\.md$/i.test(name);
 const byName = (a, b) => a.localeCompare(b);
-const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
+export function inside(parent, child, pathImpl = path) {
+  const rel = pathImpl.relative(parent, child);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${pathImpl.sep}`) && !pathImpl.isAbsolute(rel));
+}
 const fail = (message, code, status = 400) => Object.assign(new Error(message), { status, code });
 const toPosix = rel => rel.split(path.sep).join('/');
 
@@ -84,19 +87,37 @@ async function frontOf(file) {
 
 const safeFolderText = folder => typeof folder === 'string' && !folder.includes('\0') && !folder.includes('\\') && !path.isAbsolute(folder) && (folder === '' || folder.split('/').every(part => part !== '' && part !== '.' && part !== '..' && !part.startsWith('.')));
 
+async function hasDeeper(dir, depth, budget = { left: 2000 }) {
+  for (const entry of await entriesOf(dir)) {
+    if (budget.left <= 0) return true;
+    if (entry.name.startsWith('.') || !entry.isDirectory() || SKIP.has(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (depth >= MAX_DEPTH) {
+      if (await hasMarkdown(full, budget)) return true;
+    } else if (await hasDeeper(full, depth + 1, budget)) return true;
+  }
+  return false;
+}
+
 /** The scope's files as forward-slash paths relative to the root, sorted, with whether a limit cut the list. */
 export async function listScoped(rootInput, scope) {
   if (!scope) return walkAll(rootInput);
   const root = await fs.realpath(rootInput);
-  const candidates = [];
+  const candidates = [], limits = { files: false, deeper: false }, checked = [], budget = { left: 2000 };
   for (const folder of [...new Set(scope.folders)].filter(safeFolderText).sort(byName)) {
     const dir = path.join(root, ...(folder === '' ? [] : folder.split('/')));
     // A link that now leads out of the folder is not followed, however the setting came to name it.
-    try { if (!inside(root, await fs.realpath(dir))) continue; } catch { continue; }
+    let real;
+    try { real = await fs.realpath(dir); if (!inside(root, real)) continue; } catch { continue; }
     for (const entry of await entriesOf(dir)) if (entry.isFile() && isMd(entry.name) && !entry.name.startsWith('.')) candidates.push(folder === '' ? entry.name : `${folder}/${entry.name}`);
+    const depth = folder === '' ? 1 : folder.split('/').length + 1;
+    if (!limits.deeper && (depth >= MAX_DEPTH || scope.kind === 'folder') && !checked.some(p => p === '' || folder.startsWith(`${p}/`))) {
+      checked.push(folder);
+      if (await hasDeeper(real, depth, budget)) limits.deeper = true;
+    }
   }
   candidates.sort(byName);
-  const files = [], limits = { files: false, deeper: false };
+  const files = [];
   for (const rel of candidates) {
     if (scope.frontmatter && !frontMatches(await frontOf(path.join(root, rel)), scope.frontmatter)) continue;
     if (files.length >= MAX_FILES) { limits.files = true; break; }

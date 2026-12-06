@@ -64,7 +64,7 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     expect(direct).toBe(409);
     await page.screenshot({ path: path.join(EVIDENCE, `lifecycle-finished-${lang}.png`), fullPage: true });
 
-    await toList(page, d['nav.toList']);
+    await toList(page, d['completion.toDrafts']);
     const sections = () => page.locator('[data-section]').evaluateAll(items => items.map(item => item.getAttribute('data-section')));
     await expect(page.locator('[data-section="finished"] h2')).toContainText(d['dash.sectionFinished']);
     await expect(page.locator('[data-section="writing"] h2')).toContainText(d['dash.sectionWriting']);
@@ -92,7 +92,7 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     await expect(page.getByRole('alert')).toHaveCount(0);
     expect(await readFile(path.join(root, 'first.md'), 'utf8')).toBe('# First\n\nThe opening line. one two\n');
     expect(await readdir(path.join(root, '.bragi', 'backups'))).toHaveLength(2);
-    await toList(page, d['nav.toList']);
+    await toList(page, d['completion.toDrafts']);
     await expect(page.locator('[data-section="finished"] .q-row')).toHaveCount(1);
   });
 }

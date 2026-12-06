@@ -14,6 +14,8 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { changedBlockIndices, randomUUID } from './model';
 import { apiBase as routeApiBase, setConfirmLeave } from './base';
 import { FinishJudgments } from './finish-judgments';
+import { FinishDiff } from './finish-diff';
+import { pickNextDraft } from './finish-summary.mjs';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
 import { inlineRequestRange, locateInlineQuote } from './inline-request.mjs';
 import ReviewPanel from './review-panel';
@@ -776,12 +778,8 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   useEffect(() => {
     if (model.finish !== 'finished' || nextTarget || !apiBase) { setNextDraft(null); return; }
     let live = true;
-    fetch('/api/dashboard').then(r => (r.ok ? r.json() : Promise.reject())).then((scan: { drafts: { title: string; waitingOn: string; stage: string; editorRuns: { key: string; targets: { finished: boolean }[] }[] }[] }) => {
-      const here = apiBase.replace(/\/$/, '');
-      const pick = scan.drafts.filter(d => d.waitingOn === 'author' && d.stage !== 'published').sort((a, b) => a.title.localeCompare(b.title, 'ja'))
-        .map(d => ({ title: d.title, run: d.editorRuns.find(r => r.targets.some(t => !t.finished)) }))
-        .find(d => d.run && `/r/${encodeURIComponent(d.run.key)}` !== here && `/r/${d.run.key}` !== here);
-      if (live) setNextDraft(pick ? { title: pick.title, href: `/r/${encodeURIComponent(pick.run!.key)}/` } : null);
+    fetch('/api/dashboard').then(r => (r.ok ? r.json() : Promise.reject())).then((scan: { drafts: Parameters<typeof pickNextDraft>[0] }) => {
+      if (live) setNextDraft(pickNextDraft(scan.drafts, apiBase));
     }).catch(() => { if (live) setNextDraft(null); });
     return () => { live = false; };
   }, [model.finish, nextTarget, apiBase]);
@@ -877,12 +875,21 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     {model.finish === 'finished' && gitResult && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
     {model.finish === 'finishFailed' && <aside className="error"><strong>{t('finish.failed')}</strong><button onClick={() => void finish()}>{t('action.retry')}</button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
-      <div className="completion-band"><div><h1>{t('completion.title')}</h1><p>{t('completion.summary', { next: next ? t('completion.next', { title: next.title }) : t('completion.noNext'), changes: finishedChanges, notes: draft.notes.length })}</p>{finishedChanges > 0 && <p className="completion-legend">{t('diff.legend')}</p>}</div>
-        <div className="completion-actions">{reopenable && <button type="button" className="reopen-draft" disabled={reopening === 'busy'} onClick={() => void reopen()}>{t('completion.reopen')}</button>}{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('nav.toList')}</a>}
-          {next && (next.targetId ? <button type="button" className="btn-secondary" onClick={() => void switchTo(next.targetId!)}>{t('completion.openNext')}</button> : <a className="btn-secondary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!); }}>{t('completion.openNext')}</a>)}</div></div>
-      {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
-      <FinishJudgments key={target.id} apiBase={apiBase} targetId={target.id} medium={target.medium} />
-      <p className="completion-note">{t('completion.note')}</p></section> : <>
+      <div className="completion-column">
+        <header className="completion-head"><h1>{t('completion.title')}</h1><p>{t('completion.written')}</p></header>
+        <FinishDiff before={source} after={draft.markdown} />
+        <FinishJudgments key={target.id} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} />
+        <div className="completion-actions">
+          {next ? <div className="completion-next">
+            {next.targetId ? <button type="button" className="btn-primary" onClick={() => void switchTo(next.targetId!)}>{t('completion.next.try')}</button>
+              : <a className="btn-primary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!); }}>{t('completion.next.try')}</a>}
+            <p>{t('completion.next.hint', { title: next.title })}</p></div>
+            : apiBase && <a className="btn-primary" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('completion.toDrafts')}</a>}
+          <div className="completion-quiet">
+            {next && apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('nav.toList')}</a>}
+            {reopenable && <button type="button" className="reopen-draft" disabled={reopening === 'busy'} onClick={() => void reopen()}>{t('completion.reopen')}</button>}</div></div>
+        {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
+      </div></section> : <>
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
       {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
       <EditorContent editor={editor} />

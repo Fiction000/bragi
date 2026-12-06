@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile, chmod } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { applySetup, findClaude } from '../setup.mjs';
+import { applySetup, findClaude, SAMPLE } from '../setup.mjs';
+import ja from '../src/locales/ja.ts';
+import en from '../src/locales/en.ts';
 import { createEditorServer } from '../server.mjs';
 
 // What findClaude looks for: Windows installs a .cmd shim, elsewhere an executable named claude.
@@ -27,6 +29,7 @@ test('setup writes the settings, the .bragi folders and one sample in an empty f
     const configFile = path.join(tmp, 'config', 'bragi.config.json');
     const first = await applySetup({ configFile, folder: empty, agent: 'claude', lang: 'en', env });
     assert.equal(first.sample, 'Welcome to Bragi.md');
+    assert.equal(first.samples.length, 2);
     const settings = JSON.parse(await readFile(configFile, 'utf8'));
     assert.deepEqual(settings, { layout: 'plain', vault: empty, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', agent: 'claude', claudeBin: path.join(tmp, 'bin', CLAUDE), lang: 'en' });
     assert.deepEqual((await readdir(path.join(empty, '.bragi'))).sort(), ['ledger', 'proposals', 'runs']);
@@ -76,7 +79,7 @@ test('two setup requests at once: one sets up, the other is refused', async () =
     assert.equal((await fetch(`${origin}/r/abc/api/drafts/x`)).status, 409, 'run APIs wait for setup too');
     const statuses = (await Promise.all([post(), post()])).map(r => r.status).sort();
     assert.deepEqual(statuses, [200, 409]);
-    assert.deepEqual((await readdir(folder)).filter(n => n.endsWith('.md')).length, 1);
+    assert.deepEqual((await readdir(folder)).filter(n => n.endsWith('.md')).length, 2);
   } finally { process.env.PATH = oldPath; delete process.env.BRAGI_AGENT; delete process.env.BRAGI_CLAUDE_BIN; await new Promise(r => server.close(r)); await rm(tmp, { recursive: true, force: true }); }
 });
 
@@ -211,7 +214,7 @@ test('the sample goes to ~/Documents/Bragi, and an existing folder there is neve
     assert.equal(first.root, dir);
     assert.equal(first.sample, 'Bragi へようこそ.md');
     assert.deepEqual(first.scope, { kind: 'sample', folders: [''] });
-    assert.deepEqual((await readdir(dir)).sort(), ['.bragi', 'Bragi へようこそ.md']);
+    assert.deepEqual((await readdir(dir)).sort(), ['.bragi', ...SAMPLE.ja.map(a => a.name)].sort());
     await writeFile(path.join(dir, 'Bragi へようこそ.md'), '# 書き換えた\n');
     await writeFile(path.join(dir, '終電の設計.md'), '# 終電の設計\n');
     await mkdir(path.join(dir, 'Nested')); await writeFile(path.join(dir, 'Nested', 'x.md'), '# x\n');
@@ -290,14 +293,14 @@ test('first launch through the API: inspect, preview, set up with a range, and t
   } finally { await s.close(); }
 });
 
-test('first launch with the sample goes straight to a list of one article', async () => {
+test('first launch with the sample goes straight to a list of the two sample articles', async () => {
   const s = await serveSetup();
   try {
     const done = await s.api('/api/setup', { sample: true, agent: 'claude', lang: 'en' });
     assert.equal(done.status, 200);
     assert.equal((await done.json()).sample, 'Welcome to Bragi.md');
     const list = await (await s.api('/api/dashboard')).json();
-    assert.deepEqual(list.drafts.map(d => d.title), ['Welcome to Bragi']);
+    assert.deepEqual(list.drafts.map(d => d.title).sort(), ['Welcome to Bragi', 'Your next draft: taking suggestions']);
     assert.equal(list.scope.kind, 'sample');
   } finally { await s.close(); }
 });
@@ -363,4 +366,50 @@ test('two concurrent /api/setup/scope requests serialize so config and in-memory
     await new Promise(r => server.close(r));
     await rm(made.tmp, { recursive: true, force: true });
   }
+});
+
+test('the sample is two articles: the first teaches finishing and adopting, the second is an unfinished draft the judgment applies to', async () => {
+  for (const [lang, dict, quote] of [['ja', ja, x => `「${x}」`], ['en', en, x => `"${x}"`]]) {
+    const articles = SAMPLE[lang];
+    assert.equal(articles.length, 2, lang);
+    assert.equal(new Set(articles.map(a => a.name)).size, 2, `${lang}: two different files`);
+    const [first, second] = articles;
+    assert.ok(first.text.includes(quote(dict['finish.button'])), `${lang}: article 1 names the finish button as the screen does`);
+    assert.ok(!first.text.includes(quote('確定')) && !second.text.includes(quote('確定')), `${lang}: never the old button name`);
+    assert.ok(first.text.includes(dict['completion.next.try'].replace(/\s*→$/, '')), `${lang}: article 1 names the next-article action`);
+    assert.ok(second.text.includes(quote(dict['finish.button'])), `${lang}: article 2 can be finished the same way`);
+    const [a, b] = [first, second].map(x => x.text.match(/^# (.+)$/m)[1]);
+    assert.notEqual(a, b);
+    // The list sorts by title, and the first row is where the invitation to open the sample sits.
+    assert.ok(a.localeCompare(b, lang) < 0, `${lang}: "${a}" sorts before "${b}"`);
+    for (const x of articles) assert.ok(x.text.split(/\n## /).length >= 4, `${lang}: ${x.name} has sections to review one by one`);
+  }
+});
+
+test('sample setup writes both articles, keeps the first as `sample`, and leaves an article the writer already changed alone', async () => {
+  const { tmp, env } = await scratch();
+  try {
+    const home = path.join(tmp, 'home');
+    await mkdir(home);
+    const configFile = path.join(tmp, 'bragi.config.json');
+    const first = await applySetup({ configFile, sample: true, agent: 'claude', lang: 'ja', env, home });
+    assert.equal(first.sample, SAMPLE.ja[0].name);
+    assert.deepEqual(first.samples, SAMPLE.ja.map(a => a.name));
+    assert.deepEqual((await readdir(first.root)).sort(), ['.bragi', ...SAMPLE.ja.map(a => a.name)].sort());
+    await writeFile(path.join(first.root, SAMPLE.ja[1].name), '# 書き換えた\n');
+    const again = await applySetup({ configFile, sample: true, agent: 'claude', lang: 'ja', env, home });
+    assert.deepEqual(again.samples, [], 'both files exist, so nothing is rewritten');
+    assert.equal(await readFile(path.join(first.root, SAMPLE.ja[1].name), 'utf8'), '# 書き換えた\n');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('an empty folder gets both sample articles, a folder with writing gets none', async () => {
+  const { tmp, env } = await scratch();
+  try {
+    const empty = path.join(tmp, 'empty');
+    await mkdir(empty);
+    const done = await applySetup({ configFile: path.join(tmp, 'c.json'), folder: empty, agent: 'claude', lang: 'en', env });
+    assert.deepEqual(done.samples, SAMPLE.en.map(a => a.name));
+    assert.deepEqual((await readdir(empty)).filter(n => n.endsWith('.md')).sort(), SAMPLE.en.map(a => a.name).sort());
+  } finally { await rm(tmp, { recursive: true, force: true }); }
 });

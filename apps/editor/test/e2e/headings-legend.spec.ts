@@ -329,15 +329,15 @@ test('diff legend tracks changed paragraph count, explains bold without left str
   await waitSaved(page);
 
   await page.getByRole('button', { name: '直し終えた' }).click();
-  await expect(page.getByRole('heading', { name: '確定しました' })).toBeVisible();
-  await expect(page.getByText(/変更 1か所・理由 0件/)).toBeVisible();
-  await expect(page.locator('.completion-legend')).toHaveText('太字＝元稿から変えた段落');
+  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await expect(page.getByTestId('diff-passage')).toHaveCount(1);
+  await expect(page.locator('.completion-legend')).toHaveCount(0);
   await expect(legendTrigger).toHaveCount(0);
 
-  await page.getByRole('button', { name: '次の原稿を開く' }).click();
+  await page.getByRole('button', { name: '次の記事でこの判断を試す →' }).click();
   await expect(editor).toContainText('見出しのない短い原稿です');
   await page.getByRole('button', { name: '直し終えた' }).click();
-  await expect(page.getByText(/変更 0か所・理由 0件/)).toBeVisible();
+  await expect(page.getByText('文章は変えずに、直し終えました。')).toBeVisible();
   await expect(page.locator('.completion-legend')).toHaveCount(0);
 });
 
@@ -382,8 +382,9 @@ test('English UI (?lang=en) supports heading jump and diff legend in editing and
   await waitSaved(page);
 
   await page.getByRole('button', { name: 'Finish editing' }).click();
-  await expect(page.getByRole('heading', { name: 'Finalized' })).toBeVisible();
-  await expect(page.locator('.completion-legend')).toHaveText('Bold = paragraphs changed from the original');
+  await expect(page.getByRole('heading', { name: 'Editing finished' })).toBeVisible();
+  await expect(page.getByTestId('diff-passage')).toHaveCount(1);
+  await expect(page.locator('.completion-legend')).toHaveCount(0);
 });
 
 test('responsive viewports (1440, 820, 390) keep heading jump and diff legend free of horizontal overflow', async ({ browser }) => {

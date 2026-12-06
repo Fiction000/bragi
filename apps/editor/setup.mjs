@@ -44,9 +44,18 @@ function storeKey(key) {
   });
 }
 
-const SAMPLE = {
-  ja: { name: 'Bragi へようこそ.md', text: '# Bragi へようこそ\n\nこれはサンプルの記事です。好きに書き換えてください。\n\n## 書いて、エージェントに見てもらう\n\n節の見出しの横にある「この節をレビュー」を押すと、エージェントが直しを提案します。採るか捨てるかは、あなたが決めます。\n\n## 確定すると、判断が残る\n\n書き終えたら「直し終えた」を押します。この記事での直しから、次の記事でも守りたい判断の候補が出ます。採用した判断は、次の記事からエージェントに渡ります。\n' },
-  en: { name: 'Welcome to Bragi.md', text: '# Welcome to Bragi\n\nThis is a sample article. Change anything you like.\n\n## Write, then ask the agent\n\nPress "Review this section" next to a heading and the agent suggests edits. You decide which to keep.\n\n## Finish, and your decisions stay\n\nWhen you are done, press "Finish editing". Your edits turn into candidate decisions for the next article. The ones you adopt go to the agent from then on.\n' },
+// Two cohesive articles. The first teaches review, finishing and adopting a judgment; the second is an unfinished draft
+// written in the habit the first one teaches against, so the judgment adopted there has something to act on. The titles
+// sort in this order in the list, so the list's first row is the first article.
+export const SAMPLE = {
+  ja: [
+    { name: 'Bragi へようこそ.md', text: '# Bragi へようこそ\n\nこれはサンプルの記事です。好きに書き換えてください。\n\n## 書いて、エージェントに見てもらう\n\n節の見出しの横にある「この節をレビュー」を押すと、エージェントが直しを提案します。採るか捨てるかは、あなたが決めます。\n\n## 直し終えると、判断が残る\n\n書き終えたら「直し終えた」を押します。この記事での直しから、次の記事でも守りたい判断の候補が出ます。採用した判断は、次の記事からエージェントに渡ります。\n\n## 直しのくせが、判断になる\n\n同じ直しを繰り返すと、それが判断の候補になります。たとえば、操作の説明を「押すボタンの名前」から書きはじめる直しを重ねると、次の記事でも守る判断として採れます。採ったら、「次の記事でこの判断を試す」から、2 本目の下書きへ進めます。\n' },
+    { name: '次の下書き 提案の採り方.md', text: '# 次の下書き：提案の採り方\n\nこの記事はまだ下書きです。前の記事で採った判断を、ここで試してみてください。\n\n## 提案を採る\n\n提案の横にある「採る」を押すと、本文がその直しに置き換わります。迷ったら、そのまま本文に残しておいても構いません。\n\n## 提案を見送る\n\n画面の下のほうにある「見送る」を押すと、その提案は本文に入りません。見送った理由は、あとで判断の手がかりになります。\n\n## 保存と書き戻し\n\n書き終えたら「直し終えた」を押します。元のファイルに直した文章が書き戻され、元の原稿は .bragi の中にも残ります。\n' },
+  ],
+  en: [
+    { name: 'Welcome to Bragi.md', text: '# Welcome to Bragi\n\nThis is a sample article. Change anything you like.\n\n## Write, then ask the agent\n\nPress "Review this section" next to a heading and the agent suggests edits. You decide which to keep.\n\n## Finish, and your decisions stay\n\nWhen you are done, press "Finish editing". Your edits turn into candidate decisions for the next article. The ones you adopt go to the agent from then on.\n\n## Repeated edits become a decision\n\nWhen you make the same kind of edit again and again, it becomes a candidate decision. For example, if you keep rewriting instructions to start with the name of the button to press, you can adopt that as a decision for the next article. Once you have, "Try this decision on the next article" takes you to the second draft.\n' },
+    { name: 'Your next draft - taking suggestions.md', text: '# Your next draft: taking suggestions\n\nThis article is still a draft. Try the decision you adopted in the last one here.\n\n## Take a suggestion\n\nNext to a suggestion, the "Adopt" button swaps your text for the edit. If you are unsure, you can leave the text as it is.\n\n## Pass on a suggestion\n\nAt the bottom of the screen, the "Reject" button keeps the suggestion out of your text. Why you passed becomes a clue for later decisions.\n\n## Saving and writing back\n\nWhen you are done, press "Finish editing". Your edited text is written back to the file, and the original stays in .bragi too.\n' },
+  ],
 };
 
 // The folder checks are shared by setup and the read-only inspection, so a folder the screen shows is one setup accepts.
@@ -126,27 +135,27 @@ export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja
     // This process uses the new key at once, even when an older one is in the environment.
     env.BRAGI_ANTHROPIC_API_KEY = String(apiKey);
   } else if (!(env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey())) throw fail('Enter an API key', 400, 'noKey');
-  const text = SAMPLE[lang === 'en' ? 'en' : 'ja'];
+  const articles = SAMPLE[lang === 'en' ? 'en' : 'ja'];
   let sample = null;
+  const samples = [];
   if (wantSample) {
     await fs.mkdir(sampleSpot(home), { recursive: true });
     root = await resolveFolder(sampleSpot(home), { home });
     if (!(await writable(root))) throw fail('Bragi cannot write to that folder', 400, 'readOnly');
     scope = { kind: 'sample', folders: [''] };
     // Written only where no file has that name: a sample the writer already changed is theirs now.
-    if (await atomicWriteOnce(path.join(root, text.name), text.text)) sample = text.name;
+    for (const article of articles) if (await atomicWriteOnce(path.join(root, article.name), article.text)) { samples.push(article.name); sample ??= article.name; }
   }
   for (const dir of Object.values(LAYOUT)) await fs.mkdir(path.join(root, dir), { recursive: true });
   if (git) await excludeBragi(root, { env });
   if ((await listMarkdown(root)).length === 0) {
-    await atomicWrite(path.join(root, text.name), text.text);
-    sample = text.name;
+    for (const article of articles) { await atomicWrite(path.join(root, article.name), article.text); samples.push(article.name); sample ??= article.name; }
   }
   const settings = { layout: 'plain', vault: root, ...LAYOUT, agent, ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}), ...(scope ? { scope } : {}), ...(git ? { git } : {}) };
   await fs.mkdir(path.dirname(configFile), { recursive: true });
   await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');
   applyAgentSettings(settings, env, { override: true });
-  return { root, sample, settings, scope, git };
+  return { root, sample, samples, settings, scope, git };
 }
 
 /** "Change the range" after setup: re-checks the new range against the folder and rewrites only `scope` (and `git`) in the settings. */

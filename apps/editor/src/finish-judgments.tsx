@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t, tLabel } from './i18n';
 import { T } from './i18n-react';
+import { Fold } from './fold';
+import { useSlidingIndicator } from './view-transition';
 
 // A review proposal can be cited as evidence too: `review` says whether it was taken or set aside; a set-aside one never entered the text.
 type Pair = { id: string; before: string; after: string; review?: 'applied' | 'dismissed'; offered?: string; reason?: string };
@@ -22,16 +24,19 @@ function Evidence({ pairs }: { pairs: Pair[] }) {
   if (!pairs.length) return null;
   return <div className="judgment-evidence">
     <button type="button" className="judgment-evidence-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{t('judge.evidence', { n: pairs.length })} {open ? '▴' : '▾'}</button>
-    {open && pairs.map(p => p.review === 'dismissed' ? <div className="judgment-pair is-dismissed" key={p.id}>
+    <Fold open={open} className="judgment-evidence-fold"><div className="judgment-evidence-pairs">{pairs.map(p => p.review === 'dismissed' ? <div className="judgment-pair is-dismissed" key={p.id}>
       <del>{p.before}</del>
       <span className="judgment-pair-empty">{t('judge.reviewDismissed')}: {p.offered}</span>
       {p.reason && <span className="judgment-pair-empty">{t('judge.reviewReason', { reason: p.reason })}</span>}
     </div> : <div className="judgment-pair" key={p.id}>
       {p.before ? <del>{p.before}</del> : <span className="judgment-pair-empty">{t('judge.pairNone')}</span>}
       {p.after ? <ins>{p.after}</ins> : <span className="judgment-pair-empty">{t('judge.pairDeleted')}</span>}
-    </div>)}
+    </div>)}</div></Fold>
   </div>;
 }
+
+// Drawn once when the card turns to "taken": the stroke runs from the short arm to the long one (motion.css `.judgment-check`).
+const CheckMark = () => <svg className="judgment-check" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 4.8 9 10 3" pathLength={1} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 
 function CandidateRow({ c, medium, retired, onAdopt, onReject, onUndo }: { c: Candidate; medium: string; retired: boolean; onAdopt: (scope: Scope) => Promise<void>; onReject: () => Promise<void>; onUndo: () => Promise<void> }) {
   const [scope, setScope] = useState<Scope>(c.scope);
@@ -41,19 +46,20 @@ function CandidateRow({ c, medium, retired, onAdopt, onReject, onUndo }: { c: Ca
   const options: [Scope, string][] = [['draft', t('judge.scope.draft')], ['medium', medium], ['global', t('scope.global')]];
   const adopted = c.status === 'adopted' && !retired;
   const resolved = c.status !== 'pending';
+  const segments = useSlidingIndicator<HTMLDivElement>(`${scope}:${c.status}`);
   return <article className={`judgment${adopted ? ' is-adopted' : resolved ? ' is-resolved' : ''}`} aria-label={c.rule}>
     <p className="judgment-meta">{t('judge.newDecision', { kind: tLabel('judge.kind', c.kind) })}</p>
     <p className="judgment-rule">{c.rule}</p>
     {c.why && <p className="judgment-why">{c.why}</p>}
     <Evidence pairs={c.evidence} />
     {c.status === 'adopted' ? (retired ? <p className="judgment-done" role="status">{t('judge.undone')}</p>
-      : <div className="judgment-adopted-row"><p className="judgment-done" role="status">{t('judge.adopted')}</p>
+      : <div className="judgment-adopted-row"><p className="judgment-done" role="status"><CheckMark />{t('judge.adopted')}</p>
         {c.adoptedAs && <button type="button" className="judgment-undo" disabled={busy} onClick={() => void run(onUndo)}>{t('judge.undo')}</button>}</div>)
       : c.status === 'rejected' ? <p className="judgment-done" role="status">{t('judge.rejected')}</p>
       : c.status === 'missing' ? <p className="judgment-done">{t('judge.missing')}</p>
       : <div className="judgment-actions">
         <div className="judgment-scope" role="radiogroup" aria-label={t('judge.scope')}><span>{t('judge.scope')}</span>
-          <div>{options.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={scope === value} className={scope === value ? 'is-on' : ''} disabled={busy} onClick={() => setScope(value)}>{label}</button>)}</div>
+          <div ref={segments}>{options.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={scope === value} className={scope === value ? 'is-on' : ''} data-indicator-on={scope === value || undefined} disabled={busy} onClick={() => setScope(value)}>{label}</button>)}<span className="slide-indicator judgment-scope-thumb" aria-hidden="true" /></div>
         </div>
         <div className="judgment-buttons">
           <button type="button" className="judgment-reject" disabled={busy} onClick={() => void run(onReject)}>{t('action.reject')}</button>

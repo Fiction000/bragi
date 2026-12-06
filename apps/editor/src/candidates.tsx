@@ -137,7 +137,7 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
     {failure && <LoadError what={t('proposals.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} />}
     <ul className="cand-list">{shown.map(p => {
       const done = justDone.get(p.meta.id);
-      return <li key={p.meta.id} data-id={p.meta.id} data-status={p.meta.status} data-scope={p.meta.scope} className={`cand-row${done ? ' is-just-resolved' : ''}${folding.has(p.meta.id) ? ' is-folding' : ''}`}><div className="cand-row-inner">
+      return <li key={p.meta.id} data-id={p.meta.id} data-status={p.meta.status} data-scope={p.meta.scope} className={`cand-row${done ? ' is-just-resolved' : ''}${folding.has(p.meta.id) ? ' is-folding' : ''}`}><div className="cand-row-fold"><div className="cand-row-inner">
         <div className="cand-text">
           <div className="cand-statement"><Markdown text={full ? p.body : p.body.split(/\n\s*\n/)[0]} /></div>
           {full && p.meta.check.type === 'regex' && <p className="cand-check">{t('proposals.check')}<code>{p.meta.check.pattern}</code></p>}
@@ -147,7 +147,7 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
           ? <span className="cand-result" role="status">{t(done === 'adopted' ? 'proposals.adopted' : 'proposals.rejected')}</span>
           : <><button type="button" className="cand-adopt" disabled={busy} onClick={() => setAsking({ p, action: 'adopt' })}>{t('action.adopt')}</button><button type="button" className="cand-skip" disabled={busy} onClick={() => setAsking({ p, action: 'reject' })}>{t('queue.skip')}</button></>}
         </div>
-      </div></li>;
+      </div></div></li>;
     })}</ul>
     {asking && <ConfirmDialog busy={busy}
       title={t(asking.action === 'adopt' ? 'proposals.confirmAdoptTitle' : 'proposals.confirmRejectTitle')}

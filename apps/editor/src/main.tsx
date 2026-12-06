@@ -47,10 +47,13 @@ function Root() {
   const position = () => (typeof history.state?.bragi === 'number' ? history.state.bragi : 0);
   const shown = useRef(position());
   const restoring = useRef(false);
+  // A hash the list tabs set and a view transition is about to draw; until it does, the hash events must not draw it early.
+  const drawing = useRef('');
   useEffect(() => {
-    const onHash = () => setPage(location.hash);
+    const onHash = () => { if (drawing.current && drawing.current === location.hash) return; setPage(location.hash); };
     const onPop = () => {
       if (restoring.current) { restoring.current = false; return; }
+      if (drawing.current && drawing.current === location.hash) { shown.current = position(); return; }
       const to = position();
       if (to !== shown.current && confirmLeave && !confirmLeave()) { restoring.current = true; history.go(shown.current - to); return; }
       shown.current = to;
@@ -126,7 +129,11 @@ function Root() {
   const go = (hash: string) => {
     if (!editorRoute) {
       if (location.hash === hash) return;
-      runViewTransition(() => { location.hash = hash; setPage(location.hash); }, 'fade');
+      // The address changes at the press, so a second press during the transition sees it and does nothing.
+      // The hash events that follow are left to the transition, which draws the new page itself.
+      drawing.current = hash;
+      location.hash = hash;
+      runViewTransition(() => { drawing.current = ''; setPage(location.hash); }, 'fade');
       return;
     }
     if (confirmLeave && !confirmLeave()) return;

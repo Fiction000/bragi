@@ -1,7 +1,8 @@
 import { createPortal } from 'react-dom';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { t } from './i18n';
 import { DonePill, ProposalCard, ProposalPill, WaitingCard, type Finding } from './review-card';
+import { Fold } from './fold';
 import { reviewHost } from './review-slot';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
@@ -19,7 +20,7 @@ export const REVIEW_HOST_PREFIX = 'review-cluster:';
 // True whenever the section shows the plain start trigger: no review, a cancelled one, or one that finished with nothing left to decide.
 const openOf = (session: Session) => session.result?.state === 'valid' ? (session.result.findings ?? []).filter(finding => !session.decisions.some(item => item.findingId === finding.finding_id)).length : 0;
 const canStartFresh = (session: Session | null, isStale: boolean) => !session || session.status === 'discarded' || (!isStale && !RUNNING.includes(session.status) && !['failed', 'cancelled', 'interrupted'].includes(session.status) && session.result?.state !== 'invalid' && session.result?.state !== 'failed' && openOf(session) === 0);
-export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onAnchorFocus, onApplied, onAnchors, onView, onJudgmentState, onFocusFindingReady, onApplyBusyChange, onSectionStartReady, judgments }: { judgments?: { id: string; statement: string }[]; apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onView: (view: ReviewView | null) => void; onJudgmentState?: (state: { waiting: boolean; proposals: { number: number; refs: string[] }[] }) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number, headingText: string) => void) | null) => void }) {
+export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onAnchorFocus, onApplied, onAnchors, onView, onJudgmentState, onFocusFindingReady, onApplyBusyChange, onSectionStartReady, judgments, linked = [], onLink }: { judgments?: { id: string; statement: string }[]; linked?: number[]; onLink?: (numbers: number[] | null) => void; apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string, finding: Finding) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onView: (view: ReviewView | null) => void; onJudgmentState?: (state: { waiting: boolean; proposals: { number: number; refs: string[] }[] }) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number, headingText: string) => void) | null) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -234,7 +235,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       if (identity.current.targetId !== target) return;
       startGen.current += 1;
       if (identity.current.sectionId === selected && result.session?.id === session!.id) { setSession(result.session); setStale(Boolean(result.stale)); }
-      onApplied(result.markdown, result.revision);
+      onApplied(result.markdown, result.revision, finding);
     } catch (e) {
       const err = e as Error & { code?: string; scope?: string };
       if (identity.current.targetId === target && identity.current.sectionId === selected) {
@@ -276,15 +277,18 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     {stale && <div className="review-stale review-status"><strong>{t('review.stale')}</strong><p>{t('review.staleNote')}</p><div className="review-card-actions"><button type="button" className="review-btn review-btn-secondary" disabled={busy} onClick={() => void start()}>{t('review.again')}</button><button type="button" className="review-btn review-btn-quiet" disabled={busy} onClick={() => void discardAll()}>{t('review.discardAll')}</button></div></div>}
     {findings.length > 0 && findings.map((finding, index) => {
       const decision = decisionFor(finding);
-      if (decision) return <DonePill key={finding.finding_id} index={index} action={decision.action} />;
-      if (active?.finding_id === finding.finding_id) {
-        return <ProposalCard key={`${live?.id}:${finding.finding_id}`} nodeRef={node => { if (node) findingNodes.current.set(finding.finding_id, node); else findingNodes.current.delete(finding.finding_id); }} finding={finding} index={index} total={findings.length} position={index + 1} sectionContent={live?.section_content ?? ''} judgments={judgments} busy={busy} notice={blocked.has(finding.finding_id) ? t('review.targetChanged') : ''} focused={focusedFinding === finding.finding_id} onAdopt={() => void apply(finding)} onSkip={reason => void discard(finding, reason)} onAsk={() => { setAskFor(current => current === finding.finding_id ? '' : finding.finding_id); }}>
+      const isActive = !decision && active?.finding_id === finding.finding_id;
+      // The open card folds away in place when it is decided or another proposal is opened; the pill or the done line takes its room.
+      return <Fragment key={finding.finding_id}>
+        <Fold key={`${live?.id}:${finding.finding_id}`} open={isActive}>
+          <ProposalCard nodeRef={node => { if (node) findingNodes.current.set(finding.finding_id, node); else findingNodes.current.delete(finding.finding_id); }} finding={finding} index={index} total={findings.length} position={index + 1} sectionContent={live?.section_content ?? ''} judgments={judgments} busy={busy} notice={blocked.has(finding.finding_id) ? t('review.targetChanged') : ''} focused={focusedFinding === finding.finding_id} ghost={!isActive} linked={linked.includes(index + 1)} onLink={onLink} onAdopt={() => void apply(finding)} onSkip={reason => void discard(finding, reason)} onAsk={() => { setAskFor(current => current === finding.finding_id ? '' : finding.finding_id); }}>
             {askFor === finding.finding_id && <div className="review-chat"><textarea id="review-message" aria-label={t('review.talk')} value={message} onChange={event => setMessage(event.target.value)} /><button type="button" className="review-btn review-btn-secondary" disabled={busy || !message.trim()} onClick={() => void talk()}>{t('action.send')}</button></div>}
             {(live?.turns ?? []).map((turn, turnIndex) => <p className="review-turn" key={turnIndex}>{t('review.you', { message: turn.message })}</p>)}
             {finding.decision_required && answered && <div className="review-answer"><label htmlFor={`review-answer-${index}`}>{t('review.answerLabel')}</label><textarea id={`review-answer-${index}`} value={answers[finding.finding_id] ?? ''} onChange={event => setAnswers(current => ({ ...current, [finding.finding_id]: event.target.value }))} /><button type="button" className="review-btn review-btn-secondary" disabled={busy || !(answers[finding.finding_id] ?? '').trim()} onClick={() => void propose(finding)}>{t('review.makeProposal')}</button></div>}
-          </ProposalCard>;
-      }
-      return <ProposalPill key={finding.finding_id} finding={finding} index={index} onOpen={() => focusFinding(finding.finding_id)} />;
+          </ProposalCard>
+        </Fold>
+        {decision ? <DonePill index={index} action={decision.action} /> : !isActive && <ProposalPill finding={finding} index={index} onOpen={() => focusFinding(finding.finding_id)} />}
+      </Fragment>;
     })}
     {error && <p className="review-error" role="alert">{error}</p>}
   </div>;

@@ -74,13 +74,17 @@
   border-top-color: transparent;
 }
 
+/* The grid child has no padding, so the row folds to exactly 0px; the padded row sits inside it. */
+.cand-row-fold {
+  min-height: 0;
+  overflow: hidden;
+}
+
 .cand-row-inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  min-height: 0;
-  overflow: hidden;
   padding: var(--space-2) 0;
 }
 

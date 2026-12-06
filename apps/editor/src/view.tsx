@@ -22,6 +22,7 @@ import { findReplacements, previewContext, replaceSelected } from './search-repl
 import { buildMultiTransaction, inlineMultiRange, inlineRequestRange, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, locateInlineQuote, parseReplacementContent } from './inline-request.mjs';
 import { charDiff, compactSegments } from './finish-summary.mjs';
 import ReviewPanel, { type ReviewAnchor, type ReviewView } from './review-panel';
+import { ThreeStrings } from './brand-mark';
 import { reviewHost } from './review-slot';
 import { JudgmentsChip, JudgmentsRail, NO_RAIL_STATE, useActiveJudgments, type RailState } from './judgments-rail';
 import EditorMenu from './editor-menu';
@@ -84,6 +85,43 @@ const sectionBlocks = (doc: Editor['state']['doc'], view: Pick<ReviewView, 'sect
   doc.forEach((node, position) => { if (position >= start && position < end) blocks.push({ from: position, to: position + node.nodeSize }); });
   return { start, end, blocks };
 };
+// Where `quote` occurs in the text blocks between two positions, as document ranges.
+const textMatches = (doc: Editor['state']['doc'], start: number, end: number, quote: string) => {
+  const matches: { from: number; to: number }[] = [];
+  doc.nodesBetween(start, end, (node, position) => {
+    if (!node.isTextblock) return;
+    let text = '';
+    const positions: number[] = [];
+    node.descendants((child, relative) => {
+      if (child.isText) {
+        for (let i = 0; i < child.text!.length; i++) { text += child.text![i]; positions.push(position + 1 + relative + i); }
+      } else if (child.type.name === 'hardBreak') { text += '\n'; positions.push(position + 1 + relative); }
+    });
+    let from = 0;
+    while ((from = text.indexOf(quote, from)) !== -1) {
+      const last = from + quote.length - 1;
+      if (positions[from] !== undefined && positions[last] !== undefined) matches.push({ from: positions[from], to: positions[last] + 1 });
+      from += quote.length;
+    }
+  });
+  return matches;
+};
+// The words an accepted proposal just put in the text carry a brief brass wash (motion.css `.review-settled`).
+const settledKey = new PluginKey<DecorationSet>('reviewSettled');
+const settledMarker = Extension.create({
+  name: 'reviewSettledMarker',
+  addProseMirrorPlugins() {
+    return [new Plugin<DecorationSet>({
+      key: settledKey,
+      state: {
+        init: () => DecorationSet.empty,
+        apply: (transaction, decorations) => transaction.getMeta(settledKey) ?? (transaction.docChanged ? decorations.map(transaction.mapping, transaction.doc) : decorations),
+      },
+      props: { decorations: state => settledKey.getState(state) ?? DecorationSet.empty },
+    })];
+  },
+});
+const SETTLE_MS = 760;
 const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnchor[], view: ReviewView | null, wide: boolean, focusFinding: (id: string) => void) => {
   const decorations = [];
   // The section under review is tinted from its heading to its last paragraph while the agent works.
@@ -94,23 +132,7 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
     if (!anchor.quote) continue;
     const section = sectionBlocks(doc, anchor);
     if (!section) continue;
-    const matches: { from: number; to: number }[] = [];
-    doc.nodesBetween(section.start, section.end, (node, position) => {
-      if (!node.isTextblock) return;
-      let text = '';
-      const positions: number[] = [];
-      node.descendants((child, relative) => {
-        if (child.isText) {
-          for (let i = 0; i < child.text!.length; i++) { text += child.text![i]; positions.push(position + 1 + relative + i); }
-        } else if (child.type.name === 'hardBreak') { text += '\n'; positions.push(position + 1 + relative); }
-      });
-      let from = 0;
-      while ((from = text.indexOf(anchor.quote, from)) !== -1) {
-        const last = from + anchor.quote.length - 1;
-        if (positions[from] !== undefined && positions[last] !== undefined) matches.push({ from: positions[from], to: positions[last] + 1 });
-        from += anchor.quote.length;
-      }
-    });
+    const matches = textMatches(doc, section.start, section.end, anchor.quote);
     if (matches.length !== 1) continue;
     const badge = ['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'][anchor.number - 1] ?? `#${anchor.number}`;
     const activate = (event: globalThis.Event) => {
@@ -232,6 +254,11 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
   // The decisions in force for this article, and what the section in front did with them (waiting, cited by a proposal, or neither).
   const activeJudgments = useActiveJudgments(apiBase, target?.id ?? '');
   const [railState, setRailState] = useState<RailState>(NO_RAIL_STATE);
+  // The circled numbers under the pointer or focus, in the rail or on a card: the matching card and rail rows light up together.
+  const [linked, setLinked] = useState<number[]>([]);
+  const linkNumbers = useCallback((numbers: number[] | null) => setLinked(current => { const next = numbers ?? []; return current.join() === next.join() ? current : next; }), []);
+  const settleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(settleTimer.current), []);
   const publishRailState = useCallback((next: RailState) => setRailState(current => (JSON.stringify(current) === JSON.stringify(next) ? current : next)), []);
   useEffect(() => { setRailState(NO_RAIL_STATE); }, [target?.id]);
   // From 1200px the cards stand in the right margin beside their paragraph; narrower, the same cards open under it.
@@ -296,7 +323,7 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
   const storageKey = (id: string) => `wle:${runId.current}:${id}`;
   const readEditorMarkdown = () => withFileStyle(editor?.markdown ? serializeMarkdown(editor.markdown, editor.getJSON()) : '', savedStyle.current);
   const editor = useEditor({
-    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, changedMarker, reviewAnchorMarker, suggestionExtension],
+    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, changedMarker, reviewAnchorMarker, settledMarker, suggestionExtension],
     content: '',
     onTransaction: ({ editor: e, transaction }) => {
       setSuggestions(suggestionsFor(e));
@@ -777,8 +804,11 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
       const result = await r.json();
       setTargets(xs => xs.map(x => x.id === id ? { ...x, finished: true } : x));
       if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
-      (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks;
-      runViewTransition(() => { setGitResult(result.writeBack?.git ?? null); setReopenable(Boolean(result.reopenable)); setReopening('idle'); dispatch({ type: 'finished' }); }, 'forward');
+      runViewTransition(() => {
+        // The transition draws a frame later; another article may have opened in between.
+        if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
+        (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks;
+        setGitResult(result.writeBack?.git ?? null); setReopenable(Boolean(result.reopenable)); setReopening('idle'); dispatch({ type: 'finished' }); }, 'forward');
     } catch { if (targetIdRef.current === id && draftGenRef.current === gen) dispatch({ type: 'finishFailed' }); }
   };
   const reopen = async () => {
@@ -1024,9 +1054,21 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
   // One rule for every finish button: the masthead and the ⋯ menu (the end-of-text duplicate is gone).
   // A draft that is not safely saved cannot be finished (spec D-15): retry or resolve the conflict first.
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
+  const settleAccepted = (finding: { finding_id: string; proposal: string }) => {
+    const doc = editor.state.doc;
+    const anchor = reviewAnchorsRef.current.find(item => item.findingId === finding.finding_id);
+    const section = anchor ? sectionBlocks(doc, anchor) : null;
+    const words = finding.proposal.trim();
+    const plain = words.replace(/[*_`~#>[\]]/g, '').split('\n')[0].trim();
+    const found = [words, plain].filter(Boolean).map(text => textMatches(doc, section?.start ?? 0, section?.end ?? doc.content.size, text)).find(list => list.length > 0);
+    clearTimeout(settleTimer.current);
+    if (!found) return;
+    editor.view.dispatch(editor.state.tr.setMeta(settledKey, DecorationSet.create(doc, [Decoration.inline(found[0].from, found[0].to, { class: 'review-settled' })])).setMeta('addToHistory', false));
+    settleTimer.current = setTimeout(() => { if (!editor.isDestroyed) editor.view.dispatch(editor.state.tr.setMeta(settledKey, DecorationSet.empty).setMeta('addToHistory', false)); }, SETTLE_MS);
+  };
   const finishedChanges = (state.current as State & { changedBlocks?: number }).changedBlocks ?? count;
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back /><span className="masthead-divider" aria-hidden="true" /><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right">{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} state={railState} onLedger={onLedger} />}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back /><span className="masthead-divider" aria-hidden="true" /><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right">{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} state={railState} onLedger={onLedger} linked={linked} onLink={linkNumbers} />}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onHeadings={() => { openHeadings(); }}
       onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
@@ -1059,7 +1101,7 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
         {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
       </div></section> : <>
       <div className={`review-layout${reviewView?.hostKey ? ' is-reviewing' : ''}${activeJudgments.length > 0 ? ' has-rail' : ''}`}><div className="review-editor"><section className="editor-shell" ref={shellRef}>
-      <JudgmentsRail items={activeJudgments} state={railState} onLedger={onLedger} />
+      <JudgmentsRail items={activeJudgments} state={railState} onLedger={onLedger} linked={linked} onLink={linkNumbers} />
       {suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
       <EditorContent editor={editor} />
       <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
@@ -1069,7 +1111,7 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
         {inlineResult ? <div className="inline-diff" role="group" aria-label={t('inline.diffAria')}>{inlineResult.rows.map(row => <p key={row.id} className="inline-diff-row" data-testid="inline-diff-row">{row.segments.map((seg, i) => seg.type === 'del' ? <del key={i}>{seg.text}</del> : seg.type === 'ins' ? <ins key={i}>{seg.text}</ins> : <span key={i}>{seg.text}</span>)}</p>)}</div>
           : (inlineRange || inlineMulti) && <label>{t('inline.label')}<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} onCompositionStart={() => { inlineComposing.current = true; }} onCompositionEnd={() => { setTimeout(() => { inlineComposing.current = false; }, 50); }} onKeyDown={event => { if (event.key === 'Enter' && (inlineComposing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} placeholder={t('inline.placeholder')} disabled={inlineBusy} /></label>}
         {inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}
-        {inlineBusy && <p role="status">{t('inline.busy')}</p>}
+        {inlineBusy && <p role="status" className="inline-busy"><ThreeStrings animated height={12} />{t('inline.busy')}</p>}
         {inlineResult ? <div className="inline-actions"><button type="button" className="btn-secondary" onClick={acceptInlineResult}>{t('action.adopt')}</button><button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button><button type="button" className="btn-quiet inline-retry" onClick={() => setInlineResult(undefined)}>{t('inline.retry')}</button></div>
           : (inlineRange || inlineMulti) && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
       </form>}
@@ -1077,7 +1119,7 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       </div>
-      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: tLabel('dash.medium', item.medium), version: item.version })}</small></button>)}</section></div>}

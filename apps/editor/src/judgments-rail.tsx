@@ -28,10 +28,15 @@ export function useActiveJudgments(apiBase: string, targetId: string): ActiveJud
   return items;
 }
 
-function Rows({ items, state }: { items: ActiveJudgment[]; state: RailState }) {
+type Link = { linked?: number[]; onLink?: (numbers: number[] | null) => void };
+
+// A row that a proposal cites can be pointed at or focused; that lights up the proposal's card, and the card lights the row back.
+function Rows({ items, state, linked = [], onLink }: { items: ActiveJudgment[]; state: RailState } & Link) {
   return <ul className="judgments-list">{items.map(item => {
     const status = railStatus(item.id, state);
-    return <li key={item.id} data-decision-id={item.id} data-status={status.kind}>
+    const numbers = status.kind === 'applied' ? status.numbers : [];
+    const link = numbers.length ? { tabIndex: 0, onMouseEnter: () => onLink?.(numbers), onMouseLeave: () => onLink?.(null), onFocus: () => onLink?.(numbers), onBlur: () => onLink?.(null) } : {};
+    return <li key={item.id} data-decision-id={item.id} data-status={status.kind} className={numbers.some(n => linked.includes(n)) ? 'is-linked' : undefined} {...link}>
       <span className="judgments-statement">{item.statement}</span>
       <span className={`judgments-status is-${status.kind}`}>{status.kind === 'passed' ? t('rail.passed') : status.kind === 'applied' ? t('rail.applied', { numbers: status.numbers.map(n => numberOf(n - 1)).join(t('rail.join')) }) : t('rail.idle')}</span>
     </li>;
@@ -45,17 +50,17 @@ function LedgerLink({ onLedger }: { onLedger?: () => void }) {
 }
 
 /** Wide screens: a quiet column left of the text. Sticky, so it stays beside the text while scrolling. */
-export function JudgmentsRail({ items, state, onLedger }: { items: ActiveJudgment[]; state: RailState; onLedger?: () => void }) {
+export function JudgmentsRail({ items, state, onLedger, linked, onLink }: { items: ActiveJudgment[]; state: RailState; onLedger?: () => void } & Link) {
   if (!items.length) return null;
   return <div className="judgments-rail-slot"><aside className="judgments-rail" data-testid="judgments-rail" aria-label={t('rail.aria')}>
     <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
-    <Rows items={items} state={state} />
+    <Rows items={items} state={state} linked={linked} onLink={onLink} />
     <LedgerLink onLedger={onLedger} />
   </aside></div>;
 }
 
 /** Narrow screens: one chip in the editor bar; it opens the same list under itself. */
-export function JudgmentsChip({ items, state, onLedger }: { items: ActiveJudgment[]; state: RailState; onLedger?: () => void }) {
+export function JudgmentsChip({ items, state, onLedger, linked, onLink }: { items: ActiveJudgment[]; state: RailState; onLedger?: () => void } & Link) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -66,12 +71,13 @@ export function JudgmentsChip({ items, state, onLedger }: { items: ActiveJudgmen
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape); };
   }, [open]);
   useEffect(() => { if (!items.length) setOpen(false); }, [items.length]);
+  useEffect(() => { if (!open) onLink?.(null); }, [open, onLink]);
   if (!items.length) return null;
   return <span className="judgments-chip-box" ref={box}>
     <button type="button" className="judgments-chip" data-testid="judgments-chip" data-count={items.length} aria-expanded={open} aria-label={t('rail.chipAria', { n: items.length })} onClick={() => setOpen(value => !value)}><ThreeStrings height={12} /><span className="judgments-chip-label">{t('rail.chip', { n: items.length })}</span></button>
     {open && <section className="judgments-pop" data-testid="judgments-pop" aria-label={t('rail.aria')}>
       <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
-      <Rows items={items} state={state} />
+      <Rows items={items} state={state} linked={linked} onLink={onLink} />
       <LedgerLink onLedger={onLedger} />
     </section>}
   </span>;

@@ -63,6 +63,8 @@ export default function LedgerPage({ onChanged, focusCandidates = false }: { onC
   const [showRetired, setShowRetired] = useState(false);
   const [asking, setAsking] = useState<Decision | null>(null);
   const [busy, setBusy] = useState(false);
+  // A retired row fades out before the ledger is read again, so the rows below rise instead of jumping.
+  const [leaving, setLeaving] = useState<string | null>(null);
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [loading, setLoading] = useState(false);
   const loadSeq = useRef(0);
@@ -90,11 +92,12 @@ export default function LedgerPage({ onChanged, focusCandidates = false }: { onC
       const b = await r.json().catch(() => ({}));
       if (!r.ok) { setError(b.error ?? t('err.withStatus', { what: t('ledger.err.retire'), status: r.status })); return; }
       setError('');
+      if (!showRetired) { setAsking(null); setLeaving(d.meta.id); await new Promise(done => setTimeout(done, 240)); }
     } catch (e) {
       setError(t('err.withMessage', { what: t('ledger.err.retire'), error: String((e as Error).message ?? e) }));
     } finally {
       setBusy(false); setAsking(null);
-      load(); onChanged?.();
+      void load().finally(() => setLeaving(null)); onChanged?.();
     }
   }
 
@@ -111,7 +114,7 @@ export default function LedgerPage({ onChanged, focusCandidates = false }: { onC
     {shown.length > 0 ? (
       <table className="decision-table">
         <thead><tr><th>{t('col.scope')}</th><th>{t('col.kind')}</th><th>{t('col.decision')}</th><th>{t('col.decided')}</th><th>{t('col.source')}</th><th><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
-        <tbody>{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope}>
+        <tbody className="stagger">{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope} className={leaving === d.meta.id ? 'is-leaving' : undefined}>
           <td className="cell-scope">{scopeLabel(d.meta, titles)}</td>
           <td className="cell-kind">{kindLabel(d.meta.kind)}</td>
           <td className="ledger-body"><Markdown text={d.body} /></td>

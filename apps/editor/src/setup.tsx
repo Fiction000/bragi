@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getLang, t, type MessageKey } from './i18n';
 import { BrandEmblem, BrandMicroMark, ThreeStrings } from './brand-mark';
+import { useSlidingIndicator } from './view-transition';
 import './setup.css';
 
 type Kind = 'obsidian' | 'github' | 'folder';
@@ -22,8 +23,9 @@ const KINDS: Kind[] = ['obsidian', 'github', 'folder'];
 const STEPS: Step[] = ['where', 'scope', 'agent'];
 const SOON = [{ id: 'notion', name: 'setup.soon.notion' }, { id: 'gdocs', name: 'setup.soon.gdocs' }] as const;
 
-// One slot per card, so a logo is swapped in one place. Obsidian, Notion and Google Docs have none: their name is the whole card.
-const CARD_ICONS: Partial<Record<Kind, ReactNode>> = {
+// One slot per card, so a mark is swapped in one place. Obsidian's is a plain faceted stone, not its logo.
+const CARD_ICONS: Record<Kind, ReactNode> = {
+  obsidian: <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2 15.6 6l-1.2 8.3L10 17.8l-4.4-3.5L4.4 6zM10 2.2 8 10l2 7.8M15.6 6 8 10 5.6 14.3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>,
   github: <svg viewBox="0 0 98 96" aria-hidden="true"><path fillRule="evenodd" clipRule="evenodd" d="M48.854 0C21.839 0 0 22 0 49.217c0 21.756 13.993 40.172 33.405 46.69 2.427.49 3.316-1.059 3.316-2.362 0-1.141-.08-5.052-.08-9.127-13.59 2.934-16.42-5.867-16.42-5.867-2.184-5.704-5.42-7.17-5.42-7.17-4.448-3.015.324-3.015.324-3.015 4.934.326 7.523 5.052 7.523 5.052 4.367 7.496 11.404 5.378 14.235 4.074.404-3.178 1.699-5.378 3.074-6.6-10.839-1.141-22.243-5.378-22.243-24.283 0-5.378 1.94-9.778 5.014-13.2-.485-1.222-2.184-6.275.486-13.038 0 0 4.125-1.304 13.426 5.052a46.97 46.97 0 0 1 12.214-1.63c4.125 0 8.33.571 12.213 1.63 9.302-6.356 13.427-5.052 13.427-5.052 2.67 6.763.97 11.816.485 13.038 3.155 3.422 5.015 7.822 5.015 13.2 0 18.905-11.404 23.06-22.324 24.283 1.78 1.548 3.316 4.481 3.316 9.126 0 6.6-.08 11.897-.08 13.526 0 1.304.89 2.853 3.316 2.364 19.412-6.52 33.405-24.935 33.405-46.691C97.707 22 75.788 0 48.854 0z" fill="currentColor" /></svg>,
   folder: <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1 1 0 0 1 1-1h4l1.8 2h7.2a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>,
 };
@@ -49,6 +51,8 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   const [facts, setFacts] = useState<Facts>();
   const [step, setStep] = useState<Step>(rescope ? 'scope' : 'where');
   const [kind, setKind] = useState<Kind>(rescope ? (rescope.kind === 'sample' ? 'folder' : rescope.kind) : 'obsidian');
+  // The entry step opens with no source chosen; choosing a card is what opens the folder field under the cards.
+  const [picked, setPicked] = useState(Boolean(rescope));
   const [folder, setFolder] = useState('');
   const [sample, setSample] = useState(false);
   const [info, setInfo] = useState<Inspect>();
@@ -183,6 +187,12 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   };
   const toggle = (path: string, one: boolean) => setSel(cur => (one ? [path] : cur.includes(path) ? cur.filter(p => p !== path) : [...cur, path]));
 
+  const stepIndex = STEPS.indexOf(step);
+  // Which way the last step change went, so the new step slides in from that side. It changes only when the step does.
+  const moved = useRef({ index: stepIndex, dir: 'none' as 'none' | 'forward' | 'back' });
+  if (moved.current.index !== stepIndex) moved.current = { index: stepIndex, dir: stepIndex > moved.current.index ? 'forward' : 'back' };
+  const steps = useSlidingIndicator<HTMLElement>(`${stepIndex}:${Boolean(facts)}`);
+
   if (!facts) return <main className="setup">{error && <p role="alert" className="setup-error">{error}</p>}</main>;
   const kindName = t(`setup.kind.${kind}.name` as MessageKey);
   const rootLabel = (path: string) => (path === '' ? t(`setup.root.${kind}` as MessageKey) : path);
@@ -197,14 +207,13 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   const hasArticles = wholeFolder || (scope !== null && count > 0);
 
   let primary: { label: string; disabled: boolean; run: () => void };
-  if (step === 'where') primary = { label: t('setup.next'), disabled: busy || (!canPick && folder.trim() === ''), run: () => void chooseAndInspect(kind) };
+  if (step === 'where') primary = { label: t('setup.next'), disabled: busy || !picked || (!canPick && folder.trim() === ''), run: () => void chooseAndInspect(kind) };
   else if (step === 'scope') {
     primary = { label: rescope ? t('setup.rescope.save') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : (setError(''), setChosenCount(count), setStep('agent'))) };
   } else {
     const needsKey = agent === 'anthropic' && !facts.hasKey;
     primary = { label: t('setup.start'), disabled: busy || (agent === 'claude' ? !facts.claude : needsKey && apiKey.trim() === ''), run: () => void submit() };
   }
-  const stepIndex = STEPS.indexOf(step);
 
   const previewLine = () => {
     if (!preview) return null;
@@ -225,19 +234,26 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   // for a compact obsidian bar (the micro-mark, the name and "1 / 3").
   return <div className="setup">
     <aside className="setup-panel" aria-label="Bragi">
-      <BrandEmblem className="setup-panel-emblem" size={212} tone="paper" />
+      <BrandEmblem className="setup-panel-emblem" size={176} tone="paper" />
       <p className="setup-panel-word">Bragi</p>
       <p className="setup-panel-tagline">{t('setup.brand.tagline')}</p>
+      {/* The product in one glance: a line of prose is revised, and the revision leaves a judgment behind. */}
+      <figure className="setup-vignette" aria-hidden="true">
+        <p className="setup-vignette-line">{t('setup.vignette.before')}<del>{t('setup.vignette.cut')}</del><ins>{t('setup.vignette.add')}</ins>{t('setup.vignette.end')}</p>
+        <span className="setup-vignette-link" />
+        <p className="setup-vignette-chip"><ThreeStrings className="setup-vignette-strings" height={12} />{t('setup.vignette.judgment')}</p>
+      </figure>
     </aside>
     <div className="setup-pane">
     <header className="setup-top">
       <span className="setup-brand"><BrandMicroMark size={24} onDark />Bragi</span>
       {!rescope && <span className="setup-stepof">{t('setup.stepOf', { n: stepIndex + 1 })}<strong>{t(`setup.step.${step}` as MessageKey)}</strong></span>}
       {!rescope && <div className="setup-progress" aria-hidden="true">{STEPS.map((s, i) => <span key={s} className={i <= stepIndex ? 'on' : ''} />)}</div>}
-      {!rescope && <nav aria-label={t('setup.steps')}><ol>{STEPS.map((s, i) => <li key={s} aria-current={i === stepIndex ? 'step' : undefined} className={i === stepIndex ? 'now' : i < stepIndex ? 'done' : ''}>
-        {i > 0 && <span className="setup-sep" aria-hidden="true">›</span>}<span className="setup-step">{i < stepIndex ? '✓' : i + 1} {t(`setup.step.${s}` as MessageKey)}</span></li>)}</ol></nav>}
+      {!rescope && <nav aria-label={t('setup.steps')} ref={steps}><ol>{STEPS.map((s, i) => <li key={s} aria-current={i === stepIndex ? 'step' : undefined} className={i === stepIndex ? 'now' : i < stepIndex ? 'done' : ''}>
+        {i > 0 && <span className="setup-sep" aria-hidden="true">›</span>}<span className="setup-step" data-indicator-on={i === stepIndex || undefined}>{i < stepIndex ? '✓' : i + 1} {t(`setup.step.${s}` as MessageKey)}</span></li>)}</ol><span className="slide-indicator is-underline setup-step-indicator" aria-hidden="true" /></nav>}
     </header>
     <main className="setup-body">
+      <div key={step} className={`setup-step-pane is-${moved.current.dir}`}>
       {step === 'where' && <>
         <BrandEmblem className="setup-body-emblem" size={64} tone="ink" />
         <h1>{t('setup.where.title')}</h1>
@@ -248,23 +264,26 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
           <span className="setup-sample-go" aria-hidden="true">→</span>
         </button>
         <p className="setup-own">{t('setup.sample.heading')}</p>
-        <div className="setup-cards" role="radiogroup" aria-label={t('setup.sample.heading')}>
-          {KINDS.map(k => <label key={k} className={`setup-card setup-card-kind${kind === k ? ' on' : ''}`}>
-            <input type="radio" name="kind" className="setup-card-input" checked={kind === k} onChange={() => { if (!busyRef.current) setKind(k); }} disabled={busy} aria-label={t(`setup.kind.${k}.name` as MessageKey)} />
-            <Radio checked={kind === k} />
-            <span className="setup-card-head">{CARD_ICONS[k] && <span className="setup-icon">{CARD_ICONS[k]}</span>}<strong>{t(`setup.kind.${k}.name` as MessageKey)}</strong></span>
-            <span className="setup-opens">{t(`setup.kind.${k}.opens` as MessageKey)}</span>
-            <span className="setup-who">{t(`setup.kind.${k}.who` as MessageKey)}</span>
-          </label>)}
+        <div className="setup-cards setup-sources" role="radiogroup" aria-label={t('setup.sample.heading')}>
+          {KINDS.map(k => { const on = picked && kind === k; return <label key={k} className={`setup-card setup-card-kind${on ? ' on' : ''}`}>
+            <input type="radio" name="kind" className="setup-card-input" checked={on} onChange={() => { if (!busyRef.current) { setKind(k); setPicked(true); } }} disabled={busy} aria-label={t(`setup.kind.${k}.name` as MessageKey)} />
+            <span className="setup-icon">{CARD_ICONS[k]}</span>
+            <span className="setup-card-text"><strong>{t(`setup.kind.${k}.name` as MessageKey)}</strong><span className="setup-opens">{t(`setup.kind.${k}.opens` as MessageKey)}</span></span>
+            <span className="setup-check" aria-hidden="true" />
+          </label>; })}
         </div>
-        <div className="setup-soon">
+        {/* The folder is asked for only once a source is chosen; until then the field is closed and out of the tab order. */}
+        <div className={`disclose setup-reveal-wrap${picked ? ' is-open' : ''}`} inert={!picked || undefined}>
+          <div><div className="setup-reveal">
+            {!canPick && <input className="setup-path-input" aria-label={t('setup.folderPath')} placeholder="~/Documents/notes" value={folder} onChange={e => setFolder(e.target.value)} disabled={busy} onKeyDown={e => { if (e.key === 'Enter' && folder.trim()) void chooseAndInspect(kind); }} />}
+            <button type="button" className="setup-reveal-go" disabled={primary.disabled} onClick={primary.run}>{primary.label}<span className="setup-reveal-arrow" aria-hidden="true">→</span></button>
+          </div></div>
+        </div>
+        <p className="setup-soon">
           <span className="setup-soon-label">{t('setup.soon')}</span>
           {SOON.map(s => <button key={s.id} type="button" className={said?.id === s.id ? 'pressed' : ''} onClick={() => { bump(s.id); setSaid({ id: s.id, text: t('setup.soon.said', { name: t(s.name) }) }); }}>{t(s.name)}</button>)}
           {said && <span className="setup-soon-said" role="status">{said.text}</span>}
-        </div>
-        {!canPick && <div className="setup-path">
-          <input aria-label={t('setup.folderPath')} placeholder={`${facts.home}/Documents/notes`} value={folder} onChange={e => setFolder(e.target.value)} disabled={busy} onKeyDown={e => { if (e.key === 'Enter' && folder.trim()) void chooseAndInspect(kind); }} />
-        </div>}
+        </p>
       </>}
       {step === 'scope' && info && <>
         <h1>{kind === 'github' ? t('setup.github.title') : kind === 'folder' ? (info.over ? t('setup.over.title') : t('setup.folder.title')) : t('setup.obsidian.title')}</h1>
@@ -312,12 +331,13 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
           </label>
         </div>
       </>}
+      </div>
       {shownError && <div className="setup-error-row"><p role="alert" className="setup-error">{shownError}</p>{current?.error && !error && <button type="button" className="setup-link small" disabled={busy} onClick={retryPreview}>{t('action.retry')}</button>}</div>}
     </main>
-    <footer className="setup-foot">
-      {(step !== 'where' || rescope) && <button type="button" className="setup-back" onClick={back} disabled={busy}>‹ {t('setup.back')}</button>}
+    {(step !== 'where' || rescope) && <footer className="setup-foot">
+      <button type="button" className="setup-back" onClick={back} disabled={busy}>‹ {t('setup.back')}</button>
       <div className="setup-foot-body"><div className="setup-foot-note" aria-live="polite">{footNote()}</div><button type="button" className="setup-go" disabled={primary.disabled} onClick={primary.run}>{primary.label}</button></div>
-    </footer>
+    </footer>}
     </div>
   </div>;
 }

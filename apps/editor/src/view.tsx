@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { runViewTransition, type Direction } from './view-transition';
 import { EditorContent, useEditor } from '@tiptap/react';
 import WriterToolbar from './toolbar';
 import { LanguageCodeBlockExtension } from './code-block';
@@ -178,7 +179,7 @@ const markChanged = (editor: Editor, source: string, current: string) => {
 };
 
 
-export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () => void; onOpen?: (path: string) => void; onLedger?: () => void; onHome?: (hash: string) => void } = {}) {
+export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () => void; onOpen?: (path: string, direction?: Direction) => void; onLedger?: () => void; onHome?: (hash: string) => void } = {}) {
   // Fixed for this editor's lifetime: work still in flight after leaving must reach the run it started in.
   const [apiBase] = useState(routeApiBase);
   const [targets, setTargets] = useState<Target[]>([]);
@@ -776,7 +777,8 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
       const result = await r.json();
       setTargets(xs => xs.map(x => x.id === id ? { ...x, finished: true } : x));
       if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
-      (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; setGitResult(result.writeBack?.git ?? null); setReopenable(Boolean(result.reopenable)); setReopening('idle'); dispatch({ type: 'finished' });
+      (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks;
+      runViewTransition(() => { setGitResult(result.writeBack?.git ?? null); setReopenable(Boolean(result.reopenable)); setReopening('idle'); dispatch({ type: 'finished' }); }, 'forward');
     } catch { if (targetIdRef.current === id && draftGenRef.current === gen) dispatch({ type: 'finishFailed' }); }
   };
   const reopen = async () => {
@@ -790,7 +792,7 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
       if (!r.ok) throw new Error();
       const href = `/r/${(await r.json()).key}/`;
       if (!stillHere()) return;
-      if (onOpen) onOpen(href); else location.assign(href);
+      if (onOpen) onOpen(href, 'back'); else location.assign(href);
     } catch { if (stillHere()) setReopening('failed'); }
     finally { reopeningRef.current = false; }
   };
@@ -1048,7 +1050,7 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
         <div className="completion-actions">
           {next ? <div className="completion-next">
             {next.targetId ? <button type="button" className="btn-primary" onClick={() => void switchTo(next.targetId!)}>{t('completion.next.try')}</button>
-              : <a className="btn-primary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!); }}>{t('completion.next.try')}</a>}
+              : <a className="btn-primary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!, 'forward'); }}>{t('completion.next.try')}</a>}
             <p>{t('completion.next.hint', { title: next.title })}</p></div>
             : apiBase && <a className="btn-primary" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('completion.toDrafts')}</a>}
           <div className="completion-quiet">

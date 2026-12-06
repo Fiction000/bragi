@@ -22,6 +22,10 @@ export function provenance(p: Proposal, titles?: Record<string, string>) {
 // The range a judgment would apply to, in a word or two (the article's own name is already in the line before it).
 const scopeChip = (m: Meta) => (m.scope === 'medium' && m.medium ? `${t('scope.medium')} ${m.medium}` : t(`scope.${m.scope}`));
 
+// How long a handled row shows its result before it folds, and how long the fold takes (the CSS transition, 220ms, with room).
+const SAY_MS = 900;
+const FOLD_MS = 260;
+
 const useNarrow = () => {
   const query = '(max-width: 640px)';
   const [narrow, setNarrow] = useState(() => typeof matchMedia === 'function' && matchMedia(query).matches);
@@ -45,8 +49,17 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
   const [error, setError] = useState('');
   const [asking, setAsking] = useState<{ p: Proposal; action: 'adopt' | 'reject' } | null>(null);
   const [busy, setBusy] = useState(false);
-  // Rows handled on this visit stay where they were, faded, so the next row doesn't slide under the finger (spec D-19).
+  // A handled row first says what happened in place of its buttons, then folds away. The confirmation dialog sits between
+  // the press and the fold, so the next row never slides under a finger that is still on the band.
   const [justDone, setJustDone] = useState<Map<string, 'adopted' | 'rejected'>>(() => new Map());
+  const [folding, setFolding] = useState<ReadonlySet<string>>(() => new Set());
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const fold = (id: string) => {
+    timers.current.push(setTimeout(() => setFolding(s => new Set(s).add(id)), SAY_MS));
+    timers.current.push(setTimeout(() => setFolded(s => new Set(s).add(id)), SAY_MS + FOLD_MS));
+  };
+  const resetFolds = () => { timers.current.forEach(clearTimeout); timers.current = []; setFolding(new Set()); setFolded(new Set()); };
   const narrow = useNarrow();
   const loadSeq = useRef(0);
   const mounted = useRef(true);
@@ -59,13 +72,16 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
       .catch(e => { if (seq === loadSeq.current) setFailure(failureOf(e)); })
       .finally(() => { if (seq === loadSeq.current) setLoading(false); });
   }, []);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; loadSeq.current++; }; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; loadSeq.current++; timers.current.forEach(clearTimeout); }; }, []);
   // The list stays mounted (hidden) while an article is open, so a candidate made there is read again when the list comes
   // back: every time `active` turns on, the faded rows of the last visit go and the queue is read afresh.
-  useEffect(() => { if (!active) return; setJustDone(new Map()); void load(); }, [active, load]);
+  useEffect(() => { if (!active) return; setJustDone(new Map()); resetFolds(); void load(); }, [active, load]);
 
   const pending = data?.proposals.filter(p => p.meta.status === 'pending' && !justDone.has(p.meta.id)) ?? [];
-  const shown = data?.proposals.filter(p => p.meta.status === 'pending' || justDone.has(p.meta.id)) ?? [];
+  const shown = data?.proposals.filter(p => (p.meta.status === 'pending' || justDone.has(p.meta.id)) && !folded.has(p.meta.id)) ?? [];
+  // The last row folding takes the whole band with it, so the drafts below rise instead of jumping.
+  // A failure or an error stays on screen, so the band only folds when it has nothing left to say.
+  const closing = !error && !failure && pending.length === 0 && shown.length > 0 && shown.every(p => folding.has(p.meta.id));
   // A link that means "the candidates" (#/proposals) lands here: bring the queue into view once it has loaded.
   useEffect(() => {
     if (!focusOnLoad || focused.current) return;
@@ -84,7 +100,7 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
       const r = await fetch(`/api/proposals/${action}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: p.meta.id }) });
       const b = await r.json().catch(() => ({}));
       if (!r.ok) { setError(b.error ?? t('err.withStatus', { what: verb, status: r.status })); return; }
-      setError(''); setJustDone(s => new Map(s).set(p.meta.id, action === 'adopt' ? 'adopted' : 'rejected'));
+      setError(''); setJustDone(s => new Map(s).set(p.meta.id, action === 'adopt' ? 'adopted' : 'rejected')); fold(p.meta.id);
     } catch (e) {
       setError(t('err.withMessage', { what: verb, error: String((e as Error).message ?? e) }));
     } finally {
@@ -112,16 +128,16 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
   }
 
   const full = variant === 'section';
-  return <section className={`cand cand-${variant}`} aria-labelledby={`cand-title-${variant}`} data-count={count}>
+  return <div className={`disclose cand-fold${closing ? '' : ' is-open'}`}><section className={`cand cand-${variant}`} aria-labelledby={`cand-title-${variant}`} data-count={count}>
     <header className="cand-head">
       <h2 id={`cand-title-${variant}`} ref={heading} tabIndex={-1}><ThreeStrings className="cand-strings" height={13} />{t(count > 0 ? 'queue.title' : 'queue.resolved.title', { n: count })}</h2>
-      {full && <p className="cand-note">{t('queue.note')}</p>}
+      <p className="cand-note">{t('queue.note')}</p>
     </header>
     {error && <p role="alert" className="dash-error">{error}</p>}
     {failure && <LoadError what={t('proposals.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} />}
     <ul className="cand-list">{shown.map(p => {
       const done = justDone.get(p.meta.id);
-      return <li key={p.meta.id} data-id={p.meta.id} data-status={p.meta.status} data-scope={p.meta.scope} className={`cand-row${done ? ' is-just-resolved' : ''}`}>
+      return <li key={p.meta.id} data-id={p.meta.id} data-status={p.meta.status} data-scope={p.meta.scope} className={`cand-row${done ? ' is-just-resolved' : ''}${folding.has(p.meta.id) ? ' is-folding' : ''}`}><div className="cand-row-inner">
         <div className="cand-text">
           <div className="cand-statement"><Markdown text={full ? p.body : p.body.split(/\n\s*\n/)[0]} /></div>
           {full && p.meta.check.type === 'regex' && <p className="cand-check">{t('proposals.check')}<code>{p.meta.check.pattern}</code></p>}
@@ -131,9 +147,8 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
           ? <span className="cand-result" role="status">{t(done === 'adopted' ? 'proposals.adopted' : 'proposals.rejected')}</span>
           : <><button type="button" className="cand-adopt" disabled={busy} onClick={() => setAsking({ p, action: 'adopt' })}>{t('action.adopt')}</button><button type="button" className="cand-skip" disabled={busy} onClick={() => setAsking({ p, action: 'reject' })}>{t('queue.skip')}</button></>}
         </div>
-      </li>;
+      </div></li>;
     })}</ul>
-    {!full && <p className="cand-note cand-note-foot">{t('queue.note')}</p>}
     {asking && <ConfirmDialog busy={busy}
       title={t(asking.action === 'adopt' ? 'proposals.confirmAdoptTitle' : 'proposals.confirmRejectTitle')}
       confirm={t(asking.action === 'adopt' ? 'action.adopt' : 'queue.skip')}
@@ -141,5 +156,5 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
       meta={[scopeLabel(asking.p.meta), kindLabel(asking.p.meta.kind), `${asking.p.meta.proposed_at} ${asking.p.meta.proposed_by}`].join(t('sep'))}
       note={t(asking.action === 'adopt' ? 'proposals.confirmAdoptNote' : 'proposals.confirmRejectNote')}
       onCancel={() => setAsking(null)} onConfirm={() => void resolve(asking.p, asking.action)} />}
-  </section>;
+  </section></div>;
 }

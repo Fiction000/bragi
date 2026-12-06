@@ -1,11 +1,27 @@
 /* Judgment candidates queue (Figma A-1a banner, A-1b one-line card, and the full review on the Judgments tab). */
-.cand {
+/* The band is a warm editorial slip: the brass wash, a 1px rule, flat. It folds away as one when its last row is handled. */
+.cand-fold {
   margin: 0 0 var(--space-5);
-  padding: var(--space-4) var(--space-5);
+}
+
+.cand {
+  padding: var(--space-3) var(--space-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--accent-wash);
   color: var(--ink);
+}
+
+.cand-section {
+  background: var(--surface);
+}
+
+.cand .cand-strings {
+  color: var(--accent-text);
+}
+
+.cand .cand-strings i {
+  opacity: 1;
 }
 
 .dash .cand-head {
@@ -46,12 +62,26 @@
 }
 
 .cand-row {
+  display: grid;
+  grid-template-rows: 1fr;
+  border-top: 1px solid var(--border);
+  transition: grid-template-rows 220ms var(--ease-out), opacity 220ms var(--ease-out), border-color 220ms var(--ease-out);
+}
+
+.cand-row.is-folding {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  border-top-color: transparent;
+}
+
+.cand-row-inner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-3) 0;
-  border-top: 1px solid var(--border);
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--space-2) 0;
 }
 
 .cand-row:first-child {
@@ -147,25 +177,35 @@
 
 .cand-row.is-just-resolved .cand-text {
   opacity: 0.5;
+  transition: opacity var(--dur-mid) var(--ease-out);
 }
 
+/* The result arrives with a small settle, in brass for 採りました. */
 .cand-result {
   color: var(--ink-muted);
   font: var(--text-sm)/1.5 var(--font-sans);
+  animation: cand-said var(--dur-mid) var(--ease-out) both;
 }
 
-/* The banner says where only the writer's choice enters the ledger, once, right-aligned under the rows. */
-.cand .cand-note-foot {
-  margin: var(--space-2) 0 0;
+.cand-row[data-status="adopted"] .cand-result {
+  color: var(--accent-text);
+}
+
+@keyframes cand-said {
+  from {
+    opacity: 0;
+    translate: 0 3px;
+  }
 }
 
 /* On the Judgments tab the queue is the first thing, above the ledger it feeds. */
-.cand-section {
+.cand-fold:has(> .cand-section) {
   margin: var(--space-4) 0 var(--space-5);
 }
 
 /* A phone: the banner folds to one card (title and where it came from, then one link). */
 .cand-compact {
+  margin: 0 0 var(--space-5);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -216,7 +256,7 @@
     text-align: left;
   }
 
-  .cand-row {
+  .cand-row-inner {
     flex-direction: column;
     align-items: stretch;
   }

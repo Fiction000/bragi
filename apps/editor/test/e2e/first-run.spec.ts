@@ -63,8 +63,9 @@ const prompts = async () => (await readFile(log, 'utf8').catch(() => '')).split(
 
 // The three steps for a plain folder: where (the path typed, as there is no desktop folder picker here), range, agent.
 async function setUpFolder(page, folder: string) {
-  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(folder);
+  // The folder field opens once a source is chosen.
   await page.getByRole('radio', { name: 'フォルダ' }).check();
+  await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(folder);
   await page.getByRole('button', { name: '次へ' }).click();
 }
 async function startWithFolder(page, folder: string) {

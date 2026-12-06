@@ -56,8 +56,11 @@ test('two tabs and Settings: one 60px obsidian bar on a wide screen, two rows on
   await expect(page.getByRole('link', { name: 'エージェント連携' })).toHaveCount(0);
   expect((await nav.boundingBox())?.height).toBe(60);
   await expect(nav.getByRole('link', { name: /^下書き/ })).toHaveAttribute('aria-current', 'page');
-  // The active tab has a 2px paper rule on the obsidian bar; Settings sits at the right edge of the frame.
-  expect(await nav.getByRole('link', { name: /^下書き/ }).evaluate(el => getComputedStyle(el).boxShadow)).toContain('rgb(246, 243, 236)');
+  // The active tab has a 2px paper rule on the obsidian bar (one indicator that glides between tabs); Settings sits at the right edge.
+  const tabBox = (await nav.getByRole('link', { name: /^下書き/ }).boundingBox())!;
+  const rule = nav.locator('.shell-indicator');
+  expect(await rule.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).height])).toEqual(['rgb(246, 243, 236)', '2px']);
+  await expect.poll(async () => { const b = (await rule.boundingBox())!; return [Math.round(b.x), Math.round(b.width), Math.round(b.y + b.height)]; }).toEqual([Math.round(tabBox.x), Math.round(tabBox.width), Math.round(tabBox.y + tabBox.height)]);
   // Two candidates waiting, as in Figma A-1: the band is drawn in the screenshots below.
   const slug = await titleSlug(page, '夜の鉄道を読む');
   await propose('no-hedging', '伝聞の語尾（らしい・ようだ）で主張をぼかさない', { draft: slug });
@@ -219,7 +222,7 @@ test('old addresses keep working: #/connect opens Settings, #/proposals opens th
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
 });
 
-test('first-run entry at 390: the sample first, three single-column cards, the radio fixed at the right, one full-width 次へ', async ({ page }) => {
+test('first-run entry at 390: the sample first, then three single-column source cards; the folder field opens under them once one is chosen', async ({ page }) => {
   await start(false);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(origin);
@@ -231,9 +234,9 @@ test('first-run entry at 390: the sample first, three single-column cards, the r
   await expect(sample).toContainText('記事 2 本で、直しから判断が育つまでを 3 分で');
   const cards = page.locator('.setup-card-kind');
   await expect(cards).toHaveCount(3);
-  const heading = page.getByText('自分の原稿から始める', { exact: true });
+  const heading = page.getByText('または、自分の原稿から', { exact: true });
   const sampleBox = (await sample.boundingBox())!, headingBox = (await heading.boundingBox())!, boxes = await cards.evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
-  // Order: sample, then the label, then the cards, one under another.
+  // Order: sample, then the rule, then the cards, one under another.
   expect(sampleBox.y + sampleBox.height).toBeLessThanOrEqual(headingBox.y);
   expect(headingBox.y + headingBox.height).toBeLessThanOrEqual(boxes[0].y);
   for (let i = 0; i < 3; i++) {
@@ -241,26 +244,29 @@ test('first-run entry at 390: the sample first, three single-column cards, the r
     expect(boxes[i].width).toBe(boxes[0].width);
     expect(boxes[i].right).toBeLessThanOrEqual(390 - 16 + 1);
     if (i) expect(boxes[i].y).toBeGreaterThanOrEqual(boxes[i - 1].y + boxes[i - 1].height);
-    // Not a column of single characters: each card is a few lines tall at most, its name on one line.
+    // Not a column of single characters: each card is an icon, a one-line name and one line about it.
     expect(boxes[i].height).toBeLessThan(100);
     const name = await cards.nth(i).locator('strong').boundingBox();
     expect(name!.height).toBeLessThan(30);
-    const radio = (await cards.nth(i).locator('.setup-radio').boundingBox())!;
-    expect([Math.round(radio.width), Math.round(radio.height)]).toEqual([20, 20]);
-    expect(Math.round(boxes[i].right - (radio.x + radio.width))).toBeLessThanOrEqual(20);
-    expect(await cards.nth(i).locator('.setup-who').isVisible()).toBe(false);
+    expect((await cards.nth(i).locator('.setup-opens').boundingBox())!.height).toBeLessThan(24);
   }
+  // No radio circles and no "coming soon" chips: the cards carry a check once chosen, and "soon" is one quiet line.
+  await expect(page.locator('.setup-radio')).toHaveCount(0);
   await expect(page.locator('.setup-soon button')).toHaveText(['Notion', 'Google ドキュメント']);
-  expect(await page.locator('.setup-soon button').first().evaluate(el => getComputedStyle(el).borderTopStyle)).toBe('dashed');
+  expect(await page.locator('.setup-soon button').first().evaluate(el => getComputedStyle(el).borderTopStyle)).toBe('none');
   const next = page.getByRole('button', { name: '次へ', exact: true });
-  const nextBox = (await next.boundingBox())!;
-  expect(Math.round(nextBox.width)).toBeGreaterThanOrEqual(390 - 32 - 1);
-  expect(Math.round(nextBox.y + nextBox.height)).toBeGreaterThanOrEqual(844 - 24);
+  await expect(next).toBeHidden();
   expect(await noOverflow(page)).toBe(true);
   await page.screenshot({ path: path.join(EVIDENCE, 'setup-entry-390.png') });
-  // The entry still works: a card choice stays, and the sample leads on.
+  // Choosing a card opens the field and a full-width 次へ under the cards.
   await cards.nth(1).click();
   await expect(cards.nth(1)).toHaveClass(/on/);
+  await expect(next).toBeVisible();
+  const [nextBox, cardBox] = [(await next.boundingBox())!, boxes[2]];
+  expect(Math.round(nextBox.width)).toBeGreaterThanOrEqual(Math.round(cardBox.width) - 1);
+  expect(nextBox.y).toBeGreaterThan(cardBox.y + cardBox.height);
+  expect(await noOverflow(page)).toBe(true);
+  // The sample still leads on from here.
   await sample.click();
   await expect(page.getByRole('heading', { name: 'Claude Code とつなぎますか' }).or(page.locator('.setup-cards.two'))).toBeVisible();
 });

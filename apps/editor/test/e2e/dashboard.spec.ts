@@ -589,8 +589,8 @@ test('24 判断の候補: the list shows the pending candidates as a band, 採�
     await expect(row('P-2026-11-21-adopt-me').locator('.cand-from')).toHaveText(/^「.+」の直しから$/);
     await expect(row('P-2026-11-21-reject-me').locator('.cand-from')).toHaveText('syntheticから');
     await expect(band).not.toContainText('Q01');
-    expect(await band.evaluate(e => getComputedStyle(e).backgroundColor)).toBe(await page.evaluate(() => { const probe = document.createElement('i'); probe.style.background = 'var(--surface)'; document.body.append(probe); const c = getComputedStyle(probe).backgroundColor; probe.remove(); return c; }));
-    // Direction B: a flat band on the surface with a 1px rule and a 2px corner, no shadow.
+    expect(await band.evaluate(e => getComputedStyle(e).backgroundColor)).toBe(await page.evaluate(() => { const probe = document.createElement('i'); probe.style.background = 'var(--accent-wash)'; document.body.append(probe); const c = getComputedStyle(probe).backgroundColor; probe.remove(); return c; }));
+    // Polish PR 1: a flat band on the brass wash with a 1px rule and a 2px corner, no shadow.
     expect(await band.evaluate(e => { const s = getComputedStyle(e); return [s.borderTopWidth, s.borderTopStyle, s.borderTopLeftRadius, s.boxShadow]; })).toEqual(['1px', 'solid', '2px', 'none']);
     expect(await row('P-2026-11-21-adopt-me').getByRole('button', { name: '採る' }).evaluate(e => e.getBoundingClientRect().height)).toBeGreaterThanOrEqual(40);
     // D-12: no red on the page; 見送る is plain text (no border, no fill).
@@ -605,19 +605,19 @@ test('24 判断の候補: the list shows the pending candidates as a band, 採�
     // Adopting writes one decision and leaves the proposal as adopted.
     await row('P-2026-11-21-adopt-me').getByRole('button', { name: '採る' }).click();
     await page.getByRole('dialog', { name: 'この候補を台帳に入れますか' }).getByRole('button', { name: '採る' }).click();
-    // D-19: the handled row stays where it was, faded, with the result in place of its buttons.
-    await expect(band.locator('li.cand-row')).toHaveCount(2);
+    // Polish PR 1 (was D-19): the handled row first shows the result in place of its buttons, then folds away.
     await expect(row('P-2026-11-21-adopt-me')).toHaveClass(/is-just-resolved/);
     await expect(row('P-2026-11-21-adopt-me').getByRole('status')).toHaveText('採りました');
     await expect(row('P-2026-11-21-adopt-me').getByRole('button')).toHaveCount(0);
     await expect(band.getByRole('heading')).toHaveText('この直しから見えた判断が 1 件、あなたの採否を待っています');
+    await expect(band.locator('li.cand-row')).toHaveCount(1);
     // The Judgments tab count follows without a reload.
     await expect(page.getByRole('link', { name: /^判断/ }).locator('.shell-count')).toHaveText('1');
     expect((await readdir(led)).length).toBe(1);
     expect(await readFile(path.join(led, (await readdir(led))[0]), 'utf8')).toContain('decided_by: 著者');
     expect(await readFile(path.join(prop, 'P-2026-11-21-adopt-me.md'), 'utf8')).toContain('status: adopted');
-    // Passing on keeps the file and writes nothing to the ledger. If the refresh after it fails, the row still
-    // shows the result (no live buttons on a decided row) and the failed refresh is said out loud.
+    // Passing on keeps the file and writes nothing to the ledger. If the refresh after it fails, the decided row has no
+    // live buttons and the failed refresh is said out loud; the band stays to say it.
     await page.route('**/api/proposals', r => r.abort('internetdisconnected'));
     await row('P-2026-11-21-reject-me').getByRole('button', { name: '見送る' }).click();
     await page.getByRole('dialog', { name: 'この候補を見送りますか' }).getByRole('button', { name: '見送る' }).click();
@@ -626,8 +626,8 @@ test('24 判断の候補: the list shows the pending candidates as a band, 採�
     await page.unroute('**/api/proposals');
     await page.getByRole('alert').getByRole('button', { name: 'もう一度読む' }).click();
     await expect(page.getByRole('alert')).toHaveCount(0);
-    await expect(row('P-2026-11-21-reject-me').getByRole('status')).toHaveText('見送りました');
-    await expect(band.locator('li.cand-row')).toHaveCount(2);
+    // Nothing is waiting any more, so the band folds away.
+    await expect(page.locator('.cand')).toHaveCount(0);
     expect((await readdir(led)).length).toBe(1);
     expect(await readFile(path.join(prop, 'P-2026-11-21-reject-me.md'), 'utf8')).toContain('status: rejected');
     // Coming back later, nothing is waiting: the band is gone from the list and the queue from the Judgments tab.

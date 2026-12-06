@@ -143,7 +143,9 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
       ? [d.openDecisions != null && d.openDecisions > 0 ? t('dash.row.open', { n: d.openDecisions }) : t(d.stage === 'finished' ? 'dash.row.finished' : 'dash.row.writing')]
       : [d.medium && tLabel('dash.medium', d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
     const hinted = d.slug === firstSlug && href;
-    return <li className={`q-row${hinted ? ' q-hinted' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
+    // A finished row in a plain folder already names its way back in (the resume link), which is its arrow.
+    const resumable = scan.plain && d.stage === 'finished' && href;
+    return <li className={`q-row${hinted ? ' q-hinted' : ''}${href ? ' q-openable' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
       <div className="q-body">
       <h3 className="q-title">{href ? <a className="open" href={href} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } }}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</h3>
       <p className="q-meta">
@@ -160,18 +162,28 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
         </span>)}
       </p>
       </div>
-      {scan.plain && d.stage === 'finished' && href && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } }}>{t('dash.row.resume')}</a>}
+      {resumable && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } }}>{t('dash.row.resume')}</a>}
       {hinted && <div className="q-hint"><a href={href} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href!); } }}>{t('dash.hint.title')} ›</a><p>{t('dash.hint.note')}</p></div>}
       {hinted && <button type="button" className="q-hint-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}>×</button>}
       <button type="button" className="q-archive" disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
+      {href && !resumable && <span className="q-go" aria-hidden="true">→</span>}
     </li>;
   };
   const section = (id: string, label: string, items: Draft[], empty?: string) => <section className={`q-section q-${id}`} aria-labelledby={`q-${id}`} data-section={id}>
     <h2 id={`q-${id}`}>{label}<span className="q-count">{items.length}</span></h2>
-    {items.length ? <ul>{items.map(row)}</ul> : empty && <p className="q-empty">{empty}</p>}
+    {items.length ? <ul className="stagger">{items.map(row)}</ul> : empty && <p className="q-empty">{empty}</p>}
   </section>;
+  const loaded = new Date(scan.scannedAt);
   return <main className="dash">
-    <h1>{t('dash.title')}</h1>
+    <div className="dash-head">
+      <h1>{t('dash.title')}</h1>
+      {/* A quiet live summary: what is in progress, what is out, and when the list was read (the full date on hover). */}
+      <p className="dash-summary">
+        {live.length > 0 && <span className="dash-pill">{t('dash.summary.live', { n: live.length })}</span>}
+        {published.length > 0 && <span className="dash-pill">{t('dash.summary.published', { n: published.length })}</span>}
+        <time className="dash-synced" dateTime={scan.scannedAt} title={t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) })}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>
+      </p>
+    </div>
     {actionError && <p className="q-notice dash-error" role="alert">{actionError}</p>}
     {last && !actionError && <p className="q-notice" role="status">
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
@@ -201,8 +213,10 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
     {scan.scope?.kind && <ScopeLine scope={scan.scope} onRescope={onRescope} />}
     {scan.scope?.limits && (scan.scope.limits.files || scan.scope.limits.deeper) && <ul className="dash-warnings" role="status">{scan.scope.limits.files && <li>{t('dash.scope.limitFiles')}</li>}{scan.scope.limits.deeper && <li>{t('dash.scope.limitDeep')}</li>}</ul>}
     {scan.warnings.length > 0 && <ul className="dash-warnings" role="status">{scan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
-    <footer>{t('dash.loadedAt', { date: new Date(scan.scannedAt).toLocaleString(localeTag()) })}{scan.skippedFiles.length > 0 && t('dash.skipped', { n: scan.skippedFiles.length })}</footer>
-    {activityLog && <ActivityLog />}
+    {(scan.skippedFiles.length > 0 || activityLog) && <footer className="dash-foot">
+      {scan.skippedFiles.length > 0 && <p>{t('dash.skipped', { n: scan.skippedFiles.length })}</p>}
+      {activityLog && <ActivityLog />}
+    </footer>}
   </main>;
 }
 

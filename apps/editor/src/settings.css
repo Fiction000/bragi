@@ -274,20 +274,37 @@
 
 /* Language and appearance: flat segments in a 1px frame; the chosen one is the primary (accent fill, inverse text). */
 .settings-segments {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   border: 1px solid var(--rule);
   border-radius: var(--radius-sm);
+  background: var(--surface);
   overflow: hidden;
+}
+
+/* The chosen segment's fill is one thumb that glides between segments once measured; until then the button fills itself. */
+.settings-thumb {
+  z-index: -1;
+  background: var(--accent);
+}
+
+.settings-segments.has-indicator button.on {
+  background: transparent;
 }
 
 .settings-segments button {
   min-height: 38px;
   padding: 0 18px;
   border: 0;
-  background: var(--surface);
+  background: transparent;
   color: var(--ink-muted);
   font: var(--text-sm) var(--font-sans);
   cursor: pointer;
+}
+
+.settings-segments button:hover:not(.on) {
+  color: var(--ink);
 }
 
 .settings-segments button.on {

@@ -40,6 +40,14 @@ test('an unclosed element falls back to the HTML block and still keeps its text'
   assert.equal(roundTrip(source), source);
 });
 
+for (const source of ['<br>', '<hr>', '<br/>', '<p>x</p>', '<img src="a.png">', '<kbd>x</kbd>', '<!--x-->']) {
+  test(`the HTML block ${source} is kept as written`, () => {
+    const doc = open(source);
+    assert.deepEqual(doc.content.map(node => node.type), ['protectedBlock']);
+    assert.equal(save(doc), source);
+  });
+}
+
 test('an HTML comment is protected and the prose around it stays rich', () => {
   const doc = open('<!-- メモ -->\n\n本文です。');
   assert.equal(doc.content[0].type, 'protectedBlock');
@@ -119,6 +127,8 @@ for (const [name, source] of [
   ['an underscore between kana', 'これは_斜体_です。'],
   ['a star between spaces', '2 * 3 = 6'],
   ['a bare URL', 'https://example.com/a_b/c?x=1&y=2'],
+  ['an explicit - list nested under a * list', '* a\n  - b\n  * c'],
+  ['a code span holding an escaped pipe in a table cell', '| a | b |\n| - | - |\n| `x\\|y` | 2 |'],
   ['a task list', '- [ ] 未完\n- [x] 完了'],
   ['a loose list', '- 一\n\n- 二\n\n- 三'],
   ['a 4-space nested list', '- 親\n    - 子\n        - 孫'],

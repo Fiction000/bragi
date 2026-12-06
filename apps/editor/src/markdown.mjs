@@ -23,7 +23,7 @@ export function serializeMarkdown(manager, doc) {
 
 // Writes text with only the backslashes it needs; text a paragraph could not be read back from plainly is `strict`.
 function encodeText(text, node, parentNode) {
-  if ((node.marks ?? []).some(mark => ['code'].includes(typeof mark === 'string' ? mark : mark.type)) || parentNode?.type === 'codeBlock') return text;
+  if ((node.marks ?? []).some(mark => (typeof mark === 'string' ? mark : mark.type) === 'code') || parentNode?.type === 'codeBlock') return text;
   if ((node.marks ?? []).some(mark => mark.type === 'link' && mark.attrs?.autolink)) return text;
   if (node[STRICT] || !Array.isArray(parentNode?.content)) return strictText(text);
   const [before, after] = neighbours(parentNode.content, parentNode.content.indexOf(node));
@@ -40,7 +40,6 @@ export function shieldManager(manager) {
   manager.encodeTextForMarkdown = (text, node, parentNode) => encodeText(text, node, parentNode);
   const holds = token => {
     if (token.type === 'space' || token.type === 'protected') return token;
-    if (token.type === 'html') return protectedToken(token.raw);
     try {
       const doc = { type: 'doc', content: manager.parseTokens([token]) };
       return norm(serializeMarkdown(manager, doc)) === norm(token.raw) ? token : protectedToken(token.raw);

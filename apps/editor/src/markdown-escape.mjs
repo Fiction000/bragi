@@ -81,15 +81,13 @@ export function signatureOf(node) {
   return node.content.map(signatureOf).join('');
 }
 
-const TEXT = new Set(['text']);
-
 // Marks the text nodes of a paragraph strict when writing it plainly does not read back as the same text.
 export function settleEscapes(content, reread) {
   const differs = content.some((node, i) => node.type === 'text' && !node.strict && lenientDiffers(node, content, i));
   if (!differs) return content;
   const wanted = signatureOf({ content });
   if (signatureOf(reread(content)) === wanted) return content;
-  return content.map(node => (TEXT.has(node.type) ? { ...node, [STRICT]: true } : node));
+  return content.map(node => (node.type === 'text' ? { ...node, [STRICT]: true } : node));
 }
 
 // The characters either side of a text node inside its paragraph, null where other formatting or a node touches it.

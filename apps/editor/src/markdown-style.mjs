@@ -42,7 +42,7 @@ const styledList = BulletList.extend({
   parseMarkdown: (token, helpers) => {
     const list = BulletList.config.parseMarkdown(token, helpers);
     const marker = /^\s*([*+-])/.exec(token.items?.[0]?.raw ?? '')?.[1];
-    return listAttrs(list, token, marker && marker !== '-' ? { marker } : {});
+    return listAttrs(list, token, marker ? { marker } : {});
   },
 });
 

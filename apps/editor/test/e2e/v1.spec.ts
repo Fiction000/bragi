@@ -540,7 +540,7 @@ test('30 editor back keeps the current unsaved-change confirmation', async ({ br
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
 });
 
-test('28 a normalized no-op replacement preserves the prior bulk undo', async ({ browser: browserFixture }) => {
+test('28 a replacement the editor keeps verbatim is its own undo step', async ({ browser: browserFixture }) => {
   await stop();
   const original = ['skill', '', 'skill', ''].join(String.fromCharCode(10));
   await start(original); await browser(browserFixture);
@@ -556,7 +556,7 @@ test('28 a normalized no-op replacement preserves the prior bulk undo', async ({
   await expect(dialog.getByRole('button', { name: '元に戻す' })).toBeVisible();
   await dialog.getByRole('button', { name: '元に戻す' }).click();
   await waitSaved();
-  expect(await readFile(path.join(run, '05_final/editor/bulkreplace/nat-final.md'))).toEqual(Buffer.from(original));
+  expect(await readFile(path.join(run, '05_final/editor/bulkreplace/nat-final.md'), 'utf8')).toBe('- skill\n\n- skill\n');
 });
 
 test('a finish that is answered after another article was opened does not finish that other article', async () => {

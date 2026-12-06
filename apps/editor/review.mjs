@@ -128,7 +128,7 @@ export async function collectReviewFeedback(runDir, targetId) {
     for (const finding of session.result.findings ?? []) {
       const decision = session.decisions.find(item => item.findingId === finding.finding_id && ['applied', 'discarded'].includes(item.action) && !item.bulk);
       if (!decision) continue;
-      const item = { id: `R${String(feedback.length).padStart(2, '0')}`, status: decision.action === 'applied' ? 'applied' : 'dismissed', quote: finding.anchor.quote, proposal: finding.proposal, rationale: finding.rationale };
+      const item = { id: `R${String(feedback.length).padStart(2, '0')}`, status: decision.action === 'applied' ? 'applied' : 'dismissed', quote: finding.anchor?.quote ?? '', proposal: finding.proposal ?? '', rationale: finding.rationale ?? '' };
       if (decision.action === 'discarded' && typeof decision.reason === 'string' && decision.reason.trim()) item.reason = decision.reason.trim();
       feedback.push(item);
       if (feedback.length >= MAX_FEEDBACK) return feedback;

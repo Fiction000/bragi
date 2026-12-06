@@ -256,6 +256,16 @@ test('collectReviewFeedback: taken and set-aside proposals with the writer\'s re
   } finally { await t.close(); }
 });
 
+test('collectReviewFeedback: a finding with no anchor, proposal or rationale (a decision_required one) never throws; the gaps read as empty text', async () => {
+  const t = await setup({ distill: async () => '{}' });
+  try {
+    const bare = { finding_id: 'f9', section_id: 's-x', base_revision: 'r', category: 'decision', decision_required: true, source_refs: [] };
+    await writeReviewSession(runDirOf(t), 'editing-v1', reviewSession('b'.repeat(32), '2026-12-06T02:00:00.000Z', [bare], [{ findingId: 'f9', action: 'discarded', at: 'x' }]));
+    const feedback = await collectReviewFeedback(runDirOf(t), 'editing-v1');
+    assert.deepEqual(feedback.map(f => [f.status, f.quote, f.proposal, f.rationale]), [['dismissed', '', '', '']]);
+  } finally { await t.close(); }
+});
+
 test('finish → distillation prompt carries accepted and rejected proposals with the reason, and says a rejected one is not wanted', async () => {
   const prompts = [];
   const t = await setup({ distill: async prompt => { prompts.push(prompt); return JSON.stringify({ candidates: [{ scope: 'global', kind: 'phrasing', rule: '犬の目つきのような描写の「じっと」は削らない。', why: '「じっと」を残したいと書いて見送った。', evidence: ['R01'] }], recurrence: [] }); } });

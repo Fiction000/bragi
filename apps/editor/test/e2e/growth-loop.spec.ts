@@ -173,7 +173,7 @@ test('the ledger names each decision by its article title: the list\'s title, th
     await expect(source(MEDIUM)).toHaveText('「消えたエッセイ」から');
     await expect(source(DRAFT)).toHaveText('元の記事は見つかりません');
     const text = await page.locator('.decision-table').innerText();
-    await expect(page.locator(`tr[data-id="${DRAFT}"] .cell-scope`)).toHaveText('記事・合成データ：直し中の記事');
+    await expect(page.locator(`tr[data-id="${DRAFT}"] .cell-scope`)).toHaveText('記事：合成データ：直し中の記事');
     expect(text).not.toMatch(/drafts\/|editor-run|\.md|#E0|title:|editing-sample/);
     await page.screenshot({ path: path.join(await evidence(), 'ledger-provenance-1440.png') });
   } finally { await app.close(); }

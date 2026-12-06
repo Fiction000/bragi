@@ -145,6 +145,12 @@ test('the shell is an obsidian masthead with a paper-on-obsidian primary and mac
   assert.match(css, /\.top \.finish-primary\s*\{[^}]*background:\s*var\(--ink-inverse\)[^}]*color:\s*var\(--ink-strong\)/);
   assert.match(css, /html\[data-desktop-platform="darwin"\] \.shell-tabs,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*padding-left:\s*max\(var\(--frame-pad\),\s*84px\)/);
   assert.match(css, /-webkit-app-region:\s*drag/);
+  // Floating layers mounted inside the drag region must opt out, or scrolling them would drag the window.
+  const noDrag = [...css.matchAll(/([^{}]+)\{[^{}]*-webkit-app-region:\s*no-drag/g)].map(m => m[1]).join(',');
+  for (const overlay of ['.mobile-editor-menu', '.judgments-pop', '.diff-legend-popover', '.save-notice', '[role="menu"]', '[role="dialog"]']) {
+    assert.ok(noDrag.includes(overlay), `${overlay} inside .top must be no-drag`);
+  }
+  assert.match(css, /\.top \.diff-legend-trigger:focus-visible,\s*\.top \.judgments-chip:focus-visible\s*\{[^}]*outline-offset:\s*var\(--focus-offset\)/);
   assert.match(css, /-webkit-app-region:\s*no-drag/);
 });
 

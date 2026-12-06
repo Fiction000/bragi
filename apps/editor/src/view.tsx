@@ -917,8 +917,10 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
     }).catch(() => { if (live) setNextDraft(null); });
     return () => { live = false; };
   }, [model.finish, nextTarget, apiBase]);
-  if (targets.length === 0) return <main className="empty"><header>{t('app.title')}</header><p>{t('app.noTargets')}</p></main>;
-  if (!target || !editor) return <main />;
+  // Loading, failed and empty editors still show the masthead, so the way back to the list never disappears.
+  const bareMasthead = <header className="top"><div className="masthead-left"><BrandHome go={onHome} back /></div></header>;
+  if (targets.length === 0) return <>{bareMasthead}<main className="empty"><header>{t('app.title')}</header><p>{t('app.noTargets')}</p></main></>;
+  if (!target || !editor) return <>{bareMasthead}<main /></>;
   const applyBulk = () => {
     if (readonlyRef.current) return;
     const count = checkedHits.filter(Boolean).length;

@@ -71,7 +71,8 @@ html[data-desktop-platform] .top {
 }
 
 html[data-desktop-platform] .shell-tabs :is(a, button, input, select, textarea, [role="button"]),
-html[data-desktop-platform] .top :is(a, button, input, select, textarea, [role="button"]) {
+html[data-desktop-platform] .top :is(a, button, input, select, textarea, [role="button"]),
+html[data-desktop-platform] .top :is(.mobile-editor-menu, .judgments-pop, .diff-legend-popover, .save-notice, [role="menu"], [role="dialog"]) {
   -webkit-app-region: no-drag;
 }
 
@@ -95,11 +96,15 @@ html[data-desktop-platform] .top :is(a, button, input, select, textarea, [role="
 a.masthead-brand:focus-visible,
 .shell-tabs a:focus-visible,
 .top .doc-title:focus-visible,
-.top .diff-legend-trigger:focus-visible,
-.top .mobile-menu-trigger:focus-visible,
-.top .judgments-chip:focus-visible {
+.top .mobile-menu-trigger:focus-visible {
   outline: var(--focus-ring-inverse);
   outline-offset: -4px;
+}
+
+.top .diff-legend-trigger:focus-visible,
+.top .judgments-chip:focus-visible {
+  outline: var(--focus-ring-inverse);
+  outline-offset: var(--focus-offset);
 }
 
 a.masthead-brand:focus-visible {

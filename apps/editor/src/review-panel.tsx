@@ -39,9 +39,15 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   // Whether /session has answered for the selected section; until then we cannot tell if a review exists.
   const [sessionLoaded, setSessionLoaded] = useState(false);
   const startRef = useRef<(() => Promise<void>) | null>(null);
+  // Bumped by every apply and by a target switch: only the newest apply may clear the busy flag, but a stale one must never leave it set.
+  const applyGen = useRef(0);
+  const applyActive = useRef(false);
+  const releaseApply = () => { applyGen.current += 1; if (applyActive.current) { applyActive.current = false; busyChange.current(false); } };
+  const busyChange = useRef(onApplyBusyChange);
+  busyChange.current = onApplyBusyChange;
   const identity = useRef({ targetId, sectionId });
   identity.current = { targetId, sectionId };
-  useLayoutEffect(() => () => { identity.current = { targetId: '', sectionId: '' }; }, []);
+  useLayoutEffect(() => () => { identity.current = { targetId: '', sectionId: '' }; releaseApply(); }, []);
   const section = sections.find(item => item.section_id === sectionId) ?? sections[0];
   const endpoint = `${apiBase}/api/reviews`;
   const url = (route: string) => `${endpoint}${route}${route.includes('?') ? '&' : '?'}target=${encodeURIComponent(targetId)}`;
@@ -71,7 +77,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   }, [enabled, apiBase, targetId, revision]);
   useEffect(() => { if (sections.length && !sections.some(item => item.section_id === sectionId)) setSectionId(sections[0].section_id); }, [sections, sectionId]);
   useEffect(() => { setAnswers({}); setBlocked(new Set()); setAskFor(''); setFocusedFinding(''); setError(''); }, [targetId, sectionId]);
-  useEffect(() => { setSession(null); setStale(false); }, [targetId]);
+  useEffect(() => { setSession(null); setStale(false); setBusy(false); releaseApply(); }, [targetId]);
   useEffect(() => {
     if (!enabled || !section) return;
     let live = true;
@@ -170,6 +176,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     return () => clearTimeout(timer);
   }, [handledNotice]);
   useEffect(() => { if (!allHandled) setHandledNotice(false); }, [allHandled]);
+  useEffect(() => { setHandledNotice(false); }, [sectionId]);
 
   const failed = Boolean(live && (['failed', 'cancelled', 'interrupted', 'discarded'].includes(live.status) || live.result?.state === 'invalid' || live.result?.state === 'failed'));
   const hasCluster = enabled && Boolean(section) && (running || stale || failed || Boolean(error) || open.length > 0 || handledNotice);
@@ -183,7 +190,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const start = async () => {
     const target = targetId, selected = section;
     startGen.current += 1; pendingStart.current = '';
-    setError(''); setBusy(true);
+    setError(''); setAskFor(''); setBusy(true);
     try {
       if (!await save()) throw new Error(t('review.saveFirstStart'));
       if (identity.current.targetId !== target || identity.current.sectionId !== selected.section_id) return;
@@ -203,12 +210,14 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const apply = async (finding: Finding) => {
     const target = targetId, selected = sectionId;
     if (busy) return;
+    const gen = ++applyGen.current; applyActive.current = true;
     setError(''); setBusy(true); onApplyBusyChange(true);
     try {
       if (!await save()) throw new Error(t('review.saveFirstApply'));
       if (identity.current.targetId !== target || identity.current.sectionId !== selected) return;
       const result = await request(`/${session!.id}/apply`, { findingId: finding.finding_id });
-      if (identity.current.targetId !== target || identity.current.sectionId !== selected) return;
+      // The text was changed on the server even if the writer moved to another section meanwhile; only another draft discards it.
+      if (identity.current.targetId !== target) return;
       onApplied(result.markdown, result.revision);
       const updated = await request(`/${session!.id}`);
       if (identity.current.targetId === target && identity.current.sectionId === selected && updated.id === session!.id) setSession(updated);
@@ -219,7 +228,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
         else { if (err.code === 'stale') setStale(true); setError(err.message); }
       }
     }
-    finally { if (identity.current.targetId === target && identity.current.sectionId === selected) { onApplyBusyChange(false); setBusy(false); } }
+    finally { if (applyGen.current === gen) { applyActive.current = false; onApplyBusyChange(false); setBusy(false); } }
   };
   const discard = async (finding: Finding, reason: string) => {
     const target = targetId, selected = sectionId, sessionId = session!.id;
@@ -243,7 +252,6 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const notice = handledNotice && createPortal(<p className="review-handled-notice" role="status">{t('review.allHandled')}</p>, document.body);
   const startedAt = Date.parse(live?.startedAt ?? live?.createdAt ?? '') || now;
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
-  const sessionFindings = live?.result?.findings ?? [];
   const answered = (live?.turns ?? []).some(turn => turn.runId === live?.runId && ['completed', 'succeeded'].includes(turn.status));
   const cluster = hostKey && <div className="review-cluster" data-testid="review-cluster">
     {!running && (live?.judgments ?? 0) > 0 && <p className="review-waiting-note review-judgments" data-testid="review-judgments">{t('review.judgments', { n: live?.judgments ?? 0 })}</p>}
@@ -252,11 +260,11 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     {live?.result?.state === 'failed' && <p role="alert" className="review-status">{t('review.failed')}{live.result.reason && <><br /><span className="review-reason">{CLAUDE_LOGGED_OUT.test(live.result.reason) ? t('review.loginNeeded') : live.result.reason}</span></>}</p>}
     {live && failed && !stale && <button type="button" className="review-btn review-btn-secondary" disabled={busy} onClick={() => void start()}>{t('review.again')}</button>}
     {stale && <div className="review-stale review-status"><strong>{t('review.stale')}</strong><p>{t('review.staleNote')}</p><div className="review-card-actions"><button type="button" className="review-btn review-btn-secondary" disabled={busy} onClick={() => void start()}>{t('review.again')}</button><button type="button" className="review-btn review-btn-quiet" disabled={busy} onClick={() => void discardAll()}>{t('review.discardAll')}</button></div></div>}
-    {sessionFindings.length > 0 && !stale && sessionFindings.map((finding, index) => {
+    {findings.length > 0 && findings.map((finding, index) => {
       const decision = decisionFor(finding);
       if (decision) return <DonePill key={finding.finding_id} index={index} action={decision.action} />;
       if (active?.finding_id === finding.finding_id) {
-        return <ProposalCard key={finding.finding_id} nodeRef={node => { if (node) findingNodes.current.set(finding.finding_id, node); else findingNodes.current.delete(finding.finding_id); }} finding={finding} index={index} total={findings.length} position={index + 1} sectionContent={live?.section_content ?? ''} busy={busy} notice={blocked.has(finding.finding_id) ? t('review.targetChanged') : ''} focused={focusedFinding === finding.finding_id} onAdopt={() => void apply(finding)} onSkip={reason => void discard(finding, reason)} onAsk={() => { setAskFor(current => current === finding.finding_id ? '' : finding.finding_id); }}>
+        return <ProposalCard key={`${live?.id}:${finding.finding_id}`} nodeRef={node => { if (node) findingNodes.current.set(finding.finding_id, node); else findingNodes.current.delete(finding.finding_id); }} finding={finding} index={index} total={findings.length} position={index + 1} sectionContent={live?.section_content ?? ''} busy={busy} notice={blocked.has(finding.finding_id) ? t('review.targetChanged') : ''} focused={focusedFinding === finding.finding_id} onAdopt={() => void apply(finding)} onSkip={reason => void discard(finding, reason)} onAsk={() => { setAskFor(current => current === finding.finding_id ? '' : finding.finding_id); }}>
             {askFor === finding.finding_id && <div className="review-chat"><textarea id="review-message" aria-label={t('review.talk')} value={message} onChange={event => setMessage(event.target.value)} /><button type="button" className="review-btn review-btn-secondary" disabled={busy || !message.trim()} onClick={() => void talk()}>{t('action.send')}</button></div>}
             {(live?.turns ?? []).map((turn, turnIndex) => <p className="review-turn" key={turnIndex}>{t('review.you', { message: turn.message })}</p>)}
             {finding.decision_required && answered && <div className="review-answer"><label htmlFor={`review-answer-${index}`}>{t('review.answerLabel')}</label><textarea id={`review-answer-${index}`} value={answers[finding.finding_id] ?? ''} onChange={event => setAnswers(current => ({ ...current, [finding.finding_id]: event.target.value }))} /><button type="button" className="review-btn review-btn-secondary" disabled={busy || !(answers[finding.finding_id] ?? '').trim()} onClick={() => void propose(finding)}>{t('review.makeProposal')}</button></div>}

@@ -84,7 +84,7 @@ export function applyFinding(markdown, finding) {
   if (pieces.length !== 2) throw Object.assign(new Error('節が更新されています'), { status: 409, code: 'stale', scope: 'quote' });
   const updated = pieces[0] + finding.proposal + pieces[1];
   const next = markdown.slice(0, section.start) + updated + markdown.slice(section.end);
-  return { markdown: next, section: reviewSections(next).find(item => item.index === section.index) };
+  return { markdown: next, section: reviewSections(next).find(item => item.index === section.index) ?? null };
 }
 
 /**
@@ -273,9 +273,12 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
         if (!saved.saved) { outcome = { status: 409, body: { error: '本文が更新されています', code: 'stale', revision: saved.revision } }; return latest; }
         latest.decisions.push({ findingId: finding.finding_id, action: 'applied', at: new Date().toISOString() });
         // The session follows the writer's own edit; the next /session lookup finds it by section and revision.
-        latest.section_sha = applied.section.section_sha;
-        latest.section_content = applied.section.content;
-        latest.result = { ...latest.result, findings: rebaseFindings(latest.result.findings, latest.decisions, applied.section) };
+        // If the new text no longer parses into the same section (e.g. a proposal that added a heading), there is nothing to follow: the session goes stale as before.
+        if (applied.section) {
+          latest.section_sha = applied.section.section_sha;
+          latest.section_content = applied.section.content;
+          latest.result = { ...latest.result, findings: rebaseFindings(latest.result.findings, latest.decisions, applied.section) };
+        }
         outcome = { status: 200, body: { revision: saved.revision, markdown: state.markdown } };
         return latest;
       });

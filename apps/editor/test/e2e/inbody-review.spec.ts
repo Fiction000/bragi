@@ -20,7 +20,7 @@ const FINDINGS = [
 ];
 
 type Agent = { release: () => void; posts: string[]; close: () => Promise<void> };
-async function startApp(options: { hold?: boolean; findings?: typeof FINDINGS } = {}) {
+async function startApp(options: { hold?: boolean; findings?: typeof FINDINGS; second?: boolean } = {}) {
   const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
   const inputs: string[] = [];
   let released = !options.hold;
@@ -43,7 +43,8 @@ async function startApp(options: { hold?: boolean; findings?: typeof FINDINGS } 
   process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${port}`; process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-inbody-')); const runDir = path.join(tmp, 'run'); await cp(fixture, runDir, { recursive: true });
   const listing = JSON.parse(await readFile(path.join(runDir, 'editor-targets.json'), 'utf8'));
-  listing.targets = [{ id: 'inbody', title: '川沿いの帰り道', medium: 'エッセイ', version: '第2稿', source: '05_final/inbody.md' }];
+  listing.targets = [{ id: 'inbody', title: '川沿いの帰り道', medium: 'エッセイ', version: '第2稿', source: '05_final/inbody.md' }, ...(options.second ? [{ id: 'other', title: '別の原稿', medium: 'エッセイ', version: '第1稿', source: '05_final/other.md' }] : [])];
+  if (options.second) await writeFile(path.join(runDir, '05_final/other.md'), '# 別の原稿\n\n短い本文です。\n');
   await writeFile(path.join(runDir, 'editor-targets.json'), json(listing));
   await writeFile(path.join(runDir, '05_final/inbody.md'), ARTICLE);
   const server = await createEditorServer({ run: runDir, port: 0 });
@@ -231,7 +232,7 @@ for (const [name, width, height] of [['b1d-inline-820', 820, 1180], ['b1d-inline
       if (width === 820) { const [a, b] = await Promise.all([pills.nth(0).boundingBox(), pills.nth(1).boundingBox()]); expect(Math.abs(a!.y - b!.y)).toBeLessThan(2); expect(Math.abs(a!.width - b!.width)).toBeLessThan(2); }
       const overflow = await overflowOf(page);
       expect(overflow.scroll).toBeLessThanOrEqual(overflow.viewport); expect(overflow.offenders).toEqual([]);
-      // Fingers: every control in the card is at least 44px tall.
+      // Fingers: every control in the card is at least 40px tall (44px by CSS on small screens).
       const sizes = await first.locator('button:not([role="switch"]), input').evaluateAll(els => els.filter(el => el.getClientRects().length).map(el => el.getBoundingClientRect().height));
       expect(sizes.every(size => size >= 40)).toBeTruthy();
       await page.screenshot({ path: path.join(await evidence(), `${name}.png`), fullPage: false });
@@ -322,5 +323,61 @@ test('after an accepted edit rewrote the sentence another proposal points at, th
     const saved = (await app.draft()).state.markdown as string;
     expect(saved).toContain('買い物の帰りに川沿いを歩きました。風');
     expect(saved).not.toContain('回りました');
+  } finally { await app.agent.close(); }
+});
+
+test('switching drafts while an accept is still in flight leaves the toolbar and review controls unlocked', async ({ page }) => {
+  const app = await startApp({ second: true });
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
+    await startReview(page);
+    let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    let seen = false;
+    await page.route('**/api/reviews/*/apply?*', async route => { seen = true; await gate; await route.continue(); });
+    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
+    expect(seen).toBe(true);
+    // Move to another draft while POST /apply is still waiting.
+    await page.getByRole('button', { name: /川沿いの帰り道 ／/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: /別の原稿/ }).click();
+    await expect(page.locator('.ProseMirror h1')).toHaveText('別の原稿');
+    release();
+    await expect.poll(async () => (await app.draft()).state.markdown).toContain('川沿いを歩きました');
+    // The late answer must not leave the editor locked or the formatting toolbar hidden.
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
+    await page.locator('.ProseMirror > p').first().click();
+    await page.keyboard.press('Home'); await page.keyboard.press('Shift+End');
+    await expect(page.getByRole('toolbar', { name: '書式' })).toBeVisible();
+    // And review is usable again on the new draft.
+    await page.locator('.ProseMirror > h1').hover();
+    await expect(page.locator('.section-review-trigger')).toBeVisible();
+  } finally { await app.agent.close(); }
+});
+
+test('the selected section changing under an accept that is still settling does not leave the editor and toolbar locked', async ({ page }) => {
+  const app = await startApp();
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
+    await startReview(page);
+    let applied = false;
+    // Once the accept has gone through, the section list comes back without the section being reviewed (as if its heading was removed).
+    await page.route('**/api/reviews/sections?*', async route => {
+      const response = await route.fetch(); const data = await response.json();
+      await route.fulfill({ response, json: applied ? { ...data, sections: data.sections.slice(1) } : data });
+      if (applied) droppedServed();
+    });
+    // The follow-up read of the session answers only after the new section list has been applied, so the selection has already moved on.
+    let droppedServed!: () => void; const dropped = new Promise<void>(resolve => { droppedServed = resolve; });
+    await page.route(/\/api\/reviews\/[a-f0-9]{32}\?/, async route => { if (route.request().method() === 'GET' && applied) { await dropped; await page.waitForTimeout(300); } await route.continue(); });
+    let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/reviews/*/apply?*', async route => { await gate; await route.continue(); applied = true; });
+    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
+    release();
+    await expect.poll(async () => (await app.draft()).state.markdown).toContain('川沿いを歩きました');
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
+    await page.locator('.ProseMirror > p').first().click();
+    await page.keyboard.press('Home'); await page.keyboard.press('Shift+End');
+    await expect(page.getByRole('toolbar', { name: '書式' })).toBeVisible();
   } finally { await app.agent.close(); }
 });

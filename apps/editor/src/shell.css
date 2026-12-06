@@ -47,12 +47,12 @@
   outline-offset: var(--focus-offset);
 }
 
-/* Tabs: on top for wide screens. */
+/* Two tabs and Settings in one top bar (Figma A-1a). Phones restack it below (A-1b). */
 .shell-tabs {
   display: flex;
   align-items: stretch;
   gap: var(--space-6);
-  height: 48px;
+  height: 56px;
   padding: 0 var(--frame-pad);
   border-bottom: 1px solid var(--border);
   background: var(--paper);
@@ -63,7 +63,7 @@
   align-items: center;
   margin-right: var(--space-2);
   color: var(--ink);
-  font: 500 var(--text-base) var(--font-serif);
+  font: 600 var(--text-base) var(--font-serif);
 }
 
 .shell-tabs a {
@@ -87,17 +87,9 @@
   box-shadow: inset 0 -2px 0 var(--ink);
 }
 
-.shell-tabs a.shell-aside {
-  margin-left: auto;
-}
-
-/* Settings: the gear link sits at the right end (after the connect link, which keeps its own place). */
+/* Settings: the gear link sits at the right end. */
 .shell-tabs a.shell-settings {
   margin-left: auto;
-}
-
-.shell-tabs a.shell-aside + a.shell-settings {
-  margin-left: 0;
 }
 
 .shell-gear {
@@ -519,68 +511,61 @@
   }
 }
 
-@media (max-width: 760px) {
-  /* Phones: tabs become a bottom bar on list pages; editor keeps its own bottom bars. */
+/* Phones (Figma A-1b): the name and Settings on row one, the two tabs equally wide on row two. No fixed bar covers the page. */
+@media (max-width: 640px) {
   .shell-tabs {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 40;
-    height: calc(56px + env(safe-area-inset-bottom));
-    padding: 0 0 env(safe-area-inset-bottom);
-    gap: 0;
-    border-top: 1px solid var(--border);
-    border-bottom: 0;
     display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: 48px 48px;
+    gap: 0;
+    height: auto;
+    padding: 0 var(--space-4);
   }
 
   .shell-brand {
-    display: none;
+    grid-column: 1;
+    grid-row: 1;
+    margin-right: 0;
+    align-self: center;
   }
 
-  /* Fourth tab (desktop app, narrow window): each takes its label width so long labels still fit. */
-  .shell-tabs:has(.shell-aside, .shell-settings) {
-    grid-auto-columns: auto;
-    justify-content: space-between;
-    padding-inline: calc(var(--space-1) / 2);
-  }
-
-  .shell-tabs a.shell-aside,
   .shell-tabs a.shell-settings {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
     margin-left: 0;
+    min-height: 44px;
+    box-shadow: none;
   }
 
-  /* The bottom bar has no room for a fifth word: the gear stands alone and its name stays for screen readers. */
-
-  .shell-settings .shell-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .shell-tabs a.shell-settings[aria-current="page"] {
+    box-shadow: none;
   }
 
-  .shell-tabs a {
+  .shell-tabs a.shell-tab-drafts,
+  .shell-tabs a.shell-tab-ledger {
+    grid-row: 2;
     justify-content: center;
-    font-size: var(--text-xs);
-    box-shadow: inset 0 2px 0 transparent;
   }
 
-  .shell-tabs a[aria-current="page"] {
-    box-shadow: inset 0 2px 0 var(--ink);
+  .shell-tabs a.shell-tab-drafts {
+    grid-column: 1;
   }
 
+  .shell-tabs a.shell-tab-ledger {
+    grid-column: 2;
+  }
+
+  /* Without the Judgments tab the list tab takes the whole row. */
+  .shell-tabs a.shell-tab-drafts:has(+ .shell-settings) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
   .shell-tabs.in-editor {
     display: none;
-  }
-
-  .shell-tabs:not(.in-editor) ~ main,
-  .shell-tabs:not(.in-editor) ~ div > main {
-    padding-bottom: calc(80px + env(safe-area-inset-bottom));
   }
 
   .top {

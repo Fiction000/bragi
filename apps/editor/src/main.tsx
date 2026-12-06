@@ -8,8 +8,6 @@ import { createRoot } from 'react-dom/client';
 import App from './view';
 import Dashboard from './dashboard';
 import Ledger from './ledger';
-import Proposals from './proposals';
-import Connect from './connect';
 import Settings from './settings';
 import Setup, { type Scope } from './setup';
 import Shell, { tabOf, type Counts } from './shell';
@@ -25,6 +23,8 @@ function Root() {
   const [ledger, setLedger] = useState(false);
   const [setup, setSetup] = useState(false);
   const [mcp, setMcp] = useState(false);
+  // #/proposals is the old address of the candidates page: it opens the Judgments tab and asks it to bring the queue into view.
+  const [focusCandidates, setFocusCandidates] = useState(false);
   const [refresh, setRefresh] = useState(0);
   // The language is a module-level choice every message reads while it renders; this tick renders everything again after it changes.
   const [, setLangTick] = useState(0);
@@ -61,18 +61,24 @@ function Root() {
   }, [editorRoute, dashboard]);
   // An editor opened directly still shows the tabs. This check only decides the tabs: on failure it shows none and
   // tries again on the next navigation; it never settles `dashboard`, so the list keeps its own check and recovery.
-  const [shellMode, setShellMode] = useState<{ dashboard: boolean; ledger: boolean; mcp: boolean }>();
+  const [shellMode, setShellMode] = useState<{ dashboard: boolean; ledger: boolean }>();
   useEffect(() => {
     if (!editorRoute || dashboard !== undefined || shellMode) return;
     let live = true;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : Promise.reject())).then(m => { if (live) setShellMode({ dashboard: Boolean(m.dashboard), ledger: Boolean(m.ledger), mcp: Boolean(m.mcp) }); }).catch(() => {});
+    fetch('/api/mode').then(r => (r.ok ? r.json() : Promise.reject())).then(m => { if (live) setShellMode({ dashboard: Boolean(m.dashboard), ledger: Boolean(m.ledger) }); }).catch(() => {});
     return () => { live = false; };
   }, [editorRoute, dashboard, shellMode, pathname]);
   const showShell = dashboard ?? shellMode?.dashboard ?? false;
   const ledgerTabs = dashboard !== undefined ? ledger : Boolean(shellMode?.ledger);
-  const connectTab = dashboard !== undefined ? mcp : Boolean(shellMode?.mcp);
   // Tab counts for the ledger and the proposals are cheap file reads; refresh them on every page change and after a change there.
   // A late answer from an earlier page is dropped, and a failed read keeps the last good number.
+  // Old addresses keep working: #/connect is Settings now, and #/proposals is the candidates at the top of the Judgments tab.
+  useEffect(() => {
+    if (editorRoute || !dashboard) return;
+    if (page === '#/connect') location.replace('#/settings');
+    else if (page === '#/proposals') { setFocusCandidates(true); location.replace('#/ledger'); }
+    else if (page !== '#/ledger' && page !== '#/proposals') setFocusCandidates(false);
+  }, [page, dashboard, editorRoute]);
   const [countTick, setCountTick] = useState(0);
   const refreshCounts = useCallback(() => setCountTick(t => t + 1), []);
   useEffect(() => {
@@ -114,15 +120,14 @@ function Root() {
   if (rescope && !editorRoute) return <Setup rescope={rescope} onCancel={() => setRescope(null)} onDone={() => { setRescope(null); setRefresh(n => n + 1); }} />;
   if (setup && !editorRoute) return <Setup onDone={() => { setSetup(false); setDashboard(undefined); }} />;
   if (dashboard === false && !editorRoute) return <App />;
-  const shell = showShell && <Shell current={editorRoute ? null : tabOf(page) === 'connect' && !connectTab ? 'drafts' : tabOf(page)} counts={counts} ledger={ledgerTabs} connect={connectTab} inEditor={editorRoute} go={go} />;
-  if (dashboard && !editorRoute && page === '#/ledger') return <>{shell}<Ledger onChanged={refreshCounts} /></>;
-  if (dashboard && !editorRoute && page === '#/proposals') return <>{shell}<Proposals onChanged={refreshCounts} /></>;
-  if (dashboard && mcp && !editorRoute && page === '#/connect') return <>{shell}<Connect /></>;
+  const shell = showShell && <Shell current={editorRoute ? null : tabOf(page)} counts={counts} ledger={ledgerTabs} inEditor={editorRoute} go={go} />;
+  if (dashboard && !editorRoute && (page === '#/ledger' || page === '#/proposals')) return <>{shell}<Ledger onChanged={refreshCounts} focusCandidates={focusCandidates || page === '#/proposals'} /></>;
   // `mcp` is set exactly when this is the desktop app with a folder chosen: the parts of Settings that change this machine are drawn only then.
-  if (dashboard && !editorRoute && page === '#/settings') return <>{shell}<Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onLang={() => setLangTick(n => n + 1)} /></>;
+  // (#/connect is replaced by #/settings in an effect; it draws Settings meanwhile so the list never flashes.)
+  if (dashboard && !editorRoute && (page === '#/settings' || page === '#/connect')) return <>{shell}<Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onLang={() => setLangTick(n => n + 1)} /></>;
   return <>
     {shell}
-    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} active={!editorRoute} onOpen={navigate} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} /></div>}
+    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} active={!editorRoute} onOpen={navigate} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} candidates={ledger} onJudgmentsChanged={refreshCounts} /></div>}
     {editorRoute && <App key={pathname} onBack={() => navigate('/')} onOpen={navigate} />}
   </>;
 }

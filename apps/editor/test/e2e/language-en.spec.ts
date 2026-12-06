@@ -24,23 +24,26 @@ test('?lang=en: list, ledger, proposals and editor show English chrome', async (
   await page.goto(`${origin}/?lang=en`);
   await expect(page.getByRole('heading', { name: 'Drafts' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
-  await expect(page.getByRole('link', { name: /^Decision ledger/ })).toBeVisible();
-  await expect(page.getByRole('link', { name: /^Proposed decisions/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Decisions/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Proposed decisions/ })).toHaveCount(0);
+  // The proposed-decisions band sits on the list itself, in English too.
+  await expect(page.locator('.cand-banner').getByRole('heading')).toHaveText('1 decision from this revision is waiting for you to accept or pass');
+  await expect(page.locator('.cand-banner').getByRole('button', { name: 'Accept' })).toBeVisible();
+  await expect(page.locator('.cand-banner').getByRole('button', { name: 'Pass' })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Published \d+/ })).toBeVisible();
 
   // The remembered choice carries across the in-page tabs, which do not reload.
-  await page.getByRole('link', { name: /^Decision ledger/ }).click();
+  await page.getByRole('link', { name: /^Decisions/ }).click();
   await expect(page.getByRole('heading', { name: 'Decision ledger' })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Scope' })).toBeVisible();
   await expect(page.getByText('Active: 1')).toBeVisible();
   await expect(page.getByText('Do not print page numbers in the text.')).toBeVisible();
-  await page.getByRole('link', { name: /^Proposed decisions/ }).click();
-  await expect(page.getByRole('heading', { name: 'Proposed decisions' })).toBeVisible();
-  await expect(page.getByText('Open: 1')).toBeVisible();
+  // The same queue, in full, above the ledger.
+  await expect(page.locator('.cand-section').getByRole('heading')).toHaveText('1 decision from this revision is waiting for you to accept or pass');
   await expect(page.getByRole('button', { name: 'Accept' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Reject' })).toBeVisible();
-  await page.getByRole('button', { name: 'Reject' }).click();
-  await expect(page.getByRole('dialog')).toContainText('Reject this proposal?');
+  await expect(page.getByRole('button', { name: 'Pass' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pass' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Pass on this proposal?');
   await page.getByRole('button', { name: 'Cancel' }).click();
 
   const run = (await (await fetch(`${origin}/api/dashboard`)).json()).drafts.find((d: any) => d.slug === 'editing-sample').editorRuns[0];
@@ -57,7 +60,7 @@ test('a browser in an unsupported language gets English; ?lang=ja still gives Ja
   await frPage.goto(origin);
   await expect(frPage.getByRole('heading', { name: 'Drafts' })).toBeVisible();
   await frPage.goto(`${origin}/?lang=ja`);
-  await expect(frPage.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
+  await expect(frPage.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
   await french.close();
 });
 

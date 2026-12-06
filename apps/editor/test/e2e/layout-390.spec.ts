@@ -102,11 +102,14 @@ test('390px setup entry and agent step keep cards, descriptions, radios, and foo
     expect(radioBox!.x).toBeGreaterThanOrEqual(0);
     expect(radioBox!.x + radioBox!.width).toBeLessThanOrEqual(390);
 
-    const whoBox = await card.locator('.setup-who').boundingBox();
-    expect(whoBox).not.toBeNull();
-    expect(whoBox!.width).toBeGreaterThanOrEqual(200);
-    expect(whoBox!.x + whoBox!.width).toBeLessThanOrEqual(390);
-    expect(whoBox!.height).toBeLessThanOrEqual(80);
+    // Figma A-4: an entry card is its name and one line about what it opens, filling the width left of the radio.
+    // The "who is this for" line is not drawn on a phone.
+    const opensBox = await card.locator('.setup-opens').boundingBox();
+    expect(opensBox).not.toBeNull();
+    expect(opensBox!.width).toBeGreaterThanOrEqual(200);
+    expect(opensBox!.x + opensBox!.width).toBeLessThanOrEqual(radioBox!.x);
+    expect(opensBox!.height).toBeLessThanOrEqual(80);
+    await expect(card.locator('.setup-who')).toBeHidden();
   }
 
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
@@ -141,7 +144,7 @@ test('390px hinted dashboard wraps hint below title so article title keeps reada
   await page.goto(origin);
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
   await page.getByRole('button', { name: 'Bragi を始める' }).click();
-  await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   const hintedRow = page.locator('.q-row.q-hinted').first();
@@ -241,9 +244,9 @@ test('keyboard focus uses the unified ink ring on light surfaces and high-contra
   await page.goto(origin);
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
   await page.getByRole('button', { name: 'Bragi を始める' }).click();
-  await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
 
-  await page.getByRole('link', { name: 'エージェント連携' }).click();
+  await page.getByRole('link', { name: '設定' }).click();
   const summary = page.locator('.connect-manual summary');
   await expect(summary).toBeVisible();
   await summary.focus();

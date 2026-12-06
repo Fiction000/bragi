@@ -321,16 +321,6 @@
   font: var(--text-sm) var(--font-sans);
 }
 
-.setup-sample {
-  margin-top: var(--space-6);
-}
-
-.setup-sample p {
-  margin: var(--space-1) 0 0;
-  color: var(--ink-muted);
-  font-size: var(--text-xs);
-}
-
 .setup .setup-link {
   height: auto;
   min-height: 0;
@@ -733,5 +723,171 @@
     width: auto;
     margin: 0;
     gap: var(--space-3);
+  }
+}
+
+/* Entry step (Figma A-4): the sample is the first card, then the writer's own manuscripts. */
+.setup-sample-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 var(--space-5);
+  padding: var(--space-4) var(--space-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--paper-hover);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.setup-sample-card:hover:not(:disabled) {
+  background: var(--paper-muted);
+}
+
+.setup-sample-card:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.setup-sample-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.setup-sample-text strong {
+  font: 500 var(--text-sm)/1.6 var(--font-sans);
+}
+
+.setup-sample-text span {
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.setup-sample-go {
+  flex: none;
+  font-size: var(--text-lg);
+  line-height: 1;
+}
+
+.setup-own {
+  margin: 0 0 var(--space-3);
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+}
+
+.setup-stepof,
+.setup-progress {
+  display: none;
+}
+
+.setup-foot-note:empty {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .setup-top nav {
+    display: none;
+  }
+
+  .setup-stepof {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin-left: auto;
+    color: var(--ink-muted);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
+
+  .setup-stepof strong {
+    color: var(--ink);
+    font: 500 var(--text-sm) var(--font-sans);
+  }
+
+  .setup-progress {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-1);
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+  }
+
+  .setup-progress span {
+    background: var(--border);
+  }
+
+  .setup-progress span.on {
+    background: var(--ink);
+  }
+
+  .setup-body {
+    padding-top: var(--space-5);
+  }
+
+  .setup h1 {
+    font-size: var(--text-lg);
+    margin-bottom: var(--space-4);
+  }
+
+  .setup-sample-card {
+    margin-bottom: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+  }
+
+  /* One column of entry cards: the name and what it opens fill the width, the radio is a fixed circle on the right. */
+  .setup-card-kind {
+    padding: var(--space-4) calc(var(--space-4) + 36px) var(--space-4) var(--space-4);
+  }
+
+  .setup-card-kind.on {
+    padding: calc(var(--space-4) - 0.5px) calc(var(--space-4) + 36px - 0.5px) calc(var(--space-4) - 0.5px) calc(var(--space-4) - 0.5px);
+    border-color: var(--accent);
+  }
+
+  .setup-card-kind .setup-card-head {
+    padding-right: 0;
+  }
+
+  .setup-card-kind strong {
+    font-size: var(--text-base);
+    overflow-wrap: anywhere;
+  }
+
+  .setup-card-kind .setup-opens {
+    color: var(--ink-muted);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+
+  .setup-card-kind .setup-who {
+    display: none;
+  }
+
+  .setup-card-kind .setup-radio {
+    top: 50%;
+    right: var(--space-4);
+    width: 20px;
+    height: 20px;
+    transform: translateY(-50%);
+  }
+
+  .setup-card-kind .setup-radio.on {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+
+  .setup-foot-note:empty + .setup-go {
+    flex: 1;
   }
 }

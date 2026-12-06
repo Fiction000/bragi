@@ -146,7 +146,7 @@ export function FinishJudgments({ apiBase, targetId, medium, edited = true }: { 
     {result.recurrence.map(r => <article className="judgment" key={r.id} aria-label={r.body}>
       <p className="judgment-meta">{t(r.known === 'active' ? 'judge.recurActive' : 'judge.recurPending')}</p>
       <p className="judgment-rule">{r.body}</p>
-      <p className="judgment-why">{r.known === 'active' ? t('judge.recurActiveWhy') : <T k="judge.recurPendingWhy" parts={{ link: <a href="/#/proposals">{t('shell.tab.proposals')}</a> }} />}</p>
+      <p className="judgment-why">{r.known === 'active' ? t('judge.recurActiveWhy') : <T k="judge.recurPendingWhy" parts={{ link: <a href="/#/proposals">{t('queue.link')}</a> }} />}</p>
       <Evidence pairs={r.evidence} />
     </article>)}
   </section>;

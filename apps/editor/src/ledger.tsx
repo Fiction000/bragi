@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ConfirmDialog, { shortSource } from './confirm-dialog';
+import CandidateQueue from './candidates';
 import './dashboard.css';
 import { t, tLabel } from './i18n';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
@@ -49,7 +50,7 @@ function RowMenu({ onRetire }: { onRetire: () => void }) {
   </div>;
 }
 
-export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {}) {
+export default function LedgerPage({ onChanged, focusCandidates = false }: { onChanged?: () => void; focusCandidates?: boolean } = {}) {
   const [ledger, setLedger] = useState<Ledger>();
   const [error, setError] = useState('');
   const [showRetired, setShowRetired] = useState(false);
@@ -66,6 +67,13 @@ export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {
       .finally(() => { if (seq === loadSeq.current) setLoading(false); });
   }, []);
   useEffect(() => { load(); }, [load]);
+  // Candidates are named by their article's title; the list knows the titles. If it cannot be read, the queue falls back to the file's name.
+  const [titles, setTitles] = useState<Record<string, string>>();
+  useEffect(() => {
+    let live = true;
+    getJson<{ drafts: { slug: string; title: string }[] }>('/api/dashboard', b => Array.isArray(b.drafts)).then(b => { if (live) setTitles(Object.fromEntries(b.drafts.map(d => [d.slug, d.title]))); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
 
   async function retire(d: Decision) {
     if (busy) return;
@@ -83,13 +91,14 @@ export default function LedgerPage({ onChanged }: { onChanged?: () => void } = {
     }
   }
 
-  if (!ledger && failure) return <main className="dash"><h1>{t('shell.tab.ledger')}</h1><LoadError what={t('ledger.what')} failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
-  if (!ledger) return <main className="dash" aria-busy="true"><h1>{t('shell.tab.ledger')}</h1><Loading /></main>;
+  if (!ledger && failure) return <main className="dash"><h1>{t('ledger.title')}</h1><LoadError what={t('ledger.what')} failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
+  if (!ledger) return <main className="dash" aria-busy="true"><h1>{t('ledger.title')}</h1><Loading /></main>;
   const shown = ledger.decisions.filter(d => showRetired || d.meta.status === 'active');
   const retired = ledger.decisions.length - ledger.decisions.filter(d => d.meta.status === 'active').length;
   return <main className="dash ledger">
-    <header><h1>{t('shell.tab.ledger')}</h1><div className="ledger-head-side"><p className="dash-meta">{t('ledger.active', { n: ledger.decisions.length - retired })}{retired > 0 && t('ledger.retiredCount', { n: retired })}</p>
+    <header><h1>{t('ledger.title')}</h1><div className="ledger-head-side"><p className="dash-meta">{t('ledger.active', { n: ledger.decisions.length - retired })}{retired > 0 && t('ledger.retiredCount', { n: retired })}</p>
       <label className="ledger-toggle"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> {t('ledger.showRetired')}</label></div></header>
+    <CandidateQueue variant="section" titles={titles} onChanged={() => { void load(); onChanged?.(); }} focusOnLoad={focusCandidates} />
     {error && <p role="alert" className="dash-error">{error}</p>}
     {failure && <LoadError what={t('ledger.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} />}
     <table className="decision-table">

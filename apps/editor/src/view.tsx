@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import Link from '@tiptap/extension-link';
 import WriterToolbar from './toolbar';
 import { LanguageCodeBlockExtension } from './code-block';
 import { ImageExtension } from './image-view';
 import { imageUrlFor } from './image-node.mjs';
 import { imageDropExtension, uploadAndInsert, uploadImage } from './images';
 import { Markdown } from '@tiptap/markdown';
+import { fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, withFileStyle } from './markdown.mjs';
 import { t, tLabel, type MessageKey } from './i18n';
 import { Extension, type Editor } from '@tiptap/core';
 import { NodeSelection, Plugin, PluginKey, TextSelection, type Selection } from '@tiptap/pm/state';
@@ -17,7 +16,6 @@ import { apiBase as routeApiBase, setConfirmLeave } from './base';
 import { FinishJudgments } from './finish-judgments';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
 import { inlineRequestRange, locateInlineQuote } from './inline-request.mjs';
-import { validateLinkUrl } from './link-url.mjs';
 import ReviewPanel from './review-panel';
 import EditorMenu from './editor-menu';
 import HeadingJump, { collectHeadings, currentHeadingIndex, type HeadingItem, type JumpOrigin } from './heading-jump';
@@ -43,7 +41,6 @@ const reducer = (m: Model, e: Event): Model => {
 };
 const STATUS_KEY: Record<Save, MessageKey | null> = { clean: 'save.saved', dirty: null, saving: 'save.saving', saved: 'save.saved', failed: 'save.failed', conflict: 'save.conflict', backupFailed: 'save.backupFailed' };
 const statusText = (save: Save) => { const key = STATUS_KEY[save]; return key ? t(key) : ''; };
-const norm = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
 const searchQuote = (value: string) => value.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/(`+)(.+?)\1/g, '$2').replace(/(^|\s)([*_~])([^*_~]+)\2(?=$|\s)/g, '$1$3').replace(/^#{1,6}\s+|^>\s+/gm, '');
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
 type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
@@ -132,7 +129,7 @@ const changedMarker = Extension.create({
   name: 'changedMarker',
   addGlobalAttributes() {
     return [{
-      types: ['paragraph', 'heading', 'blockquote', 'bulletList', 'orderedList', 'listItem'],
+      types: ['paragraph', 'heading', 'blockquote', 'bulletList', 'orderedList', 'listItem', 'table'],
       attributes: {
         changed: {
           default: false,
@@ -249,19 +246,16 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const readonlyRef = useRef(readonly); readonlyRef.current = readonly;
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const composing = useRef(false);
-  const trailingNewlines = useRef('');
+  const savedStyle = useRef(fileStyle(''));
   const bulkUndo = useRef<string | undefined>(undefined);
   const bulkUndoApplied = useRef<string | undefined>(undefined);
   const loading = useRef(false);
   const readonlyReviewApplied = useRef(false);
   const runId = useRef('run');
   const storageKey = (id: string) => `wle:${runId.current}:${id}`;
-  const readEditorMarkdown = () => {
-    const markdown = editor?.getMarkdown() ?? '';
-    return markdown.replace(/\n*$/, trailingNewlines.current);
-  };
+  const readEditorMarkdown = () => withFileStyle(editor?.markdown ? serializeMarkdown(editor.markdown, editor.getJSON()) : '', savedStyle.current);
   const editor = useEditor({
-    extensions: [StarterKit.configure({ codeBlock: false }), LanguageCodeBlockExtension, Link.configure({ openOnClick: false, isAllowedUri: href => validateLinkUrl(href) }), ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), Markdown, changedMarker, reviewAnchorMarker, suggestionExtension],
+    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), Markdown, changedMarker, reviewAnchorMarker, suggestionExtension],
     content: '',
     onTransaction: ({ editor: e, transaction }) => {
       setSuggestions(suggestionsFor(e));
@@ -328,14 +322,12 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     const data = await r.json();
     readonlyReviewApplied.current = false;
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
-    trailingNewlines.current = data.state.markdown.match(/\n*$/)?.[0] ?? '';
+    savedStyle.current = fileStyle(data.state.markdown);
     targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus(''); setGitResult(null);
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
     if (data.finished) dispatch({ type: 'finished' });
     setReopenable(Boolean(data.reopenable)); setReopening('idle');
-    const parsed = editor?.markdown?.parse(data.sourceMarkdown);
-    const serialized = parsed ? editor?.markdown?.serialize(parsed) : data.sourceMarkdown;
-    const unsupported = norm(serialized ?? data.sourceMarkdown) !== norm(data.sourceMarkdown); setReadonly(unsupported);
+    const unsupported = !!editor?.markdown && !isEditableMarkdown(editor.markdown, editor.schema, data.sourceMarkdown); setReadonly(unsupported);
     editor?.setEditable(!unsupported); editor?.commands.setContent(data.state.markdown, { contentType: 'markdown' });
     if (editor) {
       markChanged(editor, data.sourceMarkdown, data.state.markdown);
@@ -900,7 +892,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button className="btn-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button></div></div>
-      <div className="review-sheet"><ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} mobileOpen={sheet === 'review' && expanded} onMobileOpenChange={setReviewOpen} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; trailingNewlines.current = markdown.endsWith('\n') ? '\n' : ''; setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} /></div>
+      <div className="review-sheet"><ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} mobileOpen={sheet === 'review' && expanded} onMobileOpenChange={setReviewOpen} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; savedStyle.current = fileStyle(markdown); setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} /></div>
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: tLabel('dash.medium', item.medium), version: item.version })}</small></button>)}</section></div>}

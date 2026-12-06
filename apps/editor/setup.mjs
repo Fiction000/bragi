@@ -34,7 +34,7 @@ const fail = (message, status = 400, code = undefined) => Object.assign(new Erro
 
 // The key goes to Keychain through `security -i` on stdin, so it never appears in a process's arguments.
 function storeKey(key) {
-  if (!/^[A-Za-z0-9_-]{20,300}$/.test(key)) return Promise.reject(fail('That does not look like an Anthropic API key', 400, 'badKey'));
+  if (!KEY_SHAPE.test(key)) return Promise.reject(fail('That does not look like an Anthropic API key', 400, 'badKey'));
   if (process.platform !== 'darwin') return Promise.resolve(false);
   return new Promise((resolve, reject) => {
     const child = execFile('security', ['-i'], { timeout: 10_000 }, error => (error ? reject(fail('Could not save the key to Keychain', 500, 'keychain')) : resolve(true)));
@@ -169,6 +169,43 @@ export async function applyScope({ configFile, root, scope: rawScope, env = proc
   await atomicWrite(configFile, JSON.stringify(next, null, 2) + '\n');
   if (scope.kind === 'github') await excludeBragi(root, { env });
   return { scope, git: next.git ?? null };
+}
+
+const KEY_SHAPE = /^[A-Za-z0-9_-]{20,300}$/;
+
+/** Which agent is in use and what is on this Mac. Says whether a key is set; never what it is. */
+export async function agentStatus({ env = process.env, keychain = keychainAnthropicKey, lookup = {} } = {}) {
+  const claudeBin = await findClaude({ env, ...lookup });
+  const mode = AGENTS.includes(env.BRAGI_AGENT) ? env.BRAGI_AGENT : null;
+  return { agent: { mode, claudeFound: Boolean(claudeBin), keyConfigured: Boolean(env.BRAGI_ANTHROPIC_API_KEY || keychain()) } };
+}
+
+/**
+ * Settings screen: switch the agent, and replace the key when one is given. Everything is checked before anything is
+ * written, so a refusal changes nothing. The key goes to Keychain (`store`) and this process's environment, never to the
+ * settings file, and no message made here carries it.
+ */
+export async function applyAgent({ configFile, agent, apiKey, env = process.env, lookup = {}, store = storeKey, keychain = keychainAnthropicKey }) {
+  if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
+  if (!AGENTS.includes(agent)) throw fail('Choose an agent', 400, 'agent');
+  let claudeBin = null;
+  if (agent === 'claude') {
+    claudeBin = await findClaude({ env, ...lookup });
+    if (!claudeBin) throw fail('Claude Code was not found. Install it, or choose an API key.', 400, 'noClaude');
+  } else if (apiKey !== undefined && apiKey !== null && apiKey !== '') {
+    if (typeof apiKey !== 'string' || !KEY_SHAPE.test(apiKey)) throw fail('That does not look like an Anthropic API key', 400, 'badKey');
+  } else if (!(env.BRAGI_ANTHROPIC_API_KEY || keychain())) throw fail('Enter an API key', 400, 'noKey');
+  const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
+  if (agent === 'anthropic' && apiKey) {
+    await store(apiKey);
+    // This process uses the new key at once, even when an older one is in the environment.
+    env.BRAGI_ANTHROPIC_API_KEY = apiKey;
+  }
+  const { claudeBin: _old, ...rest } = saved;
+  await atomicWrite(configFile, JSON.stringify({ ...rest, agent, ...(claudeBin ? { claudeBin } : {}) }, null, 2) + '\n');
+  applyAgentSettings({ agent, ...(claudeBin ? { claudeBin } : {}) }, env, { override: true });
+  if (!claudeBin) delete env.BRAGI_CLAUDE_BIN;
+  return agentStatus({ env, keychain, lookup });
 }
 
 /** At startup the environment wins over the saved settings; a choice made on the setup screen wins over both. */

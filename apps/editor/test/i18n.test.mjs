@@ -66,6 +66,7 @@ test('t(): ja is the default outside a browser, interpolates, and picks plural f
 // Japanese that must stay in code: it is data produced by another component, not screen text. Each entry needs a reason.
 const ALLOWED = [
   { file: 'review-panel.tsx', text: "'本文'", reason: 'heading packages/core gives the part before the first heading; compared, never shown' },
+  { file: 'settings.tsx', text: "'日本語'", reason: "a language is named in its own language in the language switch, whichever language the screen is in" },
 ];
 
 function sources(dir) {

@@ -311,7 +311,8 @@ test('the API takes a client name and nothing else from the request', async () =
       assert.equal((await post({ client: 'claude-code' }, { origin: 'http://evil.example' })).status, 403);
       assert.equal((await fetch(`${origin}/api/mcp/register`)).status, 405);
       assert.equal((await fetch(`${origin}/api/mcp`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}' })).status, 405);
-      assert.equal((await fetch(`${origin}/api/mcp/unregister`)).status, 404);
+      assert.equal((await fetch(`${origin}/api/mcp/unregister`)).status, 405);
+      assert.equal((await fetch(`${origin}/api/mcp/forget`)).status, 404);
     });
   });
 });

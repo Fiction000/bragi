@@ -1,0 +1,342 @@
+/* Settings (A-3): one 800px column, a label on the left and the content on the right, rules between the rows. */
+.dash.settings {
+  max-width: calc(800px + 2 * var(--space-5));
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-5) 80px;
+}
+
+.dash.settings h1 {
+  margin: var(--space-5) 0 0;
+  padding-bottom: var(--space-5);
+  border-bottom: 1px solid var(--ink);
+  font: 500 var(--text-2xl)/1.4 var(--font-serif);
+}
+
+.settings-row {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: var(--space-5);
+  padding: var(--space-5) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.dash.settings h2 {
+  margin: 0;
+  padding-top: var(--space-1);
+  font: 500 var(--text-sm)/1.6 var(--font-sans);
+  color: var(--ink);
+}
+
+.settings-body {
+  min-width: 0;
+}
+
+.settings-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.settings-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-2);
+}
+
+.settings-name {
+  margin: 0;
+  font: var(--text-base)/1.5 var(--font-serif);
+  overflow-wrap: anywhere;
+}
+
+.settings-sub {
+  margin: 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.6 var(--font-sans);
+}
+
+.settings-lead {
+  margin-bottom: var(--space-3);
+}
+
+.settings-hint {
+  margin-top: var(--space-3);
+}
+
+.settings-note,
+.settings-problem {
+  margin: var(--space-2) 0 0;
+  font: var(--text-xs)/1.6 var(--font-sans);
+  color: var(--ink-muted);
+}
+
+.settings-problem {
+  color: var(--accent);
+}
+
+/* Buttons: Secondary has the line colour for its frame here; Quiet is text only. */
+.settings .btn-secondary {
+  border-color: var(--border);
+  background: var(--paper-elevated);
+  min-height: 40px;
+  padding: 0 18px;
+}
+
+.settings .btn-secondary:hover:not(:disabled) {
+  background: var(--paper-hover);
+}
+
+.btn-quiet {
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: var(--text-sm) var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.btn-quiet:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.btn-quiet:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.settings button:focus-visible,
+.settings-card:has(input:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* Agent: two radio cards; the chosen one has the accent frame. */
+.settings-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.settings-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper-elevated);
+  cursor: pointer;
+}
+
+.settings-card.on {
+  border-color: var(--accent);
+}
+
+.settings-card.off {
+  cursor: default;
+}
+
+.settings-card input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.settings-radio {
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin-top: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--paper);
+}
+
+.settings-card.on .settings-radio {
+  border: 5px solid var(--accent);
+  background: var(--paper-elevated);
+}
+
+.settings-card-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-card-name {
+  font: 500 var(--text-sm)/1.6 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.settings-card-note {
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.6 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.settings-card.off .settings-card-name,
+.settings-card.off .settings-card-note {
+  color: var(--ink-muted);
+}
+
+/* The key form, right under the cards. */
+.settings-key {
+  margin-top: var(--space-4);
+}
+
+.settings-key label {
+  display: block;
+  margin-bottom: var(--space-1);
+  font: 500 var(--text-xs)/1.6 var(--font-sans);
+}
+
+.settings-key-line {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.settings-key input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--paper-elevated);
+  color: var(--ink);
+  font: var(--text-sm) var(--font-sans);
+}
+
+.settings-key .settings-sub {
+  margin-top: var(--space-2);
+}
+
+/* MCP clients: one row each, divided by the line colour. */
+.settings-clients {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-clients li {
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.settings-clients li:first-child {
+  border-top: 0;
+}
+
+.settings-client-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 48px;
+}
+
+.settings-client-name {
+  min-width: 0;
+  font: var(--text-sm) var(--font-sans);
+}
+
+.settings-client-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-2);
+}
+
+.settings-done {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--accent);
+  font: var(--text-sm) var(--font-sans);
+}
+
+/* Language: two segments; the chosen one is ink with paper-coloured text. */
+.settings-segments {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.settings-segments button {
+  min-height: 38px;
+  padding: 0 18px;
+  border: 0;
+  background: var(--paper-elevated);
+  color: var(--ink-muted);
+  font: var(--text-sm) var(--font-sans);
+  cursor: pointer;
+}
+
+.settings-segments button.on {
+  background: var(--ink);
+  color: var(--ink-inverse);
+}
+
+.settings-segments button:focus-visible {
+  outline-offset: calc(-1 * var(--space-1));
+}
+
+@media (max-width: 760px) {
+  .dash.settings {
+    padding: var(--space-5) var(--space-4) 80px;
+  }
+
+  .dash.settings h1 {
+    margin-top: var(--space-3);
+    padding-bottom: var(--space-4);
+  }
+
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+
+  .settings-line {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .settings-actions {
+    justify-content: space-between;
+  }
+
+  .settings-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-key-line {
+    flex-direction: column;
+  }
+
+  .settings-client-line {
+    flex-wrap: wrap;
+  }
+
+  .settings .btn-secondary,
+  .btn-quiet,
+  .settings-segments button {
+    min-height: 44px;
+  }
+}

@@ -91,6 +91,19 @@
   margin-left: auto;
 }
 
+/* Settings: the gear link sits at the right end (after the connect link, which keeps its own place). */
+.shell-tabs a.shell-settings {
+  margin-left: auto;
+}
+
+.shell-tabs a.shell-aside + a.shell-settings {
+  margin-left: 0;
+}
+
+.shell-gear {
+  flex: none;
+}
+
 .shell-count {
   color: var(--ink-muted);
   font-size: var(--text-xs);
@@ -529,14 +542,26 @@
   }
 
   /* Fourth tab (desktop app, narrow window): each takes its label width so long labels still fit. */
-  .shell-tabs:has(.shell-aside) {
+  .shell-tabs:has(.shell-aside, .shell-settings) {
     grid-auto-columns: auto;
     justify-content: space-between;
-    padding-inline: var(--space-2);
+    padding-inline: calc(var(--space-1) / 2);
   }
 
-  .shell-tabs a.shell-aside {
+  .shell-tabs a.shell-aside,
+  .shell-tabs a.shell-settings {
     margin-left: 0;
+  }
+
+  /* The bottom bar has no room for a fifth word: the gear stands alone and its name stays for screen readers. */
+
+  .shell-settings .shell-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .shell-tabs a {

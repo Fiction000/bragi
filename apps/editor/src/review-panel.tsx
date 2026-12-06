@@ -35,6 +35,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   // The "review this section" trigger beside a heading picks that section, then starts a review once we know it has none yet.
   const pendingStart = useRef('');
   // Bumped by every start(); a /session answer that predates a start is stale and must not overwrite or restart it.
+  // (Every mutation — start, apply, discard, talk, propose, discard-all — bumps it too, so an older lookup can never overwrite what they just set.)
   const startGen = useRef(0);
   // Whether /session has answered for the selected section; until then we cannot tell if a review exists.
   const [sessionLoaded, setSessionLoaded] = useState(false);
@@ -203,14 +204,14 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       if (sectionResponse.revision !== saved.revision || !savedSections.some(item => item.section_id === selected.section_id)) throw new Error(t('review.sectionsChanged'));
       const started = await request('/start', { sectionId: selected.section_id, baseRevision: saved.revision });
       if (identity.current.targetId === target && identity.current.sectionId === selected.section_id) { setSession(started); setStale(false); setBlocked(new Set()); }
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+    } catch (e) { if (identity.current.targetId === target) setError((e as Error).message); }
+    finally { if (identity.current.targetId === target) setBusy(false); }
   };
   startRef.current = start;
   const apply = async (finding: Finding) => {
     const target = targetId, selected = sectionId;
     if (busy) return;
-    const gen = ++applyGen.current; applyActive.current = true;
+    const gen = ++applyGen.current; applyActive.current = true; startGen.current += 1;
     setError(''); setBusy(true); onApplyBusyChange(true);
     try {
       if (!await save()) throw new Error(t('review.saveFirstApply'));
@@ -233,21 +234,21 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const discard = async (finding: Finding, reason: string) => {
     const target = targetId, selected = sectionId, sessionId = session!.id;
     if (busy) return;
-    setBusy(true);
+    startGen.current += 1; setBusy(true);
     try { const data = await request(`/${sessionId}/discard`, { findingId: finding.finding_id, ...(reason.trim() ? { reason: reason.trim() } : {}) }); if (identity.current.targetId === target && identity.current.sectionId === selected) setSession(data); }
     catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); }
-    finally { setBusy(false); }
+    finally { if (identity.current.targetId === target) setBusy(false); }
   };
-  const talk = async () => { if (!message.trim()) return; const target = targetId, selected = sectionId, sessionId = session!.id, text = message; setBusy(true); setError(''); try { const data = await request(`/${sessionId}/talk`, { message: text }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setSession(data); setMessage(''); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { setBusy(false); } };
-  const propose = async (finding: Finding) => { const answer = answers[finding.finding_id] ?? ''; const target = targetId, selected = sectionId, sessionId = session!.id; setBusy(true); setError(''); try { await request(`/${sessionId}/propose`, { findingId: finding.finding_id, answer }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setAnswers(current => ({ ...current, [finding.finding_id]: '' })); setSession(await request(`/${sessionId}`)); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { setBusy(false); } };
+  const talk = async () => { if (!message.trim()) return; const target = targetId, selected = sectionId, sessionId = session!.id, text = message; startGen.current += 1; setBusy(true); setError(''); try { const data = await request(`/${sessionId}/talk`, { message: text }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setSession(data); setMessage(''); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { if (identity.current.targetId === target) setBusy(false); } };
+  const propose = async (finding: Finding) => { const answer = answers[finding.finding_id] ?? ''; const target = targetId, selected = sectionId, sessionId = session!.id; startGen.current += 1; setBusy(true); setError(''); try { await request(`/${sessionId}/propose`, { findingId: finding.finding_id, answer }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setAnswers(current => ({ ...current, [finding.finding_id]: '' })); setSession(await request(`/${sessionId}`)); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { if (identity.current.targetId === target) setBusy(false); } };
   const discardAll = async () => {
     const target = targetId, selected = sectionId, sessionId = session!.id;
-    setBusy(true); setError('');
+    startGen.current += 1; setBusy(true); setError('');
     try {
       await request(`/${sessionId}/discard`, { discardAll: true });
       if (identity.current.targetId === target && identity.current.sectionId === selected) { setSession(null); setStale(false); }
     } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); }
-    finally { setBusy(false); }
+    finally { if (identity.current.targetId === target) setBusy(false); }
   };
   const notice = handledNotice && createPortal(<p className="review-handled-notice" role="status">{t('review.allHandled')}</p>, document.body);
   const startedAt = Date.parse(live?.startedAt ?? live?.createdAt ?? '') || now;

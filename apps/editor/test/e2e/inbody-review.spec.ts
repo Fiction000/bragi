@@ -381,3 +381,50 @@ test('the selected section changing under an accept that is still settling does 
     await expect(page.getByRole('toolbar', { name: '書式' })).toBeVisible();
   } finally { await app.agent.close(); }
 });
+
+test('a section lookup that was in flight when the writer skipped a proposal cannot bring that proposal back', async ({ page }) => {
+  const app = await startApp();
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
+    await startReview(page);
+    // After ① is accepted the section moves to a new revision and the panel looks it up again; that answer is held back.
+    let held = false; let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    let received!: () => void; const lookup = new Promise<void>(resolve => { received = resolve; });
+    await page.route('**/api/reviews/session?*', async route => {
+      if (!held) { held = true; const response = await route.fetch(); received(); await gate; await route.fulfill({ response }); return; }
+      await route.continue();
+    });
+    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await lookup;
+    await expect(card(page, 'f2')).toBeVisible();
+    // The writer skips ② while the older answer (which still lists ② as open) is on its way.
+    await card(page, 'f2').getByRole('button', { name: '見送る' }).click();
+    await expect(card(page, 'f3')).toBeVisible();
+    await expect(card(page, 'f2')).toHaveCount(0);
+    release();
+    await page.waitForTimeout(600);
+    await expect(card(page, 'f2')).toHaveCount(0);
+    await expect(card(page, 'f3')).toBeVisible();
+  } finally { await app.agent.close(); }
+});
+
+test('keyboard: Tab from a heading reaches the start trigger and Enter starts the review', async ({ page }) => {
+  const app = await startApp();
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
+    await page.mouse.move(5, 5);
+    await page.locator('.ProseMirror > h1').click();
+    await page.mouse.move(5, 500);
+    const trigger = page.locator('.section-review-trigger[data-section-trigger="start"]');
+    await expect(trigger).toBeVisible();
+    // Move focus out of the editor onto the trigger without the pointer: it must stay mounted and focused.
+    await trigger.focus();
+    await expect(page.locator('.ProseMirror')).not.toBeFocused();
+    await expect(trigger).toBeFocused();
+    await page.waitForTimeout(300);
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(card(page, 'f1')).toBeVisible();
+  } finally { await app.agent.close(); }
+});

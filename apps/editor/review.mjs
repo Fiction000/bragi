@@ -84,7 +84,7 @@ export function applyFinding(markdown, finding) {
   if (pieces.length !== 2) throw Object.assign(new Error('節が更新されています'), { status: 409, code: 'stale', scope: 'quote' });
   const updated = pieces[0] + finding.proposal + pieces[1];
   const next = markdown.slice(0, section.start) + updated + markdown.slice(section.end);
-  return { markdown: next, section: reviewSections(next).find(item => item.index === section.index) ?? null };
+  return { markdown: next, section: reviewSections(next).find(item => item.index === section.index && item.section_id === section.section_id) ?? null };
 }
 
 /**

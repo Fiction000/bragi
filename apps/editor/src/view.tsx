@@ -138,7 +138,7 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
       }
       element.append(label);
       return element;
-    }, { side: 1, key: `review-anchor-${anchor.number}-${anchor.findingId}-${anchor.proposal ? 'open' : 'done'}` }));
+    }, { side: 1, key: `review-anchor-${anchor.number}-${anchor.findingId}-${anchor.proposal.trim() ? 'open' : 'done'}` }));
   }
   // Cards and the waiting card sit by the sentence they are about; with none, by the section's heading.
   if (view?.hostKey) {
@@ -982,7 +982,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const next: { title: string; targetId?: string; href?: string } | null = nextTarget ? { title: nextTarget.title, targetId: nextTarget.id } : nextDraft;
   // ⋯ menu: review the section the caret is in (the text before the first heading counts as one).
   const startReviewAtCaret = () => {
-    if (!reviewStart) return;
+    if (!reviewStart || !editor || editor.isDestroyed) return;
     let ordinal = -1;
     const at = editor.state.selection.$from.index(0);
     for (let i = 0; i <= at && i < editor.state.doc.childCount; i++) if (editor.state.doc.child(i).type.name === 'heading') ordinal++;
@@ -1061,7 +1061,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
         {inlineResult ? <div className="inline-actions"><button type="button" className="btn-secondary" onClick={acceptInlineResult}>{t('action.adopt')}</button><button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button><button type="button" className="btn-quiet inline-retry" onClick={() => setInlineResult(undefined)}>{t('inline.retry')}</button></div>
           : (inlineRange || inlineMulti) && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
       </form>}
-      {triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; const hot = sectionTrigger?.ordinal === index; return <button key={`${kind}-${index}`} type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => hot || kind !== 'start' ? undefined : setTriggerFocused({ ordinal: index, top: entryTop(entry) })} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count">{reviewView!.count}</span>}</>}</button>; })}
+      {triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <button key={`${kind}-${index}`} type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count">{reviewView!.count}</span>}</>}</button>; })}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button className="btn-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button></div></div>

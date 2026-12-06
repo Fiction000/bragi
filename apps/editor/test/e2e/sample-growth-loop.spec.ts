@@ -72,10 +72,10 @@ async function startSample(page, lang: 'ja' | 'en' = 'ja') {
 }
 const openSample = (page) => page.getByRole('link', { name: ja['dash.hint.title'] }).click();
 async function reviewFirstSection(page) {
-  const select = page.getByRole('combobox', { name: 'レビューする節' });
-  await expect(select).toBeVisible();
-  await select.selectOption({ index: 1 });
-  await page.getByRole('button', { name: 'この節をレビュー' }).click();
+  const heading = page.locator('.ProseMirror > h2').first();
+  await expect(heading).toBeVisible();
+  await heading.hover();
+  await page.locator('.section-review-trigger').click();
   await expect(page.getByText('前置きを削ります。')).toBeVisible({ timeout: 15_000 });
 }
 

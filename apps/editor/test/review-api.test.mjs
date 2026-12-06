@@ -228,3 +228,63 @@ test('unconfigured review API reports disabled and refuses a review start', asyn
     if (oldKey !== undefined) process.env.BRAGI_HERMES_API_KEY = oldKey;
   }
 });
+
+test('accepting one proposal of three keeps the other two acceptable; a manual edit of a quote still refuses; a reason is kept on discard', async () => {
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  let input = '';
+  let quotes = [['Alpha wording.', 'Alpha, clearer.'], ['Beta wording.', 'Beta, clearer.'], ['Gamma wording.', 'Gamma, clearer.']];
+  const hermes = http.createServer(async (req, res) => {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    if (req.method === 'POST' && req.url === '/v1/runs') { input = JSON.parse(Buffer.concat(chunks).toString()).input; res.writeHead(202, { 'content-type': 'application/json' }); res.end(json({ run_id: 'three-run', status: 'queued' })); return; }
+    if (req.method === 'GET' && req.url === '/v1/runs/three-run') {
+      const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)[1], sectionSha = input.match(/section_sha=([a-f0-9]{64})/)[1];
+      const finding = (n, quote, proposal) => ({ finding_id: `f${n}`, section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'auto', rationale: `理由 ${n}`, proposal, decision_required: false, source_refs: [] });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(json({ run_id: 'three-run', status: 'completed', output: json({ findings: quotes.map(([quote, proposal], index) => finding(index + 1, quote, proposal)) }) })); return;
+    }
+    res.writeHead(404); res.end();
+  });
+  const hermesPort = await getFreePort(hermes);
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${hermesPort}`; process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-review-three-')); const run = path.join(tmp, 'run'); await cp(fixture, run, { recursive: true });
+  const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
+  listing.targets = [{ id: 'three', title: 'Three', medium: 'Synthetic', version: 'test', source: '05_final/three.md' }];
+  await writeFile(path.join(run, 'editor-targets.json'), json(listing));
+  await writeFile(path.join(run, '05_final/three.md'), '# Three\n\nAlpha wording. Beta wording. Gamma wording.\n');
+  const server = await createEditorServer({ run, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
+  try {
+    const draft = await (await api('/api/drafts/three')).json();
+    const section = reviewSections(draft.state.markdown)[0];
+    const session = await (await api('/api/reviews/start?target=three', { method: 'POST', body: json({ sectionId: section.section_id, baseRevision: draft.revision }) })).json();
+    assert.ok(session.startedAt, 'a started run records when it began, for the waiting timer');
+    await api(`/api/reviews/${session.id}?target=three`);
+    assert.equal((await api(`/api/reviews/${session.id}/apply?target=three`, { method: 'POST', body: json({ findingId: 'f1' }) })).status, 200);
+    // The writer's own accept is a revision the session follows: the section lookup finds it, not stale.
+    const after = await (await api('/api/reviews/sections?target=three')).json();
+    const found = await (await api(`/api/reviews/session?target=three&sectionId=${section.section_id}`)).json();
+    assert.equal(found.id, session.id);
+    assert.equal(found.stale, false);
+    assert.equal(found.section_sha, after.sections[0].section_sha);
+    assert.equal((await api(`/api/reviews/${session.id}/apply?target=three`, { method: 'POST', body: json({ findingId: 'f2' }) })).status, 200);
+    // f3 is rejected with a reason, which is kept.
+    const discarded = await (await api(`/api/reviews/${session.id}/discard?target=three`, { method: 'POST', body: json({ findingId: 'f3', reason: '  ここは原文のまま  ' }) })).json();
+    assert.equal(discarded.decisions.find(item => item.findingId === 'f3').reason, 'ここは原文のまま');
+    const saved = await (await api('/api/drafts/three')).json();
+    assert.equal(saved.state.markdown, '# Three\n\nAlpha, clearer. Beta, clearer. Gamma wording.\n');
+    // Real stale protection: the writer edits the quote of a still-open proposal by hand, so applying it is refused.
+    quotes = [['Gamma wording.', 'Gamma, rewritten.']];
+    const second = await (await api('/api/reviews/start?target=three', { method: 'POST', body: json({ sectionId: reviewSections(saved.state.markdown)[0].section_id, baseRevision: saved.revision }) })).json();
+    await api(`/api/reviews/${second.id}?target=three`);
+    const edited = saved.state.markdown.replace('Gamma wording.', 'Gamma wording, edited by hand.');
+    await api('/api/drafts/three', { method: 'PUT', body: json({ baseRevision: saved.revision, state: { ...saved.state, markdown: edited } }) });
+    const refused = await api(`/api/reviews/${second.id}/apply?target=three`, { method: 'POST', body: json({ findingId: 'f1' }) });
+    assert.equal(refused.status, 409);
+    const refusedBody = await refused.json(); assert.equal(refusedBody.code, 'stale', JSON.stringify(refusedBody));
+    assert.equal((await (await api('/api/drafts/three')).json()).state.markdown, edited);
+  } finally {
+    await new Promise(resolve => server.close(resolve)); await new Promise(resolve => hermes.close(resolve)); await rm(tmp, { recursive: true, force: true });
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  }
+});

@@ -236,13 +236,13 @@
   color: var(--ink-muted);
   font-size: var(--text-base);
 }
-
 @media (pointer: coarse) {
   .top .mobile-editor-menu button,
   .top .mobile-editor-menu a {
     min-height: 44px;
   }
 }
+
 
 /* After finish (Figma D-9): primary gives way to a plain mark, and a band opens under the header. */
 .top .finished-mark {
@@ -473,22 +473,6 @@
   }
 }
 
-/* Phones and iPad: review sheet shows one finding at a time once one is chosen (Figma D-7, D-8). */
-@media (max-width: 900px) {
-  .review-panel.has-focus .review-finding:not(.focused) {
-    display: none;
-  }
-
-  .review-position {
-    margin-left: var(--space-2);
-    color: var(--ink-muted);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .review-sheet-peek button:disabled {
-    opacity: 0.35;
-  }
-}
 
 .top .mobile-editor-menu button:disabled {
   opacity: 0.4;
@@ -643,7 +627,8 @@
   }
 }
 
-/* Section review trigger in the left margin beside a hovered or focused heading (desktop only). */
+
+/* Section review trigger in the left margin beside a hovered or focused heading; narrower, just above it. */
 .section-review-trigger {
   position: absolute;
   z-index: 3;
@@ -682,18 +667,39 @@
   }
 }
 
-@media (max-width: 900px), (hover: none) {
-  .section-review-trigger {
-    display: none;
-  }
+/* A finger needs more than the pill: the hit area reaches past it without changing how it looks. */
+.section-review-trigger::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--space-2));
 }
 
-/* Phones and iPad: no bottom bar when review has nothing to show. */
-@media (max-width: 900px) {
-  .review-layout .review-sheet:has(> .review-panel.is-empty:not(.is-open)) {
-    display: none;
-  }
+.section-review-trigger.is-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border-color: transparent;
+  background: var(--accent-wash);
+  color: var(--accent);
 }
+
+.section-review-trigger.is-waiting {
+  display: inline-flex;
+  align-items: center;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+}
+
+.section-review-trigger .review-icon {
+  flex: none;
+}
+
+.section-review-count {
+  font: 500 var(--text-xs)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
 
 /* D-15 Save state: status word swaps in place; failures float under it without pushing text. */
 .top .save-state.failed,
@@ -747,7 +753,6 @@
 .error.save-notice.is-conflict button + button {
   margin: var(--space-2) 0 0;
 }
-
 @media (max-width: 760px) {
   .top .error.save-notice {
     left: var(--space-3);
@@ -765,6 +770,7 @@
     font-size: var(--text-sm);
   }
 }
+
 
 /* D-18: after the last finding of a section, a short note where the sheet was. */
 .review-handled-notice {
@@ -997,7 +1003,6 @@
   color: var(--accent);
   font: var(--text-xs)/1.6 var(--font-sans);
 }
-
 @media (max-width: 760px) {
   .completion .judgment-actions {
     flex-direction: column;
@@ -1016,6 +1021,7 @@
     min-height: 44px;
   }
 }
+
 
 .completion .judgments-status .btn-secondary {
   padding: 0 var(--space-4);
@@ -1231,7 +1237,6 @@
   display: block;
   min-width: 0;
 }
-
 @media (max-width: 900px) {
   .top .diff-legend {
     position: static;
@@ -1305,3 +1310,4 @@
     padding-left: 50px;
   }
 }
+

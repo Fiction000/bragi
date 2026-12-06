@@ -15,7 +15,8 @@ const insertItems: { id: string; label: MessageKey; run: (editor: Editor) => boo
   { id: 'image', label: 'insert.image', run: (_editor: Editor) => false },
 ];
 
-export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, targetKey }: { editor: Editor; onInlineRequest: () => void; onImageFiles: (files: File[], pos: number) => void; targetKey: string }) {
+// `suspended`: the text is being replaced by an accepted proposal, so the formatting tools step aside until it is done.
+export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, targetKey, suspended = false }: { editor: Editor; onInlineRequest: () => void; onImageFiles: (files: File[], pos: number) => void; targetKey: string; suspended?: boolean }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const imagePos = useRef<number | null>(null);
   const [active, setActive] = useState(0);
@@ -214,7 +215,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, t
 
   return <>
     <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden data-testid="image-file-input" onChange={event => { const files = [...(event.target.files ?? [])]; const pos = imagePos.current; event.target.value = ''; imagePos.current = null; if (files.length && pos !== null) onImageFiles(files, pos); }} />
-    {!mobile && hasSelection && focused && <div className="writer-selection-tools" style={{ left: position.left, top: position.top + 4 }} role="toolbar" aria-label={t('toolbar.format')}>
+    {!mobile && hasSelection && focused && !suspended && <div className="writer-selection-tools" style={{ left: position.left, top: position.top + 4 }} role="toolbar" aria-label={t('toolbar.format')}>
       <select aria-label={t('toolbar.blockType')} value={editor.isActive('heading', { level: 3 }) ? 'h3' : editor.isActive('heading', { level: 2 }) ? 'h2' : 'p'} disabled={!canFormat} onChange={event => mutateSelection(() => event.target.value === 'p' ? editor.chain().focus().setParagraph().run() : editor.chain().focus().toggleHeading({ level: Number(event.target.value.slice(1)) as 2 | 3 }).run())}>
         <option value="p">{t('toolbar.body')}</option><option value="h2">{t('toolbar.h2')}</option><option value="h3">{t('toolbar.h3')}</option>
       </select>
@@ -227,7 +228,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, t
     {menu && <div ref={menuRef} tabIndex={-1} className={`writer-insert-menu${mobile ? ' mobile' : ''}`} role="menu" aria-label={t('toolbar.insert')} onKeyDown={menuKeys}>
       {insertItems.map((item, index) => <button type="button" role="menuitem" key={item.id} autoFocus={index === active} tabIndex={index === active ? 0 : -1} disabled={!rangeCanMutate(rangeRef.current)} aria-label={t(item.label)} className={index === active ? 'active' : ''} onFocus={() => setActive(index)} onClick={() => insert(index)}>{t(item.label)}</button>)}
     </div>}
-    {mobile && focused && <div className="writer-mobile-toolbar" role="toolbar" aria-label={t('toolbar.edit')} onPointerDown={event => event.preventDefault()}>
+    {mobile && focused && !suspended && <div className="writer-mobile-toolbar" role="toolbar" aria-label={t('toolbar.edit')} onPointerDown={event => event.preventDefault()}>
       <button type="button" aria-label={t('toolbar.insert')} disabled={!canFormat} onClick={openMenu}>{t('icon.plus')}</button>
       <button type="button" aria-label={t('block.heading')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleHeading({ level: 2 }).run())}>{t('block.heading')}</button>
       <button type="button" aria-label={t('toolbar.bold')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>

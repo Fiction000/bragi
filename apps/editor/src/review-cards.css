@@ -1,0 +1,498 @@
+/* In-body review cards (Figma B-1a, B-1b, B-1d, Z suggestion card).
+   From 1200px the cards stand in the right margin beside their paragraph; narrower, the same cards open under it. */
+
+/* The text moves left while a review is open, so the 336px card fits in the margin next to it. */
+@media (min-width: 1200px) {
+  .review-layout.is-reviewing .editor-shell {
+    margin-left: max(var(--space-5), min(calc(50% - 462px), calc(100% - 1084px)));
+  }
+}
+
+.review-target {
+  background: var(--accent-wash);
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
+.review-section-hold {
+  background: var(--hold);
+  box-shadow: 0 0 0 var(--space-2) var(--hold);
+  border-radius: var(--radius-sm);
+}
+
+.review-section-hold.has-gap {
+  box-shadow: 0 0 0 var(--space-2) var(--hold), 0 var(--space-5) 0 var(--space-2) var(--hold);
+}
+
+.review-anchor-badge.is-open {
+  cursor: pointer;
+}
+
+.review-anchor-badge.is-open:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* The slot is part of the text flow but takes no room on wide screens; the cluster hangs in the margin. */
+.review-slot {
+  position: relative;
+  height: 0;
+  margin: 0;
+  white-space: normal;
+  font: var(--text-sm)/1.7 var(--font-sans);
+  color: var(--ink);
+  user-select: text;
+}
+
+.review-cluster {
+  position: absolute;
+  top: 0;
+  left: calc(100% + var(--space-6));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 336px;
+}
+
+.review-card,
+.review-waiting,
+.review-status {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper-elevated);
+  box-shadow: var(--shadow-sm);
+}
+
+.review-status {
+  margin: 0;
+}
+
+/* A thin line from the end of the text column to the card; it never crosses the prose. */
+.review-card::before,
+.review-waiting::before {
+  content: "";
+  position: absolute;
+  top: var(--space-5);
+  right: 100%;
+  width: var(--space-6);
+  height: 1px;
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.review-card.focused {
+  border-color: var(--accent);
+}
+
+.review-card:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.review-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.review-card-number {
+  color: var(--accent);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+}
+
+.review-card-category,
+.review-card-counter {
+  color: var(--ink-muted);
+  font: var(--text-xs)/1 var(--font-sans);
+}
+
+.review-card-counter {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.ProseMirror .review-slot p {
+  margin: 0;
+}
+
+.review-card-reason {
+  margin: 0;
+  font: var(--text-sm)/1.7 var(--font-sans);
+}
+
+.review-diff {
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--paper-hover);
+  font: 400 var(--text-base)/1.75 var(--font-serif);
+  overflow-wrap: anywhere;
+}
+
+.review-diff del {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+  background: transparent;
+}
+
+.review-diff ins {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  background: transparent;
+}
+
+.review-effective {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--accent);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.review-effective strong {
+  font-weight: 500;
+}
+
+.review-card-notice {
+  margin: 0;
+  color: var(--accent);
+  font: var(--text-xs)/1.6 var(--font-sans);
+}
+
+.review-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.review-btn {
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: 500 var(--text-sm) var(--font-sans);
+  cursor: pointer;
+}
+
+.review-btn-secondary {
+  border-color: var(--border);
+  background: var(--paper-elevated);
+}
+
+.review-btn-secondary:hover {
+  border-color: var(--border-strong);
+}
+
+.review-btn-quiet {
+  color: var(--ink-muted);
+}
+
+.review-btn-quiet:hover {
+  color: var(--ink);
+}
+
+.review-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.review-btn:focus-visible,
+.review-pill:focus-visible,
+.review-switch-track:focus-visible,
+.review-reason-input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.review-ask {
+  align-self: flex-start;
+  min-height: 32px;
+  padding: 0;
+  font-weight: 400;
+}
+
+/* 「元稿と比べる」: a 28x16 switch at the right end of the action row. */
+.review-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1 var(--font-sans);
+}
+
+.review-switch-track {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--border);
+  cursor: pointer;
+}
+
+.review-switch-track::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--space-2));
+}
+
+.review-switch-track[aria-checked="true"] {
+  background: var(--accent);
+}
+
+.review-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--paper-elevated);
+  transition: transform 0.15s ease;
+}
+
+.review-switch-track[aria-checked="true"] .review-switch-thumb {
+  transform: translateX(12px);
+}
+
+.review-reason-input,
+.review-chat textarea,
+.review-answer textarea {
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--text-sm)/1.6 var(--font-sans);
+}
+
+.review-chat,
+.review-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.review-turn {
+  margin: 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.6 var(--font-sans);
+}
+
+.review-error {
+  margin: 0;
+  color: var(--accent);
+  font: var(--text-xs)/1.6 var(--font-sans);
+}
+
+/* The second and later proposals are folded into pills under the open card. */
+.review-pill {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper-elevated);
+  color: var(--ink);
+  font: var(--text-sm)/1.5 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+button.review-pill:hover {
+  border-color: var(--border-strong);
+}
+
+.review-pill.is-done {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.review-pill-number {
+  flex: none;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.review-pill.is-done .review-pill-number {
+  color: var(--ink-muted);
+}
+
+.review-pill-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-pill-open {
+  flex: none;
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+}
+
+/* Waiting (B-1b): calm, no hashes, no status words. */
+.review-waiting header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.review-waiting strong {
+  font: 500 var(--text-sm)/1.4 var(--font-sans);
+}
+
+.review-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--accent);
+  animation: review-pulse 1.6s ease-in-out infinite;
+}
+
+.review-elapsed {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.review-progress-track {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.review-progress-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: review-slide 2.2s ease-in-out infinite;
+}
+
+.review-waiting-note {
+  margin: 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.6 var(--font-sans);
+}
+
+.review-waiting .review-btn {
+  align-self: flex-start;
+  padding: 0;
+}
+
+@keyframes review-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@keyframes review-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(290%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-dot {
+    animation: none;
+  }
+
+  .review-progress-bar {
+    width: 100%;
+    animation: none;
+    opacity: 0.4;
+  }
+}
+
+/* Narrower than 1200px: the same cards open directly under their paragraph at full column width. */
+@media (max-width: 1199px) {
+  .review-slot {
+    height: auto;
+    margin: calc(-1 * var(--space-3)) 0 var(--space-5);
+  }
+
+  .review-cluster {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+    width: auto;
+  }
+
+  .review-card,
+  .review-waiting,
+  .review-status,
+  .review-cluster > .review-btn,
+  .review-error {
+    grid-column: 1 / -1;
+  }
+
+  .review-card::before,
+  .review-waiting::before {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .review-cluster {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Fingers: every control in a card is at least 44px tall. */
+@media (max-width: 900px) {
+  .review-btn,
+  .review-pill,
+  .review-reason-input {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .review-ask {
+    min-height: 44px;
+  }
+}
+
+/* The note after the last finding is handled: on wide screens it floats at the bottom centre instead of spanning a phone. */
+@media (min-width: 901px) {
+  .review-handled-notice {
+    left: 50%;
+    right: auto;
+    width: max-content;
+    max-width: calc(100% - 48px);
+    bottom: var(--space-5);
+    transform: translateX(-50%);
+  }
+}
+
+/* The trigger sits just above the first heading on narrow screens; leave room so the sticky header does not cover it. */
+@media (max-width: 760px) {
+  .review-layout .editor-shell {
+    margin-top: var(--space-6);
+  }
+}

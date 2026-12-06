@@ -23,8 +23,8 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     const editor = page.locator('.ProseMirror');
     await expect(editor).toContainText('Keep this paragraph.');
     await page.setViewportSize({ width: 1440, height: 900 });
-    const hiddenMobileClasses = await page.evaluate(() => ['mobile-menu-trigger', 'mobile-editor-menu', 'suggestion-sheet-peek', 'search-sheet-peek', 'review-sheet-peek'].map(className => { const element = document.createElement('div'); element.className = className; document.body.append(element); const display = getComputedStyle(element).display; element.remove(); return display; }));
-    expect(hiddenMobileClasses).toEqual(['none', 'none', 'none', 'none', 'none']);
+    const hiddenMobileClasses = await page.evaluate(() => ['mobile-menu-trigger', 'mobile-editor-menu', 'suggestion-sheet-peek', 'search-sheet-peek'].map(className => { const element = document.createElement('div'); element.className = className; document.body.append(element); const display = getComputedStyle(element).display; element.remove(); return display; }));
+    expect(hiddenMobileClasses).toEqual(['none', 'none', 'none', 'none']);
     await page.waitForFunction(() => typeof (window as Window & { __bragiInjectSuggestion?: unknown }).__bragiInjectSuggestion === 'function');
     const injected = await page.evaluate(() => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.('Replace this phrase.', 'Use this wording.') ?? false);
     expect(injected).toBe(true);

@@ -16,6 +16,9 @@ export type ReviewView = { sectionIndex: number; heading: string; hasPreface: bo
 
 export const REVIEW_HOST_PREFIX = 'review-cluster:';
 
+// True whenever the section shows the plain start trigger: no review, a cancelled one, or one that finished with nothing left to decide.
+const openOf = (session: Session) => session.result?.state === 'valid' ? (session.result.findings ?? []).filter(finding => !session.decisions.some(item => item.findingId === finding.finding_id)).length : 0;
+const canStartFresh = (session: Session | null, isStale: boolean) => !session || session.status === 'discarded' || (!isStale && !RUNNING.includes(session.status) && !['failed', 'cancelled', 'interrupted'].includes(session.status) && session.result?.state !== 'invalid' && session.result?.state !== 'failed' && openOf(session) === 0);
 export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onAnchorFocus, onApplied, onAnchors, onView, onFocusFindingReady, onApplyBusyChange, onSectionStartReady }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onView: (view: ReviewView | null) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number, headingText: string) => void) | null) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
@@ -30,6 +33,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const [blocked, setBlocked] = useState<Set<string>>(() => new Set());
   const [focusedFinding, setFocusedFinding] = useState('');
   const [askFor, setAskFor] = useState('');
+  const [handledNotice, setHandledNotice] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const findingNodes = useRef(new Map<string, HTMLElement>());
   // The "review this section" trigger beside a heading picks that section, then starts a review once we know it has none yet.
@@ -91,7 +95,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       if (!(live && identity.current.targetId === target && identity.current.sectionId === selected)) return;
       if (startGen.current !== gen) { setSessionLoaded(true); return; }
       setSession(data); setStale(Boolean(data?.stale)); setSessionLoaded(true);
-      if (pendingStart.current === selected) { pendingStart.current = ''; if (!data) void startRef.current?.(); }
+      const wantsStart = pendingStart.current === selected; pendingStart.current = '';
+      if (wantsStart && canStartFresh(data, Boolean(data?.stale))) void startRef.current?.();
     }).catch(() => {
       // A lookup that was already superseded must not touch the newer lookup's state.
       if (!(live && identity.current.targetId === target && identity.current.sectionId === selected)) return;
@@ -107,15 +112,15 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const live = sessionCurrent && session!.status !== 'discarded' ? session : null;
   const running = Boolean(live && RUNNING.includes(live.status));
   useEffect(() => {
-    if (!session || !RUNNING.includes(session.status)) return;
-    let live = true;
-    const target = targetId, selected = sectionId, sessionId = session.id;
-    const receive = (data: Session) => { if (live && identity.current.targetId === target && identity.current.sectionId === selected && data.id === sessionId) setSession(data); };
-    const timer = window.setInterval(() => { request(`/${sessionId}`).then(receive).catch(error => { if (live) setError(error.message); }); }, 1200);
+    if (!live || !RUNNING.includes(live.status)) return;
+    let current = true;
+    const target = targetId, selected = sectionId, sessionId = live.id;
+    const receive = (data: Session) => { if (current && identity.current.targetId === target && identity.current.sectionId === selected && data.id === sessionId) setSession(data); };
+    const timer = window.setInterval(() => { request(`/${sessionId}`).then(receive).catch(error => { if (current) setError(error.message); }); }, 1200);
     const stream = new EventSource(url(`/${sessionId}/events`));
     stream.onmessage = () => { request(`/${sessionId}`).then(receive).catch(() => {}); };
-    return () => { live = false; clearInterval(timer); stream.close(); };
-  }, [session?.id, session?.status, targetId, sectionId]);
+    return () => { current = false; clearInterval(timer); stream.close(); };
+  }, [live?.id, live?.status, targetId, sectionId]);
   useEffect(() => { if (!running) return; setNow(Date.now()); const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [running, session?.id]);
 
   const findings = !stale && live?.result?.state === 'valid' ? live.result.findings ?? [] : [];
@@ -133,10 +138,11 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   // Stable for the panel's lifetime: it reads the latest state from a ref, so polls and lookups don't re-create it
   // (which would make the editor drop the trigger under the pointer).
   const headingSections = sections.filter(item => item.heading.startsWith('#'));
-  const latest = useRef({ sections, sectionId: section?.section_id, session: live, sessionLoaded, busy, active: active?.finding_id ?? '' });
-  latest.current = { sections, sectionId: section?.section_id, session: live, sessionLoaded, busy, active: active?.finding_id ?? '' };
+  const startable = canStartFresh(live, stale) && !handledNotice;
+  const latest = useRef({ sections, sectionId: section?.section_id, startable, sessionLoaded, busy, active: active?.finding_id ?? '' });
+  latest.current = { sections, sectionId: section?.section_id, startable, sessionLoaded, busy, active: active?.finding_id ?? '' };
   const startFromHeading = useCallback((ordinal: number, text: string) => {
-    const { sections, sectionId: selectedId, session, sessionLoaded, busy, active } = latest.current;
+    const { sections, sectionId: selectedId, startable, sessionLoaded, busy, active } = latest.current;
     const headings = sections.filter(item => item.heading.startsWith('#'));
     // Match by position, but trust the heading text over the position if the two disagree.
     const plain = (heading: string) => heading.replace(/^ {0,3}#{1,6}\s*/, '').replace(/\s*#*\s*$/, '').trim();
@@ -147,7 +153,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     if (chosen.section_id === selectedId) {
       // Already selected: a section with open proposals brings its card forward; start only once we know it has no review yet.
       if (!sessionLoaded) pendingStart.current = chosen.section_id;
-      else if (!session) void startRef.current?.();
+      else if (startable) void startRef.current?.();
       else if (active) focusRef.current(active);
       return;
     }
@@ -166,7 +172,6 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   // Fires only when this same session goes from "something left" to "all handled" while we watch it:
   // reloading, switching sections or opening another draft never announces a section that was already done.
   const seen = useRef<{ key: string | null; allHandled: boolean }>({ key: null, allHandled: false });
-  const [handledNotice, setHandledNotice] = useState(false);
   const sessionKey = live ? live.id : null;
   useEffect(() => {
     const before = seen.current;

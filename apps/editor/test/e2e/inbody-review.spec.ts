@@ -488,3 +488,25 @@ test('a cancelled review stays gone after a reload and the heading trigger start
     await expect(page.getByTestId('review-waiting')).toBeVisible();
   } finally { await app.agent.close(); }
 });
+
+test('a section whose review finished with nothing left to decide starts a new review from the trigger, also after visiting another section', async ({ page }) => {
+  const app = await startApp({ findings: [FINDINGS[0]] });
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
+    await startReview(page);
+    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await expect(page.locator('.ProseMirror')).toContainText('買い物の帰りに川沿いを歩きました。');
+    await expect(page.getByText('このセクションの提案はすべて処理しました。').or(page.locator('.review-handled-notice'))).toBeHidden({ timeout: 8000 });
+    expect(app.agent.posts.length).toBe(1);
+    // Nothing is left to decide, so the trigger is the plain 「この節を見てもらう」 again, and it must work.
+    const start = (name: string) => page.getByRole('button', { name });
+    await expect(async () => { await page.locator('.ProseMirror > h1').hover(); await start('「川沿いの帰り道」の節を見てもらう').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+    await expect.poll(() => app.agent.posts.length).toBe(2);
+    // Visit the other section (its review comes back with no findings), then come back and ask again.
+    await expect(async () => { await page.locator('.ProseMirror > h2').hover(); await start('「橋のうえで」の節を見てもらう').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+    await expect.poll(() => app.agent.posts.length).toBe(3);
+    await page.waitForTimeout(1800);
+    await expect(async () => { await page.locator('.ProseMirror > h1').hover(); await start('「川沿いの帰り道」の節を見てもらう').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+    await expect.poll(() => app.agent.posts.length).toBe(4);
+  } finally { await app.agent.close(); }
+});

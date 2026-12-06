@@ -207,6 +207,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
         if (candidate.section_id !== section.section_id) continue;
         // A session that followed the writer's own accepted edit is stored under its first id but carries the current revision.
         if (candidate.section_sha === section.section_sha) { if (candidate.status !== 'discarded' && (!followed || candidate.createdAt > followed.createdAt)) followed = candidate; }
+        // Newest wins even when it was cancelled, so a cancelled review hides the older ones instead of letting one of them reappear.
         else if (!prior || candidate.createdAt > prior.createdAt) prior = candidate;
       }
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -225,7 +226,9 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     const initial = { id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: null, status: 'queued', result: null, decisions: [], turns: [], attempt: 0, createdAt: new Date().toISOString() };
     const session = await updateReviewSession(runDir, targetId, id, async latest => {
       latest = await refreshState(latest);
-      if (latest.runId && !(['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || latest.result?.state === 'invalid')) { responseStatus = 200; return latest; }
+      // A review that finished with every proposal decided (or none to decide) is over; asking again starts a new one.
+      const settled = latest.result?.state === 'valid' && (latest.result.findings ?? []).every(finding => latest.decisions.some(item => item.findingId === finding.finding_id));
+      if (latest.runId && !(settled || ['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || latest.result?.state === 'invalid')) { responseStatus = 200; return latest; }
       const attempt = (latest.attempt ?? 0) + 1;
       // A retry starts a fresh conversation, so an agent that replays history does not see the failed answer.
       const retryKey = attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-a${attempt}`;

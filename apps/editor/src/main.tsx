@@ -16,11 +16,13 @@ import Setup, { type Scope } from './setup';
 import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
 import { applyTheme, getTheme } from './theme';
+import { runViewTransition, type Direction } from './view-transition';
 import './style.css';
 import './table.css';
 import './protected.css';
 import './brand-mark.css';
 import './shell.css';
+import './motion.css';
 
 // A run opened from the list (/r/<key>/) is the editor. At / the list shows when the server has a drafts folder;
 // a server started with only --run (or an old server without /api/mode) has the editor at /, as before.
@@ -61,9 +63,11 @@ function Root() {
     return () => { removeEventListener('hashchange', onHash); removeEventListener('popstate', onPop); };
   }, []);
   const editorRoute = pathname.startsWith('/r/');
+  const readMode = () => fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); });
+  const applyMode = (m: any) => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); setSetup(Boolean(m.setup)); setCanRescope(Boolean(m.rescope)); setMcp(Boolean(m.mcp)); setActivityLog(Boolean(m.activity)); };
   useEffect(() => {
     if (editorRoute || dashboard !== undefined) return;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); }).then(m => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); setSetup(Boolean(m.setup)); setCanRescope(Boolean(m.rescope)); setMcp(Boolean(m.mcp)); setActivityLog(Boolean(m.activity)); });
+    readMode().then(applyMode);
   }, [editorRoute, dashboard]);
   // An editor opened directly still shows the tabs. This check only decides the tabs: on failure it shows none and
   // tries again on the next navigation; it never settles `dashboard`, so the list keeps its own check and recovery.
@@ -108,23 +112,33 @@ function Root() {
   useEffect(() => {
     if (dashboard && !editorRoute) setDashboardOpened(true);
   }, [dashboard, editorRoute]);
-  const navigate = (path: string) => {
+  const pushPath = (path: string) => {
     shown.current = position() + 1;
     history.pushState({ bragi: shown.current }, '', path);
     updateApiBase(path);
-    setPathname(location.pathname);
+  };
+  // The address changes at the press; only the drawing of the new page waits for the transition.
+  const navigateWith = (path: string, direction: Direction = 'forward') => {
+    pushPath(path);
+    runViewTransition(() => setPathname(location.pathname), direction);
   };
   // From a tab: the editor asks before leaving unsaved changes; the list pages just change the hash.
   const go = (hash: string) => {
-    if (!editorRoute) { location.hash = hash; return; }
+    if (!editorRoute) {
+      if (location.hash === hash) return;
+      runViewTransition(() => { location.hash = hash; setPage(location.hash); }, 'fade');
+      return;
+    }
     if (confirmLeave && !confirmLeave()) return;
-    navigate(`/${hash}`);
-    setPage(location.hash);
+    pushPath(`/${hash}`);
+    runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, 'back');
   };
+  const backToList = () => navigateWith('/', 'back');
   updateApiBase(pathname);
   if (dashboard === undefined && !editorRoute) return <main />;
   if (rescope && !editorRoute) return <Setup rescope={rescope} onCancel={() => setRescope(null)} onDone={() => { setRescope(null); setRefresh(n => n + 1); }} />;
-  if (setup && !editorRoute) return <Setup onDone={() => { setSetup(false); setDashboard(undefined); }} />;
+  // The workspace's mode is read before the welcome screen gives way, so the transition lands on the list and not on a blank page.
+  if (setup && !editorRoute) return <Setup onDone={() => readMode().then(m => runViewTransition(() => applyMode(m), 'forward'))} />;
   if (dashboard === false && !editorRoute) return <App />;
   const shell = showShell && !editorRoute && <Shell current={tabOf(page)} counts={counts} ledger={ledgerTabs} go={go} />;
   if (dashboard && !editorRoute && (page === '#/ledger' || page === '#/proposals')) return <>{shell}<Ledger onChanged={refreshCounts} focusCandidates={focusCandidates || page === '#/proposals'} /></>;
@@ -133,8 +147,8 @@ function Root() {
   if (dashboard && !editorRoute && (page === '#/settings' || page === '#/connect')) return <>{shell}<Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onLang={() => setLangTick(n => n + 1)} /></>;
   return <>
     {shell}
-    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} active={!editorRoute} onOpen={navigate} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} candidates={ledger} onJudgmentsChanged={refreshCounts} /></div>}
-    {editorRoute && <App key={pathname} onBack={() => navigate('/')} onOpen={navigate} onLedger={ledgerTabs ? () => go('#/ledger') : undefined} onHome={showShell ? go : undefined} />}
+    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} active={!editorRoute} onOpen={navigateWith} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} candidates={ledger} onJudgmentsChanged={refreshCounts} /></div>}
+    {editorRoute && <App key={pathname} onBack={backToList} onOpen={navigateWith} onLedger={ledgerTabs ? () => go('#/ledger') : undefined} onHome={showShell ? go : undefined} />}
   </>;
 }
 // index.html already set data-theme before the first paint; this tells the desktop app's window frame the same choice.

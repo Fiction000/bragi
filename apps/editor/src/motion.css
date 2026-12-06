@@ -1,0 +1,171 @@
+/* Motion language (Polish PR 1). Paper and type move briefly and settle. Every duration and curve is a token from tokens.css,
+   and the reduced-motion rule there collapses all of it to an instant change. */
+
+/* View transitions: the obsidian masthead stays still; the sheet under it slides 6px and crossfades. */
+.shell-tabs,
+.top {
+  view-transition-name: bragi-masthead;
+}
+
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-group(bragi-masthead) {
+  animation-duration: 0s;
+}
+
+::view-transition-old(bragi-masthead) {
+  display: none;
+}
+
+::view-transition-new(bragi-masthead) {
+  animation: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
+  animation-timing-function: var(--ease-out);
+}
+
+:root[data-vt="forward"]::view-transition-old(root) {
+  animation-name: vt-out-forward;
+}
+
+:root[data-vt="forward"]::view-transition-new(root) {
+  animation-name: vt-in-forward;
+}
+
+:root[data-vt="back"]::view-transition-old(root) {
+  animation-name: vt-out-back;
+}
+
+:root[data-vt="back"]::view-transition-new(root) {
+  animation-name: vt-in-back;
+}
+
+@keyframes vt-out-forward {
+  to {
+    opacity: 0;
+    translate: -6px 0;
+  }
+}
+
+@keyframes vt-in-forward {
+  from {
+    opacity: 0;
+    translate: 6px 0;
+  }
+}
+
+@keyframes vt-out-back {
+  to {
+    opacity: 0;
+    translate: 6px 0;
+  }
+}
+
+@keyframes vt-in-back {
+  from {
+    opacity: 0;
+    translate: -6px 0;
+  }
+}
+
+/* A sliding indicator: useSlidingIndicator writes the chosen item's box to --ind-x/y/w/h on its container. */
+.slide-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--ind-w, 0);
+  height: var(--ind-h, 0);
+  translate: var(--ind-x, 0) var(--ind-y, 0);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.has-indicator > .slide-indicator {
+  opacity: 1;
+}
+
+.indicator-live > .slide-indicator {
+  transition: translate var(--dur-mid) var(--ease-out), width var(--dur-mid) var(--ease-out), height var(--dur-mid) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+
+/* The underline form: a 2px rule under the chosen item. */
+.slide-indicator.is-underline {
+  height: 2px;
+  translate: var(--ind-x, 0) calc(var(--ind-y, 0px) + var(--ind-h, 2px) - 2px);
+}
+
+/* Buttons: a quick tint on hover and a small detent under the finger. */
+:is(.btn-primary, .btn-secondary, .btn-quiet, .btn-ink, .btn-danger, .setup-go, .setup-sample-card, .setup-reveal-go, .cand-adopt, .cand-skip, .load-actions button, .settings-segments button) {
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
+}
+
+:is(.btn-primary, .btn-secondary, .btn-quiet, .btn-ink, .btn-danger, .setup-go, .setup-sample-card, .setup-reveal-go, .cand-adopt, .cand-skip, .load-actions button):active:not(:disabled) {
+  scale: 0.985;
+}
+
+/* Floating layers (menus, popovers, dialogs, the ⌘K card) fade in where they will rest: an anchored layer that
+   drifted or grew on the way would point away from its anchor for a moment. */
+:is(.row-menu-list, .confirm-dialog[open], .judgments-pop, .inline-request, .top .mobile-editor-menu, .top .diff-legend-popover, .heading-jump) {
+  animation: float-in var(--dur-fast) var(--ease-out) backwards;
+}
+
+@keyframes float-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Toggles: the thumb travels on a small spring. */
+.review-switch-thumb {
+  transition: transform var(--dur-mid) var(--ease-spring);
+}
+
+.review-switch-track {
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+/* Progressive disclosure: a panel that opens by growing its one row from 0fr to 1fr. */
+.disclose {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows var(--dur-mid) var(--ease-out), opacity var(--dur-mid) var(--ease-out), visibility 0s linear var(--dur-mid);
+}
+
+.disclose > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.disclose.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+/* A list entering: rows rise 4px in turn, 25ms apart, for the first eight. */
+.stagger > * {
+  animation: rise-in 220ms var(--ease-out) backwards;
+}
+
+.stagger > :nth-child(2) { animation-delay: 25ms; }
+.stagger > :nth-child(3) { animation-delay: 50ms; }
+.stagger > :nth-child(4) { animation-delay: 75ms; }
+.stagger > :nth-child(5) { animation-delay: 100ms; }
+.stagger > :nth-child(6) { animation-delay: 125ms; }
+.stagger > :nth-child(7) { animation-delay: 150ms; }
+.stagger > :nth-child(n + 8) { animation-delay: 175ms; }
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}

@@ -82,8 +82,22 @@ html[data-desktop-platform] .top :is(.mobile-editor-menu, .judgments-pop, .diff-
 }
 
 .shell-tabs {
+  position: relative;
   align-items: stretch;
   gap: var(--space-6);
+}
+
+/* The current tab's underline glides from tab to tab once it has been measured; until then the tab draws its own. */
+.shell-indicator {
+  background: var(--ink-inverse);
+}
+
+.shell-tabs.has-indicator a[aria-current="page"] {
+  box-shadow: none;
+}
+
+.shell-tabs a {
+  transition: color var(--dur-fast) var(--ease-out);
 }
 
 .masthead-brand {
@@ -667,6 +681,10 @@ a.masthead-brand:focus-visible {
 
   .shell-tabs a.shell-settings[aria-current="page"] {
     box-shadow: none;
+  }
+
+  .shell-tabs:has(.shell-settings[aria-current="page"]) > .shell-indicator {
+    opacity: 0;
   }
 
   .shell-tabs a.shell-tab-drafts,

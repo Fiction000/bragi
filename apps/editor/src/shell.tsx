@@ -1,5 +1,6 @@
 import { t, type MessageKey } from './i18n';
 import { BrandLockup } from './brand-mark';
+import { useSlidingIndicator } from './view-transition';
 
 export type Tab = 'drafts' | 'ledger' | 'settings';
 // `proposals` is not a tab: it is the number of judgment candidates waiting, which the list and the Judgments tab show.
@@ -30,10 +31,12 @@ export function BrandHome({ go, back = false }: { go?: (hash: string) => void; b
 // (The editor has its own single masthead in view.tsx; it uses BrandHome and the same bar styles.)
 export default function Shell({ current, counts, ledger, go }: { current: Tab | null; counts: Counts; ledger: boolean; go: (hash: string) => void }) {
   const tabs = [...(ledger ? TABS : TABS.slice(0, 1)), SETTINGS];
-  return <nav className="shell-tabs" aria-label="Bragi">
+  const indicated = useSlidingIndicator<HTMLElement>(`${current}:${tabs.length}`);
+  return <nav className="shell-tabs" aria-label="Bragi" ref={indicated}>
     <BrandHome go={go} />
-    {tabs.map(tab => <a key={tab.id} className={`shell-tab-${tab.id}${tab.id === 'settings' ? ' shell-settings' : ''}`} href={`/${tab.hash}`} aria-current={current === tab.id ? 'page' : undefined} onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); go(tab.hash); }}>
+    {tabs.map(tab => <a key={tab.id} className={`shell-tab-${tab.id}${tab.id === 'settings' ? ' shell-settings' : ''}`} href={`/${tab.hash}`} aria-current={current === tab.id ? 'page' : undefined} data-indicator-on={current === tab.id || undefined} onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); go(tab.hash); }}>
       {tab.id === 'settings' ? <><Gear /><span className="shell-label">{t(tab.label)}</span></> : t(tab.label)}{counts[tab.id] !== undefined && <span className="shell-count">{counts[tab.id]}</span>}
     </a>)}
+    <span className="slide-indicator is-underline shell-indicator" aria-hidden="true" />
   </nav>;
 }

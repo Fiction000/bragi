@@ -10,6 +10,7 @@ import { getTheme, setTheme, THEME_MODES, type ThemeMode } from './theme';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { NAMES, reason as mcpReason, useMcpClients, type ClientId } from './connect';
 import type { Scope } from './setup';
+import { useSlidingIndicator } from './view-transition';
 
 type Agent = { mode: 'claude' | 'anthropic' | null; claudeFound: boolean; keyConfigured: boolean };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number };
@@ -167,9 +168,11 @@ function LanguageRow({ onLang }: { onLang: () => void }) {
     try { localStorage.setItem(LANG_STORAGE_KEY, lang); } catch { /* the choice then lasts for this page only */ }
     setLang(lang); onLang();
   };
+  const segments = useSlidingIndicator<HTMLDivElement>(current);
   return <Row id="language" title={t('settings.lang.title')}>
-    <div className="settings-segments" role="radiogroup" aria-label={t('settings.lang.title')}>
-      {LANGS.map(l => <button key={l.id} type="button" role="radio" aria-checked={current === l.id} lang={l.id} className={current === l.id ? 'on' : undefined} onClick={() => choose(l.id)}>{l.label}</button>)}
+    <div className="settings-segments" role="radiogroup" aria-label={t('settings.lang.title')} ref={segments}>
+      {LANGS.map(l => <button key={l.id} type="button" role="radio" aria-checked={current === l.id} lang={l.id} className={current === l.id ? 'on' : undefined} data-indicator-on={current === l.id || undefined} onClick={() => choose(l.id)}>{l.label}</button>)}
+      <span className="slide-indicator settings-thumb" aria-hidden="true" />
     </div>
   </Row>;
 }
@@ -188,9 +191,11 @@ function ThemeRow() {
     choose(next);
     requestAnimationFrame(() => (group.querySelector('[aria-checked="true"]') as HTMLElement | null)?.focus());
   };
+  const segments = useSlidingIndicator<HTMLDivElement>(mode);
   return <Row id="theme" title={t('settings.theme.title')}>
-    <div className="settings-segments" role="radiogroup" aria-label={t('settings.theme.title')} onKeyDown={onKey}>
-      {THEME_MODES.map(m => <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={mode === m ? 0 : -1} data-theme-choice={m} className={mode === m ? 'on' : undefined} onClick={() => choose(m)}>{t(`settings.theme.${m}` as MessageKey)}</button>)}
+    <div className="settings-segments" role="radiogroup" aria-label={t('settings.theme.title')} onKeyDown={onKey} ref={segments}>
+      {THEME_MODES.map(m => <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={mode === m ? 0 : -1} data-theme-choice={m} className={mode === m ? 'on' : undefined} data-indicator-on={mode === m || undefined} onClick={() => choose(m)}>{t(`settings.theme.${m}` as MessageKey)}</button>)}
+      <span className="slide-indicator settings-thumb" aria-hidden="true" />
     </div>
     <p className="settings-sub settings-hint">{t('settings.theme.hint')}</p>
   </Row>;

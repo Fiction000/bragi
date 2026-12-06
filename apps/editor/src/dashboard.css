@@ -108,6 +108,46 @@
   overflow-wrap: anywhere;
 }
 
+.dash-foot p {
+  margin: 0;
+}
+
+/* The list's head: the title on the left, a quiet live summary on the right. */
+.dash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-5);
+  margin: 0 0 var(--space-5);
+}
+
+.dash .dash-head h1 {
+  margin: 0;
+}
+
+.dash-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.dash-pill {
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.dash-synced {
+  margin-left: var(--space-2);
+}
+
 .dash-activity {
   margin-top: var(--space-3);
   color: var(--ink-muted);
@@ -193,11 +233,68 @@
 }
 
 .q-row {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: var(--space-4);
-  padding: var(--space-3) 0;
-  border-bottom: 1px solid var(--border);
+  margin: 0 calc(-1 * var(--space-3));
+  padding: var(--space-4) var(--space-3);
+  border-radius: var(--radius-sm);
+  transition: background-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
+}
+
+/* The row rule is inset to the text column, so the hover wash can be wider than the rule without breaking the column. */
+.q-row::before {
+  content: '';
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  bottom: 0;
+  height: 1px;
+  background: var(--border);
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+/* The whole row opens the article: the title link reaches over it, and every other control sits above that reach. */
+.q-openable .q-title a.open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.q-row :is(a:not(.open), button, .q-meta-text, .q-hint) {
+  position: relative;
+  z-index: 1;
+}
+
+.q-openable:hover {
+  background: var(--surface);
+}
+
+.q-openable:hover::before,
+.q-row:has(+ .q-openable:hover)::before {
+  opacity: 0;
+}
+
+.q-openable:has(a.open:active) {
+  scale: 0.995;
+}
+
+.q-go {
+  flex: none;
+  align-self: center;
+  color: var(--ink-muted);
+  font: var(--text-base)/1 var(--font-sans);
+  opacity: 0.4;
+  transition: opacity var(--dur-fast) var(--ease-out), translate var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.q-openable:hover .q-go,
+.q-openable:focus-within .q-go {
+  color: var(--ink);
+  opacity: 1;
+  translate: 3px 0;
 }
 
 .q-body {
@@ -218,8 +315,7 @@
 }
 
 .q-title a:hover {
-  text-decoration: underline;
-  text-decoration-color: var(--border);
+  text-decoration: none;
 }
 
 .q-title a:focus-visible {
@@ -231,14 +327,43 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) 5px;
-  margin: 2px 0 0;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-1) 0 0;
   color: var(--ink-muted);
   font: var(--text-xs)/1.5 var(--font-sans);
 }
 
-.q-meta-text {
-  margin-right: 5px;
+/* Status marks on a row: a small dot and a word, not boxed chips. Brass marks what wants the writer. */
+.q-meta .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  color: var(--ink-muted);
+}
+
+.q-meta .badge::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--rule);
+}
+
+.q-meta a.badge:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+}
+
+.q-meta :is(.warn, .ci-failure, .gate-BLOCKED, .gate-NEEDS_AUTHOR) {
+  color: var(--ink);
+}
+
+.q-meta :is(.warn, .ci-failure, .gate-BLOCKED, .gate-NEEDS_AUTHOR, .ci-success, .gate-MERGE_OK)::before {
+  background: var(--accent-mark);
 }
 
 .q-pr {
@@ -387,7 +512,12 @@
     margin-bottom: var(--space-4);
   }
 
-  .dash footer {
+  .dash-foot > p {
+    display: none;
+  }
+
+  /* The hint wraps under the title on a phone; its own link is the way in, so the arrow would sit alone on a line. */
+  .q-hinted .q-go {
     display: none;
   }
 
@@ -984,6 +1114,21 @@
   .load-actions details {
     padding-top: var(--space-3);
   }
+}
+
+/* Ledger rows: the same quiet wash as the drafts list, and a retired row fades and lifts away. */
+.decision-table tbody td {
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.decision-table tbody tr:hover > td {
+  background: var(--surface);
+}
+
+.decision-table tr.is-leaving {
+  opacity: 0;
+  translate: 0 -4px;
+  transition: opacity var(--dur-mid) var(--ease-out), translate var(--dur-mid) var(--ease-out);
 }
 
 /* D-19: resolved row stays in place, faded. */

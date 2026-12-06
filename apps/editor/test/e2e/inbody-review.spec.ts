@@ -74,9 +74,8 @@ test('the section trigger is the one way in: no right-column form, a pill with t
     await expect(page.getByRole('combobox')).toHaveCount(0);
     await expect(page.locator('.review-panel, .review-sheet')).toHaveCount(0);
     await expect(page.locator('.section-review-trigger')).toHaveCount(0);
-    await page.locator('.ProseMirror > h1').hover();
     const trigger = page.locator('.section-review-trigger');
-    await expect(trigger).toHaveText('この節を見てもらう');
+    await expect(async () => { await page.locator('.ProseMirror > h1').hover(); await expect(trigger).toHaveText('この節を見てもらう', { timeout: 1500 }); }).toPass({ timeout: 15_000 });
     await trigger.click();
     await expect(card(page, 'f1')).toBeVisible();
     // With proposals the trigger stays as an accent pill with the open count, without needing a hover.

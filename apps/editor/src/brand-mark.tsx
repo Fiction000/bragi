@@ -4,7 +4,7 @@ import { BADGE_BOX, BADGE_PATH, EMBLEM_BOX, GLYPH_PATH, MICRO_GLYPH_PATH, SLITS 
 // The 4C mark: a Didone B with three letterpress slits in its stem. `tone` names the colour of the letters:
 // "paper" is the paper-coloured B for obsidian surfaces, "ink" is the obsidian B for paper.
 export type Tone = 'paper' | 'ink';
-const letters = (tone: Tone) => (tone === 'paper' ? 'var(--ink-inverse)' : 'var(--ink-strong)');
+const letters = (tone: Tone) => (tone === 'paper' ? 'var(--on-masthead)' : 'var(--ink-strong)');
 
 // The slit-cut B alone. `size` is its height in px.
 export function BrandEmblem({ size = 24, tone = 'ink', className }: { size?: number; tone?: Tone; className?: string }) {
@@ -26,9 +26,9 @@ export function BrandEmblem({ size = 24, tone = 'ink', className }: { size?: num
 export function BrandMicroMark({ size = 20, onDark = false, className }: { size?: number; onDark?: boolean; className?: string }) {
   const { x, y, width, height } = BADGE_BOX;
   return <svg className={className} xmlns="http://www.w3.org/2000/svg" viewBox={`${x} ${y} ${width} ${height}`} width={size} height={size} aria-hidden="true" focusable="false">
-    <path style={{ fill: 'var(--accent)' }} d={BADGE_PATH} />
-    <path style={{ fill: 'var(--ink-inverse)' }} fillRule="evenodd" d={MICRO_GLYPH_PATH} />
-    {onDark && <path style={{ fill: 'none', stroke: 'var(--ink-inverse)' }} strokeOpacity="0.3" strokeWidth="20" d={BADGE_PATH} />}
+    <path style={{ fill: onDark ? 'var(--masthead)' : 'var(--accent)' }} d={BADGE_PATH} />
+    <path style={{ fill: onDark ? 'var(--on-masthead)' : 'var(--ink-inverse)' }} fillRule="evenodd" d={MICRO_GLYPH_PATH} />
+    {onDark && <path style={{ fill: 'none', stroke: 'var(--on-masthead)' }} strokeOpacity="0.3" strokeWidth="20" d={BADGE_PATH} />}
   </svg>;
 }
 

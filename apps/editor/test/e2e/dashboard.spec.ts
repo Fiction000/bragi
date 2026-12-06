@@ -589,7 +589,9 @@ test('24 判断の候補: the list shows the pending candidates as a band, 採�
     await expect(row('P-2026-11-21-adopt-me').locator('.cand-from')).toHaveText(/^「.+」の直しから$/);
     await expect(row('P-2026-11-21-reject-me').locator('.cand-from')).toHaveText('syntheticから');
     await expect(band).not.toContainText('Q01');
-    expect(await band.evaluate(e => getComputedStyle(e).backgroundColor)).toBe(await page.evaluate(() => { const probe = document.createElement('i'); probe.style.background = 'var(--paper-hover)'; document.body.append(probe); const c = getComputedStyle(probe).backgroundColor; probe.remove(); return c; }));
+    expect(await band.evaluate(e => getComputedStyle(e).backgroundColor)).toBe(await page.evaluate(() => { const probe = document.createElement('i'); probe.style.background = 'var(--surface)'; document.body.append(probe); const c = getComputedStyle(probe).backgroundColor; probe.remove(); return c; }));
+    // Direction B: a flat band on the surface with a 1px rule and a 2px corner, no shadow.
+    expect(await band.evaluate(e => { const s = getComputedStyle(e); return [s.borderTopWidth, s.borderTopStyle, s.borderTopLeftRadius, s.boxShadow]; })).toEqual(['1px', 'solid', '2px', 'none']);
     expect(await row('P-2026-11-21-adopt-me').getByRole('button', { name: '採る' }).evaluate(e => e.getBoundingClientRect().height)).toBeGreaterThanOrEqual(40);
     // D-12: no red on the page; 見送る is plain text (no border, no fill).
     expect(await row('P-2026-11-21-reject-me').getByRole('button', { name: '見送る' }).evaluate(e => [getComputedStyle(e).borderTopColor, getComputedStyle(e).backgroundColor])).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);

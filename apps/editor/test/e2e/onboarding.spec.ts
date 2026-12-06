@@ -141,7 +141,7 @@ for (const lang of ['ja', 'en'] as const) {
 
       await whereAndNext(page, 'github', repo);
       await expect(page.getByRole('heading', { name: d['setup.github.title'] })).toBeVisible();
-      await expect(page.getByText('blog', { exact: true })).toBeVisible();
+      await expect(page.locator('.setup-vault-name')).toHaveText('blog');
       await expect(page.getByText(lang === 'ja' ? 'ブランチ main' : 'Branch main')).toBeVisible();
       await expect(page.getByText(d['setup.github.commit'])).toBeVisible();
       await page.getByRole('radio', { name: /content\/posts/ }).check();

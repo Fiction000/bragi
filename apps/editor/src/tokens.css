@@ -1,5 +1,10 @@
 /* Design tokens and Hallmark Floor defaults for Bragi. */
 :root {
+  /* The obsidian masthead (Direction B): a frame that stays obsidian in light and darker still at night. */
+  --masthead: #1C1916;
+  --masthead-rule: #3A352F;
+  --on-masthead: #F6F3EC;
+
   /* Paper surfaces (Brand Book 5) */
   --paper: #F6F3EC;
   --surface: #FBF9F4;
@@ -70,6 +75,78 @@
 
   /* Layout frame */
   --frame-pad: max(var(--space-5), calc((100vw - 1160px) / 2));
+}
+
+/* Dark (Brand Book 9). The OS asks for it unless the writer chose Light in Settings; choosing Dark asks for it outright.
+   The two blocks carry the same values on purpose (css-tokens.test.mjs fails if they drift). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --masthead: #110F0D;
+    --masthead-rule: #4A433A;
+    --on-masthead: #ECE7DE;
+    --paper: #1B1815;
+    --surface: #24201C;
+    --sunken: #161311;
+    --hold: #2C261B;
+    --selection: #4A3D26;
+    --accent-soft: #3A3222;
+    --accent-wash: #2A2419;
+    --border: #37312A;
+    --rule: #4F473E;
+    --border-strong: #DBD5CA;
+    --accent-border: #3A342D;
+    --ink-strong: #ECE7DE;
+    --ink: #DBD5CA;
+    --ink-muted: #C0B9AC;
+    --ink-inverse: #161311;
+    --on-accent-muted: #C0B9AC;
+    --accent: #ECE7DE;
+    --accent-hover: #D6CFC3;
+    --accent-text: #E0BC72;
+    --accent-mark: #D4AD63;
+    --danger: #F5A596;
+    --scrim: rgba(0, 0, 0, 0.56);
+    --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.48);
+    --focus-ring: 2px solid var(--ink-strong);
+    --focus-ring-inverse: 2px solid var(--on-masthead);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --masthead: #110F0D;
+  --masthead-rule: #4A433A;
+  --on-masthead: #ECE7DE;
+  --paper: #1B1815;
+  --surface: #24201C;
+  --sunken: #161311;
+  --hold: #2C261B;
+  --selection: #4A3D26;
+  --accent-soft: #3A3222;
+  --accent-wash: #2A2419;
+  --border: #37312A;
+  --rule: #4F473E;
+  --border-strong: #DBD5CA;
+  --accent-border: #3A342D;
+  --ink-strong: #ECE7DE;
+  --ink: #DBD5CA;
+  --ink-muted: #C0B9AC;
+  --ink-inverse: #161311;
+  --on-accent-muted: #C0B9AC;
+  --accent: #ECE7DE;
+  --accent-hover: #D6CFC3;
+  --accent-text: #E0BC72;
+  --accent-mark: #D4AD63;
+  --danger: #F5A596;
+  --scrim: rgba(0, 0, 0, 0.56);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --focus-ring: 2px solid var(--ink-strong);
+  --focus-ring-inverse: 2px solid var(--on-masthead);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 html,

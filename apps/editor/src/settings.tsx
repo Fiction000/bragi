@@ -1,11 +1,12 @@
 // Settings (Figma A-3): where you write, the agent and its key, the MCP clients, the language and the local log, on one
 // page. The server decides what exists: server mode answers 404 for the agent, MCP and log parts, so those rows are not
 // drawn; the workspace row and the language are always there. No path of this machine and no key is ever drawn.
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import './dashboard.css';
 import './settings.css';
 import './connect.css';
 import { getLang, setLang, t, type Lang, type MessageKey } from './i18n';
+import { getTheme, setTheme, THEME_MODES, type ThemeMode } from './theme';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { NAMES, reason as mcpReason, useMcpClients, type ClientId } from './connect';
 import type { Scope } from './setup';
@@ -173,6 +174,28 @@ function LanguageRow({ onLang }: { onLang: () => void }) {
   </Row>;
 }
 
+// Appearance: follow the system, or stay light or dark. It applies at once, no restart; Settings is the only place it is set.
+function ThemeRow() {
+  const [mode, setMode] = useState<ThemeMode>(getTheme);
+  const choose = (next: ThemeMode) => { setMode(next); setTheme(next); };
+  // A radiogroup moves with the arrow keys: the chosen segment is the one tab stop, and an arrow chooses the next one.
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const group = e.currentTarget;
+    const next = THEME_MODES[(THEME_MODES.indexOf(mode) + step + THEME_MODES.length) % THEME_MODES.length];
+    choose(next);
+    requestAnimationFrame(() => (group.querySelector('[aria-checked="true"]') as HTMLElement | null)?.focus());
+  };
+  return <Row id="theme" title={t('settings.theme.title')}>
+    <div className="settings-segments" role="radiogroup" aria-label={t('settings.theme.title')} onKeyDown={onKey}>
+      {THEME_MODES.map(m => <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={mode === m ? 0 : -1} data-theme-choice={m} className={mode === m ? 'on' : undefined} onClick={() => choose(m)}>{t(`settings.theme.${m}` as MessageKey)}</button>)}
+    </div>
+    <p className="settings-sub settings-hint">{t('settings.theme.hint')}</p>
+  </Row>;
+}
+
 function ActivityRow() {
   const reveal = desktopApi()?.revealActivityLog;
   const [failed, setFailed] = useState(false);
@@ -201,6 +224,7 @@ export default function Settings({ desktop, activity, onRescope, onLang }: { des
     {desktop && <AgentRow />}
     {desktop && <McpRow />}
     <LanguageRow onLang={onLang} />
+    <ThemeRow />
     {desktop && activity && <ActivityRow />}
   </main>;
 }

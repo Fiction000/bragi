@@ -98,6 +98,11 @@ export const fenced = Base => Base.extend({
   },
 });
 
+// Without the wrapping the emphasis is the editor's own: one run over the link and its neighbour.
+function joinedEmphasis(node) {
+  return { ...node, marks: node.marks.map(mark => (mark.attrs?.outer ? { ...mark, attrs: { ...mark.attrs, outer: null } } : mark)) };
+}
+
 // A link written bare (https://…) or in angle brackets stays that way while its text is still the address.
 export const styledLink = Link.extend({
   addAttributes() {
@@ -238,7 +243,13 @@ function spelledLink(node) {
 }
 
 // Adjusts a document just before it is written, where a spelling depends on the node's surroundings.
-export function settleStyles(node, reread, { marker = null, inCell = false } = {}) {
+// A neighbour with the same emphasis would fuse with the delimiters moved around the link (`****`), so such a link keeps them inside.
+function canWrap(content, index) {
+  const own = (content[index].marks ?? []).filter(mark => mark.attrs?.outer).map(mark => mark.type);
+  return ![content[index - 1], content[index + 1]].some(sibling => sibling?.type === 'text' && (sibling.marks ?? []).some(mark => own.includes(mark.type)));
+}
+
+export function settleStyles(node, reread, { marker = null, inCell = false, wrap = true } = {}) {
   if (node.type === 'bulletList') {
     // Indenting an item creates a list with no marker of its own; it follows the list around it.
     marker = node.attrs?.marker ?? marker;
@@ -247,8 +258,8 @@ export function settleStyles(node, reread, { marker = null, inCell = false } = {
   if (node.type === 'tableCell' || node.type === 'tableHeader') inCell = true;
   if (node.type === 'hardBreak' && inCell && !node.attrs?.source?.startsWith('<')) return { ...node, attrs: { ...node.attrs, source: '<br>' } };
   if (node.type === 'text' && node.marks?.some(mark => mark.type === 'link' && mark.attrs?.autolink)) node = spelledLink(node);
-  if (node.type === 'text' && node.marks?.some(mark => mark.attrs?.outer) && node.marks.some(mark => mark.type === 'link')) return wrapLink(node);
+  if (node.type === 'text' && node.marks?.some(mark => mark.attrs?.outer) && node.marks.some(mark => mark.type === 'link')) return wrap ? wrapLink(node) : joinedEmphasis(node);
   if (!node.content) return node;
-  const content = node.content.map(child => settleStyles(child, reread, { marker, inCell }));
+  const content = node.content.map((child, index) => settleStyles(child, reread, { marker, inCell, wrap: child.type !== 'text' || canWrap(node.content, index) }));
   return { ...node, content: content.some(child => child.type === 'text') ? settleEscapes(readableEmphasis(content, reread), reread) : content };
 }

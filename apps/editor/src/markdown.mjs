@@ -26,7 +26,9 @@ function encodeText(text, node, parentNode) {
   if ((node.marks ?? []).some(mark => (typeof mark === 'string' ? mark : mark.type) === 'code') || parentNode?.type === 'codeBlock') return text;
   if ((node.marks ?? []).some(mark => mark.type === 'link' && mark.attrs?.autolink)) return text;
   if (node[STRICT] || !Array.isArray(parentNode?.content)) return strictText(text);
-  const [before, after] = neighbours(parentNode.content, parentNode.content.indexOf(node));
+  const index = parentNode.content.indexOf(node);
+  if (index < 0) return strictText(text);
+  const [before, after] = neighbours(parentNode.content, index);
   return lenientText(text, before, after);
 }
 

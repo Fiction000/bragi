@@ -230,3 +230,35 @@ test('reading a block leaves the parse lexer the caller had', () => {
   assert.equal(manager.activeParseLexer, marker);
   manager.activeParseLexer = undefined;
 });
+
+// Emphasis written around a link must not collide with same-emphasis text beside it (`****` reads back as literal asterisks).
+const emphasisCases = [
+  ['bold **', '**[資料](https://example.com/doc)** を読む。', 'bold'],
+  ['bold __', '__[資料](https://example.com/doc)__ を読む。', 'bold'],
+  ['italic *', '*[資料](https://example.com/doc)* を読む。', 'italic'],
+  ['italic _', '_[資料](https://example.com/doc)_ を読む。', 'italic'],
+];
+const shape = doc => walk(doc).filter(node => node.type === 'text').map(node => [node.text, (node.marks ?? []).map(mark => mark.type).sort().join('+')]);
+for (const [name, source, mark] of emphasisCases) {
+  for (const side of ['after', 'before']) {
+    test(`${name} around a link: ${mark} text typed ${side} it reads back with the same structure`, () => {
+      const doc = open(source);
+      const paragraph = doc.content[0];
+      const link = paragraph.content[0];
+      const plain = { type: 'text', text: '追記', marks: link.marks.filter(item => item.type === mark).map(item => ({ ...item, attrs: { ...item.attrs, outer: null } })) };
+      paragraph.content.splice(side === 'after' ? 1 : 0, 0, plain);
+      const written = save(doc);
+      assert.doesNotMatch(written, /\*{4}|_{4}/);
+      const again = open(written);
+      assert.deepEqual(shape(again).filter(([text]) => !text.includes('*') && !text.includes('_')).length, shape(again).length, written);
+      assert.deepEqual(shape(again).map(([text, kinds]) => [text, kinds]), shape(doc).map(([text, kinds]) => [text, kinds]), written);
+      assert.equal(save(again), written);
+    });
+  }
+}
+
+test('bold around a link stays byte for byte, and a one-character edit changes one character', () => {
+  const source = '**[資料](https://example.com/doc)** を読む。';
+  assert.equal(roundTrip(source), source);
+  assert.equal(save(type(open(source), '資料', '資科')), source.replace('資料', '資科'));
+});

@@ -25,7 +25,17 @@ function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos
   const from = typeof position === 'number' ? position : -1;
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const canEdit = from >= 0 && canMutateAt(editor, from, from + node.nodeSize);
-  useEffect(() => { editor.on('transaction', refresh); return () => { editor.off('transaction', refresh); }; }, [editor]);
+  useEffect(() => {
+    // A transaction that replaces the whole document (opening another file, reloading) ends an open edit even when this block's text is unchanged.
+    const onTransaction = ({ transaction }: { transaction: { steps: unknown[]; before: { content: { size: number } } } }) => {
+      const swapped = transaction.steps.some(step => { const { from: start, to: end } = step as { from?: number; to?: number }; return start === 0 && end === transaction.before.content.size && end > 0; });
+      if (swapped) { setEditing(false); setDraft(raw); }
+      refresh();
+    };
+    editor.on('transaction', onTransaction);
+    editor.on('update', refresh);
+    return () => { editor.off('transaction', onTransaction); editor.off('update', refresh); };
+  }, [editor, raw]);
   useEffect(() => { setEditing(false); setDraft(raw); }, [raw]);
   useEffect(() => { if (editing) field.current?.focus(); }, [editing]);
   const open = () => { setDraft(raw); setEditing(true); };

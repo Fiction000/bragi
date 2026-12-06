@@ -295,7 +295,7 @@ test('14 desktop and compact screenshots render without horizontal clipping', as
   await page.setViewportSize({ width: 1440, height: 960 });
   await expect(editor()).toBeVisible();
   await page.screenshot({ path: path.join(EVIDENCE, 'desktop-editing.png'), fullPage: true });
-  expect(await editor().evaluate(el => getComputedStyle(el).fontFamily)).toContain('Noto Serif JP');
+  expect(await editor().evaluate(el => getComputedStyle(el).fontFamily)).toContain('Shippori Mincho');
   expect(await editor().evaluate(el => el.getBoundingClientRect().width)).toBe(684);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: path.join(EVIDENCE, 'compact-editing.png'), fullPage: true });
@@ -359,7 +359,7 @@ test('19 links use the paper ink color, not the browser default blue', async () 
   await page.getByRole('dialog').getByRole('button', { name: /市場のひとこと/ }).click();
   const link = editor().locator('a').first();
   await expect(link).toBeVisible();
-  expect(await link.evaluate(el => getComputedStyle(el).color)).toBe('rgb(48, 45, 40)');
+  expect(await link.evaluate(el => getComputedStyle(el).color)).toBe('rgb(43, 39, 35)');
 });
 
 test('20 bulk replacement saves selected prose only and one undo restores exact fixture bytes', async ({ browser: browserFixture }) => {
@@ -516,7 +516,7 @@ test('29 editor back navigation does not reload the document', async ({ browser:
   await expect(editor()).toBeVisible();
   const documents: string[] = [];
   page.on('request', request => { if (request.isNavigationRequest()) documents.push(request.url()); });
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
   expect(documents).toHaveLength(0);
@@ -532,11 +532,11 @@ test('30 editor back keeps the current unsaved-change confirmation', async ({ br
   await page.keyboard.press('End');
   await page.keyboard.insertText('未保存確認');
   page.once('dialog', dialog => dialog.dismiss());
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page).toHaveURL(/\/r\//);
   await expect(editor()).toContainText('未保存確認');
   page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
 });

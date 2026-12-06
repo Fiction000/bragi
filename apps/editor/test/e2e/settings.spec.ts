@@ -83,7 +83,7 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByRole('link', { name: d['shell.tab.settings'] })).toHaveAttribute('aria-current', 'page');
       // The two tabs are still there; the old Proposals and Connect tabs are not (their pages live in Judgments and Settings).
       for (const key of ['shell.tab.drafts', 'shell.tab.ledger']) await expect(page.getByRole('link', { name: new RegExp(d[key]) }).first()).toBeVisible();
-      await expect(page.locator('.shell-tabs a')).toHaveCount(3);
+      await expect(page.locator('.shell-tabs a')).toHaveCount(4);
       await expect(page.getByTestId('settings-workspace')).toHaveText(d['settings.where.obsidian'].replace('{name}', 'ノート'));
       await expect(page.getByTestId('settings-count')).toHaveText((lang === 'ja' ? '2 つのフォルダから 3 本' : '3 articles from 2 folders'));
       // No raw path, and no middle dot used to join meta, anywhere on the page.
@@ -119,7 +119,7 @@ for (const lang of ['ja', 'en'] as const) {
       const claude = cards.getByRole('radio', { name: /Claude Code/ }), api = cards.getByRole('radio', { name: d['settings.agent.api'] });
       await expect(claude).toBeChecked();
       await expect(page.locator('[data-agent="claude"]')).toContainText(d['settings.agent.claude.found']);
-      await expect(page.locator('[data-agent="claude"]')).toHaveCSS('border-top-color', 'rgb(163, 68, 50)');
+      await expect(page.locator('[data-agent="claude"]')).toHaveCSS('border-top-color', 'rgb(28, 25, 22)');
       await expect(page.locator('#settings-key-input')).toHaveCount(0);
       await api.check();
       // Nothing is changed until a key is saved.
@@ -226,7 +226,7 @@ for (const lang of ['ja', 'en'] as const) {
       const other = lang === 'ja' ? 'English' : '日本語', otherDict = (lang === 'ja' ? en : ja) as Record<string, any>;
       const group = page.getByRole('radiogroup', { name: d['settings.lang.title'] });
       await expect(group.getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' })).toHaveAttribute('aria-checked', 'true');
-      await expect(group.getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' })).toHaveCSS('background-color', 'rgb(48, 45, 40)');
+      await expect(group.getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' })).toHaveCSS('background-color', 'rgb(43, 39, 35)');
       await group.getByRole('radio', { name: other }).click();
       await expect(page.getByRole('heading', { level: 1, name: otherDict['settings.title'] })).toBeVisible();
       await expect(page).toHaveURL(/#\/settings$/);
@@ -255,7 +255,7 @@ test.describe('layout', () => {
       const h1 = await page.locator('main.settings h1').boundingBox();
       const main = await page.locator('main.settings').boundingBox();
       expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).fontSize)).toBe('30px');
-      expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).borderBottomColor)).toBe('rgb(48, 45, 40)');
+      expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).borderBottomColor)).toBe('rgb(43, 39, 35)');
       const rows = page.locator('.settings-row');
       expect(await rows.count()).toBe(5);
       if (width === 1440) {

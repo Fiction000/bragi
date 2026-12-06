@@ -92,7 +92,7 @@ test('1440: the margin lists the decisions in force, says they were handed to th
     await expect(row(page, MEDIUM)).toContainText('この節の ① に効いた');
     await expect(row(page, DRAFT)).toContainText('この節の ② に効いた');
     await expect(row(page, GLOBAL)).toContainText('この記事ではまだ');
-    await expect(row(page, MEDIUM).locator('.judgments-status')).toHaveCSS('color', 'rgb(163, 68, 50)');
+    await expect(row(page, MEDIUM).locator('.judgments-status')).toHaveCSS('color', 'rgb(28, 25, 22)');
     await page.screenshot({ path: path.join(await evidence(), 'b1a-active-judgments-1440.png') });
     // Setting the first proposal aside takes ① back out of the margin.
     await page.locator('.review-card[data-finding-id="f1"]').getByRole('button', { name: '見送る' }).click();

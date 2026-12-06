@@ -100,9 +100,9 @@ test('B-1b waiting: the section is tinted, seconds tick, no hash or running, and
     const tinted = page.locator('.ProseMirror > .review-section-hold');
     await expect(tinted).toHaveCount(4);
     const holds = await page.evaluate(() => ({ expected: getComputedStyle(document.documentElement).getPropertyValue('--hold').trim().toUpperCase(), bg: [...document.querySelectorAll('.ProseMirror > .review-section-hold')].map(el => getComputedStyle(el).backgroundColor), next: getComputedStyle(document.querySelector('.ProseMirror > h2')!).backgroundColor }));
-    expect(holds.expected).toBe('#F2EAD6');
-    for (const bg of holds.bg) expect(bg).toBe('rgb(242, 234, 214)');
-    expect(holds.next).not.toBe('rgb(242, 234, 214)');
+    expect(holds.expected).toBe('#F1EAD8');
+    for (const bg of holds.bg) expect(bg).toBe('rgb(241, 234, 216)');
+    expect(holds.next).not.toBe('rgb(241, 234, 216)');
     // Elapsed seconds keep counting.
     const elapsed = page.getByTestId('review-elapsed');
     await expect(elapsed).toHaveText(/^\d+ 秒$/);
@@ -142,13 +142,13 @@ test('B-1a at 1440: the card stands in the right margin by its paragraph, joined
     expect(Math.abs(cardBox!.y - paragraphBox!.y)).toBeLessThan(48);
     expect(shellBox!.width).toBeGreaterThan(600);
     const style = await first.evaluate(el => { const s = getComputedStyle(el), b = getComputedStyle(el, '::before'); return { radius: s.borderRadius, padding: s.padding, background: s.backgroundColor, lineWidth: b.width, lineHeight: b.height, lineColor: b.backgroundColor }; });
-    expect(style.radius).toBe('8px'); expect(style.padding).toBe('16px');
+    expect(style.radius).toBe('4px'); expect(style.padding).toBe('16px');
     expect(style.lineWidth).toBe('40px'); expect(style.lineHeight).toBe('1px');
     expect(style.lineColor).toMatch(/0\.35|35%/);
     // The target sentence carries the wash and an accent underline; the card does not cover any prose.
     const target = page.locator('.review-target');
     await expect(target).toHaveText('夕方、買い物の帰りに川沿いの道へ回りました。');
-    expect(await target.evaluate(el => ({ wash: getComputedStyle(el).backgroundColor, line: getComputedStyle(el).textDecorationLine, thickness: getComputedStyle(el).textDecorationThickness }))).toEqual({ wash: 'rgb(246, 232, 226)', line: 'underline', thickness: '1.5px' });
+    expect(await target.evaluate(el => ({ wash: getComputedStyle(el).backgroundColor, line: getComputedStyle(el).textDecorationLine, thickness: getComputedStyle(el).textDecorationThickness }))).toEqual({ wash: 'rgb(242, 234, 217)', line: 'underline', thickness: '1.5px' });
     // Header: number, kind, counter.
     await expect(first.locator('.review-card-number')).toHaveText('①');
     await expect(first.locator('.review-card-counter')).toHaveText('1 / 3');

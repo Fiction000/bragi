@@ -14,6 +14,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { changedBlockIndices, randomUUID } from './model';
 import { apiBase as routeApiBase, setConfirmLeave } from './base';
 import { FinishJudgments } from './finish-judgments';
+import { BrandHome } from './shell';
 import { FinishDiff } from './finish-diff';
 import { pickNextDraft } from './finish-summary.mjs';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
@@ -177,7 +178,7 @@ const markChanged = (editor: Editor, source: string, current: string) => {
 };
 
 
-export default function App({ onBack, onOpen, onLedger }: { onBack?: () => void; onOpen?: (path: string) => void; onLedger?: () => void } = {}) {
+export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () => void; onOpen?: (path: string) => void; onLedger?: () => void; onHome?: (hash: string) => void } = {}) {
   // Fixed for this editor's lifetime: work still in flight after leaving must reach the run it started in.
   const [apiBase] = useState(routeApiBase);
   const [targets, setTargets] = useState<Target[]>([]);
@@ -916,8 +917,10 @@ export default function App({ onBack, onOpen, onLedger }: { onBack?: () => void;
     }).catch(() => { if (live) setNextDraft(null); });
     return () => { live = false; };
   }, [model.finish, nextTarget, apiBase]);
-  if (targets.length === 0) return <main className="empty"><header>{t('app.title')}</header><p>{t('app.noTargets')}</p></main>;
-  if (!target || !editor) return <main />;
+  // Loading, failed and empty editors still show the masthead, so the way back to the list never disappears.
+  const bareMasthead = <header className="top"><div className="masthead-left"><BrandHome go={onHome} back /></div></header>;
+  if (targets.length === 0) return <>{bareMasthead}<main className="empty"><header>{t('app.title')}</header><p>{t('app.noTargets')}</p></main></>;
+  if (!target || !editor) return <>{bareMasthead}<main /></>;
   const applyBulk = () => {
     if (readonlyRef.current) return;
     const count = checkedHits.filter(Boolean).length;
@@ -1021,7 +1024,7 @@ export default function App({ onBack, onOpen, onLedger }: { onBack?: () => void;
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
   const finishedChanges = (state.current as State & { changedBlocks?: number }).changedBlocks ?? count;
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} state={railState} onLedger={onLedger} />}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back /><span className="masthead-divider" aria-hidden="true" /><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right">{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} state={railState} onLedger={onLedger} />}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onHeadings={() => { openHeadings(); }}
       onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}

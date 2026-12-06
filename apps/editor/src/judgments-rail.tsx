@@ -69,7 +69,7 @@ export function JudgmentsChip({ items, state, onLedger }: { items: ActiveJudgmen
   useEffect(() => { if (!items.length) setOpen(false); }, [items.length]);
   if (!items.length) return null;
   return <span className="judgments-chip-box" ref={box}>
-    <button type="button" className="judgments-chip" data-testid="judgments-chip" aria-expanded={open} aria-label={t('rail.chipAria', { n: items.length })} onClick={() => setOpen(value => !value)}><BookIcon />{t('rail.chip', { n: items.length })}</button>
+    <button type="button" className="judgments-chip" data-testid="judgments-chip" data-count={items.length} aria-expanded={open} aria-label={t('rail.chipAria', { n: items.length })} onClick={() => setOpen(value => !value)}><BookIcon /><span className="judgments-chip-label">{t('rail.chip', { n: items.length })}</span></button>
     {open && <section className="judgments-pop" data-testid="judgments-pop" aria-label={t('rail.aria')}>
       <h2 className="judgments-head">{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
       <Rows items={items} state={state} />

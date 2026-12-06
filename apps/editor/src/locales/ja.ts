@@ -19,6 +19,7 @@ export default {
   "problem.line": "{file}：{message}",
   "shell.tab.drafts": "下書き",
   "shell.tab.ledger": "判断",
+  "shell.brandHome": "Bragi 下書きへ戻る",
   "scope.draft": "記事",
   "scope.medium": "媒体",
   "scope.global": "全体",

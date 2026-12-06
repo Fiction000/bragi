@@ -67,7 +67,6 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--paper-elevated);
-  box-shadow: var(--shadow-sm);
 }
 
 .review-status {

@@ -1,0 +1,10 @@
+// Vector paths of the 4C mark, copied from apps/desktop/build/icon.svg and icon-small.svg (test/brand-mark.test.mjs keeps them in sync).
+// The glyph is the Didone B on the 1024 icon grid; the slit rectangles are the three letterpress grooves cut into its stem.
+export const BADGE_PATH = 'M 396.64 100 L 627.36 100 C 705.24 100 783.11 100 822.77 120.21 A 185.4 185.4 0 0 1 903.79 201.23 C 924 240.89 924 318.76 924 396.64 L 924 627.36 C 924 705.24 924 783.11 903.79 822.77 A 185.4 185.4 0 0 1 822.77 903.79 C 783.11 924 705.24 924 627.36 924 L 396.64 924 C 318.76 924 240.89 924 201.23 903.79 A 185.4 185.4 0 0 1 120.21 822.77 C 100 783.11 100 705.24 100 627.36 L 100 396.64 C 100 318.76 100 240.89 120.21 201.23 A 185.4 185.4 0 0 1 201.23 120.21 C 240.89 100 318.76 100 396.64 100 Z';
+export const GLYPH_PATH = 'M 288 264 L 548 264 C 656 264 722 302 722 380 C 722 448 670 486 588 496 C 684 506 746 548 746 628 C 746 716 672 760 550 760 L 288 760 L 288 752.5 L 336 752.5 L 336 271.5 L 288 271.5 Z M 484 271.5 L 512 271.5 C 562 271.5 588 312 588 381 C 588 450 560 492 510 492 L 484 492 Z M 484 500 L 514 500 C 570 500 600 546 600 626 C 600 706 568 752.5 512 752.5 L 484 752.5 Z';
+export const MICRO_GLYPH_PATH = 'M 264 228 L 560 228 C 674 228 748 272 748 362 C 748 434 696 478 614 494 C 716 508 774 558 774 644 C 774 740 692 796 558 796 L 264 796 L 264 758 L 328 758 L 328 266 L 264 266 Z M 486 266 L 518 266 C 568 266 596 306 596 370 C 596 434 568 474 516 474 L 486 474 Z M 486 512 L 522 512 C 580 512 612 556 612 634 C 612 712 578 758 518 758 L 486 758 Z';
+export const SLITS = [365, 404, 443].map(x => ({ x, y: 256, width: 12, height: 512 }));
+// The B alone (no badge) occupies this box on the icon grid.
+export const EMBLEM_BOX = { x: 284, y: 256, width: 466, height: 512 };
+// The badge occupies this box on the icon grid.
+export const BADGE_BOX = { x: 100, y: 100, width: 824, height: 824 };

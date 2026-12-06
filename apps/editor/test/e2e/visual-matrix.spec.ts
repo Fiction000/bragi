@@ -218,7 +218,7 @@ for (const viewport of WIDTHS) {
         const put = await fetch(`${app.base}/api/drafts/editing-v1`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: app.origin }, body: json({ state: { markdown, notes: [] }, baseRevision: first.revision }) });
         expect(put.status).toBe(200);
         await page.goto(app.editor);
-        await page.getByRole('button', { name: '直し終えた' }).click();
+        await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
         await expect(page.locator('article.judgment').first()).toBeVisible();
         await proveState(page, errors, 'a2-finish', viewport);
       } finally { await app.close(); }

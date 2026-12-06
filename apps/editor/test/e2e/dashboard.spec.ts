@@ -41,7 +41,7 @@ test('20 the home screen is a read-only queue: the author first, then agents and
     for (const w of got) expect(waits).toContain(w);
     if (got.length) await expect(page.locator(`[data-section="${section}"] .q-count`)).toHaveText(String(got.length));
   }
-  await expect(page.getByRole('heading', { name: /の番/ })).toHaveCSS('color', 'rgb(48, 45, 40)');
+  await expect(page.getByRole('heading', { name: /の番/ })).toHaveCSS('color', 'rgb(43, 39, 35)');
   // Published is one folded line; opening it adds the row at the end and closing hides it again.
   const fold = page.getByRole('button', { name: /^公開済み 1件/ });
   await expect(fold).toHaveAttribute('aria-expanded', 'false');
@@ -73,7 +73,7 @@ test('20 the home screen is a read-only queue: the author first, then agents and
   // The author's turn is on top, and the title is the way in.
   await expect(rows.first()).toHaveAttribute('data-waiting', 'author');
   // No accent colour on the list: links are ink.
-  expect(await stageRow(page, 'editing-sample').locator('a.open').evaluate(el => getComputedStyle(el).color)).toBe('rgb(48, 45, 40)');
+  expect(await stageRow(page, 'editing-sample').locator('a.open').evaluate(el => getComputedStyle(el).color)).toBe('rgb(43, 39, 35)');
   await page.waitForTimeout(500);
   expect(writes).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -180,7 +180,7 @@ test('21 開く opens the run in the existing editor under /r/<key>/, and 一覧
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   // Opening a run reads only; the first request that writes is the person's own edit.
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
   // An article with no editor run has nothing to open.
   await expect(stageRow(page, 'writing-sample').locator('a.open')).toHaveCount(0);
@@ -207,7 +207,7 @@ test('switching runs from the list displays and saves only the selected run', as
   await expect(stageRow(page, 'run-a')).toBeVisible();
   await stageRow(page, 'run-a').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN A ARTICLE ONLY');
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
   await expect(page.locator('.app')).toHaveCount(0);
   await stageRow(page, 'run-b').locator('a.open').click();
@@ -251,11 +251,11 @@ test('browser back from the list restores the prior editor run and its save targ
   await page.goto(origin);
   await stageRow(page, 'run-a').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN A ARTICLE ONLY');
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
   await stageRow(page, 'run-b').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN B ARTICLE ONLY');
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
   await page.goBack();
   await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]+\/$/);
@@ -330,7 +330,7 @@ test('a finish still in flight after switching runs is sent to the run it starte
   await page.getByRole('button', { name: '直し終えた' }).click();
   await expect.poll(() => held).toBe(true);
   page.once('dialog', d => void d.accept());
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await stageRow(page, 'run-b').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN B ARTICLE ONLY');
   releasePut();
@@ -344,7 +344,7 @@ test('cancelling a browser forward keeps the history as it was', async ({ page }
   await page.goto(origin);
   await stageRow(page, 'run-a').locator('a.open').click();
   await expect(page.locator('.ProseMirror')).toContainText('RUN A ARTICLE ONLY');
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
   await page.goBack();
   await expect(page.locator('.ProseMirror')).toContainText('RUN A ARTICLE ONLY');
@@ -366,13 +366,13 @@ test('a failed mode check after leaving a directly opened editor still lets back
   await expect(page.locator('.ProseMirror')).toContainText('合成データ');
   let failed = false;
   await page.route('**/api/mode', route => { if (failed) return route.continue(); failed = true; return route.abort(); });
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
   // The failed check must really have happened on the way to the list.
   expect(failed).toBe(true);
   await page.goBack();
   await expect(page.locator('.ProseMirror')).toContainText('合成データ');
-  await expect(page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ })).toBeVisible();
+  await expect(page.locator('header.top').getByRole('link', { name: /Bragi/ })).toBeVisible();
 });
 
 test('direct editor URL returns to the list when clicking 一覧へ', async ({ page }) => {
@@ -381,9 +381,7 @@ test('direct editor URL returns to the list when clicking 一覧へ', async ({ p
   expect(href).toMatch(/^\/r\/[A-Za-z0-9_-]+\/$/);
   await page.goto(`${origin}${href}`);
   await expect(page.locator('.ProseMirror')).toContainText('合成データ');
-  // The list was never opened, yet the tab still shows how many drafts there are.
-  await expect(page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).locator('.shell-count')).toHaveText(/^\d+$/);
-  await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
 });
 
@@ -392,10 +390,10 @@ test('22 --run alone still opens the editor at /', async ({ page }) => {
   server = await createEditorServer({ run: path.resolve('test/fixtures/run'), port: 0 });
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await expect(page.locator('.ProseMirror')).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ })).toHaveCount(0);
+  await expect(page.locator('header.top').getByRole('link', { name: /Bragi/ })).toHaveCount(0);
 });
 
-test('shell: one tab frame with counts; two tabs and Settings in one top bar on wide screens, two rows on phones with no fixed bar; the editor has one header row with the primary', async ({ page }) => {
+test('shell: one tab frame with counts; two tabs and Settings in one obsidian bar on wide screens, two rows on phones with no fixed bar; the editor has one header row with the primary', async ({ page }) => {
   const { createDecision } = await import('@wle/core');
   const led = await mkdtemp(path.join(os.tmpdir(), 'wle-shell-e2e-'));
   await createDecision(led, { id: 'D-2026-11-16-syn-shell', scope: 'medium', medium: '合成の媒体', kind: 'fact-policy', status: 'active', decided_by: '著者', decided_at: '2026-11-16', source: 'synthetic#Q09', body: '合成：シェル確認用の判断。' });
@@ -410,7 +408,7 @@ test('shell: one tab frame with counts; two tabs and Settings in one top bar on 
     await expect(tabs.getByRole('link', { name: /^判断/ })).toContainText('1');
     const top = await tabs.boundingBox();
     expect(top?.y).toBe(0);
-    expect(top?.height).toBe(56);
+    expect(top?.height).toBe(60);
     const settings = tabs.getByRole('link', { name: '設定' });
     expect(Math.round(((await settings.boundingBox())?.x ?? 0) + ((await settings.boundingBox())?.width ?? 0))).toBeGreaterThanOrEqual(1440 - 140 - 2);
     await tabs.getByRole('link', { name: /^判断/ }).click();
@@ -437,7 +435,7 @@ test('shell: one tab frame with counts; two tabs and Settings in one top bar on 
     expect(box?.height).toBeLessThanOrEqual(61);
     const primary = header.locator('.finish-primary');
     await expect(primary).toBeVisible();
-    expect(await primary.evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(163, 68, 50)');
+    expect(await primary.evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(246, 243, 236)');
     await expect(page.getByRole('button', { name: '直し終えた' })).toHaveCount(1);
     await page.getByRole('button', { name: '編集メニュー' }).click();
     const menu = page.getByRole('navigation', { name: '編集メニュー' });
@@ -447,10 +445,10 @@ test('shell: one tab frame with counts; two tabs and Settings in one top bar on 
     // D-5: the version sits on top of the menu under a small 版 label.
     await expect(menu.locator('.menu-version small')).toHaveText('版');
     expect((await menu.boundingBox())?.width).toBe(340);
-    // Phones: the editor hides the tab bar and the primary moves into the menu.
+    // Phones: the editor has no tab bar; its one masthead keeps the primary and the menu repeats it.
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(tabs).toBeHidden();
-    await expect(primary).toBeHidden();
+    await expect(primary).toBeVisible();
     await expect(menu.getByRole('button', { name: '直し終えた' })).toBeVisible();
     // After 直し終えた every finish button is gone or disabled, including the one under the text.
     await menu.getByRole('button', { name: '直し終えた' }).click();
@@ -506,7 +504,7 @@ test('23 判断台帳: the list shows the decisions, 取り消す asks first, an
     const dialog = page.getByRole('dialog', { name: 'この判断を取り消しますか' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'やめる' })).toBeFocused();
-    expect(await dialog.getByRole('button', { name: '取り消す' }).evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(179, 38, 30)');
+    expect(await dialog.getByRole('button', { name: '取り消す' }).evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(154, 46, 34)');
     // Dismissing the confirmation changes nothing.
     await dialog.getByRole('button', { name: 'やめる' }).click();
     await expect(dialog).toHaveCount(0);
@@ -564,7 +562,7 @@ test('24 判断の候補: the list shows the pending candidates as a band, 採�
     await page.setViewportSize({ width: 1100, height: 700 });
     await page.goto(origin);
     // The old Proposals tab is gone: the nav is two tabs and Settings.
-    await expect(page.locator('.shell-tabs a')).toHaveCount(3);
+    await expect(page.locator('.shell-tabs a')).toHaveCount(4);
     await expect(page.getByRole('link', { name: '判断の候補' })).toHaveCount(0);
     const row = (id: string) => page.locator(`li.cand-row[data-id="${id}"]`);
 

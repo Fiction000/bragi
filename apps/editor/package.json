@@ -12,8 +12,10 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource/bodoni-moda": "^5.3.0",
+    "@fontsource/m-plus-1-code": "^5.3.1",
     "@fontsource/noto-sans-jp": "^5.2.6",
-    "@fontsource/noto-serif-jp": "^5.2.6",
+    "@fontsource/shippori-mincho": "^5.3.0",
     "@tiptap/extension-bold": "^3.13.0",
     "@tiptap/extension-hard-break": "^3.13.0",
     "@tiptap/extension-horizontal-rule": "^3.13.0",
@@ -25,9 +27,9 @@
     "@tiptap/pm": "^3.13.0",
     "@tiptap/react": "^3.13.0",
     "@tiptap/starter-kit": "^3.13.0",
+    "@wle/core": "*",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "@wle/core": "*"
+    "react-dom": "^19.1.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.56.0",

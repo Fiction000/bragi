@@ -75,7 +75,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--paper-elevated);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
   font: var(--text-sm)/1.6 var(--font-sans);
 }
 

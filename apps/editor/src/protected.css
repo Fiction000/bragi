@@ -8,7 +8,6 @@
   background: transparent;
   color: var(--ink);
   font-family: var(--font-sans);
-  transition: border-color 0.15s;
 }
 
 .ProseMirror .protected-plate {
@@ -25,6 +24,11 @@
 .ProseMirror .protected-block.ProseMirror-selectednode,
 .ProseMirror .protected-block.is-editing {
   border-color: var(--ink-muted);
+}
+
+.ProseMirror .protected-block:hover .protected-plate,
+.ProseMirror .protected-block.is-editing .protected-plate {
+  border-color: var(--rule);
 }
 
 .ProseMirror .protected-head {

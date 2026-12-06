@@ -169,3 +169,175 @@
     translate: 0 4px;
   }
 }
+
+/* Fold (fold.tsx): one grid row grows from 0fr to 1fr, or shrinks back, while the content fades. The inner box has no
+   padding, so the row can reach exactly 0px; it clips only while it moves, so focus rings and connector lines show at rest. */
+.fold {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.fold > .fold-inner {
+  min-height: 0;
+}
+
+.fold:is(.is-opening, .is-closing) > .fold-inner {
+  overflow: hidden;
+}
+
+.fold.is-opening {
+  animation: fold-open 220ms var(--ease-out) backwards;
+}
+
+.fold.is-appearing {
+  animation: content-in 200ms var(--ease-out) backwards;
+}
+
+.fold.is-closing {
+  animation: fold-close 220ms var(--ease-out) forwards;
+  pointer-events: none;
+}
+
+@keyframes fold-open {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@keyframes fold-close {
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+/* Content that replaces other content in place (a pill after its card, the ⌘K card's next state) fades in where it rests. */
+@keyframes content-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.review-pill,
+.review-waiting,
+.review-status,
+.inline-request :is(.inline-diff, .inline-busy, .inline-actions, label) {
+  animation: content-in 180ms var(--ease-out) backwards;
+}
+
+.review-pill,
+.review-waiting {
+  animation-duration: 200ms;
+}
+
+/* Accepting a proposal: the new words take a brass wash that fades to the paper, so the eye finds where the text settled. */
+.review-settled {
+  animation: review-settle 700ms var(--ease-out) forwards;
+}
+
+@keyframes review-settle {
+  from {
+    background-color: var(--accent-wash);
+  }
+
+  to {
+    background-color: transparent;
+  }
+}
+
+/* The section under review takes and gives up its waiting tint gradually. */
+.review-layout .ProseMirror > * {
+  transition: background-color var(--dur-mid) var(--ease-out), box-shadow var(--dur-mid) var(--ease-out);
+}
+
+.section-review-trigger {
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
+}
+
+.section-review-trigger:active {
+  scale: 0.985;
+}
+
+/* A proposal and the decision it cites light up together while either is under the pointer or focus. Colour only, no geometry. */
+.review-card {
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.review-card.is-linked {
+  border-color: var(--accent-mark);
+}
+
+.judgments-list li {
+  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.judgments-list li.is-linked {
+  background: var(--accent-wash);
+  box-shadow: calc(-1 * var(--space-2)) 0 0 var(--accent-wash), var(--space-2) 0 0 var(--accent-wash);
+}
+
+.judgments-list li[tabindex]:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.review-btn,
+.review-pill,
+.judgments-chip,
+.inline-actions button,
+.inline-request button[type="submit"],
+.judgment-scope button,
+.judgment-adopt,
+.judgment-reject,
+.judgment-evidence-toggle {
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
+}
+
+:is(.review-btn, .review-pill, .judgments-chip, .inline-actions button, .inline-request button[type="submit"], .judgment-adopt, .judgment-reject):active:not(:disabled) {
+  scale: 0.985;
+}
+
+/* The finish screen settles in: heading, then what changed, then the judgments and the next step, 40ms apart. */
+.completion .completion-column > * {
+  animation: rise-in 240ms var(--ease-out) backwards;
+}
+
+.completion .completion-column > :nth-child(2) { animation-delay: 40ms; }
+.completion .completion-column > :nth-child(3) { animation-delay: 80ms; }
+.completion .completion-column > :nth-child(n + 4) { animation-delay: 120ms; }
+
+/* A judgment taken into the ledger: the card's frame and tone change gradually and the check is drawn. */
+.completion .judgment {
+  transition: border-color var(--dur-mid) var(--ease-out), background-color var(--dur-mid) var(--ease-out), opacity var(--dur-mid) var(--ease-out);
+}
+
+.completion .judgment :is(.judgment-adopted-row, .judgment-done) {
+  animation: content-in 200ms var(--ease-out) backwards;
+}
+
+.judgment-check path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: draw-check 260ms var(--ease-out) 60ms backwards;
+}
+
+@keyframes draw-check {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+/* Kept-as-written blocks: the frame darkens gently, and the raw source fades in when opened for editing. */
+.ProseMirror .protected-block,
+.ProseMirror .protected-plate {
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.ProseMirror .protected-edit {
+  transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.ProseMirror .protected-text {
+  animation: content-in 180ms var(--ease-out) backwards;
+}

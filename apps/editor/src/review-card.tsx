@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { compactSegments } from './finish-summary.mjs';
 import { readableDiff } from './review-diff.mjs';
 import { t } from './i18n';
@@ -29,13 +29,18 @@ export function Diff({ before, after, compact }: { before: string; after: string
 
 const BookIcon = () => <svg className="review-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7.5a2 2 0 0 1 2 2V13H5a2 2 0 0 1-2-2zM3 11a2 2 0 0 1 2-2h7.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
 
-export function ProposalCard({ nodeRef, finding, index, total, position, sectionContent, judgments, busy, notice, focused, onAdopt, onSkip, onAsk, children }: { nodeRef: (node: HTMLElement | null) => void; finding: Finding; index: number; total: number; position: number; sectionContent: string; judgments?: { id: string; statement: string }[]; busy: boolean; notice: string; focused: boolean; onAdopt: () => void; onSkip: (reason: string) => void; onAsk: () => void; children?: React.ReactNode }) {
+// `ghost`: the card is folding away after it was decided or set aside. It keeps its look while it shrinks, but it is no longer
+// a card to find, read out, or press.
+export function ProposalCard({ nodeRef, finding, index, total, position, sectionContent, judgments, busy, notice, focused, ghost = false, linked = false, onLink, onAdopt, onSkip, onAsk, children }: { nodeRef: (node: HTMLElement | null) => void; finding: Finding; index: number; total: number; position: number; sectionContent: string; judgments?: { id: string; statement: string }[]; busy: boolean; notice: string; focused: boolean; ghost?: boolean; linked?: boolean; onLink?: (numbers: number[] | null) => void; onAdopt: () => void; onSkip: (reason: string) => void; onAsk: () => void; children?: React.ReactNode }) {
   const [compare, setCompare] = useState(false);
   const [reason, setReason] = useState('');
   const pair = paragraphPair(sectionContent, finding);
   const decision = effectiveDecision(finding);
   const id = `review-compare-${finding.finding_id}`;
-  return <article className={`review-finding review-card${focused ? ' focused' : ''}`} data-finding-id={finding.finding_id} aria-label={t('review.cardAria', { n: position })} tabIndex={-1} ref={nodeRef}>
+  // A card folding away is no longer under the pointer, whatever the last mouse event said.
+  useEffect(() => { if (ghost) onLink?.(null); }, [ghost, onLink]);
+  const link = ghost ? {} : { onMouseEnter: () => onLink?.([index + 1]), onMouseLeave: () => onLink?.(null), onFocus: () => onLink?.([index + 1]), onBlur: () => onLink?.(null) };
+  return <article className={ghost ? 'review-card-ghost' : `review-finding review-card${focused ? ' focused' : ''}${linked ? ' is-linked' : ''}`} data-finding-id={ghost ? undefined : finding.finding_id} aria-label={ghost ? undefined : t('review.cardAria', { n: position })} aria-hidden={ghost || undefined} inert={ghost} tabIndex={ghost ? undefined : -1} ref={ghost ? undefined : nodeRef} {...link}>
     <header className="review-card-head"><span className="review-card-number" aria-hidden="true">{numberOf(index)}</span><span className="review-card-category">{t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</span><span className="review-card-counter">{t('review.counter', { n: position, total })}</span></header>
     <p className="review-card-reason">{finding.rationale}</p>
     <div className="review-diff" data-compare={compare ? 'paragraph' : 'sentence'}><Diff before={compare ? pair.before : finding.anchor.quote} after={compare ? pair.after : finding.proposal} compact={compare} /></div>
@@ -48,7 +53,7 @@ export function ProposalCard({ nodeRef, finding, index, total, position, section
     </div>
     <input className="review-reason-input" type="text" aria-label={t('review.reasonLabel')} placeholder={t('review.reasonLabel')} value={reason} maxLength={500} onChange={event => setReason(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); onSkip(reason); } }} />
     <button type="button" className="review-btn review-btn-quiet review-ask" disabled={busy} onClick={onAsk}>{t('review.talk')}</button>
-    {children}
+    {!ghost && children}
   </article>;
 }
 

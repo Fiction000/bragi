@@ -99,9 +99,10 @@ test('B-1b waiting: the section is tinted, seconds tick, no hash or running, and
     // Heading through the last paragraph of that section is tinted with --hold; the next section is not.
     const tinted = page.locator('.ProseMirror > .review-section-hold');
     await expect(tinted).toHaveCount(4);
-    const holds = await page.evaluate(() => ({ expected: getComputedStyle(document.documentElement).getPropertyValue('--hold').trim().toUpperCase(), bg: [...document.querySelectorAll('.ProseMirror > .review-section-hold')].map(el => getComputedStyle(el).backgroundColor), next: getComputedStyle(document.querySelector('.ProseMirror > h2')!).backgroundColor }));
+    const holds = await page.evaluate(() => ({ expected: getComputedStyle(document.documentElement).getPropertyValue('--hold').trim().toUpperCase(), next: getComputedStyle(document.querySelector('.ProseMirror > h2')!).backgroundColor }));
     expect(holds.expected).toBe('#F1EAD8');
-    for (const bg of holds.bg) expect(bg).toBe('rgb(241, 234, 216)');
+    // The tint fades in over --dur-mid; read it once it has settled.
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.ProseMirror > .review-section-hold')].map(el => getComputedStyle(el).backgroundColor))).toEqual(Array(4).fill('rgb(241, 234, 216)'));
     expect(holds.next).not.toBe('rgb(241, 234, 216)');
     // Elapsed seconds keep counting.
     const elapsed = page.getByTestId('review-elapsed');
@@ -179,8 +180,8 @@ test('B-1a at 1440: the card stands in the right margin by its paragraph, joined
     await expect(page.locator('.review-stale, .review-card-notice, .review-error, [role="alert"]')).toHaveCount(0);
     await expect(page.getByText('節が更新されています')).toHaveCount(0);
     // The card moved to ②'s sentence.
-    const [secondCard, secondTarget] = await Promise.all([card(page, 'f2').boundingBox(), page.locator('.review-target').boundingBox()]);
-    expect(Math.abs(secondCard!.y - secondTarget!.y)).toBeLessThan(80);
+    // ①'s card folds away above it first, so read the place once the fold has settled.
+    await expect.poll(async () => { const [secondCard, secondTarget] = await Promise.all([card(page, 'f2').boundingBox(), page.locator('.review-target').boundingBox()]); return Math.abs(secondCard!.y - secondTarget!.y) < 80; }).toBe(true);
     // Accept ②, then skip ③ with a reason.
     await card(page, 'f2').getByRole('button', { name: '採る' }).click();
     await expect(page.locator('.ProseMirror')).toContainText('雲の端がちょうど映っています。');

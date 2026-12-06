@@ -510,3 +510,31 @@ test('a section whose review finished with nothing left to decide starts a new r
     await expect.poll(() => app.agent.posts.length).toBe(4);
   } finally { await app.agent.close(); }
 });
+
+test('a section lookup started while a skip is still in flight cannot overwrite the skip when it answers late', async ({ page }) => {
+  const app = await startApp();
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
+    await startReview(page);
+    await expect(card(page, 'f1')).toBeVisible();
+    let releaseSkip!: () => void; const skipGate = new Promise<void>(resolve => { releaseSkip = resolve; });
+    await page.route('**/api/reviews/*/discard?*', async route => { await skipGate; await route.continue(); });
+    // The lookup that the writer's own typing triggers during the skip reads the server before the skip has landed, and is slow.
+    let releaseLookup!: () => void; const lookupGate = new Promise<void>(resolve => { releaseLookup = resolve; });
+    let lookupHeld = false; let lookupRead!: () => void; const lookupSeen = new Promise<void>(resolve => { lookupRead = resolve; });
+    await page.route('**/api/reviews/session?*', async route => {
+      if (lookupHeld) { await route.continue(); return; }
+      lookupHeld = true; const response = await route.fetch(); lookupRead(); await lookupGate; await route.fulfill({ response });
+    });
+    await card(page, 'f1').getByRole('button', { name: '見送る' }).click();
+    await page.locator('.ProseMirror > p').nth(2).click(); await page.keyboard.press('End'); await page.keyboard.type('。');
+    await lookupSeen;
+    releaseSkip();
+    await expect(page.locator('[data-done-action="discarded"], [data-done-action="skipped"]').first()).toBeVisible();
+    releaseLookup();
+    await page.waitForTimeout(700);
+    await expect(page.locator('[data-done-action="discarded"], [data-done-action="skipped"]').first()).toBeVisible();
+    await expect(page.getByText('節が更新されています')).toHaveCount(0);
+    await expect(card(page, 'f1')).toHaveCount(0);
+  } finally { await app.agent.close(); }
+});

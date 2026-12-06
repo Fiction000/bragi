@@ -194,25 +194,21 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     const draft = await current();
     const section = await sectionFor(draft.state, new URL(req.url, `http://${req.headers.host}`).searchParams.get('sectionId'));
     if (!section) return send(res, 404, { error: 'Unknown section' });
-    const id = sessionIdFor(path.basename(runDir), targetId, section);
-    const session = await readReviewSession(runDir, targetId, id);
-    // A cancelled review is gone for good: reading it back would show a failed review instead of letting the writer start a new one.
-    if (session && session.status !== 'discarded') return send(res, 200, { ...(await refresh(session)), stale: session.section_sha !== section.section_sha });
+    // The newest review of this section decides: cancelling it hides every older one instead of letting one reappear.
     const dir = path.join(runDir, '05_final', 'editor', targetId, 'reviews');
-    let prior = null, followed = null;
+    let newest = null;
     try {
       for (const name of await fs.readdir(dir)) {
         if (!name.endsWith('.json') || !/^[a-f0-9]{32}/.test(name)) continue;
         const candidate = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8'));
         if (candidate.section_id !== section.section_id) continue;
-        // A session that followed the writer's own accepted edit is stored under its first id but carries the current revision.
-        if (candidate.section_sha === section.section_sha) { if (candidate.status !== 'discarded' && (!followed || candidate.createdAt > followed.createdAt)) followed = candidate; }
-        // Newest wins even when it was cancelled, so a cancelled review hides the older ones instead of letting one of them reappear.
-        else if (!prior || candidate.createdAt > prior.createdAt) prior = candidate;
+        // A session that followed the writer's own accepted edit keeps its first id but carries the current revision; on a tie the current revision wins.
+        const newer = !newest || candidate.createdAt > newest.createdAt || (candidate.createdAt === newest.createdAt && candidate.section_sha === section.section_sha && newest.section_sha !== section.section_sha);
+        if (newer) newest = candidate;
       }
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    if (followed) return send(res, 200, { ...(await refresh(followed)), stale: false });
-    return send(res, 200, prior && prior.status !== 'discarded' ? { ...(await refresh(prior)), stale: true } : null);
+    if (!newest || newest.status === 'discarded') return send(res, 200, null);
+    return send(res, 200, { ...(await refresh(newest)), stale: newest.section_sha !== section.section_sha });
   }
   if (req.method === 'POST' && apiPath === '/api/reviews/start') {
     const body = await readBody(req), draft = await current();

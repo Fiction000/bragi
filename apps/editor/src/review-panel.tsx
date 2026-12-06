@@ -129,7 +129,6 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   // The card in front: the one chosen, or the next open one after it (so accepting ① moves on to ②), else the first open one.
   const focusedAt = findings.findIndex(finding => finding.finding_id === focusedFinding);
   const active = open.find(finding => finding.finding_id === focusedFinding) ?? open.find(finding => findings.indexOf(finding) > focusedAt) ?? open[0];
-  const hasHeading = (section?.heading ?? '').startsWith('#');
   const hasPreface = sections[0]?.heading === '本文' && !sections[0].heading.startsWith('#');
   useEffect(() => {
     if (!section || !live || stale || live.result?.state !== 'valid') { onAnchors([]); return; }
@@ -212,7 +211,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       if (identity.current.targetId !== target || identity.current.sectionId !== selected.section_id) return;
       if (sectionResponse.revision !== saved.revision || !savedSections.some(item => item.section_id === selected.section_id)) throw new Error(t('review.sectionsChanged'));
       const started = await request('/start', { sectionId: selected.section_id, baseRevision: saved.revision });
-      if (identity.current.targetId === target && identity.current.sectionId === selected.section_id) { setSession(started); setStale(false); setBlocked(new Set()); }
+      if (identity.current.targetId === target && identity.current.sectionId === selected.section_id) { startGen.current += 1; setSession(started); setStale(false); setBlocked(new Set()); }
     } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected.section_id) setError((e as Error).message); }
     finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); }
   };
@@ -228,9 +227,10 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       const result = await request(`/${session!.id}/apply`, { findingId: finding.finding_id });
       // The text was changed on the server even if the writer moved to another section meanwhile; only another draft discards it.
       if (identity.current.targetId !== target) return;
+      startGen.current += 1;
       onApplied(result.markdown, result.revision);
       const updated = await request(`/${session!.id}`);
-      if (identity.current.targetId === target && identity.current.sectionId === selected && updated.id === session!.id) setSession(updated);
+      if (identity.current.targetId === target && identity.current.sectionId === selected && updated.id === session!.id) { startGen.current += 1; setSession(updated); }
     } catch (e) {
       const err = e as Error & { code?: string; scope?: string };
       if (identity.current.targetId === target && identity.current.sectionId === selected) {
@@ -244,18 +244,18 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     const target = targetId, selected = sectionId, sessionId = session!.id;
     if (busy) return;
     startGen.current += 1; const op = ++opGen.current; setBusy(true);
-    try { const data = await request(`/${sessionId}/discard`, { findingId: finding.finding_id, ...(reason.trim() ? { reason: reason.trim() } : {}) }); if (identity.current.targetId === target && identity.current.sectionId === selected) setSession(data); }
+    try { const data = await request(`/${sessionId}/discard`, { findingId: finding.finding_id, ...(reason.trim() ? { reason: reason.trim() } : {}) }); if (identity.current.targetId === target && identity.current.sectionId === selected) { startGen.current += 1; setSession(data); } }
     catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); }
     finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); }
   };
-  const talk = async () => { if (!message.trim()) return; const target = targetId, selected = sectionId, sessionId = session!.id, text = message; startGen.current += 1; const op = ++opGen.current; setBusy(true); setError(''); try { const data = await request(`/${sessionId}/talk`, { message: text }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setSession(data); setMessage(''); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); } };
-  const propose = async (finding: Finding) => { const answer = answers[finding.finding_id] ?? ''; const target = targetId, selected = sectionId, sessionId = session!.id; startGen.current += 1; const op = ++opGen.current; setBusy(true); setError(''); try { await request(`/${sessionId}/propose`, { findingId: finding.finding_id, answer }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setAnswers(current => ({ ...current, [finding.finding_id]: '' })); setSession(await request(`/${sessionId}`)); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); } };
+  const talk = async () => { if (!message.trim()) return; const target = targetId, selected = sectionId, sessionId = session!.id, text = message; startGen.current += 1; const op = ++opGen.current; setBusy(true); setError(''); try { const data = await request(`/${sessionId}/talk`, { message: text }); if (identity.current.targetId === target && identity.current.sectionId === selected) { startGen.current += 1; setSession(data); setMessage(''); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); } };
+  const propose = async (finding: Finding) => { const answer = answers[finding.finding_id] ?? ''; const target = targetId, selected = sectionId, sessionId = session!.id; startGen.current += 1; const op = ++opGen.current; setBusy(true); setError(''); try { await request(`/${sessionId}/propose`, { findingId: finding.finding_id, answer }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setAnswers(current => ({ ...current, [finding.finding_id]: '' })); const fresh = await request(`/${sessionId}`); startGen.current += 1; setSession(fresh); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); } };
   const discardAll = async () => {
     const target = targetId, selected = sectionId, sessionId = session!.id;
     startGen.current += 1; const op = ++opGen.current; setBusy(true); setError('');
     try {
       await request(`/${sessionId}/discard`, { discardAll: true });
-      if (identity.current.targetId === target && identity.current.sectionId === selected) { setSession(null); setStale(false); }
+      if (identity.current.targetId === target && identity.current.sectionId === selected) { startGen.current += 1; setSession(null); setStale(false); }
     } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); }
     finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); }
   };

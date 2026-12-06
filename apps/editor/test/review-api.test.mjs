@@ -277,10 +277,14 @@ test('accepting one proposal of three keeps the other two acceptable; a manual e
     // Real stale protection: the writer edits the quote of a still-open proposal by hand, so applying it is refused.
     quotes = [['Gamma wording.', 'Gamma, rewritten.']];
     const second = await (await api('/api/reviews/start?target=three', { method: 'POST', body: json({ sectionId: reviewSections(saved.state.markdown)[0].section_id, baseRevision: saved.revision }) })).json();
-    await api(`/api/reviews/${second.id}?target=three`);
+    // Cancelling the newest review hides the older settled one too: the lookup never brings it back.
+    assert.equal((await api(`/api/reviews/${second.id}/discard?target=three`, { method: 'POST', body: json({ discardAll: true }) })).status, 200);
+    assert.equal(await (await api(`/api/reviews/session?target=three&sectionId=${reviewSections(saved.state.markdown)[0].section_id}`)).json(), null);
+    const third = await (await api('/api/reviews/start?target=three', { method: 'POST', body: json({ sectionId: reviewSections(saved.state.markdown)[0].section_id, baseRevision: saved.revision }) })).json();
+    await api(`/api/reviews/${third.id}?target=three`);
     const edited = saved.state.markdown.replace('Gamma wording.', 'Gamma wording, edited by hand.');
     await api('/api/drafts/three', { method: 'PUT', body: json({ baseRevision: saved.revision, state: { ...saved.state, markdown: edited } }) });
-    const refused = await api(`/api/reviews/${second.id}/apply?target=three`, { method: 'POST', body: json({ findingId: 'f1' }) });
+    const refused = await api(`/api/reviews/${third.id}/apply?target=three`, { method: 'POST', body: json({ findingId: 'f1' }) });
     assert.equal(refused.status, 409);
     const refusedBody = await refused.json(); assert.equal(refusedBody.code, 'stale', JSON.stringify(refusedBody));
     assert.equal((await (await api('/api/drafts/three')).json()).state.markdown, edited);

@@ -274,20 +274,21 @@ test('13 finish records exact changed and reason counts; unchanged finish report
   const changed = editor().locator('[data-changed="true"]'); await expect(changed).toHaveCount(1); await addReasonToChanged();
   await page.getByLabel('理由').fill('確認した'); await waitSaved();
   await page.getByRole('button', { name: '直し終えた' }).click();
-  await expect(page.getByRole('heading', { name: '確定しました' })).toBeVisible();
-  await expect(page.getByText('編集版を保存しました。元の原稿も残っています。')).toBeVisible();
-  await expect(page.getByText(/変更 1か所・理由 1件/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await expect(page.getByText('直した文章を元のファイルに書き戻しました。元の原稿も残してあります。')).toBeVisible();
+  await expect(page.getByTestId('diff-passage')).toHaveCount(1);
   // D-9: the primary gives way to a plain mark, and the band offers the next version.
   await expect(page.locator('.top .finished-mark')).toHaveText('確定済み');
   await expect(page.locator('.top .finish-primary')).toHaveCount(0);
-  await expect(page.getByText(/次は「市場のひとこと/)).toBeVisible();
-  await expect(page.getByRole('button', { name: '次の原稿を開く' })).toBeVisible();
+  await expect(page.getByText(/「市場のひとこと.*」を開きます。/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '次の記事でこの判断を試す →' })).toBeVisible();
   const record = JSON.parse(await readFile(path.join(run, '05_final/editor/kawazoi/finished.json'), 'utf8'));
   expect(record.changedBlocks).toBe(1); expect(record.notes).toBe(1); expect(record.unchanged).toBe(false);
   await page.getByRole('button', { name: /川沿いの帰り道/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: /市場のひとこと/ }).click();
   await page.getByRole('button', { name: '直し終えた' }).click();
-  await expect(page.getByText(/変更 0か所・理由 0件/)).toBeVisible();
+  await expect(page.getByText('文章は変えずに、直し終えました。')).toBeVisible();
+  await expect(page.getByTestId('diff-passage')).toHaveCount(0);
 });
 
 test('14 desktop and compact screenshots render without horizontal clipping', async () => {
@@ -580,7 +581,7 @@ test('a finish that is answered after another article was opened does not finish
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(page.getByRole('button', { name: '直し終えた' }), 'the article that was opened since is still waiting to be confirmed').toBeEnabled();
   await expect(page.locator('.top .finished-mark')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: '確定しました' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '直し終えました' })).toHaveCount(0);
 });
 
 test('a finish answered after switching away and back to the same article does not finish the reloaded session', async () => {
@@ -607,5 +608,5 @@ test('a finish answered after switching away and back to the same article does n
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(page.getByRole('button', { name: '直し終えた' }), 'the reloaded session of the same article is not finished by the stale response').toBeEnabled();
   await expect(page.locator('.top .finished-mark')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: '確定しました' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '直し終えました' })).toHaveCount(0);
 });

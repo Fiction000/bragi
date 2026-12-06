@@ -444,7 +444,7 @@ test('shell: one tab frame with counts; tabs on top for wide screens and at the 
     await expect(menu.getByRole('button', { name: '直し終えた' })).toBeVisible();
     // After 直し終えた every finish button is gone or disabled, including the one under the text.
     await menu.getByRole('button', { name: '直し終えた' }).click();
-    await expect(page.getByRole('heading', { name: '確定しました' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
     await expect(page.locator('.actions button')).toHaveCount(0);
     await page.getByRole('button', { name: '編集メニュー' }).click();
     await expect(menu.getByRole('button', { name: '直し終えた' })).toBeDisabled();

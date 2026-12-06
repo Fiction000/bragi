@@ -12,6 +12,7 @@ import Connect from './connect';
 import Setup, { type Scope } from './setup';
 import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
+import './tokens.css';
 import './style.css';
 import './shell.css';
 

@@ -58,7 +58,10 @@ const StyledTable = Table.extend({
       content: table.content.map((row, r) => {
         if (lines[r] === undefined) return row;
         const { open, close, cells } = splitLine(lines[r]);
-        return { ...row, attrs: { edges: [open, close] }, content: row.content.map((cell, c) => (cells[c] === undefined ? cell : { ...cell, attrs: { ...cell.attrs, padding: paddingOf(cells[c]) } })) };
+        // Cells past the header's columns have nowhere to live, and a short row has fewer than the header: both are kept.
+        const columns = row.content.length;
+        const layout = { edges: [open, close], ...(cells.length > columns ? { overflow: cells.slice(columns) } : {}), ...(cells.length < columns ? { cells: cells.length } : {}) };
+        return { ...row, attrs: layout, content: row.content.map((cell, c) => (cells[c] === undefined ? cell : { ...cell, attrs: { ...cell.attrs, padding: paddingOf(cells[c]) } })) };
       }),
     };
   },
@@ -73,6 +76,10 @@ const StyledTable = Table.extend({
         // GFM has no merged cells: a span pasted from a web page keeps its text and leaves blanks beside it.
         return [padded(text, cell.attrs?.padding), ...Array((cell.attrs?.colspan ?? 1) - 1).fill('  ')];
       });
+      // A short row ends where it did, unless the cells it left out have been filled in.
+      const short = row.attrs?.cells;
+      if (short !== undefined) while (cells.length > short && !cells.at(-1).trim()) cells.pop();
+      if (row.attrs?.overflow) cells.push(...row.attrs.overflow);
       // Without outer pipes a line of one cell, or an empty edge cell, would stop being a table row.
       const bare = cells.length < 2 || !cells[0].trim() || !cells.at(-1).trim();
       return { cells, open: edges[0] || (bare ? '|' : ''), close: edges[1] || (bare ? '|' : '') };
@@ -85,7 +92,7 @@ const StyledTable = Table.extend({
 
 const Row = TableRow.extend({
   addAttributes() {
-    return { ...this.parent?.(), edges: layoutAttribute };
+    return { ...this.parent?.(), edges: layoutAttribute, overflow: layoutAttribute, cells: layoutAttribute };
   },
 });
 

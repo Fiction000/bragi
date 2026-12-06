@@ -4,12 +4,12 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { getSchema } from '@tiptap/core';
 import { MarkdownManager } from '@tiptap/markdown';
 import { splitFront } from '../server.mjs';
-import { fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, withFileStyle } from '../src/markdown.mjs';
+import { createMarkdownManager, fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, withFileStyle } from '../src/markdown.mjs';
 
 const dir = new URL('./fixtures/corpus/', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('manifest.json', dir), 'utf8'));
 const extensions = markdownExtensions();
-const manager = new MarkdownManager({ extensions });
+const manager = createMarkdownManager(extensions);
 const schema = getSchema(extensions);
 
 // The editor's load and save path: front matter stays with the server, the body goes through the document model.

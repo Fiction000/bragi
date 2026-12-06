@@ -3,7 +3,11 @@ import { Bold } from '@tiptap/extension-bold';
 import { HardBreak } from '@tiptap/extension-hard-break';
 import { HorizontalRule } from '@tiptap/extension-horizontal-rule';
 import { Italic } from '@tiptap/extension-italic';
-import { BulletList } from '@tiptap/extension-list';
+import { BulletList, OrderedList } from '@tiptap/extension-list';
+import { Heading } from '@tiptap/extension-heading';
+import CodeBlock from '@tiptap/extension-code-block';
+import { Link } from '@tiptap/extension-link';
+import { settleEscapes } from './markdown-escape.mjs';
 
 // CommonMark has several spellings for the same thing. Each node and mark keeps the one its file used,
 // so saving an article does not respell it. A null attribute means "written in the editor" and takes the default.
@@ -16,27 +20,105 @@ const kept = (name, data) => ({
   },
 });
 
-const styledList = BulletList.extend({
+// Loose lists keep their blank lines between items, and a nested list keeps the extra indent its file gave it.
+const listLayout = {
   addAttributes() {
-    return { ...this.parent?.(), ...kept('marker', 'data-marker') };
+    return { ...this.parent?.(), ...kept('loose', 'data-loose'), ...kept('lead', 'data-lead') };
+  },
+};
+
+function listAttrs(list, token, attrs = {}) {
+  const lead = /^[ \t]*/.exec(token.raw ?? '')?.[0];
+  return list.type ? { ...list, attrs: { ...list.attrs, ...attrs, ...(token.loose ? { loose: 'true' } : {}), ...(lead ? { lead } : {}) } } : list;
+}
+
+const indented = (text, lead) => (lead ? text.replace(/^(?=.)/gm, lead) : text);
+
+const styledList = BulletList.extend({
+  ...listLayout,
+  addAttributes() {
+    return { ...listLayout.addAttributes.call(this), ...kept('marker', 'data-marker') };
   },
   parseMarkdown: (token, helpers) => {
     const list = BulletList.config.parseMarkdown(token, helpers);
     const marker = /^\s*([*+-])/.exec(token.items?.[0]?.raw ?? '')?.[1];
-    return list.type && marker && marker !== '-' ? { ...list, attrs: { marker } } : list;
+    return listAttrs(list, token, marker && marker !== '-' ? { marker } : {});
   },
 });
 
 // The list item renderer always writes "- " first; a list with another marker swaps it.
 const markedBulletList = styledList.extend({
-  renderMarkdown: (node, helpers) => (node.content ?? []).map((item, index) => helpers.renderChild(item, index).replace(/^-/, node.attrs?.marker || '-')).join('\n'),
+  renderMarkdown: (node, helpers) => indented((node.content ?? []).map((item, index) => helpers.renderChild(item, index).replace(/^-/, node.attrs?.marker || '-')).join(node.attrs?.loose ? '\n\n' : '\n'), node.attrs?.lead),
+});
+
+const styledOrderedList = OrderedList.extend({
+  ...listLayout,
+  parseMarkdown: (token, helpers) => listAttrs(OrderedList.config.parseMarkdown(token, helpers), token),
+  renderMarkdown: (node, helpers) => (node.content ? indented(helpers.renderChildren(node.content, node.attrs?.loose ? '\n\n' : '\n'), node.attrs?.lead) : ''),
+});
+
+// A heading underlined with === or --- keeps its underline.
+const styledHeading = Heading.extend({
+  addAttributes() {
+    return { ...this.parent?.(), ...kept('underline', 'data-underline') };
+  },
+  parseMarkdown: (token, helpers) => {
+    const heading = Heading.config.parseMarkdown.call({ options: { levels: [1, 2, 3, 4, 5, 6] } }, token, helpers);
+    const underline = !/^ {0,3}#/.test(token.raw ?? '') && /^ {0,3}(=+|-+)[ \t]*$/.exec((token.raw ?? '').replace(/\n+$/, '').split('\n').at(-1))?.[0];
+    return underline && heading.type === 'heading' ? { ...heading, attrs: { ...heading.attrs, underline } } : heading;
+  },
+  renderMarkdown: (node, helpers) => {
+    const text = node.content ? helpers.renderChildren(node.content) : '';
+    const underline = node.attrs?.underline;
+    const level = Number(node.attrs?.level ?? 1);
+    return underline && !text.includes('\n') && ((level === 1 && underline.startsWith('=')) || (level === 2 && underline.startsWith('-'))) ? `${text}\n${underline}` : Heading.config.renderMarkdown(node, helpers);
+  },
+});
+
+// A fenced code block keeps the fence it was written with (~~~, or a longer run of backticks).
+export const fenced = Base => Base.extend({
+  addAttributes() {
+    return { ...this.parent?.(), ...kept('fence', 'data-fence') };
+  },
+  parseMarkdown: (token, helpers) => {
+    const block = CodeBlock.config.parseMarkdown(token, helpers);
+    const fence = /^ {0,3}(~{3,}|`{4,})/.exec(token.raw ?? '')?.[1];
+    return fence && block.type ? { ...block, attrs: { ...block.attrs, fence } } : block;
+  },
+  renderMarkdown: (node, helpers) => {
+    const fence = node.attrs?.fence;
+    const body = node.content ? helpers.renderChildren(node.content) : '';
+    if (!fence || body.includes(fence)) return Base.config.renderMarkdown ? Base.config.renderMarkdown(node, helpers) : CodeBlock.config.renderMarkdown(node, helpers);
+    return [`${fence}${node.attrs?.language || ''}`, body, fence].join('\n');
+  },
+});
+
+// A link written bare (https://…) or in angle brackets stays that way while its text is still the address.
+export const styledLink = Link.extend({
+  addAttributes() {
+    return { ...this.parent?.(), ...kept('autolink', 'data-autolink'), wrap: { default: null, rendered: false } };
+  },
+  parseMarkdown: (token, helpers) => {
+    const raw = token.raw ?? '';
+    const autolink = raw.startsWith('<') ? 'angle' : raw && raw === token.text && !raw.startsWith('[') ? 'bare' : undefined;
+    return helpers.applyMark('link', helpers.parseInline(token.tokens || []), { href: token.href, title: token.title || null, ...(autolink ? { autolink } : {}) });
+  },
+  renderMarkdown: (node, helpers) => {
+    const autolink = node.attrs?.autolink;
+    const wrap = node.attrs?.wrap ?? '';
+    const link = autolink === 'bare' ? helpers.renderChildren(node) : autolink === 'angle' ? `<${helpers.renderChildren(node)}>` : Link.config.renderMarkdown(node, helpers);
+    return `${wrap}${link}${[...wrap].reverse().join('')}`;
+  },
 });
 
 const delimited = (Mark, token, standard, alternative) => Mark.extend({
   addAttributes() {
-    return { ...this.parent?.(), ...kept('delimiter', 'data-delimiter') };
+    return { ...this.parent?.(), ...kept('delimiter', 'data-delimiter'), ...kept('outer', 'data-outer') };
   },
-  parseMarkdown: (parsed, helpers) => helpers.applyMark(Mark.name, helpers.parseInline(parsed.tokens || []), parsed.raw?.startsWith(alternative) ? { delimiter: alternative } : undefined),
+  parseMarkdown: (parsed, helpers) => {
+    const attrs = { ...(parsed.raw?.startsWith(alternative) ? { delimiter: alternative } : {}), ...(parsed.tokens?.length === 1 && parsed.tokens[0].type === 'link' ? { outer: 'true' } : {}) };
+    return helpers.applyMark(Mark.name, helpers.parseInline(parsed.tokens || []), Object.keys(attrs).length ? attrs : undefined);
+  },
   markdownTokenName: token,
   renderMarkdown: (node, helpers) => {
     const delimiter = node.attrs?.delimiter === alternative ? alternative : standard;
@@ -81,9 +163,9 @@ const htmlBreak = Extension.create({
   },
 });
 
-export const styledExtensions = [markedBulletList, delimited(Bold, 'strong', '**', '__'), delimited(Italic, 'em', '*', '_'), rule, lineBreak, htmlBreak];
+export const styledExtensions = [markedBulletList, styledOrderedList, styledHeading, delimited(Bold, 'strong', '**', '__'), delimited(Italic, 'em', '*', '_'), rule, lineBreak, htmlBreak];
 
-export const replacedStarterKit = { bulletList: false, bold: false, italic: false, horizontalRule: false, hardBreak: false };
+export const replacedStarterKit = { bulletList: false, orderedList: false, heading: false, link: false, codeBlock: false, bold: false, italic: false, horizontalRule: false, hardBreak: false };
 
 // `_` does not open or close everywhere `*` does: not inside a word, and not against another `_` run. Where an
 // edit leaves one that would not be read back, that run is written with asterisks.
@@ -128,6 +210,15 @@ function readableEmphasis(content, reread) {
   return withAsterisks(content, respelled);
 }
 
+// Bold or italic written around a link goes outside it. The editor keeps the link outermost, so the delimiters
+// move onto the link, which writes them around itself.
+function wrapLink(node) {
+  const outer = node.marks.filter(mark => mark.attrs?.outer);
+  const wrap = outer.map(mark => (mark.type === 'bold' ? mark.attrs?.delimiter ?? '**' : mark.attrs?.delimiter ?? '*')).join('');
+  const marks = node.marks.filter(mark => !outer.includes(mark)).map(mark => (mark.type === 'link' ? { ...mark, attrs: { ...mark.attrs, wrap } } : mark));
+  return { ...node, marks };
+}
+
 // Adjusts a document just before it is written, where a spelling depends on the node's surroundings.
 export function settleStyles(node, reread, { marker = null, inCell = false } = {}) {
   if (node.type === 'bulletList') {
@@ -137,7 +228,8 @@ export function settleStyles(node, reread, { marker = null, inCell = false } = {
   }
   if (node.type === 'tableCell' || node.type === 'tableHeader') inCell = true;
   if (node.type === 'hardBreak' && inCell && !node.attrs?.source?.startsWith('<')) return { ...node, attrs: { ...node.attrs, source: '<br>' } };
+  if (node.type === 'text' && node.marks?.some(mark => mark.attrs?.outer) && node.marks.some(mark => mark.type === 'link')) return wrapLink(node);
   if (!node.content) return node;
   const content = node.content.map(child => settleStyles(child, reread, { marker, inCell }));
-  return { ...node, content: content.some(child => child.type === 'text') ? readableEmphasis(content, reread) : content };
+  return { ...node, content: content.some(child => child.type === 'text') ? settleEscapes(readableEmphasis(content, reread), reread) : content };
 }

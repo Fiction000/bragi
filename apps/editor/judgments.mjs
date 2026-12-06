@@ -149,6 +149,9 @@ export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs
       try {
         const data = JSON.parse(stdout);
         if (data.is_error) return done(reject, new Error(String(data.result ?? 'agent error').slice(0, 300)));
+        const detail = data.result != null && String(data.result).trim() ? `: ${String(data.result).trim()}` : '';
+        if (data.stop_reason === 'refusal') return done(reject, new Error(`Claude CLI refused the request${detail}`.slice(0, 300)));
+        if (typeof data.subtype === 'string' && data.subtype.startsWith('error')) return done(reject, new Error(`Claude CLI error (${data.subtype})${detail}`.slice(0, 300)));
         done(resolve, String(data.result ?? ''));
       } catch { done(reject, new Error('the agent returned something that is not JSON')); }
     });

@@ -373,6 +373,21 @@ npm run smoke:mcp              # register the bundle in a temporary home and ask
 npm run dist                   # an arm64 dmg in apps/desktop/dist, signed ad hoc (no Developer ID, no notarization, no auto-update)
 ```
 
+#### A dmg for distribution
+
+This needs a "Developer ID Application" certificate (in the keychain, or `CSC_LINK` and `CSC_KEY_PASSWORD`) and credentials for Apple's notary service. In `apps/desktop`:
+
+```sh
+npm run dist:signed                                   # Developer ID, hardened runtime, secure timestamp; fails without the certificate
+export BRAGI_NOTARY_PROFILE=<profile>                 # saved once with: xcrun notarytool store-credentials <profile>
+npm run notarize -- dist/Bragi-0.1.0-arm64.dmg        # submit, wait for Accepted, staple, validate
+npm run verify:signed -- dist/Bragi-0.1.0-arm64.dmg   # signatures, ticket, Gatekeeper, and get_context from the mounted app
+```
+
+Instead of a profile, `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` name an App Store Connect API key. `CSC_NAME` picks among several certificates (the name without the "Developer ID Application:" prefix). The ticket is stapled to the dmg only: Gatekeeper looks up the ticket of an app copied out of it online the first time.
+
+`build/entitlements.mac.plist` grants `com.apple.security.cs.allow-jit` and nothing else. V8 cannot start under the hardened runtime without it, in the window or in the MCP server that runs the app as Node (`ELECTRON_RUN_AS_NODE=1`).
+
 ## Licence
 
 MIT, see `LICENSE`.

@@ -10,7 +10,10 @@
     "bundle": "node build.mjs",
     "start": "npm run bundle && electron .",
     "smoke:mcp": "node smoke-mcp.mjs",
-    "dist": "npm run bundle && electron-builder --mac dmg --arm64",
+    "dist": "npm run bundle && electron-builder --config electron-builder.config.mjs --mac dmg --arm64",
+    "dist:signed": "BRAGI_MAC_SIGN=1 npm run dist",
+    "notarize": "node notarize.mjs",
+    "verify:signed": "node verify-signed.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {

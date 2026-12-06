@@ -15,6 +15,7 @@ import Settings from './settings';
 import Setup, { type Scope } from './setup';
 import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
+import { applyTheme, getTheme } from './theme';
 import './style.css';
 import './table.css';
 import './protected.css';
@@ -136,4 +137,6 @@ function Root() {
     {editorRoute && <App key={pathname} onBack={() => navigate('/')} onOpen={navigate} onLedger={ledgerTabs ? () => go('#/ledger') : undefined} onHome={showShell ? go : undefined} />}
   </>;
 }
+// index.html already set data-theme before the first paint; this tells the desktop app's window frame the same choice.
+applyTheme(getTheme());
 createRoot(document.getElementById('root')!).render(<Root />);

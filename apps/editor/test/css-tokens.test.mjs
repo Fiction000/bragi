@@ -139,12 +139,14 @@ test('every var() in the stylesheets and components refers to a defined token', 
   assert.deepEqual([...new Set(undefinedTokens)], [], `undefined tokens:\n${undefinedTokens.join('\n')}`);
 });
 
-test('the shell is an obsidian masthead with a paper-on-obsidian primary and macOS drag regions', () => {
+test('the shell is an obsidian masthead with a paper-on-obsidian primary and macOS-only drag regions', () => {
   const css = stripComments(readCss('shell.css'));
-  assert.match(css, /\.shell-tabs,\s*\.top\s*\{[^}]*height:\s*60px[^}]*background:\s*var\(--accent\)/);
-  assert.match(css, /\.top \.finish-primary\s*\{[^}]*background:\s*var\(--ink-inverse\)[^}]*color:\s*var\(--ink-strong\)/);
+  assert.match(css, /\.shell-tabs,\s*\.top\s*\{[^}]*height:\s*60px[^}]*border-bottom:\s*1px solid var\(--masthead-rule\)[^}]*background:\s*var\(--masthead\)[^}]*color:\s*var\(--on-masthead\)/);
+  assert.match(css, /\.top \.finish-primary\s*\{[^}]*background:\s*var\(--ink-inverse\)[^}]*color:\s*var\(--masthead\)/);
   assert.match(css, /html\[data-desktop-platform="darwin"\] \.shell-tabs,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*padding-left:\s*max\(var\(--frame-pad\),\s*84px\)/);
-  assert.match(css, /-webkit-app-region:\s*drag/);
+  // Only the macOS hidden title bar needs a drag region; Windows and Linux keep their own frame.
+  assert.match(css, /html\[data-desktop-platform="darwin"\] \.shell-tabs,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*-webkit-app-region:\s*drag/);
+  assert.doesNotMatch(css, /html\[data-desktop-platform\]\s+\.(?:shell-tabs|top)\s*\{[^}]*-webkit-app-region:\s*drag/);
   // Floating layers mounted inside the drag region must opt out, or scrolling them would drag the window.
   const noDrag = [...css.matchAll(/([^{}]+)\{[^{}]*-webkit-app-region:\s*no-drag/g)].map(m => m[1]).join(',');
   for (const overlay of ['.mobile-editor-menu', '.judgments-pop', '.diff-legend-popover', '.save-notice', '[role="menu"]', '[role="dialog"]']) {
@@ -152,6 +154,50 @@ test('the shell is an obsidian masthead with a paper-on-obsidian primary and mac
   }
   assert.match(css, /\.top \.diff-legend-trigger:focus-visible,\s*\.top \.judgments-chip:focus-visible\s*\{[^}]*outline-offset:\s*var\(--focus-offset\)/);
   assert.match(css, /-webkit-app-region:\s*no-drag/);
+});
+
+const DARK = {
+  '--masthead': '#110F0D', '--masthead-rule': '#4A433A', '--on-masthead': '#ECE7DE', '--paper': '#1B1815', '--surface': '#24201C', '--sunken': '#161311',
+  '--hold': '#2C261B', '--selection': '#4A3D26', '--accent-soft': '#3A3222', '--accent-wash': '#2A2419', '--border': '#37312A', '--rule': '#4F473E',
+  '--border-strong': '#DBD5CA', '--accent-border': '#3A342D', '--ink-strong': '#ECE7DE', '--ink': '#DBD5CA', '--ink-muted': '#C0B9AC', '--ink-inverse': '#161311',
+  '--on-accent-muted': '#C0B9AC', '--accent': '#ECE7DE', '--accent-hover': '#D6CFC3', '--accent-text': '#E0BC72', '--accent-mark': '#D4AD63', '--danger': '#F5A596',
+};
+
+// The body of the first `{ ... }` block that follows `header` (nested one level for the media query).
+function declarationsAfter(css, header) {
+  const at = css.indexOf(header);
+  assert.ok(at >= 0, `missing ${header}`);
+  const open = css.indexOf('{', at);
+  let depth = 0, end = open;
+  for (; end < css.length; end += 1) { if (css[end] === '{') depth += 1; else if (css[end] === '}' && --depth === 0) break; }
+  return css.slice(open + 1, end);
+}
+const parseDecls = body => new Map([...body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)].map(m => [m[1], m[2].trim()]));
+
+test('tokens.css carries the light masthead tokens in :root', () => {
+  const css = stripComments(readCss(TOKENS_FILE));
+  const root = parseDecls(declarationsAfter(css, ':root {'));
+  assert.equal(root.get('--masthead'), '#1C1916');
+  assert.equal(root.get('--masthead-rule'), '#3A352F');
+  assert.equal(root.get('--on-masthead'), '#F6F3EC');
+});
+
+test('dark tokens: the OS media query and data-theme="dark" declare the same names and values (no drift)', () => {
+  const css = stripComments(readCss(TOKENS_FILE));
+  const mediaBlock = declarationsAfter(css, '@media (prefers-color-scheme: dark)');
+  assert.match(mediaBlock, /:root:not\(\[data-theme="light"\]\)\s*\{/);
+  const fromMedia = parseDecls(declarationsAfter(mediaBlock, ':root:not([data-theme="light"])'));
+  const fromAttr = parseDecls(declarationsAfter(css, ':root[data-theme="dark"]'));
+  assert.equal(fromMedia.size, 28, 'Brand Book 9: 28 tokens, plus color-scheme, is its 29 declarations');
+  assert.deepEqual([...fromAttr.entries()].sort(), [...fromMedia.entries()].sort());
+  for (const [name, hex] of Object.entries(DARK)) assert.equal(fromAttr.get(name)?.toUpperCase(), hex, name);
+  assert.equal(fromAttr.get('--scrim'), 'rgba(0, 0, 0, 0.56)');
+  assert.equal(fromAttr.get('--shadow-md'), '0 12px 32px rgba(0, 0, 0, 0.48)');
+  assert.equal(fromAttr.get('--focus-ring'), '2px solid var(--ink-strong)');
+  assert.equal(fromAttr.get('--focus-ring-inverse'), '2px solid var(--on-masthead)');
+  assert.match(declarationsAfter(css, ':root[data-theme="dark"]'), /color-scheme:\s*dark/);
+  assert.match(mediaBlock, /color-scheme:\s*dark/);
+  assert.match(declarationsAfter(css, ':root[data-theme="light"]'), /color-scheme:\s*light/);
 });
 
 test('no raw hex or rgb/rgba color literals exist outside tokens.css', () => {

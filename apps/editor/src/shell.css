@@ -46,16 +46,21 @@
 }
 
 /* The obsidian masthead: one 60px bar for the list, the Judgments tab, Settings and the editor.
-   Paper-on-obsidian; muted text is --on-accent-muted, the current place is --ink-inverse with a 2px underline. */
+   Paper-on-obsidian in both themes: --masthead is obsidian by day and a deeper obsidian by night, --masthead-rule is the 1px line to the
+   sheet. Inside the bar the "inverse" tokens mean "on the masthead" (at night --ink-inverse is the dark ink of the paper-coloured primary,
+   which would vanish here), muted text is --on-accent-muted and the current place is --ink-inverse with a 2px underline. */
 .shell-tabs,
 .top {
+  --ink-inverse: var(--on-masthead);
+  --accent-border: var(--masthead-rule);
+  --accent-hover: var(--masthead-rule);
   display: flex;
   align-items: center;
   height: 60px;
   padding: 0 var(--frame-pad);
-  border-bottom: 1px solid var(--accent-border);
-  background: var(--accent);
-  color: var(--ink-inverse);
+  border-bottom: 1px solid var(--masthead-rule);
+  background: var(--masthead);
+  color: var(--on-masthead);
 }
 
 /* The macOS desktop app hides its title bar: the masthead is the title bar, and the traffic lights sit at its left.
@@ -65,8 +70,8 @@ html[data-desktop-platform="darwin"] .top {
   padding-left: max(var(--frame-pad), 84px);
 }
 
-html[data-desktop-platform] .shell-tabs,
-html[data-desktop-platform] .top {
+html[data-desktop-platform="darwin"] .shell-tabs,
+html[data-desktop-platform="darwin"] .top {
   -webkit-app-region: drag;
 }
 
@@ -243,12 +248,12 @@ a.masthead-brand:focus-visible {
   flex: none;
   background: var(--ink-inverse);
   border-color: var(--ink-inverse);
-  color: var(--ink-strong);
+  color: var(--masthead);
 }
 
 .top .finish-primary:hover:not(:disabled) {
-  background: var(--accent-wash);
-  border-color: var(--accent-wash);
+  background: var(--on-accent-muted);
+  border-color: var(--on-accent-muted);
 }
 
 .top .mobile-menu-trigger[aria-expanded="true"] {

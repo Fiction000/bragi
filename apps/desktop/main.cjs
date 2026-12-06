@@ -1,10 +1,11 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, session, shell, utilityProcess } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell, utilityProcess } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { startServer } = require('./server-process.cjs');
 const { windowChrome } = require('./window-chrome.cjs');
+const { applyThemeSource } = require('./theme-source.cjs');
 
 const RESTART_URL = 'bragi-desktop://restart';
 const serverEntry = app.isPackaged ? path.join(process.resourcesPath, 'server', 'server.mjs') : path.join(__dirname, 'bundle', 'server.mjs');
@@ -98,6 +99,12 @@ function createWindow() {
 }
 
 const fromOurPage = event => Boolean(origin) && windowAlive() && event.senderFrame?.url.startsWith(origin + '/');
+
+// The page's appearance choice reaches the window frame (title bar, traffic lights, native menus); anything but the three modes is refused.
+ipcMain.handle('bragi:set-theme-source', (event, mode) => {
+  if (!fromOurPage(event)) return false;
+  return applyThemeSource(nativeTheme, mode);
+});
 
 ipcMain.handle('bragi:choose-folder', async event => {
   if (!fromOurPage(event)) return null;

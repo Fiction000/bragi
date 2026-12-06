@@ -2,8 +2,9 @@
 .cand {
   margin: 0 0 var(--space-5);
   padding: var(--space-4) var(--space-5);
-  border-radius: var(--radius-md);
-  background: var(--paper-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   color: var(--ink);
 }
 
@@ -18,6 +19,9 @@
 }
 
 .cand-head h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
   font: 500 var(--text-sm)/1.6 var(--font-sans);
   min-width: 0;
@@ -105,9 +109,9 @@
 .cand button.cand-skip {
   min-height: 40px;
   padding: 0 18px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: var(--paper-elevated);
+  background: var(--surface);
   color: var(--ink);
   font: var(--text-sm) var(--font-sans);
   white-space: nowrap;
@@ -121,7 +125,7 @@
 }
 
 .cand button.cand-adopt:hover:not(:disabled) {
-  border-color: var(--border-strong);
+  background: var(--sunken);
 }
 
 .cand button.cand-skip:hover:not(:disabled) {
@@ -148,6 +152,11 @@
 .cand-result {
   color: var(--ink-muted);
   font: var(--text-sm)/1.5 var(--font-sans);
+}
+
+/* The banner says where only the writer's choice enters the ledger, once, right-aligned under the rows. */
+.cand .cand-note-foot {
+  margin: var(--space-2) 0 0;
 }
 
 /* On the Judgments tab the queue is the first thing, above the ledger it feeds. */
@@ -179,7 +188,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  color: var(--accent);
+  color: var(--accent-text);
   font: var(--text-sm) var(--font-sans);
   text-decoration: none;
   white-space: nowrap;

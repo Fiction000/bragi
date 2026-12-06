@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Markdown, kindLabel, scopeLabel } from './ledger';
 import ConfirmDialog, { shortSource } from './confirm-dialog';
 import { t } from './i18n';
+import { ThreeStrings } from './brand-mark';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import './candidates.css';
 
@@ -113,8 +114,8 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
   const full = variant === 'section';
   return <section className={`cand cand-${variant}`} aria-labelledby={`cand-title-${variant}`} data-count={count}>
     <header className="cand-head">
-      <h2 id={`cand-title-${variant}`} ref={heading} tabIndex={-1}>{t(count > 0 ? 'queue.title' : 'queue.resolved.title', { n: count })}</h2>
-      <p className="cand-note">{t('queue.note')}</p>
+      <h2 id={`cand-title-${variant}`} ref={heading} tabIndex={-1}><ThreeStrings className="cand-strings" height={13} />{t(count > 0 ? 'queue.title' : 'queue.resolved.title', { n: count })}</h2>
+      {full && <p className="cand-note">{t('queue.note')}</p>}
     </header>
     {error && <p role="alert" className="dash-error">{error}</p>}
     {failure && <LoadError what={t('proposals.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} />}
@@ -132,11 +133,12 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
         </div>
       </li>;
     })}</ul>
+    {!full && <p className="cand-note cand-note-foot">{t('queue.note')}</p>}
     {asking && <ConfirmDialog busy={busy}
       title={t(asking.action === 'adopt' ? 'proposals.confirmAdoptTitle' : 'proposals.confirmRejectTitle')}
       confirm={t(asking.action === 'adopt' ? 'action.adopt' : 'queue.skip')}
       quote={<Markdown text={asking.p.body.split(/\n\s*\n/)[0]} />}
-      meta={`${scopeLabel(asking.p.meta)} · ${kindLabel(asking.p.meta.kind)} · ${asking.p.meta.proposed_at} ${asking.p.meta.proposed_by}`}
+      meta={[scopeLabel(asking.p.meta), kindLabel(asking.p.meta.kind), `${asking.p.meta.proposed_at} ${asking.p.meta.proposed_by}`].join(t('sep'))}
       note={t(asking.action === 'adopt' ? 'proposals.confirmAdoptNote' : 'proposals.confirmRejectNote')}
       onCancel={() => setAsking(null)} onConfirm={() => void resolve(asking.p, asking.action)} />}
   </section>;

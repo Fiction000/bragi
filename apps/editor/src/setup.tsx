@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getLang, t, type MessageKey } from './i18n';
+import { BrandEmblem, BrandMicroMark, ThreeStrings } from './brand-mark';
 import './setup.css';
 
 type Kind = 'obsidian' | 'github' | 'folder';
@@ -28,7 +29,6 @@ const CARD_ICONS: Partial<Record<Kind, ReactNode>> = {
 };
 
 const bump = (id: string) => { try { localStorage.setItem(`bragi.soon.${id}`, String(Number(localStorage.getItem(`bragi.soon.${id}`) ?? 0) + 1)); } catch { /* the count is only a note to ourselves */ } };
-const homeShort = (p: string, home: string) => (home && p.startsWith(home) ? `~${p.slice(home.length)}` : p);
 // A server code the screen has words for is shown in the writer's language; anything else shows the server's own sentence.
 const reason = (body: { code?: string; error?: string }, status: number) => {
   const key = `setup.err.${body.code}` as MessageKey;
@@ -221,9 +221,17 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     return null;
   };
 
+  // Wide screens: an obsidian panel with the mark on the left and the steps on the paper at the right. Narrow screens drop the panel
+  // for a compact obsidian bar (the micro-mark, the name and "1 / 3").
   return <div className="setup">
+    <aside className="setup-panel" aria-label="Bragi">
+      <BrandEmblem className="setup-panel-emblem" size={212} tone="paper" />
+      <p className="setup-panel-word">Bragi</p>
+      <p className="setup-panel-tagline">{t('setup.brand.tagline')}</p>
+    </aside>
+    <div className="setup-pane">
     <header className="setup-top">
-      <span className="setup-brand">Bragi</span>
+      <span className="setup-brand"><BrandMicroMark size={24} onDark />Bragi</span>
       {!rescope && <span className="setup-stepof">{t('setup.stepOf', { n: stepIndex + 1 })}<strong>{t(`setup.step.${step}` as MessageKey)}</strong></span>}
       {!rescope && <div className="setup-progress" aria-hidden="true">{STEPS.map((s, i) => <span key={s} className={i <= stepIndex ? 'on' : ''} />)}</div>}
       {!rescope && <nav aria-label={t('setup.steps')}><ol>{STEPS.map((s, i) => <li key={s} aria-current={i === stepIndex ? 'step' : undefined} className={i === stepIndex ? 'now' : i < stepIndex ? 'done' : ''}>
@@ -231,10 +239,13 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     </header>
     <main className="setup-body">
       {step === 'where' && <>
+        <BrandEmblem className="setup-body-emblem" size={64} tone="ink" />
         <h1>{t('setup.where.title')}</h1>
+        <p className="setup-sub">{t('setup.where.sub')}</p>
         <button type="button" className="setup-sample-card" onClick={goSample} disabled={busy}>
+          <ThreeStrings className="setup-sample-strings" height={36} />
           <span className="setup-sample-text"><strong>{t('setup.sample.link')}</strong><span>{t('setup.sample.note')}</span></span>
-          <span className="setup-sample-go" aria-hidden="true">›</span>
+          <span className="setup-sample-go" aria-hidden="true">→</span>
         </button>
         <p className="setup-own">{t('setup.sample.heading')}</p>
         <div className="setup-cards" role="radiogroup" aria-label={t('setup.sample.heading')}>
@@ -257,7 +268,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
       </>}
       {step === 'scope' && info && <>
         <h1>{kind === 'github' ? t('setup.github.title') : kind === 'folder' ? (info.over ? t('setup.over.title') : t('setup.folder.title')) : t('setup.obsidian.title')}</h1>
-        <p className="setup-where"><span className="setup-path-text" title={info.root}>{homeShort(info.root, facts.home)}</span>
+        <p className="setup-where"><span className="setup-vault"><span className="setup-vault-label">{t(`setup.where.chosen.${kind}` as MessageKey)}</span><strong className="setup-vault-name">{info.name}</strong></span>
           {!rescope && <button type="button" className="setup-link small" disabled={busy} onClick={() => { if (!busyRef.current) { if (canPick) void chooseAndInspect(kind); else setStep('where'); } }}>{t('setup.change')}</button>}
           {kind === 'folder' && info.over && <span className="setup-pill">{t('setup.over.exceeds')}</span>}</p>
         {kind === 'github' && info.git.repo && <p className="setup-git"><span className="setup-git-label">{t('setup.git.label')}</span><span>{info.git.name}</span><span className="setup-git-branch">{info.git.branch ? t('setup.git.branch', { branch: info.git.branch }) : t('setup.git.detached')}</span></p>}
@@ -307,5 +318,6 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
       {(step !== 'where' || rescope) && <button type="button" className="setup-back" onClick={back} disabled={busy}>‹ {t('setup.back')}</button>}
       <div className="setup-foot-body"><div className="setup-foot-note" aria-live="polite">{footNote()}</div><button type="button" className="setup-go" disabled={primary.disabled} onClick={primary.run}>{primary.label}</button></div>
     </footer>
+    </div>
   </div>;
 }

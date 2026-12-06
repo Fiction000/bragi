@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('bragiDesktop', {
   platform: process.platform,
   chooseFolder: () => ipcRenderer.invoke('bragi:choose-folder'),
   revealWorkspace: () => ipcRenderer.invoke('bragi:reveal-workspace'),
+  setThemeSource: mode => ipcRenderer.invoke('bragi:set-theme-source', mode),
   revealActivityLog: () => ipcRenderer.invoke('bragi:reveal-activity-log'),
 });
 

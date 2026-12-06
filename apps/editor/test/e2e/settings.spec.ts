@@ -226,7 +226,7 @@ for (const lang of ['ja', 'en'] as const) {
       const other = lang === 'ja' ? 'English' : '日本語', otherDict = (lang === 'ja' ? en : ja) as Record<string, any>;
       const group = page.getByRole('radiogroup', { name: d['settings.lang.title'] });
       await expect(group.getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' })).toHaveAttribute('aria-checked', 'true');
-      await expect(group.getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' })).toHaveCSS('background-color', 'rgb(43, 39, 35)');
+      await expect(group.getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' })).toHaveCSS('background-color', 'rgb(28, 25, 22)');
       await group.getByRole('radio', { name: other }).click();
       await expect(page.getByRole('heading', { level: 1, name: otherDict['settings.title'] })).toBeVisible();
       await expect(page).toHaveURL(/#\/settings$/);
@@ -236,7 +236,7 @@ for (const lang of ['ja', 'en'] as const) {
       await page.goto(`${origin}/#/settings`);
       await page.reload();
       await expect(page.getByRole('heading', { level: 1, name: otherDict['settings.title'] })).toBeVisible();
-      await page.getByRole('radiogroup').last().getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' }).click();
+      await page.getByRole('radiogroup', { name: otherDict['settings.lang.title'] }).getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' }).click();
       await expect(page.getByRole('heading', { level: 1, name: d['settings.title'] })).toBeVisible();
     });
   });
@@ -255,9 +255,9 @@ test.describe('layout', () => {
       const h1 = await page.locator('main.settings h1').boundingBox();
       const main = await page.locator('main.settings').boundingBox();
       expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).fontSize)).toBe('30px');
-      expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).borderBottomColor)).toBe('rgb(43, 39, 35)');
+      expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).borderBottomColor)).toBe('rgb(28, 25, 22)');
       const rows = page.locator('.settings-row');
-      expect(await rows.count()).toBe(5);
+      expect(await rows.count()).toBe(6);
       if (width === 1440) {
         // 800px column, centred, with the label 180px wide on the left.
         const column = await page.locator('main.settings').evaluate(e => { const s = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); });
@@ -285,7 +285,7 @@ test.describe('server mode', () => {
     await page.goto(`${origin}/#/settings`);
     await expect(page.getByRole('heading', { level: 1, name: ja['settings.title'] })).toBeVisible();
     await expect(page.getByTestId('settings-workspace')).toBeVisible();
-    await expect(page.locator('.settings-row')).toHaveCount(2);
+    await expect(page.locator('.settings-row')).toHaveCount(3);
     await expect(page.getByRole('button', { name: ja['dash.scope.change'] })).toHaveCount(0);
     await expect(page.getByRole('button', { name: ja['settings.reveal'] })).toHaveCount(0);
     await expect(page.getByText(ja['settings.mcp.title'])).toHaveCount(0);

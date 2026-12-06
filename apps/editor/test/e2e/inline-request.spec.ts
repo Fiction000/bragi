@@ -325,8 +325,8 @@ test('selecting across two paragraphs opens ⌘K under the selection, shows per-
     expect(Math.abs(geometry.gap - 10)).toBeLessThanOrEqual(2);
     expect(Math.abs(geometry.cardLeft - geometry.columnLeft)).toBeLessThanOrEqual(1);
     expect(geometry.width).toBeLessThanOrEqual(640);
-    expect(geometry.selectionVar.toLowerCase()).toBe('#ead5cb');
-    expect(geometry.background).toBe('rgb(234, 213, 203)');
+    expect(geometry.selectionVar.toLowerCase()).toBe('#e7ddc8');
+    expect(geometry.background).toBe('rgb(231, 221, 200)');
     await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く、言い切りで');
     await page.getByRole('button', { name: '送る' }).click();
     await expect.poll(() => app.posts.length).toBe(1);

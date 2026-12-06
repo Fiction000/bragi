@@ -46,18 +46,18 @@ async function propose(slug: string, body: string, over: Record<string, unknown>
 }
 const titleSlug = async (page: Page, title: string) => (await (await page.request.get(`${origin}/api/dashboard`)).json()).drafts.find((d: any) => d.title === title).slug as string;
 
-test('two tabs and Settings: one 56px bar on a wide screen, two rows on 390 with no fixed bar over Drafts, Judgments or Settings', async ({ page }) => {
+test('two tabs and Settings: one 60px obsidian bar on a wide screen, two rows on 390 with no fixed bar over Drafts, Judgments or Settings', async ({ page }) => {
   await start();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
   const nav = page.getByRole('navigation', { name: 'Bragi' });
-  await expect(nav.getByRole('link')).toHaveText([/^下書き\s*2$/, /^判断\s*0$/, /設定/]);
+  await expect(nav.getByRole('link')).toHaveText([/Bragi/, /^下書き\s*2$/, /^判断\s*0$/, /設定/]);
   await expect(page.getByRole('link', { name: '判断の候補' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'エージェント連携' })).toHaveCount(0);
-  expect((await nav.boundingBox())?.height).toBe(56);
+  expect((await nav.boundingBox())?.height).toBe(60);
   await expect(nav.getByRole('link', { name: /^下書き/ })).toHaveAttribute('aria-current', 'page');
-  // The active tab has a 2px ink rule; Settings sits at the right edge of the frame.
-  expect(await nav.getByRole('link', { name: /^下書き/ }).evaluate(el => getComputedStyle(el).boxShadow)).toContain('rgb(48, 45, 40)');
+  // The active tab has a 2px paper rule on the obsidian bar; Settings sits at the right edge of the frame.
+  expect(await nav.getByRole('link', { name: /^下書き/ }).evaluate(el => getComputedStyle(el).boxShadow)).toContain('rgb(246, 243, 236)');
   // Two candidates waiting, as in Figma A-1: the band is drawn in the screenshots below.
   const slug = await titleSlug(page, '夜の鉄道を読む');
   await propose('no-hedging', '伝聞の語尾（らしい・ようだ）で主張をぼかさない', { draft: slug });
@@ -72,7 +72,7 @@ test('two tabs and Settings: one 56px bar on a wide screen, two rows on 390 with
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [hash, shot] of [['', 'drafts-390'], ['#/ledger', 'ledger-390'], ['#/settings', 'settings-390']] as const) {
     await page.goto(`${origin}/${hash}`);
-    await expect(nav.getByRole('link')).toHaveCount(3);
+    await expect(nav.getByRole('link')).toHaveCount(4);
     const bar = await nav.boundingBox();
     expect([bar!.y, Math.round(bar!.height)]).toEqual([0, 97]);
     const [a, b, c] = await Promise.all(['下書き', '判断', '設定'].map(n => nav.getByRole('link', { name: new RegExp(`^${n}`) }).boundingBox()));
@@ -279,7 +279,7 @@ test('returning from an article re-reads the candidates: one made while the edit
   await propose('made-in-editor', expected, { draft: slug });
   for (const back of ['link', 'tab', 'history'] as const) {
     if (back === 'link') { await page.getByRole('button', { name: '編集メニュー' }).click(); await page.getByRole('navigation', { name: '編集メニュー' }).getByRole('link', { name: '一覧へ' }).click(); }
-    else if (back === 'tab') await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+    else if (back === 'tab') await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
     else { await page.goBack(); }
     await expect(page.locator('.cand-banner li.cand-row')).toHaveCount(1);
     await expect(page.locator('.cand-banner .cand-statement')).toHaveText(expected);

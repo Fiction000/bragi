@@ -1,6 +1,9 @@
 import './tokens.css';
-import '@fontsource/noto-serif-jp/400.css';
-import '@fontsource/noto-serif-jp/500.css';
+import '@fontsource/bodoni-moda/500.css';
+import '@fontsource/shippori-mincho/400.css';
+import '@fontsource/shippori-mincho/500.css';
+import '@fontsource/shippori-mincho/600.css';
+import '@fontsource/m-plus-1-code/400.css';
 import '@fontsource/noto-sans-jp/400.css';
 import '@fontsource/noto-sans-jp/500.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -15,6 +18,7 @@ import { confirmLeave, updateApiBase } from './base';
 import './style.css';
 import './table.css';
 import './protected.css';
+import './brand-mark.css';
 import './shell.css';
 
 // A run opened from the list (/r/<key>/) is the editor. At / the list shows when the server has a drafts folder;
@@ -121,7 +125,7 @@ function Root() {
   if (rescope && !editorRoute) return <Setup rescope={rescope} onCancel={() => setRescope(null)} onDone={() => { setRescope(null); setRefresh(n => n + 1); }} />;
   if (setup && !editorRoute) return <Setup onDone={() => { setSetup(false); setDashboard(undefined); }} />;
   if (dashboard === false && !editorRoute) return <App />;
-  const shell = showShell && <Shell current={editorRoute ? null : tabOf(page)} counts={counts} ledger={ledgerTabs} inEditor={editorRoute} go={go} />;
+  const shell = showShell && !editorRoute && <Shell current={tabOf(page)} counts={counts} ledger={ledgerTabs} go={go} />;
   if (dashboard && !editorRoute && (page === '#/ledger' || page === '#/proposals')) return <>{shell}<Ledger onChanged={refreshCounts} focusCandidates={focusCandidates || page === '#/proposals'} /></>;
   // `mcp` is set exactly when this is the desktop app with a folder chosen: the parts of Settings that change this machine are drawn only then.
   // (#/connect is replaced by #/settings in an effect; it draws Settings meanwhile so the list never flashes.)
@@ -129,7 +133,7 @@ function Root() {
   return <>
     {shell}
     {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} active={!editorRoute} onOpen={navigate} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} candidates={ledger} onJudgmentsChanged={refreshCounts} /></div>}
-    {editorRoute && <App key={pathname} onBack={() => navigate('/')} onOpen={navigate} onLedger={ledgerTabs ? () => go('#/ledger') : undefined} />}
+    {editorRoute && <App key={pathname} onBack={() => navigate('/')} onOpen={navigate} onLedger={ledgerTabs ? () => go('#/ledger') : undefined} onHome={showShell ? go : undefined} />}
   </>;
 }
 createRoot(document.getElementById('root')!).render(<Root />);

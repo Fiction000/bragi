@@ -1,0 +1,91 @@
+/* The 4C brand marks: lockup and three strings (Brand Book 3 and 5). */
+.brand-lockup {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 9px;
+  font: 500 26px/1 var(--font-display);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.brand-lockup.tone-paper {
+  color: var(--ink-inverse);
+}
+
+.brand-lockup.tone-ink {
+  color: var(--ink-strong);
+}
+
+.brand-lockup-emblem,
+.brand-lockup-micro {
+  flex: none;
+  align-self: center;
+}
+
+.brand-lockup-micro {
+  display: none;
+}
+
+.brand-lockup.is-compact .brand-lockup-micro {
+  display: block;
+}
+
+@media (max-width: 640px) {
+  .brand-lockup {
+    font-size: 20px;
+    gap: 8px;
+  }
+
+  .brand-lockup-emblem {
+    display: none;
+  }
+
+  .brand-lockup-micro {
+    display: block;
+  }
+}
+
+.three-strings {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 3px;
+  flex: none;
+  color: var(--ink);
+}
+
+.three-strings i {
+  display: block;
+  width: 1px;
+  background: currentColor;
+  opacity: 0.6;
+}
+
+.three-strings.is-animated i {
+  animation: three-strings-wait 1.2s ease-in-out infinite;
+}
+
+.three-strings.is-animated i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.three-strings.is-animated i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes three-strings-wait {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+
+  40% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .three-strings.is-animated i {
+    animation: none;
+    opacity: 0.6;
+  }
+}

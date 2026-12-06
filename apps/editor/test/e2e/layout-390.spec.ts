@@ -218,7 +218,7 @@ test('390px editor keeps symmetric gutters and plus-layer inside viewport', asyn
       borderBottomColor: getComputedStyle(el).borderBottomColor,
     }));
     expect(noteFocus.outlineStyle).toBe('none');
-    expect(noteFocus.borderBottomColor).toBe('rgb(48, 45, 40)');
+    expect(noteFocus.borderBottomColor).toBe('rgb(28, 25, 22)');
   } finally {
     await new Promise<void>(resolve => runServer.close(() => resolve()));
     await rm(runTmp, { recursive: true, force: true });
@@ -259,7 +259,7 @@ test('keyboard focus uses the unified ink ring on light surfaces and high-contra
   }));
   expect(summaryFocus.matches).toBe(true);
   expect(summaryFocus.outlineStyle).toBe('solid');
-  expect(summaryFocus.outlineColor).toBe('rgb(48, 45, 40)');
+  expect(summaryFocus.outlineColor).toBe('rgb(43, 39, 35)');
 
   await page.getByRole('link', { name: /下書き/ }).click();
   await page.getByText('Bragi へようこそ').first().click();
@@ -276,7 +276,7 @@ test('keyboard focus uses the unified ink ring on light surfaces and high-contra
   }));
   expect(inputFocus.matches).toBe(true);
   expect(inputFocus.outlineStyle).toBe('solid');
-  expect(inputFocus.outlineColor).toBe('rgb(48, 45, 40)');
+  expect(inputFocus.outlineColor).toBe('rgb(43, 39, 35)');
 
   // Verify dark-surface toolbar buttons receive a light focus ring distinct from their dark container background.
   await page.keyboard.press('Escape');
@@ -298,5 +298,5 @@ test('keyboard focus uses the unified ink ring on light surfaces and high-contra
   expect(darkFocus.matches).toBe(true);
   expect(darkFocus.outlineStyle).toBe('solid');
   expect(darkFocus.outlineColor).not.toBe(darkFocus.barBg);
-  expect(darkFocus.outlineColor).toBe('rgb(247, 244, 237)');
+  expect(darkFocus.outlineColor).toBe('rgb(246, 243, 236)');
 });

@@ -1,47 +1,55 @@
 /* Design tokens and Hallmark Floor defaults for Bragi. */
 :root {
-  /* Paper surfaces */
-  --paper: #F7F4ED;
-  --paper-elevated: #FCFAF6;
-  --paper-hover: #F1ECE2;
-  --paper-muted: #EFE9DD;
-  --sunken: #F1ECE2;
-  --selection: #EAD5CB;
+  /* Paper surfaces (Brand Book 5) */
+  --paper: #F6F3EC;
+  --surface: #FBF9F4;
+  --sunken: #EEE9DE;
+  /* Aliases kept until the list, settings and review screens move to --surface / --sunken (Brand PR 2 and 3). */
+  --paper-elevated: var(--surface);
+  --paper-muted: var(--sunken);
+  --paper-hover: var(--sunken);
+  /* The section a review is working on right now */
+  --hold: #F1EAD8;
+  --selection: #E7DDC8;
 
   /* Ink */
-  --ink: #302D28;
-  --ink-strong: #1A1815;
-  --ink-muted: #746E64;
-  --ink-inverse: #FFFFFF;
+  --ink: #2B2723;
+  --ink-strong: #1C1916;
+  --ink-muted: #655F55;
+  --ink-inverse: #F6F3EC;
 
-  /* Borders */
-  --border: #D8D1C5;
-  --border-strong: #302D28;
+  /* Borders and rules */
+  --border: #D9D3C7;
+  --rule: #BFB8AB;
+  --border-strong: #1C1916;
 
-  /* Accent and semantic */
-  --accent: #A34432;
-  --accent-hover: #8E3A2A;
-  --accent-soft: #E8D5CA;
-  --accent-wash: #F6E8E2;
-  /* The section a review is working on right now */
-  --hold: #F2EAD6;
-  --danger: #B3261E;
+  /* Accent: obsidian ink is the primary action; burnished brass is the only other colour */
+  --accent: #1C1916;
+  --accent-hover: #3A352F;
+  --accent-soft: #E7DDC8;
+  --accent-wash: #F2EAD9;
+  --accent-text: #7A5A24;
+  --accent-mark: #8B672D;
+  --accent-border: #3A352F;
+  --on-accent-muted: #D2CBBF;
+  --danger: #9A2E22;
 
-  /* Overlays and elevation */
-  --scrim: rgba(48, 45, 40, 0.28);
-  --shadow-sm: 0 6px 20px rgba(48, 45, 40, 0.10);
-  --shadow-md: 0 12px 36px rgba(48, 45, 40, 0.16);
+  /* Overlays and elevation: paper surfaces are flat; only floating layers (menus, dialogs, search) lift. */
+  --scrim: rgba(28, 25, 22, 0.28);
+  --shadow-sm: none;
+  --shadow-md: 0 12px 32px rgba(28, 25, 22, 0.14);
 
-  /* Typography (5-step scale; body prose stays at 17px serif) */
-  --font-sans: 'Noto Sans JP', sans-serif;
-  --font-serif: 'Noto Serif JP', serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Typography (5-step UI scale; body prose stays at 17px serif) */
+  --font-display: 'Bodoni Moda', 'Shippori Mincho', serif;
+  --font-serif: 'Shippori Mincho', 'Hiragino Mincho ProN', serif;
+  --font-sans: 'Noto Sans JP', system-ui, sans-serif;
+  --font-mono: 'M PLUS 1 Code', ui-monospace, Menlo, monospace;
   --text-xs: 12px;
   --text-sm: 14px;
   --text-base: 17px;
-  --text-lg: 20px;
-  --text-xl: 26px;
-  --text-2xl: 30px;
+  --text-lg: 22px;
+  --text-xl: 30px;
+  --text-2xl: var(--text-xl);
 
   /* Spacing (6-step scale) */
   --space-1: 4px;
@@ -52,12 +60,12 @@
   --space-6: 40px;
 
   /* Radii (2 steps) */
-  --radius-sm: 4px;
-  --radius-md: 8px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
 
   /* Focus ring (1 unified ring + inverse for dark surfaces) */
   --focus-ring: 2px solid var(--ink);
-  --focus-ring-inverse: 2px solid var(--paper);
+  --focus-ring-inverse: 2px solid var(--ink-inverse);
   --focus-offset: 2px;
 
   /* Layout frame */
@@ -67,6 +75,11 @@
 html,
 body {
   overflow-x: clip;
+}
+
+/* Numerals in the UI line up in columns. */
+body {
+  font-variant-numeric: tabular-nums;
 }
 
 :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {

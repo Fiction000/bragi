@@ -22,6 +22,7 @@ const en: Record<keyof typeof ja, Message> = {
   "problem.line": "{file}: {message}",
   "shell.tab.drafts": "Drafts",
   "shell.tab.ledger": "Decisions",
+  "shell.brandHome": "Bragi, back to drafts",
   "scope.draft": "Article",
   "scope.medium": "Medium",
   "scope.global": "All",

@@ -131,6 +131,34 @@ test('a CLI that exits before reading the prompt rejects instead of crashing the
   await assert.rejects(claudeCliAgent({ command: path.join(os.tmpdir(), 'no-such-agent-bin') })('x'), /could not start|exited with/);
 });
 
+test('claudeCliAgent rejects refusal stop_reason and error_* subtypes even when is_error is false', async () => {
+  const emit = payload => claudeCliAgent({
+    command: process.execPath,
+    args: ['-e', `process.stdout.write(${JSON.stringify(JSON.stringify(payload))})`],
+  });
+
+  await assert.rejects(
+    emit({ is_error: false, stop_reason: 'refusal', result: 'Cannot fulfill this request.' })('x'),
+    /refused/i,
+  );
+  await assert.rejects(
+    emit({ is_error: false, stop_reason: 'refusal', result: '' })('x'),
+    /refused/i,
+  );
+  await assert.rejects(
+    emit({ is_error: false, subtype: 'error_max_turns', result: 'Reached max turns' })('x'),
+    /error_max_turns/,
+  );
+  await assert.rejects(
+    emit({ is_error: false, subtype: 'error_during_execution' })('x'),
+    /error_during_execution/,
+  );
+  assert.equal(
+    await emit({ is_error: false, subtype: 'success', stop_reason: 'end_turn', result: '{"ok":true}' })('x'),
+    '{"ok":true}',
+  );
+});
+
 test('POST judgments starts one for a finish that has none (finished before it was turned on)', async () => {
   let calls = 0;
   const t = await setup({ distill: async () => { calls++; return JSON.stringify({ candidates: [], recurrence: [] }); } });

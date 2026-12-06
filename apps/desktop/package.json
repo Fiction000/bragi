@@ -8,6 +8,7 @@
   "main": "main.cjs",
   "scripts": {
     "bundle": "node build.mjs",
+    "icon": "node scripts/make-icon.mjs",
     "start": "npm run bundle && electron .",
     "smoke:mcp": "node smoke-mcp.mjs",
     "dist": "npm run bundle && electron-builder --config electron-builder.config.mjs --mac dmg --arm64",
@@ -27,6 +28,6 @@
     "files": ["main.cjs", "preload.cjs", "server-process.cjs"],
     "extraResources": [{ "from": "bundle", "to": "server" }],
     "directories": { "output": "dist" },
-    "mac": { "target": [{ "target": "dmg", "arch": ["arm64"] }], "identity": "-", "hardenedRuntime": false, "category": "public.app-category.productivity" }
+    "mac": { "icon": "build/icon.icns", "target": [{ "target": "dmg", "arch": ["arm64"] }], "identity": "-", "hardenedRuntime": false, "category": "public.app-category.productivity" }
   }
 }

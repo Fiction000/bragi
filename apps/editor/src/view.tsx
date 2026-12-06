@@ -47,6 +47,7 @@ const statusText = (save: Save) => { const key = STATUS_KEY[save]; return key ? 
 const searchQuote = (value: string) => value.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/(`+)(.+?)\1/g, '$2').replace(/(^|\s)([*_~])([^*_~]+)\2(?=$|\s)/g, '$1$3').replace(/^#{1,6}\s+|^>\s+/gm, '');
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
 type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
+class StaleInline extends Error {}
 type InlineMulti = { from: number; to: number; paragraphs: number; spans: { from: number; to: number; markdown: string; text: string }[] };
 type InlineResult = { rows: { id: number; segments: { type: 'same' | 'del' | 'ins'; text: string }[] }[]; content: JSONContent[][]; request: string };
 type InlineRange = { from: number; to: number; quote: string; context_before: string; context_after: string; occurrence: number };
@@ -212,6 +213,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const [inlineMulti, setInlineMulti] = useState<InlineMulti>();
   const [inlineResult, setInlineResult] = useState<InlineResult>();
   const [, setResizeTick] = useState(0);
+  const inlineComposing = useRef(false);
   const [inlineRequestText, setInlineRequestText] = useState('');
   const [inlineError, setInlineError] = useState('');
   const [inlineBusy, setInlineBusy] = useState(false);
@@ -451,7 +453,11 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       if (multi && !('error' in multi)) {
         setInlineMulti(multi); setInlineError('');
         editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { spans: multi.spans.map(({ from, to }) => ({ from, to })) }));
-      } else { setInlineMulti(undefined); setInlineError(multi ? multi.error : selectedRange.error); }
+      } else {
+        setInlineMulti(undefined); setInlineError(multi ? multi.error : selectedRange.error);
+        // A highlight from an earlier ⌘K must not outlive it, or the notice would anchor under the old selection.
+        clearInlineTarget();
+      }
     } else {
       setInlineMulti(undefined);
       setInlineRange(selectedRange);
@@ -460,6 +466,9 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     }
     setInlineRequestText('');
   };
+  const clearInlineTarget = () => { if (editor && !editor.isDestroyed && inlineTargetSpans(editor.state)) editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { clear: true })); };
+  // The text under a request was edited: nothing about it may be sent or applied again, so only the notice stays.
+  const dropStaleInline = () => { setInlineMulti(undefined); setInlineRange(undefined); setInlineResult(undefined); setInlineRequestText(''); clearInlineTarget(); };
   function serializeSpan(content: JSONContent[]) { return serializeMarkdown(editor!.markdown!, { type: 'doc', content: [{ type: 'paragraph', content }] }).trim(); }
   const liveSpans = () => { const mapped = editor ? inlineTargetSpans(editor.state) : null; return inlineMulti && mapped && mapped.length === inlineMulti.spans.length ? inlineMulti.spans.map((span, index) => ({ ...span, from: mapped[index].from, to: mapped[index].to })) : null; };
   const cancelInlineRequest = () => {
@@ -473,7 +482,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     setInlineResult(undefined);
     setInlineError('');
     setInlineRequestText('');
-    if (editor && !editor.isDestroyed && inlineTargetSpans(editor.state)) editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { clear: true }));
+    clearInlineTarget();
   };
   const openHeadings = () => {
     if (!editor || editor.isDestroyed || !currentTarget.current || status.current.finish === 'finished' || composing.current || editor.view.composing) return;
@@ -614,7 +623,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
         if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
         if (composing.current || editor.view.composing) continue;
         const range = locateInlineQuote(editor.state.doc, requestedRange.quote, requestedRange.occurrence, requestedRange.context_before, requestedRange.context_after);
-        if (!range || editor.state.doc.textBetween(range.from, range.to, '') !== requestedRange.quote) throw new Error(t('inline.sentenceEdited'));
+        if (!range || editor.state.doc.textBetween(range.from, range.to, '') !== requestedRange.quote) throw new StaleInline(t('inline.sentenceEdited'));
         const id = randomUUID();
         addSuggestion(editor, { id, origin: 'inline', request: requestText, base_revision: base.current, ...range, quote: requestedRange.quote, replacement: result.replacement, rationale: result.rationale, author: 'Agent', status: 'pending', created_at: new Date().toISOString(), ...(session.judgments > 0 ? { judgments: session.judgments } : {}) });
         setFocusedSuggestion(id);
@@ -627,6 +636,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       }
       throw new Error(t('inline.timedOut'));
     } catch (error) {
+      if (generation === inlineGeneration.current && error instanceof StaleInline) dropStaleInline();
       if (generation === inlineGeneration.current && !(error instanceof DOMException && error.name === 'AbortError')) setInlineError(error instanceof Error ? error.message : t('inline.failed'));
     } finally {
       if (generation === inlineGeneration.current) {
@@ -669,12 +679,13 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
         const replacements = Array.isArray(result.spans) && result.spans.length === requested.spans.length ? result.spans.map((item: { replacement: string }) => parseReplacementContent(editor.markdown!, editor.schema, item.replacement)) : [];
         if (!replacements.length || replacements.some((content: JSONContent[] | null) => !content)) throw new Error(t('inline.multiInvalid'));
         const live = liveSpans();
-        if (!live || 'error' in buildMultiTransaction(editor.state, live, replacements as JSONContent[][], serializeSpan)) throw new Error(t('inline.sentenceEdited'));
+        if (!live || 'error' in buildMultiTransaction(editor.state, live, replacements as JSONContent[][], serializeSpan)) throw new StaleInline(t('inline.sentenceEdited'));
         setInlineResult({ request: requestText, content: replacements as JSONContent[][], rows: requested.spans.map((span, id) => ({ id, segments: compactSegments(charDiff(span.markdown, result.spans[id].replacement)) })) });
         return;
       }
       throw new Error(t('inline.timedOut'));
     } catch (error) {
+      if (generation === inlineGeneration.current && error instanceof StaleInline) dropStaleInline();
       if (generation === inlineGeneration.current && !(error instanceof DOMException && error.name === 'AbortError')) setInlineError(error instanceof Error ? error.message : t('inline.failed'));
     } finally {
       if (generation === inlineGeneration.current) {
@@ -688,7 +699,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     if (!editor || editor.isDestroyed || !inlineResult || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing) return;
     const live = liveSpans();
     const tr = live ? buildMultiTransaction(editor.state, live, inlineResult.content, serializeSpan) : { error: 'stale' as const };
-    if ('error' in tr) { setInlineResult(undefined); setInlineError(t('inline.sentenceEdited')); return; }
+    if ('error' in tr) { dropStaleInline(); setInlineError(t('inline.sentenceEdited')); return; }
     tr.setMeta(inlineTargetKey, { clear: true });
     editor.view.dispatch(tr);
     setInlineMulti(undefined); setInlineResult(undefined); setInlineError(''); setInlineRequestText('');
@@ -984,11 +995,11 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
       <EditorContent editor={editor} />
       <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
-      {(inlineRange || inlineMulti || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult) void sendInlineRequest(); }}>
+      {(inlineRange || inlineMulti || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !inlineComposing.current) void sendInlineRequest(); }}>
         <header><kbd className="inline-keycap">{t('inline.keycap')}</kbd>{inlineResult ? <strong className="inline-asked">{inlineResult.request}</strong> : <strong>{t('inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" aria-label={t('action.close')} onClick={cancelInlineRequest}>×</button></header>
         {inlineRange && <p className="inline-quote"><q>{inlineRange.quote}</q></p>}
         {inlineResult ? <div className="inline-diff" role="group" aria-label={t('inline.diffAria')}>{inlineResult.rows.map(row => <p key={row.id} className="inline-diff-row" data-testid="inline-diff-row">{row.segments.map((seg, i) => seg.type === 'del' ? <del key={i}>{seg.text}</del> : seg.type === 'ins' ? <ins key={i}>{seg.text}</ins> : <span key={i}>{seg.text}</span>)}</p>)}</div>
-          : (inlineRange || inlineMulti) && <label>{t('inline.label')}<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} placeholder={t('inline.placeholder')} disabled={inlineBusy} /></label>}
+          : (inlineRange || inlineMulti) && <label>{t('inline.label')}<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} onCompositionStart={() => { inlineComposing.current = true; }} onCompositionEnd={() => { setTimeout(() => { inlineComposing.current = false; }, 50); }} onKeyDown={event => { if (event.key === 'Enter' && (inlineComposing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} placeholder={t('inline.placeholder')} disabled={inlineBusy} /></label>}
         {inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}
         {inlineBusy && <p role="status">{t('inline.busy')}</p>}
         {inlineResult ? <div className="inline-actions"><button type="button" className="btn-secondary" onClick={acceptInlineResult}>{t('action.adopt')}</button><button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button><button type="button" className="btn-quiet inline-retry" onClick={() => setInlineResult(undefined)}>{t('inline.retry')}</button></div>

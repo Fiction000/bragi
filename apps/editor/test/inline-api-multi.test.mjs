@@ -75,3 +75,9 @@ test('POST /api/edits with spans sends only those spans to the agent and returns
     if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
   }
 });
+
+test('thematic breaks and setext underlines in a reply are refused like any other block syntax', () => {
+  const spans = ['一つ目', '二つ目'];
+  for (const bad of ['---', '***', '___', '* * *', '- - -', '===', '====', '一行目\n---', '一行目\n===']) assert.equal(parseMultiEditResult(json({ spans: ['ok', bad], rationale: 'r' }), spans).valid, false, JSON.stringify(bad));
+  assert.equal(parseMultiEditResult(json({ spans: ['ok', 'a - b = c'], rationale: 'r' }), spans).valid, true);
+});

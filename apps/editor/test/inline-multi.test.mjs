@@ -137,3 +137,11 @@ test('a reply with a different number of paragraphs than the spans is never appl
   const range = inlineMultiRange(state, serialize);
   assert.equal(buildMultiTransaction(state, range.spans, [[{ type: 'text', text: 'a' }]], serialize).error, 'stale');
 });
+
+test('a span whose positions fell outside the document is stale, not an exception', () => {
+  const state = stateFor(TWO, '終電は、', 'つまり終電とは、何時まで');
+  const range = inlineMultiRange(state, serialize);
+  for (const bad of [{ ...range.spans[0], from: -1 }, { ...range.spans[0], to: state.doc.content.size + 5 }]) {
+    assert.equal(buildMultiTransaction(state, [bad], [[{ type: 'text', text: 'a' }]], serialize).error, 'stale');
+  }
+});

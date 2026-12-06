@@ -444,3 +444,88 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 820, height: 1000
     } finally { await app.close(); }
   });
 }
+
+// ---- Gate round 1 regressions ----
+
+const WITH_BLOCK = 'Alpha one paragraph text.\n\nBeta second paragraph text.\n\n<details>\n<summary>raw</summary>\n\nx\n\n</details>\n\nGamma after the block.\n';
+
+async function runMultiToResult(page, app, spans: string[], reply: string[]) {
+  await page.keyboard.press('Meta+k');
+  const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+  await expect(dialog).toBeVisible();
+  await page.getByRole('textbox', { name: '依頼' }).fill('Shorter');
+  await page.getByRole('button', { name: '送る' }).click();
+  await expect.poll(() => app.posts.length).toBeGreaterThan(0);
+  return dialog;
+}
+
+test('opening ⌘K on an unsupported range clears the previous highlight and anchors the notice at the new selection', async ({ page }) => {
+  const app = await setup(WITH_BLOCK);
+  try {
+    await page.goto(`${app.origin}/`);
+    await expect(page.locator('.ProseMirror')).toContainText('Gamma after the block.');
+    await selectAcross(page, 'one paragraph', 'Beta second');
+    const dialog = await runMultiToResult(page, app, [], []);
+    completeSpans(app.posts, app.runs, ['one text.', 'Beta.']);
+    await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
+    await expect(page.locator('.inline-target')).toHaveCount(2);
+    await selectAcross(page, 'paragraph text.', 'Gamma', 5);
+    await page.keyboard.press('Meta+k');
+    await expect(page.locator('.inline-request-error')).toContainText('原文のまま');
+    await expect(page.locator('.inline-target')).toHaveCount(0);
+    const gap = await page.evaluate(() => {
+      const range = window.getSelection()!.getRangeAt(0);
+      const bottom = Math.max(...[...range.getClientRects()].map(r => r.bottom));
+      return document.querySelector('.inline-request')!.getBoundingClientRect().top - bottom;
+    });
+    expect(gap).toBeGreaterThanOrEqual(2);
+    expect(gap).toBeLessThanOrEqual(14);
+  } finally { await app.close(); }
+});
+
+for (const when of ['while the agent is running', 'after the result is shown']) {
+  test(`a selected paragraph edited ${when} shows the stale notice, clears the highlight and offers no submit`, async ({ page }) => {
+    const app = await setup(TWO_PARAGRAPHS);
+    try {
+      await page.goto(`${app.origin}/`);
+      await selectAcross(page, 'counting backwards', 'the one that must stop');
+      const dialog = await runMultiToResult(page, app, [], []);
+      if (when === 'after the result is shown') {
+        completeSpans(app.posts, app.runs, ['counting.', 'In short, stop']);
+        await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
+      }
+      await selectText(page, 'backwards');
+      await page.keyboard.insertText('forwards');
+      if (when === 'while the agent is running') completeSpans(app.posts, app.runs, ['counting.', 'In short, stop']);
+      else await dialog.getByRole('button', { name: '採る' }).click();
+      await expect(page.locator('.inline-request-error')).toContainText('対象の文が編集された');
+      await expect(page.locator('.inline-target')).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: '送る' })).toHaveCount(0);
+      await expect(dialog.getByRole('textbox', { name: '依頼' })).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: '採る' })).toHaveCount(0);
+      await expect(page.locator('.ProseMirror')).toContainText('forwards from the depot');
+    } finally { await app.close(); }
+  });
+}
+
+test('Enter does not send while the ⌘K input is composing, including right after compositionend', async ({ page }) => {
+  const app = await setup(TWO_PARAGRAPHS);
+  try {
+    await page.goto(`${app.origin}/`);
+    await selectAcross(page, 'counting backwards', 'the one that must stop');
+    await page.keyboard.press('Meta+k');
+    const input = page.getByRole('textbox', { name: '依頼' });
+    await input.fill('短く');
+    await input.evaluate(element => element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
+    await input.press('Enter');
+    await page.waitForTimeout(300);
+    expect(app.posts.length).toBe(0);
+    // WebKit delivers the committing Enter keydown right after compositionend, with isComposing already false.
+    await input.evaluate(element => { element.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })); element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    await page.waitForTimeout(300);
+    expect(app.posts.length).toBe(0);
+    await page.waitForTimeout(200);
+    await input.press('Enter');
+    await expect.poll(() => app.posts.length).toBe(1);
+  } finally { await app.close(); }
+});

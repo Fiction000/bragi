@@ -23,7 +23,7 @@ function validateRequest(value) {
 }
 
 const MAX_SPANS = 12;
-const BLOCK_START = /^\s{0,3}(#{1,6}(\s|$)|>|[-*+]\s|\d+[.)]\s|`{3}|~{3}|\||<)/m;
+const BLOCK_START = /^\s{0,3}(#{1,6}(\s|$)|>|[-*+]\s|\d+[.)]\s|`{3}|~{3}|\||<|([-*_])(\s*\3){2,}\s*$|=+\s*$)/m;
 const markdownSpan = value => typeof value === 'string' && value.trim() && value.length <= 4000 && !/\n\s*\n/.test(value);
 
 // A multi-paragraph request carries one Markdown span per selected paragraph instead of a plain quote.

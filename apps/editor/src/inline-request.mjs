@@ -140,7 +140,7 @@ export function parseReplacementContent(manager, schema, markdown) {
 }
 
 function currentSpanMarkdown(state, span, serialize) {
-  if (!(span.to > span.from) || span.to > state.doc.content.size) return null;
+  if (span.from < 0 || !(span.to > span.from) || span.to > state.doc.content.size) return null;
   const $from = state.doc.resolve(span.from), $to = state.doc.resolve(span.to);
   if ($from.parent !== $to.parent || $from.parent.type.name !== 'paragraph') return null;
   return serialize($from.parent.content.cut($from.parentOffset, $to.parentOffset).toJSON() ?? []);

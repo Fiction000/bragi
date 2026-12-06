@@ -1,3 +1,6 @@
+import { Fragment } from '@tiptap/pm/model';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { t } from './i18n.ts';
 
 export function inlineRequestRange(editor) {
@@ -63,3 +66,122 @@ export function locateInlineQuote(doc, quote, occurrence, contextBefore = '', co
   });
   return matches === 1 ? found : null;
 }
+
+// ---- Multi-paragraph and formatted selections -------------------------------------------------------------------
+// The selection is cut into one span per paragraph (a span is inline content only, so a paragraph's block type and
+// its neighbours can never change). Each span travels as Markdown, so bold, italic, code and links survive the round trip.
+
+export const MAX_INLINE_PARAGRAPHS = 12;
+const CONTAINERS = new Set(['blockquote', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem']);
+const OPAQUE_INLINE = new Set(['footnoteRef', 'image']);
+const SPACE = /^[\s\u3000]+/;
+const TRAILING_SPACE = /[\s\u3000]+$/;
+
+/** Spans for a selection that crosses paragraphs or carries formatting: `{ from, to, paragraphs, spans: [{ from, to, markdown, text }] }` or `{ error }`. */
+export function inlineMultiRange(state, serialize) {
+  const { doc, selection } = state;
+  const { from, to, empty } = selection;
+  const paragraphs = [];
+  let protectedHit = false, unsupported = false;
+  const scan = (node, pos) => {
+    if (node.type.name === 'protectedBlock') { protectedHit = true; return false; }
+    if (node.isTextblock) { if (node.type.name === 'paragraph') paragraphs.push({ node, pos }); else unsupported = true; return false; }
+    if (node.isBlock && !CONTAINERS.has(node.type.name)) { unsupported = true; return false; }
+    return true;
+  };
+  if (empty) {
+    const $pos = selection.$from;
+    if ($pos.parent.type.name !== 'paragraph') return { error: t('inline.multiUnsupported') };
+    paragraphs.push({ node: $pos.parent, pos: $pos.before() });
+  } else doc.nodesBetween(from, to, scan);
+  if (protectedHit) return { error: t('inline.protected') };
+  if (unsupported) return { error: t('inline.multiUnsupported') };
+  const spans = [];
+  for (const { node, pos } of paragraphs) {
+    const start = pos + 1;
+    let spanFrom = empty ? start : Math.max(from, start), spanTo = empty ? start + node.content.size : Math.min(to, start + node.content.size);
+    if (spanTo <= spanFrom) continue;
+    let slice = node.content.cut(spanFrom - start, spanTo - start);
+    let opaque = false;
+    slice.forEach(child => { if (OPAQUE_INLINE.has(child.type.name)) opaque = true; });
+    if (opaque) return { error: t('inline.protected') };
+    // Whitespace at the edges would not survive being written as Markdown, so it stays outside the span.
+    const lead = slice.firstChild?.isText ? (slice.firstChild.text.match(SPACE)?.[0].length ?? 0) : 0;
+    const trail = slice.lastChild?.isText ? (slice.lastChild.text.match(TRAILING_SPACE)?.[0].length ?? 0) : 0;
+    if (lead || trail) {
+      if (lead + trail >= slice.size) continue;
+      spanFrom += lead; spanTo -= trail;
+      slice = node.content.cut(spanFrom - start, spanTo - start);
+    }
+    const text = slice.textBetween(0, slice.size, '', '\n');
+    if (!text.trim()) continue;
+    const markdown = serialize(slice.toJSON() ?? []);
+    if (!markdown.trim()) continue;
+    spans.push({ from: spanFrom, to: spanTo, markdown, text });
+  }
+  if (!spans.length) return { error: t('inline.multiUnsupported') };
+  if (spans.length > MAX_INLINE_PARAGRAPHS) return { error: t('inline.tooMany', { n: MAX_INLINE_PARAGRAPHS }) };
+  return { multi: true, from: spans[0].from, to: spans.at(-1).to, paragraphs: spans.length, spans };
+}
+
+/** The inline content (JSON) of a replacement, or null unless it reads back as exactly one plain paragraph. */
+export function parseReplacementContent(manager, schema, markdown) {
+  const source = String(markdown ?? '').trim();
+  if (!source || /\n\s*\n/.test(source)) return null;
+  try {
+    const parsed = manager.parse(source);
+    if (parsed?.content?.length !== 1 || parsed.content[0].type !== 'paragraph') return null;
+    const content = parsed.content[0].content;
+    if (!Array.isArray(content) || !content.length) return null;
+    if (content.some(node => OPAQUE_INLINE.has(node.type))) return null;
+    schema.nodeFromJSON(parsed.content[0]);
+    return content;
+  } catch { return null; }
+}
+
+function currentSpanMarkdown(state, span, serialize) {
+  if (span.from < 0 || !(span.to > span.from) || span.to > state.doc.content.size) return null;
+  const $from = state.doc.resolve(span.from), $to = state.doc.resolve(span.to);
+  if ($from.parent !== $to.parent || $from.parent.type.name !== 'paragraph') return null;
+  return serialize($from.parent.content.cut($from.parentOffset, $to.parentOffset).toJSON() ?? []);
+}
+
+/** One transaction that replaces every span, or `{ error: 'stale' }` when any span no longer reads as the Markdown that was sent. */
+export function buildMultiTransaction(state, spans, replacements, serialize) {
+  if (spans.length !== replacements.length) return { error: 'stale' };
+  for (const span of spans) if (currentSpanMarkdown(state, span, serialize) !== span.markdown) return { error: 'stale' };
+  const tr = state.tr;
+  for (let index = spans.length - 1; index >= 0; index--) tr.replaceWith(spans[index].from, spans[index].to, Fragment.fromJSON(state.schema, replacements[index]));
+  return tr;
+}
+
+export const inlineTargetKey = new PluginKey('inlineTarget');
+
+/** Keeps the spans being rewritten highlighted (the editor loses its own selection while ⌘K has focus) and mapped through edits. */
+export const inlineTargetPlugin = new Plugin({
+  key: inlineTargetKey,
+  state: {
+    init: () => null,
+    apply(transaction, current) {
+      const meta = transaction.getMeta(inlineTargetKey);
+      if (meta?.clear) return null;
+      const spans = meta?.spans ?? current;
+      if (!spans) return null;
+      if (meta?.spans || !transaction.docChanged) return spans;
+      return spans.map(span => {
+        const from = transaction.mapping.map(span.from, 1), to = transaction.mapping.map(span.to, -1);
+        return { from, to: Math.max(from, to) };
+      });
+    },
+  },
+  props: {
+    decorations(state) {
+      const spans = inlineTargetKey.getState(state);
+      if (!spans) return null;
+      const live = spans.filter(span => span.to > span.from && span.to <= state.doc.content.size);
+      return live.length ? DecorationSet.create(state.doc, live.map(span => Decoration.inline(span.from, span.to, { class: 'inline-target' }))) : null;
+    },
+  },
+});
+
+export const inlineTargetSpans = state => inlineTargetKey.getState(state) ?? null;

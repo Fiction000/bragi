@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { t } from './i18n';
 import { numberOf } from './review-card';
+import { ThreeStrings } from './brand-mark';
 import { railStatus, type RailProposal } from './judgment-rail.mjs';
 import './judgments-rail.css';
 
@@ -43,13 +44,11 @@ function LedgerLink({ onLedger }: { onLedger?: () => void }) {
   return <a className="judgments-ledger" href="/#/ledger" onClick={open}>{t('rail.ledger')}</a>;
 }
 
-const BookIcon = () => <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7.5a2 2 0 0 1 2 2V13H5a2 2 0 0 1-2-2zM3 11a2 2 0 0 1 2-2h7.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
-
 /** Wide screens: a quiet column left of the text. Sticky, so it stays beside the text while scrolling. */
 export function JudgmentsRail({ items, state, onLedger }: { items: ActiveJudgment[]; state: RailState; onLedger?: () => void }) {
   if (!items.length) return null;
   return <div className="judgments-rail-slot"><aside className="judgments-rail" data-testid="judgments-rail" aria-label={t('rail.aria')}>
-    <h2 className="judgments-head">{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
+    <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
     <Rows items={items} state={state} />
     <LedgerLink onLedger={onLedger} />
   </aside></div>;
@@ -69,9 +68,9 @@ export function JudgmentsChip({ items, state, onLedger }: { items: ActiveJudgmen
   useEffect(() => { if (!items.length) setOpen(false); }, [items.length]);
   if (!items.length) return null;
   return <span className="judgments-chip-box" ref={box}>
-    <button type="button" className="judgments-chip" data-testid="judgments-chip" data-count={items.length} aria-expanded={open} aria-label={t('rail.chipAria', { n: items.length })} onClick={() => setOpen(value => !value)}><BookIcon /><span className="judgments-chip-label">{t('rail.chip', { n: items.length })}</span></button>
+    <button type="button" className="judgments-chip" data-testid="judgments-chip" data-count={items.length} aria-expanded={open} aria-label={t('rail.chipAria', { n: items.length })} onClick={() => setOpen(value => !value)}><ThreeStrings height={12} /><span className="judgments-chip-label">{t('rail.chip', { n: items.length })}</span></button>
     {open && <section className="judgments-pop" data-testid="judgments-pop" aria-label={t('rail.aria')}>
-      <h2 className="judgments-head">{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
+      <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
       <Rows items={items} state={state} />
       <LedgerLink onLedger={onLedger} />
     </section>}

@@ -3,6 +3,7 @@ import { compactSegments } from './finish-summary.mjs';
 import { readableDiff } from './review-diff.mjs';
 import { t } from './i18n';
 import { statementFor } from './judgment-rail.mjs';
+import { ThreeStrings } from './brand-mark';
 
 export type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
 export const NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
@@ -61,7 +62,7 @@ export function DonePill({ index, action }: { index: number; action: string }) {
 
 export function WaitingCard({ seconds, judgments, busy, onCancel }: { seconds: number; judgments: number; busy: boolean; onCancel: () => void }) {
   return <section className="review-waiting" data-testid="review-waiting" role="status" aria-live="polite">
-    <header><span className="review-dot" aria-hidden="true" /><strong>{t('review.waitingTitle')}</strong><span className="review-elapsed" data-testid="review-elapsed">{t('review.seconds', { n: seconds })}</span></header>
+    <header><ThreeStrings animated /><strong>{t('review.waitingTitle')}</strong><span className="review-elapsed" data-testid="review-elapsed">{t('review.seconds', { n: seconds })}</span></header>
     <div className="review-progress-track" aria-hidden="true"><span className="review-progress-bar" /></div>
     {judgments > 0 && <p className="review-waiting-note">{t('review.passedJudgments', { n: judgments })}</p>}
     <button type="button" className="review-btn review-btn-quiet" disabled={busy} onClick={onCancel}>{t('review.cancel')}</button>

@@ -227,7 +227,7 @@ test('on a phone the finished band holds both ways on without overflowing', asyn
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/?lang=en`);
   await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
-  await page.locator('.actions').getByRole('button', { name: en['finish.button'] }).click();
+  await page.locator('header.top').getByRole('button', { name: en['finish.button'] }).click();
   const button = page.getByRole('button', { name: en['completion.reopen'] });
   await expect(button).toBeVisible();
   const box = (await button.boundingBox())!;

@@ -19,5 +19,6 @@ export function FinishDiff({ before, after }: { before: string; after: string })
       : <ol className="finish-diff-list">{visible.map(p => <li key={p.id} className="finish-diff-passage" data-testid="diff-passage">
         <p>{compactSegments(p.segments).map((s, i) => s.type === 'del' ? <del key={i}>{s.text}</del> : s.type === 'ins' ? <ins key={i}>{s.text}</ins> : <span key={i}>{s.text}</span>)}</p>
       </li>)}</ol>}
+    {total > 0 && <p className="finish-diff-legend"><del>{t('completion.diff.legendDel')}</del><ins>{t('completion.diff.legendIns')}</ins></p>}
   </section>;
 }

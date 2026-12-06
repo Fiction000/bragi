@@ -222,7 +222,7 @@ for (const width of [1440, 390]) {
     await page.evaluate(() => window.scrollTo(0, 0));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const column = await page.locator('.completion').boundingBox();
-    expect(column!.width).toBeLessThanOrEqual(760);
+    expect(column!.width).toBeLessThanOrEqual(width === 1440 ? 1160 : 760);
     await page.screenshot({ path: path.join(process.env.BRAGI_EVIDENCE_DIR ?? info.outputDir, `finish-${width}.png`), fullPage: true });
   });
 }

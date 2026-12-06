@@ -97,18 +97,15 @@ test('390px setup entry and agent step keep cards, descriptions, radios, and foo
     expect(cardBox!.x).toBeGreaterThanOrEqual(0);
     expect(cardBox!.x + cardBox!.width).toBeLessThanOrEqual(390);
 
-    const radioBox = await card.locator('.setup-radio').boundingBox();
-    expect(radioBox).not.toBeNull();
-    expect(radioBox!.x).toBeGreaterThanOrEqual(0);
-    expect(radioBox!.x + radioBox!.width).toBeLessThanOrEqual(390);
-
-    // Figma A-4: an entry card is its name and one line about what it opens, filling the width left of the radio.
-    // The "who is this for" line is not drawn on a phone.
+    // Polish PR 1: an entry card is an icon, its name and one line about what it opens; no radio circle, no "who" line.
+    // The check that marks the chosen card sits inside the card's right edge.
+    await expect(card.locator('.setup-radio')).toHaveCount(0);
     const opensBox = await card.locator('.setup-opens').boundingBox();
+    const checkBox = await card.locator('.setup-check').boundingBox();
     expect(opensBox).not.toBeNull();
-    expect(opensBox!.width).toBeGreaterThanOrEqual(200);
-    expect(opensBox!.x + opensBox!.width).toBeLessThanOrEqual(radioBox!.x);
-    expect(opensBox!.height).toBeLessThanOrEqual(80);
+    expect(opensBox!.x + opensBox!.width).toBeLessThanOrEqual(checkBox!.x);
+    expect(checkBox!.x + checkBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
+    expect(opensBox!.height).toBeLessThanOrEqual(24);
     await expect(card.locator('.setup-who')).toBeHidden();
   }
 

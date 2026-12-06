@@ -172,7 +172,7 @@ test.describe('welcome (初回)', () => {
     expect(await bg(page, '.setup-pane')).not.toBe(rgb(LIGHT.masthead));
     await expect(page.locator('.setup-top .setup-step')).toHaveText(['1 どこで書くか', '2 範囲', '3 エージェント']);
     await expect(page.locator('.setup-card-kind')).toHaveCount(3);
-    expect(await page.locator('.setup-card-kind.on').evaluate(el => getComputedStyle(el).borderTopWidth)).toBe('1px');
+    expect(await page.locator('.setup-card-kind').first().evaluate(el => getComputedStyle(el).borderTopWidth)).toBe('1px');
     await expect(page.getByText(/^\/(Users|var|private|tmp)/)).toHaveCount(0);
     await noOverflow(page, 'welcome 1440');
     await shot(page, 'welcome-1440');
@@ -204,6 +204,7 @@ test.describe('welcome (初回)', () => {
   test('the range step names the vault, not its path, and stays inside the split layout', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(app.origin);
+    await page.getByRole('radio', { name: 'Obsidian' }).check();
     await page.getByLabel('フォルダのパス').fill(app.vault);
     await page.getByRole('button', { name: '次へ', exact: true }).click();
     await expect(page.locator('.setup-vault-name')).toHaveText('ブログ原稿');
@@ -230,7 +231,8 @@ test.describe('drafts and Judgments in both themes', () => {
       await expect(band.locator('.three-strings')).toBeVisible();
       const style = await band.evaluate(el => { const s = getComputedStyle(el); return { border: s.borderTopWidth, radius: s.borderTopLeftRadius, shadow: s.boxShadow, bg: s.backgroundColor }; });
       expect(style).toMatchObject({ border: '1px', radius: '2px', shadow: 'none' });
-      expect(style.bg).toBe(rgb(scheme === 'dark' ? DARK.surface : '#fbf9f4'));
+      // Polish PR 1: the band is a warm brass-wash slip rather than a white card.
+      expect(style.bg).toBe(rgb(scheme === 'dark' ? '#2a2419' : '#f2ead9'));
       expect(await bg(page, '.shell-tabs')).toBe(rgb(scheme === 'dark' ? DARK.masthead : LIGHT.masthead));
       await expect(band.getByText('台帳に入るのは、あなたが採ったものだけです')).toBeVisible();
       await noOverflow(page, `drafts ${scheme}`);

@@ -103,7 +103,7 @@ for (const lang of ['ja', 'en'] as const) {
       const asked: string[] = [];
       page.on('request', r => { if (r.url().includes('/api/activity')) asked.push(r.url()); });
       await page.goto(`http://127.0.0.1:${(plain.address() as any).port}/?lang=${lang}`);
-      await expect(page.locator('main.dash footer')).toBeVisible();
+      await expect(page.getByRole('heading', { name: lang === 'ja' ? '下書き' : 'Drafts', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: WORDS[lang].open })).toHaveCount(0);
       expect(asked).toEqual([]);
     } finally { await new Promise(r => plain.close(r)); }

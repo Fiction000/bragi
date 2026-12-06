@@ -85,29 +85,51 @@ export const styledExtensions = [markedBulletList, delimited(Bold, 'strong', '**
 
 export const replacedStarterKit = { bulletList: false, bold: false, italic: false, horizontalRule: false, hardBreak: false };
 
-// `_` only opens and closes at a word boundary: inside a word, or between kana, it is literal text. An edit that
-// removes the boundary falls back to asterisks, which work anywhere.
-const WORD = /[^\s\p{P}\p{S}]/u;
-const isWordAt = (node, end) => node?.type === 'text' && WORD.test([...node.text].at(end) ?? '') && !(node.marks ?? []).length;
-const spelled = (node, type) => node?.marks?.find(mark => mark.type === type && mark.attrs?.delimiter?.startsWith('_'));
+// `_` does not open or close everywhere `*` does: not inside a word, and not against another `_` run. Where an
+// edit leaves one that would not be read back, that run is written with asterisks.
+const EMPHASIS = new Set(['bold', 'italic']);
+const spelled = (node, type) => node?.marks?.some(mark => mark.type === type && mark.attrs?.delimiter?.startsWith('_'));
 
-function boundSafe(content) {
-  const unsafe = new Set();
-  for (const type of ['bold', 'italic']) {
+// Every bold or italic character with its marks: what writing and reading a block back must preserve.
+function emphasisOf(node) {
+  if (node.type !== 'text') return (node.content ?? []).map(emphasisOf).join('');
+  const types = [...new Set((node.marks ?? []).map(mark => mark.type).filter(type => EMPHASIS.has(type)))].sort();
+  return types.length ? [...node.text.replace(/\s/g, '')].map(char => `${char}:${types} `).join('') : '';
+}
+
+function underscoreRuns(content) {
+  const runs = [];
+  for (const type of EMPHASIS) {
     for (let start = 0; start < content.length; start++) {
       if (!spelled(content[start], type)) continue;
       let end = start;
       while (spelled(content[end + 1], type)) end++;
-      if (isWordAt(content[start - 1], -1) || isWordAt(content[end + 1], 0)) for (let i = start; i <= end; i++) unsafe.add(`${i}:${type}`);
+      runs.push({ type, start, end });
       start = end;
     }
   }
-  if (!unsafe.size) return content;
-  return content.map((node, i) => (node.marks ? { ...node, marks: node.marks.map(mark => (unsafe.has(`${i}:${mark.type}`) ? { ...mark, attrs: { ...mark.attrs, delimiter: null } } : mark)) } : node));
+  return runs;
+}
+
+const withAsterisks = (content, runs) => content.map((node, i) => (node.marks ? { ...node, marks: node.marks.map(mark => (runs.some(run => run.type === mark.type && i >= run.start && i <= run.end) ? { ...mark, attrs: { ...mark.attrs, delimiter: null } } : mark)) } : node));
+
+function readableEmphasis(content, reread) {
+  const runs = underscoreRuns(content);
+  if (!runs.length) return content;
+  const wanted = emphasisOf({ content });
+  const reads = candidate => emphasisOf(reread(candidate)) === wanted;
+  if (reads(content)) return content;
+  // Start from all asterisks and give each run its underscores back where the block still reads the same.
+  let respelled = runs;
+  for (const run of runs) {
+    const fewer = respelled.filter(other => other !== run);
+    if (reads(withAsterisks(content, fewer))) respelled = fewer;
+  }
+  return withAsterisks(content, respelled);
 }
 
 // Adjusts a document just before it is written, where a spelling depends on the node's surroundings.
-export function settleStyles(node, { marker = null, inCell = false } = {}) {
+export function settleStyles(node, reread, { marker = null, inCell = false } = {}) {
   if (node.type === 'bulletList') {
     // Indenting an item creates a list with no marker of its own; it follows the list around it.
     marker = node.attrs?.marker ?? marker;
@@ -116,6 +138,6 @@ export function settleStyles(node, { marker = null, inCell = false } = {}) {
   if (node.type === 'tableCell' || node.type === 'tableHeader') inCell = true;
   if (node.type === 'hardBreak' && inCell && !node.attrs?.source?.startsWith('<')) return { ...node, attrs: { ...node.attrs, source: '<br>' } };
   if (!node.content) return node;
-  const content = node.content.map(child => settleStyles(child, { marker, inCell }));
-  return { ...node, content: content.some(child => child.type === 'text') ? boundSafe(content) : content };
+  const content = node.content.map(child => settleStyles(child, reread, { marker, inCell }));
+  return { ...node, content: content.some(child => child.type === 'text') ? readableEmphasis(content, reread) : content };
 }

@@ -115,8 +115,11 @@ test('Tab past the last cell adds a row in the table’s own layout', async ({ p
   await open(page, 'table');
   await editor(page).locator('td').nth(5).locator('p').click();
   await expect(editor(page)).toBeFocused();
+  const cells = await editor(page).locator('td').count();
   await page.keyboard.press('Tab');
+  await expect(editor(page).locator('td')).toHaveCount(cells + 3);
   await page.keyboard.type('blog');
+  await expect(editor(page)).toContainText('blog');
   await settled(page);
   await expect.poll(() => saved('table')).toBe(sources.table.replace('|      |\n', '|      |\n| blog |  |  |\n'));
 });

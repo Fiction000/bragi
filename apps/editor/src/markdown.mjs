@@ -12,7 +12,10 @@ export function markdownExtensions({ codeBlock, image = ImageNode } = {}) {
 
 const norm = s => s.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
 
-export const serializeMarkdown = (manager, doc) => manager.serialize(settleStyles(doc));
+export function serializeMarkdown(manager, doc) {
+  const reread = content => manager.parse(manager.serialize({ type: 'doc', content: [{ type: 'paragraph', content }] }));
+  return manager.serialize(settleStyles(doc, reread));
+}
 
 // A file is editable only when what the editor would write back for it is the text it already holds.
 export function isEditableMarkdown(manager, schema, source) {

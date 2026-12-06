@@ -45,8 +45,8 @@ function storeKey(key) {
 }
 
 const SAMPLE = {
-  ja: { name: 'Bragi へようこそ.md', text: '# Bragi へようこそ\n\nこれはサンプルの記事です。好きに書き換えてください。\n\n## 書いて、エージェントに見てもらう\n\n節の見出しの横にある「この節をレビュー」を押すと、エージェントが直しを提案します。採るか捨てるかは、あなたが決めます。\n\n## 確定すると、判断が残る\n\n書き終えたら「確定」を押します。この記事での直しから、次の記事でも守りたい判断の候補が出ます。採用した判断は、次の記事からエージェントに渡ります。\n' },
-  en: { name: 'Welcome to Bragi.md', text: '# Welcome to Bragi\n\nThis is a sample article. Change anything you like.\n\n## Write, then ask the agent\n\nPress "Review this section" next to a heading and the agent suggests edits. You decide which to keep.\n\n## Finish, and your decisions stay\n\nWhen you are done, press "Finish". Your edits turn into candidate decisions for the next article. The ones you adopt go to the agent from then on.\n' },
+  ja: { name: 'Bragi へようこそ.md', text: '# Bragi へようこそ\n\nこれはサンプルの記事です。好きに書き換えてください。\n\n## 書いて、エージェントに見てもらう\n\n節の見出しの横にある「この節をレビュー」を押すと、エージェントが直しを提案します。採るか捨てるかは、あなたが決めます。\n\n## 確定すると、判断が残る\n\n書き終えたら「直し終えた」を押します。この記事での直しから、次の記事でも守りたい判断の候補が出ます。採用した判断は、次の記事からエージェントに渡ります。\n' },
+  en: { name: 'Welcome to Bragi.md', text: '# Welcome to Bragi\n\nThis is a sample article. Change anything you like.\n\n## Write, then ask the agent\n\nPress "Review this section" next to a heading and the agent suggests edits. You decide which to keep.\n\n## Finish, and your decisions stay\n\nWhen you are done, press "Finish editing". Your edits turn into candidate decisions for the next article. The ones you adopt go to the agent from then on.\n' },
 };
 
 // The folder checks are shared by setup and the read-only inspection, so a folder the screen shows is one setup accepts.

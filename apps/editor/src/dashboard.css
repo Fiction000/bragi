@@ -21,7 +21,7 @@
 /* Queue (D-1..D-4) */
 .q-section{margin-top:28px}.q-section:first-of-type{margin-top:0}
 .q-section h2{display:flex;align-items:baseline;gap:8px;margin:0;padding-bottom:8px;border-bottom:1px solid var(--ink);font:500 12px/18px 'Noto Sans JP',sans-serif;color:var(--ink)}
-.q-agents h2,.q-rest h2{color:var(--muted)}
+.q-agents h2,.q-rest h2,.q-finished h2{color:var(--muted)}
 .q-count{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
 .q-section ul{list-style:none;margin:0;padding:0}
 .q-row{padding:12px 0;border-bottom:1px solid var(--line)}

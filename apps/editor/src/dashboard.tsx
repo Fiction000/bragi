@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './dashboard.css';
 import ActivityLog from './activity-log';
 import { t, getLang, localeTag, tLabel, type MessageKey } from './i18n';
@@ -15,7 +15,9 @@ type Draft = {
   openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
 };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; limits: { files: boolean; deeper: boolean } };
-type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; skippedFiles: string[]; warnings: string[]; scope?: ScanScope };
+// plain: a folder of the writer's own files. `signature` then names the state of those files when the list was read.
+type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; skippedFiles: string[]; warnings: string[]; scope?: ScanScope; plain?: boolean; signature?: string };
+const WATCH_MS = 1000;
 const HINT_KEY = 'bragi.hint.review.dismissed';
 const hintDismissed = () => { try { return localStorage.getItem(HINT_KEY) === '1'; } catch { return false; } };
 // The server's stage names and the default author come in Japanese; they read in the writer's language unless the settings changed them.
@@ -37,7 +39,7 @@ const postArchived = async (slug: string, archived: boolean) => {
 };
 
 // The list is a queue: the author's turn on top, then what agents and CI hold, then anything else. Published and put-away work is folded.
-export default function Dashboard({ onOpen, onCount, onRescope, activityLog = false }: { onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean }) {
+export default function Dashboard({ active = true, onOpen, onCount, onRescope, activityLog = false }: { active?: boolean; onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean }) {
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [loading, setLoading] = useState(true);
@@ -49,20 +51,71 @@ export default function Dashboard({ onOpen, onCount, onRescope, activityLog = fa
   const [actionError, setActionError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [hint, setHint] = useState(!hintDismissed());
+  const mounted = useRef(true);
+  const reading = useRef<Promise<void> | null>(null);
+  const readAgain = useRef(false);
+  // Moves when an archive or restore starts and when it ends; a read that straddles either is out of date.
+  const changes = useRef(0);
+  // One read of the list at a time. A request that arrives during a read gets one more read after it.
+  const refresh = useCallback(() => {
+    if (reading.current) { readAgain.current = true; return reading.current; }
+    const run = (async () => {
+      setLoading(true);
+      do {
+        readAgain.current = false;
+        const seen = changes.current;
+        try {
+          const body = await getJson<Scan>('/api/dashboard', b => Array.isArray(b.drafts));
+          if (!mounted.current) return;
+          if (seen !== changes.current) readAgain.current = true;
+          else { setScan(body); setFailure(null); }
+        } catch (e) { if (mounted.current) setFailure(failureOf(e)); }
+      } while (readAgain.current && mounted.current);
+      setLoading(false);
+    })().finally(() => { reading.current = null; });
+    reading.current = run;
+    return run;
+  }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // Read when the list appears, when the writer comes back to it from an article, and on retry.
+  useEffect(() => { if (active) void refresh(); }, [active, attempt, refresh]);
   useEffect(() => {
-    let live = true; setLoading(true);
-    getJson<Scan>('/api/dashboard', b => Array.isArray(b.drafts)).then(body => { if (live) { setScan(body); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); }).finally(() => { if (live) setLoading(false); });
-    return () => { live = false; };
-  }, [attempt]);
+    if (!active) return;
+    // Coming back to a tab fires both events; one read answers them.
+    let due: ReturnType<typeof setTimeout> | undefined;
+    const back = () => { if (document.visibilityState !== 'visible') return; clearTimeout(due); due = setTimeout(() => void refresh(), 50); };
+    window.addEventListener('focus', back);
+    document.addEventListener('visibilitychange', back);
+    return () => { clearTimeout(due); window.removeEventListener('focus', back); document.removeEventListener('visibilitychange', back); };
+  }, [active, refresh]);
+  const signature = useRef<string | undefined>(undefined);
+  signature.current = scan?.signature;
+  // A plain folder changes behind the page's back (Finder, an agent, sync), so a visible list asks whether it has.
+  useEffect(() => {
+    if (!active || !scan?.plain) return;
+    let live = true, next: ReturnType<typeof setTimeout>;
+    const watch = async () => {
+      if (document.visibilityState === 'visible') {
+        try {
+          const body = await getJson<{ signature: string }>('/api/dashboard/signature', b => typeof b.signature === 'string');
+          if (live && body.signature !== signature.current) await refresh();
+        } catch { /* the next turn asks again; a list already on screen stays */ }
+      }
+      if (live) next = setTimeout(() => void watch(), WATCH_MS);
+    };
+    next = setTimeout(() => void watch(), WATCH_MS);
+    return () => { live = false; clearTimeout(next); };
+  }, [active, scan?.plain, refresh]);
   useEffect(() => { if (scan) onCount?.(scan.drafts.filter(d => !d.archived && d.stage !== 'published').length); }, [scan, onCount]);
   if (!scan && failure) return <main className="dash"><h1>{t('dash.title')}</h1><LoadError what={t('dash.what')} failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /></main>;
   if (!scan) return <main className="dash" aria-busy="true"><h1>{t('dash.title')}</h1><Loading /></main>;
   const setArchived = async (slugs: string[], archived: boolean, label: string, undo = false) => {
-    setBusy(true); setActionError('');
+    setBusy(true); setActionError(''); changes.current++;
     const done: string[] = [];
     try { for (const slug of slugs) { await postArchived(slug, archived); done.push(slug); } }
     catch (e) { setActionError(t(done.length ? (archived ? 'dash.err.archivePartial' : 'dash.err.restorePartial') : (archived ? 'dash.err.archive' : 'dash.err.restore'), { done: done.length, error: (e as Error).message })); }
     finally {
+      changes.current++;
       setScan(s => s && { ...s, drafts: s.drafts.map(d => done.includes(d.slug) ? { ...d, archived } : d) });
       setLast(undo || done.length !== slugs.length ? null : { slugs: done, archived, label });
       setBusy(false);
@@ -84,7 +137,8 @@ export default function Dashboard({ onOpen, onCount, onRescope, activityLog = fa
   const row = (d: Draft) => {
     const run = openRun(d);
     const href = run ? `/r/${run.key}/` : undefined;
-    const meta = [d.medium && tLabel('dash.medium', d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
+    // In a plain folder the section already says writing or finished.
+    const meta = [d.medium && tLabel('dash.medium', d.medium), !scan.plain && stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
     const hinted = d.slug === firstSlug && href;
     return <li className={`q-row${hinted ? ' q-hinted' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
       <div className="q-body">
@@ -119,7 +173,10 @@ export default function Dashboard({ onOpen, onCount, onRescope, activityLog = fa
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
     </p>}
     {scan.drafts.length === 0 ? <p className="dash-empty">{t('dash.emptyRoot', { root: scan.root })}</p> : <>
-      {live.length === 0 ? <p className="dash-empty">{t(archivedList.length ? 'dash.emptyLive' : 'dash.emptyAll')}</p> : <>
+      {live.length === 0 ? <p className="dash-empty">{t(archivedList.length ? 'dash.emptyLive' : 'dash.emptyAll')}</p> : scan.plain ? <>
+        {section('writing', t('dash.sectionWriting'), mine, t('dash.sectionEmpty'))}
+        {rest.length > 0 && section('finished', t('dash.sectionFinished'), rest)}
+      </> : <>
         {section('author', t('dash.sectionAuthor', { author }), mine, t('dash.sectionEmpty'))}
         {agents.length > 0 && section('agents', t('dash.sectionAgents'), agents)}
         {rest.length > 0 && section('rest', t('dash.sectionRest'), rest)}

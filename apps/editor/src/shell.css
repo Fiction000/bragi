@@ -356,14 +356,16 @@ a.masthead-brand:focus-visible {
 }
 
 .completion {
-  width: min(760px, calc(100% - var(--space-5) * 2));
+  width: min(1160px, calc(100% - var(--space-5) * 2));
   margin: 0 auto;
   padding: var(--space-6) 0 var(--space-6);
 }
 
 .completion .completion-column {
   display: grid;
-  gap: var(--space-6);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
 }
 
 .completion .completion-head h1 {
@@ -385,10 +387,7 @@ a.masthead-brand:focus-visible {
 
 /* What you changed: one card, a row per passage; deletions muted and struck, insertions underlined in the accent. */
 .completion .finish-diff {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--paper-elevated);
-  overflow: hidden;
+  min-width: 0;
 }
 
 .completion .finish-diff-head {
@@ -396,8 +395,8 @@ a.masthead-brand:focus-visible {
   align-items: baseline;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
+  padding: 0 0 var(--space-3);
+  border-bottom: 1px solid var(--border-strong);
 }
 
 .completion .finish-diff-count {
@@ -412,11 +411,8 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .finish-diff-passage {
-  padding: var(--space-3) var(--space-4);
-}
-
-.completion .finish-diff-passage + .finish-diff-passage {
-  border-top: 1px solid var(--border);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .completion .finish-diff-passage p {
@@ -432,15 +428,16 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .finish-diff-passage ins {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
-  text-decoration-thickness: 2px;
+  text-decoration-color: var(--accent-mark);
+  text-decoration-thickness: 1.5px;
   text-underline-offset: 4px;
 }
 
 .completion .finish-diff-empty {
   margin: 0;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) 0;
   color: var(--ink-muted);
   font: var(--text-sm)/1.8 var(--font-sans);
 }
@@ -465,21 +462,20 @@ a.masthead-brand:focus-visible {
 /* The action row: the one primary action with a line about where it goes, quiet actions on the right. */
 .completion .completion-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-5);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--border);
+  gap: var(--space-3) var(--space-5);
+  padding: 0;
+  font: var(--text-sm)/1.5 var(--font-sans);
 }
 
 .completion .completion-next {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  min-width: 0;
+  display: contents;
 }
 
 .completion .completion-next p {
+  order: 3;
+  flex: 1 0 100%;
   margin: 0;
   min-width: 0;
   color: var(--ink-muted);
@@ -511,6 +507,7 @@ a.masthead-brand:focus-visible {
   align-items: center;
   gap: var(--space-5);
   flex: none;
+  order: 2;
 }
 
 .completion .completion-quiet .to-list {
@@ -544,8 +541,61 @@ a.masthead-brand:focus-visible {
 
 .completion .reopen-failed {
   margin: 0;
-  color: var(--accent);
+  color: var(--danger);
   font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.completion .finish-diff-legend {
+  display: flex;
+  gap: var(--space-4);
+  margin: var(--space-3) 0 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.completion .finish-diff-legend del {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.completion .finish-diff-legend ins {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-mark);
+  text-underline-offset: 3px;
+}
+
+/* From 960px the finish screen is two columns: what changed on the left, the judgments it showed and the next step on the right,
+   so the primary action stays inside a 900px-high window. Below that everything stacks. */
+@media (min-width: 960px) {
+  .completion .completion-column {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    column-gap: 64px;
+    row-gap: var(--space-5);
+  }
+
+  .completion .completion-head {
+    grid-column: 1 / -1;
+  }
+
+  .completion .finish-diff {
+    grid-column: 1;
+    grid-row: 2 / span 2;
+  }
+
+  .completion .judgments {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .completion .completion-actions {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  .completion .reopen-failed {
+    grid-column: 2;
+  }
 }
 
 /* Reason notes sit in the right margin only where there is room for them; below 901px they follow the text. */
@@ -743,16 +793,16 @@ a.masthead-brand:focus-visible {
   padding: 0 var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--paper-elevated);
-  color: var(--ink-muted);
-  font: var(--text-xs)/26px var(--font-sans);
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 var(--text-xs)/26px var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .section-review-trigger:hover {
-  color: var(--ink);
-  border-color: var(--border-strong);
+  color: var(--ink-strong);
+  border-color: var(--rule);
 }
 
 .section-review-trigger:focus-visible {
@@ -785,7 +835,7 @@ a.masthead-brand:focus-visible {
   gap: var(--space-1);
   border-color: transparent;
   background: var(--accent-wash);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .section-review-trigger.is-waiting {
@@ -793,7 +843,7 @@ a.masthead-brand:focus-visible {
   align-items: center;
   border-color: transparent;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .section-review-trigger .review-icon {
@@ -901,12 +951,18 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .judgments-head {
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--border);
+  display: grid;
+  gap: var(--space-3);
+  padding: 0;
+  border: 0;
 }
 
 .completion .judgments-head h2 {
   margin: 0;
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--ink-strong);
+  font: 500 var(--text-sm)/1.5 var(--font-sans);
 }
 
 .completion .judgments-head p {
@@ -926,30 +982,32 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .judgments-failed {
-  color: var(--accent);
+  color: var(--danger);
 }
 
 .completion .judgment {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-5) 0;
-  border-bottom: 1px solid var(--border);
+  margin-top: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: none;
 }
 
 .completion .judgment.is-resolved {
   opacity: 0.55;
 }
 
-/* A judgment taken into the ledger: wash ground, accent border. */
+/* A judgment taken into the ledger: the same flat card, marked by its brass "adopted" line. */
 .completion .judgment.is-adopted {
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-md);
-  background: var(--accent-wash);
+  border-color: var(--rule);
+  background: var(--surface);
 }
 
 .completion .judgment.is-adopted .judgment-done {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .completion .judgment-adopted-row {
@@ -1014,7 +1072,7 @@ a.masthead-brand:focus-visible {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  background: var(--paper-muted);
+  background: var(--sunken);
   border-radius: var(--radius-sm);
   font: var(--text-sm)/1.7 var(--font-serif);
   overflow-wrap: anywhere;
@@ -1022,7 +1080,8 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .judgment-pair del {
-  color: var(--accent);
+  color: var(--ink-muted);
+  text-decoration: line-through;
 }
 
 .completion .judgment-pair ins {
@@ -1053,9 +1112,10 @@ a.masthead-brand:focus-visible {
 
 .completion .judgment-scope > div {
   display: flex;
-  padding: 2px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  overflow: hidden;
 }
 
 .completion .judgment .judgment-scope button {
@@ -1069,8 +1129,8 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .judgment .judgment-scope button.is-on {
-  background: var(--paper-muted);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--ink-inverse);
   font-weight: 500;
 }
 
@@ -1090,14 +1150,14 @@ a.masthead-brand:focus-visible {
 .completion .judgment .judgment-adopt {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink);
+  background: var(--surface);
+  color: var(--ink-strong);
   padding: var(--space-2) var(--space-4);
   font: 500 var(--text-sm) var(--font-sans);
 }
 
 .completion .judgment .judgment-adopt:hover {
-  background: var(--paper-hover);
+  background: var(--sunken);
   border-color: var(--border-strong);
 }
 
@@ -1107,7 +1167,7 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .judgment-error {
-  color: var(--accent);
+  color: var(--danger);
   font: var(--text-xs)/1.6 var(--font-sans);
 }
 @media (max-width: 760px) {

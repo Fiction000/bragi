@@ -1,14 +1,14 @@
 .suggestion-deleted {
   background: transparent;
   text-decoration: line-through;
-  text-decoration-color: var(--accent);
+  text-decoration-color: var(--ink-muted);
 }
 
 .suggestion-inserted {
   background: transparent;
-  color: var(--ink);
+  color: var(--accent-text);
   text-decoration: none;
-  border-bottom: 1px solid var(--accent);
+  border-bottom: 1px solid var(--accent-mark);
 }
 
 .suggestion-list {
@@ -24,8 +24,9 @@
 .suggestion-item {
   font: var(--text-sm)/1.6 var(--font-sans);
   padding: var(--space-2);
-  background: var(--paper-elevated);
+  background: var(--surface);
   border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 
 .suggestion-item.invalid {
@@ -45,13 +46,15 @@
 
 .suggestion-item del {
   background: transparent;
+  color: var(--ink-muted);
 }
 
 .suggestion-item ins {
   margin-left: var(--space-2);
   background: transparent;
+  color: var(--accent-text);
   text-decoration: none;
-  border-bottom: 1px solid var(--accent);
+  border-bottom: 1px solid var(--accent-mark);
 }
 
 .review-card button:focus-visible,
@@ -72,9 +75,9 @@
   box-sizing: border-box;
   max-width: 100%;
   padding: var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   box-shadow: var(--shadow-md);
   font: var(--text-sm)/1.6 var(--font-sans);
 }
@@ -145,7 +148,7 @@
   padding: var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--paper-elevated);
+  background: var(--surface);
   color: var(--ink);
   font: inherit;
 }
@@ -171,8 +174,9 @@
 }
 
 .inline-diff-row ins {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
+  text-decoration-color: var(--accent-mark);
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
 }
@@ -196,9 +200,9 @@
 }
 
 .inline-actions button:first-child {
-  border-color: var(--border);
-  background: var(--paper-elevated);
-  color: var(--ink);
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-strong);
 }
 
 .inline-actions .inline-retry {

@@ -8,9 +8,10 @@ import { createDecision, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../../server.mjs';
 
 // Proof Bar 4 (Track 4B): seven screens at three widths. On every one of the 21 states: no console error, no uncaught page error,
-// nothing drawn past the right or left edge, no filesystem path and no raw decision id in the visible text.
+// nothing drawn past the right or left edge, no filesystem path and no raw decision id in the visible text, no middot in the metadata
+// lines, and no legacy vermilion (#A34432) left in any stylesheet.
 // Screenshots are written only when BRAGI_EVIDENCE_DIR is set.
-const WIDTHS = [{ width: 1440, height: 900 }, { width: 820, height: 900 }, { width: 390, height: 844 }];
+const WIDTHS = [{ width: 1440, height: 900 }, { width: 820, height: 1180 }, { width: 390, height: 844 }];
 const FAKE_KEY = 'e2e-fake-key';
 const json = (value: unknown) => JSON.stringify(value);
 const listen = (server: http.Server) => new Promise<number>(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port)));
@@ -25,6 +26,9 @@ const FINDINGS = [
 
 const FILESYSTEM_PATH = /(\/Users\/|\/var\/folders\/|\/private\/var\/|\/tmp\/)/;
 const RAW_DECISION_ID = /\bD-\d{4}-\d{2}-\d{2}-/;
+const MIDDOT = /[\u00B7\u30FB]/;
+const METADATA = '.top, .shell-tabs, .protected-head, .review-card-head, .judgments-list, .finish-diff-head, .judgment-meta, .doc-medium';
+const rgb = (hex: string) => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
 
 // The seven screens never share a failure: each test collects its own errors and reports them with the state that raised them.
 function watch(page: Page) {
@@ -34,8 +38,8 @@ function watch(page: Page) {
   return errors;
 }
 
-async function proveState(page: Page, errors: string[], name: string, viewport: { width: number; height: number }) {
-  const found = await page.evaluate(vw => {
+async function proveState(page: Page, errors: string[], name: string, viewport: { width: number; height: number }, evidenceName = name) {
+  const found = await page.evaluate(([vw, selector]) => {
     const bad: string[] = [];
     // A box that scrolls on its own (a wide table inside an overflow-x container) may be wider than the screen; what it holds is not drawn past the edge.
     const clippedBy = (el: Element) => { for (let up = el.parentElement; up && up !== document.documentElement; up = up.parentElement) { const x = getComputedStyle(up).overflowX; if (x === 'auto' || x === 'scroll' || x === 'hidden' || x === 'clip') { const r = up.getBoundingClientRect(); if (r.left >= -1 && r.right <= vw + 1) return true; } } return false; };
@@ -47,15 +51,19 @@ async function proveState(page: Page, errors: string[], name: string, viewport: 
       if ((r.left < -1 || r.right > vw + 1) && !clippedBy(el)) bad.push(`${el.tagName.toLowerCase()}.${String((el as HTMLElement).className).slice(0, 40)} [${r.left.toFixed(0)}, ${r.right.toFixed(0)}]`);
     }
     if (document.documentElement.scrollWidth > vw + 1) bad.push(`document scrollWidth ${document.documentElement.scrollWidth}`);
-    return { overflow: bad.slice(0, 8), text: document.body.innerText };
-  }, viewport.width);
+    const metadata = [...document.querySelectorAll(selector)].map(el => (el as HTMLElement).innerText).join('\n');
+    const css = [...document.styleSheets].flatMap(sheet => { try { return [...sheet.cssRules].map(rule => rule.cssText); } catch { return []; } }).join('\n');
+    return { overflow: bad.slice(0, 8), text: document.body.innerText, metadata, legacy: /a34432/i.test(css) };
+  }, [viewport.width, METADATA] as [number, string]);
   expect(found.overflow, `${name} @${viewport.width}: horizontal overflow`).toEqual([]);
   expect(found.text.match(FILESYSTEM_PATH)?.[0] ?? null, `${name} @${viewport.width}: a filesystem path is visible`).toBeNull();
   expect(found.text.match(RAW_DECISION_ID)?.[0] ?? null, `${name} @${viewport.width}: a raw decision id is visible`).toBeNull();
+  expect(found.metadata.match(MIDDOT)?.[0] ?? null, `${name} @${viewport.width}: a middot joins metadata`).toBeNull();
+  expect(found.legacy, `${name} @${viewport.width}: legacy #A34432 is still in a stylesheet`).toBe(false);
   expect(errors, `${name} @${viewport.width}: console or page errors`).toEqual([]);
   if (process.env.BRAGI_EVIDENCE_DIR) {
     await mkdir(process.env.BRAGI_EVIDENCE_DIR, { recursive: true });
-    await page.screenshot({ path: path.join(process.env.BRAGI_EVIDENCE_DIR, `${name}-${viewport.width}.png`) });
+    await page.screenshot({ path: path.join(process.env.BRAGI_EVIDENCE_DIR, `${evidenceName}-${viewport.width}.png`) });
   }
 }
 
@@ -63,7 +71,7 @@ type Inline = { output: unknown };
 async function startApp(options: { hold?: boolean; empty?: boolean } = {}) {
   const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
   const inputs: string[] = [];
-  const inline: Inline = { output: { spans: ['車両基地に戻る時間を足す。', 'つまり終電とは、何時まで走れるかではなく、何時に止まらなければならないかだ。'], rationale: '短く言い切ります。' } };
+  const inline: Inline = { output: { spans: ['車両基地へ戻る時間を足す。', 'つまり終電とは、何時まで走れるかではなく、何時に止まるかだ。'], rationale: '短く言い切ります。' } };
   let released = !options.hold;
   const hermes = http.createServer(async (req, res) => {
     const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -124,6 +132,21 @@ async function startDesktop(withSettings: boolean) {
   return { origin, close: async () => { child.removeAllListeners('exit'); child.kill(); await rm(tmp, { recursive: true, force: true }); } };
 }
 
+// Brand Book 5.4: the protected block is an engraved double hairline (outer --rule, 3px of paper, inner --border on --sunken), in monospace, never dashed.
+async function expectDoubleRule(page: Page, scheme: 'light' | 'dark' = 'light') {
+  const block = page.locator('.protected-block[data-protected="details"]');
+  await expect(block).toBeVisible();
+  const look = await block.evaluate(el => {
+    const outer = getComputedStyle(el), plate = getComputedStyle(el.querySelector('.protected-plate')!), body = getComputedStyle(el.querySelector('.protected-body')!);
+    return { outerStyle: outer.borderTopStyle, outerWidth: outer.borderTopWidth, outerColor: outer.borderTopColor, outerRadius: outer.borderTopLeftRadius, gap: outer.paddingTop, outerBg: outer.backgroundColor, plateStyle: plate.borderTopStyle, plateWidth: plate.borderTopWidth, plateColor: plate.borderTopColor, plateBg: plate.backgroundColor, font: body.fontFamily };
+  });
+  expect(look).toMatchObject({ outerStyle: 'solid', outerWidth: '1px', outerRadius: '2px', gap: '3px', outerBg: 'rgba(0, 0, 0, 0)', plateStyle: 'solid', plateWidth: '1px' });
+  expect(look.font).toContain('M PLUS 1 Code');
+  expect(look.outerColor).toBe(scheme === 'dark' ? rgb('#4F473E') : rgb('#BFB8AB'));
+  expect(look.plateColor).toBe(scheme === 'dark' ? rgb('#37312A') : rgb('#D9D3C7'));
+  expect(look.plateBg).toBe(scheme === 'dark' ? rgb('#161311') : rgb('#EEE9DE'));
+}
+
 const startReview = async (page: Page) => {
   await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
   await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.getByRole('button', { name: '「最後の一本は、逆算で決まる」の節を見てもらう' }).click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
@@ -172,6 +195,7 @@ for (const viewport of WIDTHS) {
       try {
         await page.goto(app.editor);
         await expect(page.locator('.protected-block[data-protected="details"]')).toBeVisible();
+        await expectDoubleRule(page);
         await startReview(page);
         const card = page.locator('.review-card[data-finding-id="f1"]');
         await expect(card).toBeVisible();
@@ -220,6 +244,18 @@ for (const viewport of WIDTHS) {
         await page.goto(app.editor);
         await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
         await expect(page.locator('article.judgment').first()).toBeVisible();
+        const columns = await page.locator('.completion-column').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+        expect(columns, `finish @${viewport.width}: ${viewport.width >= 960 ? 'two columns' : 'one column'}`).toBe(viewport.width >= 960 ? 2 : 1);
+        if (viewport.width >= 960) {
+          // The primary action sits under the judgments, inside a 900px-high window.
+          const cta = (await page.locator('.completion-actions .btn-primary').first().boundingBox())!;
+          expect(cta.y + cta.height, 'finish: the primary action fits above the 900px fold').toBeLessThanOrEqual(900);
+          const [diff, judgments] = await Promise.all([page.locator('.finish-diff').boundingBox(), page.locator('.judgments').boundingBox()]);
+          expect(judgments!.x).toBeGreaterThan(diff!.x + diff!.width);
+          expect(cta.x).toBeGreaterThanOrEqual(judgments!.x - 1);
+        }
+        const card = await page.locator('article.judgment').first().evaluate(el => { const s = getComputedStyle(el); return { border: s.borderTopWidth, radius: s.borderTopLeftRadius, shadow: s.boxShadow }; });
+        expect(card).toEqual({ border: '1px', radius: '2px', shadow: 'none' });
         await proveState(page, errors, 'a2-finish', viewport);
       } finally { await app.close(); }
     });
@@ -250,3 +286,90 @@ for (const viewport of WIDTHS) {
     });
   });
 }
+
+// Direction B dark (Brand Book 9): the screens that matter at night keep the night paper and the darker obsidian masthead,
+// draw nothing past the edge and raise no console error.
+const DARK = { paper: rgb('#1B1815'), masthead: rgb('#110F0D') };
+const DARK_STATES: { name: string; width: number; height: number; screen: 'drafts' | 'editor' | 'finish' | 'settings' }[] = [
+  { name: 'drafts', width: 1440, height: 900, screen: 'drafts' },
+  { name: 'editor', width: 1440, height: 900, screen: 'editor' },
+  { name: 'finish', width: 1440, height: 900, screen: 'finish' },
+  { name: 'settings', width: 1440, height: 900, screen: 'settings' },
+  { name: 'editor', width: 390, height: 844, screen: 'editor' },
+  { name: 'finish', width: 390, height: 844, screen: 'finish' },
+];
+test.describe('dark', () => {
+  for (const state of DARK_STATES) {
+    test(`${state.name} @${state.width}`, async ({ page }) => {
+      await page.setViewportSize({ width: state.width, height: state.height });
+      await page.emulateMedia({ colorScheme: 'dark' });
+      const errors = watch(page);
+      const viewport = { width: state.width, height: state.height };
+      const settings = state.screen === 'settings' ? await startDesktop(true) : null;
+      const app = settings ? null : await startApp();
+      try {
+        if (settings) { await page.goto(`${settings.origin}/#/settings`); await expect(page.locator('main.settings')).toBeVisible(); }
+        else if (state.screen === 'drafts') { await page.goto(app!.origin); await expect(page.getByRole('heading', { name: '下書き' })).toBeVisible(); }
+        else if (state.screen === 'editor') {
+          await page.goto(app!.editor);
+          await expectDoubleRule(page, 'dark');
+          await startReview(page);
+          await expect(page.locator('.review-card[data-finding-id="f1"]')).toBeVisible();
+          const card = await page.locator('.review-card[data-finding-id="f1"]').evaluate(el => { const s = getComputedStyle(el); return { bg: s.backgroundColor, shadow: s.boxShadow, radius: s.borderTopLeftRadius, number: getComputedStyle(el.querySelector('.review-card-number')!).color }; });
+          expect(card).toEqual({ bg: rgb('#24201C'), shadow: 'none', radius: '2px', number: rgb('#E0BC72') });
+          expect(await page.locator('.review-card[data-finding-id="f1"] .review-diff del').first().evaluate(el => getComputedStyle(el).color)).toBe(rgb('#C0B9AC'));
+          // The second proposal is folded under the first; opening it shows a diff with an insertion, in brass with a brass underline.
+          await page.locator('[data-pill-finding-id="f2"]').click();
+          const ins = page.locator('.review-card[data-finding-id="f2"] .review-diff ins').first();
+          await expect(ins).toBeVisible();
+          expect(await ins.evaluate(el => { const s = getComputedStyle(el); return { color: s.color, line: s.textDecorationColor, kind: s.textDecorationLine }; })).toEqual({ color: rgb('#E0BC72'), line: rgb('#D4AD63'), kind: 'underline' });
+        } else {
+          const first = await (await fetch(`${app!.base}/api/drafts/editing-v1`)).json();
+          const markdown = ARTICLE.replace('# 終電の設計', '# 終電のしくみ').replace('決めるわけではないらしい。', '決めるわけではない。').replace('何時に止まらなければならないかだ。', '何時に止まるかだ。');
+          expect((await fetch(`${app!.base}/api/drafts/editing-v1`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: app!.origin }, body: json({ state: { markdown, notes: [] }, baseRevision: first.revision }) })).status).toBe(200);
+          await page.goto(app!.editor);
+          await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
+          await expect(page.locator('article.judgment').first()).toBeVisible();
+        }
+        const look = await page.evaluate(() => ({ paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim().toLowerCase(), body: getComputedStyle(document.body).backgroundColor, masthead: getComputedStyle(document.querySelector('header.top, .shell-tabs')!).backgroundColor }));
+        expect(look.paper).toBe('#1b1815');
+        expect(look.body).toBe(DARK.paper);
+        expect(look.masthead).toBe(DARK.masthead);
+        await proveState(page, errors, `dark-${state.screen}`, viewport);
+        if (process.env.BRAGI_EVIDENCE_DIR) {
+          await mkdir(process.env.BRAGI_EVIDENCE_DIR, { recursive: true });
+          const file = state.screen === 'editor' && state.width === 1440 ? 'editor-dark-1440.png' : `${state.screen}-dark-${state.width}.png`;
+          await page.screenshot({ path: path.join(process.env.BRAGI_EVIDENCE_DIR, file) });
+          if (state.screen === 'editor' && state.width === 1440) {
+            await page.locator('.review-card').first().screenshot({ path: path.join(process.env.BRAGI_EVIDENCE_DIR, 'review-card-dark.png') });
+            await page.locator('.protected-block').first().screenshot({ path: path.join(process.env.BRAGI_EVIDENCE_DIR, 'protected-dark-1440.png') });
+          }
+        }
+      } finally { await page.goto('about:blank'); await (settings ?? app!).close(); }
+    });
+  }
+
+  test('the ⌘K card keeps its overlay shadow and brass insertions at night', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    const errors = watch(page); const app = await startApp();
+    try {
+      await page.goto(app.editor);
+      await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
+      await selectAcross(page, '車両基地に戻る時間を足す。', '何時に止まらなければならないかだ。');
+      await page.keyboard.press('Meta+k');
+      const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+      await expect(dialog).toBeVisible();
+      await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く、言い切りで');
+      await page.getByRole('button', { name: '送る' }).click();
+      await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
+      const look = await dialog.evaluate(el => { const s = getComputedStyle(el); return { bg: s.backgroundColor, border: s.borderTopColor, radius: s.borderTopLeftRadius, shadow: s.boxShadow }; });
+      expect(look).toMatchObject({ bg: rgb('#24201C'), border: rgb('#4F473E'), radius: '2px' });
+      expect(look.shadow).not.toBe('none');
+      expect(await dialog.locator('ins').first().evaluate(el => getComputedStyle(el).color)).toBe(rgb('#E0BC72'));
+      expect(await dialog.locator('del').first().evaluate(el => getComputedStyle(el).color)).toBe(rgb('#C0B9AC'));
+      await proveState(page, errors, 'dark-cmdk', { width: 1440, height: 900 });
+      if (process.env.BRAGI_EVIDENCE_DIR) { await mkdir(process.env.BRAGI_EVIDENCE_DIR, { recursive: true }); await page.screenshot({ path: path.join(process.env.BRAGI_EVIDENCE_DIR, 'cmdk-dark-1440.png') }); }
+    } finally { await page.goto('about:blank'); await app.close(); }
+  });
+});

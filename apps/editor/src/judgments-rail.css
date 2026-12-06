@@ -5,32 +5,45 @@
   align-items: baseline;
   gap: var(--space-2);
   margin: 0;
-  color: var(--ink-muted);
-  font: 400 var(--text-xs)/1.5 var(--font-sans);
+  color: var(--ink-strong);
+  font: 500 var(--text-xs)/1.5 var(--font-sans);
+}
+
+.judgments-head .three-strings {
+  align-self: center;
+  color: var(--ink-strong);
 }
 
 .judgments-count {
+  color: var(--ink-muted);
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
 .judgments-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+/* Rows are divided by 1px rules only (Hallmark Floor: no coloured side stripes). */
 .judgments-list li {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.judgments-list li:first-child {
+  border-top: 1px solid var(--border);
 }
 
 .judgments-statement {
-  color: var(--ink);
-  font: 400 var(--text-sm)/1.5 var(--font-sans);
+  color: var(--ink-strong);
+  font: 400 var(--text-sm)/1.5 var(--font-serif);
   overflow-wrap: anywhere;
 }
 
@@ -40,7 +53,7 @@
 }
 
 .judgments-status.is-applied {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .judgments-ledger {
@@ -81,9 +94,8 @@
   color: var(--ink-inverse);
 }
 
-.judgments-chip svg {
+.judgments-chip .three-strings {
   color: currentColor;
-  flex: none;
 }
 
 .judgments-pop {
@@ -98,9 +110,9 @@
   max-height: min(70vh, 480px);
   overflow-y: auto;
   padding: var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--paper-elevated);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   box-shadow: var(--shadow-md);
 }
 
@@ -162,8 +174,6 @@
     gap: var(--space-3);
     max-height: calc(100vh - 112px);
     overflow-y: auto;
-    padding-left: var(--space-3);
-    border-left: 1px solid var(--border);
     pointer-events: auto;
   }
 

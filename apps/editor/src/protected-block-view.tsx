@@ -47,6 +47,7 @@ function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos
     setEditing(false);
   };
   return <NodeViewWrapper className={`protected-block${editing ? ' is-editing' : ''}`} data-protected={kind} role="group" aria-label={t('protected.block', { kind: label })} contentEditable={false}>
+    <div className="protected-plate">
     <div className="protected-head">
       <ProtectedLock />
       <span className="protected-title">{t('protected.title')}</span>
@@ -62,6 +63,7 @@ function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos
         </div>
       </>
       : <pre className="protected-body">{raw}</pre>}
+    </div>
   </NodeViewWrapper>;
 }
 

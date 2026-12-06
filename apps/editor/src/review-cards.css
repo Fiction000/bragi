@@ -11,7 +11,7 @@
 .review-target {
   background: var(--accent-wash);
   text-decoration: underline;
-  text-decoration-color: var(--accent);
+  text-decoration-color: var(--accent-mark);
   text-decoration-thickness: 1.5px;
   text-underline-offset: 4px;
 }
@@ -65,8 +65,9 @@
   gap: var(--space-3);
   padding: var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--paper-elevated);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: none;
 }
 
 .review-status {
@@ -82,11 +83,11 @@
   right: 100%;
   width: var(--space-6);
   height: 1px;
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent-mark) 45%, transparent);
 }
 
 .review-card.focused {
-  border-color: var(--accent);
+  border-color: var(--rule);
 }
 
 .review-card:focus-visible {
@@ -101,7 +102,7 @@
 }
 
 .review-card-number {
-  color: var(--accent);
+  color: var(--accent-text);
   font: 500 var(--text-sm)/1 var(--font-sans);
 }
 
@@ -128,7 +129,7 @@
 .review-diff {
   padding: var(--space-3);
   border-radius: var(--radius-sm);
-  background: var(--paper-hover);
+  background: var(--sunken);
   font: 400 var(--text-base)/1.75 var(--font-serif);
   overflow-wrap: anywhere;
 }
@@ -140,8 +141,9 @@
 }
 
 .review-diff ins {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
+  text-decoration-color: var(--accent-mark);
   text-decoration-thickness: 1.5px;
   text-underline-offset: 4px;
   background: transparent;
@@ -152,7 +154,7 @@
   align-items: center;
   gap: var(--space-2);
   margin: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   font: var(--text-xs)/1.5 var(--font-sans);
 }
 
@@ -185,12 +187,13 @@
 }
 
 .review-btn-secondary {
-  border-color: var(--border);
-  background: var(--paper-elevated);
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-strong);
 }
 
-.review-btn-secondary:hover {
-  border-color: var(--border-strong);
+.review-btn-secondary:hover:not(:disabled) {
+  background: var(--sunken);
 }
 
 .review-btn-quiet {
@@ -260,7 +263,7 @@
   width: 12px;
   height: 12px;
   border-radius: 6px;
-  background: var(--paper-elevated);
+  background: var(--surface);
   transition: transform 0.15s ease;
 }
 
@@ -275,7 +278,7 @@
   padding: var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--paper);
+  background: var(--surface);
   color: var(--ink);
   font: var(--text-sm)/1.6 var(--font-sans);
 }
@@ -308,8 +311,9 @@
   margin: 0;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--paper-elevated);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: none;
   color: var(--ink);
   font: var(--text-sm)/1.5 var(--font-sans);
   text-align: left;
@@ -317,11 +321,10 @@
 }
 
 button.review-pill:hover {
-  border-color: var(--border-strong);
+  border-color: var(--rule);
 }
 
 .review-pill.is-done {
-  border-style: dashed;
   background: transparent;
   color: var(--ink-muted);
   cursor: default;
@@ -329,7 +332,7 @@ button.review-pill:hover {
 
 .review-pill-number {
   flex: none;
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
 
@@ -362,14 +365,6 @@ button.review-pill:hover {
   font: 500 var(--text-sm)/1.4 var(--font-sans);
 }
 
-.review-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 4px;
-  background: var(--accent);
-  animation: review-pulse 1.6s ease-in-out infinite;
-}
 
 .review-elapsed {
   margin-left: auto;
@@ -406,21 +401,12 @@ button.review-pill:hover {
   padding: 0;
 }
 
-@keyframes review-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
 @keyframes review-slide {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(290%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .review-dot {
-    animation: none;
-  }
-
   .review-progress-bar {
     width: 100%;
     animation: none;

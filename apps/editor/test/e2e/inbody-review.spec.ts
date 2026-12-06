@@ -142,9 +142,9 @@ test('B-1a at 1440: the card stands in the right margin by its paragraph, joined
     expect(Math.abs(cardBox!.y - paragraphBox!.y)).toBeLessThan(48);
     expect(shellBox!.width).toBeGreaterThan(600);
     const style = await first.evaluate(el => { const s = getComputedStyle(el), b = getComputedStyle(el, '::before'); return { radius: s.borderRadius, padding: s.padding, background: s.backgroundColor, lineWidth: b.width, lineHeight: b.height, lineColor: b.backgroundColor }; });
-    expect(style.radius).toBe('4px'); expect(style.padding).toBe('16px');
+    expect(style.radius).toBe('2px'); expect(style.padding).toBe('16px');
     expect(style.lineWidth).toBe('40px'); expect(style.lineHeight).toBe('1px');
-    expect(style.lineColor).toMatch(/0\.35|35%/);
+    expect(style.lineColor).toMatch(/0\.45|45%/);
     // The target sentence carries the wash and an accent underline; the card does not cover any prose.
     const target = page.locator('.review-target');
     await expect(target).toHaveText('夕方、買い物の帰りに川沿いの道へ回りました。');

@@ -72,7 +72,7 @@ test.describe('appearance (外観)', () => {
     expect(rows.indexOf('theme')).toBe(rows.indexOf('language') + 1);
     await expect(group(page).getByRole('radio')).toHaveText(['システム', 'ライト', 'ダーク']);
     await expect(group(page).getByRole('radio', { name: 'システム' })).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByText('システムを選ぶと、Mac の外観の設定に合わせて切り替わります。')).toBeVisible();
+    await expect(page.getByText('システムを選ぶと、OS の外観の設定に合わせて切り替わります。')).toBeVisible();
     expect(await theme(page)).toBeNull();
   });
 
@@ -135,6 +135,16 @@ test.describe('appearance (外観)', () => {
       await noOverflow(page, `settings ${scheme}`);
       if (scheme === 'dark') await group(page).getByRole('radio', { name: 'ダーク' }).click();
       else await group(page).getByRole('radio', { name: 'ライト' }).click();
+      // The computed colours, not just the tokens: the sheet, the obsidian masthead and the ink on the sheet.
+      const expected = scheme === 'dark' ? { paper: DARK.paper, masthead: DARK.masthead, ink: '#ece7de', text: '#dbd5ca', border: '#37312a' } : { paper: LIGHT.paper, masthead: LIGHT.masthead, ink: '#1c1916', text: '#2b2723', border: '#d9d3c7' };
+      expect(await token(page, '--paper')).toBe(expected.paper);
+      expect(await token(page, '--ink-strong')).toBe(expected.ink);
+      expect(await bg(page, 'body')).toBe(rgb(expected.paper));
+      expect(await bg(page, '.shell-tabs')).toBe(rgb(expected.masthead));
+      const colours = await page.evaluate(() => { const heading = document.querySelector('main.settings h1, main.settings h2')!; const row = document.querySelector('.settings-row')!; return { text: getComputedStyle(heading).color, rule: getComputedStyle(row).borderBottomColor }; });
+      expect(colours.text).toBe(rgb(expected.text));
+      expect(colours.rule).toBe(rgb(expected.border));
+      expect(colours.text).not.toBe(await bg(page, 'body'));
       await shot(page, `settings-${scheme}-1440`);
     }
   });

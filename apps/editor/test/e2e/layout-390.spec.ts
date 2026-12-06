@@ -187,11 +187,9 @@ test('390px editor keeps symmetric gutters and plus-layer inside viewport', asyn
     expect(rightMargin).toBeGreaterThanOrEqual(0);
     expect(Math.abs(leftMargin - rightMargin)).toBeLessThanOrEqual(2);
 
-    const actionsBox = await page.locator('.actions').boundingBox();
-    expect(actionsBox).not.toBeNull();
-    const actionsLeft = actionsBox!.x;
-    const actionsRight = 390 - (actionsBox!.x + actionsBox!.width);
-    expect(Math.abs(actionsLeft - actionsRight)).toBeLessThanOrEqual(2);
+    // One unambiguous primary action: the masthead's. The end-of-text duplicate is gone.
+    await expect(page.locator('.actions')).toHaveCount(0);
+    await expect(page.locator('header.top').getByRole('button', { name: '直し終えた' })).toBeVisible();
 
     // Typing creates a changed paragraph and shows the margin add-note button; it must fit inside 390px.
     const firstParagraph = editor.locator('p').first();

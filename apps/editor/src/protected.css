@@ -1,13 +1,23 @@
-/* Blocks kept exactly as the file wrote them (Figma C-1): dashed frame, lock, raw text in monospace. */
+/* Blocks kept exactly as the file wrote them (Brand Book 5.4): an engraved double hairline. The outer frame is --rule, the inner plate
+   is --border on --sunken, and the 3px between them shows the paper. Raw text stays in monospace. */
 .ProseMirror .protected-block {
   margin: 0 0 var(--space-5);
-  padding: 10px 14px 12px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-md);
-  background: var(--paper-elevated);
+  padding: 3px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--ink);
   font-family: var(--font-sans);
   transition: border-color 0.15s;
+}
+
+.ProseMirror .protected-plate {
+  min-width: 0;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  font-family: var(--font-mono);
 }
 
 .ProseMirror .protected-block:hover,
@@ -20,7 +30,7 @@
 .ProseMirror .protected-head {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   flex-wrap: wrap;
   min-height: 24px;
   color: var(--ink-muted);
@@ -91,7 +101,7 @@
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--paper);
+  background: var(--surface);
   resize: vertical;
 }
 
@@ -106,7 +116,7 @@
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--paper);
+  background: var(--surface);
   color: var(--ink);
   font: var(--text-xs) var(--font-sans);
   cursor: pointer;
@@ -130,7 +140,7 @@
 /* An inline footnote reference reads as a small accent tag; the file still holds [^id]. */
 .ProseMirror .footnote-ref {
   margin: 0 var(--space-1);
-  color: var(--accent);
+  color: var(--accent-text);
   font: var(--text-xs) var(--font-sans);
   white-space: nowrap;
   vertical-align: baseline;

@@ -318,13 +318,13 @@ test('selecting across two paragraphs opens ⌘K under the selection, shows per-
       const lastBottom = Math.max(...targets.flatMap(el => [...el.getClientRects()].map(r => r.bottom)));
       const card = document.querySelector('.inline-request')!.getBoundingClientRect();
       const column = document.querySelector('.ProseMirror')!.getBoundingClientRect();
-      return { targets: targets.length, gap: card.top - lastBottom, cardLeft: card.left, columnLeft: column.left, width: card.width, background: getComputedStyle(targets[0]).backgroundColor, token: getComputedStyle(document.documentElement).getPropertyValue('--selection').trim() };
+      return { targets: targets.length, gap: card.top - lastBottom, cardLeft: card.left, columnLeft: column.left, width: card.width, background: getComputedStyle(targets[0]).backgroundColor, selectionVar: getComputedStyle(document.documentElement).getPropertyValue('--selection').trim() };
     });
     expect(geometry.targets).toBe(2);
     expect(Math.abs(geometry.gap - 10)).toBeLessThanOrEqual(2);
     expect(Math.abs(geometry.cardLeft - geometry.columnLeft)).toBeLessThanOrEqual(1);
     expect(geometry.width).toBeLessThanOrEqual(640);
-    expect(geometry.token.toLowerCase()).toBe('#ead5cb');
+    expect(geometry.selectionVar.toLowerCase()).toBe('#ead5cb');
     expect(geometry.background).toBe('rgb(234, 213, 203)');
     await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く、言い切りで');
     await page.getByRole('button', { name: '送る' }).click();

@@ -1,0 +1,108 @@
+// Text is written with as few backslashes as the file needs. Whether a character really would be read as
+// syntax depends on its neighbours, so each paragraph is written plainly first and read back; where it does not
+// read back the same, its text nodes are marked `strict` and every markdown character gets its backslash.
+
+export const STRICT = 'strict';
+
+const PUNCTUATION = /[\p{P}\p{S}]/u;
+const SPACE = /^\s?$/u;
+
+// CommonMark flanking: can this run of delimiter characters open or close emphasis between `before` and `after`?
+function delimits(char, before, after) {
+  const beforeSpace = SPACE.test(before);
+  const afterSpace = SPACE.test(after);
+  const beforePunct = !beforeSpace && PUNCTUATION.test(before);
+  const afterPunct = !afterSpace && PUNCTUATION.test(after);
+  const left = !afterSpace && (!afterPunct || beforeSpace || beforePunct);
+  const right = !beforeSpace && (!beforePunct || afterSpace || afterPunct);
+  if (char === '_') return (left && (!right || beforePunct)) || (right && (!left || afterPunct));
+  return left || right;
+}
+
+const ENTITY = /^&(#\d+|#x[\da-f]+|[a-z][a-z\d]*);/i;
+const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
+
+// `before` and `after` are the characters around the text in its paragraph: '' where the paragraph starts or ends,
+// and null where a neighbour of other formatting touches it (what gets written between is not known here).
+export function lenientText(text, before = '', after = '') {
+  const chars = [...text];
+  let out = '';
+  let runEscaped = false;
+  const plainBrackets = wikilinkBrackets(chars, after);
+  for (let i = 0; i < chars.length; i++) {
+    const char = chars[i];
+    const next = i === chars.length - 1 ? after : chars[i + 1];
+    if (char === '*' || char === '_' || char === '~') {
+      if (chars[i - 1] === char) { out += runEscaped ? `\\${char}` : char; continue; }
+      let end = i;
+      while (chars[end + 1] === char) end++;
+      const outside = [i === 0 ? before : chars[i - 1], end === chars.length - 1 ? after : chars[end + 1]];
+      runEscaped = outside.includes(null) || delimits(char, outside[0], outside[1]);
+      out += runEscaped ? `\\${char}` : char;
+    } else if (char === '`') out += '\\`';
+    else if (char === '\\') out += next === null || next === '' || ASCII_PUNCTUATION.test(next) ? '\\\\' : '\\';
+    else if (char === '[' || char === ']') out += plainBrackets.has(i) ? char : `\\${char}`;
+    else if (char === '&') out += ENTITY.test(chars.slice(i).join('')) ? '&amp;' : '&';
+    else if (char === '<') out += next === null || /^[A-Za-z/!?]$/.test(next) ? '&lt;' : '<';
+    else if (char === '>') out += i === 0 && before === '' ? '&gt;' : '>';
+    else out += char;
+  }
+  return out;
+}
+
+// The four brackets of each [[title]]: CommonMark reads that as plain text, and notes apps read it as a link.
+function wikilinkBrackets(chars, after) {
+  const plain = new Set();
+  for (let start = 0; start < chars.length - 1; start++) {
+    if (chars[start] !== '[' || chars[start + 1] !== '[') continue;
+    const end = chars.indexOf(']', start + 2);
+    if (end < 0 || chars[end + 1] !== ']') continue;
+    const inner = chars.slice(start + 2, end);
+    if (!inner.length || inner.includes('[') || inner.includes('\n')) continue;
+    const next = end + 2 < chars.length ? chars[end + 2] : after;
+    if (next === null || next === '(' || next === '[' || next === ':') continue;
+    [start, start + 1, end, end + 1].forEach(index => plain.add(index));
+    start = end + 1;
+  }
+  return plain;
+}
+
+export function strictText(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/([\\`*_[\]~])/g, '\\$1');
+}
+
+// Every character with the formatting it carries: what writing a block and reading it back must preserve.
+export function signatureOf(node) {
+  if (node.type === 'text') {
+    const marks = (node.marks ?? []).flatMap(mark => [`${mark.type}${mark.type === 'link' ? mark.attrs?.href : ''}`, ...(mark.attrs?.wrap ? [/[*_]{2}/.test(mark.attrs.wrap) ? 'bold' : '', /(^|[^*_])[*_]($|[^*_])/.test(mark.attrs.wrap) || /[*_]{3}/.test(mark.attrs.wrap) ? 'italic' : ''].filter(Boolean) : [])]).sort().join(',');
+    return [...node.text.replace(/\s/g, '')].map(char => `${char}:${marks} `).join('');
+  }
+  if (!node.content) return `<${node.type}>`;
+  return node.content.map(signatureOf).join('');
+}
+
+// Marks the text nodes of a paragraph strict when writing it plainly does not read back as the same text.
+export function settleEscapes(content, reread) {
+  const differs = content.some((node, i) => node.type === 'text' && !node.strict && lenientDiffers(node, content, i));
+  if (!differs) return content;
+  const wanted = signatureOf({ content });
+  if (signatureOf(reread(content)) === wanted) return content;
+  return content.map(node => (node.type === 'text' ? { ...node, [STRICT]: true } : node));
+}
+
+// The characters either side of a text node inside its paragraph, null where other formatting or a node touches it.
+export function neighbours(content, index) {
+  const node = content[index];
+  const around = (other, edge) => {
+    if (!other) return '';
+    if (other.type === 'hardBreak') return '';
+    if (other.type !== 'text' || JSON.stringify(other.marks ?? []) !== JSON.stringify(node.marks ?? [])) return null;
+    return other.text.at(edge) ?? '';
+  };
+  return [around(content[index - 1], -1), around(content[index + 1], 0)];
+}
+
+function lenientDiffers(node, content, index) {
+  const [before, after] = neighbours(content, index);
+  return lenientText(node.text, before, after) !== strictText(node.text);
+}

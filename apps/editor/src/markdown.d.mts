@@ -5,7 +5,10 @@ import type { Schema } from '@tiptap/pm/model';
 import type {} from '@tiptap/starter-kit';
 
 export type FileStyle = { crlf: boolean; trailing: string };
-export function markdownExtensions(options?: { codeBlock?: AnyExtension; image?: AnyExtension }): AnyExtension[];
+export function markdownExtensions(options?: { codeBlock?: AnyExtension; image?: AnyExtension; footnote?: AnyExtension; protectedBlock?: AnyExtension }): AnyExtension[];
+export function shieldManager(manager: MarkdownManager): MarkdownManager;
+export function createMarkdownManager(extensions: AnyExtension[]): MarkdownManager;
+export const ShieldedMarkdown: AnyExtension;
 export function serializeMarkdown(manager: MarkdownManager, doc: JSONContent): string;
 export function isEditableMarkdown(manager: MarkdownManager, schema: Schema, source: string): boolean;
 export function fileStyle(markdown: string): FileStyle;

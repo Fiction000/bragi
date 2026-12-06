@@ -5,8 +5,8 @@ import { LanguageCodeBlockExtension } from './code-block';
 import { ImageExtension } from './image-view';
 import { imageUrlFor } from './image-node.mjs';
 import { imageDropExtension, uploadAndInsert, uploadImage } from './images';
-import { Markdown } from '@tiptap/markdown';
-import { fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, withFileStyle } from './markdown.mjs';
+import { fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, ShieldedMarkdown, withFileStyle } from './markdown.mjs';
+import { countProtected, FootnoteRefExtension, ProtectedBlockExtension, ProtectedLock } from './protected-block-view';
 import { t, tLabel, type MessageKey } from './i18n';
 import { Extension, type Editor } from '@tiptap/core';
 import { NodeSelection, Plugin, PluginKey, TextSelection, type Selection } from '@tiptap/pm/state';
@@ -214,6 +214,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const inlineGeneration = useRef(0);
   const [focusedSuggestion, setFocusedSuggestion] = useState('');
   const [readonly, setReadonly] = useState(false);
+  const [protectedCount, setProtectedCount] = useState(0);
   const [switcher, setSwitcher] = useState(false);
   const [sheet, setSheet] = useState<'none' | 'review' | 'suggestions' | 'search' | 'menu' | 'headings'>('none');
   const sheetRef = useRef(sheet); sheetRef.current = sheet;
@@ -257,10 +258,11 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const storageKey = (id: string) => `wle:${runId.current}:${id}`;
   const readEditorMarkdown = () => withFileStyle(editor?.markdown ? serializeMarkdown(editor.markdown, editor.getJSON()) : '', savedStyle.current);
   const editor = useEditor({
-    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), Markdown, changedMarker, reviewAnchorMarker, suggestionExtension],
+    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, changedMarker, reviewAnchorMarker, suggestionExtension],
     content: '',
     onTransaction: ({ editor: e, transaction }) => {
       setSuggestions(suggestionsFor(e));
+      if (transaction.docChanged) setProtectedCount(countProtected(e.state.doc));
       if (!loading.current && transaction.docChanged) {
         if (headingOriginRef.current) {
           headingOriginRef.current = {
@@ -859,7 +861,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
   const finishedChanges = (state.current as State & { changedBlocks?: number }).changedBlocks ?? count;
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onHeadings={() => { openHeadings(); }}
       onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
@@ -871,6 +873,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     {model.save === 'backupFailed' && <aside className="error save-notice" aria-label={t('save.backupFailed')}><strong>{t('save.backupFailed')}</strong><p>{t('save.keepOpen')}</p></aside>}
     {model.save === 'conflict' && <aside className="error save-notice is-conflict" aria-label={t('save.conflict')}><strong>{t('save.conflict')}</strong><p>{t('save.conflictKept')}</p><button onClick={async () => { const r = await fetch(`${apiBase}/api/drafts/${target.id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }); if (r.ok) await openServerVersion(false); }}>{t('save.forkMine')}</button><button onClick={() => void openServerVersion(true)}>{t('menu.switch')}</button></aside>}
     </header>
+    {protectedCount > 0 && <p className="protected-strip" role="status"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</p>}
     {readonly && <p className="unsupported">{t('doc.unsupported')}</p>}
     {model.finish === 'finished' && gitResult && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
     {model.finish === 'finishFailed' && <aside className="error"><strong>{t('finish.failed')}</strong><button onClick={() => void finish()}>{t('action.retry')}</button></aside>}

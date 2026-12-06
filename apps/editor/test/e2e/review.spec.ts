@@ -298,7 +298,7 @@ test('a delayed apply response cannot replace the newly selected draft', async (
   ];
   await writeFile(targetFile, json(listing));
   await writeFile(path.join(runDir, '05_final/first.md'), 'Opening text.\n\nOther context.\n');
-  await writeFile(path.join(runDir, '05_final/second.md'), 'Second draft remains.\n\n<!-- preserve this note -->\n');
+  await writeFile(path.join(runDir, '05_final/second.md'), 'Second draft remains.\n- preserve this note\n');
   const server = await createEditorServer({ run: runDir, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
   try {
     await page.goto(origin);
@@ -325,7 +325,7 @@ test('a delayed apply response cannot replace the newly selected draft', async (
     await expect(page.locator('.ProseMirror')).toContainText('Second draft remains.');
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
     const secondDraft = await (await page.request.get(`${origin}/api/drafts/second`)).json();
-    expect(secondDraft.state.markdown).toBe('Second draft remains.\n\n<!-- preserve this note -->\n');
+    expect(secondDraft.state.markdown).toBe('Second draft remains.\n- preserve this note\n');
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve())); await new Promise<void>(resolve => hermes.close(() => resolve())); await rm(tmp, { recursive: true, force: true });
     if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;

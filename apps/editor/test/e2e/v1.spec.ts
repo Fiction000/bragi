@@ -123,7 +123,7 @@ test('undo keys defer during IME composition and are ignored in readonly mode', 
   await stop();
   await start([
     { id: 'editable-before-readonly', title: 'Editable history', medium: 'Zenn', version: 'review', source: 'editable.md', markdown: 'Editable starting text.' },
-    { id: 'readonly-after-edit', title: 'Readonly after edit', medium: 'Zenn', version: 'review', source: 'readonly.md', markdown: 'Readonly history marker.\n\n~~~\nunsupported syntax\n~~~' },
+    { id: 'readonly-after-edit', title: 'Readonly after edit', medium: 'Zenn', version: 'review', source: 'readonly.md', markdown: 'Readonly history marker.\n\nunsupported syntax\n- glued list' },
   ]);
   await browser(browserFixture);
   const editable = editor().locator('p').first();
@@ -399,7 +399,7 @@ Use \`skills/list\`.
 
 test('21 readonly fixture disables bulk search and never writes article bytes', async ({ browser: browserFixture }) => {
   await stop();
-  await start('---\ntitle: Readonly Fixture\n---\n~~~\nskill kept\n~~~\n');
+  await start('---\ntitle: Readonly Fixture\n---\nskill kept\n- glued list\n');
   await browser(browserFixture);
   const original = await readFile(path.join(run, '05_final/bulk-original.md'));
   let writes = 0;
@@ -541,7 +541,7 @@ test('30 editor back keeps the current unsaved-change confirmation', async ({ br
   await expect(page.getByRole('heading', { name: '下書きの一覧' })).toBeVisible();
 });
 
-test('28 a normalized no-op replacement preserves the prior bulk undo', async ({ browser: browserFixture }) => {
+test('28 a replacement the editor keeps verbatim is its own undo step', async ({ browser: browserFixture }) => {
   await stop();
   const original = ['skill', '', 'skill', ''].join(String.fromCharCode(10));
   await start(original); await browser(browserFixture);
@@ -557,7 +557,7 @@ test('28 a normalized no-op replacement preserves the prior bulk undo', async ({
   await expect(dialog.getByRole('button', { name: '元に戻す' })).toBeVisible();
   await dialog.getByRole('button', { name: '元に戻す' }).click();
   await waitSaved();
-  expect(await readFile(path.join(run, '05_final/editor/bulkreplace/nat-final.md'))).toEqual(Buffer.from(original));
+  expect(await readFile(path.join(run, '05_final/editor/bulkreplace/nat-final.md'), 'utf8')).toBe('- skill\n\n- skill\n');
 });
 
 test('a finish that is answered after another article was opened does not finish that other article', async () => {

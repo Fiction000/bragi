@@ -123,7 +123,7 @@ test('undo keys defer during IME composition and are ignored in readonly mode', 
   await stop();
   await start([
     { id: 'editable-before-readonly', title: 'Editable history', medium: 'Zenn', version: 'review', source: 'editable.md', markdown: 'Editable starting text.' },
-    { id: 'readonly-after-edit', title: 'Readonly after edit', medium: 'Zenn', version: 'review', source: 'readonly.md', markdown: 'Readonly history marker.\n\n| unsupported | syntax |\n| --- | --- |' },
+    { id: 'readonly-after-edit', title: 'Readonly after edit', medium: 'Zenn', version: 'review', source: 'readonly.md', markdown: 'Readonly history marker.\n\n~~~\nunsupported syntax\n~~~' },
   ]);
   await browser(browserFixture);
   const editable = editor().locator('p').first();
@@ -398,7 +398,7 @@ Use \`skills/list\`.
 
 test('21 readonly fixture disables bulk search and never writes article bytes', async ({ browser: browserFixture }) => {
   await stop();
-  await start('---\ntitle: Readonly Fixture\n---\n| term | value |\n| --- | --- |\n| skill | kept |\n');
+  await start('---\ntitle: Readonly Fixture\n---\n~~~\nskill kept\n~~~\n');
   await browser(browserFixture);
   const original = await readFile(path.join(run, '05_final/bulk-original.md'));
   let writes = 0;
@@ -547,11 +547,11 @@ test('28 a normalized no-op replacement preserves the prior bulk undo', async ({
   const dialog = page.getByRole('dialog', { name: '検索・置換' });
   await page.keyboard.press('Meta+Shift+h');
   await dialog.getByLabel('検索語').fill('skill');
-  await dialog.getByLabel('置換後').fill('+ skill');
+  await dialog.getByLabel('置換後').fill('- skill');
   await dialog.getByRole('button', { name: '選択した 2 件を置換' }).click();
   await expect(dialog.getByRole('button', { name: '元に戻す' })).toBeVisible();
   await dialog.getByLabel('検索語').fill('- skill');
-  await dialog.getByLabel('置換後').fill('+ skill');
+  await dialog.getByLabel('置換後').fill('-  skill');
   await dialog.getByRole('button', { name: '選択した 2 件を置換' }).click();
   await expect(dialog.getByRole('button', { name: '元に戻す' })).toBeVisible();
   await dialog.getByRole('button', { name: '元に戻す' }).click();

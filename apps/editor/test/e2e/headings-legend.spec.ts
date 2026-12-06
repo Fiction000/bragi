@@ -529,9 +529,9 @@ test('Escape preserves NodeSelection on a horizontal rule', async ({ browser }) 
 test('Cmd+Shift+H on a readonly draft does not discard heading jump origin before Escape', async ({ browser }) => {
   const readonlyArticle = [
     LONG_ARTICLE,
-    '| col1 | col2 |',
-    '| --- | --- |',
-    '| a | b |',
+    '~~~',
+    'unsupported syntax',
+    '~~~',
     '',
   ].join('\n');
   await start([

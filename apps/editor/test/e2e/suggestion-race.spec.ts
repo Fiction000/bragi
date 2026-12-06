@@ -62,7 +62,7 @@ test('readonly suggestions cannot be rejected into an unsavable dirty state', as
   const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
   listing.targets = [{ id: 'suggestion-sample', title: 'Suggestion sample', medium: 'Synthetic', version: 'test', source: '05_final/suggestion-sample.md' }];
   await writeFile(path.join(run, 'editor-targets.json'), json(listing));
-  await writeFile(path.join(run, '05_final/suggestion-sample.md'), '# Suggestion sample\n\nReplace this phrase.\n\n| unsupported | syntax |\n| --- | --- |');
+  await writeFile(path.join(run, '05_final/suggestion-sample.md'), '# Suggestion sample\n\nReplace this phrase.\n\n~~~\nunsupported syntax\n~~~');
   await mkdir(path.join(run, '05_final/editor/suggestion-sample'), { recursive: true });
   await writeFile(path.join(run, '05_final/editor/suggestion-sample/suggestions.json'), json([
     { id: 'suggestion-1', quote: 'Replace this phrase.', replacement: 'Use this wording.', status: 'pending' },

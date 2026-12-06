@@ -3,3 +3,5 @@
 *.jpg binary
 *.gif binary
 *.webp binary
+# The Markdown corpus is compared byte for byte, CRLF cases included.
+apps/editor/test/fixtures/corpus/*.md -text

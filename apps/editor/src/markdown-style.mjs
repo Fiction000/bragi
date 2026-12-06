@@ -219,6 +219,19 @@ function wrapLink(node) {
   return { ...node, marks };
 }
 
+// A link written bare is only that while its text is still its address; edited text needs the full form.
+function spelledLink(node) {
+  const marks = node.marks.map(mark => {
+    const { href, autolink } = mark.attrs ?? {};
+    if (mark.type !== 'link' || !autolink) return mark;
+    if ([href, href?.replace(/^(https?:\/\/|mailto:)/, '')].includes(node.text)) return mark;
+    // Editing the address of a bare link edits the link; any other text makes it an ordinary link.
+    if (autolink === 'bare' && /^https?:\/\/[^\s<>]+$/.test(node.text)) return { ...mark, attrs: { ...mark.attrs, href: node.text } };
+    return { ...mark, attrs: { ...mark.attrs, autolink: null } };
+  });
+  return { ...node, marks };
+}
+
 // Adjusts a document just before it is written, where a spelling depends on the node's surroundings.
 export function settleStyles(node, reread, { marker = null, inCell = false } = {}) {
   if (node.type === 'bulletList') {
@@ -228,6 +241,7 @@ export function settleStyles(node, reread, { marker = null, inCell = false } = {
   }
   if (node.type === 'tableCell' || node.type === 'tableHeader') inCell = true;
   if (node.type === 'hardBreak' && inCell && !node.attrs?.source?.startsWith('<')) return { ...node, attrs: { ...node.attrs, source: '<br>' } };
+  if (node.type === 'text' && node.marks?.some(mark => mark.type === 'link' && mark.attrs?.autolink)) node = spelledLink(node);
   if (node.type === 'text' && node.marks?.some(mark => mark.attrs?.outer) && node.marks.some(mark => mark.type === 'link')) return wrapLink(node);
   if (!node.content) return node;
   const content = node.content.map(child => settleStyles(child, reread, { marker, inCell }));

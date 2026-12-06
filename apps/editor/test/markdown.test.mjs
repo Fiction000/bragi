@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getSchema } from '@tiptap/core';
-import { MarkdownManager } from '@tiptap/markdown';
-import { fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, withFileStyle } from '../src/markdown.mjs';
+
+import { createMarkdownManager, fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, withFileStyle } from '../src/markdown.mjs';
 
 const extensions = markdownExtensions();
-const manager = new MarkdownManager({ extensions });
+const manager = createMarkdownManager(extensions);
 const schema = getSchema(extensions);
 const text = (value, ...marks) => ({ type: 'text', text: value, ...(marks.length ? { marks } : {}) });
 const paragraph = (...content) => ({ type: 'paragraph', content });
@@ -47,8 +47,10 @@ test('a new column gets a delimiter that matches it', () => {
   assert.equal(write(schema.nodeFromJSON(value).toJSON()), '| a | n |\n| :---: | --- |\n| 1 | n |');
 });
 
-test('a table row with more cells than the header is read-only rather than silently cut', () => {
-  assert.equal(isEditableMarkdown(manager, schema, '| a | b |\n| - | - |\n| 1 | 2 | 3 |'), false);
+test('a table row with more cells than the header keeps the extra cells', () => {
+  const source = '| a | b |\n| - | - |\n| 1 | 2 | 3 |';
+  assert.equal(isEditableMarkdown(manager, schema, source), true);
+  assert.equal(write(parsed(source)), source);
 });
 
 test('<br> inside inline code stays code', () => {

@@ -78,7 +78,7 @@ const StyledTable = Table.extend({
       });
       // A short row ends where it did, unless the cells it left out have been filled in.
       const short = row.attrs?.cells;
-      if (short !== undefined) while (cells.length > short && !cells.at(-1).trim()) cells.pop();
+      if (short != null) while (cells.length > short && !cells.at(-1).trim()) cells.pop();
       if (row.attrs?.overflow) cells.push(...row.attrs.overflow);
       // Without outer pipes a line of one cell, or an empty edge cell, would stop being a table row.
       const bare = cells.length < 2 || !cells[0].trim() || !cells.at(-1).trim();

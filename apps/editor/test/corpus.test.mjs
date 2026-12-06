@@ -32,15 +32,18 @@ function typeInto(doc, path, char) {
 
 const withoutOne = (text, char, expected) => [...text.matchAll(new RegExp(char, 'g'))].some(match => text.slice(0, match.index) + text.slice(match.index + 1) === expected);
 
+const protectedCount = node => (node.type === 'protectedBlock' ? 1 : (node.content ?? []).reduce((sum, child) => sum + protectedCount(child), 0));
+
 function inspect({ id }) {
   const raw = readFileSync(new URL(`${id}.md`, dir), 'utf8');
   const { front, body } = splitFront(raw);
-  if (!isEditableMarkdown(manager, schema, body)) return { editable: false };
+  if (!isEditableMarkdown(manager, schema, body)) return { editable: false, kind: '不可' };
   const doc = open(body);
+  const protectedBlocks = protectedCount(doc);
   const identical = front + save(doc, body) === raw;
   const paths = textPaths(doc);
   const broken = paths.filter(path => !withoutOne(front + save(typeInto(doc, path, 'Q'), body), 'Q', raw));
-  return { editable: true, identical, edits: paths.length, broken: broken.length, sample: broken.length ? save(typeInto(doc, broken[0], 'Q'), body) : '' };
+  return { editable: true, kind: protectedBlocks ? '保護ブロック' : 'リッチ編集', protectedBlocks, identical, edits: paths.length, broken: broken.length, sample: broken.length ? save(typeInto(doc, broken[0], 'Q'), body) : '' };
 }
 
 const results = manifest.map(entry => ({ ...entry, ...inspect(entry) }));
@@ -51,27 +54,32 @@ test('every corpus file is listed once in the manifest', () => {
   assert.ok(files.length >= 50);
 });
 
+// Every file with these ids holds syntax the editor cannot rewrite; it is kept verbatim as a protected block.
+const PROTECTED = ['footnote', 'html-details', 'html-comment', 'html-inline', 'html-div', 'obsidian-callout'];
+
 test('corpus summary', t => {
   const mark = ok => (ok ? 'ok' : 'NG');
-  t.diagnostic('| 区分 | 記法 | 編集 | 無編集一致 | 1文字編集 |');
+  t.diagnostic('| 区分 | 記法 | 扱い | 無編集一致 | 1文字編集 |');
   t.diagnostic('| --- | --- | --- | --- | --- |');
-  for (const r of results) t.diagnostic(`| ${r.group} | ${r.label.replaceAll('|', '\\|')} | ${r.editable ? '可' : '読み取り専用'} | ${r.editable ? mark(r.identical) : '-'} | ${r.editable ? `${r.edits - r.broken}/${r.edits}` : '-'} |`);
-  for (const group of ['target', 'supported', '1b', 'readonly']) {
-    const rows = results.filter(r => r.group === group);
-    t.diagnostic(`${group}: ${rows.filter(r => r.editable).length}/${rows.length} editable`);
-  }
+  for (const r of results) t.diagnostic(`| ${r.group} | ${r.label.replaceAll('|', '\\|')} | ${r.kind} | ${r.editable ? mark(r.identical) : '-'} | ${r.editable ? `${r.edits - r.broken}/${r.edits}` : '-'} |`);
+  for (const kind of ['リッチ編集', '保護ブロック', '不可']) t.diagnostic(`${kind}: ${results.filter(r => r.kind === kind).length} 件`);
+  t.diagnostic(`全体が読み取り専用: ${results.filter(r => !r.editable).length} 件 / ${results.length} 件`);
 });
 
-for (const result of results.filter(r => r.group === 'target' || r.group === 'supported')) {
+test('no corpus file is read-only as a whole', () => {
+  assert.deepEqual(results.filter(r => !r.editable).map(r => r.id), []);
+  assert.ok(results.length >= 73);
+});
+
+test('exactly the syntax that cannot be rewritten becomes a protected block', () => {
+  assert.deepEqual(results.filter(r => r.protectedBlocks).map(r => r.id).sort(), [...PROTECTED].sort());
+});
+
+for (const result of results) {
   test(`${result.id} is editable, saves byte for byte, and a one-character edit changes only that character`, () => {
     assert.equal(result.editable, true, 'read-only');
     assert.equal(result.identical, true, 'unedited save differs from the file');
-    assert.ok(result.edits > 0 || result.id.startsWith('hr'), 'no text to edit');
+    assert.ok(result.edits > 0 || result.protectedBlocks > 0 || result.id.startsWith('hr'), 'no text to edit');
     assert.equal(result.broken, 0, `other text changed:\n${JSON.stringify(result.sample)}`);
   });
-}
-
-// Pinned baseline: Track 1B turns these into protected blocks; the others are not covered yet.
-for (const result of results.filter(r => r.group === '1b' || r.group === 'readonly')) {
-  test(`${result.id} stays read-only until it is supported`, () => assert.equal(result.editable, false));
 }

@@ -322,6 +322,19 @@ node apps/editor/scripts/activation-median.mjs tester1.jsonl tester2.jsonl   # a
 
 Activation is: app start, setup, a first request to the agent, a first adopted candidate, then a request that carries an adopted decision, in that order. The log does not name articles, so it cannot tell whether that last request was on a different article.
 
+### Connect your agent (the desktop app)
+
+Once a folder is chosen, the desktop app has a page at `#/connect` ("Connect agent") with one button each for Claude Code and Claude Desktop. It adds or updates `mcpServers.bragi` in that program's user settings and leaves every other key and server as it is:
+
+| client | file |
+|---|---|
+| Claude Code | `~/.claude.json`, or `$CLAUDE_CONFIG_DIR/.claude.json` |
+| Claude Desktop, macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Claude Desktop, Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+| Claude Desktop, Linux | `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json`, or under `~/.config` |
+
+The entry starts the MCP server shipped inside the app, with the app's own executable running as Node (`ELECTRON_RUN_AS_NODE=1`); from a checkout it is `node` and `apps/mcp/src/server.ts`. Its environment holds `BRAGI_CONFIG` (and that switch) only, never a key. A file that is not a JSON object is reported and not touched. After the app moves, the page says the entry needs an update. The app refuses to register while macOS runs it from a temporary copy or from the disk image. A server started without `--desktop` has neither the page nor its API.
+
 ### Behind Cloudflare Access
 
 `--public-host <name>` makes the server also answer for that hostname (for example through a Cloudflare Tunnel to the loopback port). It must come with `--access-team <team>.cloudflareaccess.com`, `--access-aud <application AUD>` and one or more `--access-email <owner>`; without them the server does not start. Every request with that Host needs a `Cf-Access-Jwt-Assertion` signed by the team (RS256, keys from `/cdn-cgi/access/certs`), for that AUD, unexpired, from a listed email; service tokens are refused. Writes also need `Origin: https://<name>`. Requests to `127.0.0.1` keep working.
@@ -355,7 +368,8 @@ The packages are named `@wle/*` after the project's first name, "writing local e
 ```sh
 npm run build                  # at the repo root: the page the server serves
 cd apps/desktop && npm ci      # Electron and electron-builder live here only, so the root `npm ci` stays light
-npm start                      # bundle the server, run the app unpackaged
+npm start                      # bundle the server and the MCP server, run the app unpackaged
+npm run smoke:mcp              # register the bundle in a temporary home and ask it for get_context over MCP
 npm run dist                   # an arm64 dmg in apps/desktop/dist, signed ad hoc (no Developer ID, no notarization, no auto-update)
 ```
 

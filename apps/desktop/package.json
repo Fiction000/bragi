@@ -9,6 +9,7 @@
   "scripts": {
     "bundle": "node build.mjs",
     "start": "npm run bundle && electron .",
+    "smoke:mcp": "node smoke-mcp.mjs",
     "dist": "npm run bundle && electron-builder --mac dmg --arm64",
     "test": "node --test test/*.test.mjs"
   },

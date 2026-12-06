@@ -30,7 +30,7 @@ function encodeText(text, node, parentNode) {
   return lenientText(text, before, after);
 }
 
-const protectedToken = (raw) => ({ type: 'protected', raw, text: raw });
+const kept = (raw) => ({ type: 'protected', raw, text: raw });
 
 // Wraps the editor's Markdown manager so a block that does not read back as the text the file holds stays as
 // that text. Reading is per top-level block: one block's syntax never costs the rest of the article.
@@ -42,9 +42,9 @@ export function shieldManager(manager) {
     if (token.type === 'space' || token.type === 'protected') return token;
     try {
       const doc = { type: 'doc', content: manager.parseTokens([token]) };
-      return norm(serializeMarkdown(manager, doc)) === norm(token.raw) ? token : protectedToken(token.raw);
+      return norm(serializeMarkdown(manager, doc)) === norm(token.raw) ? token : kept(token.raw);
     } catch {
-      return protectedToken(token.raw);
+      return kept(token.raw);
     }
   };
   manager.parse = markdown => {

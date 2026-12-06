@@ -482,16 +482,6 @@ body {
   margin-left: var(--space-2);
 }
 
-.completion {
-  width: min(684px, calc(100% - var(--space-6)));
-  margin: 130px auto 80px;
-}
-
-.completion h1 {
-  font: 500 var(--text-xl) var(--font-serif);
-  margin-bottom: var(--space-5);
-}
-
 .completion p {
   font: var(--text-base)/1.8 var(--font-sans);
 }
@@ -632,10 +622,6 @@ body {
   .actions {
     width: calc(100% - 56px);
     margin: var(--space-6) 28px 70px;
-  }
-
-  .completion {
-    margin: 90px auto;
   }
 
   .selection-tools {

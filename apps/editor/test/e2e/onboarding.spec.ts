@@ -495,11 +495,11 @@ for (const lang of ['ja', 'en'] as const) {
       await page.getByRole('button', { name: d['setup.start'] }).click();
 
       const dir = path.join(home, 'Documents', 'Bragi');
-      await expect(page.locator('.q-row')).toHaveCount(1);
+      await expect(page.locator('.q-row')).toHaveCount(2);
       // The first row carries the one-line invitation; following it opens the sample.
       await page.getByRole('link', { name: d['dash.hint.title'] }).click();
       await reviewFirstSection(page);
-      expect((await readdir(dir)).sort()).toEqual(['.bragi', lang === 'ja' ? 'Bragi へようこそ.md' : 'Welcome to Bragi.md']);
+      expect((await readdir(dir)).sort()).toEqual(['.bragi', ...(lang === 'ja' ? ['Bragi へようこそ.md', '次の下書き 提案の採り方.md'] : ['Welcome to Bragi.md', 'Your next draft - taking suggestions.md'])].sort());
       expect((await readFile(log, 'utf8')).trim().split('\n').length).toBeGreaterThanOrEqual(1);
     });
 
@@ -516,7 +516,7 @@ for (const lang of ['ja', 'en'] as const) {
       await page.getByRole('button', { name: d['dash.hint.dismiss'] }).click();
       await expect(page.getByRole('link', { name: d['dash.hint.title'] })).toHaveCount(0);
       await page.reload();
-      await expect(page.locator('.q-row')).toHaveCount(1);
+      await expect(page.locator('.q-row')).toHaveCount(2);
       await expect(page.getByRole('link', { name: d['dash.hint.title'] })).toHaveCount(0);
     });
   });

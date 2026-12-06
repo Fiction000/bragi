@@ -27,19 +27,22 @@ function Evidence({ pairs }: { pairs: Pair[] }) {
   </div>;
 }
 
-function CandidateRow({ c, medium, onAdopt, onReject }: { c: Candidate; medium: string; onAdopt: (scope: Scope) => Promise<void>; onReject: () => Promise<void> }) {
+function CandidateRow({ c, medium, retired, onAdopt, onReject, onUndo }: { c: Candidate; medium: string; retired: boolean; onAdopt: (scope: Scope) => Promise<void>; onReject: () => Promise<void>; onUndo: () => Promise<void> }) {
   const [scope, setScope] = useState<Scope>(c.scope);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : t('save.failed')); } finally { setBusy(false); } };
   const options: [Scope, string][] = [['draft', t('judge.scope.draft')], ['medium', medium], ['global', t('scope.global')]];
+  const adopted = c.status === 'adopted' && !retired;
   const resolved = c.status !== 'pending';
-  return <article className={`judgment${resolved ? ' is-resolved' : ''}`} aria-label={c.rule}>
+  return <article className={`judgment${adopted ? ' is-adopted' : resolved ? ' is-resolved' : ''}`} aria-label={c.rule}>
     <p className="judgment-meta">{t('judge.newDecision', { kind: tLabel('judge.kind', c.kind) })}</p>
     <p className="judgment-rule">{c.rule}</p>
     {c.why && <p className="judgment-why">{c.why}</p>}
     <Evidence pairs={c.evidence} />
-    {c.status === 'adopted' ? <p className="judgment-done" role="status">{c.adoptedAs ? t('judge.adoptedAs', { id: c.adoptedAs }) : t('judge.adopted')}</p>
+    {c.status === 'adopted' ? (retired ? <p className="judgment-done" role="status">{t('judge.undone')}</p>
+      : <div className="judgment-adopted-row"><p className="judgment-done" role="status">{t('judge.adopted')}</p>
+        {c.adoptedAs && <button type="button" className="judgment-undo" disabled={busy} onClick={() => void run(onUndo)}>{t('judge.undo')}</button>}</div>)
       : c.status === 'rejected' ? <p className="judgment-done" role="status">{t('judge.rejected')}</p>
       : c.status === 'missing' ? <p className="judgment-done">{t('judge.missing')}</p>
       : <div className="judgment-actions">
@@ -55,8 +58,10 @@ function CandidateRow({ c, medium, onAdopt, onReject }: { c: Candidate; medium: 
   </article>;
 }
 
-export function FinishJudgments({ apiBase, targetId, medium }: { apiBase: string; targetId: string; medium: string }) {
+export function FinishJudgments({ apiBase, targetId, medium, edited = true }: { apiBase: string; targetId: string; medium: string; edited?: boolean }) {
   const [result, setResult] = useState<Result | null>(null);
+  // Decisions this finish put in the ledger that were taken back out again (the ledger is where that is recorded).
+  const [retired, setRetired] = useState<Set<string>>(new Set());
   const [starting, setStarting] = useState(false);
   const url = `${apiBase}/api/drafts/${encodeURIComponent(targetId)}/judgments`;
   // Only the newest request may set the state: an older answer (another target, or a load overtaken by an adopt) is dropped.
@@ -69,6 +74,33 @@ export function FinishJudgments({ apiBase, targetId, medium }: { apiBase: string
     if (mine === seq.current) setResult(next);
   }, [url]);
   useEffect(() => { setResult(null); void load(); }, [load]);
+  const adoptedIds = result?.status === 'done' ? result.candidates.flatMap(c => (c.status === 'adopted' && c.adoptedAs ? [c.adoptedAs] : [])) : [];
+  const adoptedKey = adoptedIds.join(',');
+  // Only the newest ledger read may speak, and a decision once seen retired stays retired: a late or failed read cannot bring a card back.
+  const ledgerSeq = useRef(0);
+  const readRetired = useCallback(async () => {
+    const mine = ++ledgerSeq.current;
+    if (!adoptedKey) { setRetired(new Set()); return; }
+    const ids = adoptedKey.split(',');
+    try {
+      const r = await fetch('/api/ledger');
+      if (!r.ok || mine !== ledgerSeq.current) return;
+      const { decisions } = await r.json() as { decisions: { meta: { id: string; status: string } }[] };
+      if (mine !== ledgerSeq.current) return;
+      const gone = decisions.filter(d => d.meta.status === 'retired' && ids.includes(d.meta.id)).map(d => d.meta.id);
+      setRetired(prev => new Set([...[...prev].filter(id => ids.includes(id)), ...gone]));
+    } catch { /* the cards keep what is already known */ }
+  }, [adoptedKey]);
+  // The ledger accepted the retirement, so the card says so at once; the read afterwards only confirms.
+  const undo = async (id: string) => {
+    let r: Response;
+    try { r = await fetch('/api/ledger/retire', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }); }
+    catch { throw new Error(t('judge.undoFailed')); }
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || t('judge.undoFailed')); }
+    setRetired(prev => new Set([...prev, id]));
+    void readRetired();
+  };
+  useEffect(() => { void readRetired(); }, [readRetired]);
   // While the agent is working, look again every 2 seconds.
   useEffect(() => {
     if (result?.status !== 'working') return;
@@ -105,11 +137,12 @@ export function FinishJudgments({ apiBase, targetId, medium }: { apiBase: string
     <p className="judgments-status judgments-failed" role="alert">{t('judge.failed', { error: result.error })}<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>{t('action.retry')}</button></p>
     <p className="judgments-status">{t('judge.finished')}</p></section>;
   const n = result.candidates.length + result.recurrence.length;
-  if (!n) return <section className="judgments">{heading()}<p className="judgments-status">{t('judge.empty')}</p></section>;
+  if (!n) return <section className="judgments">{heading()}<p className="judgments-status">{t(edited ? 'judge.empty' : 'judge.emptyNoEdits')}</p></section>;
   return <section className="judgments">{heading(n)}
-    {result.candidates.map(c => <CandidateRow key={c.proposalId} c={c} medium={medium}
+    {result.candidates.map(c => <CandidateRow key={c.proposalId} c={c} medium={medium} retired={Boolean(c.adoptedAs && retired.has(c.adoptedAs))}
       onAdopt={async scope => { await post('/api/proposals/adopt', { id: c.proposalId, scope, medium, draft: result.draft, from: 'finish' }); await load(); }}
-      onReject={async () => { await post('/api/proposals/reject', { id: c.proposalId, from: 'finish' }); await load(); }} />)}
+      onReject={async () => { await post('/api/proposals/reject', { id: c.proposalId, from: 'finish' }); await load(); }}
+      onUndo={() => undo(c.adoptedAs!)} />)}
     {result.recurrence.map(r => <article className="judgment" key={r.id} aria-label={r.body}>
       <p className="judgment-meta">{t(r.known === 'active' ? 'judge.recurActive' : 'judge.recurPending')}</p>
       <p className="judgment-rule">{r.body}</p>

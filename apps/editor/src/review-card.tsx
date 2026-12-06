@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { compactSegments } from './finish-summary.mjs';
 import { readableDiff } from './review-diff.mjs';
 import { t } from './i18n';
+import { statementFor } from './judgment-rail.mjs';
 
 export type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
 export const NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
@@ -27,7 +28,7 @@ export function Diff({ before, after, compact }: { before: string; after: string
 
 const BookIcon = () => <svg className="review-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7.5a2 2 0 0 1 2 2V13H5a2 2 0 0 1-2-2zM3 11a2 2 0 0 1 2-2h7.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
 
-export function ProposalCard({ nodeRef, finding, index, total, position, sectionContent, busy, notice, focused, onAdopt, onSkip, onAsk, children }: { nodeRef: (node: HTMLElement | null) => void; finding: Finding; index: number; total: number; position: number; sectionContent: string; busy: boolean; notice: string; focused: boolean; onAdopt: () => void; onSkip: (reason: string) => void; onAsk: () => void; children?: React.ReactNode }) {
+export function ProposalCard({ nodeRef, finding, index, total, position, sectionContent, judgments, busy, notice, focused, onAdopt, onSkip, onAsk, children }: { nodeRef: (node: HTMLElement | null) => void; finding: Finding; index: number; total: number; position: number; sectionContent: string; judgments?: { id: string; statement: string }[]; busy: boolean; notice: string; focused: boolean; onAdopt: () => void; onSkip: (reason: string) => void; onAsk: () => void; children?: React.ReactNode }) {
   const [compare, setCompare] = useState(false);
   const [reason, setReason] = useState('');
   const pair = paragraphPair(sectionContent, finding);
@@ -37,7 +38,7 @@ export function ProposalCard({ nodeRef, finding, index, total, position, section
     <header className="review-card-head"><span className="review-card-number" aria-hidden="true">{numberOf(index)}</span><span className="review-card-category">{t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</span><span className="review-card-counter">{t('review.counter', { n: position, total })}</span></header>
     <p className="review-card-reason">{finding.rationale}</p>
     <div className="review-diff" data-compare={compare ? 'paragraph' : 'sentence'}><Diff before={compare ? pair.before : finding.anchor.quote} after={compare ? pair.after : finding.proposal} compact={compare} /></div>
-    {decision && <p className="review-effective"><BookIcon /><span>{t('review.effective')}</span><strong>{decision}</strong></p>}
+    {decision && <p className="review-effective"><BookIcon /><span>{t('review.effective')}</span><strong>{statementFor(decision, judgments ?? []) || decision}</strong></p>}
     {notice && <p className="review-card-notice" role="alert">{notice}</p>}
     <div className="review-card-actions">
       <button type="button" className="review-btn review-btn-secondary" disabled={busy || Boolean(notice)} onClick={onAdopt}>{t('action.adopt')}</button>

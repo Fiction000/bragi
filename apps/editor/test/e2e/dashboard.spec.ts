@@ -492,10 +492,10 @@ test('23 判断台帳: the list shows the decisions, 取り消す asks first, an
     await expect(row('D-2026-11-16-syn-q02').locator('.ledger-body img')).toHaveCount(0);
     await expect(row('D-2026-11-16-syn-q02').locator('.ledger-body')).toContainText('<img src=x');
     expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
-    // The date stays on one line; 範囲 is one line too (媒体・合成の媒体).
+    // The date stays on one line; 範囲 is one line too (媒体：合成の媒体).
     expect(await row('D-2026-11-16-syn-q02').locator('td').nth(3).evaluate(e => getComputedStyle(e).whiteSpace)).toBe('nowrap');
-    await expect(row('D-2026-11-16-syn-q02').locator('.cell-scope')).toHaveText('媒体・合成の媒体');
-    await expect(row('D-2026-11-16-syn-q03').locator('.cell-scope')).toHaveText('記事・writing-sample');
+    await expect(row('D-2026-11-16-syn-q02').locator('.cell-scope')).toHaveText('媒体：合成の媒体');
+    await expect(row('D-2026-11-16-syn-q03').locator('.cell-scope')).toHaveText('記事：writing-sample');
     // 出どころ is shortened to the file name and the Q number; the full text stays in the tooltip.
     await expect(row('D-2026-11-16-syn-q02').locator('.ledger-source')).toHaveAttribute('title', 'synthetic#Q02');
     await expect(row('D-2026-11-16-syn-q02').locator('.ledger-source small')).toHaveText('Q02');

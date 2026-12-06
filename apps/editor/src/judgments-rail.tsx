@@ -17,6 +17,7 @@ export function useActiveJudgments(apiBase: string, targetId: string): ActiveJud
   useEffect(() => {
     let live = true;
     setItems([]);
+    if (!targetId) return () => { live = false; };
     fetch(`${apiBase}/api/drafts/${encodeURIComponent(targetId)}/active-judgments`)
       .then(response => (response.ok ? response.json() : Promise.reject()))
       .then(body => { if (live && Array.isArray(body.decisions)) setItems(body.decisions); })

@@ -307,8 +307,8 @@ test('a delayed apply response cannot replace the newly selected draft', async (
     await page.route('**/api/reviews/*/apply?*', async route => { const response = await route.fetch(); resolveApplyReceived(); await applyGate; await route.fulfill({ response }); });
     await page.getByRole('button', { name: '採る' }).click();
     await applyReceived;
-    await page.getByRole('button', { name: 'First ／ Synthetic・test' }).click();
-    await page.getByRole('button', { name: 'Second Synthetic・test' }).click();
+    await page.getByRole('button', { name: 'First ／ Synthetic test' }).click();
+    await page.getByRole('button', { name: 'Second Synthetic test' }).click();
     await expect(page.locator('.ProseMirror')).toContainText('Second draft remains.');
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
     const appliedResponse = page.waitForResponse(response => response.url().includes('/apply') && response.status() === 200);

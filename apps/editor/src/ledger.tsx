@@ -8,7 +8,7 @@ import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load
 
 type Meta = { id: string; scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null; kind: string; status: 'active' | 'retired'; decided_by: string; decided_at: string; source: string; check: { type: string }; retired_at?: string };
 type Decision = { meta: Meta; body: string; file: string };
-type Ledger = { dir: string; decisions: Decision[]; problems: { file: string; message: string }[] };
+type Ledger = { dir?: string; decisions: Decision[]; problems: { file: string; message: string }[] };
 
 export const kindLabel = (kind: string) => tLabel('kind', kind);
 // The decision text is Markdown, but only the little that decisions use: paragraphs, line breaks, **bold**, `code`.
@@ -108,23 +108,23 @@ export default function LedgerPage({ onChanged, focusCandidates = false }: { onC
     <CandidateQueue variant="section" titles={titles} onChanged={() => { void load(); onChanged?.(); }} focusOnLoad={focusCandidates} />
     {error && <p role="alert" className="dash-error">{error}</p>}
     {failure && <LoadError what={t('ledger.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} />}
-    <table className="decision-table">
-      <thead><tr><th>{t('col.scope')}</th><th>{t('col.kind')}</th><th>{t('col.decision')}</th><th>{t('col.decided')}</th><th>{t('col.source')}</th><th><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
-      <tbody>{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope}>
-        <td className="cell-scope">{scopeLabel(d.meta, titles)}</td>
-        <td className="cell-kind">{kindLabel(d.meta.kind)}</td>
-        <td className="ledger-body"><Markdown text={d.body} /></td>
-        <td className="nowrap cell-date">{d.meta.decided_at}<small>{d.meta.decided_by}</small></td>
-        <td className="cell-source"><Source source={d.meta.source} titles={titles} /></td>
-        <td className="cell-action">{d.meta.status === 'active' ? <RowMenu onRetire={() => { if (!busy) setAsking(d); }} /> : <span className="tag">{t('ledger.retiredTag', { date: d.meta.retired_at ?? '' })}</span>}</td>
-      </tr>)}</tbody>
-    </table>
-    {shown.length === 0 && <p className="dash-empty">{t('ledger.empty')}</p>}
+    {shown.length > 0 ? (
+      <table className="decision-table">
+        <thead><tr><th>{t('col.scope')}</th><th>{t('col.kind')}</th><th>{t('col.decision')}</th><th>{t('col.decided')}</th><th>{t('col.source')}</th><th><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
+        <tbody>{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope}>
+          <td className="cell-scope">{scopeLabel(d.meta, titles)}</td>
+          <td className="cell-kind">{kindLabel(d.meta.kind)}</td>
+          <td className="ledger-body"><Markdown text={d.body} /></td>
+          <td className="nowrap cell-date">{d.meta.decided_at}<small>{d.meta.decided_by}</small></td>
+          <td className="cell-source"><Source source={d.meta.source} titles={titles} /></td>
+          <td className="cell-action">{d.meta.status === 'active' ? <RowMenu onRetire={() => { if (!busy) setAsking(d); }} /> : <span className="tag">{t('ledger.retiredTag', { date: d.meta.retired_at ?? '' })}</span>}</td>
+        </tr>)}</tbody>
+      </table>
+    ) : <p className="dash-empty">{t('ledger.empty')}</p>}
     {ledger.problems.length > 0 && <ul className="dash-warnings" role="status">{ledger.problems.map(p => <li key={p.file}>{t('problem.line', { file: p.file, message: p.message })}</li>)}</ul>}
-    <footer>{ledger.dir}</footer>
     {asking && <ConfirmDialog title={t('ledger.confirmTitle')} danger busy={busy} confirm={t('ledger.confirm')}
       quote={<Markdown text={asking.body.split(/\n\s*\n/)[0]} />}
-      meta={`${scopeLabel(asking.meta)} · ${kindLabel(asking.meta.kind)} · ${asking.meta.decided_at} ${asking.meta.decided_by}`}
+      meta={[scopeLabel(asking.meta), kindLabel(asking.meta.kind), `${asking.meta.decided_at} ${asking.meta.decided_by}`].join(t('sep'))}
       note={t('ledger.confirmNote')}
       onCancel={() => setAsking(null)} onConfirm={() => void retire(asking)} />}
   </main>;

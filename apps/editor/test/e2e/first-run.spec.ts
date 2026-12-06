@@ -74,10 +74,10 @@ async function startWithFolder(page, folder: string) {
 }
 
 async function reviewFirstSection(page) {
-  const select = page.getByRole('combobox', { name: 'レビューする節' });
-  await expect(select).toBeVisible();
-  await select.selectOption({ index: 1 });
-  await page.getByRole('button', { name: 'この節をレビュー' }).click();
+  const heading = page.locator('.ProseMirror > h2').first();
+  await expect(heading).toBeVisible();
+  await heading.hover();
+  await page.locator('.section-review-trigger').click();
   await expect(page.getByText('前置きを削ります。')).toBeVisible({ timeout: 15_000 });
 }
 
@@ -107,7 +107,7 @@ test('first launch to a judgment reaching the next article, on screen only', asy
   await expect(judgment.getByText(/台帳に入れました/)).toBeVisible();
 
   const written = await readFile(path.join(notes, 'Bragi へようこそ.md'), 'utf8');
-  expect(written).toContain('「この節をレビュー」を押すと、エージェントが直しを提案します。');
+  expect(written).toContain('「この節を見てもらう」を押すと、エージェントが直しを提案します。');
   expect(written).not.toContain('節の見出しの横にある');
   expect(await readdir(path.join(notes, '.bragi', 'backups'))).toHaveLength(1);
 
@@ -134,9 +134,7 @@ test('Claude Code installed but not logged in: the review says to log in, not on
   await page.goto(origin);
   await startWithFolder(page, notes);
   await page.getByText('Bragi へようこそ').first().click();
-  const select = page.getByRole('combobox', { name: 'レビューする節' });
-  await select.selectOption({ index: 1 });
-  await page.getByRole('button', { name: 'この節をレビュー' }).click();
+  await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.locator('.section-review-trigger').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
   await expect(page.getByRole('alert')).toContainText('ターミナルで claude を一度起動してログインしてから', { timeout: 15_000 });
 });
 
@@ -145,8 +143,7 @@ test('any other failure shows the agent\'s own reason, even one that mentions /l
   await page.goto(origin);
   await startWithFolder(page, notes);
   await page.getByText('Bragi へようこそ').first().click();
-  await page.getByRole('combobox', { name: 'レビューする節' }).selectOption({ index: 1 });
-  await page.getByRole('button', { name: 'この節をレビュー' }).click();
+  await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.locator('.section-review-trigger').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
   const alert = page.getByRole('alert');
   await expect(alert).toContainText('API Error: 529 Overloaded', { timeout: 15_000 });
   await expect(alert).not.toContainText('ログインしてから');

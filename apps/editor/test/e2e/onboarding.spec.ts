@@ -83,10 +83,10 @@ for (const lang of ['ja', 'en'] as const) {
       await page.getByRole('button', { name: d['setup.start'] }).click();
     }
     async function reviewFirstSection(page: Page) {
-      const select = page.getByRole('combobox', { name: d['review.sectionSelect'] });
-      await expect(select).toBeVisible();
-      await select.selectOption({ index: 1 });
-      await page.getByRole('button', { name: d['review.start'] }).click();
+      const heading = page.locator('.ProseMirror > h2').first();
+      await expect(heading).toBeVisible();
+      await heading.hover();
+      await page.locator('.section-review-trigger').click();
       await expect(page.getByText('FAKE-RATIONALE')).toBeVisible({ timeout: 15_000 });
     }
 

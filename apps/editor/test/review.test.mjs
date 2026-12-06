@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { applyFinding, hermesApiConfig, proxyAgentEvents, readReviewSession, reviewSections, updateReviewSession, validateReviewResult, writeReviewSession } from '../review.mjs';
+import { applyFinding, rebaseFindings, hermesApiConfig, proxyAgentEvents, readReviewSession, reviewSections, updateReviewSession, validateReviewResult, writeReviewSession } from '../review.mjs';
 
 const FAKE_KEY = 'fake-test-key';
 
@@ -96,4 +96,24 @@ test('proposal replacement requires a unique exact quote in the unchanged sectio
   assert.equal(applyFinding(markdown, finding).markdown, '# One\nClear wording.\n\n# Two\nOther paragraph.');
   assert.throws(() => applyFinding(markdown.replace('Current wording.', 'Changed wording.'), finding), { status: 409, code: 'stale' });
   assert.throws(() => applyFinding('# One\nCurrent wording. Current wording.', finding), { status: 409, code: 'stale' });
+});
+
+test('after an accepted proposal the remaining proposals follow the new section text, and only those whose own quote changed stay behind', () => {
+  const markdown = '# One\nAlpha wording. Beta wording. Gamma wording.';
+  const section = reviewSections(markdown)[0];
+  const make = (id, quote, proposal) => ({ finding_id: id, section_id: section.section_id, base_revision: section.section_sha, anchor: { quote, occurrence: 1 }, proposal });
+  const findings = [make('a', 'Alpha wording.', 'Alpha, clearer.'), make('b', 'Beta wording.', 'Beta, clearer.'), make('c', 'Beta wording. Gamma', 'Gamma, clearer.')];
+  const applied = applyFinding(markdown, findings[0]);
+  const rebased = rebaseFindings(findings, [{ findingId: 'a', action: 'applied' }], applied.section);
+  assert.equal(rebased[0].base_revision, section.section_sha, 'a handled proposal is left as it was');
+  assert.equal(rebased[1].base_revision, applied.section.section_sha);
+  assert.equal(rebased[2].base_revision, applied.section.section_sha);
+  // The second can now be accepted against the new text; the first text change did not touch its quote.
+  assert.equal(applyFinding(applied.markdown, rebased[1]).markdown, '# One\nAlpha, clearer. Beta, clearer. Gamma wording.');
+  // A proposal whose quote the accepted edit destroyed keeps its old revision and still refuses to apply.
+  const clash = [make('a', 'Alpha wording. Beta', 'Alpha and Beta, clearer'), make('b', 'Beta wording.', 'Beta, clearer.')];
+  const clashed = applyFinding(markdown, clash[0]);
+  const after = rebaseFindings(clash, [{ findingId: 'a', action: 'applied' }], clashed.section);
+  assert.equal(after[1].base_revision, section.section_sha);
+  assert.throws(() => applyFinding(clashed.markdown, after[1]), { status: 409, code: 'stale' });
 });

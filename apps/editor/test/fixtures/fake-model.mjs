@@ -9,7 +9,8 @@ export function fakeModel(prompt) {
   const sectionId = latest.match(/section_id=(s-[a-f0-9]+)/)[1];
   const sectionSha = latest.match(/section_sha=([a-f0-9]{64})/)[1];
   const talk = latest.startsWith('Continue the review conversation');
-  // A talk turn reviews the same fixed section, so it anchors to the same original sentence.
-  const quote = '夕方、買い物の帰りに川沿いの道へ回りました。';
+  // A talk turn reviews the section as it is now: once the writer accepted the first proposal, that sentence reads as the proposal did.
+  const original = '夕方、買い物の帰りに川沿いの道へ回りました。';
+  const quote = latest.includes(original) ? original : '夕方、買い物の帰りに川沿いを歩きました。';
   return JSON.stringify({ findings: [{ finding_id: talk ? 'f2' : 'f1', section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'auto', rationale: talk ? '前の指摘を受けて、もう一度読みました。' : '文を簡潔にします。', proposal: talk ? '夕方、川沿いを歩いて帰りました。' : '夕方、買い物の帰りに川沿いを歩きました。', decision_required: false, source_refs: [] }] });
 }

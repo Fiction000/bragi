@@ -1,0 +1,68 @@
+import { useState } from 'react';
+import { compactSegments } from './finish-summary.mjs';
+import { readableDiff } from './review-diff.mjs';
+import { t } from './i18n';
+
+export type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
+export const NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
+export const numberOf = (index: number) => NUMBERS[index] ?? `#${index + 1}`;
+
+// A source ref that names a decision reads as one; links and paths are not decision titles.
+export const effectiveDecision = (finding: Finding) => finding.source_refs.find(ref => ref.trim() && !/^(https?:|\/|\.|~|[a-z]:\\)/i.test(ref.trim()) && !/\.\w{1,5}(#|$)/.test(ref.trim())) ?? '';
+
+const shortTitle = (finding: Finding) => { const text = finding.rationale.replace(/[\u3002.].*$/s, '').trim(); const chars = Array.from(text); return chars.length > 16 ? `${chars.slice(0, 16).join('')}…` : text; };
+
+// The paragraph the quote sits in, as written, and the same paragraph once the proposal replaces the quote.
+const paragraphPair = (sectionContent: string, finding: Finding) => {
+  const block = sectionContent.split(/\n{2,}/).find(item => item.includes(finding.anchor.quote)) ?? finding.anchor.quote;
+  const index = block.indexOf(finding.anchor.quote);
+  return { before: block, after: block.slice(0, index) + finding.proposal + block.slice(index + finding.anchor.quote.length) };
+};
+
+export function Diff({ before, after, compact }: { before: string; after: string; compact?: boolean }) {
+  const all = readableDiff(before, after);
+  const segments = compact ? compactSegments(all, 40) : all;
+  return <>{segments.map((segment, index) => segment.type === 'del' ? <del key={index}>{segment.text}</del> : segment.type === 'ins' ? <ins key={index}>{segment.text}</ins> : <span key={index}>{segment.text}</span>)}</>;
+}
+
+const BookIcon = () => <svg className="review-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7.5a2 2 0 0 1 2 2V13H5a2 2 0 0 1-2-2zM3 11a2 2 0 0 1 2-2h7.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
+
+export function ProposalCard({ nodeRef, finding, index, total, position, sectionContent, busy, notice, focused, onAdopt, onSkip, onAsk, children }: { nodeRef: (node: HTMLElement | null) => void; finding: Finding; index: number; total: number; position: number; sectionContent: string; busy: boolean; notice: string; focused: boolean; onAdopt: () => void; onSkip: (reason: string) => void; onAsk: () => void; children?: React.ReactNode }) {
+  const [compare, setCompare] = useState(false);
+  const [reason, setReason] = useState('');
+  const pair = paragraphPair(sectionContent, finding);
+  const decision = effectiveDecision(finding);
+  const id = `review-compare-${finding.finding_id}`;
+  return <article className={`review-finding review-card${focused ? ' focused' : ''}`} data-finding-id={finding.finding_id} aria-label={t('review.cardAria', { n: position })} tabIndex={-1} ref={nodeRef}>
+    <header className="review-card-head"><span className="review-card-number" aria-hidden="true">{numberOf(index)}</span><span className="review-card-category">{t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</span><span className="review-card-counter">{t('review.counter', { n: position, total })}</span></header>
+    <p className="review-card-reason">{finding.rationale}</p>
+    <div className="review-diff" data-compare={compare ? 'paragraph' : 'sentence'}><Diff before={compare ? pair.before : finding.anchor.quote} after={compare ? pair.after : finding.proposal} compact={compare} /></div>
+    {decision && <p className="review-effective"><BookIcon /><span>{t('review.effective')}</span><strong>{decision}</strong></p>}
+    {notice && <p className="review-card-notice" role="alert">{notice}</p>}
+    <div className="review-card-actions">
+      <button type="button" className="review-btn review-btn-secondary" disabled={busy || Boolean(notice)} onClick={onAdopt}>{t('action.adopt')}</button>
+      <button type="button" className="review-btn review-btn-quiet" disabled={busy} onClick={() => onSkip(reason)}>{t('review.skip')}</button>
+      <span className="review-switch"><span id={id}>{t('review.compare')}</span><button type="button" role="switch" aria-checked={compare} aria-labelledby={id} className="review-switch-track" onClick={() => setCompare(value => !value)}><span className="review-switch-thumb" /></button></span>
+    </div>
+    <input className="review-reason-input" type="text" aria-label={t('review.reasonLabel')} placeholder={t('review.reasonLabel')} value={reason} maxLength={500} onChange={event => setReason(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && !busy) { event.preventDefault(); onSkip(reason); } }} />
+    <button type="button" className="review-btn review-btn-quiet review-ask" disabled={busy} onClick={onAsk}>{t('review.talk')}</button>
+    {children}
+  </article>;
+}
+
+export function ProposalPill({ finding, index, onOpen }: { finding: Finding; index: number; onOpen: () => void }) {
+  return <button type="button" className="review-pill" data-pill-finding-id={finding.finding_id} onClick={onOpen}><span className="review-pill-number" aria-hidden="true">{numberOf(index)}</span><span className="review-pill-title">{shortTitle(finding)}</span><span className="review-pill-open">{t('review.pillOpen')}</span></button>;
+}
+
+export function DonePill({ index, action }: { index: number; action: string }) {
+  return <p className={`review-pill is-done is-${action}`} data-done-action={action} role="status"><span className="review-pill-number" aria-hidden="true">{numberOf(index)}</span><span className="review-pill-title">{t(action === 'applied' ? 'review.accepted' : action === 'proposed' ? 'review.proposed' : 'review.skipped')}</span></p>;
+}
+
+export function WaitingCard({ seconds, judgments, busy, onCancel }: { seconds: number; judgments: number; busy: boolean; onCancel: () => void }) {
+  return <section className="review-waiting" data-testid="review-waiting" role="status" aria-live="polite">
+    <header><span className="review-dot" aria-hidden="true" /><strong>{t('review.waitingTitle')}</strong><span className="review-elapsed" data-testid="review-elapsed">{t('review.seconds', { n: seconds })}</span></header>
+    <div className="review-progress-track" aria-hidden="true"><span className="review-progress-bar" /></div>
+    {judgments > 0 && <p className="review-waiting-note">{t('review.passedJudgments', { n: judgments })}</p>}
+    <button type="button" className="review-btn review-btn-quiet" disabled={busy} onClick={onCancel}>{t('review.cancel')}</button>
+  </section>;
+}

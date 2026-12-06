@@ -241,14 +241,15 @@ test('a pending inline proposal cannot be accepted or rejected during review app
     completeNext(app.posts, app.runs, 'word');
     const inlineItem = page.locator('.suggestion-item').filter({ hasText: 'word' });
     await expect(inlineItem).toBeVisible();
-    await page.getByRole('button', { name: 'この節をレビュー' }).click();
+    await page.locator('.ProseMirror > h1').hover();
+    await page.locator('.section-review-trigger').click();
     await expect.poll(() => app.posts.length).toBe(2);
     completeReview(app.posts, app.runs);
-    await expect(page.locator('.review-panel').getByRole('button', { name: '採る' }).first()).toBeVisible();
+    await expect(page.locator('.review-card').getByRole('button', { name: '採る' }).first()).toBeVisible();
     let releaseApply!: () => void;
     const applyGate = new Promise<void>(resolve => { releaseApply = resolve; });
     await page.route('**/api/reviews/*/apply?*', async route => { await applyGate; await route.continue(); });
-    await page.locator('.review-panel').getByRole('button', { name: '採る' }).first().click();
+    await page.locator('.review-card').getByRole('button', { name: '採る' }).first().click();
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
     await expect(inlineItem.getByRole('button', { name: '採る' })).toBeDisabled();
     await expect(inlineItem.getByRole('button', { name: '捨てる' })).toBeDisabled();

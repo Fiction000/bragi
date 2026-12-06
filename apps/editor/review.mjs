@@ -78,12 +78,25 @@ export function validateReviewResult(value, section) {
 
 export function applyFinding(markdown, finding) {
   const section = reviewSections(markdown).find(item => item.section_id === finding.section_id);
-  if (!section || section.section_sha !== finding.base_revision) throw Object.assign(new Error('節が更新されています'), { status: 409, code: 'stale' });
+  if (!section || section.section_sha !== finding.base_revision) throw Object.assign(new Error('節が更新されています'), { status: 409, code: 'stale', scope: 'section' });
   const pieces = section.content.split(finding.anchor.quote);
-  if (pieces.length !== 2) throw Object.assign(new Error('節が更新されています'), { status: 409, code: 'stale' });
+  // Only this proposal's own quote is gone or no longer unique: the others in the section are unaffected.
+  if (pieces.length !== 2) throw Object.assign(new Error('節が更新されています'), { status: 409, code: 'stale', scope: 'quote' });
   const updated = pieces[0] + finding.proposal + pieces[1];
   const next = markdown.slice(0, section.start) + updated + markdown.slice(section.end);
-  return { markdown: next, section: reviewSections(next).find(item => item.index === section.index) };
+  return { markdown: next, section: reviewSections(next).find(item => item.index === section.index && item.section_id === section.section_id) ?? null };
+}
+
+/**
+ * The writer's own accept changes the section text, which would make every other open proposal look stale.
+ * Follow that change: a proposal whose quote still occurs exactly once in the new section is moved onto its revision.
+ * One whose quote the edit destroyed keeps its old revision, so it still refuses to apply.
+ */
+export function rebaseFindings(findings, decisions, section) {
+  return findings.map(finding => {
+    if (decisions.some(item => item.findingId === finding.finding_id)) return finding;
+    return section.content.split(finding.anchor.quote).length - 1 === 1 ? { ...finding, base_revision: section.section_sha } : finding;
+  });
 }
 
 export async function readReviewSession(runDir, targetId, sessionId) {
@@ -181,19 +194,21 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     const draft = await current();
     const section = await sectionFor(draft.state, new URL(req.url, `http://${req.headers.host}`).searchParams.get('sectionId'));
     if (!section) return send(res, 404, { error: 'Unknown section' });
-    const id = sessionIdFor(path.basename(runDir), targetId, section);
-    const session = await readReviewSession(runDir, targetId, id);
-    if (session) return send(res, 200, { ...(await refresh(session)), stale: session.section_sha !== section.section_sha });
+    // The newest review of this section decides: cancelling it hides every older one instead of letting one reappear.
+    // Reviews of the text as it is now come first; reviews of other revisions only count when there is none.
     const dir = path.join(runDir, '05_final', 'editor', targetId, 'reviews');
-    let prior = null;
+    let newest = null;
     try {
       for (const name of await fs.readdir(dir)) {
         if (!name.endsWith('.json') || !/^[a-f0-9]{32}/.test(name)) continue;
         const candidate = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8'));
-        if (candidate.section_id === section.section_id && candidate.section_sha !== section.section_sha && (!prior || candidate.createdAt > prior.createdAt)) prior = candidate;
+        if (candidate.section_id !== section.section_id) continue;
+        const rank = item => item.section_sha === section.section_sha ? 1 : 0;
+        if (!newest || rank(candidate) > rank(newest) || (rank(candidate) === rank(newest) && candidate.createdAt > newest.createdAt)) newest = candidate;
       }
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
-    return send(res, 200, prior && prior.status !== 'discarded' ? { ...(await refresh(prior)), stale: true } : null);
+    if (!newest || newest.status === 'discarded') return send(res, 200, null);
+    return send(res, 200, { ...(await refresh(newest)), stale: newest.section_sha !== section.section_sha });
   }
   if (req.method === 'POST' && apiPath === '/api/reviews/start') {
     const body = await readBody(req), draft = await current();
@@ -207,12 +222,15 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     const initial = { id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: null, status: 'queued', result: null, decisions: [], turns: [], attempt: 0, createdAt: new Date().toISOString() };
     const session = await updateReviewSession(runDir, targetId, id, async latest => {
       latest = await refreshState(latest);
-      if (latest.runId && !(['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || latest.result?.state === 'invalid')) { responseStatus = 200; return latest; }
+      // A review that finished with every proposal decided (or none to decide) is over; asking again starts a new one.
+      const settled = latest.result?.state === 'valid' && (latest.result.findings ?? []).every(finding => latest.decisions.some(item => item.findingId === finding.finding_id));
+      // A session that followed an accepted edit carries a different revision; after an undo it must not be handed back for the original one.
+      if (latest.runId && latest.section_sha === section.section_sha && !(settled || ['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || latest.result?.state === 'invalid')) { responseStatus = 200; return latest; }
       const attempt = (latest.attempt ?? 0) + 1;
       // A retry starts a fresh conversation, so an agent that replays history does not see the failed answer.
       const retryKey = attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-a${attempt}`;
       const launched = await agent.start({ input: reviewInput(withJudgments(instruction, brief), section), idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: retryKey });
-      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: retryKey, runId: launched.runId, status: launched.status, result: null, decisions: [], turns: [], attempt, readyLogged: false, judgments: brief.count, createdAt: latest.createdAt ?? new Date().toISOString() };
+      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: retryKey, runId: launched.runId, status: launched.status, startedAt: new Date().toISOString(), result: null, decisions: [], turns: [], attempt, readyLogged: false, judgments: brief.count, createdAt: new Date().toISOString() };
     }, initial);
     noteReady();
     if (responseStatus === 202) {
@@ -244,12 +262,26 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
         const draft = await current();
         let applied;
         try { applied = applyFinding(draft.state.markdown, finding); }
-        catch (error) { if (error.status === 409) { outcome = { status: 409, body: { error: error.message, code: 'stale' } }; return latest; } throw error; }
+        catch (error) {
+          if (error.status !== 409) throw error;
+          // The session still matches the document, so only this proposal fell behind (an accepted edit rewrote its quote): block just that card.
+          const live = reviewSections(draft.state.markdown).find(item => item.section_id === finding.section_id);
+          const scope = error.scope === 'section' && live && live.section_sha === latest.section_sha ? 'quote' : error.scope;
+          outcome = { status: 409, body: { error: error.message, code: 'stale', scope } }; return latest;
+        }
         const state = { ...draft.state, markdown: applied.markdown };
         const saved = await saveDraft(target, state, draft.revision);
         if (!saved.saved) { outcome = { status: 409, body: { error: '本文が更新されています', code: 'stale', revision: saved.revision } }; return latest; }
         latest.decisions.push({ findingId: finding.finding_id, action: 'applied', at: new Date().toISOString() });
-        outcome = { status: 200, body: { revision: saved.revision, markdown: state.markdown } };
+        // The session follows the writer's own edit; the next /session lookup finds it by section and revision.
+        // If the new text no longer parses into the same section (e.g. a proposal that added a heading), there is nothing to follow: the session goes stale as before.
+        if (applied.section) {
+          latest.section_sha = applied.section.section_sha;
+          latest.section_content = applied.section.content;
+          latest.result = { ...latest.result, findings: rebaseFindings(latest.result.findings, latest.decisions, applied.section) };
+        }
+        // The answer carries the session and whether it can still follow the text, so the panel needs no second read that could race with the section lookup.
+        outcome = { status: 200, body: { revision: saved.revision, markdown: state.markdown, session: latest, stale: !applied.section } };
         return latest;
       });
     } catch (error) { if (error.status === 409) return send(res, 409, { error: error.message, code: 'stale' }); throw error; }
@@ -273,10 +305,12 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       return send(res, 200, session);
     }
     if (!session.result?.findings?.some(item => item.finding_id === body.findingId)) return send(res, 404, { error: 'Finding unavailable' });
+    // Why it was set aside is optional; it is kept with the decision for the judgments that follow.
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
     session = await updateReviewSession(runDir, targetId, id, latest => {
       discarded = 0;
       if (!latest.result?.findings?.some(item => item.finding_id === body.findingId) || latest.decisions.some(item => item.findingId === body.findingId)) return latest;
-      latest.decisions.push({ findingId: body.findingId, action: 'discarded', at: new Date().toISOString() });
+      latest.decisions.push({ findingId: body.findingId, action: 'discarded', ...(reason ? { reason } : {}), at: new Date().toISOString() });
       discarded = 1;
       return latest;
     });
@@ -292,7 +326,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       const turn = latest.turns.length;
       const launched = await agent.start({ input: reviewInput(`Continue the review conversation. The reviewed section is fixed to sha ${latest.section_sha}. Respond with the structured review JSON contract, and include any reply in rationale. User: ${body.message}`, { heading: latest.heading, section_id: latest.section_id, section_sha: latest.section_sha, content: latest.section_content }), idempotencyKey: `bragi-review-${id}-a${latest.attempt}-talk-${turn}`, conversationKey: latest.conversationKey });
       latest.turns.push({ message: body.message, runId: launched.runId, status: launched.status, at: new Date().toISOString() });
-      latest.runId = launched.runId; latest.status = launched.status; latest.result = null;
+      latest.runId = launched.runId; latest.status = launched.status; latest.startedAt = new Date().toISOString(); latest.result = null;
       return latest;
     });
     if (rejected) return send(res, 409, { error: 'Review session was discarded' });

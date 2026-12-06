@@ -146,9 +146,8 @@ test('review, finish, adopt, then ⌘K on the next article: the screen says the 
 
   await page.goto(origin);
   await page.getByText('ZZONE').first().click();
-  const select = page.getByRole('combobox', { name: 'レビューする節' });
-  await select.selectOption({ index: 1 });
-  await page.getByRole('button', { name: 'この節をレビュー' }).click();
+  await page.locator('.ProseMirror > h2').first().hover();
+  await page.locator('.section-review-trigger').click();
   await expect(page.getByText('前置きを削ります。')).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: '採る' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();

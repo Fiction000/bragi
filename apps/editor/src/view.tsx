@@ -19,10 +19,12 @@ import { pickNextDraft } from './finish-summary.mjs';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
 import { buildMultiTransaction, inlineMultiRange, inlineRequestRange, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, locateInlineQuote, parseReplacementContent } from './inline-request.mjs';
 import { charDiff, compactSegments } from './finish-summary.mjs';
-import ReviewPanel from './review-panel';
+import ReviewPanel, { type ReviewAnchor, type ReviewView } from './review-panel';
+import { reviewHost } from './review-slot';
 import EditorMenu from './editor-menu';
 import HeadingJump, { collectHeadings, currentHeadingIndex, type HeadingItem, type JumpOrigin } from './heading-jump';
 import './suggestions.css';
+import './review-cards.css';
 import { acceptSuggestion, addSuggestion, inlineSuggestionPlugin, locateQuote, rejectSuggestion, restoreSuggestions, serializeSuggestions, suggestionKey, suggestionsFor } from './suggestions.mjs';
 
 type Note = { id: string; anchor: { blockIndex: number; text: string }; body: string };
@@ -46,7 +48,6 @@ const STATUS_KEY: Record<Save, MessageKey | null> = { clean: 'save.saved', dirty
 const statusText = (save: Save) => { const key = STATUS_KEY[save]; return key ? t(key) : ''; };
 const searchQuote = (value: string) => value.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/(`+)(.+?)\1/g, '$2').replace(/(^|\s)([*_~])([^*_~]+)\2(?=$|\s)/g, '$1$3').replace(/^#{1,6}\s+|^>\s+/gm, '');
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
-type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
 class StaleInline extends Error {}
 type InlineMulti = { from: number; to: number; paragraphs: number; spans: { from: number; to: number; markdown: string; text: string }[] };
 type InlineResult = { rows: { id: number; segments: { type: 'same' | 'del' | 'ins'; text: string }[] }[]; content: JSONContent[][]; request: string };
@@ -65,22 +66,33 @@ const reviewAnchorMarker = Extension.create({
     })];
   },
 });
+const BubbleIcon = () => <svg className="review-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11h0A1.5 1.5 0 0 1 2.5 9.5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
 const suggestionExtension = Extension.create({ name: 'inlineSuggestions', addProseMirrorPlugins: () => [inlineSuggestionPlugin, inlineTargetPlugin] });
-const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnchor[], focusFinding: (id: string) => void) => {
-  const headings: { position: number }[] = [];
-  doc.forEach((node, position) => { if (node.type.name === 'heading') headings.push({ position }); });
+// The blocks a section covers: from its heading (or the start, for text before the first heading) up to the next heading.
+const sectionBlocks = (doc: Editor['state']['doc'], view: Pick<ReviewView, 'sectionIndex' | 'heading' | 'hasPreface'>) => {
+  const headings: number[] = [];
+  doc.forEach((node, position) => { if (node.type.name === 'heading') headings.push(position); });
+  const isHeading = view.heading.startsWith('#');
+  const ordinal = view.sectionIndex - (view.hasPreface ? 1 : 0);
+  if (isHeading && headings[ordinal] === undefined) return null;
+  const start = isHeading ? headings[ordinal] : 0;
+  const end = isHeading ? headings[ordinal + 1] ?? doc.content.size : view.hasPreface ? headings[0] ?? doc.content.size : doc.content.size;
+  const blocks: { from: number; to: number }[] = [];
+  doc.forEach((node, position) => { if (position >= start && position < end) blocks.push({ from: position, to: position + node.nodeSize }); });
+  return { start, end, blocks };
+};
+const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnchor[], view: ReviewView | null, wide: boolean, focusFinding: (id: string) => void) => {
   const decorations = [];
+  // The section under review is tinted from its heading to its last paragraph while the agent works.
+  const range = view ? sectionBlocks(doc, view) : null;
+  if (view?.hold && range) range.blocks.forEach((block, index) => decorations.push(Decoration.node(block.from, block.to, { class: index < range.blocks.length - 1 ? 'review-section-hold has-gap' : 'review-section-hold' })));
+  let host: { before: number; after: number } | null = null;
   for (const anchor of anchors) {
     if (!anchor.quote) continue;
-    let start = 0, end = doc.content.size;
-    if (anchor.heading.startsWith('#')) {
-      const heading = headings[anchor.sectionIndex - (anchor.hasPreface ? 1 : 0)];
-      if (!heading) continue;
-      start = heading.position;
-      end = headings[anchor.sectionIndex - (anchor.hasPreface ? 1 : 0) + 1]?.position ?? doc.content.size;
-    } else if (anchor.hasPreface) end = headings[0]?.position ?? doc.content.size;
+    const section = sectionBlocks(doc, anchor);
+    if (!section) continue;
     const matches: { from: number; to: number }[] = [];
-    doc.nodesBetween(start, end, (node, position) => {
+    doc.nodesBetween(section.start, section.end, (node, position) => {
       if (!node.isTextblock) return;
       let text = '';
       const positions: number[] = [];
@@ -104,29 +116,34 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
       event.stopPropagation();
       focusFinding(anchor.findingId);
     };
-    if (anchor.proposal.trim()) decorations.push(Decoration.inline(matches[0].from, matches[0].to, { class: 'suggestion-deleted review-proposal-quote' }));
+    const isActive = Boolean(anchor.proposal.trim()) && view?.activeFindingId === anchor.findingId;
+    // The sentence the card is about: a soft wash and an accent underline (the card shows the change itself).
+    if (isActive) {
+      decorations.push(Decoration.inline(matches[0].from, matches[0].to, { class: 'review-target' }));
+      const $from = doc.resolve(matches[0].from);
+      host = { before: $from.before(1), after: $from.after(1) };
+    }
     decorations.push(Decoration.widget(matches[0].to, () => {
       const element = document.createElement('span');
       element.className = 'review-anchor-widget';
       element.setAttribute('aria-label', t('review.finding', { n: anchor.number }));
       const label = document.createElement('span');
-      label.className = 'review-anchor-badge';
+      label.className = anchor.proposal.trim() ? 'review-anchor-badge is-open' : 'review-anchor-badge';
       label.textContent = badge;
-      element.append(label);
       if (anchor.proposal.trim()) {
-        const preview = document.createElement('span');
-        preview.className = 'suggestion-inserted review-proposal-preview';
-        preview.dataset.previewFindingId = anchor.findingId;
-        preview.setAttribute('role', 'button');
-        preview.setAttribute('tabindex', '0');
-        preview.setAttribute('aria-label', t('review.previewAria', { proposal: anchor.proposal }));
-        preview.textContent = anchor.proposal;
-        preview.addEventListener('click', activate);
-        preview.addEventListener('keydown', activate);
-        element.append(preview);
+        label.setAttribute('role', 'button');
+        label.setAttribute('tabindex', '0');
+        label.addEventListener('click', activate);
+        label.addEventListener('keydown', activate);
       }
+      element.append(label);
       return element;
-    }, { side: 1, key: `review-anchor-${anchor.number}-${anchor.findingId}-${anchor.proposal}` }));
+    }, { side: 1, key: `review-anchor-${anchor.number}-${anchor.findingId}-${anchor.proposal.trim() ? 'open' : 'done'}` }));
+  }
+  // Cards and the waiting card sit by the sentence they are about; with none, by the section's heading.
+  if (view?.hostKey) {
+    const at = host ?? (range?.blocks[0] ? { before: range.blocks[0].from, after: range.blocks[0].to } : null);
+    if (at) decorations.push(Decoration.widget(wide ? at.before : at.after, () => reviewHost(view.hostKey!), { side: wide ? -1 : 1, key: `${view.hostKey}:${wide ? 'wide' : 'narrow'}`, stopEvent: () => true, ignoreSelection: true }));
   }
   return DecorationSet.create(doc, decorations);
 };
@@ -206,7 +223,12 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const publishReviewAnchors = useCallback((anchors: ReviewAnchor[]) => setReviewAnchors(anchors), []);
   const setReviewFindingFocus = useCallback((focus: (id: string) => void) => { reviewFindingFocus.current = focus; }, []);
   const focusReviewAnchor = useCallback((id: string) => { const anchor = reviewAnchorsRef.current.find(item => item.findingId === id); if (!anchor) return; document.querySelector<HTMLElement>(`.review-anchor-widget[aria-label="${t('review.finding', { n: anchor.number })}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, []);
-  const setReviewOpen = useCallback((open: boolean) => { setSheet(open ? 'review' : 'none'); setExpanded(open); }, []);
+  // What the review panel says about the selected section (where its cards go, whether it is waiting, how many are open).
+  const [reviewView, setReviewView] = useState<ReviewView | null>(null);
+  const publishReviewView = useCallback((view: ReviewView | null) => setReviewView(view), []);
+  // From 1200px the cards stand in the right margin beside their paragraph; narrower, the same cards open under it.
+  const [wideReview, setWideReview] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
+  useEffect(() => { const query = window.matchMedia('(min-width: 1200px)'); const change = () => setWideReview(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
   const [plusTops, setPlusTops] = useState<{ index: number; top: number }[]>([]);
   const [activeBlock, setActiveBlock] = useState(-1);
   const [inlineRange, setInlineRange] = useState<InlineRange>();
@@ -291,8 +313,8 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     },
     onUpdate: ({ editor: e }) => { if (loading.current || e.view.composing) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source, markdown); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
   });
-  useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, draft.markdown]);
-  useEffect(() => { setReviewAnchors([]); }, [target?.id]);
+  useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, wideReview, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, wideReview, draft.markdown]);
+  useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
   useEffect(() => () => { inlineGeneration.current++; inlineAbort.current?.abort(); }, []);
   useEffect(() => { if (!inlineRange && !inlineMulti && !inlineError) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); return () => window.removeEventListener('resize', bump); }, [inlineRange, inlineMulti, inlineError]);
   const saveInFlight = useRef<Promise<boolean> | null>(null);
@@ -773,7 +795,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     if (!editor || !shell) return;
     const measure = () => {
       const list = blocks(state.current.markdown);
-      const children = Array.from(editor.view.dom.children) as HTMLElement[];
+      const children = (Array.from(editor.view.dom.children) as HTMLElement[]).filter(el => !el.classList.contains('review-slot'));
       const shellTop = shell.getBoundingClientRect().top;
       const next: Record<string, number> = {};
       let floor = 0;
@@ -800,7 +822,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   // The plus button lives in the right margin, outside the paragraph box, so track the row band (column + both margins) rather than CSS :hover.
   useEffect(() => {
     if (!editor) return;
-    const rowAt = (y: number) => (Array.from(editor.view.dom.children) as HTMLElement[]).findIndex(el => { const r = el.getBoundingClientRect(); return y >= r.top - 15 && y <= r.bottom + 15; });
+    const rowAt = (y: number) => (Array.from(editor.view.dom.children) as HTMLElement[]).filter(el => !el.classList.contains('review-slot')).findIndex(el => { const r = el.getBoundingClientRect(); return y >= r.top - 15 && y <= r.bottom + 15; });
     const onMove = (e: MouseEvent) => {
       const shell = shellRef.current; if (!shell) return;
       const r = shell.getBoundingClientRect();
@@ -809,6 +831,9 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     window.addEventListener('mousemove', onMove);
     return () => window.removeEventListener('mousemove', onMove);
   }, [editor]);
+  // Cards and the waiting card change how tall the text is, which moves the headings the triggers hang from.
+  const [, setLayoutTick] = useState(0);
+  useEffect(() => { if (!editor || editor.isDestroyed) return; const observer = new ResizeObserver(() => setLayoutTick(tick => tick + 1)); observer.observe(editor.view.dom); return () => observer.disconnect(); }, [editor]);
   const [, setFocusTick] = useState(0);
   useEffect(() => { if (!editor) return; const f = () => setFocusTick(t => t + 1); editor.on('focus', f); editor.on('blur', f); editor.on('selectionUpdate', f); return () => { editor.off('focus', f); editor.off('blur', f); editor.off('selectionUpdate', f); }; }, [editor]);
   const caretBlock = editor && !editor.isDestroyed && editor.isFocused ? editor.state.selection.$from.index(0) : -1;
@@ -840,7 +865,16 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const setReviewStart = useCallback((start: ((ordinal: number, text: string) => void) | null) => setReviewStartState(() => start), []);
   const [hoverHeading, setHoverHeading] = useState<{ ordinal: number; top: number } | null>(null);
   const [triggerFocused, setTriggerFocused] = useState<{ ordinal: number; top: number } | null>(null);
+  const startElementsRef = useRef<() => { el: HTMLElement; index: number; ordinal: number }[]>(() => []);
   const headingElements = () => editor && !editor.isDestroyed ? [...editor.view.dom.querySelectorAll<HTMLElement>(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6')] : [];
+  // Where a section starts: each heading, plus the first block when there is text before the first heading.
+  const startElements = () => {
+    const heads = headingElements().map(el => ({ ordinal: -2, el }));
+    const first = editor && !editor.isDestroyed ? [...editor.view.dom.children].find(el => !el.classList.contains('review-slot')) as HTMLElement | undefined : undefined;
+    const preface = reviewView?.hasPreface && first && !/^H[1-6]$/.test(first.tagName) ? [{ ordinal: -1, el: first }] : [];
+    return [...preface, ...heads].map((entry, index) => ({ ...entry, index, ordinal: entry.ordinal === -1 ? -1 : index - preface.length }));
+  };
+  startElementsRef.current = startElements;
   // Track the pointer on the whole page, not just the text column, so it can cross the margin to the trigger.
   // The band around a heading reaches left into the margin and up over the spot where narrow layouts put the trigger.
   useEffect(() => {
@@ -850,7 +884,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       if (!shell) return;
       const box = shell.getBoundingClientRect();
       const inBand = event.clientX >= box.left - 160 && event.clientX <= box.right;
-      const found = inBand ? headingElements().map((el, ordinal) => ({ ordinal, rect: el.getBoundingClientRect() })).find(({ rect }) => event.clientY >= rect.top - 36 && event.clientY <= rect.bottom + 6) : undefined;
+      const found = inBand ? startElementsRef.current().map(({ el, index: ordinal }) => ({ ordinal, rect: el.getBoundingClientRect() })).find(({ rect }) => event.clientY >= rect.top - 36 && event.clientY <= rect.bottom + 6) : undefined;
       setHoverHeading(current => {
         if (!found) return current ? null : current;
         const top = found.rect.top - box.top;
@@ -946,14 +980,36 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     return { left: column.left - shell.left, top: caret.bottom - shell.top + 10, width: Math.min(640, column.width) };
   })();
   const next: { title: string; targetId?: string; href?: string } | null = nextTarget ? { title: nextTarget.title, targetId: nextTarget.id } : nextDraft;
+  // ⋯ menu: review the section the caret is in (the text before the first heading counts as one).
+  const startReviewAtCaret = () => {
+    if (!reviewStart || !editor || editor.isDestroyed) return;
+    let ordinal = -1;
+    const at = editor.state.selection.$from.index(0);
+    for (let i = 0; i <= at && i < editor.state.doc.childCount; i++) if (editor.state.doc.child(i).type.name === 'heading') ordinal++;
+    const list = startElements();
+    const entry = list.find(item => item.ordinal === ordinal) ?? list[0];
+    if (entry) reviewStart(entry.ordinal, entry.el.textContent ?? '');
+  };
+  const entries = reviewStart ? startElements() : [];
+  const shellTop = shellRef.current?.getBoundingClientRect().top ?? 0;
+  const entryTop = (entry?: { el: HTMLElement }) => entry ? Math.round(entry.el.getBoundingClientRect().top - shellTop) : 0;
   const caretHeading = (() => {
-    if (!reviewStart || caretBlock < 0 || editor.state.doc.maybeChild(caretBlock)?.type.name !== 'heading' || !shellRef.current) return null;
-    let ordinal = 0;
-    for (let i = 0; i < caretBlock; i++) if (editor.state.doc.child(i).type.name === 'heading') ordinal++;
-    const el = headingElements()[ordinal];
-    return el ? { ordinal, top: el.getBoundingClientRect().top - shellRef.current.getBoundingClientRect().top } : null;
+    if (!reviewStart || caretBlock < 0 || !shellRef.current) return null;
+    const isHeading = editor.state.doc.maybeChild(caretBlock)?.type.name === 'heading';
+    let index = -1;
+    if (isHeading) {
+      let ordinal = 0;
+      for (let i = 0; i < caretBlock; i++) if (editor.state.doc.child(i).type.name === 'heading') ordinal++;
+      index = entries.findIndex(entry => entry.ordinal === ordinal);
+    } else if (caretBlock === 0) index = entries.findIndex(entry => entry.ordinal === -1);
+    return index >= 0 ? { ordinal: index, top: entryTop(entries[index]) } : null;
   })();
   const sectionTrigger = reviewStart && model.finish !== 'finished' ? hoverHeading ?? caretHeading ?? triggerFocused : null;
+  // The selected section keeps its trigger on screen once it has open proposals or is being reviewed.
+  const reviewEntryIndex = reviewStart && reviewView && (reviewView.count > 0 || reviewView.waiting) && model.finish !== 'finished' ? entries.findIndex(entry => entry.ordinal === (reviewView.heading.startsWith('#') ? reviewView.sectionIndex - (reviewView.hasPreface ? 1 : 0) : -1)) : -1;
+  const triggers: { index: number; kind: 'start' | 'count' | 'waiting' }[] = [];
+  if (reviewEntryIndex >= 0) triggers.push({ index: reviewEntryIndex, kind: reviewView!.waiting ? 'waiting' : 'count' });
+  if (sectionTrigger && sectionTrigger.ordinal !== reviewEntryIndex && entries[sectionTrigger.ordinal]) triggers.push({ index: sectionTrigger.ordinal, kind: 'start' });
   // One rule for every finish button: header, ⋯ menu and the end of the text.
   // A draft that is not safely saved cannot be finished (spec D-15): retry or resolve the conflict first.
   const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
@@ -963,7 +1019,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onHeadings={() => { openHeadings(); }}
       onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
-      onReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('review'); setExpanded(true); }}
+      onReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); startReviewAtCaret(); }}
       onSuggestions={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('suggestions'); setExpanded(false); }}
       onList={() => { setSheet('none'); goBack(); }}
       onFinish={() => { setSheet('none'); setExpanded(false); void finish(); }} />}
@@ -991,10 +1047,10 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
             {reopenable && <button type="button" className="reopen-draft" disabled={reopening === 'busy'} onClick={() => void reopen()}>{t('completion.reopen')}</button>}</div></div>
         {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
       </div></section> : <>
-      <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>
-      {suggestions.length > 0 && sheet !== 'review' && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
+      <div className={`review-layout${reviewView?.hostKey ? ' is-reviewing' : ''}`}><div className="review-editor"><section className="editor-shell" ref={shellRef}>
+      {suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
       <EditorContent editor={editor} />
-      <WriterToolbar editor={editor} targetKey={target.id} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
+      <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
       {(inlineRange || inlineMulti || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !inlineComposing.current) void sendInlineRequest(); }}>
         <header><kbd className="inline-keycap">{t('inline.keycap')}</kbd>{inlineResult ? <strong className="inline-asked">{inlineResult.request}</strong> : <strong>{t('inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" aria-label={t('action.close')} onClick={cancelInlineRequest}>×</button></header>
         {inlineRange && <p className="inline-quote"><q>{inlineRange.quote}</q></p>}
@@ -1005,11 +1061,11 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
         {inlineResult ? <div className="inline-actions"><button type="button" className="btn-secondary" onClick={acceptInlineResult}>{t('action.adopt')}</button><button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button><button type="button" className="btn-quiet inline-retry" onClick={() => setInlineResult(undefined)}>{t('inline.retry')}</button></div>
           : (inlineRange || inlineMulti) && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
       </form>}
-      {sectionTrigger && <button type="button" className="section-review-trigger" aria-label={t('review.sectionAria', { heading: headingElements()[sectionTrigger.ordinal]?.textContent ?? '' })} style={{ top: sectionTrigger.top }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused(sectionTrigger)} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(sectionTrigger.ordinal, headingElements()[sectionTrigger.ordinal]?.textContent ?? ''); setTriggerFocused(null); setHoverHeading(null); }}>{t('review.start')}</button>}
+      {triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <button key={`${kind}-${index}`} type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count">{reviewView!.count}</span>}</>}</button>; })}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       <div className="actions"><button className="btn-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button></div></div>
-      <div className="review-sheet"><ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} mobileOpen={sheet === 'review' && expanded} onMobileOpenChange={setReviewOpen} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonly && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonly; base.current = revision; savedStyle.current = fileStyle(markdown); setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} /></div>
+      <ReviewPanel key={target.id} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} onApplied={(markdown, revision) => { loading.current = true; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: tLabel('dash.medium', item.medium), version: item.version })}</small></button>)}</section></div>}

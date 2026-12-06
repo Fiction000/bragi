@@ -113,11 +113,15 @@ test('a table is shown, its cells are edited and survive a reload, and no width 
 
 test('Tab past the last cell adds a row in the table’s own layout', async ({ page }) => {
   await open(page, 'table');
-  await editor(page).locator('td').nth(5).locator('p').click();
-  await expect(editor(page)).toBeFocused();
   const cells = await editor(page).locator('td').count();
-  await page.keyboard.press('Tab');
-  await expect(editor(page).locator('td')).toHaveCount(cells + 3);
+  // ProseMirror reads the clicked selection a moment after mouseup, and an early Tab then falls through to the browser, so give it that moment and retry the pair.
+  await expect(async () => {
+    await editor(page).locator('td').nth(5).locator('p').click();
+    await expect(editor(page)).toBeFocused();
+    await page.waitForTimeout(150);
+    await page.keyboard.press('Tab');
+    await expect(editor(page).locator('td')).toHaveCount(cells + 3, { timeout: 1500 });
+  }).toPass({ timeout: 10000 });
   await page.keyboard.type('blog');
   await expect(editor(page)).toContainText('blog');
   await settled(page);

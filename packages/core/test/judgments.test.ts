@@ -78,3 +78,16 @@ test('parse: prose with a brace before the JSON; a repeated recurrence id is kep
   const out = parseDistillOutput('見たのは {E00} です。\n{"candidates":[],"recurrence":[{"id":"D-1","evidence":["E00"]},{"id":"D-1","evidence":["E00"]}]}', { pairIds: ['E00'], knownIds: ['D-1'] });
   assert.deepEqual(out.recurrence, [{ id: 'D-1', evidence: ['E00'] }]);
 });
+
+test('buildDistillPrompt: review proposals are listed apart (taken vs set aside, with the reason) and are absent without any', () => {
+  const base = { pairs: [{ id: 'E00', before: 'a', after: 'b' }], known: [], slug: 's', medium: null };
+  assert.equal(buildDistillPrompt({ ...base, reviews: [] }), buildDistillPrompt(base));
+  assert.doesNotMatch(buildDistillPrompt(base), /却下/);
+  const prompt = buildDistillPrompt({ ...base, reviews: [
+    { id: 'R00', status: 'applied', quote: '旧', proposal: '新', rationale: '理由' },
+    { id: 'R01', status: 'dismissed', quote: 'X', proposal: 'Y', rationale: '理由2', reason: '残したい' },
+  ] });
+  assert.match(prompt, /\[R00\] 採った提案（本文に反映済み）\n {2}元の文: 旧\n {2}提案: 新/);
+  assert.match(prompt, /\[R01\] 却下した提案（本文には入っていない。書き手が望んだ案ではない）\n {2}元の文: X\n {2}却下された提案: Y/);
+  assert.match(prompt, /書き手が見送った理由: 残したい/);
+});

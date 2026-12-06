@@ -5,6 +5,8 @@
 import { KINDS } from './ledger.ts';
 
 export type EditPair = { id: string; before: string; after: string };
+/** One review proposal the writer decided on: taken as it was, or set aside (with the writer's own reason when they gave one). */
+export type ReviewFeedback = { id: string; status: 'applied' | 'dismissed'; quote: string; proposal: string; rationale: string; reason?: string };
 export type KnownJudgment = { id: string; status: string; scope: string; medium?: string | null; body: string };
 export type DistilledCandidate = { scope: 'medium' | 'global'; kind: (typeof KINDS)[number]; rule: string; why: string; evidence: string[] };
 export type DistilledRecurrence = { id: string; evidence: string[] };
@@ -64,21 +66,39 @@ const PROMPT = `あなたは書き手の編集エージェントです。書き�
 {known}
 
 この記事: {slug}（媒体: {medium}）
-{notes}直し:
+{notes}{reviews}直し:
 {pairs}
 
 JSON だけを返してください。形:
 {"candidates":[{"scope":"global|medium","kind":"phrasing","rule":"…","why":"…","evidence":["E00"]}],"recurrence":[{"id":"P-…またはD-…","evidence":["E00"]}]}`;
 
-export function buildDistillPrompt(input: { pairs: EditPair[]; known: KnownJudgment[]; slug: string; medium: string | null; notes?: string[] }): string {
+const oneLine = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** The writer's answers to the section review, told apart so a set-aside proposal is never read as something the writer wanted. */
+function reviewBlock(reviews: ReviewFeedback[]): string {
+  if (!reviews.length) return '';
+  const lines = reviews.map(r => r.status === 'applied'
+    ? `[${r.id}] 採った提案（本文に反映済み）\n  元の文: ${oneLine(r.quote, 300)}\n  提案: ${oneLine(r.proposal, 300)}\n  提案の理由: ${oneLine(r.rationale, 200)}`
+    : `[${r.id}] 却下した提案（本文には入っていない。書き手が望んだ案ではない）\n  元の文: ${oneLine(r.quote, 300)}\n  却下された提案: ${oneLine(r.proposal, 300)}\n  提案の理由: ${oneLine(r.rationale, 200)}\n  書き手が見送った理由: ${r.reason ? oneLine(r.reason, 300) : '（書かれていない）'}`);
+  return `書き手が節レビューの提案に出した答え:
+- 「採った提案」は書き手が選んだ直しで、下の「直し」にも入っています。
+- 「却下した提案」は書き手が選ばなかった案です。その案どおりに書くことを方針にしてはいけません。書き手の理由が書いてあれば、その理由が書き手の判断です。理由がなければ、それだけで方針は決めず、却下されたという事実として扱ってください。
+- 根拠にしてよいのは、はっきり読み取れる方針だけです。使うときは evidence に [R00] のような id を入れてください。
+
+${lines.join('\n')}
+
+`;
+}
+
+export function buildDistillPrompt(input: { pairs: EditPair[]; known: KnownJudgment[]; slug: string; medium: string | null; notes?: string[]; reviews?: ReviewFeedback[] }): string {
   const known = input.known.length
     ? input.known.map(k => `- ${k.id}（${k.status}・${k.scope}・${k.medium ?? '-'}）${k.body.replace(/\s+/g, ' ').slice(0, 160)}`).join('\n')
     : '（なし）';
   const notes = input.notes?.filter(n => n.trim()).length ? `書き手が直しに付けたメモ:\n${input.notes.filter(n => n.trim()).map(n => `- ${n.trim()}`).join('\n')}\n\n` : '';
-  const pairs = input.pairs.map(p => `[${p.id}]\nbefore: ${p.before || '（なし）'}\nafter: ${p.after || '（削除）'}`).join('\n\n');
+  const pairs = input.pairs.length || !input.reviews?.length ? input.pairs.map(p => `[${p.id}]\nbefore: ${p.before || '（なし）'}\nafter: ${p.after || '（削除）'}`).join('\n\n') : '（本文の直しはありません）';
   // One pass with a function: text from the article may hold $& or {pairs}, and must be inserted as it is.
-  const values: Record<string, string> = { known, slug: input.slug, medium: input.medium ?? '-', notes, pairs };
-  return PROMPT.replace(/\{(known|slug|medium|notes|pairs)\}/g, (_, key: string) => values[key]);
+  const values: Record<string, string> = { known, slug: input.slug, medium: input.medium ?? '-', notes, reviews: reviewBlock(input.reviews ?? []), pairs };
+  return PROMPT.replace(/\{(known|slug|medium|notes|reviews|pairs)\}/g, (_, key: string) => values[key]);
 }
 
 function firstJsonObject(text: string): unknown {

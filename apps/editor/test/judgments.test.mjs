@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDecision, getContext, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
+import { collectReviewFeedback, writeReviewSession } from '../review.mjs';
 import { claudeArgs, claudeCliAgent, distillFromEnv, forWindowsShell, startDistill } from '../judgments.mjs';
 
 const fixture = path.resolve('../../packages/core/test/fixtures/drafts');
@@ -67,7 +68,7 @@ test('finish → judgments: one proposal per candidate, recurrence tied to the k
     const props = (await (await t.api('/api/proposals')).json()).proposals;
     const p = props.find(x => x.meta.id === c.proposalId);
     assert.deepEqual([p.meta.proposed_by, p.meta.status, p.meta.scope, p.meta.medium, p.body], ['Bragi', 'pending', 'medium', 'エッセイ', c.rule]);
-    assert.match(p.meta.source, /editing-sample\/editor-run.*#E00$/);
+    assert.match(p.meta.source, /editing-sample\/editor-run.*#E00 \(title: [^)]+\)$/);
 
     // adopt with a wider scope: the decision is global and reaches another article's brief
     const ad = await t.api('/api/proposals/adopt', { method: 'POST', body: JSON.stringify({ id: c.proposalId, scope: 'global' }) });
@@ -232,4 +233,97 @@ test('a timed-out CLI started through cmd.exe is stopped with everything it star
     await until(async () => !alive(), 5000).catch(() => {});
     assert.equal(alive(), false, 'the node process behind cmd.exe was left running');
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+// Track 3C: what the writer did with the section review's proposals reaches the distillation.
+const finding = (id, quote, proposal, rationale) => ({ finding_id: id, section_id: 's-x', base_revision: 'r', anchor: { quote, occurrence: 1 }, category: 'auto', rationale, proposal, decision_required: false, source_refs: [] });
+const reviewSession = (id, createdAt, findings, decisions) => ({ id, targetId: 'editing-v1', section_id: 's-x', section_sha: 'r', section_content: '', heading: '本文', conversationKey: id, runId: 'run-1', status: 'completed', result: { state: 'valid', findings }, decisions, turns: [], attempt: 1, createdAt });
+const writeReviews = async (runDir) => {
+  await writeReviewSession(runDir, 'editing-v1', reviewSession('a'.repeat(32), '2026-12-06T01:00:00.000Z',
+    [finding('f1', '夕方に帰った。', '夕方、帰りました。', '体言止めを避けます。'), finding('f2', 'じっと見ていた。', '見ていた。', '「じっと」を削ります。'), finding('f3', '川沿いを回った。', '川沿いを歩いた。', '歩く様子が伝わります。'), finding('f4', '静かな朝。', '静寂の朝。', '語を締めます。')],
+    [{ findingId: 'f1', action: 'applied', at: 'x' }, { findingId: 'f2', action: 'discarded', reason: '「じっと」は犬の目つきそのもの。残したい。', at: 'x' }, { findingId: 'f3', action: 'discarded', at: 'x' }, { findingId: 'f4', action: 'discarded', bulk: true, at: 'x' }]));
+};
+const runDirOf = t => path.join(t.drafts, 'editing-sample/editor-run');
+
+test('collectReviewFeedback: taken and set-aside proposals with the writer\'s reason; a bulk cancel is not a verdict', async () => {
+  const t = await setup({ distill: async () => '{}' });
+  try {
+    assert.deepEqual(await collectReviewFeedback(runDirOf(t), 'editing-v1'), []);
+    await writeReviews(runDirOf(t));
+    const feedback = await collectReviewFeedback(runDirOf(t), 'editing-v1');
+    assert.deepEqual(feedback.map(f => [f.id, f.status, f.quote, f.reason ?? null]), [['R00', 'applied', '夕方に帰った。', null], ['R01', 'dismissed', 'じっと見ていた。', '「じっと」は犬の目つきそのもの。残したい。'], ['R02', 'dismissed', '川沿いを回った。', null]]);
+    assert.equal(feedback[1].proposal, '見ていた。');
+  } finally { await t.close(); }
+});
+
+test('finish → distillation prompt carries accepted and rejected proposals with the reason, and says a rejected one is not wanted', async () => {
+  const prompts = [];
+  const t = await setup({ distill: async prompt => { prompts.push(prompt); return JSON.stringify({ candidates: [{ scope: 'global', kind: 'phrasing', rule: '犬の目つきのような描写の「じっと」は削らない。', why: '「じっと」を残したいと書いて見送った。', evidence: ['R01'] }], recurrence: [] }); } });
+  try {
+    await writeReviews(runDirOf(t));
+    assert.equal((await t.finish()).status, 200);
+    const j = await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /\[R00\] 採った提案（本文に反映済み）\n  元の文: 夕方に帰った。\n  提案: 夕方、帰りました。/);
+    assert.match(prompts[0], /\[R01\] 却下した提案（本文には入っていない。書き手が望んだ案ではない）\n  元の文: じっと見ていた。\n  却下された提案: 見ていた。/);
+    assert.match(prompts[0], /書き手が見送った理由: 「じっと」は犬の目つきそのもの。残したい。/);
+    assert.match(prompts[0], /\[R02\] 却下した提案[^]*書き手が見送った理由: （書かれていない）/);
+    assert.doesNotMatch(prompts[0], /静寂の朝/);
+    // the ordinary edits are still there
+    assert.match(prompts[0], /\[E00\]\nbefore: ## TL;DR/);
+    // the candidate can rest on a set-aside proposal, shown as one; the summary counts what the agent was told
+    assert.deepEqual(j.reviewFeedback, { applied: 1, dismissed: 2, withReason: 1 });
+    assert.deepEqual(j.candidates[0].evidence, [{ id: 'R01', before: 'じっと見ていた。', after: '', review: 'dismissed', offered: '見ていた。', reason: '「じっと」は犬の目つきそのもの。残したい。' }]);
+    assert.match((await (await t.api('/api/proposals')).json()).proposals.find(p => p.meta.id === j.candidates[0].proposalId).meta.source, /#R01 \(title: /);
+  } finally { await t.close(); }
+});
+
+test('finish → distillation without review decisions: the prompt has no review block and the saved result has no reviewFeedback', async () => {
+  const prompts = [];
+  const t = await setup({ distill: async prompt => { prompts.push(prompt); return JSON.stringify({ candidates: [], recurrence: [] }); } });
+  try {
+    assert.equal((await t.finish()).status, 200);
+    const j = await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    assert.doesNotMatch(prompts[0], /節レビュー|却下した提案|R00/);
+    assert.equal('reviewFeedback' in j, false);
+  } finally { await t.close(); }
+});
+
+test('a draft changed only through review decisions still distils: a rejected proposal with a reason is enough', async () => {
+  const prompts = [];
+  const t = await setup({ distill: async prompt => { prompts.push(prompt); return JSON.stringify({ candidates: [], recurrence: [] }); } });
+  try {
+    await writeReviews(runDirOf(t));
+    const first = await (await t.api(t.r('/api/drafts/editing-v1'))).json();
+    await t.api(t.r('/api/drafts/editing-v1'), { method: 'PUT', body: JSON.stringify({ state: { markdown: first.sourceMarkdown, notes: [] }, baseRevision: first.revision }) });
+    const saved = await (await t.api(t.r('/api/drafts/editing-v1'))).json();
+    assert.equal((await t.api(t.r('/api/drafts/editing-v1/finish'), { method: 'POST', body: JSON.stringify({ baseRevision: saved.revision }) })).status, 200);
+    const j = await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0], /（本文の直しはありません）/);
+    assert.match(prompts[0], /書き手が見送った理由: 「じっと」は犬の目つきそのもの。残したい。/);
+    assert.equal(j.pairs, 0);
+    assert.equal(j.reviewFeedback.dismissed, 2);
+  } finally { await t.close(); }
+});
+
+test('a result saved before review feedback existed reads back unchanged', async () => {
+  const t = await setup({ distill: async () => '{}' });
+  try {
+    const dir = path.join(runDirOf(t), '05_final/editor/editing-v1');
+    await (await import('node:fs/promises')).mkdir(dir, { recursive: true });
+    const old = { status: 'done', draft: 'editing-sample', startedAt: 'a', finishedAt: 'b', pairs: 1, candidates: [], recurrence: [] };
+    await writeFile(path.join(dir, 'judgments.json'), JSON.stringify(old));
+    assert.deepEqual(await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(), old);
+  } finally { await t.close(); }
+});
+
+test('GET /api/drafts/:id/active-judgments lists the decisions in force for the article, and nothing without a ledger', async () => {
+  const t = await setup({ distill: async () => '{}' });
+  try {
+    const body = await (await t.api(t.r('/api/drafts/editing-v1/active-judgments'))).json();
+    assert.deepEqual(body.decisions.map(d => [d.id, d.scope, d.statement]), [['D-2026-11-16-pages-q01', 'global', 'ページ番号を本文に書かない']]);
+  } finally { await t.close(); }
+  const bare = await setup({ ledger: false });
+  try { assert.deepEqual(await (await bare.api(bare.r('/api/drafts/editing-v1/active-judgments'))).json(), { decisions: [] }); } finally { await bare.close(); }
 });

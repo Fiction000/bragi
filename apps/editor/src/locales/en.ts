@@ -552,6 +552,20 @@ const en: Record<keyof typeof ja, Message> = {
   "dash.row.resumeAria": "Resume {title}",
   "setup.stepOf": "{n} / 3",
   "setup.sample.heading": "Start from your own writing",
+  "rail.join": ", ",
+  "rail.title": "Decisions in effect",
+  "rail.aria": "Decisions in effect for this article",
+  "rail.passed": "Passed to this section",
+  "rail.applied": "Applied to {numbers} in this section",
+  "rail.idle": "Not triggered in this draft yet",
+  "rail.ledger": "View in ledger",
+  "rail.chip": "In effect {n}",
+  "rail.chipAria": "Open the {n} decisions in effect",
+  "judge.reviewSummary": "You took {applied} and set aside {dismissed} section-review proposals. {withReason} set-aside reasons were read too.",
+  "judge.reviewDismissed": "Set-aside proposal",
+  "judge.reviewReason": "Why it was set aside: {reason}",
+  "ledger.fromArticle": "From \u201c{title}\u201d",
+  "ledger.fromGone": "The original article is gone",
 };
 
 export default en;

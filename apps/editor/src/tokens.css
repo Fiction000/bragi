@@ -1,0 +1,80 @@
+/* Design tokens and Hallmark Floor defaults for Bragi. */
+:root {
+  /* Paper surfaces */
+  --paper: #F7F4ED;
+  --paper-elevated: #FCFAF6;
+  --paper-hover: #F1ECE2;
+  --paper-muted: #EFE9DD;
+
+  /* Ink */
+  --ink: #302D28;
+  --ink-strong: #1A1815;
+  --ink-muted: #746E64;
+  --ink-inverse: #FFFFFF;
+
+  /* Borders */
+  --border: #D8D1C5;
+  --border-strong: #302D28;
+
+  /* Accent and semantic */
+  --accent: #A34432;
+  --accent-hover: #8E3A2A;
+  --accent-soft: #E8D5CA;
+  --danger: #B3261E;
+
+  /* Overlays and elevation */
+  --scrim: rgba(48, 45, 40, 0.28);
+  --shadow-sm: 0 6px 20px rgba(48, 45, 40, 0.10);
+  --shadow-md: 0 12px 36px rgba(48, 45, 40, 0.16);
+
+  /* Typography (5-step scale; body prose stays at 17px serif) */
+  --font-sans: 'Noto Sans JP', sans-serif;
+  --font-serif: 'Noto Serif JP', serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 17px;
+  --text-lg: 20px;
+  --text-xl: 26px;
+
+  /* Spacing (6-step scale) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 40px;
+
+  /* Radii (2 steps) */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+
+  /* Focus ring (1 unified ring + inverse for dark surfaces) */
+  --focus-ring: 2px solid var(--ink);
+  --focus-ring-inverse: 2px solid var(--paper);
+  --focus-offset: 2px;
+
+  /* Layout frame */
+  --frame-pad: max(var(--space-5), calc((100vw - 1160px) / 2));
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

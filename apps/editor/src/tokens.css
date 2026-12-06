@@ -49,8 +49,9 @@
   --radius-sm: 4px;
   --radius-md: 8px;
 
-  /* Focus ring (1 unified ring) */
+  /* Focus ring (1 unified ring + inverse for dark surfaces) */
   --focus-ring: 2px solid var(--ink);
+  --focus-ring-inverse: 2px solid var(--paper);
   --focus-offset: 2px;
 
   /* Layout frame */

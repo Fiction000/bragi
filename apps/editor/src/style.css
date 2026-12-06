@@ -312,14 +312,8 @@ body {
   overflow-wrap: anywhere;
 }
 
-.ProseMirror:focus:not(:focus-visible) {
+.ProseMirror:focus {
   outline: none;
-}
-
-.ProseMirror:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--space-2);
-  border-radius: var(--radius-sm);
 }
 
 .ProseMirror p {
@@ -405,6 +399,7 @@ body {
 .note textarea {
   width: 100%;
   border: 0;
+  border-bottom: 1px solid transparent;
   resize: none;
   background: transparent;
   color: var(--ink);
@@ -412,14 +407,9 @@ body {
   min-height: 24px;
 }
 
-.note textarea:focus:not(:focus-visible) {
+.note textarea:focus {
   outline: none;
-}
-
-.note textarea:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-  border-radius: var(--radius-sm);
+  border-bottom-color: var(--border-strong);
 }
 
 .actions {
@@ -468,6 +458,11 @@ body {
   font: var(--text-sm) var(--font-sans);
   padding: var(--space-2);
   cursor: pointer;
+}
+
+.selection-tools button:focus-visible {
+  outline: var(--focus-ring-inverse);
+  outline-offset: -2px;
 }
 
 .error,
@@ -1090,8 +1085,8 @@ body {
   }
 
   .editor-shell {
-    width: calc(100% - var(--space-6));
-    margin: var(--space-5) var(--space-5) 0;
+    width: calc(100% - 2 * var(--space-5));
+    margin: var(--space-5) auto 0;
   }
 
   .ProseMirror {
@@ -1104,12 +1099,12 @@ body {
   }
 
   .actions {
-    width: calc(100% - var(--space-6));
-    margin: var(--space-5) var(--space-5) 70px;
+    width: calc(100% - 2 * var(--space-5));
+    margin: var(--space-5) auto 70px;
   }
 
   .review-layout:has(> .review-sheet > .review-panel) {
-    width: calc(100% - var(--space-6));
+    width: calc(100% - 2 * var(--space-5));
     margin: var(--space-5) auto;
   }
 

@@ -67,6 +67,7 @@ test('tokens.css exists and defines semantic color, type, space, radius, and foc
     '--radius-sm',
     '--radius-md',
     '--focus-ring',
+    '--focus-ring-inverse',
   ];
 
   const missing = requiredTokens.filter(token => !new RegExp(`${token}\\s*:`).test(css));
@@ -116,7 +117,14 @@ test('prefers-reduced-motion: reduce fallback and html/body overflow-x: clip exi
   );
 });
 
-test('no bare outline: none without a paired :focus-visible replacement', () => {
+test('no bare outline: none outside the explicit writing-canvas and bordered-note allowlist', () => {
+  // Only the full-page writing canvas (.ProseMirror:focus, caret indicates focus) and
+  // margin note textarea (.note textarea:focus, bordered focus indicator) may suppress outline.
+  const ALLOWED_OUTLINE_NONE = new Map([
+    ['style.css::.ProseMirror:focus', () => true],
+    ['style.css::.note textarea:focus', body => /\bborder-bottom-color\s*:/i.test(body)],
+  ]);
+
   const violations = [];
   for (const file of listCssFiles()) {
     const css = stripComments(readCss(file));
@@ -125,27 +133,37 @@ test('no bare outline: none without a paired :focus-visible replacement', () => 
       if (!/\boutline\s*:\s*(?:none|0(?:\s*;|\s*$))/i.test(body)) continue;
       const parts = selector.split(',').map(s => s.trim());
       for (const part of parts) {
-        if (!part.endsWith(':focus:not(:focus-visible)')) {
-          violations.push(`${file}: bare outline:none on "${part}"`);
-          continue;
-        }
-        const base = part.slice(0, -':focus:not(:focus-visible)'.length);
-        const hasFocusVisible = blocks.some(
-          b =>
-            b.selector
-              .split(',')
-              .map(s => s.trim())
-              .some(s => s === `${base}:focus-visible` || s.includes(`${base}:focus-visible`)) &&
-            /\boutline\s*:/i.test(b.body) &&
-            !/\boutline\s*:\s*none/i.test(b.body),
-        );
-        if (!hasFocusVisible) {
-          violations.push(`${file}: "${part}" lacks a matching :focus-visible outline rule`);
+        const key = `${file}::${part}`;
+        const check = ALLOWED_OUTLINE_NONE.get(key);
+        if (!check || !check(body)) {
+          violations.push(`${file}: disallowed outline:none on "${part}"`);
         }
       }
     }
   }
   assert.deepEqual(violations, [], `Found bare outline: none violations:\n${violations.join('\n')}`);
+});
+
+test('dark-surface controls use --focus-ring-inverse on :focus-visible', () => {
+  const expected = [
+    ['style.css', '.selection-tools button:focus-visible'],
+    ['toolbar.css', '.writer-selection-tools button:focus-visible'],
+    ['toolbar.css', '.writer-selection-tools select:focus-visible'],
+    ['toolbar.css', '.writer-image-status button:focus-visible'],
+  ];
+  const missing = [];
+  for (const [file, target] of expected) {
+    const blocks = extractRuleBlocks(readCss(file));
+    const matched = blocks.some(
+      b =>
+        b.selector
+          .split(',')
+          .map(s => s.trim())
+          .includes(target) && /outline\s*:\s*var\(--focus-ring-inverse\)/.test(b.body),
+    );
+    if (!matched) missing.push(`${file}: ${target}`);
+  }
+  assert.deepEqual(missing, [], `Dark-surface controls missing --focus-ring-inverse:\n${missing.join('\n')}`);
 });
 
 test('connect.css and suggestions.css define explicit :focus-visible styles', () => {

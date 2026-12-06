@@ -1,3 +1,4 @@
+import './tokens.css';
 import '@fontsource/noto-serif-jp/400.css';
 import '@fontsource/noto-serif-jp/500.css';
 import '@fontsource/noto-sans-jp/400.css';
@@ -12,7 +13,6 @@ import Connect from './connect';
 import Setup, { type Scope } from './setup';
 import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
-import './tokens.css';
 import './style.css';
 import './shell.css';
 

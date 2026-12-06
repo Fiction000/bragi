@@ -28,7 +28,7 @@
 
 .writer-selection-tools button:focus-visible,
 .writer-selection-tools select:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-ring-inverse);
   outline-offset: -2px;
 }
 
@@ -363,4 +363,9 @@
   min-width: 32px;
   min-height: 32px;
   cursor: pointer;
+}
+
+.writer-image-status button:focus-visible {
+  outline: var(--focus-ring-inverse);
+  outline-offset: -2px;
 }

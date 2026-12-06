@@ -1,8 +1,9 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createEditorServer } from '../../server.mjs';
 
 const FAKE = `let input = '';
 process.stdin.on('data', d => { input += d; });
@@ -14,6 +15,32 @@ process.stdin.on('end', () => {
 let tmp: string;
 let server: ChildProcess;
 let origin: string;
+
+// Inspect layout bounding rects directly so overflow is caught even under html/body { overflow-x: clip }.
+async function expectVisibleBoundsWithinViewport(page: Page, viewportWidth: number, rootSelector: string) {
+  const clipped = await page.evaluate(
+    ({ rootSel, vw }) => {
+      const root = document.querySelector(rootSel);
+      if (!root) return [`missing root ${rootSel}`];
+      const bad: string[] = [];
+      const nodes = [root, ...root.querySelectorAll('*')];
+      for (const el of nodes) {
+        const style = getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+        if (el.classList.contains('sr-only')) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (rect.left < -1 || rect.right > vw + 1) {
+          const tag = `${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : ''}`;
+          bad.push(`${tag} [${rect.left.toFixed(1)}, ${rect.right.toFixed(1)}] > ${vw}`);
+        }
+      }
+      return bad;
+    },
+    { rootSel: rootSelector, vw: viewportWidth },
+  );
+  expect(clipped, `Elements overflow ${viewportWidth}px viewport`).toEqual([]);
+}
 
 test.beforeEach(async () => {
   tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-layout-390-'));
@@ -57,11 +84,7 @@ test('390px setup entry and agent step keep cards, descriptions, radios, and foo
   await page.goto(origin);
   await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
 
-  const entryOverflow = await page.evaluate(() => ({
-    scroll: document.documentElement.scrollWidth,
-    client: document.documentElement.clientWidth,
-  }));
-  expect(entryOverflow.scroll).toBeLessThanOrEqual(entryOverflow.client);
+  await expectVisibleBoundsWithinViewport(page, 390, '.setup');
 
   const entryCards = page.locator('.setup-card');
   const entryCardCount = await entryCards.count();
@@ -89,11 +112,7 @@ test('390px setup entry and agent step keep cards, descriptions, radios, and foo
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
   await expect(page.getByRole('heading', { name: 'どのエージェントと書きますか' })).toBeVisible();
 
-  const agentOverflow = await page.evaluate(() => ({
-    scroll: document.documentElement.scrollWidth,
-    client: document.documentElement.clientWidth,
-  }));
-  expect(agentOverflow.scroll).toBeLessThanOrEqual(agentOverflow.client);
+  await expectVisibleBoundsWithinViewport(page, 390, '.setup');
 
   const agentCards = page.locator('.setup-card');
   const agentCardCount = await agentCards.count();
@@ -128,11 +147,7 @@ test('390px hinted dashboard wraps hint below title so article title keeps reada
   const hintedRow = page.locator('.q-row.q-hinted').first();
   await expect(hintedRow).toBeVisible();
 
-  const dashOverflow = await page.evaluate(() => ({
-    scroll: document.documentElement.scrollWidth,
-    client: document.documentElement.clientWidth,
-  }));
-  expect(dashOverflow.scroll).toBeLessThanOrEqual(dashOverflow.client);
+  await expectVisibleBoundsWithinViewport(page, 390, '.dash');
 
   const titleBox = await hintedRow.locator('.q-title').boundingBox();
   const hintBox = await hintedRow.locator('.q-hint').boundingBox();
@@ -149,7 +164,79 @@ test('390px hinted dashboard wraps hint below title so article title keeps reada
   expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(390);
 });
 
-test('keyboard focus uses the unified ink focus ring on connect controls and Cmd+K input', async ({ page }) => {
+test('390px editor keeps symmetric gutters and plus-layer inside viewport', async ({ page }) => {
+  const runTmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-run-390-'));
+  const runDir = path.join(runTmp, 'run');
+  await cp(path.resolve('test/fixtures/run'), runDir, { recursive: true });
+  const runServer = await createEditorServer({ run: runDir, port: 0 });
+  const runOrigin = `http://127.0.0.1:${(runServer.address() as { port: number }).port}`;
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(runOrigin);
+    const editor = page.locator('.ProseMirror');
+    await expect(editor).toBeVisible();
+
+    const shellBox = await page.locator('.editor-shell').boundingBox();
+    expect(shellBox).not.toBeNull();
+    const leftMargin = shellBox!.x;
+    const rightMargin = 390 - (shellBox!.x + shellBox!.width);
+    expect(leftMargin).toBeGreaterThanOrEqual(0);
+    expect(rightMargin).toBeGreaterThanOrEqual(0);
+    expect(Math.abs(leftMargin - rightMargin)).toBeLessThanOrEqual(2);
+
+    const actionsBox = await page.locator('.actions').boundingBox();
+    expect(actionsBox).not.toBeNull();
+    const actionsLeft = actionsBox!.x;
+    const actionsRight = 390 - (actionsBox!.x + actionsBox!.width);
+    expect(Math.abs(actionsLeft - actionsRight)).toBeLessThanOrEqual(2);
+
+    // Typing creates a changed paragraph and shows the margin add-note button; it must fit inside 390px.
+    const firstParagraph = editor.locator('p').first();
+    await firstParagraph.click();
+    await page.keyboard.press('End');
+    await page.keyboard.insertText('追記');
+    const addNote = page.locator('.add-note').first();
+    await expect(addNote).toBeVisible();
+    const plusBox = await page.locator('.plus-layer').boundingBox();
+    const addNoteBox = await addNote.boundingBox();
+    expect(plusBox).not.toBeNull();
+    expect(addNoteBox).not.toBeNull();
+    expect(plusBox!.x + plusBox!.width).toBeLessThanOrEqual(390);
+    expect(addNoteBox!.x + addNoteBox!.width).toBeLessThanOrEqual(390);
+    await expectVisibleBoundsWithinViewport(page, 390, '.app');
+
+    // Focusing a margin note textarea shows a subtle bottom border without an outer 2px outline box.
+    await addNote.click();
+    const noteArea = page.locator('.note textarea').first();
+    await expect(noteArea).toBeVisible();
+    await noteArea.click();
+    const noteFocus = await noteArea.evaluate(el => ({
+      outlineStyle: getComputedStyle(el).outlineStyle,
+      borderBottomColor: getComputedStyle(el).borderBottomColor,
+    }));
+    expect(noteFocus.outlineStyle).toBe('none');
+    expect(noteFocus.borderBottomColor).toBe('rgb(48, 45, 40)');
+  } finally {
+    await new Promise<void>(resolve => runServer.close(() => resolve()));
+    await rm(runTmp, { recursive: true, force: true });
+  }
+});
+
+test('clicking ProseMirror does not draw an outer 2px outline box around the manuscript', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin);
+  await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
+  await page.getByRole('button', { name: 'Bragi を始める' }).click();
+  await page.getByText('Bragi へようこそ').first().click();
+
+  const editor = page.locator('.ProseMirror');
+  await expect(editor).toBeVisible();
+  await editor.locator('p').first().click();
+  const editorOutline = await editor.evaluate(el => getComputedStyle(el).outlineStyle);
+  expect(editorOutline).toBe('none');
+});
+
+test('keyboard focus uses the unified ink ring on light surfaces and high-contrast inverse ring on dark toolbars', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
@@ -176,11 +263,8 @@ test('keyboard focus uses the unified ink focus ring on connect controls and Cmd
   const p = page.locator('.ProseMirror p').first();
   await expect(p).toBeVisible();
   await p.click({ clickCount: 3 });
-  await page.keyboard.press('Meta+k');
+  await page.keyboard.press('ControlOrMeta+k');
   const cmdkInput = page.locator('.inline-request input');
-  if (!(await cmdkInput.isVisible().catch(() => false))) {
-    await page.keyboard.press('Control+k');
-  }
   await expect(cmdkInput).toBeVisible();
   const inputFocus = await cmdkInput.evaluate(el => ({
     matches: el.matches(':focus-visible'),
@@ -190,4 +274,26 @@ test('keyboard focus uses the unified ink focus ring on connect controls and Cmd
   expect(inputFocus.matches).toBe(true);
   expect(inputFocus.outlineStyle).toBe('solid');
   expect(inputFocus.outlineColor).toBe('rgb(48, 45, 40)');
+
+  // Verify dark-surface toolbar buttons receive a light focus ring distinct from their dark container background.
+  await page.keyboard.press('Escape');
+  await p.click({ clickCount: 3 });
+  const darkButton = page.locator('.writer-selection-tools button').first();
+  await expect(darkButton).toBeVisible();
+  await darkButton.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  const darkFocus = await darkButton.evaluate(el => {
+    const bar = el.closest('.writer-selection-tools')!;
+    return {
+      matches: el.matches(':focus-visible'),
+      outlineStyle: getComputedStyle(el).outlineStyle,
+      outlineColor: getComputedStyle(el).outlineColor,
+      barBg: getComputedStyle(bar).backgroundColor,
+    };
+  });
+  expect(darkFocus.matches).toBe(true);
+  expect(darkFocus.outlineStyle).toBe('solid');
+  expect(darkFocus.outlineColor).not.toBe(darkFocus.barBg);
+  expect(darkFocus.outlineColor).toBe('rgb(247, 244, 237)');
 });

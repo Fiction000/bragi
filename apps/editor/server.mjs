@@ -11,7 +11,7 @@ import { handleEditsApi } from './edits.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
-import { checkOrigin, originPath, reopen, serialized, slugFor, syncWorkspace, writeBack } from './plain.mjs';
+import { checkOrigin, isLatestVersion, originPath, plainDrafts, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
 import { commitFile } from './git.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus } from './mcp-register.mjs';
 import { applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, setupFacts } from './setup.mjs';
@@ -155,12 +155,14 @@ async function writeState(files, state, front = '', suggestions = []) {
   await atomicWrite(files.suggestions, JSON.stringify(suggestions, null, 2) + '\n');
 }
 
+// Saving and finishing share one queue, so a save never lands under a finish record that names other text.
 export async function saveDraftIfCurrent(runDir, target, state, baseRevision, suggestions) {
-  return target.origin === undefined ? saveNow(runDir, target, state, baseRevision, suggestions) : serialized(() => saveNow(runDir, target, state, baseRevision, suggestions));
+  return serialized(() => saveNow(runDir, target, state, baseRevision, suggestions));
 }
 
 async function saveNow(runDir, target, state, baseRevision, suggestions) {
   const current = await currentDraft(runDir, target);
+  if (current.finished) throw Object.assign(new Error('Already finished'), { status: 409 });
   if (baseRevision !== current.revision) return { saved: false, revision: current.revision };
   const nextSuggestions = suggestions ?? current.suggestions;
   if (!validateSuggestions(nextSuggestions)) throw Object.assign(new Error('Invalid suggestions'), { status: 400 });
@@ -288,7 +290,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
   if (!target) return response(res, 404, { error: 'Unknown target' });
   if (req.method === 'GET' && !match[2]) {
     const draft = await currentDraft(runDir, target);
-    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished }, { 'x-editor-run-id': runId });
+    const reopenable = draft.finished && Boolean(reviewOptions.plainRoot && target.origin) && await isLatestVersion(runDir);
+    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }) }, { 'x-editor-run-id': runId });
   }
   if (req.method === 'PUT' && !match[2]) {
     const body = await readBody(req);
@@ -324,10 +327,11 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     return response(res, started === 'started' ? 202 : 409, { status: started === 'started' ? 'working' : started });
   }
   if (req.method === 'POST' && match[2] === 'finish') {
-    // In a plain workspace, finishing and writing the file back is one step in the same queue as syncing, so a sync
-    // never sees the finish record before the file is written, nor refreshes the snapshot the write-back compares to.
-    const finishNow = async () => {
-      const body = await readBody(req), existingFiles = await draftFiles(runDir, id);
+    // Finishing and writing the file back is one step in the same queue as saving and syncing, so a sync never sees
+    // the finish record before the file is written, nor refreshes the snapshot the write-back compares to.
+    const body = await readBody(req);
+    return serialized(async () => {
+      const existingFiles = await draftFiles(runDir, id);
       if (await exists(existingFiles.finished)) return response(res, 409, { error: 'Already finished' });
       const draft = await currentDraft(runDir, target);
       if (body.baseRevision !== draft.revision) return response(res, 409, { revision: draft.revision });
@@ -347,9 +351,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
         const outbox = await createFinishedEvent({ runDir, target, runId, record, eventId: randomUUID() });
         void sendOutboxEvent({ file: outbox.file ?? path.join(finishFiles.dir, 'finished-event.json'), url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch }).catch(() => {});
       }
-      return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult } : record);
-    };
-    return target.origin !== undefined ? serialized(finishNow) : finishNow();
+      return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult, reopenable: true } : record);
+    });
   }
   if (req.method === 'POST' && match[2] === 'reopen') {
     if (!reviewOptions.plainRoot || !target.origin) return response(res, 404, { error: 'Not found' });
@@ -362,11 +365,11 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
   return false;
 }
 
-// A scope hides the runs an earlier range left in .bragi/runs (nothing is deleted); the answer also says what the range
+// The list hides the runs of files that are gone or out of range (nothing is deleted); the answer also says what the range
 // holds and whether a limit cut it, so the screen never shows a short list without saying so.
 function withScope(scan, scope, listing, root) {
-  const slugs = scope ? new Set(listing.files.map(slugFor)) : null;
-  return { ...scan, drafts: slugs ? scan.drafts.filter(d => slugs.has(d.slug)) : scan.drafts, scope: { kind: scope?.kind ?? null, folders: scope?.folders ?? null, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}), root: path.basename(root), count: listing.files.length, limits: listing.limits } };
+  const slugs = new Set(listing.files.map(slugFor));
+  return { ...scan, drafts: plainDrafts(scan.drafts.filter(d => slugs.has(d.slug))), plain: true, scope: { kind: scope?.kind ?? null, folders: scope?.folders ?? null, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}), root: path.basename(root), count: listing.files.length, limits: listing.limits } };
 }
 
 async function serveStatic(res, pathname) {
@@ -437,6 +440,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     return { dir, targets: await keyed.get(dir), runId: key };
   };
   const server = http.createServer(async (req, res) => {
+    // After close(), each answer ends its connection: a list asking every second would otherwise keep the server open.
+    if (!server.listening) res.shouldKeepAlive = false;
     const actualPort = server.address()?.port ?? port;
     const host = req.headers.host;
     const isPublic = Boolean(publicHost) && host === publicHost;
@@ -519,12 +524,19 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       }
       if (req.method === 'GET' && rawPath === '/api/dashboard') {
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });
-        let listing = null;
+        let listing = null, signature = null;
+        // Taken before the sync, so a file that changes during it still moves the next signature.
+        if (plainRoot) signature = await workspaceSignature(plainRoot, scope);
         if (plainRoot) { listing = await syncWorkspace(plainRoot, scope); runsCache = { at: 0, runs: [] }; keyed.clear(); }
         try {
           const scan = await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex });
-          return response(res, 200, listing ? withScope(scan, scope, listing, plainRoot) : scan);
+          return response(res, 200, listing ? { ...withScope(scan, scope, listing, plainRoot), signature } : scan);
         } catch (error) { return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
+      }
+      // What an open plain list asks every second: has any file been added, removed or written since it was read?
+      if (req.method === 'GET' && rawPath === '/api/dashboard/signature') {
+        if (!dashboard || !plainRoot) return response(res, 404, { error: 'Not found' });
+        return response(res, 200, { signature: await workspaceSignature(plainRoot, scope) });
       }
       // 片付け: the one write the list makes. It flags the article (status.override.json or its drafts.index.yaml entry); nothing is moved or deleted.
       if (rawPath === '/api/drafts/archive') {

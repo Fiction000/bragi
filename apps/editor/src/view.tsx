@@ -162,6 +162,12 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
   const [targets, setTargets] = useState<Target[]>([]);
   // The git side of a finish in a GitHub range: the article is confirmed either way, and this says whether it was committed.
   const [gitResult, setGitResult] = useState<{ committed: boolean; sha?: string | null; reason?: string; message?: string } | null>(null);
+  // The server says when a finished text can be opened for editing again: a plain folder's latest version.
+  const [reopenable, setReopenable] = useState(false);
+  const [reopening, setReopening] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const reopeningRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [target, setTarget] = useState<Target>();
   const [source, setSource] = useState('');
   const [draft, setDraft] = useState<State>({ markdown: '', notes: [] });
@@ -325,6 +331,8 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     trailingNewlines.current = data.state.markdown.match(/\n*$/)?.[0] ?? '';
     targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus(''); setGitResult(null);
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
+    if (data.finished) dispatch({ type: 'finished' });
+    setReopenable(Boolean(data.reopenable)); setReopening('idle');
     const parsed = editor?.markdown?.parse(data.sourceMarkdown);
     const serialized = parsed ? editor?.markdown?.serialize(parsed) : data.sourceMarkdown;
     const unsupported = norm(serialized ?? data.sourceMarkdown) !== norm(data.sourceMarkdown); setReadonly(unsupported);
@@ -337,7 +345,8 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     }
     const k = storageKey(id); const backupKey = preserve ? `${k}:conflict-${Date.now()}` : k;
     try {
-      const raw = localStorage.getItem(k);
+      // A local backup is unsaved editing; a finished text takes none, so it stays where it is.
+      const raw = data.finished ? null : localStorage.getItem(k);
       if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions)) { if (preserve) localStorage.setItem(backupKey, raw); setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { markChanged(editor, data.sourceMarkdown, backup.state.markdown); const restored = restoreSuggestions(editor.state.doc, backupSuggestions); editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, restored).setMeta('addToHistory', false)); setSuggestions(restored); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
     } catch {}
     loading.current = false;
@@ -651,8 +660,23 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
       const result = await r.json();
       setTargets(xs => xs.map(x => x.id === id ? { ...x, finished: true } : x));
       if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
-      (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; setGitResult(result.writeBack?.git ?? null); dispatch({ type: 'finished' });
+      (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks; setGitResult(result.writeBack?.git ?? null); setReopenable(Boolean(result.reopenable)); setReopening('idle'); dispatch({ type: 'finished' });
     } catch { if (targetIdRef.current === id && draftGenRef.current === gen) dispatch({ type: 'finishFailed' }); }
+  };
+  const reopen = async () => {
+    if (reopeningRef.current) return;
+    reopeningRef.current = true;
+    const id = target!.id, gen = draftGenRef.current;
+    const stillHere = () => mounted.current && targetIdRef.current === id && draftGenRef.current === gen;
+    setReopening('busy');
+    try {
+      const r = await fetch(`${apiBase}/api/drafts/${id}/reopen`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      if (!r.ok) throw new Error();
+      const href = `/r/${(await r.json()).key}/`;
+      if (!stillHere()) return;
+      if (onOpen) onOpen(href); else location.assign(href);
+    } catch { if (stillHere()) setReopening('failed'); }
+    finally { reopeningRef.current = false; }
   };
   const openServerVersion = async (saveBackup: boolean) => { cancelInlineRequest(); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} await load(target!.id); };
 
@@ -862,8 +886,9 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     {model.finish === 'finishFailed' && <aside className="error"><strong>{t('finish.failed')}</strong><button onClick={() => void finish()}>{t('action.retry')}</button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-band"><div><h1>{t('completion.title')}</h1><p>{t('completion.summary', { next: next ? t('completion.next', { title: next.title }) : t('completion.noNext'), changes: finishedChanges, notes: draft.notes.length })}</p>{finishedChanges > 0 && <p className="completion-legend">{t('diff.legend')}</p>}</div>
-        <div className="completion-actions">{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('nav.toList')}</a>}
+        <div className="completion-actions">{reopenable && <button type="button" className="reopen-draft" disabled={reopening === 'busy'} onClick={() => void reopen()}>{t('completion.reopen')}</button>}{apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('nav.toList')}</a>}
           {next && (next.targetId ? <button type="button" className="btn-secondary" onClick={() => void switchTo(next.targetId!)}>{t('completion.openNext')}</button> : <a className="btn-secondary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!); }}>{t('completion.openNext')}</a>)}</div></div>
+      {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
       <FinishJudgments key={target.id} apiBase={apiBase} targetId={target.id} medium={target.medium} />
       <p className="completion-note">{t('completion.note')}</p></section> : <>
       <div className="review-layout"><div className="review-editor"><section className="editor-shell" ref={shellRef}>

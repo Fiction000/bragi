@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { atomicWrite } from './atomic.mjs';
-import { listScoped } from './scope.mjs';
+import { listScoped, TREE_CAP } from './scope.mjs';
 
 export const STATE_DIR = '.bragi';
 export const RUNS_DIR = path.join(STATE_DIR, 'runs');
@@ -107,6 +107,31 @@ async function syncNow(rootInput, scope) {
   return listing;
 }
 
+/** One value over the names, sizes and write times of the range's files. Reads no contents and writes nothing. */
+export async function workspaceSignature(rootInput, scope = null) {
+  const root = await fs.realpath(rootInput);
+  // The front matter condition is left out: reading every file's head each second costs more than one extra list read.
+  const { files } = await listScoped(root, scope && { ...scope, frontmatter: undefined }, { maxFiles: TREE_CAP });
+  const facts = await Promise.all(files.map(rel => fs.stat(path.join(root, rel)).then(s => `${rel}\0${s.size}\0${s.mtimeMs}`, () => rel)));
+  return sha256(facts.join('\n'));
+}
+
+const versionOf = run => Number(/\/v(\d+)$/.exec(run.relPath)?.[1] ?? 0);
+
+// A plain folder has no pull requests or agent queue: an article is being written or it is finished, as its latest
+// version says. Earlier versions are history, so the list neither opens them nor takes their titles.
+export function plainDrafts(drafts) {
+  return drafts.map(draft => {
+    const latest = draft.editorRuns.toSorted((a, b) => versionOf(b) - versionOf(a))[0];
+    const finished = Boolean(latest?.targets.length) && latest.targets.every(t => t.finished);
+    return { ...draft, title: latest?.targets[0]?.title ?? draft.title, editorRuns: latest ? [latest] : [], stage: finished ? 'finished' : 'writing', stageLabel: '', waitingOn: finished ? 'none' : 'author', reasons: [] };
+  });
+}
+
+export async function isLatestVersion(runDir) {
+  return path.basename(runDir) === `v${(await versions(path.dirname(runDir))).at(-1)}`;
+}
+
 /** Opens a new version of a finished file on request (the writer wants to edit it again). Returns the new run folder. */
 export const reopen = (rootInput, runDir) => serialized(() => reopenNow(rootInput, runDir));
 
@@ -114,11 +139,10 @@ async function reopenNow(rootInput, runDir) {
   const root = await fs.realpath(rootInput);
   const target = await readRun(runDir);
   if (!target || !(await readFinished(runDir))) throw Object.assign(new Error('Only a finished version can be reopened'), { status: 409 });
+  if (!(await isLatestVersion(runDir))) throw Object.assign(new Error('A newer version already exists'), { status: 409 });
   const articleDir = path.dirname(runDir);
-  const latest = (await versions(articleDir)).at(-1);
-  if (path.basename(runDir) !== `v${latest}`) throw Object.assign(new Error('A newer version already exists'), { status: 409 });
   const file = await originPath(root, target.origin);
-  return createVersion(articleDir, latest + 1, target.origin, await fs.readFile(file));
+  return createVersion(articleDir, (await versions(articleDir)).at(-1) + 1, target.origin, await fs.readFile(file));
 }
 
 /** The real path of a run's original file, which must be a regular file inside the workspace. */

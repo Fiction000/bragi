@@ -307,6 +307,34 @@
   font-size: var(--text-sm);
 }
 
+.completion .completion-actions .reopen-draft {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--ink-muted);
+  font: var(--text-sm)/1.5 var(--font-sans);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.completion .completion-actions .reopen-draft:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.completion .completion-actions .reopen-draft:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.completion .reopen-failed {
+  padding: 0 var(--frame-pad);
+  color: var(--accent);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
 .completion .completion-note {
   width: min(684px, calc(100% - var(--space-6)));
   margin: var(--space-6) auto;
@@ -461,7 +489,8 @@
     justify-content: space-between;
   }
 
-  .completion .completion-actions .btn-secondary {
+  .completion .completion-actions .btn-secondary,
+  .completion .completion-actions .reopen-draft {
     min-height: 44px;
   }
 

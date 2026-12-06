@@ -1,0 +1,7 @@
+/* Tables sit in the text column; a wide one scrolls inside its own wrapper. */
+.ProseMirror .tableWrapper{max-width:100%;overflow-x:auto;margin:0 0 30px}
+.ProseMirror table{width:100%;border-collapse:collapse;font-size:15px;line-height:1.7;border-top:1px solid #D8D1C5}
+.ProseMirror th,.ProseMirror td{min-width:6em;padding:8px 12px;border-bottom:1px solid #D8D1C5;text-align:left;vertical-align:top;overflow-wrap:break-word}
+.ProseMirror th{font-weight:500;border-bottom-color:#746E64}
+.ProseMirror th p,.ProseMirror td p{margin:0}
+.ProseMirror .selectedCell{background:#E8D5CA}

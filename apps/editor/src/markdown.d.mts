@@ -1,0 +1,12 @@
+import type { AnyExtension, JSONContent } from '@tiptap/core';
+import type { MarkdownManager } from '@tiptap/markdown';
+import type { Schema } from '@tiptap/pm/model';
+// The editor's commands are typed by the kit that markdownExtensions() configures.
+import type {} from '@tiptap/starter-kit';
+
+export type FileStyle = { crlf: boolean; trailing: string };
+export function markdownExtensions(options?: { codeBlock?: AnyExtension; image?: AnyExtension }): AnyExtension[];
+export function serializeMarkdown(manager: MarkdownManager, doc: JSONContent): string;
+export function isEditableMarkdown(manager: MarkdownManager, schema: Schema, source: string): boolean;
+export function fileStyle(markdown: string): FileStyle;
+export function withFileStyle(markdown: string, style: FileStyle): string;

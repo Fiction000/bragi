@@ -189,8 +189,9 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
 
   const stepIndex = STEPS.indexOf(step);
   // Which way the last step change went, so the new step slides in from that side. It changes only when the step does.
-  const moved = useRef({ index: stepIndex, dir: 'none' as 'none' | 'forward' | 'back' });
-  if (moved.current.index !== stepIndex) moved.current = { index: stepIndex, dir: stepIndex > moved.current.index ? 'forward' : 'back' };
+  // Kept as state and adjusted while rendering (React's "previous render" pattern), so render stays free of ref writes.
+  const [moved, setMoved] = useState({ index: stepIndex, dir: 'none' as 'none' | 'forward' | 'back' });
+  if (moved.index !== stepIndex) setMoved({ index: stepIndex, dir: stepIndex > moved.index ? 'forward' : 'back' });
   const steps = useSlidingIndicator<HTMLElement>(`${stepIndex}:${Boolean(facts)}`);
 
   if (!facts) return <main className="setup">{error && <p role="alert" className="setup-error">{error}</p>}</main>;
@@ -253,7 +254,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
         {i > 0 && <span className="setup-sep" aria-hidden="true">›</span>}<span className="setup-step" data-indicator-on={i === stepIndex || undefined}>{i < stepIndex ? '✓' : i + 1} {t(`setup.step.${s}` as MessageKey)}</span></li>)}</ol><span className="slide-indicator is-underline setup-step-indicator" aria-hidden="true" /></nav>}
     </header>
     <main className="setup-body">
-      <div key={step} className={`setup-step-pane is-${moved.current.dir}`}>
+      <div key={step} className={`setup-step-pane is-${moved.dir}`}>
       {step === 'where' && <>
         <BrandEmblem className="setup-body-emblem" size={64} tone="ink" />
         <h1>{t('setup.where.title')}</h1>

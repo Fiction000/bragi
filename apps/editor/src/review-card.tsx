@@ -8,7 +8,7 @@ export const NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', 
 export const numberOf = (index: number) => NUMBERS[index] ?? `#${index + 1}`;
 
 // A source ref that names a decision reads as one; links and paths are not decision titles.
-export const effectiveDecision = (finding: Finding) => finding.source_refs.find(ref => ref.trim() && !/^(https?:|\/|\.|~|[a-z]:\\)/i.test(ref.trim()) && !/\.\w{1,5}(#|$)/.test(ref)) ?? '';
+export const effectiveDecision = (finding: Finding) => finding.source_refs.find(ref => ref.trim() && !/^(https?:|\/|\.|~|[a-z]:\\)/i.test(ref.trim()) && !/\.\w{1,5}(#|$)/.test(ref.trim())) ?? '';
 
 const shortTitle = (finding: Finding) => { const text = finding.rationale.replace(/[\u3002.].*$/s, '').trim(); const chars = Array.from(text); return chars.length > 16 ? `${chars.slice(0, 16).join('')}…` : text; };
 

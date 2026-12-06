@@ -195,6 +195,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     const section = await sectionFor(draft.state, new URL(req.url, `http://${req.headers.host}`).searchParams.get('sectionId'));
     if (!section) return send(res, 404, { error: 'Unknown section' });
     // The newest review of this section decides: cancelling it hides every older one instead of letting one reappear.
+    // Reviews of the text as it is now come first; reviews of other revisions only count when there is none.
     const dir = path.join(runDir, '05_final', 'editor', targetId, 'reviews');
     let newest = null;
     try {
@@ -202,9 +203,8 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
         if (!name.endsWith('.json') || !/^[a-f0-9]{32}/.test(name)) continue;
         const candidate = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8'));
         if (candidate.section_id !== section.section_id) continue;
-        // A session that followed the writer's own accepted edit keeps its first id but carries the current revision; on a tie the current revision wins.
-        const newer = !newest || candidate.createdAt > newest.createdAt || (candidate.createdAt === newest.createdAt && candidate.section_sha === section.section_sha && newest.section_sha !== section.section_sha);
-        if (newer) newest = candidate;
+        const rank = item => item.section_sha === section.section_sha ? 1 : 0;
+        if (!newest || rank(candidate) > rank(newest) || (rank(candidate) === rank(newest) && candidate.createdAt > newest.createdAt)) newest = candidate;
       }
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (!newest || newest.status === 'discarded') return send(res, 200, null);
@@ -224,12 +224,13 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       latest = await refreshState(latest);
       // A review that finished with every proposal decided (or none to decide) is over; asking again starts a new one.
       const settled = latest.result?.state === 'valid' && (latest.result.findings ?? []).every(finding => latest.decisions.some(item => item.findingId === finding.finding_id));
-      if (latest.runId && !(settled || ['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || latest.result?.state === 'invalid')) { responseStatus = 200; return latest; }
+      // A session that followed an accepted edit carries a different revision; after an undo it must not be handed back for the original one.
+      if (latest.runId && latest.section_sha === section.section_sha && !(settled || ['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) || latest.result?.state === 'invalid')) { responseStatus = 200; return latest; }
       const attempt = (latest.attempt ?? 0) + 1;
       // A retry starts a fresh conversation, so an agent that replays history does not see the failed answer.
       const retryKey = attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-a${attempt}`;
       const launched = await agent.start({ input: reviewInput(withJudgments(instruction, brief), section), idempotencyKey: attempt === 1 ? `bragi-review-${id}` : `bragi-review-${id}-retry-${attempt}`, conversationKey: retryKey });
-      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: retryKey, runId: launched.runId, status: launched.status, startedAt: new Date().toISOString(), result: null, decisions: [], turns: [], attempt, readyLogged: false, judgments: brief.count, createdAt: latest.createdAt ?? new Date().toISOString() };
+      return { ...latest, id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: retryKey, runId: launched.runId, status: launched.status, startedAt: new Date().toISOString(), result: null, decisions: [], turns: [], attempt, readyLogged: false, judgments: brief.count, createdAt: new Date().toISOString() };
     }, initial);
     noteReady();
     if (responseStatus === 202) {
@@ -279,7 +280,8 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
           latest.section_content = applied.section.content;
           latest.result = { ...latest.result, findings: rebaseFindings(latest.result.findings, latest.decisions, applied.section) };
         }
-        outcome = { status: 200, body: { revision: saved.revision, markdown: state.markdown } };
+        // The answer carries the session and whether it can still follow the text, so the panel needs no second read that could race with the section lookup.
+        outcome = { status: 200, body: { revision: saved.revision, markdown: state.markdown, session: latest, stale: !applied.section } };
         return latest;
       });
     } catch (error) { if (error.status === 409) return send(res, 409, { error: error.message, code: 'stale' }); throw error; }

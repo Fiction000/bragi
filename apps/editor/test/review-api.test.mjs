@@ -294,3 +294,113 @@ test('accepting one proposal of three keeps the other two acceptable; a manual e
     if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
   }
 });
+
+test('going back to an earlier text starts a fresh review, and the newest review is the one the lookup returns', async () => {
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  let input = '';
+  let quotes = [['Alpha wording.', 'Alpha, clearer.'], ['Beta wording.', 'Beta, clearer.'], ['Gamma wording.', 'Gamma, clearer.']];
+  const hermes = http.createServer(async (req, res) => {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    if (req.method === 'POST' && req.url === '/v1/runs') { input = JSON.parse(Buffer.concat(chunks).toString()).input; res.writeHead(202, { 'content-type': 'application/json' }); res.end(json({ run_id: 'undo-run', status: 'queued' })); return; }
+    if (req.method === 'GET' && req.url === '/v1/runs/undo-run') {
+      const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)[1], sectionSha = input.match(/section_sha=([a-f0-9]{64})/)[1];
+      const finding = (n, quote, proposal) => ({ finding_id: `f${n}`, section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'auto', rationale: `理由 ${n}`, proposal, decision_required: false, source_refs: [] });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(json({ run_id: 'undo-run', status: 'completed', output: json({ findings: quotes.map(([quote, proposal], index) => finding(index + 1, quote, proposal)) }) })); return;
+    }
+    res.writeHead(404); res.end();
+  });
+  const hermesPort = await getFreePort(hermes);
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${hermesPort}`; process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-review-undo-')); const run = path.join(tmp, 'run'); await cp(fixture, run, { recursive: true });
+  const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
+  listing.targets = [{ id: 'undo', title: 'Undo', medium: 'Synthetic', version: 'test', source: '05_final/undo.md' }];
+  await writeFile(path.join(run, 'editor-targets.json'), json(listing));
+  await writeFile(path.join(run, '05_final/undo.md'), '# Undo\n\nAlpha wording. Beta wording. Gamma wording.\n');
+  const server = await createEditorServer({ run, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
+  try {
+    const original = await (await api('/api/drafts/undo')).json();
+    const sectionId = reviewSections(original.state.markdown)[0].section_id;
+    const shaOf = markdown => reviewSections(markdown)[0].section_sha;
+    const put = async (base, markdown) => (await (await api('/api/drafts/undo', { method: 'PUT', body: json({ baseRevision: base.revision, state: { ...base.state, markdown } }) })).json());
+    const start = async draft => { const response = await api('/api/reviews/start?target=undo', { method: 'POST', body: json({ sectionId, baseRevision: draft.revision }) }); return { status: response.status, session: await response.json() }; };
+    const lookup = async () => (await api(`/api/reviews/session?target=undo&sectionId=${sectionId}`)).json();
+    const sha1 = shaOf(original.state.markdown);
+    // R1 at the original text; accepting a proposal moves it to the new text (sha2) under its first id.
+    const r1 = (await start(original)).session;
+    await api(`/api/reviews/${r1.id}?target=undo`);
+    assert.equal((await api(`/api/reviews/${r1.id}/apply?target=undo`, { method: 'POST', body: json({ findingId: 'f1' }) })).status, 200);
+    const accepted = await (await api('/api/drafts/undo')).json();
+    assert.notEqual(shaOf(accepted.state.markdown), sha1);
+    // Undo: the text goes back to the original. A new review must be for that text, not the old session that moved on.
+    await put(accepted, original.state.markdown);
+    const reverted = await (await api('/api/drafts/undo')).json();
+    assert.equal(shaOf(reverted.state.markdown), sha1);
+    const again = await start(reverted);
+    assert.equal(again.status, 202);
+    assert.equal(again.session.section_sha, sha1);
+    assert.ok(again.session.createdAt > r1.createdAt, 'a restarted review gets a fresh timestamp');
+    const found = await lookup();
+    assert.equal(found.section_sha, sha1);
+    assert.equal(found.stale, false);
+    // Review the other text (sha2) too, then go back once more: the newest review (this one at the original text) wins.
+    const edited = await put(reverted, original.state.markdown.replace('Alpha wording.', 'Alpha, by hand.'));
+    const draft2 = await (await api('/api/drafts/undo')).json();
+    const r2 = (await start(draft2)).session;
+    assert.notEqual(r2.id, again.session.id);
+    await put(draft2, original.state.markdown);
+    const draft3 = await (await api('/api/drafts/undo')).json();
+    const third = await start(draft3);
+    const last = await lookup();
+    assert.equal(last.id, third.session.id);
+    assert.equal(last.section_sha, sha1);
+  } finally {
+    await new Promise(resolve => server.close(resolve)); await new Promise(resolve => hermes.close(resolve)); await rm(tmp, { recursive: true, force: true });
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  }
+});
+
+test('an accepted proposal that renames the heading answers stale in the same response, with the session', async () => {
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  let input = '';
+  let quotes = [['Undo\n\nAlpha wording.', 'Renamed\n\nAlpha, clearer.'], ['Beta wording.', 'Beta, clearer.']];
+  const hermes = http.createServer(async (req, res) => {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    if (req.method === 'POST' && req.url === '/v1/runs') { input = JSON.parse(Buffer.concat(chunks).toString()).input; res.writeHead(202, { 'content-type': 'application/json' }); res.end(json({ run_id: 'rename-run', status: 'queued' })); return; }
+    if (req.method === 'GET' && req.url === '/v1/runs/rename-run') {
+      const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)[1], sectionSha = input.match(/section_sha=([a-f0-9]{64})/)[1];
+      const finding = (n, quote, proposal) => ({ finding_id: `f${n}`, section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'auto', rationale: `理由 ${n}`, proposal, decision_required: false, source_refs: [] });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(json({ run_id: 'rename-run', status: 'completed', output: json({ findings: quotes.map(([quote, proposal], index) => finding(index + 1, quote, proposal)) }) })); return;
+    }
+    res.writeHead(404); res.end();
+  });
+  const hermesPort = await getFreePort(hermes);
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${hermesPort}`; process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-review-rename-')); const run = path.join(tmp, 'run'); await cp(fixture, run, { recursive: true });
+  const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
+  listing.targets = [{ id: 'rename', title: 'Undo', medium: 'Synthetic', version: 'test', source: '05_final/rename.md' }];
+  await writeFile(path.join(run, 'editor-targets.json'), json(listing));
+  await writeFile(path.join(run, '05_final/rename.md'), '# Undo\n\nAlpha wording. Beta wording. Gamma wording.\n');
+  const server = await createEditorServer({ run, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
+  try {
+    const draft = await (await api('/api/drafts/rename')).json();
+    const section = reviewSections(draft.state.markdown)[0];
+    const session = (await (await api('/api/reviews/start?target=rename', { method: 'POST', body: json({ sectionId: section.section_id, baseRevision: draft.revision }) })).json());
+    await api(`/api/reviews/${session.id}?target=rename`);
+    const response = await api(`/api/reviews/${session.id}/apply?target=rename`, { method: 'POST', body: json({ findingId: 'f1' }) });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    // The heading changed, so the section is a different one now: the answer itself says the session is stale.
+    assert.equal(body.stale, true);
+    assert.equal(body.session.id, session.id);
+    assert.match(body.markdown, /^# Renamed/);
+  } finally {
+    await new Promise(resolve => server.close(resolve)); await new Promise(resolve => hermes.close(resolve)); await rm(tmp, { recursive: true, force: true });
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  }
+});

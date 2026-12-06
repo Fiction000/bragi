@@ -228,9 +228,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       // The text was changed on the server even if the writer moved to another section meanwhile; only another draft discards it.
       if (identity.current.targetId !== target) return;
       startGen.current += 1;
+      if (identity.current.sectionId === selected && result.session?.id === session!.id) { setSession(result.session); setStale(Boolean(result.stale)); }
       onApplied(result.markdown, result.revision);
-      const updated = await request(`/${session!.id}`);
-      if (identity.current.targetId === target && identity.current.sectionId === selected && updated.id === session!.id) { startGen.current += 1; setSession(updated); }
     } catch (e) {
       const err = e as Error & { code?: string; scope?: string };
       if (identity.current.targetId === target && identity.current.sectionId === selected) {

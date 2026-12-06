@@ -10,6 +10,7 @@ import Dashboard from './dashboard';
 import Ledger from './ledger';
 import Proposals from './proposals';
 import Connect from './connect';
+import Settings from './settings';
 import Setup, { type Scope } from './setup';
 import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
@@ -25,6 +26,8 @@ function Root() {
   const [setup, setSetup] = useState(false);
   const [mcp, setMcp] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  // The language is a module-level choice every message reads while it renders; this tick renders everything again after it changes.
+  const [, setLangTick] = useState(0);
   const [rescope, setRescope] = useState<Scope | null>(null);
   const [canRescope, setCanRescope] = useState(false);
   const [activityLog, setActivityLog] = useState(false);
@@ -115,6 +118,8 @@ function Root() {
   if (dashboard && !editorRoute && page === '#/ledger') return <>{shell}<Ledger onChanged={refreshCounts} /></>;
   if (dashboard && !editorRoute && page === '#/proposals') return <>{shell}<Proposals onChanged={refreshCounts} /></>;
   if (dashboard && mcp && !editorRoute && page === '#/connect') return <>{shell}<Connect /></>;
+  // `mcp` is set exactly when this is the desktop app with a folder chosen: the parts of Settings that change this machine are drawn only then.
+  if (dashboard && !editorRoute && page === '#/settings') return <>{shell}<Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onLang={() => setLangTick(n => n + 1)} /></>;
   return <>
     {shell}
     {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} active={!editorRoute} onOpen={navigate} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} /></div>}

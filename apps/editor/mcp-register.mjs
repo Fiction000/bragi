@@ -102,21 +102,15 @@ export async function mcpStatus(options) {
   return { clients: await Promise.all(Object.keys(CLIENTS).map(id => clientStatus(id, options))), entry: serverOf(options.launch), blocked: options.launch.blocked };
 }
 
-/**
- * Adds or updates mcpServers.bragi for one client. Pressing again converges: an up-to-date file is not rewritten.
- * The settings can be in use (Claude Code rewrites its own while it runs), so a file that changed between the read and
- * the rename is read again. `beforeCommit` is a test's way into that moment.
- */
-export async function mcpRegister(id, { beforeCommit, ...options }) {
-  const client = clientOf(id);
-  const { launch } = options;
-  if (launch.blocked) throw fail(launch.blocked, launch.blocked === 'temporary' ? 'Move Bragi to the Applications folder first' : 'The MCP server is missing from this build');
+// Reads the file, lets `plan` say what it should become (null: nothing to change), and writes that. The settings can be
+// in use (Claude Code rewrites its own while it runs), so a file that changed between the read and the rename is read
+// again. `beforeCommit` is a test's way into that moment.
+async function change(id, { beforeCommit, ...options }, plan) {
   const file = mcpConfigPath(id, options);
-  const wanted = client.entry(serverOf(launch));
   for (let attempt = 1; ; attempt++) {
     const { target, raw, mode, data } = await readConfig(file);
-    if (stateIn(data, wanted) === 'current') break;
-    const next = { ...data, mcpServers: { ...data.mcpServers, [NAME]: wanted } };
+    const next = plan(data);
+    if (next === null) break;
     const unchanged = async () => {
       await beforeCommit?.();
       const now = await fs.readFile(target, 'utf8').catch(error => { if (error.code === 'ENOENT') return null; throw error; });
@@ -133,4 +127,26 @@ export async function mcpRegister(id, { beforeCommit, ...options }) {
     }
   }
   return clientStatus(id, options);
+}
+
+/** Adds or updates mcpServers.bragi for one client. Pressing again converges: an up-to-date file is not rewritten. */
+export async function mcpRegister(id, options) {
+  const client = clientOf(id);
+  const { launch } = options;
+  if (launch.blocked) throw fail(launch.blocked, launch.blocked === 'temporary' ? 'Move Bragi to the Applications folder first' : 'The MCP server is missing from this build');
+  const wanted = client.entry(serverOf(launch));
+  return change(id, options, data => (stateIn(data, wanted) === 'current' ? null : { ...data, mcpServers: { ...data.mcpServers, [NAME]: wanted } }));
+}
+
+/**
+ * Takes mcpServers.bragi out of one client's settings and leaves every other entry as it was. A client that never had
+ * Bragi, or has no file yet, is left alone: nothing is created. It works from a build whose server is missing too.
+ */
+export async function mcpUnregister(id, options) {
+  clientOf(id);
+  return change(id, options, data => {
+    if (data.mcpServers?.[NAME] === undefined) return null;
+    const { [NAME]: _gone, ...rest } = data.mcpServers;
+    return { ...data, mcpServers: rest };
+  });
 }

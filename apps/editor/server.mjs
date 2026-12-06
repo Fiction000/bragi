@@ -13,8 +13,8 @@ import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
 import { checkOrigin, isLatestVersion, originPath, plainDrafts, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
 import { commitFile } from './git.mjs';
-import { mcpLaunch, mcpRegister, mcpStatus } from './mcp-register.mjs';
-import { applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, setupFacts } from './setup.mjs';
+import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
+import { agentStatus, applyAgent, applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, setupFacts } from './setup.mjs';
 import { distillFromEnv, judgmentsProposalsDir, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
@@ -512,14 +512,32 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         } finally { settingUp = false; }
       }
       if (setup && !dashboard && (rawPath.startsWith('/api/') || /^\/r\/[^/]+\/api\//.test(rawPath))) return response(res, 409, { error: 'Setup needed' });
+      // Settings (desktop app only): which agent runs, and the key behind it. The key is only ever received, never sent.
+      if (rawPath === '/api/settings' || rawPath.startsWith('/api/settings/')) {
+        if (!setup || (rawPath !== '/api/settings' && rawPath !== '/api/settings/agent')) return response(res, 404, { error: 'Not found' });
+        if (req.method !== (rawPath === '/api/settings' ? 'GET' : 'POST')) return response(res, 405, { error: 'Method not allowed' });
+        const env = setup.env ?? process.env;
+        const agentOptions = { env, keychain: setup.keychain, lookup: setup.lookup };
+        if (req.method === 'GET') return response(res, 200, await agentStatus(agentOptions));
+        const body = await readBody(req);
+        try {
+          // The same queue as the range: both rewrite the one settings file.
+          return await serializeScope(async () => {
+            const done = await (setup.applyAgent ?? applyAgent)({ configFile: setup.configFile, agent: body?.agent, apiKey: body?.apiKey, store: setup.storeKey, ...agentOptions });
+            distill = distillForAgent(env);
+            return response(res, 200, done);
+          });
+        } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
+      }
       // "Connect your agent": the desktop app only. A server started with flags (server mode) has no such API.
       if (rawPath === '/api/mcp' || rawPath.startsWith('/api/mcp/')) {
-        if (!setup || (rawPath !== '/api/mcp' && rawPath !== '/api/mcp/register')) return response(res, 404, { error: 'Not found' });
+        const post = { '/api/mcp/register': mcpRegister, '/api/mcp/unregister': mcpUnregister }[rawPath];
+        if (!setup || (rawPath !== '/api/mcp' && !post)) return response(res, 404, { error: 'Not found' });
         if (req.method !== (rawPath === '/api/mcp' ? 'GET' : 'POST')) return response(res, 405, { error: 'Method not allowed' });
         const options = { home: setup.home ?? os.homedir(), env: setup.env ?? process.env, launch: mcpLaunch({ configFile: setup.configFile, here: root, env: setup.env ?? process.env }) };
         if (req.method === 'GET') return response(res, 200, await mcpStatus(options));
         const body = await readBody(req);
-        try { return response(res, 200, await mcpRegister(body?.client, options)); }
+        try { return response(res, 200, await post(body?.client, options)); }
         catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
       }
       if (req.method === 'GET' && rawPath === '/api/dashboard') {

@@ -103,6 +103,17 @@ ipcMain.handle('bragi:choose-folder', async event => {
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
 
+// Shows the writing folder in Finder or Explorer. The folder is read from the settings file here, so the page never
+// holds the path and cannot ask for another one.
+ipcMain.handle('bragi:reveal-workspace', async event => {
+  if (!fromOurPage(event)) return false;
+  try {
+    const { vault } = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'bragi.config.json'), 'utf8'));
+    if (typeof vault !== 'string' || !path.isAbsolute(vault) || !fs.statSync(vault).isDirectory()) return false;
+    return (await shell.openPath(vault)) === '';
+  } catch { return false; }
+});
+
 // Shows the activation log (the server writes it next to the settings file) in Finder or Explorer; the folder when there is no log yet.
 ipcMain.handle('bragi:reveal-activity-log', async event => {
   if (!fromOurPage(event)) return false;

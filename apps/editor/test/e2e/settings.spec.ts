@@ -1,0 +1,270 @@
+// Settings (A-3), in the desktop app's setup (a folder is already chosen) and in server mode. The server runs in this
+// process with a temporary home, a stand-in `claude`, and a Keychain that is a list: nothing here reads or writes the
+// real Keychain, settings or Claude files. Each test checks what is on screen, and the files that must (or must not)
+// have changed.
+import { test, expect, type Page } from '@playwright/test';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+// @ts-expect-error a plain .mjs module without types
+import { createEditorServer } from '../../server.mjs';
+// @ts-expect-error a plain .mjs module without types
+import { createActivityLog } from '../../activity.mjs';
+import ja from '../../src/locales/ja.ts';
+import en from '../../src/locales/en.ts';
+
+const STAND_IN = 'stand-in-key-E2ESECRETE2ESECRETE2ESECRET';
+let tmp: string, vault: string, configFile: string, env: Record<string, string | undefined>, stored: string[], server: any, origin: string;
+
+async function start({ desktop = true, claude = true, keyed = false } = {}) {
+  tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-settings-')));
+  vault = path.join(tmp, 'ノート');
+  for (const [dir, file] of [['記事', '一.md'], ['記事', '二.md'], ['下書き', '三.md'], ['日記', '四.md']]) {
+    await mkdir(path.join(vault, dir), { recursive: true });
+    await writeFile(path.join(vault, dir, file), `# ${file}\n\n本文です。\n`);
+  }
+  await mkdir(path.join(vault, '.obsidian'), { recursive: true });
+  const bin = path.join(tmp, 'bin');
+  await mkdir(bin);
+  if (claude) { await writeFile(path.join(bin, 'claude'), '#!/bin/sh\n'); await chmod(path.join(bin, 'claude'), 0o755); }
+  configFile = path.join(tmp, 'app', 'bragi.config.json');
+  const scope = { kind: 'obsidian', folders: ['記事', '下書き'] };
+  await mkdir(path.dirname(configFile), { recursive: true });
+  await writeFile(configFile, JSON.stringify({ layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', agent: 'claude', scope }));
+  env = { PATH: bin, APPDATA: path.join(tmp, 'AppData'), BRAGI_AGENT: 'claude', ...(keyed ? { BRAGI_ANTHROPIC_API_KEY: STAND_IN } : {}) };
+  stored = [];
+  const setup = { configFile, home: tmp, env, keychain: () => null, storeKey: async (key: string) => { stored.push(key); return true; }, lookup: { home: tmp, systemDirs: [] } };
+  server = await createEditorServer({
+    port: 0, desktopToken: null, webhookUrl: undefined, github: null, taskNotesDir: null, distill: null,
+    draftsRoot: path.join(vault, '.bragi', 'runs'), ledgerDir: path.join(vault, '.bragi', 'ledger'), proposalsDir: path.join(vault, '.bragi', 'proposals'),
+    plainRoot: vault, scope, ...(desktop ? { setup, activityLog: createActivityLog(path.join(tmp, 'app', 'activation.jsonl')) } : {}),
+  });
+  origin = `http://127.0.0.1:${server.address().port}`;
+}
+
+test.afterEach(async () => { if (server) await new Promise(resolve => server.close(resolve)); server = null; await rm(tmp, { recursive: true, force: true }); });
+
+// What the desktop shell offers the page; here the two buttons only note that they were pressed.
+const withShell = (page: Page) => page.addInitScript(() => {
+  const w = window as any;
+  w.revealed = [];
+  w.bragiDesktop = { revealWorkspace: async () => { w.revealed.push('workspace'); return true; }, revealActivityLog: async () => { w.revealed.push('log'); return true; } };
+});
+
+// A wide box around everything drawn must stay inside the viewport: checked from rects, since html/body clip overflow.
+async function expectNoOverflow(page: Page, width: number) {
+  const bad = await page.evaluate(vw => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll('main.settings, main.settings *')) {
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.left < -1 || r.right > vw + 1) out.push(`${el.tagName}.${(el as HTMLElement).className} [${r.left.toFixed(1)}, ${r.right.toFixed(1)}]`);
+    }
+    if (document.documentElement.scrollWidth > vw) out.push(`document ${document.documentElement.scrollWidth} > ${vw}`);
+    return out;
+  }, width);
+  expect(bad).toEqual([]);
+}
+
+for (const lang of ['ja', 'en'] as const) {
+  const d = (lang === 'ja' ? ja : en) as Record<string, any>;
+  test.describe(`settings (${lang})`, () => {
+    test.use({ locale: lang === 'en' ? 'en-US' : 'ja-JP' });
+
+    test('opens from the top bar, names the workspace with no path, and keeps the other tabs', async ({ page }) => {
+      await start();
+      await withShell(page);
+      await page.goto(`${origin}/?lang=${lang}`);
+      await page.getByRole('link', { name: d['shell.tab.settings'] }).click();
+      await expect(page).toHaveURL(/#\/settings$/);
+      await expect(page.getByRole('heading', { level: 1, name: d['settings.title'] })).toBeVisible();
+      await expect(page.getByRole('link', { name: d['shell.tab.settings'] })).toHaveAttribute('aria-current', 'page');
+      // The tabs of this PR are all still there.
+      for (const key of ['shell.tab.drafts', 'shell.tab.ledger', 'shell.tab.proposals', 'shell.tab.connect']) await expect(page.getByRole('link', { name: new RegExp(d[key]) }).first()).toBeVisible();
+      await expect(page.getByTestId('settings-workspace')).toHaveText(d['settings.where.obsidian'].replace('{name}', 'ノート'));
+      await expect(page.getByTestId('settings-count')).toHaveText((lang === 'ja' ? '2 つのフォルダから 3 本' : '3 articles from 2 folders'));
+      // No raw path, and no middle dot used to join meta, anywhere on the page.
+      const text = await page.getByTestId('settings').innerText();
+      expect(text).not.toContain(tmp);
+      expect(text).not.toMatch(/\/(?:Users|home|private|tmp|var)\//);
+      expect(text).not.toMatch(/[·・]/);
+      await expect(page.getByRole('button', { name: d['settings.reveal'] })).toHaveCount(2);
+      await page.getByTestId('settings-workspace').locator('xpath=ancestor::section').getByRole('button', { name: d['settings.reveal'] }).click();
+      await page.getByRole('region', { name: d['settings.activity.title'] }).getByRole('button', { name: d['settings.reveal'] }).click();
+      expect(await page.evaluate(() => (window as any).revealed)).toEqual(['workspace', 'log']);
+      // Back to the list from the top bar.
+      await page.getByRole('link', { name: new RegExp(d['shell.tab.drafts']) }).click();
+      await expect(page).not.toHaveURL(/settings/);
+    });
+
+    test('changing the range goes through the range screen and comes back to Settings', async ({ page }) => {
+      await start();
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('button', { name: d['dash.scope.change'] }).click();
+      await expect(page.getByRole('heading', { name: d['setup.obsidian.title'] })).toBeVisible();
+      await page.getByRole('row').filter({ hasText: '下書き' }).first().getByRole('checkbox').uncheck();
+      await page.getByRole('button', { name: d['setup.rescope.save'] }).click();
+      await expect(page.getByRole('heading', { level: 1, name: d['settings.title'] })).toBeVisible();
+      await expect(page.getByTestId('settings-count')).toHaveText(lang === 'ja' ? '1 つのフォルダから 2 本' : '2 articles from 1 folder');
+      expect(JSON.parse(await readFile(configFile, 'utf8')).scope).toEqual({ kind: 'obsidian', folders: ['記事'] });
+    });
+
+    test('the agent: Claude Code is found; choosing the API key asks for a key, saves it, and never shows it', async ({ page }) => {
+      await start();
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const cards = page.getByRole('radiogroup', { name: d['settings.agent.title'] });
+      const claude = cards.getByRole('radio', { name: /Claude Code/ }), api = cards.getByRole('radio', { name: d['settings.agent.api'] });
+      await expect(claude).toBeChecked();
+      await expect(page.locator('[data-agent="claude"]')).toContainText(d['settings.agent.claude.found']);
+      await expect(page.locator('[data-agent="claude"]')).toHaveCSS('border-top-color', 'rgb(163, 68, 50)');
+      await expect(page.locator('#settings-key-input')).toHaveCount(0);
+      await api.check();
+      // Nothing is changed until a key is saved.
+      await expect(api).toBeChecked();
+      expect(JSON.parse(await readFile(configFile, 'utf8')).agent).toBe('claude');
+      const input = page.locator('#settings-key-input');
+      await expect(input).toHaveAttribute('type', 'password');
+      await expect(page.getByRole('button', { name: d['settings.key.save'] })).toBeDisabled();
+      await input.fill('not-a-key');
+      await page.getByRole('button', { name: d['settings.key.save'] }).click();
+      await expect(page.getByRole('alert')).toHaveText(d['setup.err.badKey']);
+      expect(stored).toEqual([]);
+      await input.fill(STAND_IN);
+      await page.getByRole('button', { name: d['settings.key.save'] }).click();
+      await expect(page.getByRole('status')).toHaveText(d['settings.key.saved']);
+      expect(stored).toEqual([STAND_IN]);
+      expect(JSON.parse(await readFile(configFile, 'utf8')).agent).toBe('anthropic');
+      await expect(input).toHaveValue('');
+      await expect(page.locator('[data-agent="anthropic"]')).toContainText(d['settings.agent.api.set']);
+      // The key is in no file and nowhere on the page, also after a reload.
+      expect(await readFile(configFile, 'utf8')).not.toContain('SECRET');
+      await page.reload();
+      await expect(page.getByRole('radio', { name: d['settings.agent.api'] })).toBeChecked();
+      expect(await page.content()).not.toContain('E2ESECRET');
+      // With a key kept, going back and forth switches at once, with no form to fill.
+      await page.getByRole('radio', { name: /Claude Code/ }).check();
+      await expect.poll(async () => JSON.parse(await readFile(configFile, 'utf8')).agent).toBe('claude');
+      await page.getByRole('radio', { name: d['settings.agent.api'] }).check();
+      await expect.poll(async () => JSON.parse(await readFile(configFile, 'utf8')).agent).toBe('anthropic');
+      expect(stored).toEqual([STAND_IN]);
+    });
+
+    test('without Claude Code on this Mac its card says so and cannot be chosen', async ({ page }) => {
+      await start({ claude: false });
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await expect(page.locator('[data-agent="claude"]')).toContainText(d['settings.agent.claude.missing']);
+      await expect(page.getByRole('radio', { name: /Claude Code/ })).toBeDisabled();
+    });
+
+    test('the agent connection: register, see it registered, take it out; the file keeps what was not Bragi', async ({ page }) => {
+      await start();
+      const file = path.join(tmp, '.claude.json');
+      await writeFile(file, JSON.stringify({ keep: 1, mcpServers: { other: { command: 'x' } } }));
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const row = page.locator('li[data-client="claude-code"]'), desktop = page.locator('li[data-client="claude-desktop"]');
+      await expect(row).toBeVisible();
+      await expect(row.getByTestId('registered-claude-code')).toHaveCount(0);
+      await row.getByRole('button', { name: d['connect.register'] }).click();
+      await expect(row.getByTestId('registered-claude-code')).toHaveText(d['settings.mcp.done']);
+      await expect(row.getByRole('button', { name: d['settings.mcp.remove'] })).toBeVisible();
+      await expect(desktop.getByRole('button', { name: d['connect.register'] })).toBeVisible();
+      expect(Object.keys(JSON.parse(await readFile(file, 'utf8')).mcpServers)).toEqual(['other', 'bragi']);
+      await page.reload();
+      await expect(row.getByTestId('registered-claude-code')).toBeVisible();
+      await row.getByRole('button', { name: d['settings.mcp.remove'] }).click();
+      await expect(row.getByTestId('registered-claude-code')).toHaveCount(0);
+      await expect(row.getByRole('button', { name: d['connect.register'] })).toBeVisible();
+      expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ keep: 1, mcpServers: { other: { command: 'x' } } });
+      // The existing page for the same thing still works on the same code.
+      await page.getByRole('link', { name: d['shell.tab.connect'] }).click();
+      await expect(page.locator('li[data-client="claude-code"] .connect-state')).toHaveText(d['connect.state.absent']);
+    });
+
+    test('a settings file that cannot be read is shown as a problem, with no path', async ({ page }) => {
+      await start();
+      await writeFile(path.join(tmp, '.claude.json'), '{ not json');
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const row = page.locator('li[data-client="claude-code"]');
+      await expect(row.getByRole('alert')).toHaveText(d['connect.err.parse']);
+      await expect(row.getByRole('button', { name: d['connect.recheck'] })).toBeVisible();
+      expect(await page.getByTestId('settings').innerText()).not.toContain(tmp);
+    });
+
+    test('the language switches at once, is remembered, and Settings stays open', async ({ page }) => {
+      await start();
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const other = lang === 'ja' ? 'English' : '日本語', otherDict = (lang === 'ja' ? en : ja) as Record<string, any>;
+      const group = page.getByRole('radiogroup', { name: d['settings.lang.title'] });
+      await expect(group.getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' })).toHaveAttribute('aria-checked', 'true');
+      await expect(group.getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' })).toHaveCSS('background-color', 'rgb(48, 45, 40)');
+      await group.getByRole('radio', { name: other }).click();
+      await expect(page.getByRole('heading', { level: 1, name: otherDict['settings.title'] })).toBeVisible();
+      await expect(page).toHaveURL(/#\/settings$/);
+      await expect(page.getByRole('link', { name: otherDict['shell.tab.settings'] })).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('html')).toHaveAttribute('lang', lang === 'ja' ? 'en' : 'ja');
+      // Remembered: a new load without ?lang= opens in the chosen language.
+      await page.goto(`${origin}/#/settings`);
+      await page.reload();
+      await expect(page.getByRole('heading', { level: 1, name: otherDict['settings.title'] })).toBeVisible();
+      await page.getByRole('radiogroup').last().getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' }).click();
+      await expect(page.getByRole('heading', { level: 1, name: d['settings.title'] })).toBeVisible();
+    });
+  });
+}
+
+test.describe('layout', () => {
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    test(`${width}px: one column with no overflow, in both agent states`, async ({ page }) => {
+      await start();
+      await withShell(page);
+      await page.setViewportSize({ width, height });
+      await page.goto(`${origin}/?lang=ja#/settings`);
+      await expect(page.getByTestId('settings-workspace')).toBeVisible();
+      await expect(page.locator('li[data-client="claude-code"]')).toBeVisible();
+      await expectNoOverflow(page, width);
+      const h1 = await page.locator('main.settings h1').boundingBox();
+      const main = await page.locator('main.settings').boundingBox();
+      expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).fontSize)).toBe('30px');
+      expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).borderBottomColor)).toBe('rgb(48, 45, 40)');
+      const rows = page.locator('.settings-row');
+      expect(await rows.count()).toBe(5);
+      if (width === 1440) {
+        // 800px column, centred, with the label 180px wide on the left.
+        const column = await page.locator('main.settings').evaluate(e => { const s = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); });
+        expect(Math.round(column)).toBe(800);
+        expect(Math.abs((h1!.x + h1!.width / 2) - 720)).toBeLessThan(2);
+        const cols = await rows.first().evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ')[0]);
+        expect(cols).toBe('180px');
+      } else {
+        const cols = await rows.first().evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ').length);
+        expect(cols).toBe(1);
+        expect(main!.width).toBeLessThanOrEqual(390);
+      }
+      await page.getByRole('radio', { name: 'Anthropic API キー' }).check();
+      await expect(page.locator('#settings-key-input')).toBeVisible();
+      await expectNoOverflow(page, width);
+    });
+  }
+});
+
+test.describe('server mode', () => {
+  test('Settings shows the workspace and the language only: no agent, connection, log or range buttons, and the APIs answer 404', async ({ page }) => {
+    await start({ desktop: false });
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`${origin}/#/settings`);
+    await expect(page.getByRole('heading', { level: 1, name: ja['settings.title'] })).toBeVisible();
+    await expect(page.getByTestId('settings-workspace')).toBeVisible();
+    await expect(page.locator('.settings-row')).toHaveCount(2);
+    await expect(page.getByRole('button', { name: ja['dash.scope.change'] })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: ja['settings.reveal'] })).toHaveCount(0);
+    await expect(page.getByText(ja['settings.mcp.title'])).toHaveCount(0);
+    await expect(page.getByText(ja['settings.activity.title'])).toHaveCount(0);
+    await expect(page.getByText(ja['settings.agent.title'])).toHaveCount(0);
+    expect(await page.getByTestId('settings').innerText()).not.toContain(tmp);
+    for (const url of ['/api/settings', '/api/mcp', '/api/activity/info', '/api/setup/inspect']) expect((await page.request.get(origin + url)).status()).toBe(404);
+    expect(errors).toEqual([]);
+  });
+});

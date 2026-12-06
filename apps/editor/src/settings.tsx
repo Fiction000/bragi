@@ -1,0 +1,195 @@
+// Settings (Figma A-3): where you write, the agent and its key, the MCP clients, the language and the local log, on one
+// page. The server decides what exists: server mode answers 404 for the agent, MCP and log parts, so those rows are not
+// drawn; the workspace row and the language are always there. No path of this machine and no key is ever drawn.
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import './dashboard.css';
+import './settings.css';
+import { getLang, setLang, t, type Lang, type MessageKey } from './i18n';
+import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
+import { NAMES, reason as mcpReason, useMcpClients, type ClientId } from './connect';
+import type { Scope } from './setup';
+
+type Agent = { mode: 'claude' | 'anthropic' | null; claudeFound: boolean; keyConfigured: boolean };
+type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number };
+type Scan = { root: string; drafts: unknown[]; scope?: ScanScope };
+type Desktop = { revealActivityLog?: () => Promise<boolean>; revealWorkspace?: () => Promise<boolean> };
+const desktopApi = () => (window as unknown as { bragiDesktop?: Desktop }).bragiDesktop;
+
+const LANGS: { id: Lang; label: string }[] = [{ id: 'ja', label: '日本語' }, { id: 'en', label: 'English' }];
+const LANG_STORAGE_KEY = 'bragi.lang';
+const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+// A server code the screen has words for is shown in the writer's language; anything else shows the server's own sentence.
+const agentReason = (body: { code?: string; error?: string }, status: number) => {
+  const key = `setup.err.${body.code}` as MessageKey;
+  return body.code && t(key) !== key ? t(key) : body.error || String(status);
+};
+
+function Row({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
+  return <section className="settings-row" aria-labelledby={`settings-${id}`} data-section={id}>
+    <h2 id={`settings-${id}`}>{title}</h2>
+    <div className="settings-body">{children}</div>
+  </section>;
+}
+
+function Workspace({ scan, onRescope }: { scan: Scan; onRescope?: (scope: Scope) => void }) {
+  const scope = scan.scope;
+  const name = scope?.root ?? baseName(scan.root);
+  const kind = scope?.kind;
+  const title = kind === 'obsidian' || kind === 'github' ? t(`settings.where.${kind}`, { name }) : name;
+  const raw = scope?.folders ?? [];
+  const n = scope?.count ?? scan.drafts.length;
+  const sentence = raw.length === 0 || (raw.length === 1 && raw[0] === '') ? t('settings.where.all', { n }) : raw.length === 1 ? t('settings.where.one', { n }) : t('settings.where.many', { n, k: raw.length });
+  const reveal = desktopApi()?.revealWorkspace;
+  const [failed, setFailed] = useState(false);
+  return <>
+    <div className="settings-line">
+      <div className="settings-main">
+        <p className="settings-name" data-testid="settings-workspace">{title}</p>
+        <p className="settings-sub" data-testid="settings-count">{sentence}</p>
+      </div>
+      <div className="settings-actions">
+        {onRescope && kind && <button type="button" className="btn-secondary" onClick={() => onRescope({ kind, folders: raw, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}) })}>{t('dash.scope.change')}</button>}
+        {reveal && <button type="button" className="btn-quiet" onClick={() => { setFailed(false); void reveal().then(ok => setFailed(!ok), () => setFailed(true)); }}>{t('settings.reveal')}</button>}
+      </div>
+    </div>
+    {failed && <p className="settings-problem" role="alert">{t('settings.reveal.failed')}</p>}
+  </>;
+}
+
+function AgentRow() {
+  const [agent, setAgent] = useState<Agent>();
+  const [failure, setFailure] = useState<LoadFailure | null>(null);
+  // The card the writer points at. It differs from the saved mode only while a key is still to be entered.
+  const [choice, setChoice] = useState<'claude' | 'anthropic'>('claude');
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    getJson<{ agent: Agent }>('/api/settings', b => typeof b.agent === 'object').then(b => { if (live) { setAgent(b.agent); setChoice(b.agent.mode ?? 'claude'); } }).catch(e => { if (live) setFailure(failureOf(e)); });
+    return () => { live = false; };
+  }, []);
+  const send = useCallback(async (next: 'claude' | 'anthropic', apiKey?: string) => {
+    setBusy(true); setSaid(null);
+    try {
+      const response = await fetch('/api/settings/agent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: next, ...(apiKey ? { apiKey } : {}) }) });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) { setSaid({ ok: false, text: agentReason(body, response.status) }); return false; }
+      setAgent(body.agent); setChoice(body.agent.mode ?? next); setKey('');
+      if (apiKey) setSaid({ ok: true, text: t('settings.key.saved') });
+      return true;
+    } catch (e) { setSaid({ ok: false, text: (e as Error).message }); return false; }
+    finally { setBusy(false); }
+  }, []);
+  if (!agent) return <Row id="agent" title={t('settings.agent.title')}>{failure ? <p className="settings-problem" role="alert">{failure.detail}</p> : <Loading />}</Row>;
+  const pick = (next: 'claude' | 'anthropic') => {
+    if (busy || next === choice) return;
+    setSaid(null);
+    // A key already kept switches at once; without one the form opens first, and the agent changes when the key is saved.
+    const before = choice;
+    setChoice(next);
+    if (next === 'claude' || agent.keyConfigured) void send(next).then(ok => { if (!ok) setChoice(before); });
+  };
+  const submit = (e: FormEvent) => { e.preventDefault(); if (key && !busy) void send('anthropic', key); };
+  const cards: { id: 'claude' | 'anthropic'; name: string; note: string; off?: boolean }[] = [
+    { id: 'claude', name: 'Claude Code', note: t(agent.claudeFound ? 'settings.agent.claude.found' : 'settings.agent.claude.missing'), off: !agent.claudeFound },
+    { id: 'anthropic', name: t('settings.agent.api'), note: t(agent.keyConfigured ? 'settings.agent.api.set' : 'settings.agent.api.unset') },
+  ];
+  return <Row id="agent" title={t('settings.agent.title')}>
+    <div className="settings-cards" role="radiogroup" aria-label={t('settings.agent.title')}>
+      {cards.map(card => <label key={card.id} className={`settings-card${choice === card.id ? ' on' : ''}${card.off ? ' off' : ''}`} data-agent={card.id}>
+        <input type="radio" name="agent" value={card.id} checked={choice === card.id} disabled={busy || card.off} onChange={() => pick(card.id)} />
+        <span className="settings-radio" aria-hidden="true" />
+        <span className="settings-card-text"><span className="settings-card-name">{card.name}</span><span className="settings-card-note">{card.note}</span></span>
+      </label>)}
+    </div>
+    {choice === 'anthropic'
+      ? <form className="settings-key" onSubmit={submit}>
+        <label htmlFor="settings-key-input">{t('settings.key.label')}</label>
+        <div className="settings-key-line">
+          <input id="settings-key-input" type="password" name="apiKey" autoComplete="off" spellCheck={false} value={key} onChange={e => setKey(e.target.value)} />
+          <button type="submit" className="btn-secondary" disabled={busy || !key}>{t(busy ? 'settings.key.saving' : 'settings.key.save')}</button>
+        </div>
+        <p className="settings-sub">{t(agent.keyConfigured ? 'settings.key.note.set' : 'settings.key.note.unset')}</p>
+      </form>
+      : <p className="settings-sub settings-hint">{t('settings.agent.hint')}</p>}
+    {said && <p className={said.ok ? 'settings-note' : 'settings-problem'} role={said.ok ? 'status' : 'alert'}>{said.text}</p>}
+  </Row>;
+}
+
+function McpRow() {
+  const { status, failure, unavailable, loading, busy, said, reload, recheck, register, unregister } = useMcpClients();
+  // Server mode has no such API, and until the first answer there is nothing to draw: no row, no error.
+  if (unavailable || (!status && !failure)) return null;
+  if (!status) return <Row id="mcp" title={t('settings.mcp.title')}><LoadError what={t('connect.what')} failure={failure!} retrying={loading} onRetry={reload} /></Row>;
+  return <Row id="mcp" title={t('settings.mcp.title')}>
+    <p className="settings-sub settings-lead">{t('settings.mcp.lead')}</p>
+    {status.blocked && <p className="settings-problem" role="alert">{t(`connect.blocked.${status.blocked}`)}</p>}
+    <ul className="settings-clients">{status.clients.map(c => {
+      const note = said[c.id];
+      const off = loading || busy !== null;
+      return <li key={c.id} data-client={c.id} data-state={c.state}>
+        <div className="settings-client-line">
+          <span className="settings-client-name">{NAMES[c.id as ClientId]}</span>
+          <span className="settings-client-actions">
+            {c.state === 'current' && <><span className="settings-done" data-testid={`registered-${c.id}`}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>{t('settings.mcp.done')}</span>
+              <button type="button" className="btn-quiet" disabled={off} onClick={() => void unregister(c.id)}>{t('settings.mcp.remove')}</button></>}
+            {c.state === 'error' && <button type="button" className="btn-secondary" disabled={off} onClick={recheck}>{t('connect.recheck')}</button>}
+            {(c.state === 'absent' || c.state === 'outdated') && <button type="button" className="btn-secondary" disabled={off || status.blocked !== null} onClick={() => void register(c.id)}>{t(busy === c.id ? 'connect.writing' : c.state === 'absent' ? 'connect.register' : 'connect.update')}</button>}
+          </span>
+        </div>
+        {c.state === 'outdated' && <p className="settings-note">{t('connect.outdated')}</p>}
+        {note?.ok && <p className="settings-note" role="status">{note.text}</p>}
+        {c.state === 'error' && <p className="settings-problem" role="alert">{mcpReason(c.code, c.code ?? '')}</p>}
+        {note && !note.ok && note.text !== mcpReason(c.code, '') && <p className="settings-problem" role="alert">{note.text}</p>}
+      </li>;
+    })}</ul>
+  </Row>;
+}
+
+function LanguageRow({ onLang }: { onLang: () => void }) {
+  const current = getLang();
+  const choose = (lang: Lang) => {
+    if (lang === current) return;
+    // The same remembered choice ?lang= makes, so the next start opens in it too.
+    try { localStorage.setItem(LANG_STORAGE_KEY, lang); } catch { /* the choice then lasts for this page only */ }
+    setLang(lang); onLang();
+  };
+  return <Row id="language" title={t('settings.lang.title')}>
+    <div className="settings-segments" role="radiogroup" aria-label={t('settings.lang.title')}>
+      {LANGS.map(l => <button key={l.id} type="button" role="radio" aria-checked={current === l.id} lang={l.id} className={current === l.id ? 'on' : undefined} onClick={() => choose(l.id)}>{l.label}</button>)}
+    </div>
+  </Row>;
+}
+
+function ActivityRow() {
+  const reveal = desktopApi()?.revealActivityLog;
+  const [failed, setFailed] = useState(false);
+  return <Row id="activity" title={t('settings.activity.title')}>
+    <div className="settings-line">
+      <p className="settings-sub settings-main">{t('settings.activity.note')}</p>
+      {reveal && <div className="settings-actions"><button type="button" className="btn-quiet" onClick={() => { setFailed(false); void reveal().then(ok => setFailed(!ok), () => setFailed(true)); }}>{t('settings.reveal')}</button></div>}
+    </div>
+    {failed && <p className="settings-problem" role="alert">{t('settings.reveal.failed')}</p>}
+  </Row>;
+}
+
+export default function Settings({ desktop, activity, onRescope, onLang }: { desktop: boolean; activity: boolean; onRescope?: (scope: Scope) => void; onLang: () => void }) {
+  const [scan, setScan] = useState<Scan>();
+  const [failure, setFailure] = useState<LoadFailure | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    getJson<Scan>('/api/dashboard', b => Array.isArray(b.drafts)).then(b => { if (live) { setScan(b); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); });
+    return () => { live = false; };
+  }, [attempt]);
+  return <main className="dash settings" data-testid="settings">
+    <h1>{t('settings.title')}</h1>
+    {scan ? <Row id="where" title={t('settings.where.title')}><Workspace scan={scan} onRescope={desktop ? onRescope : undefined} /></Row>
+      : failure ? <Row id="where" title={t('settings.where.title')}><LoadError what={t('settings.where.title')} failure={failure} onRetry={() => setAttempt(n => n + 1)} /></Row> : null}
+    {desktop && <AgentRow />}
+    {desktop && <McpRow />}
+    <LanguageRow onLang={onLang} />
+    {desktop && activity && <ActivityRow />}
+  </main>;
+}

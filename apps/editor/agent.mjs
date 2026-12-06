@@ -155,6 +155,8 @@ export function anthropicComplete({ apiKey, model = ANTHROPIC_DEFAULT_MODEL, bas
     });
     if (!response.ok) throw new Error(`Anthropic API returned ${response.status}`);
     const data = await response.json();
+    if (data.stop_reason === 'refusal') throw new Error('Anthropic API refused the request');
+    if (data.stop_reason === 'max_tokens') throw new Error('Anthropic API response was truncated at max_tokens');
     const text = Array.isArray(data.content) ? data.content.filter(part => part?.type === 'text').map(part => part.text).join('') : '';
     if (!text) throw new Error('Anthropic API returned no text');
     return unfence(text);

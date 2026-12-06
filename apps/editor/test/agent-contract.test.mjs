@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createEditorServer } from '../server.mjs';
 import { reviewSections } from '../review.mjs';
-import { agentFromEnv, oneShotProvider } from '../agent.mjs';
+import { agentFromEnv, anthropicComplete, oneShotProvider } from '../agent.mjs';
 import { fakeModel } from './fixtures/fake-model.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -199,4 +199,32 @@ test('follow-ups: Keychain read once, fenced JSON unwrapped, history trimmed by 
   const last = prompts.at(-1);
   assert.ok(last.length < 70_000);
   assert.ok(!/^[^<]*<\/your_answer>/.test(last) && last.trimStart().startsWith('<turn '), 'the replay starts at a whole turn');
+});
+
+test('anthropicComplete rejects HTTP 200 refusals and max_tokens truncation explicitly', async () => {
+  const respond = payload => anthropicComplete({
+    apiKey: FAKE_KEY,
+    fetchImpl: async () => ({ ok: true, json: async () => payload }),
+  });
+
+  await assert.rejects(
+    respond({ stop_reason: 'refusal', content: [{ type: 'text', text: 'I cannot comply with that request.' }] })('x'),
+    /refused/i,
+  );
+  await assert.rejects(
+    respond({ stop_reason: 'refusal', content: [] })('x'),
+    error => {
+      assert.match(error.message, /refused/i);
+      assert.doesNotMatch(error.message, /returned no text/i);
+      return true;
+    },
+  );
+  await assert.rejects(
+    respond({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"replacement":"partial' }] })('x'),
+    /max_tokens|truncated/i,
+  );
+  assert.equal(
+    await respond({ stop_reason: 'end_turn', content: [{ type: 'text', text: '{"ok":true}' }] })('x'),
+    '{"ok":true}',
+  );
 });

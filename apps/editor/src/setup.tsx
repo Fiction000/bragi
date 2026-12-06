@@ -224,14 +224,21 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   return <div className="setup">
     <header className="setup-top">
       <span className="setup-brand">Bragi</span>
+      {!rescope && <span className="setup-stepof">{t('setup.stepOf', { n: stepIndex + 1 })}<strong>{t(`setup.step.${step}` as MessageKey)}</strong></span>}
+      {!rescope && <div className="setup-progress" aria-hidden="true">{STEPS.map((s, i) => <span key={s} className={i <= stepIndex ? 'on' : ''} />)}</div>}
       {!rescope && <nav aria-label={t('setup.steps')}><ol>{STEPS.map((s, i) => <li key={s} aria-current={i === stepIndex ? 'step' : undefined} className={i === stepIndex ? 'now' : i < stepIndex ? 'done' : ''}>
         {i > 0 && <span className="setup-sep" aria-hidden="true">›</span>}<span className="setup-step">{i < stepIndex ? '✓' : i + 1} {t(`setup.step.${s}` as MessageKey)}</span></li>)}</ol></nav>}
     </header>
     <main className="setup-body">
       {step === 'where' && <>
         <h1>{t('setup.where.title')}</h1>
-        <div className="setup-cards" role="radiogroup" aria-label={t('setup.where.title')}>
-          {KINDS.map(k => <label key={k} className={`setup-card${kind === k ? ' on' : ''}`}>
+        <button type="button" className="setup-sample-card" onClick={goSample} disabled={busy}>
+          <span className="setup-sample-text"><strong>{t('setup.sample.link')}</strong><span>{t('setup.sample.note')}</span></span>
+          <span className="setup-sample-go" aria-hidden="true">›</span>
+        </button>
+        <p className="setup-own">{t('setup.sample.heading')}</p>
+        <div className="setup-cards" role="radiogroup" aria-label={t('setup.sample.heading')}>
+          {KINDS.map(k => <label key={k} className={`setup-card setup-card-kind${kind === k ? ' on' : ''}`}>
             <input type="radio" name="kind" className="setup-card-input" checked={kind === k} onChange={() => { if (!busyRef.current) setKind(k); }} disabled={busy} aria-label={t(`setup.kind.${k}.name` as MessageKey)} />
             <Radio checked={kind === k} />
             <span className="setup-card-head">{CARD_ICONS[k] && <span className="setup-icon">{CARD_ICONS[k]}</span>}<strong>{t(`setup.kind.${k}.name` as MessageKey)}</strong></span>
@@ -247,7 +254,6 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
         {!canPick && <div className="setup-path">
           <input aria-label={t('setup.folderPath')} placeholder={`${facts.home}/Documents/notes`} value={folder} onChange={e => setFolder(e.target.value)} disabled={busy} onKeyDown={e => { if (e.key === 'Enter' && folder.trim()) void chooseAndInspect(kind); }} />
         </div>}
-        <div className="setup-sample"><button type="button" className="setup-link" onClick={goSample} disabled={busy}>{t('setup.sample.link')} ›</button><p>{t('setup.sample.note')}</p></div>
       </>}
       {step === 'scope' && info && <>
         <h1>{kind === 'github' ? t('setup.github.title') : kind === 'folder' ? (info.over ? t('setup.over.title') : t('setup.folder.title')) : t('setup.obsidian.title')}</h1>

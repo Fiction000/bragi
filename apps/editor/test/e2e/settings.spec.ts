@@ -81,8 +81,9 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page).toHaveURL(/#\/settings$/);
       await expect(page.getByRole('heading', { level: 1, name: d['settings.title'] })).toBeVisible();
       await expect(page.getByRole('link', { name: d['shell.tab.settings'] })).toHaveAttribute('aria-current', 'page');
-      // The tabs of this PR are all still there.
-      for (const key of ['shell.tab.drafts', 'shell.tab.ledger', 'shell.tab.proposals', 'shell.tab.connect']) await expect(page.getByRole('link', { name: new RegExp(d[key]) }).first()).toBeVisible();
+      // The two tabs are still there; the old Proposals and Connect tabs are not (their pages live in Judgments and Settings).
+      for (const key of ['shell.tab.drafts', 'shell.tab.ledger']) await expect(page.getByRole('link', { name: new RegExp(d[key]) }).first()).toBeVisible();
+      await expect(page.locator('.shell-tabs a')).toHaveCount(3);
       await expect(page.getByTestId('settings-workspace')).toHaveText(d['settings.where.obsidian'].replace('{name}', 'ノート'));
       await expect(page.getByTestId('settings-count')).toHaveText((lang === 'ja' ? '2 つのフォルダから 3 本' : '3 articles from 2 folders'));
       // No raw path, and no middle dot used to join meta, anywhere on the page.
@@ -177,9 +178,10 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(row.getByTestId('registered-claude-code')).toHaveCount(0);
       await expect(row.getByRole('button', { name: d['connect.register'] })).toBeVisible();
       expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ keep: 1, mcpServers: { other: { command: 'x' } } });
-      // The existing page for the same thing still works on the same code.
-      await page.getByRole('link', { name: d['shell.tab.connect'] }).click();
-      await expect(page.locator('li[data-client="claude-code"] .connect-state')).toHaveText(d['connect.state.absent']);
+      // The old Connect address opens this same screen.
+      await page.goto(`${origin}/?lang=${lang}#/connect`);
+      await expect(page).toHaveURL(/#\/settings$/);
+      await expect(page.locator('li[data-client="claude-code"]')).toHaveAttribute('data-state', 'absent');
     });
 
     test('a settings file that cannot be read is shown as a problem, with no path', async ({ page }) => {
@@ -190,6 +192,32 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(row.getByRole('alert')).toHaveText(d['connect.err.parse']);
       await expect(row.getByRole('button', { name: d['connect.recheck'] })).toBeVisible();
       expect(await page.getByTestId('settings').innerText()).not.toContain(tmp);
+    });
+
+    test('a failed first read of the agent shows a retry that recovers', async ({ page }) => {
+      await start();
+      await page.route('**/api/settings', route => route.abort('internetdisconnected'));
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const row = page.locator('[data-section="agent"]');
+      await expect(row.getByRole('alert')).toBeVisible();
+      await expect(row.getByRole('radio')).toHaveCount(0);
+      await page.unroute('**/api/settings');
+      await row.getByRole('button', { name: d['load.retry'] }).click();
+      await expect(row.getByRole('alert')).toHaveCount(0);
+      await expect(row.getByRole('radio', { name: /Claude Code/ })).toBeChecked();
+    });
+
+    test('a sentence already on the agent card follows a language change', async ({ page }) => {
+      await start();
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('radio', { name: d['settings.agent.api'] }).check();
+      await page.locator('#settings-key-input').fill('not-a-key');
+      await page.getByRole('button', { name: d['settings.key.save'] }).click();
+      const alert = page.locator('[data-section="agent"]').getByRole('alert');
+      await expect(alert).toHaveText(d['setup.err.badKey']);
+      const otherDict = (lang === 'ja' ? en : ja) as Record<string, any>;
+      await page.getByRole('radiogroup', { name: d['settings.lang.title'] }).getByRole('radio', { name: lang === 'ja' ? 'English' : '日本語' }).click();
+      await expect(alert).toHaveText(otherDict['setup.err.badKey']);
     });
 
     test('the language switches at once, is remembered, and Settings stays open', async ({ page }) => {

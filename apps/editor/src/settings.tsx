@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import './dashboard.css';
 import './settings.css';
+import './connect.css';
 import { getLang, setLang, t, type Lang, type MessageKey } from './i18n';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { NAMES, reason as mcpReason, useMcpClients, type ClientId } from './connect';
@@ -19,9 +20,12 @@ const LANGS: { id: Lang; label: string }[] = [{ id: 'ja', label: '日本語' }, 
 const LANG_STORAGE_KEY = 'bragi.lang';
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 // A server code the screen has words for is shown in the writer's language; anything else shows the server's own sentence.
-const agentReason = (body: { code?: string; error?: string }, status: number) => {
+// It is kept as a message key (not as words) so a language change redraws the sentence that is already on screen.
+type Said = { ok: boolean; key: MessageKey } | { ok: boolean; text: string };
+const saidText = (said: Said) => ('key' in said ? t(said.key) : said.text);
+const agentReason = (body: { code?: string; error?: string }, status: number): Said => {
   const key = `setup.err.${body.code}` as MessageKey;
-  return body.code && t(key) !== key ? t(key) : body.error || String(status);
+  return body.code && t(key) !== key ? { ok: false, key } : { ok: false, text: body.error || String(status) };
 };
 
 function Row({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
@@ -63,25 +67,26 @@ function AgentRow() {
   const [choice, setChoice] = useState<'claude' | 'anthropic'>('claude');
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  const [said, setSaid] = useState<Said | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    getJson<{ agent: Agent }>('/api/settings', b => typeof b.agent === 'object').then(b => { if (live) { setAgent(b.agent); setChoice(b.agent.mode ?? 'claude'); } }).catch(e => { if (live) setFailure(failureOf(e)); });
+    getJson<{ agent: Agent }>('/api/settings', b => typeof b.agent === 'object').then(b => { if (live) { setAgent(b.agent); setChoice(b.agent.mode ?? 'claude'); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); });
     return () => { live = false; };
-  }, []);
+  }, [attempt]);
   const send = useCallback(async (next: 'claude' | 'anthropic', apiKey?: string) => {
     setBusy(true); setSaid(null);
     try {
       const response = await fetch('/api/settings/agent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: next, ...(apiKey ? { apiKey } : {}) }) });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) { setSaid({ ok: false, text: agentReason(body, response.status) }); return false; }
+      if (!response.ok) { setSaid(agentReason(body, response.status)); return false; }
       setAgent(body.agent); setChoice(body.agent.mode ?? next); setKey('');
-      if (apiKey) setSaid({ ok: true, text: t('settings.key.saved') });
+      if (apiKey) setSaid({ ok: true, key: 'settings.key.saved' });
       return true;
     } catch (e) { setSaid({ ok: false, text: (e as Error).message }); return false; }
     finally { setBusy(false); }
   }, []);
-  if (!agent) return <Row id="agent" title={t('settings.agent.title')}>{failure ? <p className="settings-problem" role="alert">{failure.detail}</p> : <Loading />}</Row>;
+  if (!agent) return <Row id="agent" title={t('settings.agent.title')}>{failure ? <LoadError what={t('settings.agent.title')} failure={failure} onRetry={() => { setFailure(null); setAttempt(n => n + 1); }} /> : <Loading />}</Row>;
   const pick = (next: 'claude' | 'anthropic') => {
     if (busy || next === choice) return;
     setSaid(null);
@@ -113,7 +118,7 @@ function AgentRow() {
         <p className="settings-sub">{t(agent.keyConfigured ? 'settings.key.note.set' : 'settings.key.note.unset')}</p>
       </form>
       : <p className="settings-sub settings-hint">{t('settings.agent.hint')}</p>}
-    {said && <p className={said.ok ? 'settings-note' : 'settings-problem'} role={said.ok ? 'status' : 'alert'}>{said.text}</p>}
+    {said && <p className={said.ok ? 'settings-note' : 'settings-problem'} role={said.ok ? 'status' : 'alert'}>{saidText(said)}</p>}
   </Row>;
 }
 
@@ -125,6 +130,8 @@ function McpRow() {
   return <Row id="mcp" title={t('settings.mcp.title')}>
     <p className="settings-sub settings-lead">{t('settings.mcp.lead')}</p>
     {status.blocked && <p className="settings-problem" role="alert">{t(`connect.blocked.${status.blocked}`)}</p>}
+    {/* A read that failed after an earlier one succeeded: the rows below are the last known state, and this says so. */}
+    {failure && <LoadError what={t('connect.what')} failure={failure} retrying={loading} onRetry={reload} />}
     <ul className="settings-clients">{status.clients.map(c => {
       const note = said[c.id];
       const off = loading || busy !== null;
@@ -144,6 +151,10 @@ function McpRow() {
         {note && !note.ok && note.text !== mcpReason(c.code, '') && <p className="settings-problem" role="alert">{note.text}</p>}
       </li>;
     })}</ul>
+    {!status.blocked && <details className="connect-manual"><summary>{t('connect.manual')}</summary>
+      <p>{t('connect.manual.note')}</p>
+      <pre>{JSON.stringify({ mcpServers: { bragi: status.entry } }, null, 2)}</pre>
+    </details>}
   </Row>;
 }
 

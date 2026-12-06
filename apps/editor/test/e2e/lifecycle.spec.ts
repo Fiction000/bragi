@@ -44,7 +44,7 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     await plain();
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`${origin}/?lang=${lang}`);
-    await row(page, 'First').getByRole('link', { name: 'First' }).click();
+    await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
     await type(page, ' one');
     await page.getByRole('button', { name: d['finish.button'] }).first().click();
     await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
@@ -73,7 +73,7 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     for (const banned of [d['dash.sectionAgents'], d['dash.stage.pr-unknown'], 'PR不明', 'エージェント・CI']) expect(await everything()).not.toContain(banned);
     await page.screenshot({ path: path.join(EVIDENCE, `lifecycle-list-${lang}.png`), fullPage: true });
 
-    await row(page, 'First').getByRole('link', { name: 'First' }).click();
+    await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
     const posts: string[] = [];
     page.on('request', r => { if (r.url().endsWith('/reopen')) posts.push(r.method()); });
     let release!: () => void;
@@ -116,7 +116,7 @@ test('the list is read again on return from the editor, and an idle folder is no
   await page.goto(origin);
   const reads: string[] = [];
   page.on('request', r => { if (new URL(r.url()).pathname === '/api/dashboard') reads.push(r.url()); });
-  await row(page, 'First').getByRole('link', { name: 'First' }).click();
+  await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
   await expect(page.locator('.ProseMirror')).toBeVisible();
   const asked: string[] = [];
   page.on('request', r => { if (r.url().endsWith('/api/dashboard/signature')) asked.push(r.url()); });
@@ -194,7 +194,7 @@ test('a server-mode run that is already finished opens finished, with nothing to
 test('a reopening that fails says so and can be tried again', async ({ page }) => {
   await plain();
   await page.goto(origin);
-  await row(page, 'First').getByRole('link', { name: 'First' }).click();
+  await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
   await page.getByRole('button', { name: ja['finish.button'] }).first().click();
   await page.route('**/reopen', route => route.fulfill({ status: 500, json: { error: 'no' } }), { times: 1 });
   await page.getByRole('button', { name: ja['completion.reopen'] }).click();
@@ -206,7 +206,7 @@ test('a reopening that fails says so and can be tried again', async ({ page }) =
 test('a leftover local backup does not reopen a finished text', async ({ page }) => {
   await plain();
   await page.goto(origin);
-  await row(page, 'First').getByRole('link', { name: 'First' }).click();
+  await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
   await page.getByRole('button', { name: ja['finish.button'] }).first().click();
   await expect(page.getByRole('heading', { name: ja['completion.title'] })).toBeVisible();
   // Another tab of the same article that never got its edit saved leaves one of these behind.
@@ -226,7 +226,7 @@ test('on a phone the finished band holds both ways on without overflowing', asyn
   await plain();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/?lang=en`);
-  await row(page, 'First').getByRole('link', { name: 'First' }).click();
+  await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
   await page.locator('.actions').getByRole('button', { name: en['finish.button'] }).click();
   const button = page.getByRole('button', { name: en['completion.reopen'] });
   await expect(button).toBeVisible();

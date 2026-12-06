@@ -378,7 +378,7 @@
 
 @media (max-width: 760px) {
   .dash {
-    padding: var(--space-4) var(--space-5) var(--space-5);
+    padding: var(--space-4) var(--space-4) var(--space-5);
   }
 
   .dash h1 {
@@ -1106,4 +1106,29 @@
   text-decoration-color: var(--border);
   text-underline-offset: 3px;
   cursor: pointer;
+}
+
+/* Finished rows in a plain folder: a quiet way back in, on the right (hidden on a phone, where the title is the link). */
+.dash a.q-resume {
+  flex: none;
+  align-self: center;
+  color: var(--ink-muted);
+  font: var(--text-sm)/1.5 var(--font-sans);
+  text-decoration: none;
+}
+
+.dash a.q-resume:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.dash a.q-resume:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+@media (max-width: 640px) {
+  .dash a.q-resume {
+    display: none;
+  }
 }

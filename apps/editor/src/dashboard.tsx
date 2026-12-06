@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import './dashboard.css';
 import ActivityLog from './activity-log';
+import CandidateQueue from './candidates';
 import { t, getLang, localeTag, tLabel, type MessageKey } from './i18n';
 import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
@@ -39,7 +40,7 @@ const postArchived = async (slug: string, archived: boolean) => {
 };
 
 // The list is a queue: the author's turn on top, then what agents and CI hold, then anything else. Published and put-away work is folded.
-export default function Dashboard({ active = true, onOpen, onCount, onRescope, activityLog = false }: { active?: boolean; onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean }) {
+export default function Dashboard({ active = true, onOpen, onCount, onRescope, activityLog = false, candidates = false, onJudgmentsChanged }: { active?: boolean; onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean; candidates?: boolean; onJudgmentsChanged?: () => void }) {
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [loading, setLoading] = useState(true);
@@ -137,8 +138,10 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
   const row = (d: Draft) => {
     const run = openRun(d);
     const href = run ? `/r/${run.key}/` : undefined;
-    // In a plain folder the section already says writing or finished.
-    const meta = [d.medium && tLabel('dash.medium', d.medium), !scan.plain && stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
+    // In a plain folder the section already says writing or finished, so the second line is one short phrase, never a joined string.
+    const meta = scan.plain
+      ? [d.openDecisions != null && d.openDecisions > 0 ? t('dash.row.open', { n: d.openDecisions }) : t(d.stage === 'finished' ? 'dash.row.finished' : 'dash.row.writing')]
+      : [d.medium && tLabel('dash.medium', d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
     const hinted = d.slug === firstSlug && href;
     return <li className={`q-row${hinted ? ' q-hinted' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
       <div className="q-body">
@@ -157,6 +160,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
         </span>)}
       </p>
       </div>
+      {scan.plain && d.stage === 'finished' && href && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } }}>{t('dash.row.resume')}</a>}
       {hinted && <div className="q-hint"><a href={href} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href!); } }}>{t('dash.hint.title')} ›</a><p>{t('dash.hint.note')}</p></div>}
       {hinted && <button type="button" className="q-hint-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}>×</button>}
       <button type="button" className="q-archive" disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
@@ -172,6 +176,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
     {last && !actionError && <p className="q-notice" role="status">
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
     </p>}
+    {candidates && scan.drafts.length > 0 && <CandidateQueue variant="banner" active={active} titles={Object.fromEntries(scan.drafts.map(d => [d.slug, d.title]))} onChanged={onJudgmentsChanged} />}
     {scan.drafts.length === 0 ? <p className="dash-empty">{t('dash.emptyRoot', { root: scan.root })}</p> : <>
       {live.length === 0 ? <p className="dash-empty">{t(archivedList.length ? 'dash.emptyLive' : 'dash.emptyAll')}</p> : scan.plain ? <>
         {section('writing', t('dash.sectionWriting'), mine, t('dash.sectionEmpty'))}

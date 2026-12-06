@@ -49,29 +49,32 @@ for (const lang of ['ja', 'en'] as const) {
       const file = path.join(home, '.claude.json');
       await writeFile(file, JSON.stringify({ keep: 1, mcpServers: { other: { command: 'x' } } }));
       await page.goto(`${origin}/?lang=${lang}`);
-      await page.getByRole('link', { name: d['shell.tab.connect'] }).click();
-      await expect(page.getByRole('heading', { name: d['connect.title'] })).toBeVisible();
+      // The agent connection lives in Settings now: the gear link is the way in.
+      await page.getByRole('link', { name: d['shell.tab.settings'] }).click();
+      await expect(page.getByRole('heading', { name: d['settings.mcp.title'] })).toBeVisible();
       const row = page.locator('li[data-client="claude-code"]');
-      await expect(row.locator('.connect-state')).toHaveText(d['connect.state.absent']);
-      await expect(row.locator('.connect-path')).toHaveText(file);
+      await expect(row).toHaveAttribute('data-state', 'absent');
+      // Settings never prints a path of this machine.
+      await expect(page.getByTestId('settings')).not.toContainText(file);
       await row.getByRole('button', { name: d['connect.register'] }).click();
-      await expect(row.locator('.connect-state')).toHaveText(d['connect.state.current']);
+      await expect(row).toHaveAttribute('data-state', 'current');
       await expect(row.getByRole('status')).toHaveText(d['connect.done.claude-code']);
       const written = await readFile(file, 'utf8'), saved = JSON.parse(written);
       expect([saved.keep, Object.keys(saved.mcpServers)]).toEqual([1, ['other', 'bragi']]);
 
       await page.reload();
-      await expect(row.locator('.connect-state')).toHaveText(d['connect.state.current']);
-      await row.getByRole('button', { name: d['connect.again'] }).click();
-      await expect(row.getByRole('status')).toHaveText(d['connect.done.claude-code']);
+      await expect(row).toHaveAttribute('data-state', 'current');
+      // Registering again changes nothing: the screen offers 外す instead of a second press, so the server is asked directly.
+      const again = await page.request.post(`${origin}/api/mcp/register`, { headers: { origin }, data: { client: 'claude-code' } });
+      expect(again.status()).toBe(200);
       expect(await readFile(file, 'utf8')).toBe(written);
 
       // An entry left by an earlier location of the app is offered an update, and converges.
       await writeFile(file, JSON.stringify({ ...saved, mcpServers: { ...saved.mcpServers, bragi: { type: 'stdio', command: '/old/Bragi', args: [], env: {} } } }));
       await page.reload();
-      await expect(row.locator('.connect-state')).toHaveText(d['connect.state.outdated']);
+      await expect(row).toHaveAttribute('data-state', 'outdated');
       await row.getByRole('button', { name: d['connect.update'] }).click();
-      await expect(row.locator('.connect-state')).toHaveText(d['connect.state.current']);
+      await expect(row).toHaveAttribute('data-state', 'current');
       expect(JSON.parse(await readFile(file, 'utf8')).mcpServers.bragi).toEqual(saved.mcpServers.bragi);
 
       const other = page.locator('li[data-client="claude-desktop"]');
@@ -92,9 +95,9 @@ for (const lang of ['ja', 'en'] as const) {
       await desktop();
       const file = path.join(home, '.claude.json');
       await writeFile(file, '{ broken');
-      await page.goto(`${origin}/?lang=${lang}#/connect`);
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
       const row = page.locator('li[data-client="claude-code"]');
-      await expect(row.locator('.connect-state')).toHaveText(d['connect.state.error']);
+      await expect(row).toHaveAttribute('data-state', 'error');
       await expect(row.getByRole('alert')).toHaveText(d['connect.err.parse']);
       await expect(row.getByRole('button', { name: d['connect.register'] })).toHaveCount(0);
       await row.getByRole('button', { name: d['connect.recheck'] }).click();
@@ -102,15 +105,15 @@ for (const lang of ['ja', 'en'] as const) {
       expect(await readFile(file, 'utf8')).toBe('{ broken');
       await writeFile(file, '{}');
       await row.getByRole('button', { name: d['connect.recheck'] }).click();
-      await expect(row.locator('.connect-state')).toHaveText(d['connect.state.absent']);
+      await expect(row).toHaveAttribute('data-state', 'absent');
     });
 
     test('a file broken after the page was read refuses the press', async ({ page }) => {
       await desktop();
       const file = path.join(home, '.claude.json');
-      await page.goto(`${origin}/?lang=${lang}#/connect`);
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
       const row = page.locator('li[data-client="claude-code"]');
-      await expect(row.locator('.connect-state')).toHaveText(d['connect.state.absent']);
+      await expect(row).toHaveAttribute('data-state', 'absent');
       await writeFile(file, '[1]');
       await row.getByRole('button', { name: d['connect.register'] }).click();
       await expect(row.getByRole('alert')).toHaveText(d['connect.err.shape']);
@@ -137,10 +140,10 @@ for (const lang of ['ja', 'en'] as const) {
       const other = process.platform === 'darwin' ? broken : process.platform === 'win32' ? path.join(home, 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json') : path.join(home, '.config', 'Claude', 'claude_desktop_config.json');
       await mkdir(path.dirname(other), { recursive: true });
       await writeFile(other, '{ broken');
-      await page.goto(`${origin}/?lang=${lang}#/connect`);
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
       const code = page.locator('li[data-client="claude-code"]'), app = page.locator('li[data-client="claude-desktop"]');
-      await expect(app.locator('.connect-state')).toHaveText(d['connect.state.error']);
-      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.absent']);
+      await expect(app).toHaveAttribute('data-state', 'error');
+      await expect(code).toHaveAttribute('data-state', 'absent');
       return { code, app, other, register: code.getByRole('button'), recheck: app.getByRole('button', { name: d['connect.recheck'] }) };
     }
     // Runs the button's own handler even while the button is disabled, so the order of answers can be tested apart from
@@ -163,7 +166,7 @@ for (const lang of ['ja', 'en'] as const) {
 
     test('register waits while the state is read after a refused press', async ({ page }) => {
       await desktop();
-      await page.goto(`${origin}/?lang=${lang}#/connect`);
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
       const code = page.locator('li[data-client="claude-code"]'), app = page.locator('li[data-client="claude-desktop"]');
       await expect(app.getByRole('button', { name: d['connect.register'] })).toBeEnabled();
       await writeFile(path.join(home, '.claude.json'), '[1]');
@@ -191,10 +194,10 @@ for (const lang of ['ja', 'en'] as const) {
       await recheck.click();
       await read.held;
       await invoke(register);
-      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.current']);
+      await expect(code).toHaveAttribute('data-state', 'current');
       await read.release();
       await expect(recheck).toBeEnabled();
-      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.current']);
+      await expect(code).toHaveAttribute('data-state', 'current');
     });
 
     // Marked so that applying the held read would show: the broken row would read as not registered.
@@ -217,10 +220,10 @@ for (const lang of ['ja', 'en'] as const) {
       await read.release();
       // Nothing on the screen marks a dropped answer, so the page gets time to handle it before the registration ends.
       await page.waitForTimeout(300);
-      await expect(app.locator('.connect-state')).toHaveText(d['connect.state.error']);
+      await expect(app).toHaveAttribute('data-state', 'error');
       finish();
-      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.current']);
-      await expect(app.locator('.connect-state')).toHaveText(d['connect.state.error']);
+      await expect(code).toHaveAttribute('data-state', 'current');
+      await expect(app).toHaveAttribute('data-state', 'error');
     });
 
     test('a read started while a registration is running is dropped when it arrives after it', async ({ page }) => {
@@ -232,18 +235,18 @@ for (const lang of ['ja', 'en'] as const) {
       await invoke(recheck);
       await read.held;
       finish();
-      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.current']);
+      await expect(code).toHaveAttribute('data-state', 'current');
       await read.release();
       await expect(recheck).toBeEnabled();
-      await expect(code.locator('.connect-state')).toHaveText(d['connect.state.current']);
-      await expect(app.locator('.connect-state')).toHaveText(d['connect.state.error']);
+      await expect(code).toHaveAttribute('data-state', 'current');
+      await expect(app).toHaveAttribute('data-state', 'error');
     });
 
     test('on a phone the tab and the page fit', async ({ page }) => {
       await page.setViewportSize({ width: 375, height: 740 });
       await desktop();
       await page.goto(`${origin}/?lang=${lang}`);
-      await page.getByRole('link', { name: d['shell.tab.connect'] }).click();
+      await page.getByRole('link', { name: d['shell.tab.settings'] }).click();
       await expect(page.locator('li[data-client]')).toHaveCount(2);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       const boxes = (selector: string) => page.locator(selector).evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
@@ -251,18 +254,24 @@ for (const lang of ['ja', 'en'] as const) {
         expect(box.left).toBeGreaterThanOrEqual(0);
         expect(box.right).toBeLessThanOrEqual(375);
       }
+      // The tabs and the gear link sit in two rows: none of them overlaps another.
       const tabs = await boxes('.shell-tabs a');
-      for (let i = 1; i < tabs.length; i++) expect(tabs[i].left).toBeGreaterThanOrEqual(tabs[i - 1].right);
+      for (let i = 0; i < tabs.length; i++) for (let j = i + 1; j < tabs.length; j++) {
+        const a = tabs[i], b = tabs[j];
+        expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(true);
+      }
     });
 
     test('server mode shows no entry point and refuses the API', async ({ page }) => {
       await start(['--drafts-root', path.join(home, 'notes', '.bragi', 'runs'), '--ledger', path.join(home, 'notes', '.bragi', 'ledger')]);
       await page.goto(`${origin}/?lang=${lang}`);
       await expect(page.getByRole('link', { name: d['shell.tab.ledger'] })).toBeVisible();
-      await expect(page.getByRole('link', { name: d['shell.tab.connect'] })).toHaveCount(0);
+      // The old address opens Settings, which in server mode has no agent connection part.
       await page.goto(`${origin}/?lang=${lang}#/connect`);
-      await expect(page.getByRole('heading', { name: d['dash.title'] })).toBeVisible();
-      await expect(page.getByRole('heading', { name: d['connect.title'] })).toHaveCount(0);
+      await expect(page.getByTestId('settings')).toBeVisible();
+      await expect(page).toHaveURL(/#\/settings$/);
+      await expect(page.locator('[data-section="mcp"]')).toHaveCount(0);
+      await expect(page.locator('.connect-manual')).toHaveCount(0);
       expect((await page.request.get(`${origin}/api/mcp`)).status()).toBe(404);
       expect((await page.request.post(`${origin}/api/mcp/register`, { headers: { origin }, data: { client: 'claude-code' } })).status()).toBe(404);
       await expect(stat(path.join(home, '.claude.json'))).rejects.toThrow();

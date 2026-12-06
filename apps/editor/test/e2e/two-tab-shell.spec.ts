@@ -9,16 +9,16 @@ import path from 'node:path';
 // @ts-expect-error a plain .mjs fixture shared with the unit tests
 import { stopServer } from '../fixtures/stop-server.mjs';
 
-let home: string, vault: string, env: NodeJS.ProcessEnv, server: ChildProcess, origin: string;
+let home: string, vault: string, env: NodeJS.ProcessEnv, server: ChildProcess | null, origin: string;
 const EVIDENCE = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results');
 
 async function start(configured = true) {
-  server = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], { env: { ...env, ...(configured ? { BRAGI_CONFIG: path.join(home, 'bragi.config.json') } : { BRAGI_CONFIG: path.join(home, 'none', 'bragi.config.json') }) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = server = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], { env: { ...env, ...(configured ? { BRAGI_CONFIG: path.join(home, 'bragi.config.json') } : { BRAGI_CONFIG: path.join(home, 'none', 'bragi.config.json') }) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
-  server.stderr!.on('data', c => { errors += c; });
+  child.stderr!.on('data', c => { errors += c; });
   origin = await new Promise((resolve, reject) => {
-    server.stdout!.on('data', c => { const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(String(c)); if (m) resolve(m[1]); });
-    server.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
+    child.stdout!.on('data', c => { const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(String(c)); if (m) resolve(m[1]); });
+    child.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
   });
 }
 
@@ -31,7 +31,7 @@ test.beforeEach(async () => {
   await writeFile(path.join(vault, 'timetable.md'), '# 時刻表を読む楽しみ\n\n本文です。\n');
   await writeFile(path.join(home, 'bragi.config.json'), JSON.stringify({ layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals' }));
 });
-test.afterEach(async () => { await stopServer(server); await rm(home, { recursive: true, force: true }); });
+test.afterEach(async () => { await stopServer(server); server = null; await rm(home, { recursive: true, force: true }); });
 
 // Elements in the viewport with a fixed position that touch the bottom edge (a bar that would cover the page).
 const fixedAtBottom = (page: Page) => page.evaluate(() => [...document.querySelectorAll('body *')].filter(el => {
@@ -85,6 +85,7 @@ test('two tabs and Settings: one 56px bar on a wide screen, two rows on 390 with
     expect(await fixedAtBottom(page)).toEqual([]);
     expect(await noOverflow(page)).toBe(true);
     // The last thing on the page is not under anything: scroll to the end and the bottom edge is the page's own.
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     expect(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight - 2)?.closest('nav, .setup-foot')?.className ?? null)).toBeNull();
     await page.screenshot({ path: path.join(EVIDENCE, `${shot}.png`) });
   }
@@ -262,4 +263,34 @@ test('first-run entry at 390: the sample first, three single-column cards, the r
   await expect(cards.nth(1)).toHaveClass(/on/);
   await sample.click();
   await expect(page.getByRole('heading', { name: 'Claude Code とつなぎますか' }).or(page.locator('.setup-cards.two'))).toBeVisible();
+});
+
+test('returning from an article re-reads the candidates: one made while the editor was open shows in the band at once', async ({ page }) => {
+  await start();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin);
+  const slug = await titleSlug(page, '夜の鉄道を読む');
+  await expect(page.locator('.q-row')).toHaveCount(2);
+  await expect(page.locator('.cand')).toHaveCount(0);
+  await page.locator('[data-slug] a.open', { hasText: '夜の鉄道を読む' }).click();
+  await expect(page.locator('.ProseMirror')).toContainText('本文です');
+  // The list is hidden, not unmounted; a candidate appears on disk meanwhile (a finished draft producing one).
+  let expected = '編集中に生まれた候補。';
+  await propose('made-in-editor', expected, { draft: slug });
+  for (const back of ['link', 'tab', 'history'] as const) {
+    if (back === 'link') { await page.getByRole('button', { name: '編集メニュー' }).click(); await page.getByRole('navigation', { name: '編集メニュー' }).getByRole('link', { name: '一覧へ' }).click(); }
+    else if (back === 'tab') await page.getByRole('navigation', { name: 'Bragi' }).getByRole('link', { name: /^下書き/ }).click();
+    else { await page.goBack(); }
+    await expect(page.locator('.cand-banner li.cand-row')).toHaveCount(1);
+    await expect(page.locator('.cand-banner .cand-statement')).toHaveText(expected);
+    if (back === 'history') break;
+    // Handle it, go back into the article, and return: the faded row of the last visit is gone, nothing waits.
+    await page.locator('.cand-banner').getByRole('button', { name: '見送る' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '見送る' }).click();
+    await expect(page.locator('.cand-banner').getByRole('status')).toHaveText('見送りました');
+    await page.locator('[data-slug] a.open', { hasText: '夜の鉄道を読む' }).click();
+    await expect(page.locator('.ProseMirror')).toContainText('本文です');
+    expected = `もう一度 ${back}。`;
+    await propose(`again-${back}`, expected, { draft: slug });
+  }
 });

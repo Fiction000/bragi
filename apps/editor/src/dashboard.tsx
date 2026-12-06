@@ -160,7 +160,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
         </span>)}
       </p>
       </div>
-      {scan.plain && d.stage === 'finished' && href && <a className="q-resume" href={href} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } }}>{t('dash.row.resume')}</a>}
+      {scan.plain && d.stage === 'finished' && href && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } }}>{t('dash.row.resume')}</a>}
       {hinted && <div className="q-hint"><a href={href} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href!); } }}>{t('dash.hint.title')} ›</a><p>{t('dash.hint.note')}</p></div>}
       {hinted && <button type="button" className="q-hint-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}>×</button>}
       <button type="button" className="q-archive" disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
@@ -176,7 +176,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
     {last && !actionError && <p className="q-notice" role="status">
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
     </p>}
-    {candidates && scan.drafts.length > 0 && <CandidateQueue variant="banner" titles={Object.fromEntries(scan.drafts.map(d => [d.slug, d.title]))} onChanged={onJudgmentsChanged} />}
+    {candidates && scan.drafts.length > 0 && <CandidateQueue variant="banner" active={active} titles={Object.fromEntries(scan.drafts.map(d => [d.slug, d.title]))} onChanged={onJudgmentsChanged} />}
     {scan.drafts.length === 0 ? <p className="dash-empty">{t('dash.emptyRoot', { root: scan.root })}</p> : <>
       {live.length === 0 ? <p className="dash-empty">{t(archivedList.length ? 'dash.emptyLive' : 'dash.emptyAll')}</p> : scan.plain ? <>
         {section('writing', t('dash.sectionWriting'), mine, t('dash.sectionEmpty'))}

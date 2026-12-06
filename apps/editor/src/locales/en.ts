@@ -521,7 +521,6 @@ const en: Record<keyof typeof ja, Message> = {
   "queue.fromSource": "From {name}",
   "queue.compact.title": { one: "{n} proposed decision", other: "{n} proposed decisions" },
   "queue.compact.review": "Review",
-  "queue.done": "Added to the ledger",
   "queue.resolved.title": "Proposed decisions you have settled",
   "dash.row.writing": "In progress",
   "dash.row.finished": "Finished",

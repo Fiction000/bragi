@@ -12,7 +12,7 @@ type Data = { dir: string; proposals: Proposal[]; problems: { file: string; mess
 // Where the judgment came from, in words: the article's title when the list knows it, else the name of the file it was
 // read from (never a path), else the kind of judgment.
 export function provenance(p: Proposal, titles?: Record<string, string>) {
-  const title = p.meta.draft ? titles?.[p.meta.draft] : undefined;
+  const title = p.meta.draft && titles && Object.hasOwn(titles, p.meta.draft) ? titles[p.meta.draft] : undefined;
   if (title) return t('queue.fromDraft', { title });
   const name = shortSource(p.meta.source).name;
   return name ? t('queue.fromSource', { name }) : kindLabel(p.meta.kind);
@@ -37,7 +37,7 @@ const useNarrow = () => {
 // to the ledger (after asking); passing on one only marks the proposal. Nothing enters the ledger on its own.
 // `variant="banner"` is the calm band on the Drafts list (one line on a phone); `"section"` is the full review on the
 // Judgments tab, which shows the whole text. With no candidate waiting, nothing is drawn.
-export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad = false }: { variant: 'banner' | 'section'; titles?: Record<string, string>; onChanged?: () => void; focusOnLoad?: boolean }) {
+export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad = false, active = true }: { variant: 'banner' | 'section'; titles?: Record<string, string>; onChanged?: () => void; focusOnLoad?: boolean; active?: boolean }) {
   const [data, setData] = useState<Data>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [loading, setLoading] = useState(false);
@@ -58,7 +58,10 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
       .catch(e => { if (seq === loadSeq.current) setFailure(failureOf(e)); })
       .finally(() => { if (seq === loadSeq.current) setLoading(false); });
   }, []);
-  useEffect(() => { mounted.current = true; void load(); return () => { mounted.current = false; loadSeq.current++; }; }, [load]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; loadSeq.current++; }; }, []);
+  // The list stays mounted (hidden) while an article is open, so a candidate made there is read again when the list comes
+  // back: every time `active` turns on, the faded rows of the last visit go and the queue is read afresh.
+  useEffect(() => { if (!active) return; setJustDone(new Map()); void load(); }, [active, load]);
 
   const pending = data?.proposals.filter(p => p.meta.status === 'pending' && !justDone.has(p.meta.id)) ?? [];
   const shown = data?.proposals.filter(p => p.meta.status === 'pending' || justDone.has(p.meta.id)) ?? [];

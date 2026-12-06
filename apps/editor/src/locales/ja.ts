@@ -518,7 +518,6 @@ export default {
   "queue.fromSource": "{name}から",
   "queue.compact.title": "判断の候補が {n} 件",
   "queue.compact.review": "確かめる",
-  "queue.done": "台帳に入れました",
   "queue.resolved.title": "採否を決めた判断の候補",
   "dash.row.writing": "書きかけです",
   "dash.row.finished": "確定しました",

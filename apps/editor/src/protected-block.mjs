@@ -9,6 +9,8 @@ export function protectedKind(raw) {
   const text = raw.trimStart();
   if (FOOTNOTE_DEFINITION.test(raw)) return 'footnote';
   if (/^>\s*\[![^\]]*\]/.test(text)) return 'callout';
+  if (text.startsWith('<!--')) return 'comment';
+  if (/^<details[\s>]/i.test(text)) return 'details';
   if (text.startsWith('<')) return 'html';
   return 'markdown';
 }

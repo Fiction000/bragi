@@ -1,0 +1,183 @@
+/* Blocks kept exactly as the file wrote them (Figma C-1): dashed frame, lock, raw text in monospace. */
+.ProseMirror .protected-block {
+  margin: 0 0 var(--space-5);
+  padding: 10px 14px 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper-elevated);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  transition: border-color 0.15s;
+}
+
+.ProseMirror .protected-block:hover,
+.ProseMirror .protected-block:focus-within,
+.ProseMirror .protected-block.ProseMirror-selectednode,
+.ProseMirror .protected-block.is-editing {
+  border-color: var(--ink-muted);
+}
+
+.ProseMirror .protected-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-height: 24px;
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.ProseMirror .protected-lock {
+  flex: none;
+}
+
+.ProseMirror .protected-title,
+.ProseMirror .protected-kind {
+  white-space: nowrap;
+}
+
+.ProseMirror .protected-edit {
+  margin-left: auto;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: var(--text-xs) var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.ProseMirror .protected-block:hover .protected-edit,
+.ProseMirror .protected-block:focus-within .protected-edit,
+.ProseMirror .protected-block.ProseMirror-selectednode .protected-edit {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .ProseMirror .protected-edit {
+    opacity: 1;
+  }
+}
+
+.ProseMirror .protected-edit:hover:not(:disabled) {
+  background: var(--paper-hover);
+}
+
+.ProseMirror .protected-edit:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.ProseMirror .protected-body,
+.ProseMirror .protected-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-strong);
+  font: 400 var(--text-sm) / 22px var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.ProseMirror .protected-text {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  resize: vertical;
+}
+
+.ProseMirror .protected-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.ProseMirror .protected-actions button {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--text-xs) var(--font-sans);
+  cursor: pointer;
+}
+
+.ProseMirror .protected-actions .protected-apply {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--ink-inverse);
+}
+
+.ProseMirror .protected-actions .protected-apply:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.ProseMirror .protected-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* An inline footnote reference reads as a small accent tag; the file still holds [^id]. */
+.ProseMirror .footnote-ref {
+  margin: 0 var(--space-1);
+  color: var(--accent);
+  font: var(--text-xs) var(--font-sans);
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+.ProseMirror .footnote-ref.ProseMirror-selectednode {
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+}
+
+/* The count of kept blocks: in the header where it fits, in a strip under it where it does not. */
+.top .protected-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  flex: none;
+  color: var(--ink-muted);
+  font: var(--text-xs) var(--font-sans);
+  white-space: nowrap;
+}
+
+.top .protected-notice + .save-state {
+  margin-left: 0;
+}
+
+.protected-strip {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .top .protected-notice {
+    display: none;
+  }
+
+  .top .protected-notice + .save-state {
+    margin-left: auto;
+  }
+
+  .protected-strip {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4);
+    border-bottom: 1px solid var(--border);
+    background: var(--paper-muted);
+    color: var(--ink-muted);
+    font: var(--text-xs) var(--font-sans);
+  }
+}

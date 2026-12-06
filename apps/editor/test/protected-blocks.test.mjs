@@ -84,7 +84,9 @@ test('an Obsidian callout is protected as a whole', () => {
 test('the label shown for a protected block follows its syntax', () => {
   assert.equal(protectedKind('[^1]: x'), 'footnote');
   assert.equal(protectedKind('> [!note]\n> x'), 'callout');
-  assert.equal(protectedKind('<details>x</details>'), 'html');
+  assert.equal(protectedKind('<details>x</details>'), 'details');
+  assert.equal(protectedKind('<!-- x -->'), 'comment');
+  assert.equal(protectedKind('<div>x</div>'), 'html');
   assert.equal(protectedKind('[ref]: https://example.com'), 'markdown');
 });
 

@@ -1,4 +1,4 @@
-import { MarkdownManager } from '@tiptap/markdown';
+import { Markdown, MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { ImageNode } from './image-node.mjs';
 import CodeBlock from '@tiptap/extension-code-block';
@@ -85,3 +85,11 @@ export function withFileStyle(markdown, { crlf, trailing }) {
   const text = markdown.replace(/\n*$/, trailing);
   return crlf ? text.replace(/\r?\n/g, '\r\n') : text;
 }
+
+// The editor's Markdown extension, reading and writing through the shielded manager.
+export const ShieldedMarkdown = Markdown.extend({
+  onBeforeCreate() {
+    this.parent?.();
+    if (this.editor.markdown) shieldManager(this.editor.markdown);
+  },
+});

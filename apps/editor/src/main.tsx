@@ -15,6 +15,7 @@ import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
 import './style.css';
 import './table.css';
+import './protected.css';
 import './shell.css';
 
 // A run opened from the list (/r/<key>/) is the editor. At / the list shows when the server has a drafts folder;

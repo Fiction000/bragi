@@ -1,0 +1,128 @@
+import { test, expect, type Page } from '@playwright/test';
+import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createEditorServer } from '../../server.mjs';
+
+const fixture = path.resolve('test/fixtures/run');
+const evidence = process.env.BRAGI_EVIDENCE_DIR || path.join('test-results', 'evidence');
+const station = '# 駅そばの経済学\n\nホームの立ち食いそばは、一杯四百円前後で四十年近く値段を保ってきた。[^1]回転の速さが、薄い利幅を支えている。\n\n## 数字を並べてみる\n\n朝の七時台に一杯ずつ出ていく速さは、ほかの飲食店とは桁が違う。席を持たないこと、注文から三十秒で出すこと。その二つで、駅の中でも店が続く。\n\n<details>\n  <summary>調べた店の一覧</summary>\n  東京駅・品川駅・新宿駅の 12 店。2026 年 11 月の値段。\n</details>\n\n値段を上げない店は、具材ではなく時間を削っている。かき揚げは朝に揚げ置き、つゆは一日に二度だけ仕込む。\n\n[^1]: 1986 年の国鉄の構内営業の資料による。\n';
+const plain = '# 注釈なし\n\n一つ目の段落。\n\n末尾の段落\n';
+// A heading with its text on the next line is the one thing the editor still cannot write back unchanged.
+const stuck = '# 読めない\n\n本文です。\n\n見出しの直後\n# に詰まった見出し\n';
+const sources = { station, plain, stuck };
+type Id = keyof typeof sources;
+let temp: string, run: string, server: Awaited<ReturnType<typeof createEditorServer>>;
+
+test.beforeEach(async () => {
+  await mkdir(evidence, { recursive: true });
+  temp = await mkdtemp(path.join(os.tmpdir(), 'bragi-protected-'));
+  run = path.join(temp, 'run');
+  await cp(fixture, run, { recursive: true });
+});
+test.afterEach(async () => {
+  if (server) await new Promise(resolve => server.close(resolve));
+  if (temp) await rm(temp, { recursive: true, force: true });
+});
+
+const saved = (id: Id) => readFile(path.join(run, `05_final/editor/${id}/nat-final.md`), 'utf8');
+const editor = (page: Page) => page.locator('.ProseMirror');
+const settled = (page: Page) => expect(page.getByRole('status').first()).toHaveAttribute('data-save-state', 'saved', { timeout: 5000 });
+
+async function open(page: Page, id: Id, query = '') {
+  await writeFile(path.join(run, `05_final/${id}.md`), sources[id]);
+  await writeFile(path.join(run, 'editor-targets.json'), JSON.stringify({ targets: [{ id, title: id === 'station' ? '駅そばの経済学' : id, medium: 'note', version: 'draft', source: `05_final/${id}.md` }] }));
+  server = await createEditorServer({ run, port: 0 });
+  await page.goto(`http://127.0.0.1:${server.address().port}/${query}`);
+  await expect(editor(page)).toContainText({ station: '値段を上げない店', plain: '末尾の段落', stuck: '本文です' }[id]);
+}
+
+test('an article with HTML and a footnote stays editable and says how many blocks are kept as written', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, 'station');
+  await expect(editor(page)).toHaveAttribute('contenteditable', 'true');
+  await expect(page.locator('.unsupported')).toHaveCount(0);
+  await expect(page.locator('.protected-block')).toHaveCount(2);
+  await expect(page.locator('.top .protected-notice')).toHaveText('2 か所を原文のまま保っています');
+  await expect(page.locator('.protected-block[data-protected="details"] .protected-kind')).toHaveText('HTML の折りたたみ');
+  await expect(page.locator('.protected-block[data-protected="details"] .protected-body')).toContainText('<summary>調べた店の一覧</summary>');
+  await expect(page.locator('.protected-block[data-protected="footnote"] .protected-kind')).toHaveText('脚注');
+  await expect(page.locator('.protected-block[data-protected="footnote"] .protected-body')).toHaveText('[^1]: 1986 年の国鉄の構内営業の資料による。');
+  await expect(page.locator('.footnote-ref')).toHaveText('［注 1］');
+});
+
+test('an edit in the prose changes only that character, and the protected blocks come back untouched', async ({ page }) => {
+  await open(page, 'station');
+  await editor(page).locator('p').filter({ hasText: '値段を上げない店' }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('Q');
+  await settled(page);
+  await expect.poll(() => saved('station')).toBe(station.replace('二度だけ仕込む。', '二度だけ仕込む。Q'));
+  await page.keyboard.press('Backspace');
+  await expect.poll(() => saved('station'), { timeout: 5000 }).toBe(station);
+});
+
+test('「元のテキストで直す」 edits the raw text of one block, and it persists across a reload', async ({ page }) => {
+  await open(page, 'station');
+  const block = page.locator('.protected-block[data-protected="details"]');
+  await block.hover();
+  await block.getByRole('button', { name: /元のテキストで直す/ }).click();
+  const box = block.getByRole('textbox');
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue(/<summary>調べた店の一覧<\/summary>/);
+  await box.fill('<details>\n  <summary>調べた店の一覧（改）</summary>\n  東京駅の 12 店。\n</details>');
+  await block.getByRole('button', { name: '反映する' }).click();
+  await expect(block.locator('.protected-body')).toContainText('（改）');
+  await settled(page);
+  const expected = station.replace('  <summary>調べた店の一覧</summary>\n  東京駅・品川駅・新宿駅の 12 店。2026 年 11 月の値段。\n', '  <summary>調べた店の一覧（改）</summary>\n  東京駅の 12 店。\n');
+  await expect.poll(() => saved('station')).toBe(expected);
+  await page.reload();
+  await expect(page.locator('.protected-block[data-protected="details"] .protected-body')).toContainText('（改）');
+  await expect(page.locator('.unsupported')).toHaveCount(0);
+});
+
+test('cancelling leaves the block and the file as they were', async ({ page }) => {
+  await open(page, 'station');
+  const block = page.locator('.protected-block[data-protected="footnote"]');
+  await block.getByRole('button', { name: /元のテキストで直す/ }).click();
+  await block.getByRole('textbox').fill('[^1]: 書き換えた');
+  await block.getByRole('button', { name: 'やめる' }).click();
+  await expect(block.locator('.protected-body')).toHaveText('[^1]: 1986 年の国鉄の構内営業の資料による。');
+  await expect(page.getByRole('status').first()).not.toHaveAttribute('data-save-state', 'dirty');
+});
+
+test('an article with nothing to keep shows no notice', async ({ page }) => {
+  await open(page, 'plain');
+  await expect(page.locator('.protected-notice, .protected-strip')).toHaveCount(0);
+});
+
+test('in English the same article reads in English', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, 'station', '?lang=en');
+  await expect(page.locator('.top .protected-notice')).toHaveText('2 sections kept exactly as written');
+  await expect(page.locator('.footnote-ref')).toHaveText('[Note 1]');
+  await expect(page.locator('.protected-block[data-protected="footnote"] .protected-title')).toHaveText('Kept as written');
+  await expect(page.locator('.protected-block[data-protected="footnote"] .protected-kind')).toHaveText('Footnote');
+  await expect(page.getByRole('button', { name: 'Edit Footnote as plain text' })).toBeVisible();
+});
+
+test('an article that cannot be written back safely is still read-only as a whole', async ({ page }) => {
+  await open(page, 'stuck');
+  await expect(page.locator('.unsupported')).toBeVisible();
+  await expect(editor(page)).toHaveAttribute('contenteditable', 'false');
+});
+
+for (const [name, width, height] of [['1440', 1440, 900], ['820', 820, 1100], ['390', 390, 844]] as const) {
+  test(`at ${name}px nothing overflows and the blocks stay readable`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, 'station');
+    await expect(page.locator('.protected-block')).toHaveCount(2);
+    const overflow = await page.evaluate(() => ({ page: document.documentElement.scrollWidth - document.documentElement.clientWidth, blocks: [...document.querySelectorAll('.protected-block')].map(el => el.scrollWidth - el.clientWidth) }));
+    expect(overflow.page).toBeLessThanOrEqual(0);
+    for (const value of overflow.blocks) expect(value).toBeLessThanOrEqual(0);
+    const visibleNotices = await page.locator('.protected-notice:visible, .protected-strip:visible').count();
+    expect(visibleNotices).toBe(1);
+    await page.locator('.protected-block').first().hover();
+    await page.screenshot({ path: path.join(evidence, `protected-blocks-${name}.png`) });
+  });
+}

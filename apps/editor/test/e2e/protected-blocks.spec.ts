@@ -10,7 +10,8 @@ const station = '# 駅そばの経済学\n\nホームの立ち食いそばは、
 const plain = '# 注釈なし\n\n一つ目の段落。\n\n末尾の段落\n';
 // A heading with its text on the next line is the one thing the editor still cannot write back unchanged.
 const stuck = '# 読めない\n\n本文です。\n\n見出しの直後\n# に詰まった見出し\n';
-const sources = { station, plain, stuck };
+const other = '# 別の記事\n\n本文です。\n\n<div>別のブロック</div>\n\n末尾の段落\n';
+const sources = { station, plain, stuck, other };
 type Id = keyof typeof sources;
 let temp: string, run: string, server: Awaited<ReturnType<typeof createEditorServer>>;
 
@@ -126,3 +127,53 @@ for (const [name, width, height] of [['1440', 1440, 900], ['820', 820, 1100], ['
     await page.screenshot({ path: path.join(evidence, `protected-blocks-${name}.png`) });
   });
 }
+
+test('an open edit is closed when another article is opened, and the new block shows its own text', async ({ page }) => {
+  await writeFile(path.join(run, '05_final/station.md'), station);
+  await writeFile(path.join(run, '05_final/other.md'), other);
+  await writeFile(path.join(run, 'editor-targets.json'), JSON.stringify({ targets: [
+    { id: 'station', title: '駅そば', medium: 'note', version: 'draft', source: '05_final/station.md' },
+    { id: 'other', title: '別の記事', medium: 'note', version: 'draft', source: '05_final/other.md' },
+  ] }));
+  server = await createEditorServer({ run, port: 0 });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const block = page.locator('.protected-block').first();
+  await block.getByRole('button', { name: /元のテキストで直す/ }).click();
+  await block.getByRole('textbox').fill('<details>書きかけ</details>');
+  await page.getByRole('button', { name: /^駅そば ／/ }).click();
+  await page.getByRole('button', { name: /^別の記事 note/ }).click();
+  await expect(editor(page)).toContainText('末尾の段落');
+  await expect(page.locator('.protected-text')).toHaveCount(0);
+  await expect(page.locator('.protected-block').first().locator('.protected-body')).toHaveText('<div>別のブロック</div>');
+});
+
+test('Escape and Enter that belong to the IME do not close or apply the raw-text edit', async ({ page }) => {
+  await open(page, 'station');
+  const block = page.locator('.protected-block[data-protected="footnote"]');
+  await block.getByRole('button', { name: /元のテキストで直す/ }).click();
+  const box = block.getByRole('textbox');
+  await box.fill('[^1]: 変換中');
+  await box.dispatchEvent('keydown', { key: 'Escape', isComposing: true, keyCode: 229 });
+  await box.dispatchEvent('keydown', { key: 'Enter', metaKey: true, isComposing: true, keyCode: 229 });
+  await expect(box).toHaveValue('[^1]: 変換中');
+  await expect(page.getByRole('status').first()).not.toHaveAttribute('data-save-state', 'dirty');
+  await box.press('Escape');
+  await expect(block.getByRole('textbox')).toHaveCount(0);
+});
+
+test('undoing a raw-text edit while another edit is open closes it and shows the restored text', async ({ page }) => {
+  await open(page, 'station');
+  await page.waitForTimeout(700);
+  const block = page.locator('.protected-block[data-protected="footnote"]');
+  await block.getByRole('button', { name: /元のテキストで直す/ }).click();
+  await block.getByRole('textbox').fill('[^1]: 直した');
+  await block.getByRole('button', { name: '反映する' }).click();
+  await expect(block.locator('.protected-body')).toHaveText('[^1]: 直した');
+  await page.waitForTimeout(700);
+  await block.getByRole('button', { name: /元のテキストで直す/ }).click();
+  await block.getByRole('textbox').fill('[^1]: 書きかけ');
+  await editor(page).locator('p').filter({ hasText: '値段を上げない店' }).click();
+  await page.keyboard.press('Meta+z');
+  await expect(block.locator('.protected-body')).toHaveText('[^1]: 1986 年の国鉄の構内営業の資料による。');
+  await expect(block.getByRole('textbox')).toHaveCount(0);
+});

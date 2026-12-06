@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from '@tiptap/react';
 import { FootnoteRef, ProtectedBlock, normalizeRaw, protectedKind } from './protected-block.mjs';
 import { canMutateAt } from './mutation-guard.mjs';
@@ -23,11 +23,14 @@ function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos
   const field = useRef<HTMLTextAreaElement>(null);
   const position = typeof getPos === 'function' ? getPos() : undefined;
   const from = typeof position === 'number' ? position : -1;
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
   const canEdit = from >= 0 && canMutateAt(editor, from, from + node.nodeSize);
+  useEffect(() => { editor.on('transaction', refresh); return () => { editor.off('transaction', refresh); }; }, [editor]);
+  useEffect(() => { setEditing(false); setDraft(raw); }, [raw]);
   useEffect(() => { if (editing) field.current?.focus(); }, [editing]);
   const open = () => { setDraft(raw); setEditing(true); };
   const apply = () => {
-    if (!canMutateAt(editor, from, from + node.nodeSize)) return;
+    if (from < 0 || !canMutateAt(editor, from, from + node.nodeSize)) return;
     const next = normalizeRaw(draft);
     if (!next.trim()) deleteNode();
     else if (next !== raw) updateAttributes({ raw: next });
@@ -42,7 +45,7 @@ function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos
     </div>
     {editing
       ? <>
-        <textarea ref={field} className="protected-text" aria-label={t('protected.text', { kind: label })} value={draft} rows={Math.min(24, Math.max(3, draft.split('\n').length))} spellCheck={false} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setEditing(false); } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); apply(); } }} />
+        <textarea ref={field} className="protected-text" aria-label={t('protected.text', { kind: label })} value={draft} rows={Math.min(24, Math.max(3, draft.split('\n').length))} spellCheck={false} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.nativeEvent.isComposing || event.keyCode === 229) return; if (event.key === 'Escape') { event.stopPropagation(); setEditing(false); } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); apply(); } }} />
         <div className="protected-actions">
           <button type="button" className="protected-cancel" onClick={() => setEditing(false)}>{t('protected.cancel')}</button>
           <button type="button" className="protected-apply" disabled={!canEdit} onClick={apply}>{t('protected.apply')}</button>

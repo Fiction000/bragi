@@ -40,11 +40,14 @@ export function shieldManager(manager) {
   manager.encodeTextForMarkdown = (text, node, parentNode) => encodeText(text, node, parentNode);
   const holds = token => {
     if (token.type === 'space' || token.type === 'protected') return token;
+    const lexer = manager.activeParseLexer;
     try {
       const doc = { type: 'doc', content: manager.parseTokens([token]) };
       return norm(serializeMarkdown(manager, doc)) === norm(token.raw) ? token : kept(token.raw);
     } catch {
       return kept(token.raw);
+    } finally {
+      manager.activeParseLexer = lexer;
     }
   };
   manager.parse = markdown => {

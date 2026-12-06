@@ -174,10 +174,10 @@ test('a bare link stops being bare once its text is no longer the address', () =
   assert.equal(save(doc), '見る [the page](https://example.com/a) です。');
 });
 
-test('a fenced block that holds its own fence is written with a fence that is longer', () => {
+test('a fenced block that holds its own fence is written with a longer fence of its own kind', () => {
   const doc = open('~~~\na\n~~~');
   doc.content[0].content = [{ type: 'text', text: '~~~\nb' }];
-  assert.equal(save(doc), '```\n~~~\nb\n```');
+  assert.equal(save(doc), '~~~~\n~~~\nb\n~~~~');
 });
 
 test('a short table row gets its cells back once they are filled in', () => {
@@ -190,4 +190,43 @@ test('a task item toggled in the editor is written with the new box', () => {
   const doc = open('- [ ] 一\n- [x] 二');
   doc.content[0].content[0].attrs.checked = true;
   assert.equal(save(doc), '- [x] 一\n- [x] 二');
+});
+
+test('a code block holding its own fence is written with a longer fence of the same kind', () => {
+  const doc = open('````md\n```\nx\n```\n````');
+  assert.equal(save(doc), '````md\n```\nx\n```\n````');
+  doc.content[0].content = [{ type: 'text', text: '````\ninner\n````' }];
+  assert.equal(save(doc), '`````md\n````\ninner\n````\n`````');
+  const tilde = open('~~~\na\n~~~');
+  tilde.content[0].content = [{ type: 'text', text: '~~~~\nb' }];
+  assert.equal(save(tilde), '~~~~~\n~~~~\nb\n~~~~~');
+  const plain = open('```\na\n```');
+  plain.content[0].content = [{ type: 'text', text: '```\nb' }];
+  assert.equal(save(plain), '````\n```\nb\n````');
+});
+
+test('an emptied setext heading is written as an ATX heading, never a rule', () => {
+  for (const [source, level, expected] of [['題名\n===', 1, '# '], ['サブ\n---', 2, '## ']]) {
+    const doc = open(source);
+    delete doc.content[0].content;
+    assert.equal(doc.content[0].attrs.level, level);
+    assert.equal(save(doc), expected);
+    assert.equal(open(save(doc)).content.some(node => node.type === 'horizontalRule'), false);
+  }
+});
+
+test('a setext underline with leading spaces stays a setext heading', () => {
+  const source = '題名\n  ===\n\n本文';
+  assert.deepEqual(blocks(open(source)), []);
+  assert.equal(save(open(source)), source);
+});
+
+test('reading a block leaves the parse lexer the caller had', () => {
+  const marker = {};
+  manager.activeParseLexer = marker;
+  const holds = manager.parseTokens;
+  manager.parseTokens = function (...args) { assert.notEqual(manager.activeParseLexer, undefined); return holds.apply(this, args); };
+  try { manager.parse('a\n\n<div>x</div>'); } finally { manager.parseTokens = holds; }
+  assert.equal(manager.activeParseLexer, marker);
+  manager.activeParseLexer = undefined;
 });

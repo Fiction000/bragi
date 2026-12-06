@@ -71,7 +71,9 @@ const styledHeading = Heading.extend({
     const text = node.content ? helpers.renderChildren(node.content) : '';
     const underline = node.attrs?.underline;
     const level = Number(node.attrs?.level ?? 1);
-    return underline && !text.includes('\n') && ((level === 1 && underline.startsWith('=')) || (level === 2 && underline.startsWith('-'))) ? `${text}\n${underline}` : Heading.config.renderMarkdown(node, helpers);
+    const marker = underline?.trimStart();
+    if (marker && text.trim() && !text.includes('\n') && ((level === 1 && marker.startsWith('=')) || (level === 2 && marker.startsWith('-')))) return `${text}\n${underline}`;
+    return text ? Heading.config.renderMarkdown(node, helpers) : `${'#'.repeat(level)} `;
   },
 });
 
@@ -88,8 +90,11 @@ export const fenced = Base => Base.extend({
   renderMarkdown: (node, helpers) => {
     const fence = node.attrs?.fence;
     const body = node.content ? helpers.renderChildren(node.content) : '';
-    if (!fence || body.includes(fence)) return Base.config.renderMarkdown ? Base.config.renderMarkdown(node, helpers) : CodeBlock.config.renderMarkdown(node, helpers);
-    return [`${fence}${node.attrs?.language || ''}`, body, fence].join('\n');
+    const char = fence ? fence[0] : '`';
+    const longest = Math.max(0, ...[...body.matchAll(new RegExp(`${char === '`' ? '`' : '~'}+`, 'g'))].map(run => run[0].length));
+    const length = Math.max(fence?.length ?? 3, longest + 1);
+    const used = char.repeat(length);
+    return [`${used}${node.attrs?.language || ''}`, body, used].join('\n');
   },
 });
 

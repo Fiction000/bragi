@@ -129,7 +129,7 @@ function Root() {
   return <>
     {shell}
     {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} active={!editorRoute} onOpen={navigate} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} candidates={ledger} onJudgmentsChanged={refreshCounts} /></div>}
-    {editorRoute && <App key={pathname} onBack={() => navigate('/')} onOpen={navigate} />}
+    {editorRoute && <App key={pathname} onBack={() => navigate('/')} onOpen={navigate} onLedger={ledgerTabs ? () => go('#/ledger') : undefined} />}
   </>;
 }
 createRoot(document.getElementById('root')!).render(<Root />);

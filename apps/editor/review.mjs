@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { agentFromEnv, hermesApiConfig, proxyRunsEvents } from './agent.mjs';
 import { withJudgments } from './brief.mjs';
+import { withArticleTitle } from './src/provenance.mjs';
 
 export { hermesApiConfig, proxyRunsEvents as proxyAgentEvents };
 
@@ -103,6 +104,37 @@ export async function readReviewSession(runDir, targetId, sessionId) {
   if (!/^[a-f0-9]{32}$/.test(sessionId)) return null;
   try { return JSON.parse(await fs.readFile(path.join(runDir, '05_final', 'editor', targetId, 'reviews', `${sessionId}.json`), 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+const MAX_FEEDBACK = 30;
+
+/**
+ * What the writer decided on this article's review proposals: the ones taken and the ones set aside (with their own reason, when they gave one).
+ * Cancelling or dropping a whole review is not a verdict on its proposals, so those bulk discards are left out.
+ * Feeds the finish-time distillation; ids are R00, R01, … in the order the writer's sessions were created.
+ */
+export async function collectReviewFeedback(runDir, targetId) {
+  const dir = path.join(runDir, '05_final', 'editor', targetId, 'reviews');
+  let names;
+  try { names = await fs.readdir(dir); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  const sessions = [];
+  for (const name of names.filter(item => item.endsWith('.json') && /^[a-f0-9]{32}/.test(item)).sort()) {
+    try { sessions.push(JSON.parse(await fs.readFile(path.join(dir, name), 'utf8'))); } catch { /* a half-written or foreign file is not feedback */ }
+  }
+  sessions.sort((a, b) => String(a.createdAt ?? a.startedAt ?? '').localeCompare(String(b.createdAt ?? b.startedAt ?? '')));
+  const feedback = [];
+  for (const session of sessions) {
+    if (session.result?.state !== 'valid' || !Array.isArray(session.decisions)) continue;
+    for (const finding of session.result.findings ?? []) {
+      const decision = session.decisions.find(item => item.findingId === finding.finding_id && ['applied', 'discarded'].includes(item.action) && !item.bulk);
+      if (!decision) continue;
+      const item = { id: `R${String(feedback.length).padStart(2, '0')}`, status: decision.action === 'applied' ? 'applied' : 'dismissed', quote: finding.anchor.quote, proposal: finding.proposal, rationale: finding.rationale };
+      if (decision.action === 'discarded' && typeof decision.reason === 'string' && decision.reason.trim()) item.reason = decision.reason.trim();
+      feedback.push(item);
+      if (feedback.length >= MAX_FEEDBACK) return feedback;
+    }
+  }
+  return feedback;
 }
 
 export async function writeReviewSession(runDir, targetId, session) {
@@ -297,7 +329,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
         discarded = 0;
         latest.status = 'discarded';
         const open = (latest.result?.findings ?? []).filter(item => !latest.decisions.some(decision => decision.findingId === item.finding_id));
-        latest.decisions.push(...open.map(item => ({ findingId: item.finding_id, action: 'discarded', at: new Date().toISOString() })));
+        latest.decisions.push(...open.map(item => ({ findingId: item.finding_id, action: 'discarded', bulk: true, at: new Date().toISOString() })));
         discarded = open.length;
         return latest;
       });
@@ -338,7 +370,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     if (!finding || !finding.decision_required || typeof body.answer !== 'string' || !body.answer.trim() || !session.turns?.some(turn => turn.runId === session.runId && ['completed', 'succeeded'].includes(turn.status))) return send(res, 400, { error: '話した後の判断回答が必要です' });
     if (!proposalOptions) return send(res, 503, { error: 'Proposal storage is not configured' });
     const { proposeDecisionFor } = await import('@wle/core');
-    const result = await proposeDecisionFor(proposalOptions, { slug: `${slug}-review-${finding.finding_id.toLowerCase()}`, proposed_by: 'Bragi review', body: body.answer.trim(), kind: 'phrasing', source: `drafts/${slug}/review-${id}.md#${finding.finding_id}`, scope: 'draft', draft: slug, check: { type: 'none' } });
+    const result = await proposeDecisionFor(proposalOptions, { slug: `${slug}-review-${finding.finding_id.toLowerCase()}`, proposed_by: 'Bragi review', body: body.answer.trim(), kind: 'phrasing', source: withArticleTitle(`drafts/${slug}/review-${id}.md#${finding.finding_id}`, target.title), scope: 'draft', draft: slug, check: { type: 'none' } });
     session = await updateReviewSession(runDir, targetId, id, latest => {
       latest.decisions.push({ findingId: finding.finding_id, action: 'proposed', proposalId: result.proposal.meta.id, created: result.created, at: new Date().toISOString() });
       return latest;

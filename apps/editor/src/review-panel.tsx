@@ -19,7 +19,7 @@ export const REVIEW_HOST_PREFIX = 'review-cluster:';
 // True whenever the section shows the plain start trigger: no review, a cancelled one, or one that finished with nothing left to decide.
 const openOf = (session: Session) => session.result?.state === 'valid' ? (session.result.findings ?? []).filter(finding => !session.decisions.some(item => item.findingId === finding.finding_id)).length : 0;
 const canStartFresh = (session: Session | null, isStale: boolean) => !session || session.status === 'discarded' || (!isStale && !RUNNING.includes(session.status) && !['failed', 'cancelled', 'interrupted'].includes(session.status) && session.result?.state !== 'invalid' && session.result?.state !== 'failed' && openOf(session) === 0);
-export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onAnchorFocus, onApplied, onAnchors, onView, onFocusFindingReady, onApplyBusyChange, onSectionStartReady }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onView: (view: ReviewView | null) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number, headingText: string) => void) | null) => void }) {
+export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onAnchorFocus, onApplied, onAnchors, onView, onJudgmentState, onFocusFindingReady, onApplyBusyChange, onSectionStartReady }: { apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onView: (view: ReviewView | null) => void; onJudgmentState?: (state: { waiting: boolean; proposals: { number: number; refs: string[] }[] }) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number, headingText: string) => void) | null) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -115,7 +115,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     if (!live || !RUNNING.includes(live.status)) return;
     let current = true;
     const target = targetId, selected = sectionId, sessionId = live.id;
-    const receive = (data: Session) => { if (current && identity.current.targetId === target && identity.current.sectionId === selected && data.id === sessionId) setSession(data); };
+    const receive = (data: Session) => { if (current && identity.current.targetId === target && identity.current.sectionId === selected && data.id === sessionId) { setSession(data); setError(''); } };
     const timer = window.setInterval(() => { request(`/${sessionId}`).then(receive).catch(error => { if (current) setError(error.message); }); }, 1200);
     const stream = new EventSource(url(`/${sessionId}/events`));
     stream.onmessage = () => { request(`/${sessionId}`).then(receive).catch(() => {}); };
@@ -193,6 +193,11 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const viewKey = view ? JSON.stringify(view) : '';
   useEffect(() => { onView(view); }, [viewKey, onView]);
   useEffect(() => () => onView(null), [onView]);
+  // The margin's "decisions in effect" follows this section: waiting on the agent, or which proposals (by their circled numbers) cite which decision. Set-aside proposals cite nothing any more.
+  const judgmentState = { waiting: running, proposals: stale ? [] : findings.flatMap((finding, index) => (decisionFor(finding)?.action === 'discarded' ? [] : [{ number: index + 1, refs: finding.source_refs }])) };
+  const judgmentKey = JSON.stringify(judgmentState);
+  useEffect(() => { onJudgmentState?.(JSON.parse(judgmentKey)); }, [judgmentKey, onJudgmentState]);
+  useEffect(() => () => onJudgmentState?.({ waiting: false, proposals: [] }), [onJudgmentState]);
 
   if (!enabled || !section) return null;
   const start = async () => {
@@ -242,7 +247,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const discard = async (finding: Finding, reason: string) => {
     const target = targetId, selected = sectionId, sessionId = session!.id;
     if (busy) return;
-    startGen.current += 1; const op = ++opGen.current; setBusy(true);
+    startGen.current += 1; const op = ++opGen.current; setBusy(true); setError('');
     try { const data = await request(`/${sessionId}/discard`, { findingId: finding.finding_id, ...(reason.trim() ? { reason: reason.trim() } : {}) }); if (identity.current.targetId === target && identity.current.sectionId === selected) { startGen.current += 1; setSession(data); } }
     catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); }
     finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); }

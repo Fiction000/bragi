@@ -1,0 +1,78 @@
+// "Decisions in effect" (Figma B-1a, B-1b, B-1d): the decisions in force for this article, in the left margin from 1424px
+// and as one chip in the editor bar below that. Each row says what happened to it in the section in front: handed to a
+// running review, cited by a proposal (with that card's circled number), or not triggered yet. Nothing here changes a decision.
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { t } from './i18n';
+import { numberOf } from './review-card';
+import { railStatus, type RailProposal } from './judgment-rail.mjs';
+import './judgments-rail.css';
+
+export type ActiveJudgment = { id: string; scope: string; statement: string };
+export type RailState = { waiting: boolean; proposals: RailProposal[] };
+export const NO_RAIL_STATE: RailState = { waiting: false, proposals: [] };
+
+/** The judgments in force for one article. Empty while loading, when there is no ledger, and when the read fails: the margin then stays out of the way. */
+export function useActiveJudgments(apiBase: string, targetId: string): ActiveJudgment[] {
+  const [items, setItems] = useState<ActiveJudgment[]>([]);
+  useEffect(() => {
+    let live = true;
+    setItems([]);
+    fetch(`${apiBase}/api/drafts/${encodeURIComponent(targetId)}/active-judgments`)
+      .then(response => (response.ok ? response.json() : Promise.reject()))
+      .then(body => { if (live && Array.isArray(body.decisions)) setItems(body.decisions); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [apiBase, targetId]);
+  return items;
+}
+
+function Rows({ items, state }: { items: ActiveJudgment[]; state: RailState }) {
+  return <ul className="judgments-list">{items.map(item => {
+    const status = railStatus(item.id, state);
+    return <li key={item.id} data-decision-id={item.id} data-status={status.kind}>
+      <span className="judgments-statement">{item.statement}</span>
+      <span className={`judgments-status is-${status.kind}`}>{status.kind === 'passed' ? t('rail.passed') : status.kind === 'applied' ? t('rail.applied', { numbers: status.numbers.map(n => numberOf(n - 1)).join(t('rail.join')) }) : t('rail.idle')}</span>
+    </li>;
+  })}</ul>;
+}
+
+function LedgerLink({ onLedger }: { onLedger?: () => void }) {
+  if (!onLedger) return null;
+  const open = (event: MouseEvent<HTMLAnchorElement>) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); onLedger(); };
+  return <a className="judgments-ledger" href="/#/ledger" onClick={open}>{t('rail.ledger')}</a>;
+}
+
+const BookIcon = () => <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7.5a2 2 0 0 1 2 2V13H5a2 2 0 0 1-2-2zM3 11a2 2 0 0 1 2-2h7.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
+
+/** Wide screens: a quiet column left of the text. Sticky, so it stays beside the text while scrolling. */
+export function JudgmentsRail({ items, state, onLedger }: { items: ActiveJudgment[]; state: RailState; onLedger?: () => void }) {
+  if (!items.length) return null;
+  return <div className="judgments-rail-slot"><aside className="judgments-rail" data-testid="judgments-rail" aria-label={t('rail.aria')}>
+    <h2 className="judgments-head">{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
+    <Rows items={items} state={state} />
+    <LedgerLink onLedger={onLedger} />
+  </aside></div>;
+}
+
+/** Narrow screens: one chip in the editor bar; it opens the same list under itself. */
+export function JudgmentsChip({ items, state, onLedger }: { items: ActiveJudgment[]; state: RailState; onLedger?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: Event) => { if (!box.current?.contains(event.target as Node)) setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', away); document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape); };
+  }, [open]);
+  useEffect(() => { if (!items.length) setOpen(false); }, [items.length]);
+  if (!items.length) return null;
+  return <span className="judgments-chip-box" ref={box}>
+    <button type="button" className="judgments-chip" data-testid="judgments-chip" aria-expanded={open} aria-label={t('rail.chipAria', { n: items.length })} onClick={() => setOpen(value => !value)}><BookIcon />{t('rail.chip', { n: items.length })}</button>
+    {open && <section className="judgments-pop" data-testid="judgments-pop" aria-label={t('rail.aria')}>
+      <h2 className="judgments-head">{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
+      <Rows items={items} state={state} />
+      <LedgerLink onLedger={onLedger} />
+    </section>}
+  </span>;
+}

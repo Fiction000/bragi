@@ -282,7 +282,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     }
     return response(res, 404, { error: 'Not found' });
   }
-  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|reopen))?$/);
+  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|active-judgments|reopen))?$/);
   if (apiPath.startsWith('/api/') && !match && req.method === 'GET') return response(res, 404, { error: 'Not found' });
   if (!match) return false;
   const id = decodeURIComponent(match[1]);
@@ -312,6 +312,12 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     await atomicWrite(path.join(files.dir, markdownFile), (await readSource(target)).front + body.state.markdown);
     await atomicWrite(path.join(files.dir, notesFile), JSON.stringify(body.state.notes, null, 2) + '\n');
     return response(res, 200, { paths: [path.relative(runDir, path.join(files.dir, markdownFile)), path.relative(runDir, path.join(files.dir, notesFile))] });
+  }
+  // The judgments in force for this article (the editor's margin): the same ones its review prompt carries, one short line each.
+  if (match[2] === 'active-judgments') {
+    if (req.method !== 'GET') return response(res, 405, { error: 'Method not allowed' });
+    const brief = await reviewOptions.briefFor(target);
+    return response(res, 200, { decisions: brief.items ?? [] });
   }
   if (match[2] === 'judgments') {
     const jo = reviewOptions.judgments;

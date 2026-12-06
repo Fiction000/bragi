@@ -1,0 +1,158 @@
+/* 「いま効いている判断」 (Figma B-1a, B-1b, B-1d). Left margin from 1424px; below that, one chip in the editor bar. */
+
+.judgments-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+}
+
+.judgments-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.judgments-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.judgments-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.judgments-statement {
+  color: var(--ink);
+  font: 400 var(--text-sm)/1.5 var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.judgments-status {
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+}
+
+.judgments-status.is-applied {
+  color: var(--accent);
+}
+
+.judgments-ledger {
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+  text-decoration: none;
+}
+
+.judgments-ledger:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+/* The chip and its list: below 1424px only. */
+.judgments-chip-box {
+  position: relative;
+  flex: none;
+}
+
+.judgments-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper-elevated);
+  color: var(--ink);
+  font: 400 var(--text-xs)/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.judgments-chip svg {
+  color: var(--accent);
+  flex: none;
+}
+
+.judgments-pop {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(340px, calc(100vw - 2 * var(--space-4)));
+  max-height: min(70vh, 480px);
+  overflow-y: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper-elevated);
+  box-shadow: var(--shadow-sm);
+}
+
+@media (max-width: 560px) {
+  /* A phone: the list spans the screen under the bar instead of hanging from a chip that may sit mid-bar. */
+  .judgments-chip-box {
+    position: static;
+  }
+
+  .judgments-pop {
+    position: fixed;
+    top: 68px;
+    right: var(--space-4);
+    left: var(--space-4);
+    width: auto;
+  }
+}
+
+.judgments-rail-slot {
+  display: none;
+}
+
+@media (min-width: 1424px) {
+  .judgments-chip-box {
+    display: none;
+  }
+
+  .judgments-rail-slot {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: calc(100% + 64px);
+    display: block;
+    width: 216px;
+    pointer-events: none;
+  }
+
+  .judgments-rail {
+    position: sticky;
+    top: 88px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding-left: var(--space-3);
+    border-left: 1px solid var(--border);
+    pointer-events: auto;
+  }
+
+  /* With the margin in use the text sits where the Figma frame puts it: room for the column on the left, the card on the right. */
+  .review-layout.has-rail.is-reviewing .editor-shell {
+    margin-left: max(280px, calc(100% - 1084px));
+  }
+
+  /* The start trigger would land on the column; it goes just above the heading, as it does on narrower screens. */
+  .review-layout.has-rail .section-review-trigger.is-start {
+    right: auto;
+    left: 0;
+    margin-top: 0;
+    transform: translateY(calc(-100% - var(--space-1)));
+  }
+}

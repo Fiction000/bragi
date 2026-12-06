@@ -5,14 +5,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { t, tLabel } from './i18n';
 import { T } from './i18n-react';
 
-type Pair = { id: string; before: string; after: string };
+// A review proposal can be cited as evidence too: `review` says whether it was taken or set aside; a set-aside one never entered the text.
+type Pair = { id: string; before: string; after: string; review?: 'applied' | 'dismissed'; offered?: string; reason?: string };
+type ReviewFeedback = { applied: number; dismissed: number; withReason: number };
 type Candidate = { proposalId: string; scope: 'medium' | 'global'; medium: string | null; kind: string; rule: string; why: string; evidence: Pair[]; status: 'pending' | 'adopted' | 'rejected' | 'missing'; adoptedAs?: string | null };
 type Recurrence = { id: string; body: string; known: 'active' | 'pending'; evidence: Pair[] };
 type Result =
   | { status: 'off' } | { status: 'none' } | { status: 'working' }
   | { status: 'failed'; error: string }
   | { status: 'unreadable'; error: string }
-  | { status: 'done'; draft: string; candidates: Candidate[]; recurrence: Recurrence[] };
+  | { status: 'done'; draft: string; candidates: Candidate[]; recurrence: Recurrence[]; reviewFeedback?: ReviewFeedback };
 type Scope = 'draft' | 'medium' | 'global';
 
 function Evidence({ pairs }: { pairs: Pair[] }) {
@@ -20,7 +22,11 @@ function Evidence({ pairs }: { pairs: Pair[] }) {
   if (!pairs.length) return null;
   return <div className="judgment-evidence">
     <button type="button" className="judgment-evidence-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{t('judge.evidence', { n: pairs.length })} {open ? '▴' : '▾'}</button>
-    {open && pairs.map(p => <div className="judgment-pair" key={p.id}>
+    {open && pairs.map(p => p.review === 'dismissed' ? <div className="judgment-pair is-dismissed" key={p.id}>
+      <del>{p.before}</del>
+      <span className="judgment-pair-empty">{t('judge.reviewDismissed')}: {p.offered}</span>
+      {p.reason && <span className="judgment-pair-empty">{t('judge.reviewReason', { reason: p.reason })}</span>}
+    </div> : <div className="judgment-pair" key={p.id}>
       {p.before ? <del>{p.before}</del> : <span className="judgment-pair-empty">{t('judge.pairNone')}</span>}
       {p.after ? <ins>{p.after}</ins> : <span className="judgment-pair-empty">{t('judge.pairDeleted')}</span>}
     </div>)}
@@ -137,8 +143,10 @@ export function FinishJudgments({ apiBase, targetId, medium, edited = true }: { 
     <p className="judgments-status judgments-failed" role="alert">{t('judge.failed', { error: result.error })}<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>{t('action.retry')}</button></p>
     <p className="judgments-status">{t('judge.finished')}</p></section>;
   const n = result.candidates.length + result.recurrence.length;
-  if (!n) return <section className="judgments">{heading()}<p className="judgments-status">{t(edited ? 'judge.empty' : 'judge.emptyNoEdits')}</p></section>;
-  return <section className="judgments">{heading(n)}
+  // Only when the writer decided on review proposals: what the agent was told about them. Results saved before this carry none.
+  const summary = result.reviewFeedback && <p className="judgments-status judgments-review-summary" data-testid="judgments-review-summary">{t('judge.reviewSummary', { applied: result.reviewFeedback.applied, dismissed: result.reviewFeedback.dismissed, withReason: result.reviewFeedback.withReason })}</p>;
+  if (!n) return <section className="judgments">{heading()}{summary}<p className="judgments-status">{t(edited || result.reviewFeedback ? 'judge.empty' : 'judge.emptyNoEdits')}</p></section>;
+  return <section className="judgments">{heading(n)}{summary}
     {result.candidates.map(c => <CandidateRow key={c.proposalId} c={c} medium={medium} retired={Boolean(c.adoptedAs && retired.has(c.adoptedAs))}
       onAdopt={async scope => { await post('/api/proposals/adopt', { id: c.proposalId, scope, medium, draft: result.draft, from: 'finish' }); await load(); }}
       onReject={async () => { await post('/api/proposals/reject', { id: c.proposalId, from: 'finish' }); await load(); }}

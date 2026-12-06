@@ -6,6 +6,8 @@
 import { promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { collectReviewFeedback } from './review.mjs';
+import { withArticleTitle } from './src/provenance.mjs';
 import { buildDistillPrompt, editPairs, loadLedger, loadProposals, parseDistillOutput, proposeDecision, proposalsDirFor, today } from '@wle/core';
 
 const FILE = 'judgments.json';
@@ -44,23 +46,28 @@ async function knownFor(ledgerDir, proposalsDir, medium, draft) {
 
 async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, proposalsDir, agent, activity = null, sourceMarkdown, finalMarkdown, notes }) {
   const startedAt = new Date().toISOString();
-  const done = async (pairs, candidates, recurrence) => {
-    await writeJson(file, { status: 'done', draft, startedAt, finishedAt: new Date().toISOString(), pairs, candidates, recurrence });
+  const done = async (pairs, candidates, recurrence, reviews = []) => {
+    // `reviews` is only written when the writer decided on review proposals, so a result without them reads exactly as before.
+    const reviewFeedback = reviews.length ? { applied: reviews.filter(r => r.status === 'applied').length, dismissed: reviews.filter(r => r.status === 'dismissed').length, withReason: reviews.filter(r => r.reason).length } : null;
+    await writeJson(file, { status: 'done', draft, startedAt, finishedAt: new Date().toISOString(), pairs, candidates, recurrence, ...(reviewFeedback ? { reviewFeedback } : {}) });
     activity?.record('judgments_ready', { candidates: candidates.length, recurrence: recurrence.length, pairs });
   };
   try {
     const pairs = editPairs(sourceMarkdown, finalMarkdown);
-    const byId = new Map(pairs.map(p => [p.id, p]));
-    if (!pairs.length) return await done(0, [], []);
+    // What the writer did with the review's proposals: taken, or set aside with their reason. A draft changed only that way still teaches something.
+    const reviews = await collectReviewFeedback(runDir, target.id).catch(() => []);
+    // A review proposal cited as evidence reads like an edit pair: what it replaced and what it offered (a set-aside one never entered the text).
+    const byId = new Map([...pairs, ...reviews.map(r => ({ id: r.id, before: r.quote, after: r.status === 'applied' ? r.proposal : '', review: r.status, ...(r.status === 'dismissed' ? { offered: r.proposal } : {}), ...(r.reason ? { reason: r.reason } : {}) }))].map(p => [p.id, p]));
+    if (!pairs.length && !reviews.length) return await done(0, [], []);
     const known = await knownFor(ledgerDir, proposalsDir, target.medium, draft);
-    const prompt = buildDistillPrompt({ pairs, known, slug: draft, medium: target.medium, notes: notes.map(n => (typeof n === 'string' ? n : n?.text ?? n?.body ?? '')).filter(Boolean) });
-    const out = parseDistillOutput(await agent(prompt), { pairIds: pairs.map(p => p.id), knownIds: known.map(k => k.id) });
+    const prompt = buildDistillPrompt({ pairs, known, slug: draft, medium: target.medium, notes: notes.map(n => (typeof n === 'string' ? n : n?.text ?? n?.body ?? '')).filter(Boolean), reviews });
+    const out = parseDistillOutput(await agent(prompt), { pairIds: [...pairs.map(p => p.id), ...reviews.map(r => r.id)], knownIds: known.map(k => k.id) });
     const source = path.relative(draftsRoot, runDir).split(path.sep).join('/');
     const candidates = [];
     for (const [i, c] of out.candidates.entries()) {
       const input = {
         proposed_by: 'Bragi', scope: c.scope, medium: c.scope === 'medium' ? target.medium : null, draft: null,
-        kind: c.kind, source: `drafts/${source}/${target.id}#${c.evidence.join(',')}`, body: c.rule,
+        kind: c.kind, source: withArticleTitle(`drafts/${source}/${target.id}#${c.evidence.join(',')}`, target.title), body: c.rule,
       };
       // A later version of the same article may already hold this id with another text: take the next free one.
       let proposal;
@@ -74,7 +81,7 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
     }
     const knownById = new Map(known.map(k => [k.id, k]));
     const recurrence = out.recurrence.map(r => ({ id: r.id, body: knownById.get(r.id).body, known: knownById.get(r.id).status, evidence: r.evidence.map(id => byId.get(id)) }));
-    await done(pairs.length, candidates, recurrence);
+    await done(pairs.length, candidates, recurrence, reviews);
   } catch (error) {
     await writeJson(file, { status: 'failed', draft, startedAt, error: String(error?.message ?? error).slice(0, 500) });
   }

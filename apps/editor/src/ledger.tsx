@@ -3,6 +3,7 @@ import ConfirmDialog, { shortSource } from './confirm-dialog';
 import CandidateQueue from './candidates';
 import './dashboard.css';
 import { t, tLabel } from './i18n';
+import { articleTitleFor, sourceDraft } from './provenance.mjs';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 
 type Meta = { id: string; scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null; kind: string; status: 'active' | 'retired'; decided_by: string; decided_at: string; source: string; check: { type: string }; retired_at?: string };
@@ -24,13 +25,19 @@ export function Markdown({ text }: { text: string }) {
 }
 
 // The scope on one line: medium, article and slug, or all.
-export function scopeLabel(m: { scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null }) {
-  const what = m.scope === 'medium' ? m.medium : m.scope === 'draft' ? m.draft : null;
+export function scopeLabel(m: { scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null }, titles?: Record<string, string>) {
+  // An article is named by its title when the list knows it, not by its folder name.
+  const draft = m.draft && titles && Object.hasOwn(titles, m.draft) ? titles[m.draft] : m.draft;
+  const what = m.scope === 'medium' ? m.medium : m.scope === 'draft' ? draft : null;
   return what ? t('scope.with', { scope: t(`scope.${m.scope}`), what }) : t(`scope.${m.scope}`);
 }
-export function Source({ source }: { source: string }) {
+// Where a decision came from, in words: the article's title (the list's current one, else the one stored with the source),
+// else the name of the file it was read from; a drafts/ path whose article cannot be named says so instead of showing the path.
+export function Source({ source, titles }: { source: string; titles?: Record<string, string> }) {
+  const title = articleTitleFor(source, titles);
   const s = shortSource(source);
-  return <span className="ledger-source" title={source}><span className="source-name">{s.name}</span>{s.anchor && <small>{s.anchor}</small>}</span>;
+  const label = title ? t('ledger.fromArticle', { title }) : sourceDraft(source) ? t('ledger.fromGone') : s.name;
+  return <span className="ledger-source" title={source}><span className="source-name">{label}</span>{!title && !sourceDraft(source) && s.anchor && <small>{s.anchor}</small>}</span>;
 }
 
 // The ⋯ of one row (D-10a): a small menu with Retire… only.
@@ -104,11 +111,11 @@ export default function LedgerPage({ onChanged, focusCandidates = false }: { onC
     <table className="decision-table">
       <thead><tr><th>{t('col.scope')}</th><th>{t('col.kind')}</th><th>{t('col.decision')}</th><th>{t('col.decided')}</th><th>{t('col.source')}</th><th><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
       <tbody>{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope}>
-        <td className="cell-scope">{scopeLabel(d.meta)}</td>
+        <td className="cell-scope">{scopeLabel(d.meta, titles)}</td>
         <td className="cell-kind">{kindLabel(d.meta.kind)}</td>
         <td className="ledger-body"><Markdown text={d.body} /></td>
         <td className="nowrap cell-date">{d.meta.decided_at}<small>{d.meta.decided_by}</small></td>
-        <td className="cell-source"><Source source={d.meta.source} /></td>
+        <td className="cell-source"><Source source={d.meta.source} titles={titles} /></td>
         <td className="cell-action">{d.meta.status === 'active' ? <RowMenu onRetire={() => { if (!busy) setAsking(d); }} /> : <span className="tag">{t('ledger.retiredTag', { date: d.meta.retired_at ?? '' })}</span>}</td>
       </tr>)}</tbody>
     </table>

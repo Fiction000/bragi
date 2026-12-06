@@ -448,6 +448,8 @@ button.review-pill:hover {
   .review-waiting,
   .review-status,
   .review-cluster > .review-btn,
+  .review-waiting-note,
+  .review-judgments,
   .review-error {
     grid-column: 1 / -1;
   }

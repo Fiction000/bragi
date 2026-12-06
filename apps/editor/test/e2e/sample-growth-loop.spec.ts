@@ -238,3 +238,72 @@ test('English: the same loop reads in English and lands on the second sample', a
   await page.getByRole('link', { name: 'Try this decision on the next article →' }).click();
   await expect(page.locator('.doc-title')).toContainText('Your next draft: taking suggestions');
 });
+
+// The judgments list and the ledger are stood in for, so two adopted cards and the order of the answers are under the test's control.
+const card = (id: string, rule: string) => ({ proposalId: `P-${id}`, scope: 'global', medium: null, kind: 'phrasing', rule, why: '', evidence: [], status: 'adopted', adoptedAs: id });
+async function finishWithAdopted(page, { retire, ledger }: { retire: (route: any) => Promise<void>; ledger: (route: any) => Promise<void> }) {
+  await page.route('**/judgments', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { status: 'done', draft: 'x', candidates: [card('D-1', '規則その一。'), card('D-2', '規則その二。')], recurrence: [] } }) : route.continue());
+  await page.route('**/api/ledger/retire', retire);
+  await page.route('**/api/ledger', ledger);
+  await startSample(page);
+  await openSample(page);
+  await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await expect(page.locator('article.judgment.is-adopted')).toHaveCount(2);
+}
+const ledgerBody = (retired: string[]) => ({ decisions: ['D-1', 'D-2'].map(id => ({ meta: { id, status: retired.includes(id) ? 'retired' : 'active' } })) });
+
+test('undoing two adopted cards in a row: a late, older ledger answer cannot bring the first one back', async ({ page }) => {
+  test.setTimeout(60_000);
+  const held: any[] = [];
+  let hold = false;
+  await finishWithAdopted(page, {
+    retire: route => route.fulfill({ json: {} }),
+    ledger: async route => { if (hold) held.push(route); else await route.fulfill({ json: ledgerBody([]) }); },
+  });
+  hold = true;
+  const one = page.locator('article.judgment', { hasText: '規則その一' }), two = page.locator('article.judgment', { hasText: '規則その二' });
+  await one.getByRole('button', { name: '取り消す' }).click();
+  await expect(one.getByText('台帳から外しました')).toBeVisible();
+  await two.getByRole('button', { name: '取り消す' }).click();
+  await expect(two.getByText('台帳から外しました')).toBeVisible();
+  await expect.poll(() => held.length).toBe(2);
+  // The newer read (both retired) answers first, then the older one (only the first retired).
+  await held[1].fulfill({ json: ledgerBody(['D-1', 'D-2']) });
+  await held[0].fulfill({ json: ledgerBody(['D-1']) });
+  await page.waitForTimeout(300);
+  await expect(page.locator('article.judgment.is-adopted')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '取り消す' })).toHaveCount(0);
+  await expect(page.getByText('台帳から外しました')).toHaveCount(2);
+});
+
+test('the ledger read failing after a successful undo still shows the card as taken out', async ({ page }) => {
+  test.setTimeout(60_000);
+  let fail = false;
+  await finishWithAdopted(page, {
+    retire: route => route.fulfill({ json: {} }),
+    ledger: route => (fail ? route.fulfill({ status: 500, json: {} }) : route.fulfill({ json: ledgerBody([]) })),
+  });
+  fail = true;
+  const one = page.locator('article.judgment', { hasText: '規則その一' });
+  await one.getByRole('button', { name: '取り消す' }).click();
+  await expect(one.getByText('台帳から外しました')).toBeVisible();
+  await expect(one).not.toHaveClass(/is-adopted/);
+  await page.waitForTimeout(300);
+  await expect(one.getByText('台帳から外しました')).toBeVisible();
+  await expect(page.locator('article.judgment.is-adopted')).toHaveCount(1);
+});
+
+test('an undo the ledger refuses says so and leaves the card adopted', async ({ page }) => {
+  test.setTimeout(60_000);
+  await finishWithAdopted(page, {
+    retire: route => route.fulfill({ status: 500, body: 'nope' }),
+    ledger: route => route.fulfill({ json: ledgerBody([]) }),
+  });
+  const one = page.locator('article.judgment', { hasText: '規則その一' });
+  await one.getByRole('button', { name: '取り消す' }).click();
+  await expect(one.getByRole('alert')).toHaveText('取り消せませんでした');
+  await expect(one).toHaveClass(/is-adopted/);
+  await expect(one.getByRole('button', { name: '取り消す' })).toBeEnabled();
+});

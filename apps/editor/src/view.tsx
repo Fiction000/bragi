@@ -877,7 +877,7 @@ export default function App({ onBack, onOpen }: { onBack?: () => void; onOpen?: 
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-column">
         <header className="completion-head"><h1>{t('completion.title')}</h1><p>{t('completion.written')}</p></header>
-        <FinishDiff before={source} after={draft.markdown} />
+        <FinishDiff key={target.id} before={source} after={draft.markdown} />
         <FinishJudgments key={target.id} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} />
         <div className="completion-actions">
           {next ? <div className="completion-next">

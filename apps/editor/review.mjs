@@ -196,7 +196,8 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     if (!section) return send(res, 404, { error: 'Unknown section' });
     const id = sessionIdFor(path.basename(runDir), targetId, section);
     const session = await readReviewSession(runDir, targetId, id);
-    if (session) return send(res, 200, { ...(await refresh(session)), stale: session.section_sha !== section.section_sha });
+    // A cancelled review is gone for good: reading it back would show a failed review instead of letting the writer start a new one.
+    if (session && session.status !== 'discarded') return send(res, 200, { ...(await refresh(session)), stale: session.section_sha !== section.section_sha });
     const dir = path.join(runDir, '05_final', 'editor', targetId, 'reviews');
     let prior = null, followed = null;
     try {

@@ -428,3 +428,63 @@ test('keyboard: Tab from a heading reaches the start trigger and Enter starts th
     await expect(card(page, 'f1')).toBeVisible();
   } finally { await app.agent.close(); }
 });
+
+test('a failing 「最新版で再レビュー」 inside the stale notice still shows its error', async ({ page }) => {
+  const app = await startApp();
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
+    await startReview(page);
+    await expect(card(page, 'f1')).toBeVisible();
+    // The writer edits the section by hand: the whole review is out of date.
+    await page.locator('.ProseMirror > p').nth(2).click(); await page.keyboard.press('End'); await page.keyboard.type('。');
+    await expect(page.getByText('節が更新されています')).toBeVisible();
+    await page.route('**/api/reviews/start?*', route => route.fulfill({ status: 500, json: { error: '再レビューを始められませんでした（テスト）' } }));
+    await page.getByRole('button', { name: '最新版で再レビュー' }).first().click();
+    await expect(page.getByRole('alert').filter({ hasText: '再レビューを始められませんでした（テスト）' })).toBeVisible();
+    await expect(page.getByText('節が更新されています')).toBeVisible();
+  } finally { await app.agent.close(); }
+});
+
+test('a start that fails after the writer moved to another section shows no error there', async ({ page }) => {
+  const app = await startApp();
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
+    let dropFirst = false;
+    // Once the writer has typed, the section list comes back without the first section, so the selection moves to the next one.
+    await page.route('**/api/reviews/sections?*', async route => {
+      const response = await route.fetch(); const data = await response.json();
+      await route.fulfill({ response, json: dropFirst ? { ...data, sections: data.sections.slice(1) } : data });
+    });
+    let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+    let reached!: () => void; const startSeen = new Promise<void>(resolve => { reached = resolve; });
+    await page.route('**/api/reviews/start?*', async route => { reached(); await gate; await route.fulfill({ status: 500, json: { error: '始められませんでした（別の節）' } }); });
+    await expect(async () => { await page.locator('.ProseMirror > h1').hover(); await page.locator('.section-review-trigger').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+    await startSeen;
+    dropFirst = true;
+    await page.locator('.ProseMirror > p').nth(2).click(); await page.keyboard.press('End'); await page.keyboard.type('。');
+    await expect(page.locator('.ProseMirror > h2')).toBeVisible();
+    await expect.poll(async () => (await app.draft()).state.markdown).toContain('こちらをじっと見ていました。。');
+    await page.waitForTimeout(500);
+    release();
+    await page.waitForTimeout(600);
+    await expect(page.getByRole('alert').filter({ hasText: '始められませんでした（別の節）' })).toHaveCount(0);
+  } finally { await app.agent.close(); }
+});
+
+test('a cancelled review stays gone after a reload and the heading trigger starts a new one', async ({ page }) => {
+  const app = await startApp({ hold: true });
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
+    await startReview(page);
+    await page.getByTestId('review-waiting').getByRole('button', { name: 'やめる' }).click();
+    await expect(page.getByTestId('review-waiting')).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
+    await expect(page.getByRole('button', { name: '最新版で再レビュー' })).toHaveCount(0);
+    expect(app.agent.posts.length).toBe(1);
+    await startReview(page);
+    await expect.poll(() => app.agent.posts.length).toBe(2);
+    await expect(page.getByTestId('review-waiting')).toBeVisible();
+  } finally { await app.agent.close(); }
+});

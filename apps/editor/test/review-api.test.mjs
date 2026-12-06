@@ -200,6 +200,8 @@ test('talk starts one continued run and only a completed answer creates a dedupl
     assert.equal(proposals.proposals[0].meta.scope, 'draft');
     const discarded = await api(`/api/reviews/${session.id}/discard?target=review-sample`, { method: 'POST', body: json({ discardAll: true }) });
     assert.equal(discarded.status, 200);
+    // The cancelled review is found by its own id too, and must read back as "no review", not as a failed one.
+    assert.equal(await (await api(`/api/reviews/session?target=review-sample&sectionId=${section.section_id}`)).json(), null);
     const retry = await api('/api/reviews/start?target=review-sample', { method: 'POST', body: json({ sectionId: section.section_id, baseRevision: draft.revision }) });
     assert.equal(retry.status, 202);
     assert.equal((await retry.json()).attempt, 3);

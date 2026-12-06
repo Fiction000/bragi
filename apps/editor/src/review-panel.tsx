@@ -42,6 +42,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const startRef = useRef<(() => Promise<void>) | null>(null);
   // Bumped by every apply and by a target switch: only the newest apply may clear the busy flag, but a stale one must never leave it set.
   const applyGen = useRef(0);
+  // One counter for every operation (start, apply, discard, talk, propose, discard-all): only the newest may clear `busy`.
+  const opGen = useRef(0);
   const applyActive = useRef(false);
   const releaseApply = () => { applyGen.current += 1; if (applyActive.current) { applyActive.current = false; busyChange.current(false); } };
   const busyChange = useRef(onApplyBusyChange);
@@ -77,7 +79,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     return () => { live = false; };
   }, [enabled, apiBase, targetId, revision]);
   useEffect(() => { if (sections.length && !sections.some(item => item.section_id === sectionId)) setSectionId(sections[0].section_id); }, [sections, sectionId]);
-  useEffect(() => { setAnswers({}); setBlocked(new Set()); setAskFor(''); setFocusedFinding(''); setError(''); }, [targetId, sectionId]);
+  useEffect(() => { setAnswers({}); setBlocked(new Set()); setAskFor(''); setFocusedFinding(''); setError(''); opGen.current += 1; setBusy(false); }, [targetId, sectionId]);
   useEffect(() => { setSession(null); setStale(false); setBusy(false); releaseApply(); }, [targetId]);
   useEffect(() => {
     if (!enabled || !section) return;
@@ -101,7 +103,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   // Another section's review must not linger while its own lookup is out.
   useEffect(() => { setSession(current => current && section && current.section_id !== section.section_id ? null : current); }, [section?.section_id]);
   const sessionCurrent = Boolean(session && section && session.section_id === section.section_id);
-  const live = sessionCurrent ? session : null;
+  // A cancelled (discarded) review counts as no review at all, so the heading trigger can start a new one.
+  const live = sessionCurrent && session!.status !== 'discarded' ? session : null;
   const running = Boolean(live && RUNNING.includes(live.status));
   useEffect(() => {
     if (!session || !RUNNING.includes(session.status)) return;
@@ -190,6 +193,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   if (!enabled || !section) return null;
   const start = async () => {
     const target = targetId, selected = section;
+    const op = ++opGen.current;
     startGen.current += 1; pendingStart.current = '';
     setError(''); setAskFor(''); setBusy(true);
     try {
@@ -204,14 +208,14 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       if (sectionResponse.revision !== saved.revision || !savedSections.some(item => item.section_id === selected.section_id)) throw new Error(t('review.sectionsChanged'));
       const started = await request('/start', { sectionId: selected.section_id, baseRevision: saved.revision });
       if (identity.current.targetId === target && identity.current.sectionId === selected.section_id) { setSession(started); setStale(false); setBlocked(new Set()); }
-    } catch (e) { if (identity.current.targetId === target) setError((e as Error).message); }
-    finally { if (identity.current.targetId === target) setBusy(false); }
+    } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected.section_id) setError((e as Error).message); }
+    finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); }
   };
   startRef.current = start;
   const apply = async (finding: Finding) => {
     const target = targetId, selected = sectionId;
     if (busy) return;
-    const gen = ++applyGen.current; applyActive.current = true; startGen.current += 1;
+    const gen = ++applyGen.current; applyActive.current = true; startGen.current += 1; const op = ++opGen.current;
     setError(''); setBusy(true); onApplyBusyChange(true);
     try {
       if (!await save()) throw new Error(t('review.saveFirstApply'));
@@ -226,29 +230,29 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       const err = e as Error & { code?: string; scope?: string };
       if (identity.current.targetId === target && identity.current.sectionId === selected) {
         if (err.code === 'stale' && err.scope === 'quote') setBlocked(current => new Set(current).add(finding.finding_id));
-        else { if (err.code === 'stale') setStale(true); setError(err.message); }
+        else if (err.code === 'stale') setStale(true); else setError(err.message);
       }
     }
-    finally { if (applyGen.current === gen) { applyActive.current = false; onApplyBusyChange(false); setBusy(false); } }
+    finally { if (applyGen.current === gen) { applyActive.current = false; onApplyBusyChange(false); } if (opGen.current === op) setBusy(false); }
   };
   const discard = async (finding: Finding, reason: string) => {
     const target = targetId, selected = sectionId, sessionId = session!.id;
     if (busy) return;
-    startGen.current += 1; setBusy(true);
+    startGen.current += 1; const op = ++opGen.current; setBusy(true);
     try { const data = await request(`/${sessionId}/discard`, { findingId: finding.finding_id, ...(reason.trim() ? { reason: reason.trim() } : {}) }); if (identity.current.targetId === target && identity.current.sectionId === selected) setSession(data); }
     catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); }
-    finally { if (identity.current.targetId === target) setBusy(false); }
+    finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); }
   };
-  const talk = async () => { if (!message.trim()) return; const target = targetId, selected = sectionId, sessionId = session!.id, text = message; startGen.current += 1; setBusy(true); setError(''); try { const data = await request(`/${sessionId}/talk`, { message: text }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setSession(data); setMessage(''); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { if (identity.current.targetId === target) setBusy(false); } };
-  const propose = async (finding: Finding) => { const answer = answers[finding.finding_id] ?? ''; const target = targetId, selected = sectionId, sessionId = session!.id; startGen.current += 1; setBusy(true); setError(''); try { await request(`/${sessionId}/propose`, { findingId: finding.finding_id, answer }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setAnswers(current => ({ ...current, [finding.finding_id]: '' })); setSession(await request(`/${sessionId}`)); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { if (identity.current.targetId === target) setBusy(false); } };
+  const talk = async () => { if (!message.trim()) return; const target = targetId, selected = sectionId, sessionId = session!.id, text = message; startGen.current += 1; const op = ++opGen.current; setBusy(true); setError(''); try { const data = await request(`/${sessionId}/talk`, { message: text }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setSession(data); setMessage(''); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); } };
+  const propose = async (finding: Finding) => { const answer = answers[finding.finding_id] ?? ''; const target = targetId, selected = sectionId, sessionId = session!.id; startGen.current += 1; const op = ++opGen.current; setBusy(true); setError(''); try { await request(`/${sessionId}/propose`, { findingId: finding.finding_id, answer }); if (identity.current.targetId === target && identity.current.sectionId === selected) { setAnswers(current => ({ ...current, [finding.finding_id]: '' })); setSession(await request(`/${sessionId}`)); } } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); } finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); } };
   const discardAll = async () => {
     const target = targetId, selected = sectionId, sessionId = session!.id;
-    startGen.current += 1; setBusy(true); setError('');
+    startGen.current += 1; const op = ++opGen.current; setBusy(true); setError('');
     try {
       await request(`/${sessionId}/discard`, { discardAll: true });
       if (identity.current.targetId === target && identity.current.sectionId === selected) { setSession(null); setStale(false); }
     } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); }
-    finally { if (identity.current.targetId === target) setBusy(false); }
+    finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); }
   };
   const notice = handledNotice && createPortal(<p className="review-handled-notice" role="status">{t('review.allHandled')}</p>, document.body);
   const startedAt = Date.parse(live?.startedAt ?? live?.createdAt ?? '') || now;
@@ -273,7 +277,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       }
       return <ProposalPill key={finding.finding_id} finding={finding} index={index} onOpen={() => focusFinding(finding.finding_id)} />;
     })}
-    {error && !stale && <p className="review-error" role="alert">{error}</p>}
+    {error && <p className="review-error" role="alert">{error}</p>}
   </div>;
   return <>{notice}{cluster && hostKey && createPortal(cluster, reviewHost(hostKey))}</>;
 }

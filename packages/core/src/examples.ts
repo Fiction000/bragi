@@ -35,6 +35,7 @@ export const exampleMetaSchema = z
     if (d.scope !== 'medium' && d.medium) ctx.addIssue({ code: 'custom', path: ['medium'], message: 'medium only goes with scope=medium' });
     if (d.scope !== 'draft' && d.draft) ctx.addIssue({ code: 'custom', path: ['draft'], message: 'draft only goes with scope=draft' });
     if (d.status === 'retired' && !d.retired_at) ctx.addIssue({ code: 'custom', path: ['retired_at'], message: 'a retired example needs retired_at' });
+    if (d.status === 'active' && d.retired_at) ctx.addIssue({ code: 'custom', path: ['retired_at'], message: 'an active example has no retired_at' });
   });
 
 export type ExampleMeta = z.output<typeof exampleMetaSchema>;
@@ -212,13 +213,18 @@ async function replaceFrontmatter(file: string, raw: string, edit: (frontmatter:
   const example = parseExample(next, file); // what is written must read back
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`);
   await fs.writeFile(tmp, next, { flag: 'wx' });
-  await fs.rename(tmp, file);
+  try {
+    await fs.rename(tmp, file);
+  } finally {
+    await fs.rm(tmp, { force: true });
+  }
   return example;
 }
 
 const ACTIVE_LINE = /^status: active[ \t]*$/m;
 const RETIRED_LINE = /^status: retired[ \t]*$/m;
-const RETIRED_AT_LINE = /\r?\nretired_at:[^\r\n]*/;
+// Under the status line (where retire puts it), or, in a file edited by hand, the first line of the frontmatter.
+const RETIRED_AT_LINE = /^retired_at:[^\r\n]*\r?\n|\r?\nretired_at:[^\r\n]*/;
 
 /** Retire = `status: active` -> `status: retired` plus a `retired_at` line under it. Everything else stays byte for byte. */
 export async function retireExample(dir: string, id: string, at: string): Promise<Example> {

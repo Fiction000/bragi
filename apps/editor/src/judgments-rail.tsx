@@ -9,23 +9,30 @@ import { railStatus, type RailProposal } from './judgment-rail.mjs';
 import './judgments-rail.css';
 
 export type ActiveJudgment = { id: string; scope: string; statement: string };
+export type ActiveExample = { id: string; scope: string; before: string; after: string; why: string | null };
+/** What is in force for one article: its decisions, and with golden examples on, its examples and the slug they are filed under. */
+export type ActiveBrief = { decisions: ActiveJudgment[]; examples: ActiveExample[]; draft: string | null };
 export type RailState = { waiting: boolean; proposals: RailProposal[] };
 export const NO_RAIL_STATE: RailState = { waiting: false, proposals: [] };
+const NO_BRIEF: ActiveBrief = { decisions: [], examples: [], draft: null };
 
 /** The judgments in force for one article. Empty while loading, when there is no ledger, and when the read fails: the margin then stays out of the way. */
-export function useActiveJudgments(apiBase: string, targetId: string): ActiveJudgment[] {
-  const [items, setItems] = useState<ActiveJudgment[]>([]);
+export function useActiveJudgments(apiBase: string, targetId: string): ActiveBrief {
+  const [brief, setBrief] = useState<ActiveBrief>(NO_BRIEF);
   useEffect(() => {
     let live = true;
-    setItems([]);
+    setBrief(NO_BRIEF);
     if (!targetId) return () => { live = false; };
     fetch(`${apiBase}/api/drafts/${encodeURIComponent(targetId)}/active-judgments`)
       .then(response => (response.ok ? response.json() : Promise.reject()))
-      .then(body => { if (live && Array.isArray(body.decisions)) setItems(body.decisions); })
+      .then(body => {
+        if (!live || !Array.isArray(body.decisions)) return;
+        setBrief({ decisions: body.decisions, examples: Array.isArray(body.examples) ? body.examples : [], draft: typeof body.draft === 'string' ? body.draft : null });
+      })
       .catch(() => {});
     return () => { live = false; };
   }, [apiBase, targetId]);
-  return items;
+  return brief;
 }
 
 type Link = { linked?: number[]; onLink?: (numbers: number[] | null) => void };
@@ -49,20 +56,47 @@ function LedgerLink({ onLedger }: { onLedger?: () => void }) {
   return <a className="judgments-ledger" href="/#/ledger" onClick={open}>{t('rail.ledger')}</a>;
 }
 
+const SHOWN_EXAMPLES = 4;
+const clip = (text: string, max = 36) => { const one = text.replace(/\s+/g, ' ').trim(); return one.length > max ? `${one.slice(0, max)}…` : one; };
+
+// The golden examples the agent is handed for this article, under the decisions: a few short Before → After lines, each a
+// way into the Judgments tab's examples view.
+function Examples({ examples, onExamples }: { examples: ActiveExample[]; onExamples?: () => void }) {
+  if (!examples.length) return null;
+  const open = (event: MouseEvent<HTMLAnchorElement>) => { if (!onExamples || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); onExamples(); };
+  const more = examples.length - SHOWN_EXAMPLES;
+  return <section className="judgments-examples" data-testid="rail-examples" aria-label={t('rail.examplesAria')}>
+    <h3 className="judgments-sub">{t('rail.examples')}<span className="judgments-count">{examples.length}</span></h3>
+    <ul className="judgments-example-list">{examples.slice(0, SHOWN_EXAMPLES).map(e => <li key={e.id} data-example-id={e.id}>
+      <a href="/#/ledger/examples" onClick={open} title={`${e.before} → ${e.after}`}>
+        {e.before ? <del>{clip(e.before)}</del> : <span className="judgments-example-tag">{t('example.added')}</span>}
+        <span className="judgments-example-arrow" aria-hidden="true">→</span>
+        {e.after ? <ins>{clip(e.after)}</ins> : <span className="judgments-example-tag">{t('example.removed')}</span>}
+      </a></li>)}</ul>
+    {more > 0 && <p className="judgments-example-more">{t('rail.examplesMore', { n: more })}</p>}
+  </section>;
+}
+
+type Shared = { items: ActiveJudgment[]; examples?: ActiveExample[]; state: RailState; onLedger?: () => void; onExamples?: () => void } & Link;
+
 /** Wide screens: a quiet column left of the text. Sticky, so it stays beside the text while scrolling. */
-export function JudgmentsRail({ items, state, onLedger, linked, onLink }: { items: ActiveJudgment[]; state: RailState; onLedger?: () => void } & Link) {
-  if (!items.length) return null;
+export function JudgmentsRail({ items, examples = [], state, onLedger, onExamples, linked, onLink }: Shared) {
+  if (!items.length && !examples.length) return null;
   return <div className="judgments-rail-slot"><aside className="judgments-rail" data-testid="judgments-rail" aria-label={t('rail.aria')}>
-    <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
-    <Rows items={items} state={state} linked={linked} onLink={onLink} />
+    {items.length > 0 && <>
+      <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
+      <Rows items={items} state={state} linked={linked} onLink={onLink} />
+    </>}
+    <Examples examples={examples} onExamples={onExamples} />
     <LedgerLink onLedger={onLedger} />
   </aside></div>;
 }
 
 /** Narrow screens: one chip in the editor bar; it opens the same list under itself. */
-export function JudgmentsChip({ items, state, onLedger, linked, onLink }: { items: ActiveJudgment[]; state: RailState; onLedger?: () => void } & Link) {
+export function JudgmentsChip({ items, examples = [], state, onLedger, onExamples, linked, onLink }: Shared) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
+  const any = items.length + examples.length;
   useEffect(() => {
     if (!open) return;
     const away = (event: Event) => { if (!box.current?.contains(event.target as Node)) setOpen(false); };
@@ -70,14 +104,19 @@ export function JudgmentsChip({ items, state, onLedger, linked, onLink }: { item
     document.addEventListener('pointerdown', away); document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape); };
   }, [open]);
-  useEffect(() => { if (!items.length) setOpen(false); }, [items.length]);
+  useEffect(() => { if (!any) setOpen(false); }, [any]);
   useEffect(() => { if (!open) onLink?.(null); }, [open, onLink]);
-  if (!items.length) return null;
+  if (!any) return null;
+  // The chip counts decisions as before; an article with examples but no decisions names the examples instead.
+  const label = items.length ? t('rail.chip', { n: items.length }) : t('rail.chipExamples', { n: examples.length });
   return <span className="judgments-chip-box" ref={box}>
-    <button type="button" className="judgments-chip" data-testid="judgments-chip" data-count={items.length} aria-expanded={open} aria-label={t('rail.chipAria', { n: items.length })} onClick={() => setOpen(value => !value)}><ThreeStrings height={12} /><span className="judgments-chip-label">{t('rail.chip', { n: items.length })}</span></button>
+    <button type="button" className="judgments-chip" data-testid="judgments-chip" data-count={items.length || examples.length} aria-expanded={open} aria-label={items.length ? t('rail.chipAria', { n: items.length }) : label} onClick={() => setOpen(value => !value)}><ThreeStrings height={12} /><span className="judgments-chip-label">{label}</span></button>
     {open && <section className="judgments-pop" data-testid="judgments-pop" aria-label={t('rail.aria')}>
-      <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
-      <Rows items={items} state={state} linked={linked} onLink={onLink} />
+      {items.length > 0 && <>
+        <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
+        <Rows items={items} state={state} linked={linked} onLink={onLink} />
+      </>}
+      <Examples examples={examples} onExamples={onExamples ? () => { setOpen(false); onExamples(); } : undefined} />
       <LedgerLink onLedger={onLedger} />
     </section>}
   </span>;

@@ -331,6 +331,22 @@ test('a draft changed only through review decisions still distils: a rejected pr
   } finally { await t.close(); }
 });
 
+test('adopting keeps every good evidence pair as an example even when one pair cannot be kept', async () => {
+  const t = await setup({ distill: async () => JSON.stringify(answer) });
+  try {
+    assert.equal((await t.finish()).status, 200);
+    const j = await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    const file = path.join(runDirOf(t), '05_final/editor/editing-v1/judgments.json');
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    // The first pair differs only in its line endings, so the example schema refuses it as "the same"; the second is a real edit.
+    saved.candidates[0].evidence = [{ id: 'E00', before: 'あ\r\nい', after: 'あ\nい' }, { id: 'E01', before: '前の文。', after: '後の文。' }];
+    await writeFile(file, JSON.stringify(saved));
+    const ad = await (await t.api('/api/proposals/adopt', { method: 'POST', body: JSON.stringify({ id: j.candidates[0].proposalId }) })).json();
+    assert.deepEqual(ad.examples.map(e => [e.before, e.after]), [['前の文。', '後の文。']]);
+    assert.deepEqual((await list(path.join(t.led, 'examples'))).length, 1);
+  } finally { await t.close(); }
+});
+
 test('a result saved before review feedback existed reads back unchanged', async () => {
   const t = await setup({ distill: async () => '{}' });
   try {
@@ -347,6 +363,11 @@ test('GET /api/drafts/:id/active-judgments lists the decisions in force for the 
   try {
     const body = await (await t.api(t.r('/api/drafts/editing-v1/active-judgments'))).json();
     assert.deepEqual(body.decisions.map(d => [d.id, d.scope, d.statement]), [['D-2026-11-16-pages-q01', 'global', 'ページ番号を本文に書かない']]);
+    assert.deepEqual([body.examples, body.draft], [[], 'editing-sample']);
+    // A golden example kept for this article (under the slug the margin reported) is in force here, newest first with the rest.
+    const kept = await (await t.api('/api/examples', { method: 'POST', body: JSON.stringify({ before: '前の文。', after: '後の文。', why: '短く。', scope: 'draft', draft: body.draft }) })).json();
+    const after = await (await t.api(t.r('/api/drafts/editing-v1/active-judgments'))).json();
+    assert.deepEqual(after.examples, [{ id: kept.example.id, scope: 'draft', before: '前の文。', after: '後の文。', why: '短く。' }]);
   } finally { await t.close(); }
   const bare = await setup({ ledger: false });
   try { assert.deepEqual(await (await bare.api(bare.r('/api/drafts/editing-v1/active-judgments'))).json(), { decisions: [] }); } finally { await bare.close(); }

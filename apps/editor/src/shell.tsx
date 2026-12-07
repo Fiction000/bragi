@@ -14,7 +14,7 @@ const SETTINGS = { id: 'settings', label: 'shell.tab.settings', hash: '#/setting
 
 // The old pages keep working as addresses: the candidates queue now lives at the top of the Judgments tab,
 // and the agent connection lives in Settings.
-export const tabOf = (hash: string): Tab => (hash === '#/ledger' || hash === '#/proposals' ? 'ledger' : hash === '#/settings' || hash === '#/connect' ? 'settings' : 'drafts');
+export const tabOf = (hash: string): Tab => (hash === '#/ledger' || hash === '#/ledger/examples' || hash === '#/proposals' ? 'ledger' : hash === '#/settings' || hash === '#/connect' ? 'settings' : 'drafts');
 
 const Gear = () => <svg className="shell-gear" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" d="M6.7 1.5h2.6l.4 1.7 1.2.7 1.7-.5 1.3 2.2-1.3 1.2v1.4l1.3 1.2-1.3 2.2-1.7-.5-1.2.7-.4 1.7H6.7l-.4-1.7-1.2-.7-1.7.5-1.3-2.2 1.3-1.2V6.8L2.1 5.6l1.3-2.2 1.7.5 1.2-.7z" /><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>;
 

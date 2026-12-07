@@ -128,9 +128,10 @@ const MAX_KEPT_EVIDENCE = 5;
  * Best effort: anything missing or unreadable means no example, and the adoption stands either way.
  */
 export async function keepAdoptedEvidence({ draftsRoot, ledgerDir, proposal, decision }) {
+  let source, candidate, evidence;
   try {
     if (!draftsRoot || !ledgerDir) return [];
-    const source = proposal.meta.source.replace(/\s*\(title:[^)]*\)\s*$/, '');
+    source = proposal.meta.source.replace(/\s*\(title:[^)]*\)\s*$/, '');
     const m = /^drafts\/(.+)\/([^/#]+)#[A-Za-z0-9,]+$/.exec(source);
     if (!m || m[1].split('/').some(part => part === '..' || part === '.' || part === '')) return [];
     const root = await fs.realpath(draftsRoot).catch(() => path.resolve(draftsRoot));
@@ -138,25 +139,30 @@ export async function keepAdoptedEvidence({ draftsRoot, ledgerDir, proposal, dec
     const rel = path.relative(root, file);
     if (rel.startsWith('..') || path.isAbsolute(rel)) return [];
     const saved = await readJson(file);
-    const candidate = saved?.candidates?.find(c => c.proposalId === proposal.meta.id);
-    const evidence = (candidate?.evidence ?? []).filter(e => e && typeof e.before === 'string' && typeof e.after === 'string' && e.review !== 'dismissed' && e.before.trim() !== e.after.trim());
-    const d = decision.meta;
-    const slugBase = d.id.replace(/^D-\d{4}-\d{2}-\d{2}-/, '').slice(0, 70);
-    const kept = [];
-    for (const e of evidence.slice(0, MAX_KEPT_EVIDENCE)) {
+    candidate = saved?.candidates?.find(c => c.proposalId === proposal.meta.id);
+    evidence = (candidate?.evidence ?? []).filter(e => e && typeof e.before === 'string' && typeof e.after === 'string' && e.review !== 'dismissed' && e.before.trim() !== e.after.trim());
+  } catch (error) {
+    console.error('judgments: could not read the evidence to keep as examples', error);
+    return [];
+  }
+  const d = decision.meta;
+  const slugBase = d.id.replace(/^D-\d{4}-\d{2}-\d{2}-/, '').slice(0, 70);
+  const kept = [];
+  // One bad pair is skipped; the others, and the examples already written, still count.
+  for (const [i, e] of evidence.slice(0, MAX_KEPT_EVIDENCE).entries()) {
+    try {
       const { example } = await createExample(examplesDirFor(ledgerDir), {
         scope: d.scope, medium: d.medium, draft: d.draft, decided_by: d.decided_by, decided_at: d.decided_at,
         source, source_title: storedTitle(proposal.meta.source), linked_decision: d.id,
         before: e.before, after: e.after, why: typeof candidate.why === 'string' ? candidate.why.slice(0, 500) : null,
-        slug: `${slugBase}-${String(e.id ?? kept.length).toLowerCase().replace(/[^a-z0-9]/g, '') || kept.length}`,
+        slug: `${slugBase}-${String(e.id ?? i).toLowerCase().replace(/[^a-z0-9]/g, '') || i}`,
       });
       kept.push(example);
+    } catch (error) {
+      console.error('judgments: could not keep one evidence pair as an example', error);
     }
-    return kept;
-  } catch (error) {
-    console.error('judgments: could not keep the evidence as examples', error);
-    return [];
   }
+  return kept;
 }
 
 export const judgmentsProposalsDir = (ledgerDir, proposalsDir) => proposalsDir ?? proposalsDirFor(ledgerDir);

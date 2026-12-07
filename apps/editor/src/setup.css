@@ -1455,3 +1455,86 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
     translate: 0 0;
   }
 }
+
+/* Wide screens as a two-page spread: the paper page holds one 600px column, centred both ways like the lockup
+   on the obsidian page. The step bar heads that column, so it moves with the content instead of sitting in the corner.
+   Auto margins centre the column when it fits and fall to zero when it does not, so a long range list scrolls from the top. */
+@media (min-width: 960px) {
+  .setup {
+    --panel: clamp(340px, 38vw, 480px);
+    --pad: clamp(36px, 5vw, 72px);
+    --pad-block: clamp(32px, 5vh, 56px);
+    --body: min(600px, calc(100vw - var(--panel) - var(--pad) * 2));
+    --gutter: calc((100vw - var(--panel) - var(--body)) / 2);
+  }
+
+  .setup-pane {
+    box-sizing: border-box;
+    padding: var(--pad-block) 0;
+  }
+
+  .setup-pane:has(> .setup-foot) {
+    padding-bottom: calc(88px + var(--pad-block));
+  }
+
+  .setup-top {
+    width: var(--body);
+    margin: auto auto 0;
+    padding: 0;
+  }
+
+  .setup-body {
+    width: var(--body);
+    margin: 0 auto auto;
+    padding: var(--space-6) 0 0;
+  }
+
+  .setup-foot {
+    padding: 0 var(--gutter);
+  }
+
+  .setup-cards.setup-sources {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .setup-sources .setup-card-kind {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    row-gap: var(--space-3);
+    padding: var(--space-4);
+  }
+
+  .setup-sources .setup-opens {
+    white-space: normal;
+  }
+
+  .setup-check {
+    top: var(--space-4);
+    margin-top: 0;
+  }
+
+  html[data-desktop-platform="darwin"] .setup-pane::before {
+    content: '';
+    position: fixed;
+    top: 0;
+    left: var(--panel);
+    right: 0;
+    height: 48px;
+    z-index: 3;
+    -webkit-app-region: drag;
+  }
+}
+
+.setup-pick-bar {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.setup-pick-count {
+  margin-right: auto;
+  color: var(--ink-muted);
+}

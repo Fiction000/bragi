@@ -19,7 +19,8 @@ import { BrandHome } from './shell';
 import { FinishDiff } from './finish-diff';
 import { pickNextDraft } from './finish-summary.mjs';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
-import { buildMultiTransaction, inlineMultiRange, inlineRequestRange, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, locateInlineQuote, parseReplacementContent } from './inline-request.mjs';
+import { buildMultiTransaction, deleteInlineRange, inlineAnswer, inlineMultiRange, inlineRequestRange, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, locateInlineQuote, parseReplacementContent, type InlineAnswer } from './inline-request.mjs';
+import { agentErrorText } from './agent-error';
 import { charDiff, compactSegments } from './finish-summary.mjs';
 import ReviewPanel, { type ReviewAnchor, type ReviewView } from './review-panel';
 import { ThreeStrings } from './brand-mark';
@@ -54,7 +55,8 @@ const searchQuote = (value: string) => value.replace(/!\[([^\]]*)\]\([^)]+\)/g, 
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
 class StaleInline extends Error {}
 type InlineMulti = { from: number; to: number; paragraphs: number; spans: { from: number; to: number; markdown: string; text: string }[] };
-type InlineResult = { rows: { id: number; segments: { type: 'same' | 'del' | 'ins'; text: string }[] }[]; content: JSONContent[][]; request: string };
+// `content` holds one replacement per span for a multi-paragraph answer; null removes that span.
+type InlineResult = { kind: InlineAnswer; rows: { id: number; segments: { type: 'same' | 'del' | 'ins'; text: string }[] }[]; content: (JSONContent[] | null)[]; request: string; rationale: string };
 type InlineRange = { from: number; to: number; quote: string; context_before: string; context_after: string; occurrence: number };
 const reviewAnchorKey = new PluginKey<DecorationSet>('reviewAnchors');
 const reviewAnchorMarker = Extension.create({
@@ -665,22 +667,27 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
       const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision, quote: requestedRange.quote, occurrence: requestedRange.occurrence, context_before: requestedRange.context_before, context_after: requestedRange.context_after, request: requestText }), signal: controller.signal });
       if (generation !== inlineGeneration.current) return;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(t('inline.sendFailed'));
+      if (!started.ok) throw new Error(agentErrorText((await started.json().catch(() => ({}))).error, t('inline.sendFailed')));
       const session = await started.json();
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
         const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(t('inline.resultFailed'));
+        if (!response.ok) throw new Error(agentErrorText((await response.json().catch(() => ({}))).error, t('inline.resultFailed')));
         const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(result.error || t('inline.failed'));
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result.error, t('inline.failed'), result.code));
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
         if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
         if (composing.current || editor.view.composing) continue;
         const range = locateInlineQuote(editor.state.doc, requestedRange.quote, requestedRange.occurrence, requestedRange.context_before, requestedRange.context_after);
         if (!range || editor.state.doc.textBetween(range.from, range.to, '') !== requestedRange.quote) throw new StaleInline(t('inline.sentenceEdited'));
+        const kind = inlineAnswer([requestedRange.quote], [result.replacement]);
+        if (kind !== 'rewrite') {
+          setInlineResult({ kind, request: requestText, rationale: result.rationale, content: [], rows: kind === 'delete' ? [{ id: 0, segments: [{ type: 'del', text: requestedRange.quote }] }] : [] });
+          return;
+        }
         const id = randomUUID();
         addSuggestion(editor, { id, origin: 'inline', request: requestText, base_revision: base.current, ...range, quote: requestedRange.quote, replacement: result.replacement, rationale: result.rationale, author: 'Agent', status: 'pending', created_at: new Date().toISOString(), ...(session.judgments > 0 ? { judgments: session.judgments } : {}) });
         setFocusedSuggestion(id);
@@ -719,25 +726,27 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
       const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision, spans: requested.spans.map(span => span.markdown), request: requestText }), signal: controller.signal });
       if (generation !== inlineGeneration.current) return;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(t('inline.sendFailed'));
+      if (!started.ok) throw new Error(agentErrorText((await started.json().catch(() => ({}))).error, t('inline.sendFailed')));
       const session = await started.json();
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
         const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(t('inline.resultFailed'));
+        if (!response.ok) throw new Error(agentErrorText((await response.json().catch(() => ({}))).error, t('inline.resultFailed')));
         const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(result.error || t('inline.failed'));
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result.error, t('inline.failed'), result.code));
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
         if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
         if (composing.current || editor.view.composing) continue;
-        const replacements = Array.isArray(result.spans) && result.spans.length === requested.spans.length ? result.spans.map((item: { replacement: string }) => parseReplacementContent(editor.markdown!, editor.schema, item.replacement)) : [];
-        if (!replacements.length || replacements.some((content: JSONContent[] | null) => !content)) throw new Error(t('inline.multiInvalid'));
+        const texts: string[] = Array.isArray(result.spans) && result.spans.length === requested.spans.length ? result.spans.map((item: { replacement: string }) => item.replacement) : [];
+        const replacements = texts.map(text => text === '' ? null : parseReplacementContent(editor.markdown!, editor.schema, text));
+        if (!texts.length || replacements.some((content, index) => !content && texts[index] !== '')) throw new Error(t('inline.multiInvalid'));
         const live = liveSpans();
-        if (!live || 'error' in buildMultiTransaction(editor.state, live, replacements as JSONContent[][], serializeSpan)) throw new StaleInline(t('inline.sentenceEdited'));
-        setInlineResult({ request: requestText, content: replacements as JSONContent[][], rows: requested.spans.map((span, id) => ({ id, segments: compactSegments(charDiff(span.markdown, result.spans[id].replacement)) })) });
+        if (!live || 'error' in buildMultiTransaction(editor.state, live, replacements, serializeSpan)) throw new StaleInline(t('inline.sentenceEdited'));
+        const kind = inlineAnswer(requested.spans.map(span => span.markdown), texts);
+        setInlineResult({ kind, request: requestText, rationale: result.rationale, content: replacements, rows: kind === 'advice' ? [] : requested.spans.map((span, id) => ({ id, segments: compactSegments(charDiff(span.markdown, texts[id])) })) });
         return;
       }
       throw new Error(t('inline.timedOut'));
@@ -752,14 +761,20 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
       }
     }
   };
+  // The quote a single-paragraph removal was asked for, at its mapped position, removed; stale if it no longer reads the same.
+  const singleDeletion = () => {
+    const span = editor && inlineRange ? inlineTargetSpans(editor.state)?.[0] : undefined;
+    if (!editor || !inlineRange || !span || editor.state.doc.textBetween(span.from, span.to, '') !== inlineRange.quote) return { error: 'stale' as const };
+    return deleteInlineRange(editor.state.tr, span.from, span.to);
+  };
   const acceptInlineResult = () => {
     if (!editor || editor.isDestroyed || !inlineResult || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing) return;
-    const live = liveSpans();
-    const tr = live ? buildMultiTransaction(editor.state, live, inlineResult.content, serializeSpan) : { error: 'stale' as const };
+    const live = inlineMulti ? liveSpans() : null;
+    const tr = !inlineMulti ? singleDeletion() : live ? buildMultiTransaction(editor.state, live, inlineResult.content, serializeSpan) : { error: 'stale' as const };
     if ('error' in tr) { dropStaleInline(); setInlineError(t('inline.sentenceEdited')); return; }
     tr.setMeta(inlineTargetKey, { clear: true });
     editor.view.dispatch(tr);
-    setInlineMulti(undefined); setInlineResult(undefined); setInlineError(''); setInlineRequestText('');
+    setInlineMulti(undefined); setInlineRange(undefined); setInlineResult(undefined); setInlineError(''); setInlineRequestText('');
     editor.commands.focus();
   };
   const acceptSuggestionFromPanel = (id: string) => {
@@ -1107,12 +1122,17 @@ export default function App({ onBack, onOpen, onLedger, onHome }: { onBack?: () 
       <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
       {(inlineRange || inlineMulti || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !inlineComposing.current) void sendInlineRequest(); }}>
         <header><kbd className="inline-keycap">{t('inline.keycap')}</kbd>{inlineResult ? <strong className="inline-asked">{inlineResult.request}</strong> : <strong>{t('inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" aria-label={t('action.close')} onClick={cancelInlineRequest}>×</button></header>
-        {inlineRange && <p className="inline-quote"><q>{inlineRange.quote}</q></p>}
-        {inlineResult ? <div className="inline-diff" role="group" aria-label={t('inline.diffAria')}>{inlineResult.rows.map(row => <p key={row.id} className="inline-diff-row" data-testid="inline-diff-row">{row.segments.map((seg, i) => seg.type === 'del' ? <del key={i}>{seg.text}</del> : seg.type === 'ins' ? <ins key={i}>{seg.text}</ins> : <span key={i}>{seg.text}</span>)}</p>)}</div>
+        {inlineRange && inlineResult?.kind !== 'delete' && <p className="inline-quote"><q>{inlineRange.quote}</q></p>}
+        {inlineResult ? <>{inlineResult.kind !== 'rewrite' && <p className="inline-answer-label" data-testid="inline-answer-label">{t(inlineResult.kind === 'delete' ? 'inline.deleteLabel' : 'inline.adviceLabel')}</p>}
+          {inlineResult.kind !== 'advice' && <div className={`inline-diff${inlineResult.kind === 'delete' ? ' is-removal' : ''}`} role="group" aria-label={t('inline.diffAria')}>{inlineResult.rows.map(row => <p key={row.id} className="inline-diff-row" data-testid="inline-diff-row">{row.segments.map((seg, i) => seg.type === 'del' ? <del key={i}>{seg.text}</del> : seg.type === 'ins' ? <ins key={i}>{seg.text}</ins> : <span key={i}>{seg.text}</span>)}</p>)}</div>}
+          {inlineResult.rationale.trim() && <p className="inline-rationale" data-testid="inline-rationale">{inlineResult.rationale}</p>}</>
           : (inlineRange || inlineMulti) && <label>{t('inline.label')}<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} onCompositionStart={() => { inlineComposing.current = true; }} onCompositionEnd={() => { setTimeout(() => { inlineComposing.current = false; }, 50); }} onKeyDown={event => { if (event.key === 'Enter' && (inlineComposing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} placeholder={t('inline.placeholder')} disabled={inlineBusy} /></label>}
         {inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}
         {inlineBusy && <p role="status" className="inline-busy"><ThreeStrings animated height={12} />{t('inline.busy')}</p>}
-        {inlineResult ? <div className="inline-actions"><button type="button" className="btn-secondary" onClick={acceptInlineResult}>{t('action.adopt')}</button><button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button><button type="button" className="btn-quiet inline-retry" onClick={() => setInlineResult(undefined)}>{t('inline.retry')}</button></div>
+        {inlineResult ? <div className="inline-actions">{inlineResult.kind === 'advice'
+            ? <button type="button" className="btn-secondary" onClick={cancelInlineRequest}>{t('action.close')}</button>
+            : <><button type="button" className="btn-secondary" onClick={acceptInlineResult}>{t(inlineResult.kind === 'delete' ? 'inline.acceptDelete' : 'action.adopt')}</button><button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button></>}
+          <button type="button" className="btn-quiet inline-retry" onClick={() => setInlineResult(undefined)}>{t('inline.retry')}</button></div>
           : (inlineRange || inlineMulti) && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
       </form>}
       {triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <button key={`${kind}-${index}`} type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count">{reviewView!.count}</span>}</>}</button>; })}

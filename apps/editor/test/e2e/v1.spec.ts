@@ -315,15 +315,15 @@ test('14b iPad width keeps a reason note inside the page (no sideways scroll)', 
   expect((note?.x ?? 0) + (note?.width ?? 0)).toBeLessThanOrEqual(820);
 });
 
-test('17 changed paragraph uses emphasis without a colored left stripe', async () => {
+test('17 changed paragraph carries a brass margin mark beside its note', async () => {
   await page.setViewportSize({ width: 1440, height: 960 });
   const p = editor().locator('p').nth(1); await p.click(); await page.keyboard.press('End'); await page.keyboard.insertText('川の音だけが残りました。');
   await waitSaved();
   await addReasonToChanged(); await page.getByLabel('理由').fill('橋の場面に音を足した。');
   await editor().locator('p').nth(3).click(); await waitSaved();
-  const changed = await editor().locator('[data-changed="true"]').first().evaluate(el => ({ weight: getComputedStyle(el).fontWeight, before: getComputedStyle(el, '::before').backgroundColor }));
-  expect(changed.weight).toBe('500');
-  expect(changed.before).toBe('rgba(0, 0, 0, 0)');
+  const changed = await editor().locator('[data-changed="true"]').first().evaluate(el => ({ width: getComputedStyle(el, '::before').width, before: getComputedStyle(el, '::before').backgroundColor }));
+  expect(changed.width).toBe('2px');
+  expect(changed.before).toBe('rgb(139, 103, 45)');
   await expect(page.getByText('橋の場面に音を足した。')).toBeVisible();
   const noteTop = await page.locator('.note').first().evaluate(el => el.getBoundingClientRect().top);
   const paraTop = await editor().locator('[data-changed="true"]').first().evaluate(el => el.getBoundingClientRect().top);

@@ -97,7 +97,9 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     // Changing the range of a folder over 500: the top folder already chosen is the one that starts picked.
     const kept = rescope && rescope.kind === k && k === 'folder' ? found.top.find(f => rescope.folders.length > 0 && rescope.folders.every(p => p === f.path || p.startsWith(`${f.path}/`)))?.path : undefined;
     setOverPick(kept ?? null);
-    setSel(rescope && rescope.kind === k && rescope.folders.length ? rescope.folders : found.suggested[k]);
+    // A vault starts with nothing ticked, so a large one is never taken whole by default; changing the range keeps the saved one.
+    // A repository has one article folder, so its likeliest folder still starts chosen.
+    setSel(rescope && rescope.kind === k ? rescope.folders : k === 'github' ? found.suggested.github : []);
   }, [rescope]);
   const inspect = useCallback(async (path?: string): Promise<Inspect> => {
     const r = await fetch(`/api/setup/inspect${path ? `?folder=${encodeURIComponent(path)}` : ''}`);
@@ -228,7 +230,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     </>;
   };
   const footNote = () => {
-    if (step === 'scope') return kind === 'folder' && info && !info.over ? null : kind === 'folder' && info?.over && overPick === null ? <p className="setup-titles">{t('setup.over.hint')}</p> : previewLine();
+    if (step === 'scope') return kind === 'folder' && info && !info.over ? null : kind === 'folder' && info?.over && overPick === null ? <p className="setup-titles">{t('setup.over.hint')}</p> : kind !== 'folder' && info && sel.length === 0 ? <p className="setup-titles">{t('setup.pick.hint')}</p> : previewLine();
     if (step === 'agent') return <p className="setup-summary">{sample ? t('setup.summary.sample', { path: '~/Documents/Bragi' }) : t('setup.summary', { kind: kindName, name: info?.name ?? '', n: chosenCount })}</p>;
     return null;
   };
@@ -306,6 +308,11 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
           <table className="setup-table"><thead><tr><th>{t('setup.table.folder')}</th><th className="num">{t('setup.table.md')}</th></tr></thead>
             <tbody>{info.top.map(f => <tr key={f.path}><td><label className="setup-pick"><input type="radio" name="over" checked={overPick === f.path} onChange={() => setOverPick(f.path)} disabled={busy} /><span>{f.path}</span></label></td><td className="num">{t('setup.n', { n: f.sub })}</td></tr>)}</tbody></table>
         </>}
+        {kind === 'obsidian' && rows.length > 0 && <div className="setup-pick-bar">
+          <span className="setup-pick-count" aria-live="polite">{t('setup.pick.selected', { n: sel.length })}</span>
+          <button type="button" className="setup-link small" disabled={busy || rows.every(r => sel.includes(r.path))} onClick={() => setSel(rows.map(r => r.path))}>{t('setup.pick.all')}</button>
+          <button type="button" className="setup-link small" disabled={busy || sel.length === 0} onClick={() => setSel([])}>{t('setup.pick.none')}</button>
+        </div>}
         {kind !== 'folder' && <table className="setup-table"><thead><tr><th>{t(kind === 'github' ? 'setup.github.table' : 'setup.table.folder')}</th><th className="num">{t('setup.table.md')}</th></tr></thead>
           <tbody>{rows.map(r => <tr key={r.path} className={r.tag ? 'muted' : ''}><td><label className="setup-pick"><input type={kind === 'github' ? 'radio' : 'checkbox'} name="pick" checked={sel.includes(r.path)} onChange={() => toggle(r.path, kind === 'github')} disabled={busy} /><span>{rootLabel(r.path)}</span>
             {r.tag && <span className="setup-pill">{t(`setup.tag.${r.tag}` as MessageKey)}</span>}</label></td><td className="num">{t('setup.n', { n: r.count })}</td></tr>)}</tbody></table>}

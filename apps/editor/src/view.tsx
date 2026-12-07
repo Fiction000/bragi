@@ -211,7 +211,8 @@ const blocksOf = (editor: Editor, source: string) => {
   });
   return { source: sourceBlocks.blocks, current };
 };
-// A block is changed when its Markdown is not among the source's blocks in order (longest common subsequence).
+// A block is changed when its Markdown is not among the source's blocks in order (longest common subsequence). An
+// empty paragraph (the one the editor keeps after a last code block, say) writes nothing, so it is never changed.
 const markChanged = (editor: Editor, source: string) => {
   if (!editor.markdown) return;
   const blocks = blocksOf(editor, source);
@@ -219,7 +220,7 @@ const markChanged = (editor: Editor, source: string) => {
   const transaction = editor.state.tr;
   let index = 0;
   transaction.doc.forEach((node, position) => {
-    const shouldMark = changed.has(index++);
+    const shouldMark = changed.has(index) && blocks.current[index++] !== '';
     if ('changed' in node.attrs && node.attrs.changed !== shouldMark) transaction.setNodeMarkup(position, undefined, { ...node.attrs, changed: shouldMark });
   });
   transaction.setMeta('addToHistory', false);

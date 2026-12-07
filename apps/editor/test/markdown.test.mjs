@@ -214,3 +214,29 @@ test('list items with several paragraphs or a fence, and a fence in a list in a 
     assert.equal(write(value), source);
   }
 });
+
+test('a quote that ends in a lazy line keeps the file text, which marked misreports, and the rest stays editable', () => {
+  const source = '前\n> - 項目\n> - 次\n後\n\n本文\n';
+  assert.ok(isEditableMarkdown(manager, schema, source));
+  const value = parsed(source);
+  const kept = value.content.find(node => node.type === 'protectedBlock');
+  assert.equal(kept?.attrs.raw, '> - 項目\n> - 次\n後');
+  value.content.at(-1).content[0].text = '本文と追記';
+  assert.equal(write(value), '前\n> - 項目\n> - 次\n後\n\n本文と追記');
+});
+
+test('a task list right after a paragraph keeps the separator the file used', () => {
+  for (const source of ['前\n- [ ] 未着手\n- [x] 完了\n\n後', '前\n\n\n- [ ] 未着手\n\n\n後']) {
+    assert.ok(isEditableMarkdown(manager, schema, `${source}\n`), source);
+    assert.equal(write(parsed(source)), source);
+  }
+});
+
+test('deleting the first line of a lazy continuation does not leave a line break that ends the item', () => {
+  const value = parsed('1. 一\n2. 二\n後');
+  const item = value.content[0].content[1].content[0];
+  item.content[0].text = item.content[0].text.replace('二', '');
+  const output = write(value);
+  assert.equal(output, '1. 一\n2. 後');
+  assert.equal(write(parsed(output)), output);
+});

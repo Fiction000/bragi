@@ -355,6 +355,19 @@ function canWrap(content, index) {
   return ![content[index - 1], content[index + 1]].some(sibling => sibling?.type === 'text' && (sibling.marks ?? []).some(mark => own.includes(mark.type)));
 }
 
+// A line break left at either end of a paragraph (deleting the first line of a lazy continuation) would end the
+// block in the file, so it is not written.
+function trimBreaks(content) {
+  const trimmed = content.map((child, index) => {
+    if (child.type !== 'text') return child;
+    let text = child.text;
+    if (index === 0) text = text.replace(/^\n+/, '');
+    if (index === content.length - 1) text = text.replace(/\n+$/, '');
+    return text === child.text ? child : { ...child, text };
+  });
+  return trimmed.filter(child => child.type !== 'text' || child.text);
+}
+
 export function settleStyles(node, reread, { marker = null, inCell = false, wrap = true } = {}) {
   if (node.type === 'bulletList') {
     // Indenting an item creates a list with no marker of its own; it follows the list around it.
@@ -366,6 +379,7 @@ export function settleStyles(node, reread, { marker = null, inCell = false, wrap
   if (node.type === 'text' && node.marks?.some(mark => mark.type === 'link' && mark.attrs?.autolink)) node = spelledLink(node);
   if (node.type === 'text' && node.marks?.some(mark => mark.attrs?.outer) && node.marks.some(mark => mark.type === 'link')) return wrap ? wrapLink(node) : joinedEmphasis(node);
   if (!node.content) return node;
+  if (node.type === 'paragraph' || node.type === 'heading') node = { ...node, content: trimBreaks(node.content) };
   const content = node.content.map((child, index) => settleStyles(child, reread, { marker, inCell, wrap: child.type !== 'text' || canWrap(node.content, index) }));
   return { ...node, content: content.some(child => child.type === 'text') ? settleEscapes(readableEmphasis(content, reread), reread) : content };
 }

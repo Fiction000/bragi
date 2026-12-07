@@ -84,6 +84,32 @@ function encodeText(text, node, parentNode) {
 }
 
 const kept = (raw) => ({ type: 'protected', raw, text: raw });
+// A block's text without the blank lines around it (tiptap's task list tokenizer counts the ones before it).
+const blockText = token => (token.raw ?? '').replace(/^(?:[ \t]*\n)+/, '').replace(/\n\s*$/, '');
+
+// Each top-level block with the text between it and the block before, found in the file itself. marked (17.0.6) can
+// report a `raw` that is not the text it read (a quote that ends in a lazy line); such a block keeps the file's own
+// text, up to where the next block starts.
+function locate(tokens, text) {
+  const blocks = tokens.filter(token => token.type !== 'space');
+  const found = [];
+  let cursor = 0;
+  blocks.forEach((token, index) => {
+    const body = blockText(token);
+    let start = cursor;
+    while (start < text.length && /\s/.test(text[start]) && !text.startsWith(body, start)) start++;
+    if (text.startsWith(body, start)) {
+      found.push({ token, gap: text.slice(cursor, start) });
+      cursor = start + body.length;
+      return;
+    }
+    const next = blocks[index + 1] ? text.indexOf(blockText(blocks[index + 1]), start + 1) : -1;
+    const raw = text.slice(start, next < 0 ? text.length : next).replace(/\n\s*$/, '');
+    found.push({ token: kept(raw), gap: text.slice(cursor, start) });
+    cursor = start + raw.length;
+  });
+  return found;
+}
 
 // Wraps the editor's Markdown manager so a block that does not read back as the text the file holds stays as
 // that text. Reading is per top-level block: one block's syntax never costs the rest of the article.
@@ -110,15 +136,10 @@ export function shieldManager(manager) {
     manager.activeParseLexer = lexer;
     try {
       const content = [];
-      let gap = '';
-      for (const token of lexer.lex(markdown)) {
-        if (token.type === 'space') { gap += token.raw ?? ''; continue; }
-        const raw = token.raw ?? '';
+      for (const { token, gap } of locate(lexer.lex(markdown), markdown.replace(/\r\n?/g, '\n'))) {
         const nodes = manager.parseTokens([holds(token)]);
         if (nodes[0] && gap !== (content.length ? BLANK_LINE : '')) nodes[0] = { ...nodes[0], attrs: { ...nodes[0].attrs, gap } };
         content.push(...nodes);
-        const end = raw.search(/\n\s*$/);
-        gap = end < 0 ? '' : raw.slice(end);
       }
       return { type: 'doc', content };
     } finally {

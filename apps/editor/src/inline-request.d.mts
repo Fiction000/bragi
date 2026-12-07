@@ -12,7 +12,10 @@ export type InlineMultiRange = { multi: true; from: number; to: number; paragrap
 export const MAX_INLINE_PARAGRAPHS: number;
 export function inlineMultiRange(state: Pick<EditorState, 'doc' | 'selection'>, serialize: (content: JSONContent[]) => string): InlineMultiRange | { error: string };
 export function parseReplacementContent(manager: MarkdownManager, schema: Schema, markdown: string): JSONContent[] | null;
-export function buildMultiTransaction(state: EditorState, spans: { from: number; to: number; markdown: string }[], replacements: JSONContent[][], serialize: (content: JSONContent[]) => string): Transaction | { error: 'stale' };
+export function buildMultiTransaction(state: EditorState, spans: { from: number; to: number; markdown: string }[], replacements: (JSONContent[] | null)[], serialize: (content: JSONContent[]) => string): Transaction | { error: 'stale' };
+export type InlineAnswer = 'rewrite' | 'delete' | 'advice';
+export function inlineAnswer(quotes: string[], replacements: string[]): InlineAnswer;
+export function deleteInlineRange(tr: Transaction, from: number, to: number): Transaction;
 export const inlineTargetKey: PluginKey;
 export const inlineTargetPlugin: Plugin;
 export function inlineTargetSpans(state: EditorState): { from: number; to: number }[] | null;

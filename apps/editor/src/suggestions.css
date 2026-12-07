@@ -181,6 +181,29 @@
   text-underline-offset: 4px;
 }
 
+.inline-request .inline-answer-label {
+  margin: var(--space-3) 0 0;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+  letter-spacing: 0.04em;
+}
+
+.inline-answer-label + .inline-diff {
+  margin-top: var(--space-2);
+}
+
+.inline-diff.is-removal del {
+  text-decoration-color: var(--ink-muted);
+  text-decoration-thickness: 1px;
+}
+
+.inline-request .inline-rationale {
+  margin: var(--space-3) 0 0;
+  font: var(--text-base)/1.75 var(--font-serif);
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
 .inline-actions {
   display: flex;
   align-items: center;

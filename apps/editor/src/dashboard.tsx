@@ -6,7 +6,7 @@ import { t, getLang, localeTag, tLabel, type MessageKey } from './i18n';
 import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
-import { EMPTY_QUERY, PAGE, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusOf, type ListQuery, type SortKey } from './drafts-view';
+import { EMPTY_QUERY, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusOf, type ListQuery, type SortKey } from './drafts-view';
 
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
 type Gate = { verdict: 'MERGE_OK' | 'NEEDS_AUTHOR' | 'MANUAL_CHECK' | 'BLOCKED'; headSha: string | null; stale: boolean; at: string; url: string | null };
@@ -72,7 +72,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || !findRef.current) return;
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || !findRef.current || document.querySelector('[aria-modal="true"], dialog[open]')) return;
       e.preventDefault();
       findRef.current.focus();
     };
@@ -156,8 +156,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
   const folders = folderCounts(shown);
   const states = scan.plain ? { editing: live.filter(d => statusOf(d) === 'editing').length, finished: live.filter(d => statusOf(d) === 'finished').length } : null;
   const pills = Boolean(states && (states.editing > 0 || states.finished > 0));
-  // A filter only holds while its control is on screen; without the toolbar the newest work still comes first.
-  const q: ListQuery = tools ? { ...query, folder: folders.length >= 2 ? query.folder : null, status: pills ? query.status : 'all' } : EMPTY_QUERY;
+  const q: ListQuery = effectiveQuery(query, { toolbar: tools, folders, pills });
   const narrowed = isNarrowed(q);
   const pick = (items: Draft[]) => sortDrafts(items.filter(d => matches(d, q)), q.sort);
   const published = pick(shown.filter(d => d.stage === 'published'));
@@ -228,7 +227,8 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
     {items.length ? page(id, items, true) : empty && <p className="q-empty">{empty}</p>}
   </section>;
   const clear = () => { narrow({ text: '', folder: null, status: 'all' }); findRef.current?.focus(); };
-  const toolbar: ReactNode = tools && live.length > 0 && <div className="dash-tools" role="search">
+  // Shown exactly when `q` can narrow anything, so a filter that is on always has its control and its reset on screen.
+  const toolbar: ReactNode = tools && <div className="dash-tools" role="search">
     <label className="dash-find">
       <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
       <span className="sr-only">{t('dash.find.label')}</span>
@@ -239,7 +239,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
     </label>
     {folders.length >= 2 && <label className="dash-folder">
       <span className="sr-only">{t('dash.find.folder')}</span>
-      <select value={query.folder === null ? '*' : `f:${query.folder}`} onChange={e => narrow({ folder: e.target.value === '*' ? null : e.target.value.slice(2) })}>
+      <select value={q.folder === null ? '*' : `f:${q.folder}`} onChange={e => narrow({ folder: e.target.value === '*' ? null : e.target.value.slice(2) })}>
         <option value="*">{t('dash.find.allFolders', { n: shown.length })}</option>
         {folders.map(f => <option key={f.folder} value={`f:${f.folder}`}>{t('dash.find.folderOption', { folder: folderLabel(f.folder), n: f.n })}</option>)}
       </select>
@@ -284,10 +284,10 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
     {candidates && scan.drafts.length > 0 && <CandidateQueue variant="banner" active={active} titles={Object.fromEntries(scan.drafts.map(d => [d.slug, d.title]))} onChanged={onJudgmentsChanged} />}
     {toolbar}
     {scan.drafts.length === 0 ? <p className="dash-empty">{t('dash.emptyRoot', { root: scan.root })}</p> : <>
-      {live.length === 0 ? <p className="dash-empty">{t(archivedList.length ? 'dash.emptyLive' : 'dash.emptyAll')}</p> : narrowed && found === 0 ? <div className="dash-nomatch" role="status">
+      {narrowed && found === 0 ? <div className="dash-nomatch" role="status">
         <p>{t('dash.find.none')}</p>
         <button type="button" onClick={clear}>{t('dash.find.clear')}</button>
-      </div> : scan.plain ? <>
+      </div> : live.length === 0 ? <p className="dash-empty">{t(archivedList.length ? 'dash.emptyLive' : 'dash.emptyAll')}</p> : scan.plain ? <>
         {section('writing', t('dash.sectionWriting'), mine, t('dash.sectionEmpty'))}
         {rest.length > 0 && section('finished', t('dash.sectionFinished'), rest)}
       </> : <>

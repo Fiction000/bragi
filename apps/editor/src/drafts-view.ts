@@ -35,6 +35,16 @@ export function matches(d: Listed, q: ListQuery): boolean {
   return words.every(w => hay.includes(w));
 }
 
+/**
+ * The query the list actually applies. A filter holds only while its control is on screen: no toolbar, no filters; a folder
+ * that no longer holds a shown draft, or a state with no pills, falls back to all. The sort survives only with the toolbar.
+ */
+export function effectiveQuery(query: ListQuery, on: { toolbar: boolean; folders: readonly { folder: string }[]; pills: boolean }): ListQuery {
+  if (!on.toolbar) return EMPTY_QUERY;
+  const folder = query.folder !== null && on.folders.length >= 2 && on.folders.some(f => f.folder === query.folder) ? query.folder : null;
+  return { ...query, folder, status: on.pills ? query.status : 'all' };
+}
+
 export const isNarrowed = (q: ListQuery) => q.text.trim() !== '' || q.folder !== null || q.status !== 'all';
 
 /** The folders the rows sit in, with how many each holds, in name order (the top of the folder first). */

@@ -53,3 +53,14 @@ test('folder labels never show a raw path, and relative times read naturally in 
   assert.equal(relativeTime(new Date(2025, 9, 3).toISOString(), now), 'Oct 2025');
   setLang('ja');
 });
+
+test('a filter holds only while its control is on screen and its folder still exists', async () => {
+  const { effectiveQuery } = await import('../src/drafts-view.ts');
+  const folders = [{ folder: 'Blog', n: 3 }, { folder: 'Notes', n: 2 }];
+  const q = { ...EMPTY_QUERY, text: 'x', folder: 'Gone', status: 'editing' };
+  assert.deepEqual(effectiveQuery(q, { toolbar: true, folders, pills: true }), { ...q, folder: null });
+  assert.equal(effectiveQuery({ ...q, folder: 'Blog' }, { toolbar: true, folders, pills: true }).folder, 'Blog');
+  assert.equal(effectiveQuery({ ...q, folder: 'Blog' }, { toolbar: true, folders: [folders[0]], pills: true }).folder, null, 'one folder left: the select is gone');
+  assert.equal(effectiveQuery(q, { toolbar: true, folders, pills: false }).status, 'all');
+  assert.deepEqual(effectiveQuery({ ...q, sort: 'name' }, { toolbar: false, folders, pills: true }), EMPTY_QUERY);
+});

@@ -108,7 +108,7 @@ function locate(tokens, text) {
     found.push({ token: kept(raw), gap: text.slice(cursor, start) });
     cursor = start + raw.length;
   });
-  return found;
+  return { found, rest: text.slice(cursor) };
 }
 
 // Wraps the editor's Markdown manager so a block that does not read back as the text the file holds stays as
@@ -136,11 +136,14 @@ export function shieldManager(manager) {
     manager.activeParseLexer = lexer;
     try {
       const content = [];
-      for (const { token, gap } of locate(lexer.lex(markdown), markdown.replace(/\r\n?/g, '\n'))) {
+      const { found, rest } = locate(lexer.lex(markdown), markdown.replace(/\r\n?/g, '\n'));
+      for (const { token, gap } of found) {
         const nodes = manager.parseTokens([holds(token)]);
         if (nodes[0] && gap !== (content.length ? BLANK_LINE : '')) nodes[0] = { ...nodes[0], attrs: { ...nodes[0].attrs, gap } };
         content.push(...nodes);
       }
+      // A file that ends in a blank line opens with an empty last line to write on; it writes nothing.
+      if (content.length && rest.startsWith(BLANK_LINE)) content.push({ type: 'paragraph' });
       return { type: 'doc', content };
     } finally {
       manager.activeParseLexer = previous;

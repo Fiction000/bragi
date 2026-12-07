@@ -9,6 +9,9 @@ const evidence = process.env.BRAGI_EVIDENCE_DIR || path.join('test-results', 'ev
 const sources = {
   stars: '# 箇条書き\r\n\r\n本文です。\r\n\r\n* りんご\r\n* みかん\r\n  * 青いみかん\r\n\r\n***\r\n\r\n末尾の段落\r\n',
   emphasis: '# 強調\n\nこれは __大事な点__ と _補足_ です。\n\n末尾の段落\n',
+  // Blocks that touch without a blank line, as many notes apps and hand-written files have them.
+  tight: '# 詰まった記事\n本文が見出しに続く。\n- 項目\n- 次\n\n| 項目 | 値 |\n| --- | --- |\n| A | 1 |\n## 表の直後\n```sh\nnpm test\n```\n> 引用\n\n末尾の段落\n',
+  images: '# 画像\n\n![一](images/a.png)\n\n![二](images/b.png)\n\n![三](images/c.png =300x)\n\n末尾の段落\n',
   table: '# 表\n\n| 媒体 | 長さ | 備考 |\n|:-----|:----:|-----:|\n| note | 長め | 見出しを使って読みやすくする長い説明の列です |\n| X    | 短め |      |\n\n| 一月 | 二月 | 三月 | 四月 | 五月 | 六月 |\n| --- | --- | --- | --- | --- | --- |\n| 1 | 2 | 3 | 4 | 5 | 6 |\n\n末尾の段落\n',
 };
 type Id = keyof typeof sources;
@@ -137,4 +140,32 @@ test('typing in a changed table marks it, and typing a list marker in a cell sta
   await expect(editor(page).locator('.tableWrapper').first()).toHaveAttribute('data-changed', 'true');
   await expect(editor(page).locator('.tableWrapper').nth(1)).not.toHaveAttribute('data-changed', 'true');
   await expect.poll(() => saved('table')).toContain('| - x |');
+});
+
+test('blocks that touch without blank lines open editable, and a one-cell edit changes only that cell in the file', async ({ page }) => {
+  await open(page, 'tight');
+  await expect(page.locator('.unsupported')).toHaveCount(0);
+  await expect(page.locator('.protected-block')).toHaveCount(0);
+  await expect(editor(page).locator('> h1, > h2, > p, > ul, > .tableWrapper, > blockquote')).toHaveCount(7);
+  await editor(page).locator('td', { hasText: 'A' }).locator('p').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('B');
+  await settled(page);
+  await expect.poll(() => saved('tight')).toBe(sources.tight.replace('| A | 1 |', '| AB | 1 |'));
+  await expect(editor(page).locator('.tableWrapper')).toHaveAttribute('data-changed', 'true');
+  await expect(editor(page).locator('[data-changed="true"]')).toHaveCount(1);
+  await page.screenshot({ path: path.join(evidence, 'tight-adjacency-1440.png'), fullPage: true });
+});
+
+test('images on their own lines stay three images in three paragraphs, and a Zenn width is written back', async ({ page }) => {
+  await open(page, 'images');
+  const images = editor(page).getByRole('img');
+  await expect(images).toHaveCount(3);
+  const blocks = await images.evaluateAll(list => list.map(img => { const block = img.closest('.ProseMirror > *')!; return [...block.parentElement!.children].indexOf(block); }));
+  expect(blocks).toEqual([1, 2, 3]);
+  await typeAtEnd(page, 'Q');
+  await settled(page);
+  await expect.poll(() => saved('images')).toBe(sources.images.replace('末尾の段落', '末尾の段落Q'));
+  await page.reload();
+  await expect(editor(page).getByRole('img')).toHaveCount(3);
 });

@@ -243,3 +243,13 @@ test('deleting the first line of a lazy continuation does not leave a line break
   assert.equal(output, '1. 一\n2. 後');
   assert.equal(write(parsed(output)), output);
 });
+
+test('a file that ends in a blank line opens with an empty last line, which writes nothing', () => {
+  for (const [source, last] of [['本文\n\n', 'paragraph:'], ['```\nx\n```\n\n', 'paragraph:'], ['本文\n', 'paragraph:本文']]) {
+    const value = parsed(source);
+    const node = value.content.at(-1);
+    assert.equal(`${node.type}:${node.content?.[0]?.text ?? ''}`, last, source);
+    assert.equal(withFileStyle(write(value), fileStyle(source)), source);
+    assert.ok(isEditableMarkdown(manager, schema, source));
+  }
+});

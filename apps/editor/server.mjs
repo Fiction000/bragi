@@ -219,7 +219,42 @@ function imageBaseName(name) {
   return stem || 'image';
 }
 
+// Zenn articles name pictures `/images/<name>`. The file is in the article folder (the parent of editor-run-vN):
+// figures/ first, then images/, then the run's own 05_final/images/. A bare file name only: no folders, no dots.
+const SITE_IMAGE_TYPES = { ...IMAGE_TYPES, svg: 'image/svg+xml' };
+const SITE_IMAGE = /^\/images\/([^/\\\0?#]+)$/;
+
+async function siteImageFile(runDir, target, relPath) {
+  const name = SITE_IMAGE.exec(relPath)?.[1];
+  if (!name || name.startsWith('.') || !SITE_IMAGE_TYPES[path.extname(name).slice(1).toLowerCase()]) return null;
+  const roots = [];
+  if (!target.assetRoot && /^editor-run-v[1-9]\d*$/.test(path.basename(runDir))) {
+    const article = path.dirname(runDir);
+    roots.push([article, path.join(article, 'figures')], [article, path.join(article, 'images')]);
+  }
+  roots.push([target.assetRoot ?? runDir, path.join(path.dirname(target.source), 'images')]);
+  for (const [limit, dir] of roots) {
+    try {
+      const real = await fs.realpath(path.join(dir, name));
+      if (inside(await fs.realpath(limit), real) && (await fs.stat(real)).isFile()) return real;
+    } catch { /* try the next folder */ }
+  }
+  return null;
+}
+
+async function serveSiteImage(res, runDir, target, relPath) {
+  const real = await siteImageFile(runDir, target, relPath);
+  if (!real) return response(res, 404, { error: 'Not found' });
+  const ext = path.extname(relPath).slice(1).toLowerCase();
+  const bytes = await fs.readFile(real);
+  // An SVG is served only as a picture: the sandbox CSP and nosniff keep any script in it from running.
+  if (ext === 'svg' ? !/<svg[\s>]/i.test(bytes.subarray(0, 4096).toString('utf8')) : !sniffImage(bytes)) return response(res, 404, { error: 'Not found' });
+  res.writeHead(200, { 'content-type': SITE_IMAGE_TYPES[ext], 'content-length': bytes.length, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
+  return res.end(bytes);
+}
+
 async function serveAsset(res, runDir, target, relPath) {
+  if (relPath.startsWith('/images/')) return serveSiteImage(res, runDir, target, relPath);
   if (!relPath || relPath.includes('\0') || path.isAbsolute(relPath) || relPath.split('/').some(part => part === '' || part === '.')) return response(res, 404, { error: 'Not found' });
   const ext = path.extname(relPath).slice(1).toLowerCase();
   if (!IMAGE_TYPES[ext]) return response(res, 404, { error: 'Not found' });

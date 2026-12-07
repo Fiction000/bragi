@@ -4,12 +4,15 @@ import { Node, mergeAttributes } from '@tiptap/core';
 // article file, or an http(s) URL); only the editor's <img> points at a URL the browser can load.
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+// Zenn's `/images/<name>`: a site path, not a file path. The server looks for <name> in the article's own folders.
+const SITE_IMAGE = /^\/images\/[^/\\?#]+$/;
 
 // Article image sources the editor keeps: relative paths inside the draft, and http(s) URLs.
 export function isAllowedImageSrc(src) {
   if (typeof src !== 'string' || !src.trim() || /[<>\n\r]/.test(src)) return false;
   const value = src.trim();
   if (SCHEME.test(value)) return /^https?:\/\//i.test(value);
+  if (SITE_IMAGE.test(value)) return !value.split('/').pop().startsWith('.');
   if (value.startsWith('/') || value.startsWith('\\')) return false;
   return true;
 }

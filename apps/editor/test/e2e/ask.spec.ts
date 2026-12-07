@@ -31,7 +31,8 @@ const PNG = (() => {
 const BODY = '# 川沿い\n\n夕方、川沿いを歩きました。水面に空が残っていました。\n\n![川の写真](images/a.png)\n\n## 橋の下\n\n風が冷たくなりました。襟を立てて通り抜けました。\n';
 // Saved once before the page opens, so the draft has a change mark, notes and suggestions files to keep as they are.
 const EDITED = BODY.replace('襟を立てて通り抜けました。', '襟を立てて足早に通り抜けました。');
-const READONLY = '# 読むだけ\n\n夕方、川沿いを歩きました。水面に空が残っていました。\n\nunsupported syntax\n- glued list\n';
+// Read-only: a reference defined twice cannot be written back (the second one is dropped on reading).
+const READONLY = '# 読むだけ\n\n夕方、川沿いを歩きました。水面に空が残っていました。\n\n[参考]: https://example.com/a\n[参考]: https://example.com/b\n';
 const ANSWER = '## 読みどころ\n\n本文の「水面に空が残っていました」が情景を支えています。\n\n- 色がある\n- 時間がわかる\n\n> 確かめられないこと: 季節\n\n<script>window.__asked = true</script>';
 const FOLLOW = '結びは「通り抜けました」で、足取りが残ります。';
 

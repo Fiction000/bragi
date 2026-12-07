@@ -92,13 +92,15 @@ function pointerOffset(node, event) {
   if (!text || text.nodeType !== 3) return node.textContent.length;
   const range = node.ownerDocument.createRange();
   let best = text.length, distance = Infinity;
-  for (let index = 0; index < text.length; index++) {
-    range.setStart(text, index); range.setEnd(text, index + 1);
+  // One code point at a time, so the caret never lands between the two halves of a surrogate pair.
+  for (let index = 0, size; index < text.length; index += size) {
+    size = text.data.codePointAt(index) > 0xffff ? 2 : 1;
+    range.setStart(text, index); range.setEnd(text, index + size);
     for (const rect of range.getClientRects()) {
       if (event.clientY < rect.top || event.clientY > rect.bottom) continue;
-      if (event.clientX >= rect.left && event.clientX <= rect.right) return event.clientX < (rect.left + rect.right) / 2 ? index : index + 1;
+      if (event.clientX >= rect.left && event.clientX <= rect.right) return event.clientX < (rect.left + rect.right) / 2 ? index : index + size;
       const gap = Math.min(Math.abs(event.clientX - rect.left), Math.abs(event.clientX - rect.right));
-      if (gap < distance) { distance = gap; best = event.clientX < rect.left ? index : index + 1; }
+      if (gap < distance) { distance = gap; best = event.clientX < rect.left ? index : index + size; }
     }
   }
   return best;
@@ -162,6 +164,8 @@ export const isViewOnly = transaction => transaction.getMeta(suggestionKey)?.[VI
  */
 export function createSuggestionPlugin({ canOpen = () => true } = {}) {
   let current = null;
+  // The window listeners an open left behind (a drag, a double-click), dropped when the view goes.
+  const listening = new Map();
   const open = (view, id, node, event) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -173,18 +177,20 @@ export function createSuggestionPlugin({ canOpen = () => true } = {}) {
     // A press that turns into a drag selects from where it started, now in real text.
     const anchor = view.state.selection.anchor;
     const move = drag => {
-      if (!(drag.buttons & 1)) return stop();
+      if (view.isDestroyed || !(drag.buttons & 1)) return stop();
       const head = view.posAtCoords({ left: drag.clientX, top: drag.clientY });
       const size = view.state.doc.content.size;
       if (head) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, Math.min(anchor, size), Math.min(head.pos, size))));
     };
-    const stop = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', stop); };
+    const stop = () => { listening.delete(stop); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', stop); };
+    listening.set(stop, view);
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', stop);
     // The first press opened the words, so the second of a double-click lands in text the browser did not see pressed
     // twice; the word is selected here instead.
     const double = event => {
       forget();
+      if (view.isDestroyed) return;
       // Only a double-click in this editor: on these opened words, or on the editor itself, which is where the browser
       // sends it when the first press landed on the widget that opening removed.
       const target = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null;
@@ -194,13 +200,14 @@ export function createSuggestionPlugin({ canOpen = () => true } = {}) {
       const word = item && wordAt(item.current, anchor - item.from);
       if (word) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, item.from + word[0], item.from + word[1])));
     };
-    const forget = () => { clearTimeout(timer); window.removeEventListener('dblclick', double, true); };
+    const forget = () => { listening.delete(forget); clearTimeout(timer); window.removeEventListener('dblclick', double, true); };
+    listening.set(forget, view);
     const timer = setTimeout(forget, 800);
     window.addEventListener('dblclick', double, true);
   };
   return new Plugin({
     key: suggestionKey,
-    view(view) { current = view; return { destroy() { if (current === view) current = null; } }; },
+    view(view) { current = view; return { destroy() { if (current === view) current = null; for (const [release, owner] of [...listening]) if (owner === view) release(); } }; },
     state: {
       init: () => EMPTY,
       apply(tr, previous, _old, next) {

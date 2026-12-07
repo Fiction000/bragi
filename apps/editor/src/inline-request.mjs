@@ -185,11 +185,12 @@ export function requestTarget(state, serialize) {
   return { kind: 'multi', ...rest };
 }
 
-// A request over words a proposal is still waiting on (pending or opened) would rewrite them out from under it.
+// A request over words a proposal still marks (pending, opened, or invalid after an edit) would rewrite them out from
+// under it, and its answer could not be added there: the same overlap `addSuggestion` refuses.
 function overlapsProposal(state) {
   const { selection } = state;
   const range = selection.empty ? { from: selection.$from.start(), to: selection.$from.end() } : selection;
-  return suggestionsIn(state).some(item => (item.status === 'pending' || item.status === 'adopted') && item.from < range.to && item.to > range.from);
+  return suggestionsIn(state).some(item => !item.detached && item.from < range.to && item.to > range.from);
 }
 
 /** The image still at `pos` exactly as it was asked about, or null when it changed, moved or went. */

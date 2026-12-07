@@ -342,6 +342,30 @@ test('G1 deleting all of an opened proposal says it no longer applies, and undo 
   } finally { await app.close(); }
 });
 
+for (const k of [0, 1]) {
+  test(`G7 a click on the right half of a character outside the BMP (${k}) puts the caret after it, never inside its surrogate pair`, async ({ page }) => {
+    const app = await serve();
+    try {
+      await start(page, app.origin);
+      await inject(page, QUOTE, '\u{20BB7}\u{1F600} wording.');
+      // Character k is one code point, two UTF-16 units of the text.
+      const point = await page.evaluate(index => {
+        const node = document.createTreeWalker(document.querySelector('.suggestion-inserted[data-proposal-widget]')!, NodeFilter.SHOW_TEXT).nextNode()!;
+        const range = document.createRange();
+        range.setStart(node, index * 2); range.setEnd(node, index * 2 + 2);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width * 0.75, y: rect.top + rect.height / 2 };
+      }, k);
+      await page.mouse.click(point.x, point.y);
+      await expect.poll(async () => (await first(page))?.status).toBe('adopted');
+      const { from } = await first(page);
+      expect((await proposals(page)).selection.from - from).toBe((k + 1) * 2);
+      await page.keyboard.type('!');
+      expect((await first(page)).current).toBe(k ? '\u{20BB7}\u{1F600}! wording.' : '\u{20BB7}!\u{1F600} wording.');
+    } finally { await app.close(); }
+  });
+}
+
 test('G4 a decision right after typing in the opened words is its own undo step', async ({ page }) => {
   const app = await serve();
   try {

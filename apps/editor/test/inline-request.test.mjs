@@ -93,3 +93,23 @@ test('a proposal\'s marks are not formatting, and ⌘K over a pending or opened 
   const opened = locateQuote(state.doc, 'New');
   assert.equal(at(opened.from, opened.to).kind, 'error');
 });
+
+test('⌘K over a proposal whose original was edited (invalid, still marked) is refused, as a new proposal there would be', async () => {
+  const { getSchema } = await import('@tiptap/core');
+  const { createMarkdownManager, markdownExtensions } = await import('../src/markdown.mjs');
+  const { addSuggestion, createSuggestionPlugin, locateQuote, ProposalAdopted, ProposalQuote, suggestionsIn } = await import('../src/suggestions.mjs');
+  const { requestTarget } = await import('../src/inline-request.mjs');
+  const extensions = [...markdownExtensions(), ProposalQuote, ProposalAdopted];
+  const proposalSchema = getSchema(extensions);
+  const manager = createMarkdownManager(extensions);
+  let state = EditorState.create({ schema: proposalSchema, doc: proposalSchema.nodeFromJSON(manager.parse('Keep this start. Change this end.')), plugins: [createSuggestionPlugin()] });
+  const editor = { get state() { return state; }, view: { dispatch: tr => { state = state.applyTransaction(tr).state; } } };
+  addSuggestion(editor, { id: 'p', quote: 'Change this end.', replacement: 'New end.', ...locateQuote(state.doc, 'Change this end.') });
+  editor.view.dispatch(state.tr.insertText('x', locateQuote(state.doc, 'this end').from));
+  assert.deepEqual(suggestionsIn(state).map(item => [item.status, Boolean(item.detached)]), [['invalid', false]]);
+  const edited = locateQuote(state.doc, 'xthis');
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, edited.from, edited.to)));
+  assert.deepEqual(requestTarget(state, () => ''), { kind: 'error', message: 'この部分には決めていない提案があります。採るか捨ててから頼んでください。' });
+  // What the refusal prevents: an answer for these words could not be added over the invalid proposal.
+  assert.throws(() => addSuggestion(editor, { id: 'q', quote: 'xthis', replacement: 'that', ...edited }), /Overlapping suggestion/);
+});

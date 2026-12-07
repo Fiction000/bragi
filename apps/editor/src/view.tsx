@@ -220,7 +220,8 @@ const markChanged = (editor: Editor, source: string) => {
   const transaction = editor.state.tr;
   let index = 0;
   transaction.doc.forEach((node, position) => {
-    const shouldMark = changed.has(index) && blocks.current[index++] !== '';
+    const at = index++;
+    const shouldMark = changed.has(at) && blocks.current[at] !== '';
     if ('changed' in node.attrs && node.attrs.changed !== shouldMark) transaction.setNodeMarkup(position, undefined, { ...node.attrs, changed: shouldMark });
   });
   transaction.setMeta('addToHistory', false);

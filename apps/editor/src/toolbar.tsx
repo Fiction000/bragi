@@ -103,7 +103,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, t
       if (current && (selection.from < current.from || selection.to > current.to)) { rangeRef.current = null; setMenu(false); setLinkOpen(false); }
       updatePosition();
     };
-    const insideOverlay = (node: Node) => !!(menuRef.current?.contains(node) || popoverRef.current?.contains(node) || (node instanceof Element && node.closest('.writer-selection-tools, .writer-empty-plus, .writer-mobile-toolbar, .writer-insert-menu, .writer-link-popover')));
+    const insideOverlay = (node: Node) => !!(menuRef.current?.contains(node) || popoverRef.current?.contains(node) || (node instanceof Element && node.closest('.writer-selection-tools, .writer-table-tools, .writer-empty-plus, .writer-mobile-toolbar, .writer-insert-menu, .writer-link-popover')));
     const onFocusIn = (event: FocusEvent) => {
       const node = event.target as Node | null;
       if (node && (dom.contains(node) || insideOverlay(node))) return;

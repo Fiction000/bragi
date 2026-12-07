@@ -1,7 +1,7 @@
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 
 // GFM tables, written back the way the file laid them out: outer pipes and cell padding live on the row and
-// cell they belong to, and the delimiter line on the table.
+// cell they belong to, each column's delimiter on its header cell, and the delimiter line's own pipes on the table.
 
 // Splits a table line at its unescaped pipes.
 function splitLine(line) {
@@ -28,13 +28,11 @@ function padded(text, padding) {
 const alignOf = cell => (/^\s*:-+:\s*$/.test(cell) ? 'center' : /^\s*-+:\s*$/.test(cell) ? 'right' : /^\s*:-+\s*$/.test(cell) ? 'left' : null);
 const DASHES = { center: ':---:', right: '---:', left: ':---' };
 
-function delimiterLine(stored, aligns, header) {
-  if (stored) {
-    const { cells } = splitLine(stored);
-    if (cells.length === aligns.length && cells.every((cell, i) => alignOf(cell) === aligns[i])) return stored;
-  }
-  const { open, close } = header;
-  return `${open}${aligns.map(align => ` ${DASHES[align] ?? '---'} `).join('|')}${close}`;
+// A column keeps its delimiter while its alignment is the one written there, so adding or removing a column leaves
+// the other columns' delimiters as they were.
+function delimiterLine(stored, columns, header) {
+  const { open, close } = stored ? splitLine(stored) : header;
+  return `${open}${columns.map(({ align, written }) => (written != null && alignOf(written) === align ? written : ` ${DASHES[align] ?? '---'} `)).join('|')}${close}`;
 }
 
 const layoutAttribute = { default: null, rendered: false };
@@ -56,6 +54,7 @@ const StyledTable = Table.extend({
     const table = Table.config.parseMarkdown(token, helpers);
     const [header, delimiter, ...body] = token.raw.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
     const lines = [header, ...body];
+    const written = splitLine(delimiter).cells;
     return {
       ...table,
       attrs: { delimiter },
@@ -67,7 +66,7 @@ const StyledTable = Table.extend({
         const columns = row.content.length;
         const lazy = r > 0 && cells.length === 1 && !open && !close;
         const layout = { ...(lazy ? { lazy: true } : { edges: [open, close] }), ...(cells.length > columns ? { overflow: cells.slice(columns) } : {}), ...(cells.length < columns ? { cells: cells.length } : {}) };
-        return { ...row, attrs: layout, content: row.content.map((cell, c) => (cells[c] === undefined ? cell : { ...cell, attrs: { ...cell.attrs, padding: paddingOf(cells[c]) } })) };
+        return { ...row, attrs: layout, content: row.content.map((cell, c) => (cells[c] === undefined ? cell : { ...cell, attrs: { ...cell.attrs, padding: paddingOf(cells[c]), ...(r === 0 ? { delimiter: written[c] ?? null } : {}) } })) };
       }),
     };
   },
@@ -91,9 +90,9 @@ const StyledTable = Table.extend({
       const bare = cells.length < 2 || !cells[0].trim() || !cells.at(-1).trim();
       return { cells, open: edges[0] || (bare ? '|' : ''), close: edges[1] || (bare ? '|' : '') };
     });
-    const aligns = (rows[0].content ?? []).flatMap(cell => [cell.attrs?.align ?? null, ...Array((cell.attrs?.colspan ?? 1) - 1).fill(null)]);
+    const columns = (rows[0].content ?? []).flatMap(cell => [{ align: cell.attrs?.align ?? null, written: cell.attrs?.delimiter }, ...Array((cell.attrs?.colspan ?? 1) - 1).fill({ align: null })]);
     const [header, ...body] = lines.map(line => `${line.open}${line.cells.join('|')}${line.close}`);
-    return [header, delimiterLine(node.attrs?.delimiter, aligns, lines[0]), ...body].join('\n');
+    return [header, delimiterLine(node.attrs?.delimiter, columns, lines[0]), ...body].join('\n');
   },
 });
 
@@ -107,7 +106,7 @@ const Row = TableRow.extend({
 const cell = Base => Base.extend({
   content: 'paragraph',
   addAttributes() {
-    return { ...this.parent?.(), padding: layoutAttribute };
+    return { ...this.parent?.(), padding: layoutAttribute, delimiter: layoutAttribute };
   },
 });
 

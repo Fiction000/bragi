@@ -41,10 +41,13 @@ test('a line break or pipe that reaches a table cell cannot break the row', () =
   assert.equal(parsed(output).content[0].content.length, 2);
 });
 
-test('a new column gets a delimiter that matches it', () => {
+test('a new column gets a delimiter that matches it, and the other columns keep theirs', () => {
   const value = parsed('| a |\n|:-:|\n| 1 |');
   for (const row of value.content[0].content) row.content.push({ type: row.content[0].type, content: [paragraph(text('n'))] });
-  assert.equal(write(schema.nodeFromJSON(value).toJSON()), '| a | n |\n| :---: | --- |\n| 1 | n |');
+  assert.equal(write(schema.nodeFromJSON(value).toJSON()), '| a | n |\n|:-:| --- |\n| 1 | n |');
+  const removed = parsed('| 左 | 中 | 右 |\n| :-- | :-: | --: |\n| a | b | c |');
+  for (const row of removed.content[0].content) row.content.splice(1, 1);
+  assert.equal(write(schema.nodeFromJSON(removed).toJSON()), '| 左 | 右 |\n| :-- | --: |\n| a | c |');
 });
 
 test('a table row with more cells than the header keeps the extra cells', () => {

@@ -231,7 +231,7 @@ test('pending suggestion links do not navigate away from the editor', async ({ p
 });
 
 test('readonly links do not navigate away from the editor', async ({ page }) => {
-  const readonlySource = '# Read only\n\n[Open link](https://example.com/readonly)\n\nunsupported syntax\n- glued list';
+  const readonlySource = '# Read only\n\n[Open link](https://example.com/readonly)\n\n[ref]: https://example.com/a\n[ref]: https://example.com/b\n';
   await writeFile(path.join(run, '05_final/readonly.md'), readonlySource);
   await writeFile(path.join(run, 'editor-targets.json'), JSON.stringify({ targets: [
     { id: 'writer-tools', title: 'Writer tools', medium: 'Zenn', version: 'draft', source: '05_final/writer-tools.md' },

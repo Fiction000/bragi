@@ -123,7 +123,7 @@ test('undo keys defer during IME composition and are ignored in readonly mode', 
   await stop();
   await start([
     { id: 'editable-before-readonly', title: 'Editable history', medium: 'Zenn', version: 'review', source: 'editable.md', markdown: 'Editable starting text.' },
-    { id: 'readonly-after-edit', title: 'Readonly after edit', medium: 'Zenn', version: 'review', source: 'readonly.md', markdown: 'Readonly history marker.\n\nunsupported syntax\n- glued list' },
+    { id: 'readonly-after-edit', title: 'Readonly after edit', medium: 'Zenn', version: 'review', source: 'readonly.md', markdown: 'Readonly history marker.\n\n[ref]: https://example.com/a\n[ref]: https://example.com/b\n' },
   ]);
   await browser(browserFixture);
   const editable = editor().locator('p').first();
@@ -399,7 +399,7 @@ Use \`skills/list\`.
 
 test('21 readonly fixture disables bulk search and never writes article bytes', async ({ browser: browserFixture }) => {
   await stop();
-  await start('---\ntitle: Readonly Fixture\n---\nskill kept\n- glued list\n');
+  await start('---\ntitle: Readonly Fixture\n---\nskill kept\n\n[参考]: https://example.com/a\n[参考]: https://example.com/b\n');
   await browser(browserFixture);
   const original = await readFile(path.join(run, '05_final/bulk-original.md'));
   let writes = 0;

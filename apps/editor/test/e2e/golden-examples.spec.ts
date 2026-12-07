@@ -2,22 +2,28 @@
 // 修正事例 view (filter, add by hand, retire with undo), and shown in the editor's margin for the article they apply to.
 import { test, expect, type Page } from '@playwright/test';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createDecision, createExample, examplesDirFor } from '@wle/core';
 import { createEditorServer } from '../../server.mjs';
 
+const FAKE_KEY = 'e2e-fake-key';
 const SOURCE = '## TL;DR\n\n昭和の時刻表を三冊選んで読む。\n\n辞典の説明では、340路線を収めた時刻表とされています。\n\n時刻表は編んだ人の目的で中身が変わる。\n\n単一の完成年に絞ることはできません。\n';
 const answer = { candidates: [{ scope: 'medium', kind: 'phrasing', rule: '要点まとめの見出しは「TL;DR」とせず「この記事でわかること」と書く。', why: '見出しを日本語に直していた。', evidence: ['E00'] }], recurrence: [] };
 
+// What the distillation agent was asked, and what it answers (a test may swap the answer).
+const prompts: string[] = [];
+let reply: unknown = answer;
 let tmp: string, server: { close: (cb: () => void) => void; address: () => { port: number } }, origin: string, led: string;
 test.beforeEach(async () => {
+  prompts.length = 0; reply = answer;
   tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-e2e-golden-'));
   await cp(path.resolve('../../packages/core/test/fixtures/drafts'), path.join(tmp, 'drafts'), { recursive: true });
   await writeFile(path.join(tmp, 'drafts/editing-sample/editor-run/05_final/e.md'), SOURCE);
   led = path.join(tmp, 'ledger');
   await createDecision(led, { id: 'D-2026-11-16-pages-q01', scope: 'global', kind: 'phrasing', status: 'active', decided_by: '著者', decided_at: '2026-11-16', source: 'synthetic', body: 'ページ番号を本文に書かない。' });
-  server = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), port: 0, github: null, taskNotesDir: null, ledgerDir: led, distill: async () => JSON.stringify(answer) });
+  server = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), port: 0, github: null, taskNotesDir: null, ledgerDir: led, distill: async (prompt: string) => { prompts.push(prompt); return JSON.stringify(reply); } });
   origin = `http://127.0.0.1:${server.address().port}`;
 });
 test.afterEach(async () => { await new Promise<void>(r => server.close(() => r())); await rm(tmp, { recursive: true, force: true }); });
@@ -445,4 +451,104 @@ test.describe('gate round 2', () => {
     await expect(examples.locator('li')).toHaveCount(1);
     await expect(examples.locator('ins')).toHaveText('The opening line. one');
   });
+});
+
+test('E9 直してから採る: a review proposal edited in its card goes into the article and the review record, and the distillation and the kept example carry the writer\'s text', async ({ page }) => {
+  test.setTimeout(60_000);
+  const QUOTE = '時刻表は編んだ人の目的で中身が変わる。';
+  const PROPOSAL = '時刻表の中身は、編んだ人の目的で変わる。';
+  const WRITTEN = '時刻表の中身は、編んだ人の目的しだいで大きく変わる。';
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  const inputs: string[] = [];
+  const agentServer = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
+    if (req.method === 'POST' && req.url === '/v1/runs') { inputs.push(JSON.parse(Buffer.concat(chunks).toString()).input); res.writeHead(202, { 'content-type': 'application/json' }); res.end(JSON.stringify({ run_id: `e9-run-${inputs.length}`, status: 'queued' })); return; }
+    const match = req.url?.match(/^\/v1\/runs\/e9-run-(\d+)$/);
+    if (req.method === 'GET' && match) {
+      const input = inputs[Number(match[1]) - 1];
+      const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)![1], sectionSha = input.match(/section_sha=([a-f0-9]{64})/)![1];
+      const output = { findings: [{ finding_id: 'f-edit', section_id: sectionId, base_revision: sectionSha, anchor: { quote: QUOTE, occurrence: 1 }, category: 'auto', rationale: '主語を先に置きます。', proposal: PROPOSAL, decision_required: false, source_refs: [] }] };
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ run_id: `e9-run-${match[1]}`, status: 'completed', output: JSON.stringify(output) })); return;
+    }
+    if (req.method === 'GET' && req.url?.includes('/events')) { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(''); return; }
+    res.writeHead(404); res.end();
+  });
+  await new Promise<void>(resolve => agentServer.listen(0, '127.0.0.1', () => resolve()));
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${(agentServer.address() as { port: number }).port}`; process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  reply = { candidates: [{ scope: 'global', kind: 'phrasing', rule: '時刻表の説明は、中身を主語にして言い切る。', why: '提案を自分の言い回しに直して採った。', evidence: ['R00'] }], recurrence: [] };
+  const runDir = path.join(tmp, 'drafts/editing-sample/editor-run');
+  try {
+    const base = await editorBase();
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto(`${base}/`);
+    const editor = page.locator('.ProseMirror');
+    await expect(editor).toHaveAttribute('contenteditable', 'true');
+    // The writer's own edit first, so the article has history that a leaked ⌘Z would undo.
+    await editor.getByText('昭和の時刻表を三冊選んで読む。').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('今');
+    await expect(editor).toContainText('読む。今');
+    await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.locator('.section-review-trigger').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+    const card = page.locator('.review-card[data-finding-id="f-edit"]');
+    await expect(card).toBeVisible();
+    await card.getByRole('button', { name: '直してから採る' }).click();
+    const box = card.getByRole('textbox', { name: '採る文（直せます）' });
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue(PROPOSAL);
+    await expect(card.getByRole('button', { name: '案に戻す' })).toHaveAttribute('aria-pressed', 'true');
+    // The diff follows the box as the writer types, against the original sentence.
+    await box.fill(WRITTEN);
+    await expect.poll(() => card.locator('.review-diff ins').allInnerTexts().then(parts => parts.join(''))).toContain('しだい');
+    await expect.poll(() => card.locator('.review-diff ins').allInnerTexts().then(parts => parts.join(''))).toContain('大きく');
+    await expect(card.locator('.review-diff del')).not.toHaveCount(0);
+    // ⌘Z in the box undoes the box's typing; the card sits inside the editor, but the article's history is not touched.
+    await box.press('End');
+    await page.keyboard.insertText('X');
+    await expect(box).toHaveValue(`${WRITTEN}X`);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(box).toHaveValue(WRITTEN);
+    await expect(editor).toContainText('読む。今');
+    // While an IME converts, neither ⌘Enter nor Escape acts (a synthetic keydown: a test cannot hold a real conversion open).
+    let applies = 0;
+    page.on('request', request => { if (request.method() === 'POST' && request.url().includes('/apply')) applies++; });
+    await box.evaluate(el => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, isComposing: true, bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(300);
+    expect(applies).toBe(0);
+    await expect(box).toBeVisible();
+    await box.press('ControlOrMeta+Enter');
+    await expect(page.locator('[data-done-action="applied"]')).toBeVisible();
+    expect(applies).toBe(1);
+    await expect(editor).toContainText(WRITTEN);
+    await expect(editor).not.toContainText(PROPOSAL);
+    await expect(editor).toContainText('読む。今');
+    const saved = await readFile(path.join(runDir, '05_final/editor/editing-v1/nat-final.md'), 'utf8');
+    expect(saved).toContain(WRITTEN);
+    expect(saved).not.toContain(QUOTE);
+    const reviewsDir = path.join(runDir, '05_final/editor/editing-v1/reviews');
+    const record = JSON.parse(await readFile(path.join(reviewsDir, (await readdir(reviewsDir)).find(name => name.endsWith('.json'))!), 'utf8'));
+    expect(record.decisions.map((d: { findingId: string; action: string; text?: string }) => [d.findingId, d.action, d.text])).toEqual([['f-edit', 'applied', WRITTEN]]);
+
+    // Finishing distils from the writer's text, and adopting the judgment keeps that text as the example's after.
+    await page.getByRole('button', { name: '直し終えた' }).click();
+    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+    await expect.poll(() => prompts.length).toBe(1);
+    expect(prompts[0]).toContain(`[R00] 採った提案（書き手が直してから採った）\n  元の文: ${QUOTE}\n  エージェントの提案: ${PROPOSAL}\n  書き手が入れた文: ${WRITTEN}`);
+    let judgments: { status: string; candidates?: { proposalId: string; evidence: { after: string; offered?: string }[] }[] } = { status: '' };
+    await expect.poll(async () => (judgments = await (await fetch(`${base}/api/drafts/editing-v1/judgments`)).json()).status).toBe('done');
+    expect(judgments.candidates![0].evidence).toEqual([{ id: 'R00', before: QUOTE, after: WRITTEN, review: 'applied', offered: PROPOSAL }]);
+    const adopted = await (await fetch(`${origin}/api/proposals/adopt`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ id: judgments.candidates![0].proposalId }) })).json();
+    expect(adopted.examples.map((e: { before: string; after: string }) => [e.before, e.after])).toEqual([[QUOTE, WRITTEN]]);
+    const files = await exampleFiles();
+    expect(files).toHaveLength(1);
+    const kept = await readFile(path.join(examplesDirFor(led), files[0]), 'utf8');
+    expect(kept).toContain(WRITTEN);
+    expect(kept).not.toContain(PROPOSAL);
+  } finally {
+    await new Promise<void>(resolve => agentServer.close(() => resolve()));
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  }
 });

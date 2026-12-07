@@ -530,3 +530,149 @@ test('Enter does not send while the ⌘K input is composing, including right aft
     await expect.poll(() => app.posts.length).toBe(1);
   } finally { await app.close(); }
 });
+
+test('E10 直す: a multi-paragraph answer is edited row by row, refused when a row is not a paragraph, and taken as one undo step', async ({ page }) => {
+  const app = await setup(TWO_PARAGRAPHS);
+  try {
+    await page.goto(`${app.origin}/`);
+    const editor = page.locator('.ProseMirror');
+    await expect(editor).toContainText('Untouched closing paragraph.');
+    // The writer's own edit first, so the article has history that a leaked ⌘Z would undo.
+    await placeCursorAfterText(page, 'Untouched closing paragraph.');
+    await page.keyboard.type(' Kept.');
+    await expect(editor).toContainText('Untouched closing paragraph. Kept.');
+    await selectAcross(page, 'counting backwards', 'the one that must stop');
+    await page.keyboard.press('Meta+k');
+    const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+    await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く');
+    await page.getByRole('button', { name: '送る' }).click();
+    await expect.poll(() => app.posts.length).toBe(1);
+    completeSpans(app.posts, app.runs, ['counting backwards.', 'In short, the last train is the one that must stop']);
+    await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
+    await dialog.getByRole('button', { name: '直す', exact: true }).click();
+    const rows = dialog.getByTestId('inline-edit-row');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toHaveValue('counting backwards.');
+    await expect(rows.nth(1)).toHaveValue('In short, the last train is the one that must stop');
+    await expect(rows.nth(0)).toBeFocused();
+    await expect(dialog.getByRole('button', { name: '案に戻す' })).toHaveAttribute('aria-pressed', 'true');
+    const before = await editor.innerText();
+
+    // A row that is not a paragraph of inline Markdown stops the accept before the text changes.
+    await rows.nth(0).fill('# counting backwards');
+    await dialog.getByRole('button', { name: '採る' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('この形は入れられません。1 段落目を、見出しや箇条書きのない一つの段落の文にしてください。');
+    await expect(dialog).toBeVisible();
+    expect(await editor.innerText()).toBe(before);
+
+    // ⌘Z in a row undoes that row's typing only; the article keeps its own history.
+    await rows.nth(1).click();
+    await rows.nth(1).press('End');
+    await page.keyboard.insertText(' now');
+    await expect(rows.nth(1)).toHaveValue('In short, the last train is the one that must stop now');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(rows.nth(1)).toHaveValue('In short, the last train is the one that must stop');
+    await expect(editor).toContainText('Untouched closing paragraph. Kept.');
+    expect(await editor.innerText()).toBe(before);
+
+    // While an IME converts, neither ⌘Enter nor Escape acts: the rows stay open and nothing is applied.
+    // (A synthetic keydown that says so: a test cannot hold a real conversion open.)
+    await rows.nth(1).evaluate((el, args) => { el.dispatchEvent(new KeyboardEvent('keydown', { key: args[0], keyCode: 229, isComposing: true, metaKey: true, ctrlKey: true, bubbles: true, cancelable: true })); }, ['Enter']);
+    await rows.nth(1).evaluate((el, args) => { el.dispatchEvent(new KeyboardEvent('keydown', { key: args[0], keyCode: 229, isComposing: true, bubbles: true, cancelable: true })); }, ['Escape']);
+    await expect(rows).toHaveCount(2);
+    await expect(dialog).toBeVisible();
+    expect(await editor.innerText()).toBe(before);
+    // Enter is a newline in the box, never an accept.
+    await rows.nth(0).fill('counting back');
+    await rows.nth(0).press('Enter');
+    await expect(rows.nth(0)).toHaveValue('counting back\n');
+    await expect(dialog).toBeVisible();
+
+    // Fixed, then ⌘Enter takes every row through the same transaction as the agent's answer.
+    await rows.nth(0).fill('counting back, **briefly**.');
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await rows.nth(0).press('ControlOrMeta+Enter');
+    await expect(dialog).toHaveCount(0);
+    const expected = '# Sample\n\nThe last train is set by counting back, **briefly**.\n\nIn short, the last train is the one that must stop, not the one that can run.\n\nUntouched closing paragraph. Kept.\n';
+    expect(await savedMarkdown(page, app.origin)).toBe(expected);
+    await expect(editor.locator('strong', { hasText: 'briefly' })).toBeVisible();
+    // One ⌘Z takes both paragraphs back; the writer's earlier edit is a separate step and stays.
+    await editor.click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(editor).toContainText('counting backwards from the depot.');
+    await expect(editor).toContainText('In other words, the last train is the one that must stop');
+    await expect(editor).toContainText('Untouched closing paragraph. Kept.');
+    expect(await savedMarkdown(page, app.origin)).toBe(TWO_PARAGRAPHS.replace('Untouched closing paragraph.', 'Untouched closing paragraph. Kept.'));
+  } finally { await app.close(); }
+});
+
+test('E10 直す then 案に戻す: the agent\'s rows come back unedited and are taken as they were', async ({ page }) => {
+  const app = await setup(TWO_PARAGRAPHS);
+  try {
+    await page.goto(`${app.origin}/`);
+    await selectAcross(page, 'counting backwards', 'the one that must stop');
+    await page.keyboard.press('Meta+k');
+    const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+    await page.getByRole('textbox', { name: '依頼' }).fill('短く');
+    await page.getByRole('button', { name: '送る' }).click();
+    await expect.poll(() => app.posts.length).toBe(1);
+    completeSpans(app.posts, app.runs, ['counting backwards.', 'In short, the last train is the one that must stop']);
+    await dialog.getByRole('button', { name: '直す', exact: true }).click();
+    await dialog.getByTestId('inline-edit-row').nth(0).fill('# broken');
+    await dialog.getByRole('button', { name: '採る' }).click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await dialog.getByRole('button', { name: '案に戻す' }).click();
+    await expect(dialog.getByTestId('inline-edit-row')).toHaveCount(0);
+    await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await dialog.getByRole('button', { name: '採る' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await savedMarkdown(page, app.origin)).toBe('# Sample\n\nThe last train is set by counting backwards.\n\nIn short, the last train is the one that must stop, not the one that can run.\n\nUntouched closing paragraph.\n');
+  } finally { await app.close(); }
+});
+
+test('E14 直す rows: flat 1px boxes with 2px corners, no shadow and no top accent, at 1440 and 390 in light and dark', async ({ page }) => {
+  test.setTimeout(60_000);
+  const app = await setup(TWO_PARAGRAPHS);
+  const evidence = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results');
+  try {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width > 600 ? 900 : 844 });
+      await page.goto(`${app.origin}/`);
+      await selectAcross(page, 'counting backwards', 'the one that must stop');
+      await page.keyboard.press('Meta+k');
+      const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+      await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く');
+      const sent = app.posts.length;
+      await page.getByRole('button', { name: '送る' }).click();
+      await expect.poll(() => app.posts.length).toBe(sent + 1);
+      completeSpans(app.posts, app.runs, ['counting backwards.', 'In short, the last train is the one that must stop']);
+      await dialog.getByRole('button', { name: '直す', exact: true }).click();
+      await expect(dialog.getByTestId('inline-edit-row')).toHaveCount(2);
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
+        await dialog.screenshot({ path: path.join(evidence, `pr4c-inline-edit-${scheme}-${width}.png`) });
+        await page.screenshot({ path: path.join(evidence, `pr4c-inline-edit-page-${scheme}-${width}.png`) });
+        const look = await page.evaluate(() => {
+          const sides = (el: Element) => { const s = getComputedStyle(el); return { widths: [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth], colors: [s.borderTopColor, s.borderRightColor, s.borderBottomColor, s.borderLeftColor], radius: s.borderTopLeftRadius, shadow: s.boxShadow, background: s.backgroundColor }; };
+          const rows = [...document.querySelectorAll('.inline-edit-row')];
+          const card = document.querySelector('.inline-request')!;
+          return { scroll: document.documentElement.scrollWidth, viewport: innerWidth, rows: rows.map(sides), rowRight: Math.max(...rows.map(r => r.getBoundingClientRect().right)), cardRight: card.getBoundingClientRect().right, card: sides(card), surface: getComputedStyle(document.documentElement).getPropertyValue('--surface').trim() };
+        });
+        expect(look.scroll).toBeLessThanOrEqual(look.viewport);
+        expect(look.rowRight).toBeLessThanOrEqual(look.cardRight);
+        for (const row of look.rows) {
+          expect(row.widths).toEqual(['1px', '1px', '1px', '1px']);
+          expect(new Set(row.colors).size).toBe(1);
+          expect(row.radius).toBe('2px');
+          expect(row.shadow).toBe('none');
+        }
+        // The card has no coloured band on its top edge either.
+        expect(look.card.widths[0]).toBe(look.card.widths[2]);
+        expect(look.card.colors[0]).toBe(look.card.colors[2]);
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+  } finally { await app.close(); }
+});

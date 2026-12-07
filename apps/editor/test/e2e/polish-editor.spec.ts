@@ -117,7 +117,7 @@ test.describe('B-1 cards', () => {
       await expect(page.locator('[data-pill-finding-id="f1"]')).toBeVisible();
 
       // Accept ②: its line says so at once, the card folds away, and the new words carry the brass wash for a moment.
-      await card(page, 'f2').getByRole('button', { name: '採る' }).click();
+      await card(page, 'f2').getByRole('button', { name: '採る', exact: true }).click();
       await expect(page.locator('[data-done-action="applied"]')).toContainText('採りました');
       await expect(page.locator('.ProseMirror .review-settled')).toHaveText('何時に止まるかだ。');
       await expect(page.locator('.ProseMirror .review-settled')).toHaveCount(0);
@@ -146,7 +146,7 @@ test.describe('B-1 cards', () => {
     await page.goto(app.editor);
     await startReview(page);
     await expect(card(page, 'f1')).toBeVisible();
-    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await card(page, 'f1').getByRole('button', { name: '採る', exact: true }).click();
     await expect(page.locator('[data-done-action="applied"]')).toBeVisible();
     await expect(page.locator('.review-card-ghost')).toHaveCount(0);
     await expect(card(page, 'f2')).toBeVisible();
@@ -211,7 +211,7 @@ test.describe('decisions rail and cards', () => {
     await expect(rail.locator(`li[data-decision-id="${DRAFT}"]`)).not.toHaveClass(/is-linked/);
     await page.locator('.ProseMirror > h1').hover();
     await expect(cited).not.toHaveClass(/is-linked/);
-    await first.getByRole('button', { name: '採る' }).focus();
+    await first.getByRole('button', { name: '採る', exact: true }).focus();
     await expect(cited).toHaveClass(/is-linked/);
     await cited.focus();
     await expect(first).toHaveClass(/is-linked/);
@@ -274,7 +274,7 @@ test.describe('⌘K', () => {
     const after = await dialog.boundingBox();
     expect(after!.x).toBe(anchored!.x);
     expect(after!.y).toBe(anchored!.y);
-    const adopt = dialog.getByRole('button', { name: '採る' });
+    const adopt = dialog.getByRole('button', { name: '採る', exact: true });
     await adopt.focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
@@ -321,7 +321,7 @@ test.describe('finish screen', () => {
         await toggle.click();
         await expect(judgment.locator('.judgment-pair')).toHaveCount(0);
 
-        await judgment.getByRole('button', { name: '採る' }).click();
+        await judgment.getByRole('button', { name: '採る', exact: true }).click();
         await expect(judgment.getByText(/台帳に入れました/)).toBeVisible();
         await expect(judgment).toHaveClass(/is-adopted/);
         const check = judgment.locator('.judgment-check path');

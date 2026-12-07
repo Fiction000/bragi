@@ -5,8 +5,11 @@
 import { KINDS } from './ledger.ts';
 
 export type EditPair = { id: string; before: string; after: string };
-/** One review proposal the writer decided on: taken as it was, or set aside (with the writer's own reason when they gave one). */
-export type ReviewFeedback = { id: string; status: 'applied' | 'dismissed'; quote: string; proposal: string; rationale: string; reason?: string };
+/**
+ * One review proposal the writer decided on: taken (as it was, or with `written`, their own edit of it), or set aside
+ * (with the writer's own reason when they gave one).
+ */
+export type ReviewFeedback = { id: string; status: 'applied' | 'dismissed'; quote: string; proposal: string; written?: string; rationale: string; reason?: string };
 export type KnownJudgment = { id: string; status: string; scope: string; medium?: string | null; body: string };
 export type DistilledCandidate = { scope: 'medium' | 'global'; kind: (typeof KINDS)[number]; rule: string; why: string; evidence: string[] };
 export type DistilledRecurrence = { id: string; evidence: string[] };
@@ -77,11 +80,14 @@ const oneLine = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().
 /** The writer's answers to the section review, told apart so a set-aside proposal is never read as something the writer wanted. */
 function reviewBlock(reviews: ReviewFeedback[]): string {
   if (!reviews.length) return '';
-  const lines = reviews.map(r => r.status === 'applied'
+  const lines = reviews.map(r => r.status === 'applied' && r.written !== undefined
+    ? `[${r.id}] 採った提案（書き手が直してから採った）\n  元の文: ${oneLine(r.quote, 300)}\n  エージェントの提案: ${oneLine(r.proposal, 300)}\n  書き手が入れた文: ${oneLine(r.written, 300)}\n  提案の理由: ${oneLine(r.rationale, 200)}`
+    : r.status === 'applied'
     ? `[${r.id}] 採った提案（本文に反映済み）\n  元の文: ${oneLine(r.quote, 300)}\n  提案: ${oneLine(r.proposal, 300)}\n  提案の理由: ${oneLine(r.rationale, 200)}`
     : `[${r.id}] 却下した提案（本文には入っていない。書き手が望んだ案ではない）\n  元の文: ${oneLine(r.quote, 300)}\n  却下された提案: ${oneLine(r.proposal, 300)}\n  提案の理由: ${oneLine(r.rationale, 200)}\n  書き手が見送った理由: ${r.reason ? oneLine(r.reason, 300) : '（書かれていない）'}`);
   return `書き手が節レビューの提案に出した答え:
 - 「採った提案」は書き手が選んだ直しで、下の「直し」にも入っています。
+- 「書き手が直してから採った」提案は、「書き手が入れた文」が書き手の判断です。エージェントの提案のうち書き手が書き換えた部分は、書き手が選ばなかった言い回しです。それを方針にしてはいけません。
 - 「却下した提案」は書き手が選ばなかった案です。その案どおりに書くことを方針にしてはいけません。書き手の理由が書いてあれば、その理由が書き手の判断です。理由がなければ、それだけで方針は決めず、却下されたという事実として扱ってください。
 - 根拠にしてよいのは、はっきり読み取れる方針だけです。使うときは evidence に [R00] のような id を入れてください。
 

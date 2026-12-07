@@ -223,7 +223,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); }
   };
   startRef.current = start;
-  const apply = async (finding: Finding) => {
+  // `text`: the writer's edit of the proposal, sent only when it differs; the server puts it in place of the quote.
+  const apply = async (finding: Finding, text?: string) => {
     const target = targetId, selected = sectionId;
     if (busy) return;
     const gen = ++applyGen.current; applyActive.current = true; startGen.current += 1; const op = ++opGen.current;
@@ -231,12 +232,12 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     try {
       if (!await save()) throw new Error(t('review.saveFirstApply'));
       if (identity.current.targetId !== target || identity.current.sectionId !== selected) return;
-      const result = await request(`/${session!.id}/apply`, { findingId: finding.finding_id });
+      const result = await request(`/${session!.id}/apply`, { findingId: finding.finding_id, ...(text !== undefined ? { text } : {}) });
       // The text was changed on the server even if the writer moved to another section meanwhile; only another draft discards it.
       if (identity.current.targetId !== target) return;
       startGen.current += 1;
       if (identity.current.sectionId === selected && result.session?.id === session!.id) { setSession(result.session); setStale(Boolean(result.stale)); }
-      onApplied(result.markdown, result.revision, finding);
+      onApplied(result.markdown, result.revision, text !== undefined ? { ...finding, proposal: text } : finding);
     } catch (e) {
       const err = e as Error & { code?: string; scope?: string };
       if (identity.current.targetId === target && identity.current.sectionId === selected) {
@@ -282,7 +283,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
       // The open card folds away in place when it is decided or another proposal is opened; the pill or the done line takes its room.
       return <Fragment key={finding.finding_id}>
         <Fold key={`${live?.id}:${finding.finding_id}`} open={isActive}>
-          <ProposalCard nodeRef={node => { if (node) findingNodes.current.set(finding.finding_id, node); else findingNodes.current.delete(finding.finding_id); }} finding={finding} index={index} total={findings.length} position={index + 1} sectionContent={live?.section_content ?? ''} judgments={judgments} busy={busy} notice={blocked.has(finding.finding_id) ? t('review.targetChanged') : ''} focused={focusedFinding === finding.finding_id} ghost={!isActive} linked={linked.includes(index + 1)} onLink={onLink} onAdopt={() => void apply(finding)} onSkip={reason => void discard(finding, reason)} onAsk={() => { setAskFor(current => current === finding.finding_id ? '' : finding.finding_id); }}>
+          <ProposalCard nodeRef={node => { if (node) findingNodes.current.set(finding.finding_id, node); else findingNodes.current.delete(finding.finding_id); }} finding={finding} index={index} total={findings.length} position={index + 1} sectionContent={live?.section_content ?? ''} judgments={judgments} busy={busy} notice={blocked.has(finding.finding_id) ? t('review.targetChanged') : ''} focused={focusedFinding === finding.finding_id} ghost={!isActive} linked={linked.includes(index + 1)} onLink={onLink} onAdopt={text => void apply(finding, text)} onSkip={reason => void discard(finding, reason)} onAsk={() => { setAskFor(current => current === finding.finding_id ? '' : finding.finding_id); }}>
             {askFor === finding.finding_id && <div className="review-chat"><textarea id="review-message" aria-label={t('review.talk')} value={message} onChange={event => setMessage(event.target.value)} /><button type="button" className="review-btn review-btn-secondary" disabled={busy || !message.trim()} onClick={() => void talk()}>{t('action.send')}</button></div>}
             {(live?.turns ?? []).map((turn, turnIndex) => <p className="review-turn" key={turnIndex}>{t('review.you', { message: turn.message })}</p>)}
             {finding.decision_required && answered && <div className="review-answer"><label htmlFor={`review-answer-${index}`}>{t('review.answerLabel')}</label><textarea id={`review-answer-${index}`} value={answers[finding.finding_id] ?? ''} onChange={event => setAnswers(current => ({ ...current, [finding.finding_id]: event.target.value }))} /><button type="button" className="review-btn review-btn-secondary" disabled={busy || !(answers[finding.finding_id] ?? '').trim()} onClick={() => void propose(finding)}>{t('review.makeProposal')}</button></div>}

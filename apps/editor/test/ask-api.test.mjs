@@ -343,6 +343,32 @@ test(`at most ${MAX_ASKS} questions are held, and each is dropped 30 minutes aft
   }
 });
 
+test('questions arriving together cannot pass the cap, and a question the agent never took leaves no thread behind', async () => {
+  const calls = [];
+  const agent = await fakeRunsServer(calls);
+  const saved = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
+  for (const key of ENV_KEYS) delete process.env[key];
+  Object.assign(process.env, agent.env);
+  try {
+    const body = { target: 'd', revision: 'r1', scope: { kind: 'article' }, question: 'q' };
+    const store = createAskStore({ max: 2 });
+    assert.equal((await directCall(store, body)).status, 202);
+    // Three at once while one place is left: each passes the first check before any is stored.
+    const together = await Promise.all([directCall(store, body), directCall(store, body), directCall(store, body)]);
+    assert.deepEqual(together.map(sent => sent.status).sort(), [202, 503, 503]);
+    assert.equal(store.size, 2, 'never more than the cap');
+    // The agent cannot be reached: the question fails, and no thread is kept for it.
+    const lonely = createAskStore();
+    process.env.BRAGI_HERMES_API_URL = 'http://127.0.0.1:9';
+    await assert.rejects(directCall(lonely, body));
+    assert.equal(lonely.size, 0);
+    assert.equal(lonely.threadCount, 0, 'no thread is left for a question that never started');
+  } finally {
+    await agent.close();
+    for (const key of ENV_KEYS) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+  }
+});
+
 // ---- Nothing is written ---------------------------------------------------------------------------------------------
 
 test('handleAskApi refuses a draft writer, and the server hands it only readers', async () => {

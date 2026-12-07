@@ -31,11 +31,13 @@ export function createAskStore({ now = () => Date.now(), ttl = ASK_TTL, max = MA
   return {
     now,
     get size() { return asks.size; },
+    get threadCount() { prune(); return threads.size; },
     full() { prune(); return asks.size >= max; },
     add(id, ask) { asks.set(id, ask); },
+    remove(id) { asks.delete(id); },
     get(id) { prune(); return asks.get(id); },
     thread(id, owner) { prune(); const thread = id ? threads.get(id) : null; return thread && thread.runDir === owner.runDir && thread.targetId === owner.targetId ? thread : null; },
-    openThread(owner) { const id = randomUUID().replaceAll('-', ''); const thread = { id, ...owner, at: now() }; threads.set(id, thread); return thread; },
+    openThread(owner, id = randomUUID().replaceAll('-', '')) { const thread = { id, ...owner, at: now() }; threads.set(id, thread); return thread; },
     clear() { asks.clear(); threads.clear(); },
   };
 }
@@ -155,14 +157,25 @@ export async function handleAskApi(deps) {
     if (scope.kind === 'section' && !section) return send(res, 409, { error: '節が見つかりません', code: 'stale' });
     const picture = scope.kind === 'image' && agent.vision ? await readImage(target, scope.image.src) : null;
     const owner = { runDir, targetId: body.target };
-    const thread = store.thread(body.thread, owner) ?? store.openThread(owner);
-    thread.at = store.now();
+    const threadId = store.thread(body.thread, owner)?.id ?? randomUUID().replaceAll('-', '');
     const id = randomUUID().replaceAll('-', '');
     const brief = await briefFor(target);
     const input = withJudgments(askInstruction({ question: body.question.trim(), scope, markdown, section, seen: Boolean(picture) }), brief);
-    const launched = await agent.start({ input, ...(picture ? { images: [picture] } : {}), idempotencyKey: `bragi-ask-${id}`, conversationKey: `bragi-ask-${thread.id}` });
-    store.add(id, { ...owner, createdAt: store.now(), runId: launched.runId, status: launched.status, thread: thread.id, stale: askTargetStale(markdown, scope), imageAttached: scope.kind === 'image' ? Boolean(picture) : null, result: null });
-    return send(res, 202, { id, thread: thread.id, status: launched.status, ...(scope.kind === 'image' ? { imageAttached: Boolean(picture) } : {}) });
+    // Checked again after the reads above, and the place taken before the agent is called: questions arriving together cannot pass the cap.
+    if (store.full()) return send(res, 503, { error: 'Too many questions; try again later' });
+    const ask = { ...owner, createdAt: store.now(), runId: null, status: 'starting', thread: threadId, stale: askTargetStale(markdown, scope), imageAttached: scope.kind === 'image' ? Boolean(picture) : null, result: null };
+    store.add(id, ask);
+    let launched;
+    try {
+      launched = await agent.start({ input, ...(picture ? { images: [picture] } : {}), idempotencyKey: `bragi-ask-${id}`, conversationKey: `bragi-ask-${threadId}` });
+    } catch (error) {
+      store.remove(id);
+      throw error;
+    }
+    // The thread is kept only once the agent has the question.
+    (store.thread(threadId, owner) ?? store.openThread(owner, threadId)).at = store.now();
+    Object.assign(ask, { runId: launched.runId, status: launched.status });
+    return send(res, 202, { id, thread: threadId, status: launched.status, ...(scope.kind === 'image' ? { imageAttached: Boolean(picture) } : {}) });
   }
   const match = apiPath.match(/^\/api\/asks\/([a-f0-9]{32})$/);
   if (req.method === 'GET' && match) {
@@ -170,6 +183,7 @@ export async function handleAskApi(deps) {
     const targetId = new URL(req.url, 'http://localhost').searchParams.get('target');
     if (!ask || ask.runDir !== runDir || targetId !== ask.targetId) return send(res, 404, { error: 'Question not found' });
     if (ask.result) return send(res, 200, ask.result);
+    if (!ask.runId) return send(res, 200, { status: 'queued' });
     const run = await agent.get(ask.runId);
     ask.status = run.status ?? ask.status;
     if (FAILED.includes(ask.status)) {

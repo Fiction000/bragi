@@ -140,7 +140,7 @@ export async function placeDrafts(rootInput, drafts, files) {
     const rel = relOf.get(draft.slug);
     if (rel === undefined) return draft;
     const fileMs = await fs.stat(path.join(root, rel)).then(s => s.mtimeMs, () => 0);
-    const editedMs = Math.max(0, ...draft.editorRuns.flatMap(r => r.targets.map(t => (t.editedAt ? Date.parse(t.editedAt) : 0))));
+    const editedMs = Math.max(0, ...draft.editorRuns.flatMap(r => r.targets.map(t => (Date.parse(t.editedAt ?? '') || 0))));
     const updatedMs = Math.max(fileMs, editedMs);
     const dir = path.posix.dirname(rel);
     return { ...draft, folder: dir === '.' ? '' : dir, ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}) };

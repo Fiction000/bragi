@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, stat, realpa
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
-import { serialized, listMarkdown, originPath, slugFor, syncWorkspace } from '../plain.mjs';
+import { placeDrafts, serialized, listMarkdown, originPath, slugFor, syncWorkspace } from '../plain.mjs';
 
 const FRONT = '---\ntags: [a]\ncreated: 2026-12-04\n---\n\n';
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
@@ -365,4 +365,14 @@ test('the list says where each file sits and when it last changed, never an abso
     assert.equal(by.Top.edited, true);
     assert.ok(Date.parse(by.Top.updatedAt) > Date.parse('2026-03-01T00:00:00Z'), 'a save in Bragi moves the article to the top of the newest-first order');
   } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a malformed editedAt never turns the time into NaN: the writer\'s file time still dates the draft', async () => {
+  const { tmp, root } = await workspace({ 'a.md': '# A\n' });
+  try {
+    await utimes(path.join(root, 'a.md'), new Date('2026-05-01T00:00:00Z'), new Date('2026-05-01T00:00:00Z'));
+    const draft = { slug: slugFor('a.md'), editorRuns: [{ targets: [{ finished: false, editedAt: 'not a date' }] }] };
+    const [placed] = await placeDrafts(root, [draft], ['a.md']);
+    assert.equal(placed.updatedAt, '2026-05-01T00:00:00.000Z');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
 });

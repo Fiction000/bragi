@@ -323,7 +323,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
 
     const first = m.editorRuns[0]?.targets[0];
     const targets = m.editorRuns.flatMap((r) => r.targets);
-    const editedMs = targets.map((t) => (t.editedAt ? Date.parse(t.editedAt) : 0));
+    const editedMs = targets.map((t) => (Date.parse(t.editedAt ?? '') || 0));
     const updatedMs = Math.max(0, (await newestMs(m.files)) ?? 0, ...editedMs);
     drafts.push(draftSchema.parse({
       slug: m.slug,

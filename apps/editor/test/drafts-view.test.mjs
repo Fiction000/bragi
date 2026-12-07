@@ -1,0 +1,55 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { setLang } from '../src/i18n.ts';
+import { EMPTY_QUERY, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusOf } from '../src/drafts-view.ts';
+
+const d = (slug, title, over = {}) => ({ slug, title, stage: 'writing', ...over });
+const titles = list => list.map(x => x.title);
+
+test('newest first by default, with drafts that have no time last and ties broken by title', () => {
+  const list = [d('a', '102A Gateway', { updatedAt: '2026-10-01T00:00:00Z' }), d('b', 'Zebra', { updatedAt: '2026-12-07T02:40:00Z' }), d('c', 'Alpha'), d('e', 'Beta', { updatedAt: '2026-10-01T00:00:00Z' })];
+  assert.deepEqual(titles(sortDrafts(list, 'updated')), ['Zebra', '102A Gateway', 'Beta', 'Alpha']);
+  assert.deepEqual(titles(sortDrafts(list, 'name')), ['102A Gateway', 'Alpha', 'Beta', 'Zebra']);
+});
+
+test('search folds width and case and needs every word somewhere in title, folder or slug', () => {
+  const x = d('ci-faster-1234', '「How I made our CI 20x faster」', { folder: 'Agent/Notes' });
+  const q = text => ({ ...EMPTY_QUERY, text });
+  assert.ok(matches(x, q('ｃｉ faster')));
+  assert.ok(matches(x, q('notes ci')));
+  assert.ok(matches(x, q('1234')));
+  assert.ok(!matches(x, q('ci blog')));
+  assert.ok(!isNarrowed(q('  ')));
+});
+
+test('folder and state filters, and statuses that only speak when they say something', () => {
+  const a = d('a', 'A', { folder: 'Blog', edited: true }), b = d('b', 'B', { folder: '' }), c = d('c', 'C', { folder: 'Blog', stage: 'finished' });
+  assert.deepEqual([a, b, c].map(statusOf), ['editing', 'untouched', 'finished']);
+  assert.deepEqual(titles([a, b, c].filter(x => matches(x, { ...EMPTY_QUERY, folder: 'Blog' }))), ['A', 'C']);
+  assert.deepEqual(titles([a, b, c].filter(x => matches(x, { ...EMPTY_QUERY, folder: '' }))), ['B']);
+  assert.deepEqual(titles([a, b, c].filter(x => matches(x, { ...EMPTY_QUERY, status: 'editing' }))), ['A']);
+  assert.deepEqual(folderCounts([a, b, c, d('p', 'P')]), [{ folder: '', n: 1 }, { folder: 'Blog', n: 2 }]);
+});
+
+test('folder labels never show a raw path, and relative times read naturally in both languages', () => {
+  setLang('ja');
+  assert.equal(folderLabel('Agent/Notes'), 'Agent / Notes');
+  assert.equal(folderLabel(''), '直下');
+  const now = new Date(2026, 11, 7, 11, 48);
+  const ago = ms => new Date(now.getTime() - ms).toISOString();
+  assert.equal(relativeTime(ago(20_000), now), 'たった今');
+  assert.equal(relativeTime(ago(12 * 60_000), now), '12分前');
+  assert.equal(relativeTime(ago(3 * 3_600_000), now), '3時間前');
+  assert.equal(relativeTime(new Date(2026, 11, 6, 23, 0).toISOString(), now), '昨日');
+  assert.equal(relativeTime(new Date(2026, 11, 5, 9, 0).toISOString(), now), '12月5日');
+  assert.equal(relativeTime(new Date(2025, 9, 3).toISOString(), now), '2025年10月');
+  assert.equal(relativeTime(undefined, now), '');
+  setLang('en');
+  assert.equal(relativeTime(ago(20_000), now), 'just now');
+  assert.equal(relativeTime(ago(12 * 60_000), now), '12 min ago');
+  assert.equal(relativeTime(ago(3_600_000), now), '1 hour ago');
+  assert.equal(relativeTime(new Date(2026, 11, 6, 23, 0).toISOString(), now), 'yesterday');
+  assert.equal(relativeTime(new Date(2026, 11, 5).toISOString(), now), 'Dec 5');
+  assert.equal(relativeTime(new Date(2025, 9, 3).toISOString(), now), 'Oct 2025');
+  setLang('ja');
+});

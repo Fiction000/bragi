@@ -41,8 +41,11 @@ async function setup({ markdown = BODY, second = false, seed = true }: { markdow
   const saved = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
   for (const key of ENV_KEYS) delete process.env[key];
   const runs = new Map<string, Run>();
+  const refuse = { next: false };
   const agent = http.createServer(async (req, res) => {
     const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    // The agent cannot be reached: the connection drops before any answer.
+    if (req.method === 'POST' && req.url === '/v1/runs' && refuse.next) { refuse.next = false; req.socket.destroy(); return; }
     if (req.method === 'POST' && req.url === '/v1/runs') {
       const runId = `fake-ask-${runs.size + 1}`;
       runs.set(runId, { status: 'queued', output: '', input: JSON.parse(Buffer.concat(chunks).toString()).input, session: String(req.headers['x-hermes-session-key'] ?? '') });
@@ -73,7 +76,7 @@ async function setup({ markdown = BODY, second = false, seed = true }: { markdow
   const editorDir = path.join(run, '05_final/editor/ask-sample');
   const asks = () => [...runs.entries()].filter(([, item]) => item.input.startsWith("Answer the writer's question"));
   return {
-    origin, url: `${origin}/?__test=1`, runs, run, draft, asks,
+    origin, url: `${origin}/?__test=1`, runs, run, draft, asks, refuse,
     async files() { const out: Record<string, string> = {}; for (const name of ['nat-final.md', 'nat-notes.json', 'suggestions.json', 'finished.json']) out[name] = await readFile(path.join(editorDir, name), 'utf8').catch(() => 'absent'); return out; },
     // Answers one run (by default the newest still waiting).
     async answer(output: string, which?: string) {
@@ -395,10 +398,11 @@ test('「頼むに切り替える」 opens ⌘K on the same text with the questi
     await app.answer(json({ quote: '夕方、川沿いを歩きました。', replacement: '夕方、川沿いを歩いた。', rationale: '短くしました。' }));
     const item = page.locator('.suggestion-item').filter({ hasText: '夕方、川沿いを歩いた。' });
     await expect(item).toBeVisible();
-    expect(seen.puts.length, 'a pending proposal is saved like any other').toBeGreaterThanOrEqual(0);
     await item.getByRole('button', { name: '採る' }).click();
     await expect(mainEditor(page)).toContainText('夕方、川沿いを歩いた。');
     await expect.poll(async () => (await app.draft()).state.markdown).toContain('夕方、川沿いを歩いた。');
+    // Unlike the question, the accepted proposal is a real edit: it is saved.
+    await expect.poll(() => seen.puts.length, { message: 'the accepted proposal is saved' }).toBeGreaterThan(0);
   } finally { await app.close(); }
 });
 
@@ -542,12 +546,10 @@ test('stop and retry: 「やめる」 puts the question back; a failure offers �
     await expect(askDialog(page).locator('.ask-turn')).toHaveCount(0);
     await app.answer(json({ answer: 'やめたあとの答え' }));
     await askDialog(page).locator('.ask-input input').press('Enter');
-    const failing = [...app.runs.entries()].at(-1);
     await expect.poll(() => app.runs.size).toBe(2);
     const id = [...app.runs.keys()].at(-1)!;
     const run = app.runs.get(id)!; run.status = 'failed';
     await expect(askDialog(page).getByRole('alert')).toHaveText('回答を受け取れませんでした。');
-    void failing;
     await askDialog(page).getByRole('button', { name: 'もう一度' }).click();
     await expect.poll(() => app.runs.size).toBe(3);
     await app.answer('');
@@ -556,6 +558,111 @@ test('stop and retry: 「やめる」 puts the question back; a failure offers �
     await app.answer('ふつうの文章の答え');
     await expect(askDialog(page).getByTestId('ask-answer')).toHaveText('ふつうの文章の答え');
     await expect(page.getByText('やめたあとの答え')).toHaveCount(0);
+    // The agent cannot be reached: the card says so, and offers to try again.
+    app.refuse.next = true;
+    await askDialog(page).locator('.ask-input input').fill('届かない質問');
+    await askDialog(page).locator('.ask-input input').press('Enter');
+    await expect(askDialog(page).getByRole('alert')).toHaveText('エージェントに接続できませんでした。設定で接続先を確認してもう一度試してください。');
+    await expect(askDialog(page).getByRole('button', { name: 'もう一度' })).toBeVisible();
+  } finally { await app.close(); }
+});
+
+test('race: a section question whose lookup is still on its way is dropped by Escape, ⌘K, another question and Finish', async ({ page }) => {
+  test.setTimeout(60_000);
+  const app = await setup();
+  const releases: (() => void)[] = [];
+  let hold = false;
+  // Hold the section lookup the trigger starts (only that one) until the test lets it go.
+  await page.route(/\/api\/reviews\/sections/, async route => {
+    if (!hold) { await route.continue().catch(() => {}); return; }
+    hold = false;
+    await new Promise<void>(resolve => releases.push(resolve));
+    await route.continue().catch(() => {});
+  });
+  const askSection = async () => {
+    const before = releases.length;
+    await mainEditor(page).locator('h2').hover();
+    hold = true;
+    await page.getByRole('button', { name: '節「橋の下」について尋ねる' }).click();
+    await expect.poll(() => releases.length).toBe(before + 1);
+  };
+  const letGo = async () => { releases.splice(0).forEach(release => release()); await page.waitForTimeout(800); };
+  try {
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await open(page, app);
+    // Escape: the writer changed their mind before the card appeared.
+    await askSection();
+    await page.keyboard.press('Escape');
+    await letGo();
+    await expect(askDialog(page), 'Escape drops the pending section question').toHaveCount(0);
+    // ⌘K: the request box stays, no question card takes its place.
+    await askSection();
+    await selectText(page, '夕方、川沿いを歩きました。');
+    await page.keyboard.press('Meta+k');
+    const inline = page.getByRole('dialog', { name: 'インライン依頼' });
+    await expect(inline).toBeVisible();
+    await letGo();
+    await expect(askDialog(page), '⌘K drops the pending section question').toHaveCount(0);
+    await expect(inline).toBeVisible();
+    await page.keyboard.press('Escape');
+    // Another question: the newer card keeps its own target.
+    await askSection();
+    await selectText(page, '風が冷たくなりました。');
+    await page.keyboard.press('Meta+Shift+k');
+    await expect(askDialog(page).getByTestId('ask-scope')).toHaveText('選んだ文');
+    await letGo();
+    await expect(askDialog(page).getByTestId('ask-scope'), 'the late section lookup does not replace the newer question').toHaveText('選んだ文');
+    await page.keyboard.press('Escape');
+    // Finish: the finished screen opens no card by itself.
+    await askSection();
+    await page.getByRole('button', { name: '直し終えた' }).click();
+    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+    await letGo();
+    await expect(askDialog(page), 'finishing drops the pending section question').toHaveCount(0);
+  } finally { releases.splice(0).forEach(release => release()); await page.unrouteAll({ behavior: 'ignoreErrors' }); await app.close(); }
+});
+
+test('Escape that ends an IME conversion in the Ask box keeps the card and its thread; a plain Escape closes it', async ({ page }) => {
+  const app = await setup();
+  try {
+    await open(page, app);
+    await selectText(page, '水面に空が残っていました');
+    await page.keyboard.press('Meta+Shift+k');
+    await askAndWait(page, '最初の質問');
+    await app.answer(json({ answer: '最初の答え' }));
+    const dialog = askDialog(page), input = dialog.locator('.ask-input input');
+    await expect(dialog.getByTestId('ask-answer')).toHaveText('最初の答え');
+    await input.fill('へんかん');
+    for (const ime of [{ isComposing: true, keyCode: 27 }, { isComposing: false, keyCode: 229 }]) {
+      await input.evaluate((element, { isComposing, keyCode }) => {
+        const event = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true, isComposing });
+        Object.defineProperty(event, 'keyCode', { get: () => keyCode });
+        element.dispatchEvent(event);
+      }, ime);
+      await page.waitForTimeout(100);
+      await expect(dialog, `IME Escape (${JSON.stringify(ime)}) keeps the card`).toBeVisible();
+      await expect(dialog.locator('.ask-turn')).toHaveCount(1);
+      await expect(input).toHaveValue('へんかん');
+    }
+    await input.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  } finally { await app.close(); }
+});
+
+test('⌘⇧K on the finished screen asks about the whole article, never a selection left from before Finish', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await open(page, app);
+    await selectText(page, '水面に空が残っていました');
+    await page.getByRole('button', { name: '直し終えた' }).click();
+    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+    await page.keyboard.press('Meta+Shift+k');
+    const dialog = askDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId('ask-scope')).toHaveText('記事全体');
+    await expect(dialog.getByTestId('ask-quote')).toHaveCount(0);
+    await expect(dialog.getByTestId('ask-image-target')).toHaveCount(0);
   } finally { await app.close(); }
 });
 

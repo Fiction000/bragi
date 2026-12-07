@@ -78,8 +78,10 @@ test('?lang=en: stage names, the author and the medium on the list carry no Japa
 // Ask in English: the toolbar says "Request" for ⌘K and "Ask" for the question, and the card reads in English on every screen.
 for (const [width, height, scheme] of [[1440, 960, 'light'], [1440, 960, 'dark'], [390, 844, 'light'], [390, 844, 'dark']] as const) {
   test(`?lang=en: Ask at ${width} · ${scheme}`, async ({ browser }) => {
-    const keys = ['BRAGI_AGENT', 'BRAGI_HERMES_API_URL', 'BRAGI_HERMES_API_KEY'] as const;
+    // Every agent setting is saved and cleared, so nothing from the shell running the tests reaches the server.
+    const keys = ['BRAGI_AGENT', 'BRAGI_HERMES_API_URL', 'BRAGI_HERMES_API_KEY', 'BRAGI_AGENT_MODEL', 'BRAGI_CLAUDE_BIN', 'BRAGI_ANTHROPIC_API_KEY', 'BRAGI_ANTHROPIC_BASE_URL'] as const;
     const saved = keys.map(key => process.env[key]);
+    for (const key of keys) delete process.env[key];
     const runs: { status: string; output: string }[] = [];
     const agent = http.createServer(async (req, res) => {
       for await (const _ of req) { /* drain */ }

@@ -304,6 +304,10 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const askRef = useRef(asker); askRef.current = asker;
   const [askEnabled, setAskEnabled] = useState(false);
   const askEnabledRef = useRef(askEnabled); askEnabledRef.current = askEnabled;
+  // A section question looks the section up before its card opens; anything the writer does meanwhile cancels that.
+  const askOpening = useRef<{ generation: number; abort?: AbortController }>({ generation: 0 });
+  const cancelAskOpening = () => { askOpening.current.generation++; askOpening.current.abort?.abort(); askOpening.current.abort = undefined; };
+  useEffect(() => () => cancelAskOpening(), []);
   // Where an article-wide card stands (shell coordinates): under the masthead as the page was when it opened.
   const [askTop, setAskTop] = useState(0);
   const [askSheet, setAskSheet] = useState(() => window.matchMedia('(max-width: 760px)').matches);
@@ -486,7 +490,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       }
       if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
         if (inlineRange || inlineMulti || inlineImage || inlineError || inlineBusy) { if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); cancelInlineRequest(); return; }
-        if (askRef.current.session) { e.preventDefault(); closeAsk(); return; }
+        // An Escape that ends an IME conversion never gets here: the guard at the top of this handler returns first.
+        if (askRef.current.session || askOpening.current.abort) { e.preventDefault(); closeAsk(); return; }
         if (switcher) { e.preventDefault(); setSwitcher(false); return; }
         if (sheet === 'headings') { e.preventDefault(); cancelHeadings(); return; }
         if (sheet === 'search') { e.preventDefault(); setSheet('none'); setExpanded(false); return; }
@@ -539,6 +544,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   }, [editor]);
 
   const openInlineRequest = (prefill = '') => {
+    cancelAskOpening();
     if (!editor || readonlyRef.current || reviewApplyBusy || composing.current || editor.view.composing || inlineBusyRef.current) return;
     closeAsk(false);
     const selected = requestTarget(editor.state, serializeSpan);
@@ -580,6 +586,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   // Focus goes back to the text only from the card itself (or from nowhere), never out of a control the writer chose.
   // At once, not a frame later: a delayed focus would land in a card opened right after this one closed.
   const closeAsk = (refocus = true) => {
+    cancelAskOpening();
     if (!askRef.current.session) return;
     const card = document.querySelector('.ask-card'), active = document.activeElement;
     const fromCard = !active || active === document.body || Boolean(card?.contains(active));
@@ -615,11 +622,19 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const openAsk = async (mode: 'auto' | 'article' | { ordinal: number; heading: string; el: HTMLElement }) => {
     const draft = currentTarget.current;
     if (!editor || editor.isDestroyed || !draft || !askEnabledRef.current || composing.current || editor.view.composing) return;
+    cancelAskOpening();
+    const mine = askOpening.current.generation;
+    // The finished screen shows no text, so a selection left from before Finish is never what is asked about.
+    const finished = status.current.finish === 'finished';
     let pick: AskPick | null = null;
-    if (mode === 'auto') pick = askPick(pageSelection() ?? editor.state.selection);
+    if (mode === 'auto') pick = finished ? null : askPick(pageSelection() ?? editor.state.selection);
     else if (mode !== 'article') {
-      const listed = await fetch(`${apiBase}/api/reviews/sections?target=${encodeURIComponent(draft.id)}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
-      if (currentTarget.current?.id !== draft.id || editor.isDestroyed) return;
+      const controller = new AbortController();
+      askOpening.current.abort = controller;
+      const listed = await fetch(`${apiBase}/api/reviews/sections?target=${encodeURIComponent(draft.id)}`, { signal: controller.signal }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (askOpening.current.generation !== mine) return;
+      askOpening.current.abort = undefined;
+      if (currentTarget.current?.id !== draft.id || editor.isDestroyed || status.current.finish === 'finished') return;
       const section = askSection(listed?.sections ?? [], mode.ordinal, mode.heading);
       if (!section) return;
       let anchor = 0;

@@ -475,18 +475,20 @@ test('E11 a double-click selects a word of the opened proposal, and a drag selec
     await page.keyboard.type('phrasing');
     expect(await first(page)).toMatchObject({ status: 'adopted', current: 'Use this phrasing.' });
     await page.keyboard.press('ControlOrMeta+z');
-    // While the redo waits, leaving the untouched words keeps them open, so the redo lands on them and nowhere else.
+    // Words an edit was undone in stay open on leaving (the history holds steps inside them), so the redo lands on them.
     await page.locator('.ProseMirror p').nth(1).click();
     await expect.poll(async () => await first(page)).toMatchObject({ status: 'adopted', current: PROPOSAL, touched: false });
     await page.keyboard.press('ControlOrMeta+Shift+z');
     await expect.poll(async () => await first(page)).toMatchObject({ status: 'adopted', current: 'Use this phrasing.' });
     expect((await proposals(page)).items).toHaveLength(1);
     await expect(paragraphText(page)).toHaveText(QUOTE + 'Use this phrasing.');
-    // Once new typing ends the redo, leaving the untouched words closes them.
-    await page.keyboard.press('ControlOrMeta+z');
-    await page.locator('.ProseMirror p').nth(1).click();
-    await page.keyboard.type('x');
+    // Left, the original is back; a new proposal on it is a fresh one for the drag below.
+    await page.getByRole('button', { name: '捨てる' }).click();
+    await expect(paragraphText(page)).toHaveText(QUOTE);
+    await inject(page);
     await expect.poll(async () => (await first(page))?.status).toBe('pending');
+    // The list comes back with it and moves the text, so measure only once it is there.
+    await expect(page.locator('.suggestion-item')).toHaveCount(1);
 
     const a = await charPoint(page, 0), b = await charPoint(page, 8);
     await page.mouse.move(a.x, a.y);
@@ -494,8 +496,8 @@ test('E11 a double-click selects a word of the opened proposal, and a drag selec
     await page.mouse.move((a.x + b.x) / 2, b.y, { steps: 3 });
     await page.mouse.move(b.x, b.y, { steps: 3 });
     await page.mouse.up();
+    await expect.poll(async () => (await first(page))?.status).toBe('adopted');
     const opened = await first(page);
-    expect(opened.status).toBe('adopted');
     const { selection } = await proposals(page);
     expect(selection.from).toBe(opened.from);
     expect(selection.to).toBeGreaterThan(opened.from + 6);

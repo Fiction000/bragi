@@ -1,7 +1,7 @@
 import { Mark, mergeAttributes } from '@tiptap/core';
 import { Fragment, Slice } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
-import { closeHistory, redoDepth } from '@tiptap/pm/history';
+import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
 // A proposal lives in the document as a mark, so ProseMirror keeps its position and undo/redo brings it back.
@@ -30,17 +30,15 @@ export const ProposalAdopted = Mark.create({
 });
 
 export const suggestionKey = new PluginKey('inlineSuggestions');
-const EMPTY = { records: new Map(), detached: new Set(), resolved: new Set(), items: [], decorations: DecorationSet.empty };
+const EMPTY = { records: new Map(), detached: new Set(), resolved: new Set(), undone: new Set(), closeable: new Set(), items: [], decorations: DecorationSet.empty };
 const RECORD_FIELDS = ['id', 'origin', 'request', 'base_revision', 'quote', 'replacement', 'rationale', 'author', 'created_at', 'judgments'];
 const toRecord = item => Object.fromEntries(RECORD_FIELDS.filter(field => item[field] !== undefined).map(field => [field, item[field]]));
 const validRecord = item => item && typeof item.id === 'string' && item.id.trim() !== '' && typeof item.quote === 'string' && item.quote.length > 0 && typeof item.replacement === 'string';
 const validSaved = item => validRecord(item) && (item.status === 'pending' || item.status === 'invalid' || (item.status === 'adopted' && typeof item.current === 'string' && item.current.length > 0));
 const overlaps = (a, b) => a.from < b.to && a.to > b.from;
 
-// What each proposal is right now, read from the marks: one pass over the text, in the order proposals were made.
-// A proposal whose mark is gone without a decision (the writer deleted its words) shows as invalid, like one the
-// sidecar could not place.
-function derive(doc, records, detached, resolved) {
+// Where each proposal's marks are: one pass over the text.
+function scan(doc, records) {
   const found = new Map();
   doc.descendants((node, pos) => {
     if (!node.isText) return true;
@@ -56,6 +54,12 @@ function derive(doc, records, detached, resolved) {
     }
     return false;
   });
+  return found;
+}
+
+// What each proposal is right now, read from its marks, in the order proposals were made. A proposal whose mark is
+// gone without a decision (the writer deleted its words) shows as invalid, like one the sidecar could not place.
+function derive(doc, records, detached, resolved, found) {
   const items = [];
   for (const record of records.values()) {
     const entry = found.get(record.id);
@@ -73,6 +77,17 @@ function derive(doc, records, detached, resolved) {
     } else if (detached.has(record.id) || !resolved.has(record.id)) items.push({ ...record, status: 'invalid', from: 0, to: 0, detached: true });
   }
   return items;
+}
+
+// Whether any step of `tr` changes text or marks over from..to (edges included), followed through the steps before it.
+function touches(tr, from, to) {
+  for (let index = 0; index < tr.steps.length; index++) {
+    const step = tr.steps[index];
+    if (Number.isInteger(step.from) && step.from <= to && step.to >= from) return true;
+    const map = tr.mapping.maps[index];
+    from = map.map(from, -1); to = map.map(to, 1);
+  }
+  return false;
 }
 
 const sameItems = (a, b) => a.length === b.length && a.every((item, index) => { const other = b[index]; return item.id === other.id && item.status === other.status && item.from === other.from && item.to === other.to && item.current === other.current && item.touched === other.touched && item.formatted === other.formatted && item.detached === other.detached && item.replacement === other.replacement; });
@@ -176,6 +191,7 @@ export function createSuggestionPlugin({ canOpen = () => true } = {}) {
     view.focus();
     // A press that turns into a drag selects from where it started, now in real text.
     const anchor = view.state.selection.anchor;
+    const press = { x: event.clientX, y: event.clientY };
     const move = drag => {
       if (view.isDestroyed || !(drag.buttons & 1)) return stop();
       const head = view.posAtCoords({ left: drag.clientX, top: drag.clientY });
@@ -191,13 +207,15 @@ export function createSuggestionPlugin({ canOpen = () => true } = {}) {
     const double = event => {
       forget();
       if (view.isDestroyed) return;
-      // Only a double-click in this editor: on these opened words, or on the editor itself, which is where the browser
-      // sends it when the first press landed on the widget that opening removed.
-      const target = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null;
-      if (!target || !view.dom.contains(target)) return;
-      if (target !== view.dom && target.closest('[data-proposal-adopted][data-proposal-id]')?.getAttribute('data-proposal-id') !== id) return;
+      // Only the second press of this double-click: in this editor, where the first press opened the words, with the
+      // caret still in them. Its target is the editor itself (the pressed widget is gone) and the element under the
+      // pointer can be too, so the press's own spot is what ties it to these words.
+      if (!(event.target instanceof Node) || !view.dom.contains(event.target)) return;
+      if (Math.abs(event.clientX - press.x) > 4 || Math.abs(event.clientY - press.y) > 4) return;
       const item = suggestionsIn(view.state).find(entry => entry.id === id && entry.status === 'adopted');
-      const word = item && wordAt(item.current, anchor - item.from);
+      const { from, to } = view.state.selection;
+      if (!item || from < item.from || to > item.to) return;
+      const word = wordAt(item.current, anchor - item.from);
       if (word) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, item.from + word[0], item.from + word[1])));
     };
     const forget = () => { listening.delete(forget); clearTimeout(timer); window.removeEventListener('dblclick', double, true); };
@@ -212,31 +230,62 @@ export function createSuggestionPlugin({ canOpen = () => true } = {}) {
       init: () => EMPTY,
       apply(tr, previous, _old, next) {
         const meta = tr.getMeta(suggestionKey);
-        let { records, detached, resolved } = previous;
+        let { records, detached, resolved, undone, closeable } = previous;
         if (meta?.reset) {
+          const saved = new Set(meta.reset.records.map(record => record.id));
           records = new Map([...(meta.reset.keep ? records : []), ...meta.reset.records.map(record => [record.id, record])]);
           detached = new Set(meta.reset.detached);
-          resolved = new Set(meta.reset.keep ? [...resolved].filter(id => !meta.reset.records.some(record => record.id === id)) : []);
+          resolved = new Set(meta.reset.keep ? [...resolved].filter(id => !saved.has(id)) : []);
+          undone = new Set(meta.reset.keep ? [...undone].filter(id => !saved.has(id)) : []);
+          closeable = new Set(meta.reset.keep ? [...closeable].filter(id => !saved.has(id)) : []);
         }
         if (meta?.add) records = new Map(records).set(meta.add.id, meta.add);
-        // Taken or left: the mark goes away on purpose. It stays resolved, so a redo does not bring it back as invalid.
+        // Taken or left: the mark goes away on purpose, so the proposal leaves the list instead of showing as invalid.
         const decided = meta?.drop ?? meta?.resolve;
         if (decided) resolved = new Set(resolved).add(decided);
         if (meta?.drop) { detached = new Set(detached); detached.delete(meta.drop); }
-        if (!tr.docChanged && records === previous.records && detached === previous.detached && resolved === previous.resolved) return previous;
-        const derived = records.size ? derive(next.doc, records, detached, resolved) : [];
+        if (meta?.open) closeable = new Set(closeable).add(meta.open);
+        if (!tr.docChanged && records === previous.records && detached === previous.detached && resolved === previous.resolved && closeable === previous.closeable) return previous;
+        const found = records.size ? scan(next.doc, records) : new Map();
+        const replay = isHistoryTransaction(tr);
+        const recorded = tr.docChanged && tr.getMeta('addToHistory') !== false;
+        // A new edit empties the redo stack, so no undone decision can come back by redo.
+        if (recorded && !replay && undone.size) undone = new Set();
+        if (tr.docChanged) {
+          for (const id of records.keys()) {
+            const marked = found.has(id);
+            if (marked && id !== decided && (resolved.has(id) || detached.has(id))) {
+              // An undo brought a decided proposal back: it is undecided again, and a redo of the decision resolves it again.
+              if (resolved.has(id)) { resolved = new Set(resolved); resolved.delete(id); if (replay) undone = new Set(undone).add(id); }
+              if (detached.has(id)) { detached = new Set(detached); detached.delete(id); }
+            } else if (!marked && replay && undone.has(id)) {
+              resolved = new Set(resolved).add(id);
+              undone = new Set(undone); undone.delete(id);
+            }
+          }
+        }
+        // Only a fresh open may close again on its own: once a recorded step has touched the opened words, the undo or redo
+        // history holds steps inside them, and writing the original back outside history would misplace those steps.
+        if (recorded && closeable.size) {
+          const spans = new Map(previous.items.filter(item => item.status === 'adopted').map(item => [item.id, item]));
+          const touched = [...closeable].filter(id => !spans.has(id) || touches(tr, spans.get(id).from, spans.get(id).to));
+          if (touched.length) { closeable = new Set(closeable); for (const id of touched) closeable.delete(id); }
+        }
+        if (closeable.size && [...closeable].some(id => !found.get(id)?.adopted)) closeable = new Set([...closeable].filter(id => found.get(id)?.adopted));
+        const derived = records.size ? derive(next.doc, records, detached, resolved, found) : [];
         const items = sameItems(previous.items, derived) ? previous.items : derived;
         // Built again rather than mapped: mapping drops a widget at a paragraph's start when the paragraph's attributes change.
-        return { records, detached, resolved, items, decorations: items === previous.items && !tr.docChanged ? previous.decorations : decorate(next.doc, items, open) };
+        return { records, detached, resolved, undone, closeable, items, decorations: items === previous.items && !tr.docChanged ? previous.decorations : decorate(next.doc, items, open) };
       },
     },
-    // An opened proposal the writer left without typing closes again, so a look never becomes an edit. Not while a redo
-    // waits: the redo is an edit of the opened words, and closing them under it would write it next to the original.
-    // The file still gets the original meanwhile, since untouched opened words are read as it.
+    // An opened proposal the writer left without typing closes again, so a look never becomes an edit. Only a fresh open
+    // does (see `closeable`); words typed back to the proposal, reset to it or reached by an undo stay open, and the file
+    // still gets the original for them, since untouched opened words are read as it.
     appendTransaction(_transactions, _old, state) {
-      if (current?.composing || redoDepth(state) > 0) return null;
+      if (current?.composing) return null;
       const { from, to } = state.selection;
-      const leaving = suggestionsIn(state).filter(item => item.status === 'adopted' && !item.touched && (to < item.from || from > item.to)).sort((a, b) => b.from - a.from);
+      const { closeable } = suggestionKey.getState(state);
+      const leaving = suggestionsIn(state).filter(item => item.status === 'adopted' && !item.touched && closeable.has(item.id) && (to < item.from || from > item.to)).sort((a, b) => b.from - a.from);
       if (!leaving.length) return null;
       const tr = state.tr;
       for (const item of leaving) writeOver(tr, item.from, item.to, item.quote, state.schema.marks[PROPOSAL_QUOTE].create({ id: item.id }));
@@ -334,7 +383,7 @@ export function openSuggestion(editor, id, offset = Infinity) {
   const tr = writeOver(editor.state.tr, item.from, item.to, item.replacement, mark);
   const caret = item.from + Math.max(0, Math.min(item.replacement.length, Number.isFinite(offset) ? offset : item.replacement.length));
   tr.setSelection(TextSelection.create(tr.doc, caret)).setStoredMarks([mark]);
-  editor.view.dispatch(tr.setMeta(suggestionKey, { [VIEW_ONLY]: true }).setMeta('addToHistory', false));
+  editor.view.dispatch(tr.setMeta(suggestionKey, { [VIEW_ONLY]: true, open: id }).setMeta('addToHistory', false));
   return true;
 }
 

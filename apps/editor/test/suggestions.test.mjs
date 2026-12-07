@@ -323,7 +323,7 @@ test('G8 an undo back to the untouched opened words, a move away and a redo brin
   assert.deepEqual([...markIds(editor.state.doc, PROPOSAL_QUOTE), ...markIds(editor.state.doc, PROPOSAL_ADOPTED)], []);
   assert.deepEqual(suggestionsFor(editor), []);
 
-  // Once the redo is gone (new typing elsewhere), leaving the untouched words closes them again.
+  // Words an edit was undone in stay open even after the redo is gone: the undo history still holds them.
   const later = editorFrom('Before target after');
   openSuggestion(later, propose(later));
   type(later, '!');
@@ -331,8 +331,8 @@ test('G8 an undo back to the untouched opened words, a move away and a redo brin
   select(later, 1);
   type(later, 'X');
   select(later, 2);
-  assert.equal(only(later).status, 'pending');
-  assert.equal(later.state.doc.textContent, 'XBefore target after');
+  assert.deepEqual(shape(only(later)), { status: 'adopted', current: 'replacement', touched: false });
+  assert.equal(markdownOf(later), 'XBefore target after');
 });
 
 test('G8 opening a proposal while a redo waits does not let the redo write into it', () => {
@@ -347,6 +347,85 @@ test('G8 opening a proposal while a redo waits does not let the redo write into 
   assert.equal(editor.state.doc.textContent, 'Before replacement after');
   assert.deepEqual([...markIds(editor.state.doc, PROPOSAL_QUOTE), ...markIds(editor.state.doc, PROPOSAL_ADOPTED)], []);
   assert.deepEqual(suggestionsFor(editor), []);
+});
+
+test('G10 a decision undone and then its words deleted shows as no longer usable; undo brings it back, and a redo of the decision leaves nothing', () => {
+  for (const [decision, open] of [[acceptSuggestion, false], [rejectSuggestion, false], [rejectSuggestion, true], [acceptSuggestion, true]]) {
+    const label = `${decision.name} ${open ? 'opened' : 'pending'}`;
+    const editor = editorFrom('Lead words. target after');
+    const id = propose(editor);
+    if (open) { openSuggestion(editor, id); type(editor, '!'); }
+    decision(editor, id);
+    assert.deepEqual(suggestionsFor(editor), [], label);
+    press(editor, undo);
+    const back = only(editor).status;
+    assert.equal(back, open ? 'adopted' : 'pending', label);
+    editor.view.dispatch(editor.state.tr.delete(only(editor).from, only(editor).to));
+    assert.deepEqual({ status: only(editor).status, detached: only(editor).detached }, { status: 'invalid', detached: true }, label);
+    press(editor, undo);
+    assert.equal(only(editor).status, back, label);
+    // The redo stack now holds the delete, not the decision: redoing it shows the proposal as unusable again.
+    press(editor, redo);
+    assert.equal(only(editor).status, 'invalid', label);
+  }
+  // Undo then redo of a decision, with nothing in between, still leaves nothing in the list.
+  const redone = editorFrom('Lead words. target after');
+  const id = propose(redone);
+  acceptSuggestion(redone, id);
+  press(redone, undo);
+  press(redone, redo);
+  assert.deepEqual(suggestionsFor(redone), []);
+});
+
+test('G11 words typed back to the proposal\'s own, a move away and an undo give the writer\'s step back with one mark', () => {
+  // Typed, a pause, then deleted again: untouched by text, but the undo history holds steps inside the opened words.
+  const typed = editorFrom('Before target after');
+  const typedId = propose(typed);
+  openSuggestion(typed, typedId);
+  type(typed, 'x');
+  typed.view.dispatch(closeHistory(typed.state.tr));
+  const end = typed.state.selection.from;
+  typed.view.dispatch(typed.state.tr.delete(end - 1, end));
+  assert.deepEqual(shape(only(typed)), { status: 'adopted', current: 'replacement', touched: false });
+  select(typed, 1);
+  assert.equal(markdownOf(typed), 'Before target after');
+  press(typed, undo);
+  assert.equal(typed.state.doc.textContent, 'Before replacementx after');
+  assert.deepEqual(markIds(typed.state.doc, PROPOSAL_QUOTE), []);
+  assert.deepEqual(shape(only(typed)), { status: 'adopted', current: 'replacementx', touched: true });
+  press(typed, undo);
+  assert.deepEqual(shape(only(typed)), { status: 'adopted', current: 'replacement', touched: false });
+  press(typed, redo);
+  assert.equal(acceptSuggestion(typed, typedId), true);
+  assert.equal(markdownOf(typed), 'Before replacementx after');
+  assert.deepEqual([...markIds(typed.state.doc, PROPOSAL_QUOTE), ...markIds(typed.state.doc, PROPOSAL_ADOPTED)], []);
+
+  // Back to the proposal (案に戻す), a move away and an undo.
+  const editor = editorFrom('Before target after');
+  const id = propose(editor);
+  openSuggestion(editor, id);
+  type(editor, ' mine');
+  assert.equal(resetSuggestion(editor, id), true);
+  assert.deepEqual(shape(only(editor)), { status: 'adopted', current: 'replacement', touched: false });
+  select(editor, 1);
+  // The file gets the original while the words are untouched.
+  assert.equal(markdownOf(editor), 'Before target after');
+  const left = only(editor).status;
+  press(editor, undo);
+  assert.equal(editor.state.doc.textContent, 'Before replacement mine after');
+  assert.deepEqual(markIds(editor.state.doc, PROPOSAL_QUOTE), []);
+  assert.deepEqual(shape(only(editor)), { status: 'adopted', current: 'replacement mine', touched: true });
+  // It stayed open on leaving, since the undo history holds its words.
+  assert.equal(left, 'adopted');
+  assert.equal(acceptSuggestion(editor, id), true);
+  assert.equal(markdownOf(editor), 'Before replacement mine after');
+  assert.deepEqual([...markIds(editor.state.doc, PROPOSAL_QUOTE), ...markIds(editor.state.doc, PROPOSAL_ADOPTED)], []);
+
+  // Only a fresh open, never edited, closes again on leaving; one an edit was undone in stays open.
+  const fresh = editorFrom('Before target after');
+  openSuggestion(fresh, propose(fresh));
+  select(fresh, 1);
+  assert.equal(only(fresh).status, 'pending');
 });
 
 test('G9 typing over the whole document (⌘A) replaces it, not just the opened proposal; within its paragraph the words stay in it', () => {

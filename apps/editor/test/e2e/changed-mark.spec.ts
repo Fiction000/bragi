@@ -38,7 +38,8 @@ for (const [scheme, brass] of [['light', 'rgb(139, 103, 45)'], ['dark', 'rgb(212
   });
 }
 
-// Every kind of block carries the mark when its Markdown differs from the file, and only then.
+// Every kind of block carries the mark when its Markdown differs from the file, and only then. The code block holds a
+// blank line, so splitting the file at blank lines would not find the blocks.
 const BLOCKS = [
   '# 色々な塊',
   '',
@@ -46,6 +47,8 @@ const BLOCKS = [
   '',
   '```js',
   'const a = 1;',
+  '',
+  'const b = 2;',
   '```',
   '',
   '- [ ] 未着手',
@@ -80,8 +83,17 @@ test('code, tasks, rules and kept-as-written blocks are marked when they change,
     await expect.poll(marked).toEqual([]);
 
     // A keystroke inside an already changed block re-renders nothing else: no block is redrawn just to set its mark again.
-    await editor.locator('pre code').click();
-    await page.keyboard.press('End');
+    // The caret goes after the first line, so the blank line in the code stays.
+    await editor.locator('pre code').evaluate(code => {
+      const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.textContent!.indexOf('const a = 1;');
+        if (at < 0) continue;
+        const range = document.createRange(); range.setStart(node, at + 'const a = 1;'.length); range.collapse(true);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); (code.closest('.ProseMirror') as HTMLElement).focus(); return;
+      }
+    });
+    await page.waitForTimeout(100);
     await page.keyboard.insertText(' // 追記');
     await expect.poll(marked).toEqual(['code']);
     const redrawn = await editor.evaluate(async root => {

@@ -1,10 +1,10 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, nativeTheme, session, shell, utilityProcess } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, session, shell, utilityProcess } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { startServer } = require('./server-process.cjs');
-const { windowChrome } = require('./window-chrome.cjs');
+const { windowChrome, initialWindowBounds, FALLBACK_WORK_AREA } = require('./window-chrome.cjs');
 const { applyThemeSource } = require('./theme-source.cjs');
 
 const RESTART_URL = 'bragi-desktop://restart';
@@ -78,10 +78,15 @@ function openOutside(url) {
   if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
 }
 
+// The display under the pointer is where the person is looking when they open the app.
+function activeWorkArea() {
+  try { return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea; } catch { /* fall through */ }
+  try { return screen.getPrimaryDisplay().workArea; } catch { return FALLBACK_WORK_AREA; }
+}
+
 function createWindow() {
   win = new BrowserWindow({
-    width: 1100,
-    height: 800,
+    ...initialWindowBounds(activeWorkArea()),
     title: 'Bragi',
     ...windowChrome(process.platform),
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') },

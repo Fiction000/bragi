@@ -264,20 +264,47 @@ async function serveSiteImage(res, runDir, target, relPath) {
   return res.end(bytes);
 }
 
+// The file a relative image path names, or null: inside the run (or the plain workspace), and a raster type by name.
+async function assetFile(runDir, target, relPath) {
+  if (!relPath || relPath.includes('\0') || path.isAbsolute(relPath) || relPath.split('/').some(part => part === '' || part === '.')) return null;
+  if (!IMAGE_TYPES[path.extname(relPath).slice(1).toLowerCase()]) return null;
+  let real;
+  try { real = await fs.realpath(path.resolve(target.assetBase ?? path.dirname(target.source), relPath)); } catch { return null; }
+  if (!inside(target.assetRoot ?? runDir, real)) return null;
+  // Bragi's own state is not part of a plain workspace's pictures.
+  if (target.assetRoot && path.relative(target.assetRoot, real).split(path.sep).some(part => part.startsWith('.'))) return null;
+  return real;
+}
+
 async function serveAsset(res, runDir, target, relPath) {
   if (relPath.startsWith('/images/')) return serveSiteImage(res, runDir, target, relPath);
-  if (!relPath || relPath.includes('\0') || path.isAbsolute(relPath) || relPath.split('/').some(part => part === '' || part === '.')) return response(res, 404, { error: 'Not found' });
+  const real = await assetFile(runDir, target, relPath);
+  if (!real) return response(res, 404, { error: 'Not found' });
   const ext = path.extname(relPath).slice(1).toLowerCase();
-  if (!IMAGE_TYPES[ext]) return response(res, 404, { error: 'Not found' });
-  let real;
-  try { real = await fs.realpath(path.resolve(target.assetBase ?? path.dirname(target.source), relPath)); } catch { return response(res, 404, { error: 'Not found' }); }
-  if (!inside(target.assetRoot ?? runDir, real)) return response(res, 404, { error: 'Not found' });
-  // Bragi's own state is not part of a plain workspace's pictures.
-  if (target.assetRoot && path.relative(target.assetRoot, real).split(path.sep).some(part => part.startsWith('.'))) return response(res, 404, { error: 'Not found' });
   const bytes = await fs.readFile(real);
   if (!sniffImage(bytes)) return response(res, 404, { error: 'Not found' });
   res.writeHead(200, { 'content-type': IMAGE_TYPES[ext], 'content-length': bytes.length, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" });
   return res.end(bytes);
+}
+
+const MAX_VISION_IMAGE = 5 * 1024 * 1024;
+
+/**
+ * The picture an article's image source names, for the agent to look at: `{ mediaType, data }` (base64) or null. It
+ * reads only what the asset route would serve, raster files only (no SVG), up to 5MB. A URL is never fetched.
+ */
+export async function readImageAsset(runDir, target, src) {
+  const value = typeof src === 'string' ? src.trim() : '';
+  if (!value || /^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith('//')) return null;
+  try {
+    const real = value.startsWith('/images/') ? await siteImageFile(runDir, target, value) : await assetFile(runDir, target, value.replace(/^(\.\/)+/, '').split(/[?#]/)[0]);
+    if (!real) return null;
+    const stat = await fs.stat(real);
+    if (!stat.isFile() || stat.size > MAX_VISION_IMAGE) return null;
+    const bytes = await fs.readFile(real);
+    const kind = sniffImage(bytes);
+    return kind ? { mediaType: IMAGE_TYPES[kind], data: bytes.toString('base64') } : null;
+  } catch { return null; }
 }
 
 async function saveAsset(runDir, target, body) {
@@ -485,6 +512,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     plainRoot, draftsRoot, git, activity: activityLog,
     invalidateRuns: () => { runsCache = { at: 0, runs: [] }; },
     currentDraft, readBody, send: response,
+    readImage: (target, src) => readImageAsset(runDir, target, src),
     saveDraft: (target, state, baseRevision) => saveDraftIfCurrent(runDir, target, state, baseRevision),
     slug: slugOf(runDir),
     briefFor: target => judgmentBrief(ledgerDir, { draft: slugOf(runDir), medium: target.medium ?? null }).catch(() => ({ count: 0, text: '' })),

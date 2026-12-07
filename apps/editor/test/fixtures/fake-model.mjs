@@ -2,6 +2,10 @@
 // It reads the same prompt the real agent would get and answers in the JSON shape that prompt asks for.
 export function fakeModel(prompt) {
   const latest = prompt.split('Answer the new request below.\n\n').at(-1);
+  // An image request: a new description. The `src` in the answer is an attempt to move the file, which must be ignored.
+  if (latest.startsWith('Answer the request about one image')) {
+    return JSON.stringify({ action: 'update', alt: '夕方の川沿いの道', title: null, src: 'moved/elsewhere.png', rationale: '写っているものを書きました。' });
+  }
   if (latest.startsWith('Edit only the exact quoted text')) {
     const quote = latest.match(/^Quoted text: (.*)$/m)[1];
     return JSON.stringify({ quote, replacement: '夕方、川沿いを歩きました。', rationale: '短くしました。' });

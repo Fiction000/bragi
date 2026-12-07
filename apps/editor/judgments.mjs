@@ -176,13 +176,22 @@ export const claudeArgs = model => ['-p', ...(model ? ['--model', model] : []), 
 /** cmd.exe joins arguments with spaces and drops empty ones: quote anything that is not a plain word. */
 export const forWindowsShell = args => args.map(a => (/^[\w\-.:/\\=]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`));
 
+// With pictures the prompt goes in as one stream-json user message, which carries image blocks; the tools stay off.
+const streamArgs = argv => [...argv.flatMap((arg, i) => (argv[i - 1] === '--output-format' ? ['stream-json'] : [arg])), '--verbose', '--input-format', 'stream-json'];
+function lastResult(stdout) {
+  const result = stdout.trim().split('\n').map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(event => event?.type === 'result').at(-1);
+  if (!result) throw new Error('no result event');
+  return result;
+}
+
 export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs = 300_000 } = {}) {
-  const argv = args ?? claudeArgs(model);
+  const plainArgv = args ?? claudeArgs(model);
   // On Windows the CLI is usually a .cmd shim, which Node only starts through cmd.exe; a real .exe is started directly.
   const shell = process.platform === 'win32' && !/\.exe$/i.test(command);
   // cmd.exe would still read these inside quotes; the command and model come from settings, so refuse rather than escape.
-  if (shell && [command, ...argv].some(a => /["%&|<>^!]/.test(a))) throw new Error('BRAGI_CLAUDE_BIN and BRAGI_DISTILL_MODEL may not contain " % & | < > ^ ! on Windows');
-  return prompt => new Promise((resolve, reject) => {
+  if (shell && [command, ...plainArgv].some(a => /["%&|<>^!]/.test(a))) throw new Error('BRAGI_CLAUDE_BIN and BRAGI_DISTILL_MODEL may not contain " % & | < > ^ ! on Windows');
+  return (prompt, { images = [] } = {}) => new Promise((resolve, reject) => {
+    const argv = images.length ? streamArgs(plainArgv) : plainArgv;
     let settled = false;
     const done = (fn, v) => { if (!settled) { settled = true; clearTimeout(timer); fn(v); } };
     const child = shell
@@ -200,7 +209,7 @@ export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs
     child.on('close', code => {
       if (code !== 0) return done(reject, new Error(`${command} exited with ${code}: ${(stderr || stdout).slice(-300)}`));
       try {
-        const data = JSON.parse(stdout);
+        const data = images.length ? lastResult(stdout) : JSON.parse(stdout);
         if (data.is_error) return done(reject, new Error(String(data.result ?? 'agent error').slice(0, 300)));
         const detail = data.result != null && String(data.result).trim() ? `: ${String(data.result).trim()}` : '';
         if (data.stop_reason === 'refusal') return done(reject, new Error(`Claude CLI refused the request${detail}`.slice(0, 300)));
@@ -208,7 +217,7 @@ export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs
         done(resolve, String(data.result ?? ''));
       } catch { done(reject, new Error('the agent returned something that is not JSON')); }
     });
-    child.stdin.end(prompt);
+    child.stdin.end(images.length ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: [...images.map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), { type: 'text', text: prompt }] } })}\n` : prompt);
   });
 }
 

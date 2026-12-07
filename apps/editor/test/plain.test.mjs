@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, stat, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, stat, realpath, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
@@ -340,4 +340,29 @@ test('an origin that resolves into .bragi is refused', { skip: process.platform 
     await symlink(path.join(root, '.bragi', 'x.md'), path.join(root, 'in.md'));
     await assert.rejects(originPath(root, 'in.md'), /outside/);
   } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('the list says where each file sits and when it last changed, never an absolute path, and edited once Bragi holds a save', async () => {
+  const { tmp, root } = await workspace({ 'top.md': '# Top\n', 'Blog/a.md': '# A\n', 'Agent/Notes/b.md': '# B\n' });
+  const { api, close } = await serve(root);
+  try {
+    const stamp = (rel, iso) => utimes(path.join(root, rel), new Date(iso), new Date(iso));
+    await stamp('top.md', '2026-01-01T00:00:00Z');
+    await stamp('Blog/a.md', '2026-03-01T00:00:00Z');
+    await stamp('Agent/Notes/b.md', '2026-02-01T00:00:00Z');
+    const read = async () => Object.fromEntries((await (await api('/api/dashboard')).json()).drafts.map(d => [d.title, d]));
+    let by = await read();
+    assert.deepEqual(['Top', 'A', 'B'].map(t => by[t].folder), ['', 'Blog', 'Agent/Notes']);
+    assert.deepEqual(['Top', 'A', 'B'].map(t => by[t].updatedAt), ['2026-01-01T00:00:00.000Z', '2026-03-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z'], 'the writer\'s file, not the snapshot taken at sync');
+    assert.deepEqual(['Top', 'A', 'B'].map(t => by[t].edited), [false, false, false]);
+    for (const d of Object.values(by)) assert.ok(!d.folder.includes(root) && !path.isAbsolute(d.folder));
+
+    const base = `/r/${runKey(`${slugFor('top.md')}/v1`)}`;
+    const draft = await (await api(`${base}/api/drafts/text`)).json();
+    const put = await api(`${base}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown: '# Top\n\nedited\n', notes: [] }, baseRevision: draft.revision }) });
+    assert.equal(put.status, 200);
+    by = await read();
+    assert.equal(by.Top.edited, true);
+    assert.ok(Date.parse(by.Top.updatedAt) > Date.parse('2026-03-01T00:00:00Z'), 'a save in Bragi moves the article to the top of the newest-first order');
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
 });

@@ -124,8 +124,27 @@ export function plainDrafts(drafts) {
   return drafts.map(draft => {
     const latest = draft.editorRuns.toSorted((a, b) => versionOf(b) - versionOf(a))[0];
     const finished = Boolean(latest?.targets.length) && latest.targets.every(t => t.finished);
-    return { ...draft, title: latest?.targets[0]?.title ?? draft.title, editorRuns: latest ? [latest] : [], stage: finished ? 'finished' : 'writing', stageLabel: '', waitingOn: finished ? 'none' : 'author', reasons: [] };
+    const edited = Boolean(latest?.targets.some(t => !t.finished && t.editedAt));
+    return { ...draft, title: latest?.targets[0]?.title ?? draft.title, editorRuns: latest ? [latest] : [], stage: finished ? 'finished' : 'writing', stageLabel: '', waitingOn: finished ? 'none' : 'author', reasons: [], edited };
   });
+}
+
+/**
+ * Where each listed article sits and when it last changed: the writer's own file (Obsidian, Finder, sync) or the editor's
+ * last save, whichever is newer. The snapshot inside .bragi is not asked, since every untouched file got one at the same sync.
+ */
+export async function placeDrafts(rootInput, drafts, files) {
+  const root = await fs.realpath(rootInput);
+  const relOf = new Map(files.map(rel => [slugFor(rel), rel]));
+  return Promise.all(drafts.map(async draft => {
+    const rel = relOf.get(draft.slug);
+    if (rel === undefined) return draft;
+    const fileMs = await fs.stat(path.join(root, rel)).then(s => s.mtimeMs, () => 0);
+    const editedMs = Math.max(0, ...draft.editorRuns.flatMap(r => r.targets.map(t => (t.editedAt ? Date.parse(t.editedAt) : 0))));
+    const updatedMs = Math.max(fileMs, editedMs);
+    const dir = path.posix.dirname(rel);
+    return { ...draft, folder: dir === '.' ? '' : dir, ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}) };
+  }));
 }
 
 export async function isLatestVersion(runDir) {

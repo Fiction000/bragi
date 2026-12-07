@@ -339,3 +339,110 @@ test.describe('async and state edges', () => {
     await expect(page.locator('.examples').getByRole('alert')).toHaveText('事例を外せませんでした（200）');
   });
 });
+
+// Round 2 of the merge gate: the triggers while a save is in flight, what a save sends, and where the new example shows.
+test.describe('gate round 2', () => {
+  test('finish screen: 事例として残す cannot be pressed while 残す is in flight, so one example is kept', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await editAndFinish(page);
+    const save = page.getByTestId('diff-passage').first().getByTestId('example-save');
+    let posts = 0;
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    await page.route('**/api/examples', async route => { if (route.request().method() === 'POST') { posts++; await gate; } await route.continue(); });
+    await save.getByRole('button', { name: '事例として残す' }).click();
+    await save.getByRole('button', { name: '残す', exact: true }).click();
+    const trigger = save.getByRole('button', { name: '事例として残す' });
+    await expect(trigger).toBeDisabled();
+    await trigger.click({ force: true });
+    await expect(save.getByRole('button', { name: '残す', exact: true })).toBeVisible();
+    release();
+    await expect(save.getByRole('status')).toHaveText(/事例に残しました/);
+    expect(posts).toBe(1);
+    expect(await exampleFiles()).toHaveLength(1);
+  });
+
+  test('finish screen: a global example sends no medium and no draft', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await editAndFinish(page);
+    const save = page.getByTestId('diff-passage').first().getByTestId('example-save');
+    const sent: Record<string, unknown>[] = [];
+    await page.route('**/api/examples', async route => { if (route.request().method() === 'POST') sent.push(route.request().postDataJSON()); await route.continue(); });
+    await save.getByRole('button', { name: '事例として残す' }).click();
+    await save.getByRole('radio', { name: '全体' }).click();
+    await save.getByRole('button', { name: '残す', exact: true }).click();
+    await expect(save.getByRole('status')).toHaveText(/事例に残しました/);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ scope: 'global', medium: null, draft: null });
+  });
+
+  test('判断 tab: ＋ 事例を追加 cannot close the form while its save is in flight', async ({ page }) => {
+    await seed({});
+    await page.goto(`${origin}/#/ledger/examples`);
+    let posts = 0;
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    await page.route('**/api/examples', async route => { if (route.request().method() === 'POST') { posts++; await gate; } await route.continue(); });
+    const trigger = page.locator('.examples-toolbar').getByRole('button', { name: '＋ 事例を追加' });
+    await trigger.click();
+    const form = page.getByRole('form', { name: '＋ 事例を追加' });
+    await form.getByLabel('Before').fill('保存中の前。');
+    await form.getByLabel('After').fill('保存中の後。');
+    await form.getByRole('button', { name: '残す', exact: true }).click();
+    await expect(trigger).toBeDisabled();
+    await trigger.click({ force: true });
+    await expect(form).toBeVisible();
+    await expect(form.getByLabel('Before')).toHaveValue('保存中の前。');
+    release();
+    await expect(page.getByText('事例を追加しました')).toBeVisible();
+    await expect(page.locator('article.example-card')).toHaveCount(2);
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(posts).toBe(1);
+  });
+
+  test('判断 tab: an added example hidden by the filter switches the filter to すべて', async ({ page }) => {
+    await seed({ scope: 'global', before: '全体の前。', after: '全体の後。' });
+    await seed({ scope: 'medium', medium: 'エッセイ', before: '媒体の前。', after: '媒体の後。' });
+    await page.goto(`${origin}/#/ledger/examples`);
+    const filter = page.getByRole('radiogroup', { name: '範囲で絞り込む' });
+    await filter.getByRole('radio', { name: '媒体' }).click();
+    await expect(page.locator('article.example-card')).toHaveCount(1);
+    await page.getByRole('button', { name: '＋ 事例を追加' }).click();
+    const form = page.getByRole('form', { name: '＋ 事例を追加' });
+    await form.getByLabel('Before').fill('隠れる前。');
+    await form.getByLabel('After').fill('隠れる後。');
+    await form.getByRole('button', { name: '残す', exact: true }).click();
+    await expect(page.getByText('事例を追加しました')).toBeVisible();
+    await expect(filter.getByRole('radio', { name: 'すべて' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator('article.example-card').filter({ hasText: '隠れる前。' })).toBeVisible();
+  });
+
+  test('editor: an example kept on the finish screen is in the margin after 編集を再開する', async ({ page }) => {
+    // Reopening needs a plain folder; this test runs its own server on one.
+    await new Promise<void>(r => server.close(() => r()));
+    const root = path.join(tmp, 'notes');
+    await mkdir(root);
+    await writeFile(path.join(root, 'first.md'), '# First\n\nThe opening line.\n');
+    server = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, port: 0, github: null, taskNotesDir: null, distill: null });
+    origin = `http://127.0.0.1:${server.address().port}`;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${origin}/`);
+    await page.locator('.q-row').filter({ has: page.getByRole('heading', { name: 'First', exact: true }) }).getByRole('link', { name: 'First', exact: true }).click();
+    await page.locator('.ProseMirror p').first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.insertText(' one');
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
+    await expect(page.getByTestId('rail-examples')).toHaveCount(0);
+    await page.getByRole('button', { name: '直し終えた' }).first().click();
+    const save = page.getByTestId('diff-passage').first().getByTestId('example-save');
+    await save.getByRole('button', { name: '事例として残す' }).click();
+    await save.getByRole('radio', { name: '全体' }).click();
+    await save.getByRole('button', { name: '残す', exact: true }).click();
+    await expect(save.getByRole('status')).toHaveText(/事例に残しました/);
+    await page.getByRole('button', { name: '編集を再開する' }).click();
+    const examples = page.getByTestId('judgments-rail').getByTestId('rail-examples');
+    await expect(examples.locator('li')).toHaveCount(1);
+    await expect(examples.locator('ins')).toHaveText('The opening line. one');
+  });
+});

@@ -89,7 +89,7 @@ export function SaveAsExample({ before, after, target }: { before: string; after
     e.preventDefault();
     if (busy) return;
     setState({ phase: 'saving' }); setError('');
-    const r = await keepExample({ before, after, why, scope, medium: target.medium, draft: target.draft, source: 'editor:finish', source_title: target.title });
+    const r = await keepExample({ before, after, why, scope, medium: scope === 'medium' ? target.medium : null, draft: scope === 'draft' ? target.draft : null, source: 'editor:finish', source_title: target.title });
     if (!r.ok) { setState({ phase: 'open' }); setError(r.error); return; }
     focusNext.current = 'undo';
     setState({ phase: 'saved', id: r.example.id, duplicate: r.duplicate });
@@ -107,7 +107,7 @@ export function SaveAsExample({ before, after, target }: { before: string; after
     {state.phase === 'saved'
       ? <p className="example-saved" role="status"><span><CheckMark />{t(state.duplicate ? 'example.already' : 'example.saved')}</span>
         {!state.duplicate && <button type="button" ref={undoRef} className="example-link" disabled={undoing} onClick={() => void undo()}>{t('example.undo')}</button>}</p>
-      : <button type="button" ref={trigger} className="example-link example-save-trigger" aria-expanded={open} onClick={() => { setError(''); focusNext.current = open ? null : 'field'; setState(open ? { phase: 'idle' } : { phase: 'open' }); }}>{t('example.save')}</button>}
+      : <button type="button" ref={trigger} className="example-link example-save-trigger" aria-expanded={open} disabled={busy} onClick={() => { if (busy) return; setError(''); focusNext.current = open ? null : 'field'; setState(open ? { phase: 'idle' } : { phase: 'open' }); }}>{t('example.save')}</button>}
     <Fold open={open} className="example-save-fold">
       <form className="example-save-bar" onSubmit={e => void save(e)}>
         <ScopeSegments label={t('example.scope')} options={options} value={scope} onChange={setScope} disabled={busy} />
@@ -154,7 +154,7 @@ type Filter = 'all' | ExampleScope;
 const FILTERS: Filter[] = ['all', 'global', 'medium', 'draft'];
 
 /** The form behind "+ Add example": Before, After, an optional reason, and where it applies (with the medium or article picked from the list). */
-function AddExample({ media, drafts, onDone, onCancel }: { media: string[]; drafts: { slug: string; title: string }[]; onDone: (made: Example, duplicate: boolean) => void; onCancel: () => void }) {
+function AddExample({ media, drafts, onDone, onCancel, onBusy }: { media: string[]; drafts: { slug: string; title: string }[]; onDone: (made: Example, duplicate: boolean) => void; onCancel: () => void; onBusy: (busy: boolean) => void }) {
   const [before, setBefore] = useState('');
   const [after, setAfter] = useState('');
   const [why, setWhy] = useState('');
@@ -177,9 +177,9 @@ function AddExample({ media, drafts, onDone, onCancel }: { media: string[]; draf
     e.preventDefault();
     setTried(true);
     if (problem || busy) return;
-    setBusy(true); setError('');
+    setBusy(true); onBusy(true); setError('');
     const r = await keepExample({ before, after, why, scope, medium: scope === 'medium' ? medium : null, draft: scope === 'draft' ? draft : null, source: 'editor:ledger', source_title: scope === 'draft' ? drafts.find(d => d.slug === draft)?.title ?? null : null });
-    setBusy(false);
+    setBusy(false); onBusy(false);
     if (!r.ok) { setError(r.error); return; }
     onDone(r.example, r.duplicate);
   };
@@ -215,7 +215,10 @@ export function ExamplesView({ examples, showRetired, titles, drafts, media, rel
   const [adding, setAdding] = useState(false);
   // Each opening of the add form is a fresh form, even when it reopens while still folding shut.
   const [formKey, setFormKey] = useState(0);
-  const openForm = (open: boolean) => { if (open) setFormKey(k => k + 1); setAdding(open); };
+  const liveKey = useRef(0);
+  const openForm = (open: boolean) => { if (open) { liveKey.current++; setFormKey(liveKey.current); } setAdding(open); };
+  // While the form's save is in flight its trigger cannot close it; a stale form's answer cannot close a newer one.
+  const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   // One change at a time: `busy` disables every card's buttons until the list has been read again.
   const begin = () => { if (busy) return false; setBusy(true); setError(''); return true; };
@@ -257,13 +260,13 @@ export function ExamplesView({ examples, showRetired, titles, drafts, media, rel
       {filters.map(f => <button key={f} type="button" role="radio" aria-checked={current === f} data-indicator-on={current === f || undefined} onClick={() => setFilter(f)}>{f === 'all' ? t('example.filter.all') : t(`scope.${f}`)}</button>)}
       <span className="slide-indicator is-underline example-filter-indicator" aria-hidden="true" />
     </div>}
-    <button type="button" className="btn-secondary example-add-trigger" aria-expanded={adding} onClick={() => openForm(!adding)}>{t('example.add')}</button>
+    <button type="button" className="btn-secondary example-add-trigger" aria-expanded={adding} disabled={busy || saving} onClick={() => openForm(!adding)}>{t('example.add')}</button>
   </div>;
 
   return <section className="examples" aria-label={t('example.viewTitle')}>
     {shown.length > 0 && toolbar}
     <Fold open={adding} className="example-add-fold">
-      <AddExample key={formKey} media={media} drafts={drafts} onCancel={() => openForm(false)} onDone={(made, duplicate) => { onChange(made); openForm(false); setUndoable(null); setNotice(t(duplicate ? 'example.already' : 'example.added.notice')); void reload(); }} />
+      <AddExample key={formKey} media={media} drafts={drafts} onBusy={setSaving} onCancel={() => openForm(false)} onDone={(made, duplicate) => { onChange(made); void reload(); if (formKey !== liveKey.current) return; openForm(false); if (current !== 'all' && current !== made.scope) setFilter('all'); setUndoable(null); setNotice(t(duplicate ? 'example.already' : 'example.added.notice')); }} />
     </Fold>
     {undoable && <p className="example-notice" role="status"><span>{t('example.retiredNotice')}</span><button type="button" className="example-link" disabled={busy} onClick={() => void restore(undoable)}>{t('action.undo')}</button></p>}
     {notice && <p className="example-notice" role="status">{notice}</p>}

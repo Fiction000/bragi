@@ -1182,8 +1182,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-column">
         <header className="completion-head"><h1>{t('completion.title')}</h1><p>{t('completion.written')}</p></header>
-        <FinishDiff key={target.id} before={source} after={draft.markdown} examples={activeBrief.draft ? { draft: activeBrief.draft, medium: target.medium || null, mediumLabel: tLabel('dash.medium', target.medium), title: target.title } : null} />
-        <FinishJudgments key={target.id} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} />
+        <FinishDiff key={`diff-${target.id}`} before={source} after={draft.markdown} examples={activeBrief.draft ? { draft: activeBrief.draft, medium: target.medium || null, mediumLabel: tLabel('dash.medium', target.medium), title: target.title } : null} />
+        <FinishJudgments key={`judgments-${target.id}`} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} />
         <div className="completion-actions">
           {next ? <div className="completion-next">
             {next.targetId ? <button type="button" className="btn-primary" onClick={() => void switchTo(next.targetId!)}>{t('completion.next.try')}</button>

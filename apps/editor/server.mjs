@@ -8,6 +8,7 @@ import { createAccessVerifier } from './access.mjs';
 import { createFinishedEvent, listPendingOutboxes, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
 import { handleReviewApi, reviewSections } from './review.mjs';
 import { handleEditsApi } from './edits.mjs';
+import { handleAskApi } from './ask.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
@@ -334,6 +335,9 @@ async function saveAsset(runDir, target, body) {
 async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions }) {
   const edits = await handleEditsApi({ req, res, apiPath, runDir, targets, ...reviewOptions });
   if (edits !== false) return edits;
+  // 「尋ねる」 gets the readers only, never saveDraft: a question cannot change the draft.
+  const asked = await handleAskApi({ req, res, apiPath, runDir, targets, currentDraft, readBody, send: response, briefFor: reviewOptions.briefFor, readImage: reviewOptions.readImage });
+  if (asked !== false) return asked;
   if (apiPath.startsWith('/api/reviews')) {
     const reviewed = await handleReviewApi({ req, res, apiPath, runDir, targets, ...reviewOptions });
     if (reviewed !== false) return reviewed;

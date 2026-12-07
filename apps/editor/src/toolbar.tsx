@@ -16,7 +16,8 @@ const insertItems: { id: string; label: MessageKey; run: (editor: Editor) => boo
 ];
 
 // `suspended`: the text is being replaced by an accepted proposal, so the formatting tools step aside until it is done.
-export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, targetKey, suspended = false }: { editor: Editor; onInlineRequest: () => void; onImageFiles: (files: File[], pos: number) => void; targetKey: string; suspended?: boolean }) {
+// `onAsk` (Ask) changes nothing, so it stays available wherever the selection can be read.
+export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageFiles, targetKey, suspended = false }: { editor: Editor; onInlineRequest: () => void; onAsk?: () => void; onImageFiles: (files: File[], pos: number) => void; targetKey: string; suspended?: boolean }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const imagePos = useRef<number | null>(null);
   const [active, setActive] = useState(0);
@@ -223,6 +224,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, t
       <button type="button" aria-label={t('toolbar.italic')} aria-pressed={editor.isActive('italic')} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
       <button type="button" disabled={!canEditLink} onMouseDown={event => event.preventDefault()} onClick={openLink}>{t(hasLink ? 'toolbar.editLink' : 'toolbar.link')}</button>
       <button type="button" disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={requestInline}>{t('toolbar.ask')}</button>
+      {onAsk && <button type="button" onMouseDown={event => event.preventDefault()} onClick={onAsk}>{t('toolbar.question')}</button>}
     </div>}
     {!mobile && focused && selection.empty && editor.state.selection.$from.parent.type.name === 'paragraph' && editor.state.selection.$from.parent.content.size === 0 && <button type="button" className="writer-empty-plus" aria-label={t('toolbar.insertMenu')} style={{ left: Math.max(8, position.left - 350), top: position.top + 2 }} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={openMenu}>{t('icon.plus')}</button>}
     {menu && <div ref={menuRef} tabIndex={-1} className={`writer-insert-menu${mobile ? ' mobile' : ''}`} role="menu" aria-label={t('toolbar.insert')} onKeyDown={menuKeys}>
@@ -236,6 +238,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, t
       <button type="button" aria-label={t('toolbar.list')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBulletList().run())}>{t('toolbar.list')}</button>
       <button type="button" aria-label={t('toolbar.link')} disabled={!canEditLink} onClick={openLink}>{t('toolbar.link')}</button>
       <button type="button" aria-label={t('toolbar.ask')} disabled={!canFormat} onClick={requestInline}>{t('toolbar.ask')}</button>
+      {onAsk && <button type="button" aria-label={t('toolbar.question')} onClick={onAsk}>{t('toolbar.question')}</button>}
       <button type="button" aria-label={t('toolbar.hideKeyboard')} onClick={() => { (document.activeElement as HTMLElement | null)?.blur(); setMenu(false); setLinkOpen(false); rangeRef.current = null; setFocused(false); }}>↓</button>
     </div>}
     {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label={t('toolbar.link')} style={mobile ? undefined : { left: position.left, top: position.top + 8 }}>

@@ -6,6 +6,12 @@ export function fakeModel(prompt) {
   if (latest.startsWith('Answer the request about one image')) {
     return JSON.stringify({ action: 'update', alt: '夕方の川沿いの道', title: null, src: 'moved/elsewhere.png', rationale: '写っているものを書きました。' });
   }
+  // 「尋ねる」: an answer in Markdown, quoting the article. A follow-up (earlier turns replayed above it) says it saw them.
+  if (latest.startsWith("Answer the writer's question about their article")) {
+    const question = latest.match(/^Question: (.*)$/m)[1];
+    const followUp = prompt.includes('<turn 1>');
+    return JSON.stringify({ answer: `## 答え\n\n${followUp ? '前の答えに続けて: ' : ''}「${question}」について、本文の「夕方」が手がかりです。\n\n- 確かめられること\n- 確かめられないこと` });
+  }
   if (latest.startsWith('Edit only the exact quoted text')) {
     const quote = latest.match(/^Quoted text: (.*)$/m)[1];
     return JSON.stringify({ quote, replacement: '夕方、川沿いを歩きました。', rationale: '短くしました。' });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { runViewTransition, type Direction } from './view-transition';
 import { EditorContent, useEditor } from '@tiptap/react';
 import WriterToolbar from './toolbar';
@@ -19,8 +19,9 @@ import { BrandHome } from './shell';
 import { FinishDiff } from './finish-diff';
 import { pickNextDraft } from './finish-summary.mjs';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
-import { buildImageTransaction, buildMultiTransaction, deleteInlineRange, inlineAnswer, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, liveImageAt, locateInlineQuote, parseReplacementContent, requestTarget, type InlineAnswer, type RequestTarget } from './inline-request.mjs';
-import { closeHistory } from '@tiptap/pm/history';
+import { buildImageTransaction, buildMultiTransaction, deleteInlineRange, imageRequestTarget, inlineAnswer, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, liveImageAt, locateInlineQuote, parseReplacementContent, requestTarget, type InlineAnswer, type RequestImage, type RequestTarget } from './inline-request.mjs';
+import { closeHistory, undoDepth } from '@tiptap/pm/history';
+import { AskCard, askTargetExtension, askTargetKey, askTargetMark, useAsk, type AskTarget } from './ask-card';
 import { agentErrorText } from './agent-error';
 import { charDiff, compactSegments } from './finish-summary.mjs';
 import ReviewPanel, { type ReviewAnchor, type ReviewView } from './review-panel';
@@ -80,6 +81,17 @@ const reviewAnchorMarker = Extension.create({
 const BubbleIcon = () => <svg className="review-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11h0A1.5 1.5 0 0 1 2.5 9.5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
 const suggestionExtension = Extension.create({ name: 'inlineSuggestions', addProseMirrorPlugins: () => [inlineSuggestionPlugin, inlineTargetPlugin] });
 // The blocks a section covers: from its heading (or the start, for text before the first heading) up to the next heading.
+// Ask caps what it sends from a selection the way the server does: 50 passages, 4,000 characters each, 12,000 in all.
+const MAX_ASK_SPANS = 50, MAX_ASK_SPAN = 4000, MAX_ASK_TEXT = 12_000;
+type AskPick = { target: AskTarget; spans: { from: number; to: number }[]; anchor: number; image: RequestImage | null };
+const plainHeading = (heading: string) => heading.replace(/^ {0,3}#{1,6}\s*/, '').replace(/\s*#*\s*$/, '').trim();
+// The section a heading trigger stands for, matched the way the review matches it: by position, unless the text disagrees.
+const askSection = (sections: { heading: string; section_id: string }[], ordinal: number, text: string) => {
+  const headings = sections.filter(item => item.heading.startsWith('#'));
+  const byText = headings.filter(item => plainHeading(item.heading) === text.trim());
+  const preface = sections[0] && !sections[0].heading.startsWith('#') ? sections[0] : null;
+  return ordinal < 0 ? preface : headings[ordinal] && (!byText.length || byText.includes(headings[ordinal])) ? headings[ordinal] : byText.length === 1 ? byText[0] : null;
+};
 const sectionBlocks = (doc: Editor['state']['doc'], view: Pick<ReviewView, 'sectionIndex' | 'heading' | 'hasPreface'>) => {
   const headings: number[] = [];
   doc.forEach((node, position) => { if (node.type.name === 'heading') headings.push(position); });
@@ -294,6 +306,18 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const inlineBusyRef = useRef(false);
   const inlineAbort = useRef<AbortController | undefined>(undefined);
   const inlineGeneration = useRef(0);
+  const asker = useAsk(apiBase);
+  const askRef = useRef(asker); askRef.current = asker;
+  const [askEnabled, setAskEnabled] = useState(false);
+  const askEnabledRef = useRef(askEnabled); askEnabledRef.current = askEnabled;
+  // A section question looks the section up before its card opens; anything the writer does meanwhile cancels that.
+  const askOpening = useRef<{ generation: number; abort?: AbortController }>({ generation: 0 });
+  const cancelAskOpening = () => { askOpening.current.generation++; askOpening.current.abort?.abort(); askOpening.current.abort = undefined; };
+  useEffect(() => () => cancelAskOpening(), []);
+  // Where an article-wide card stands (shell coordinates): under the masthead as the page was when it opened.
+  const [askTop, setAskTop] = useState(0);
+  const [askSheet, setAskSheet] = useState(() => window.matchMedia('(max-width: 760px)').matches);
+  useEffect(() => { const query = window.matchMedia('(max-width: 760px)'); const change = () => setAskSheet(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
   const [focusedSuggestion, setFocusedSuggestion] = useState('');
   const [readonly, setReadonly] = useState(false);
   const [protectedCount, setProtectedCount] = useState(0);
@@ -340,7 +364,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const storageKey = (id: string) => `wle:${runId.current}:${id}`;
   const readEditorMarkdown = () => withFileStyle(editor?.markdown ? serializeMarkdown(editor.markdown, editor.getJSON()) : '', savedStyle.current);
   const editor = useEditor({
-    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, changedMarker, reviewAnchorMarker, settledMarker, suggestionExtension],
+    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, changedMarker, reviewAnchorMarker, settledMarker, suggestionExtension, askTargetExtension],
     content: '',
     onTransaction: ({ editor: e, transaction }) => {
       setSuggestions(suggestionsFor(e));
@@ -433,7 +457,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     loading.current = false;
   }, [apiBase, editor, save]);
   useEffect(() => { fetch(`${apiBase}/api/targets`).then(r => r.json()).then((items: Target[]) => { setTargets(items); if (items[0]) void load(items[0].id); }); }, [apiBase, load]);
-  useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string, occurrence?: number) => boolean }; const inject = (quote: string, replacement: string, occurrence?: number) => { const range = locateQuote(editor.state.doc, quote, occurrence); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; }, [editor]);
+  useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string, occurrence?: number) => boolean }; const inject = (quote: string, replacement: string, occurrence?: number) => { const range = locateQuote(editor.state.doc, quote, occurrence); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; (window as Window & { __bragiUndoDepth?: () => number }).__bragiUndoDepth = () => undoDepth(editor.state); }, [editor]);
   useEffect(() => {
     const viewport = window.visualViewport;
     const syncViewport = () => {
@@ -473,6 +497,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       }
       if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
         if (inlineRange || inlineMulti || inlineImage || inlineError || inlineBusy) { if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); cancelInlineRequest(); return; }
+        // An Escape that ends an IME conversion never gets here: the guard at the top of this handler returns first.
+        if (askRef.current.session || askOpening.current.abort) { e.preventDefault(); closeAsk(); return; }
         if (switcher) { e.preventDefault(); setSwitcher(false); return; }
         if (sheet === 'headings') { e.preventDefault(); cancelHeadings(); return; }
         if (sheet === 'search') { e.preventDefault(); setSheet('none'); setExpanded(false); return; }
@@ -482,6 +508,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       if (inField) return;
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault(); openInlineRequest(); return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault(); void openAsk('auto'); return;
       }
       if (!focusedSuggestion || !suggestions.some(item => item.id === focusedSuggestion && item.status === 'pending')) return;
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' || e.key === 'Tab' && target?.closest('.ProseMirror')) {
@@ -495,7 +524,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     if (!editor) return;
     const fn = (e: KeyboardEvent) => {
       const shortcut = e.key.toLowerCase();
-      if (!e.isComposing && e.keyCode !== 229 && !e.defaultPrevented && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (shortcut === 'k' || shortcut === 'b')) {
+      if (!e.isComposing && e.keyCode !== 229 && !e.defaultPrevented && (e.ctrlKey || e.metaKey) && !e.altKey && (shortcut === 'k' || (!e.shiftKey && shortcut === 'b'))) {
         const selection = window.getSelection();
         const root = editor.view.dom;
         if (selection?.anchorNode && selection.focusNode && root.contains(selection.anchorNode) && root.contains(selection.focusNode)) {
@@ -521,8 +550,10 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     return () => editor.view.dom.removeEventListener('keydown', fn, true);
   }, [editor]);
 
-  const openInlineRequest = () => {
+  const openInlineRequest = (prefill = '') => {
+    cancelAskOpening();
     if (!editor || readonlyRef.current || reviewApplyBusy || composing.current || editor.view.composing || inlineBusyRef.current) return;
+    closeAsk(false);
     const selected = requestTarget(editor.state, serializeSpan);
     setInlineResult(undefined); setImageResult(undefined); setBriefCopy('');
     setInlineRange(selected.kind === 'text' ? selected : undefined);
@@ -532,7 +563,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     // A highlight from an earlier ⌘K must not outlive it, or the notice would anchor under the old selection.
     if (selected.kind === 'error') clearInlineTarget();
     else editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { spans: selected.kind === 'multi' ? selected.spans.map(({ from, to }) => ({ from, to })) : selected.kind === 'image' ? [{ from: selected.pos, to: selected.pos + 1 }] : [{ from: selected.from, to: selected.to }] }));
-    setInlineRequestText('');
+    setInlineRequestText(typeof prefill === 'string' ? prefill : '');
   };
   const clearInlineTarget = () => { if (editor && !editor.isDestroyed && inlineTargetSpans(editor.state)) editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { clear: true })); };
   // The text under a request was edited: nothing about it may be sent or applied again, so only the notice stays.
@@ -557,6 +588,91 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     setInlineRequestText('');
     clearInlineTarget();
   };
+  // ---- Ask ----------------------------------------------------------------------------------------------------
+  const clearAskTarget = () => { if (editor && !editor.isDestroyed && askTargetMark(editor.state)) editor.view.dispatch(editor.state.tr.setMeta(askTargetKey, { clear: true }).setMeta('addToHistory', false)); };
+  // Focus goes back to the text only from the card itself (or from nowhere), never out of a control the writer chose.
+  // At once, not a frame later: a delayed focus would land in a card opened right after this one closed.
+  const closeAsk = (refocus = true) => {
+    cancelAskOpening();
+    if (!askRef.current.session) return;
+    const card = document.querySelector('.ask-card'), active = document.activeElement;
+    const fromCard = !active || active === document.body || Boolean(card?.contains(active));
+    askRef.current.close(); clearAskTarget();
+    if (refocus && fromCard && editor && !editor.isDestroyed && editor.isEditable && status.current.finish !== 'finished') editor.view.focus();
+  };
+  // A read-only text is selected on the page without the editor taking focus, so its selection is read from the page.
+  const pageSelection = (): Selection | null => {
+    if (!editor || editor.view.hasFocus()) return null;
+    const selection = window.getSelection(), root = editor.view.dom;
+    if (!selection || selection.isCollapsed || !selection.anchorNode || !selection.focusNode || !root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return null;
+    try { const anchor = editor.view.posAtDOM(selection.anchorNode, selection.anchorOffset), head = editor.view.posAtDOM(selection.focusNode, selection.focusOffset); return anchor === head ? null : TextSelection.create(editor.state.doc, anchor, head); } catch { return null; }
+  };
+  // An image, or the text of each block the selection crosses (any block: a heading, a list, a table cell); null for none.
+  const askPick = (selection: Selection): AskPick | null => {
+    if (!editor) return null;
+    const { doc } = editor.state;
+    const image = imageRequestTarget({ doc, selection });
+    if (image?.kind === 'image') return { target: { scope: { kind: 'image', image: image.image, occurrence: image.occurrence }, quote: '', heading: '' }, spans: [{ from: image.pos, to: image.pos + 1 }], anchor: image.pos + 1, image: image.image };
+    if (selection.empty) return null;
+    const spans: { from: number; to: number }[] = [], texts: string[] = [];
+    let total = 0;
+    doc.nodesBetween(selection.from, selection.to, (node, pos) => {
+      if (!node.isTextblock) return spans.length < MAX_ASK_SPANS;
+      const from = Math.max(selection.from, pos + 1), to = Math.min(selection.to, pos + 1 + node.content.size);
+      const text = to > from ? doc.textBetween(from, to, '\n', ' ').trim().slice(0, MAX_ASK_SPAN) : '';
+      if (text && spans.length < MAX_ASK_SPANS && total + text.length <= MAX_ASK_TEXT) { spans.push({ from, to }); texts.push(text); total += text.length; }
+      return false;
+    });
+    if (!texts.length) return null;
+    return { target: { scope: { kind: 'selection', spans: texts }, quote: texts.join(' / '), heading: '' }, spans, anchor: spans.at(-1)!.to, image: null };
+  };
+  const openAsk = async (mode: 'auto' | 'article' | { ordinal: number; heading: string; el: HTMLElement }) => {
+    const draft = currentTarget.current;
+    if (!editor || editor.isDestroyed || !draft || !askEnabledRef.current || composing.current || editor.view.composing) return;
+    cancelAskOpening();
+    const mine = askOpening.current.generation;
+    // The finished screen shows no text, so a selection left from before Finish is never what is asked about.
+    const finished = status.current.finish === 'finished';
+    let pick: AskPick | null = null;
+    if (mode === 'auto') pick = finished ? null : askPick(pageSelection() ?? editor.state.selection);
+    else if (mode !== 'article') {
+      const controller = new AbortController();
+      askOpening.current.abort = controller;
+      const listed = await fetch(`${apiBase}/api/reviews/sections?target=${encodeURIComponent(draft.id)}`, { signal: controller.signal }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (askOpening.current.generation !== mine) return;
+      askOpening.current.abort = undefined;
+      if (currentTarget.current?.id !== draft.id || editor.isDestroyed || status.current.finish === 'finished') return;
+      const section = askSection(listed?.sections ?? [], mode.ordinal, mode.heading);
+      if (!section) return;
+      let anchor = 0;
+      try { anchor = editor.view.posAtDOM(mode.el, 0); } catch { /* the heading left the page: the card stands at the top */ }
+      pick = { target: { scope: { kind: 'section', section_id: section.section_id }, quote: '', heading: plainHeading(section.heading) || mode.heading }, spans: [], anchor, image: null };
+    }
+    pick ??= { target: { scope: { kind: 'article' }, quote: '', heading: '' }, spans: [], anchor: 0, image: null };
+    cancelInlineRequest();
+    editor.view.dispatch(editor.state.tr.setMeta(askTargetKey, { spans: pick.spans, anchor: pick.anchor, image: pick.image }).setMeta('addToHistory', false));
+    const shell = shellRef.current?.getBoundingClientRect(), header = document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0;
+    setAskTop(shell ? Math.max(0, Math.max(header, 0) + 16 - shell.top) : 0);
+    askRef.current.open(draft.id, pick.target);
+  };
+  // Turn into a request: ⌘K takes over, its target made afresh from the text the question was about, the question in its box, unsent.
+  const askToRequest = () => {
+    const session = askRef.current.session;
+    if (!editor || editor.isDestroyed || !session || readonlyRef.current || status.current.finish === 'finished') return;
+    const question = session.turns.at(-1)?.question ?? session.input;
+    const mark = askTargetMark(editor.state);
+    closeAsk(false);
+    if (mark && !mark.gone && mark.spans.length) {
+      const first = mark.spans[0], last = mark.spans.at(-1)!;
+      const selection = mark.image && liveImageAt(editor.state.doc, first.from, mark.image) ? NodeSelection.create(editor.state.doc, first.from) : TextSelection.create(editor.state.doc, first.from, last.to);
+      editor.view.dispatch(editor.state.tr.setSelection(selection).setMeta('addToHistory', false));
+    }
+    openInlineRequest(question);
+  };
+  useEffect(() => { let live = true; fetch(`${apiBase}/api/asks/enabled`).then(r => (r.ok ? r.json() : { enabled: false })).then(data => { if (live) setAskEnabled(Boolean(data.enabled)); }).catch(() => { if (live) setAskEnabled(false); }); return () => { live = false; }; }, [apiBase]);
+  // Another draft, or a fresh load of this one: the card and its answer belong to the text it was asked about.
+  useEffect(() => { closeAsk(false); }, [target?.id]);
+  useEffect(() => { if (!asker.session) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); document.addEventListener('load', bump, true); return () => { window.removeEventListener('resize', bump); document.removeEventListener('load', bump, true); }; }, [asker.session !== null]);
   const openHeadings = () => {
     if (!editor || editor.isDestroyed || !currentTarget.current || status.current.finish === 'finished' || composing.current || editor.view.composing) return;
     if (sheetRef.current !== 'headings') {
@@ -869,7 +985,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const updateNote = (id: string, body: string) => { readonlyReviewApplied.current = false; const notes = state.current.notes.map(n => n.id === id ? { ...n, body } : n).filter(n => n.body.trim()); setDraft(s => ({ ...s, notes })); dispatch({ type: 'edit' }); planSave(); };
   const addNote = (index: number) => { readonlyReviewApplied.current = false; const list = blocks(state.current.markdown); const note = { id: randomUUID(), anchor: { blockIndex: index, text: list[index] ?? '' }, body: '' }; setDraft(s => ({ ...s, notes: [...s.notes, note] })); dispatch({ type: 'edit' }); planSave(); setTimeout(() => document.querySelector<HTMLElement>(`[data-note="${note.id}"]`)?.focus(), 0); };
   const switchTo = async (id: string) => {
-    cancelInlineRequest();
+    cancelInlineRequest(); closeAsk(false);
     if (saveInFlight.current) await saveInFlight.current;
     if (!reviewApplyBusy && ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !await save()) return;
     setSwitcher(false);
@@ -879,12 +995,12 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   useEffect(() => { setConfirmLeave(canLeave); return () => setConfirmLeave(undefined); }, [canLeave]);
   const goBack = () => {
     if (!canLeave()) return;
-    cancelInlineRequest();
+    cancelInlineRequest(); closeAsk(false);
     if (onBack) onBack(); else location.assign('/');
   };
   const finish = async () => {
     if (inlineBusyRef.current) return;
-    cancelInlineRequest();
+    cancelInlineRequest(); closeAsk(false);
     const id = target!.id;
     const gen = draftGenRef.current;
     if (['dirty', 'failed'].includes(status.current.save) && !await save()) return;
@@ -920,7 +1036,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     } catch { if (stillHere()) setReopening('failed'); }
     finally { reopeningRef.current = false; }
   };
-  const openServerVersion = async (saveBackup: boolean) => { cancelInlineRequest(); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} await load(target!.id); };
+  const openServerVersion = async (saveBackup: boolean) => { cancelInlineRequest(); closeAsk(false); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} await load(target!.id); };
 
   // Align each note to the real top of its anchored block; stack downward so notes never overlap.
   useLayoutEffect(() => {
@@ -1122,6 +1238,36 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     });
     return { left: column.left - shell.left, top: bottom - shell.top + 10, width: Math.min(640, column.width) };
   })();
+  // The Ask card stands 10px under what it is about (a picture's bottom edge, a section's first block), at most 560 wide.
+  const askMark = askTargetMark(editor.state);
+  const askScope = asker.session?.target.scope.kind;
+  const askLayout = model.finish === 'finished' ? 'static' : askSheet ? 'sheet' : 'anchored';
+  const askStyle = (() => {
+    if (!asker.session || askLayout !== 'anchored' || !shellRef.current) return undefined;
+    const shell = shellRef.current.getBoundingClientRect(), column = editor.view.dom.getBoundingClientRect();
+    const place = (bottom: number) => ({ left: column.left - shell.left, top: bottom - shell.top + 10, width: Math.min(560, column.width) });
+    if (!askMark || askScope === 'article') return place(askTop + shell.top - 10);
+    const size = editor.state.doc.content.size, at = Math.min(size, Math.max(0, askMark.spans.at(-1)?.to ?? askMark.anchor));
+    try {
+      if (askScope === 'section') {
+        let block: Node | null = editor.view.domAtPos(at).node;
+        while (block && block.parentNode !== editor.view.dom) block = block.parentNode;
+        return block instanceof HTMLElement ? place(block.getBoundingClientRect().bottom) : place(askTop + shell.top - 10);
+      }
+      let bottom = editor.view.coordsAtPos(at, -1).bottom;
+      editor.state.doc.nodesBetween(Math.min(at, askMark.spans[0]?.from ?? at), at, (node, pos) => {
+        if (node.type.name !== 'image') return;
+        const view = editor.view.nodeDOM(pos), picture = view instanceof HTMLElement ? view.firstElementChild ?? view : null;
+        if (picture) bottom = Math.max(bottom, picture.getBoundingClientRect().bottom);
+      });
+      return place(bottom);
+    } catch { return place(askTop + shell.top - 10); }
+  })();
+  const askCard = asker.session && <AskCard session={asker.session} apiBase={apiBase} layout={askLayout} style={askStyle}
+    targetChanged={(askScope === 'selection' || askScope === 'image') && Boolean(askMark?.gone)}
+    canRequest={!readonly && model.finish !== 'finished' && !reviewApplyBusy}
+    onSend={question => void asker.send(question, base.current)} onInput={asker.setInput} onStop={asker.stop} onRetry={() => asker.retry(base.current)}
+    onClose={() => closeAsk()} onToRequest={askToRequest} />;
   const next: { title: string; targetId?: string; href?: string } | null = nextTarget ? { title: nextTarget.title, targetId: nextTarget.id } : nextDraft;
   // ⋯ menu: review the section the caret is in (the text before the first heading counts as one).
   const startReviewAtCaret = () => {
@@ -1176,6 +1322,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
       onReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); startReviewAtCaret(); }}
       onSuggestions={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('suggestions'); setExpanded(false); }}
+      onAsk={askEnabled ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void openAsk('article'); } : undefined}
       onList={() => { setSheet('none'); goBack(); }}
       onFinish={() => { setSheet('none'); setExpanded(false); void finish(); }} />}
     {model.save === 'failed' && <aside className="error save-notice" aria-label={t('save.failed')}><strong>{t('save.failed')}</strong><p>{t('save.keptHere')}</p><button onClick={() => void save()}>{t('action.retry')}</button></aside>}
@@ -1188,9 +1335,10 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     {model.finish === 'finishFailed' && <aside className="error"><strong>{t('finish.failed')}</strong><button onClick={() => void finish()}>{t('action.retry')}</button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-column">
+        {askCard}
         <header className="completion-head"><h1>{t('completion.title')}</h1><p>{t('completion.written')}</p></header>
-        <FinishDiff key={target.id} before={source} after={draft.markdown} examples={activeBrief.draft ? { draft: activeBrief.draft, medium: target.medium || null, mediumLabel: tLabel('dash.medium', target.medium), title: target.title } : null} />
-        <FinishJudgments key={target.id} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} />
+        <FinishDiff key={`diff-${target.id}`} before={source} after={draft.markdown} examples={activeBrief.draft ? { draft: activeBrief.draft, medium: target.medium || null, mediumLabel: tLabel('dash.medium', target.medium), title: target.title } : null} />
+        <FinishJudgments key={`judgments-${target.id}`} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} />
         <div className="completion-actions">
           {next ? <div className="completion-next">
             {next.targetId ? <button type="button" className="btn-primary" onClick={() => void switchTo(next.targetId!)}>{t('completion.next.try')}</button>
@@ -1206,7 +1354,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       <JudgmentsRail items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />
       {suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
       <EditorContent editor={editor} />
-      <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
+      <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onAsk={askEnabled ? () => void openAsk('auto') : undefined} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
       {(inlineRange || inlineMulti || inlineImage || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult || imageResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} data-image={inlineImage ? 'true' : undefined} data-image-action={imageResult?.action} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !imageResult && !inlineComposing.current) void sendInlineRequest(); }}>
         <header><kbd className="inline-keycap">{t('inline.keycap')}</kbd>{inlineResult || imageResult ? <strong className="inline-asked">{(inlineResult ?? imageResult)!.request}</strong> : <strong>{t(inlineImage ? 'inline.imageHeading' : 'inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" aria-label={t('action.close')} onClick={cancelInlineRequest}>×</button></header>
         {inlineRange && inlineResult?.kind !== 'delete' && <p className="inline-quote"><q>{inlineRange.quote}</q></p>}
@@ -1240,7 +1388,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
           <button type="button" className="btn-quiet inline-retry" onClick={() => setInlineResult(undefined)}>{t('inline.retry')}</button></div>
           : (inlineRange || inlineMulti || inlineImage) && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
       </form>}
-      {triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <button key={`${kind}-${index}`} type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count">{reviewView!.count}</span>}</>}</button>; })}
+      {askCard}
+      {triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <Fragment key={`${kind}-${index}`}><button type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count">{reviewView!.count}</span>}</>}</button>
+        {kind === 'start' && askEnabled && <button type="button" className="section-ask-trigger" data-section-ask="" aria-label={t('ask.sectionAria', { heading: label })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused({ ordinal: index, top: entryTop(entry) })} onBlur={() => setTriggerFocused(null)} onClick={() => { void openAsk({ ordinal: entry.ordinal, heading: label, el: entry.el }); setTriggerFocused(null); setHoverHeading(null); }}>{t('ask.sectionTrigger')}</button>}</Fragment>; })}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       </div>

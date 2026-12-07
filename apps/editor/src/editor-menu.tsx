@@ -14,6 +14,8 @@ export type EditorMenuProps = {
   onHeadings: () => void;
   onSearch: () => void;
   onReview: () => void;
+  // Ask about the whole article: it changes nothing, so it stays on for read-only and finished texts.
+  onAsk?: () => void;
   onSuggestions: () => void;
   onList: () => void;
   onFinish: () => void;
@@ -28,6 +30,7 @@ export default function EditorMenu(p: EditorMenuProps) {
     <button type="button" disabled={p.finished} onClick={p.onHeadings}>{t('headings.title')}<kbd aria-hidden="true">⌘⇧O</kbd></button>
     <button type="button" disabled={p.readonly || p.finished} onClick={p.onSearch}>{t('search.title')}<kbd aria-hidden="true">⌘⇧H</kbd></button>
     <button type="button" disabled={p.finished} onClick={p.onReview}>{t('menu.review')}</button>
+    {p.onAsk && <button type="button" onClick={p.onAsk}>{t('menu.askArticle')}</button>}
     {p.pendingSuggestions !== null && <button type="button" disabled={p.finished} onClick={p.onSuggestions}>{t('suggestion.count', { n: p.pendingSuggestions })}</button>}
     {p.showList && <a className="to-list" href="/" onClick={e => { if (!plainClick(e)) return; e.preventDefault(); p.onList(); }}>{t('nav.toList')}</a>}
     <button type="button" className="menu-finish" disabled={p.finishBlocked} onClick={p.onFinish}>{t('finish.button')}</button>

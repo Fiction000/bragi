@@ -1,0 +1,329 @@
+/* Ask (Direction B): a flat surface with one hairline. No shadow, no accent band along any edge. */
+.ask-card {
+  box-sizing: border-box;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--ink);
+  font: var(--text-sm)/1.6 var(--font-sans);
+}
+
+.ask-card.is-anchored {
+  position: absolute;
+}
+
+/* Phones: a sheet along the bottom, full width, above the bottom bar and the home indicator. */
+.ask-card.is-sheet {
+  position: fixed;
+  inset: auto 0 calc(var(--writer-keyboard-inset, 0px) + var(--bragi-bottom-bar, 0px) + env(safe-area-inset-bottom));
+  width: auto;
+  max-height: 70dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  padding: var(--space-3) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
+}
+
+.ask-card.is-static {
+  position: relative;
+  margin: 0 0 var(--space-5);
+}
+
+.ask-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ask-head strong {
+  flex: none;
+  font-weight: 500;
+}
+
+.ask-scope {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+  font: var(--text-xs)/20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask-close {
+  flex: none;
+  min-width: 28px;
+  min-height: 28px;
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ask-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ask-no-edit,
+.ask-note,
+.ask-elapsed,
+.ask-copy-status {
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+}
+
+.ask-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--ink-muted);
+  font: var(--text-sm)/1.7 var(--font-serif);
+}
+
+.ask-image {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+}
+
+.ask-image span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ask-image img,
+.ask-image-missing {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  object-fit: cover;
+}
+
+.ask-turns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-turn + .ask-turn {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.ask-question {
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+/* The answer reads in the body's Mincho, smaller, with none of the editor's page furniture. */
+.ask-answer-body .ProseMirror {
+  min-height: 0;
+  margin-top: var(--space-2);
+  font: 400 15px/1.85 var(--font-serif);
+  white-space: normal;
+}
+
+.ask-answer-body .ProseMirror > :last-child {
+  margin-bottom: 0;
+}
+
+.ask-answer-body .ProseMirror p,
+.ask-answer-body .ProseMirror ul,
+.ask-answer-body .ProseMirror ol,
+.ask-answer-body .ProseMirror blockquote,
+.ask-answer-body .ProseMirror pre,
+.ask-answer-body .ProseMirror table {
+  margin: 0 0 var(--space-3);
+}
+
+.ask-answer-body .ProseMirror h1,
+.ask-answer-body .ProseMirror h2,
+.ask-answer-body .ProseMirror h3,
+.ask-answer-body .ProseMirror h4 {
+  margin: 0 0 var(--space-2);
+  font: 500 var(--text-base)/1.5 var(--font-serif);
+}
+
+.ask-answer-body .ProseMirror ul,
+.ask-answer-body .ProseMirror ol {
+  padding-left: var(--space-5);
+}
+
+.ask-answer-body .ProseMirror pre {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.ask-answer-body .ProseMirror table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.ask-busy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-muted);
+}
+
+.ask-error {
+  color: var(--danger);
+}
+
+.ask-input {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-top: var(--space-1);
+}
+
+.ask-input input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--text-sm) var(--font-sans);
+}
+
+.ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ask-actions .btn-quiet,
+.ask-busy .btn-quiet {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: 400 var(--text-sm) var(--font-sans);
+  cursor: pointer;
+}
+
+.ask-actions .btn-quiet:hover,
+.ask-busy .btn-quiet:hover {
+  border-color: var(--border);
+}
+
+.ask-actions button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ask-card button:focus-visible,
+.ask-card input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.ask-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* What the question is about stays marked in the text while the card is open. */
+.ask-target {
+  background: var(--selection);
+}
+
+.writer-image.ask-target {
+  background: transparent;
+}
+
+.writer-image.ask-target img {
+  outline: 2px solid var(--accent);
+  outline-offset: var(--focus-offset);
+}
+
+/* The section's Ask trigger: the review trigger's look, its own class (review code and tests count .section-review-trigger).
+   Just above the review trigger in a wide margin, inside the heading's hover band; at the right end above the heading otherwise. */
+.section-ask-trigger {
+  position: absolute;
+  z-index: 3;
+  right: calc(100% + var(--space-3));
+  height: 28px;
+  margin-top: calc(var(--space-1) - 32px);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 var(--text-xs)/26px var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.section-ask-trigger:hover {
+  color: var(--ink-strong);
+  border-color: var(--rule);
+}
+
+.section-ask-trigger:focus-visible {
+  border-color: var(--border-strong);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.section-ask-trigger::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--space-2));
+}
+
+@media (max-width: 1423px) {
+  .section-ask-trigger {
+    right: 0;
+    margin-top: 0;
+    transform: translateY(calc(-100% - var(--space-1)));
+  }
+}
+
+@media (min-width: 1424px) {
+  .review-layout.has-rail .section-ask-trigger {
+    right: 0;
+    margin-top: 0;
+    transform: translateY(calc(-100% - var(--space-1)));
+  }
+}

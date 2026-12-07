@@ -11,7 +11,7 @@ import { countProtected, FootnoteRefExtension, ProtectedBlockExtension, Protecte
 import { t, tLabel, type MessageKey } from './i18n';
 import { Extension, type Editor, type JSONContent } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
-import { NodeSelection, Plugin, PluginKey, TextSelection, type Selection } from '@tiptap/pm/state';
+import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection, type Selection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { changedBlockIndices, randomUUID } from './model';
 import { apiBase as routeApiBase, setConfirmLeave } from './base';
@@ -233,6 +233,12 @@ const markChanged = (editor: Editor, source: string) => {
   transaction.setMeta('addToHistory', false);
   if (transaction.docChanged) editor.view.dispatch(transaction);
 };
+// Clear ProseMirror's undo stack at a document-load boundary so Cmd/Ctrl+Z never crosses into an empty or previous draft.
+const resetHistory = (editor: Editor) => {
+  if (editor.isDestroyed) return;
+  const { doc, selection, plugins } = editor.state;
+  editor.view.updateState(EditorState.create({ doc, selection, plugins }));
+};
 
 
 export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { onBack?: () => void; onOpen?: (path: string, direction?: Direction) => void; onLedger?: () => void; onExamples?: () => void; onHome?: (hash: string) => void } = {}) {
@@ -439,6 +445,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     const unsupported = !!editor?.markdown && !isEditableMarkdown(editor.markdown, editor.schema, data.sourceMarkdown); setReadonly(unsupported);
     editor?.setEditable(!unsupported); editor?.commands.setContent(data.state.markdown, { contentType: 'markdown' });
     if (editor) {
+      resetHistory(editor);
       markChanged(editor, data.sourceMarkdown);
       const restored = restoreSuggestions(editor.state.doc, data.suggestions);
       editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, restored).setMeta('addToHistory', false));
@@ -448,7 +455,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     try {
       // A local backup is unsaved editing; a finished text takes none, so it stays where it is.
       const raw = data.finished ? null : localStorage.getItem(k);
-      if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions)) { if (preserve) localStorage.setItem(backupKey, raw); setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { markChanged(editor, data.sourceMarkdown); const restored = restoreSuggestions(editor.state.doc, backupSuggestions); editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, restored).setMeta('addToHistory', false)); setSuggestions(restored); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
+      if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions)) { if (preserve) localStorage.setItem(backupKey, raw); setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { resetHistory(editor); markChanged(editor, data.sourceMarkdown); const restored = restoreSuggestions(editor.state.doc, backupSuggestions); editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, restored).setMeta('addToHistory', false)); setSuggestions(restored); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
     } catch {}
     loading.current = false;
   }, [apiBase, editor, save]);

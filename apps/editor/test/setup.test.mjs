@@ -374,15 +374,22 @@ test('the sample is two articles: the first teaches finishing and adopting, the 
     assert.equal(articles.length, 2, lang);
     assert.equal(new Set(articles.map(a => a.name)).size, 2, `${lang}: two different files`);
     const [first, second] = articles;
+    assert.ok(first.text.includes(quote(dict['review.start'])), `${lang}: article 1 names the review-section button as the screen does`);
     assert.ok(first.text.includes(quote(dict['finish.button'])), `${lang}: article 1 names the finish button as the screen does`);
     assert.ok(!first.text.includes(quote('確定')) && !second.text.includes(quote('確定')), `${lang}: never the old button name`);
-    assert.ok(first.text.includes(dict['completion.next.try'].replace(/\s*→$/, '')), `${lang}: article 1 names the next-article action`);
+    assert.ok(first.text.includes(quote(dict['completion.next.try'].replace(/\s*→$/, ''))), `${lang}: article 1 names the next-article action`);
+    assert.ok(second.text.includes(quote(dict['action.adopt'])), `${lang}: article 2 names the accept button as the review card does`);
+    assert.ok(second.text.includes(quote(dict['review.skip'])), `${lang}: article 2 names the skip button as the review card does`);
     assert.ok(second.text.includes(quote(dict['finish.button'])), `${lang}: article 2 can be finished the same way`);
     const [a, b] = [first, second].map(x => x.text.match(/^# (.+)$/m)[1]);
     assert.notEqual(a, b);
     // The list sorts by title, and the first row is where the invitation to open the sample sits.
     assert.ok(a.localeCompare(b, lang) < 0, `${lang}: "${a}" sorts before "${b}"`);
     for (const x of articles) assert.ok(x.text.split(/\n## /).length >= 4, `${lang}: ${x.name} has sections to review one by one`);
+  }
+  const enAll = SAMPLE.en.map(a => a.text).join('\n');
+  for (const stale of ['"Review this section"', '"Adopt"', '"Reject"', 'At the bottom of the screen']) {
+    assert.ok(!enAll.includes(stale), `en sample must not contain stale UI wording: ${stale}`);
   }
 });
 

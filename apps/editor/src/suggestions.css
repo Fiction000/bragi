@@ -11,8 +11,9 @@
   border-bottom: 1px solid var(--accent-mark);
 }
 
-/* The yellow words of a pending proposal are a widget; a click opens them as real text, so they read as text. */
-.suggestion-inserted[data-proposal-widget] {
+/* The yellow words of a pending proposal are a widget; a click opens them as real text, so they read as text.
+   Words over formatting do not open, so they keep the default cursor. */
+.suggestion-inserted[data-proposal-widget][data-openable] {
   cursor: text;
 }
 

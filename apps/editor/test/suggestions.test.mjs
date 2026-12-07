@@ -523,6 +523,22 @@ test('G4 a decision right after typing in an opened proposal, with no pause, is 
   }
 });
 
+test('G12 opening one proposal at its left edge while another closes: what is typed there is in the newly opened words', () => {
+  for (const order of ['first then second', 'second then first']) {
+    const editor = editorFrom('Lead one and two end');
+    const one = propose(editor, 'one', 'uno');
+    const two = propose(editor, 'two', 'dos');
+    const [from, to] = order === 'first then second' ? [one, two] : [two, one];
+    openSuggestion(editor, from);
+    assert.equal(openSuggestion(editor, to, 0), true);
+    const left = suggestionsFor(editor).find(item => item.id === from);
+    assert.equal(left.status, 'pending', `${order}: the untouched one closed`);
+    type(editor, 'x');
+    const opened = suggestionsFor(editor).find(item => item.id === to);
+    assert.deepEqual(shape(opened), { status: 'adopted', current: `x${to === one ? 'uno' : 'dos'}`, touched: true }, order);
+  }
+});
+
 test('G6 an image put inside an opened proposal is an edit: leaving it does not write the original over the image', () => {
   const editor = editorFrom('Before target after');
   openSuggestion(editor, propose(editor));

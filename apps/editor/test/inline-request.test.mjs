@@ -113,3 +113,20 @@ test('⌘K over a proposal whose original was edited (invalid, still marked) is 
   // What the refusal prevents: an answer for these words could not be added over the invalid proposal.
   assert.throws(() => addSuggestion(editor, { id: 'q', quote: 'xthis', replacement: 'that', ...edited }), /Overlapping suggestion/);
 });
+
+test('⌘K at a gap cursor between blocks is unsupported, not refused for every proposal in the document', async () => {
+  const { getSchema } = await import('@tiptap/core');
+  const { GapCursor } = await import('@tiptap/pm/gapcursor');
+  const { createMarkdownManager, markdownExtensions } = await import('../src/markdown.mjs');
+  const { addSuggestion, createSuggestionPlugin, locateQuote, ProposalAdopted, ProposalQuote } = await import('../src/suggestions.mjs');
+  const { requestTarget } = await import('../src/inline-request.mjs');
+  const extensions = [...markdownExtensions(), ProposalQuote, ProposalAdopted];
+  const proposalSchema = getSchema(extensions);
+  const manager = createMarkdownManager(extensions);
+  let state = EditorState.create({ schema: proposalSchema, doc: proposalSchema.nodeFromJSON(manager.parse('```\ncode\n```\n\nChange this end.')), plugins: [createSuggestionPlugin()] });
+  const editor = { get state() { return state; }, view: { dispatch: tr => { state = state.applyTransaction(tr).state; } } };
+  addSuggestion(editor, { id: 'p', quote: 'Change this end.', replacement: 'New end.', ...locateQuote(state.doc, 'Change this end.') });
+  state = state.apply(state.tr.setSelection(new GapCursor(state.doc.resolve(0))));
+  assert.equal(state.selection.$from.depth, 0);
+  assert.deepEqual(requestTarget(state, () => ''), { kind: 'error', message: 'この範囲は今は頼めません（段落内の装飾なしの文だけ）' });
+});

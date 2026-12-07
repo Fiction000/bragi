@@ -135,9 +135,10 @@ function decorate(doc, items, open) {
     if (item.status === 'pending' && item.replacement) decorations.push(Decoration.widget(item.to, view => {
       const node = widget(item.replacement, 'suggestion-inserted', item.id);
       node.dataset.suggestion = item.id;
+      if (!item.formatted) node.dataset.openable = '';
       node.addEventListener('mousedown', event => open(view, item.id, node, event));
       return node;
-    }, { side: 1, marks: [], key: `pending-${item.id}-${item.replacement}`, stopEvent: event => event.type === 'mousedown' }));
+    }, { side: 1, marks: [], key: `pending-${item.id}-${item.replacement}${item.formatted ? '-formatted' : ''}`, stopEvent: event => event.type === 'mousedown' }));
     if (item.status === 'adopted') decorations.push(Decoration.widget(item.from, () => widget(item.quote, 'suggestion-deleted', item.id), { side: -1, marks: [], key: `adopted-${item.id}-${item.quote}`, ignoreSelection: true }));
   }
   return DecorationSet.create(doc, decorations);
@@ -289,6 +290,8 @@ export function createSuggestionPlugin({ canOpen = () => true } = {}) {
       if (!leaving.length) return null;
       const tr = state.tr;
       for (const item of leaving) writeOver(tr, item.from, item.to, item.quote, state.schema.marks[PROPOSAL_QUOTE].create({ id: item.id }));
+      // A proposal opened in the same step left the caret carrying its mark; writing over the other drops stored marks.
+      if (state.storedMarks) tr.setStoredMarks(state.storedMarks);
       return tr.setMeta(suggestionKey, { [VIEW_ONLY]: true }).setMeta('addToHistory', false);
     },
     props: {
@@ -474,6 +477,7 @@ export function restoreSuggestions(editor, saved, { keep = false } = {}) {
     taken.push(range);
     tr.addMark(range.from, range.to, markType(editor.state, adopted ? PROPOSAL_ADOPTED : PROPOSAL_QUOTE).create({ id: item.id }));
   }
-  editor.view.dispatch(tr.setMeta(suggestionKey, { reset: { records, detached, keep } }).setMeta('addToHistory', false));
+  // Putting marks back on words already there changes nothing the file holds: no update, no save, of its own.
+  editor.view.dispatch(tr.setMeta(suggestionKey, { [VIEW_ONLY]: true, reset: { records, detached, keep } }).setMeta('addToHistory', false));
   return suggestionsFor(editor);
 }

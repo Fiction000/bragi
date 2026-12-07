@@ -657,6 +657,54 @@ test('E12 E13 a section review applied while a proposal is open puts the marks b
   } finally { await app.close(); await agent.close(); }
 });
 
+
+test('E16 bulk replace with a proposal in the text keeps its undo, and a replace that changes nothing saves nothing', async ({ page }) => {
+  const app = await serve([{ id: 'direct', title: 'Direct edit', markdown: `# Direct edit\n\n${QUOTE}\n\nKeep *this* paragraph.\n` }]);
+  try {
+    await start(page, app.origin);
+    await inject(page);
+    await expect.poll(async () => JSON.parse((await app.file('suggestions.json')) ?? '[]').length).toBe(1);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
+    const before = await app.file('nat-final.md');
+    const puts: string[] = [];
+    page.on('request', request => { if (request.method() === 'PUT') puts.push(request.postData() ?? ''); });
+    await page.keyboard.press('Meta+Shift+h');
+    const dialog = page.getByRole('dialog', { name: '検索・置換' });
+    // A second newline at the end is written back as one: nothing changed, so nothing is marked, saved or offered to undo.
+    await dialog.getByRole('checkbox', { name: '正規表現' }).check();
+    await dialog.getByLabel('検索語').fill('(\\n)$');
+    await dialog.getByLabel('置換後').fill('$1$1');
+    await dialog.getByRole('button', { name: '選択した 1 件を置換' }).click();
+    await page.waitForTimeout(1500);
+    expect(puts).toEqual([]);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
+    await expect(dialog.getByRole('button', { name: '元に戻す' })).toHaveCount(0);
+    await dialog.getByRole('checkbox', { name: '正規表現' }).uncheck();
+    await dialog.getByLabel('検索語').fill('Keep');
+    await dialog.getByLabel('置換後').fill('Hold');
+    await dialog.getByRole('button', { name: '選択した 1 件を置換' }).click();
+    await expect(dialog.getByText('1件を置換しました。')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '元に戻す' })).toBeVisible();
+    await expect.poll(() => app.file('nat-final.md')).toBe(`# Direct edit\n\n${QUOTE}\n\nHold *this* paragraph.\n`);
+    expect((await first(page)).status).toBe('pending');
+    await dialog.getByRole('button', { name: '元に戻す' }).click();
+    await expect.poll(() => app.file('nat-final.md')).toBe(before);
+    expect((await proposals(page)).items.map(item => item.status)).toEqual(['pending']);
+    await expect(pendingWidget(page)).toHaveText(PROPOSAL);
+  } finally { await app.close(); }
+});
+
+test('E17 only a proposal that opens on a click shows a text cursor; one over formatted words keeps the default', async ({ page }) => {
+  const app = await serve([{ id: 'direct', title: 'Direct edit', markdown: `# Direct edit\n\n${QUOTE}\n\nKeep *this* paragraph.\n` }]);
+  try {
+    await start(page, app.origin);
+    await inject(page);
+    await inject(page, 'Keep this paragraph.', 'Hold this paragraph.');
+    const cursors = () => page.locator('.suggestion-inserted[data-proposal-widget]').evaluateAll(nodes => nodes.map(node => [node.textContent, getComputedStyle(node).cursor]));
+    await expect.poll(cursors).toEqual([[PROPOSAL, 'text'], ['Hold this paragraph.', 'auto']]);
+  } finally { await app.close(); }
+});
+
 test('E14 pending, opened and no-longer-applicable proposals at 1440 and 390, light and dark: no overflow, no top accent bars', async ({ page }) => {
   test.setTimeout(60_000);
   const dir = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results');

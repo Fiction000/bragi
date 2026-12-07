@@ -174,6 +174,8 @@ export function imageRequestTarget(state) {
 export function requestTarget(state, serialize) {
   const image = imageRequestTarget(state);
   if (image) return image;
+  // A caret between blocks (a gap cursor) is in no paragraph: nothing there to ask about, and no proposal's words.
+  if (state.selection.empty && state.selection.$from.depth === 0) return { kind: 'error', message: t('inline.unsupported') };
   if (overlapsProposal(state)) return { kind: 'error', message: t('inline.overlapsProposal') };
   const single = inlineRequestRange({ state });
   if (!('error' in single)) return { kind: 'text', ...single };

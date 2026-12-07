@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getSchema } from '@tiptap/core';
 import { Slice } from '@tiptap/pm/model';
-import { EditorState, TextSelection } from '@tiptap/pm/state';
+import { AllSelection, EditorState, TextSelection } from '@tiptap/pm/state';
 import { closeHistory, history, redo, undo } from '@tiptap/pm/history';
 import { createMarkdownManager, markdownExtensions, serializeMarkdown } from '../src/markdown.mjs';
 import {
@@ -28,8 +28,10 @@ const markdownOf = editor => serializeMarkdown(manager, proposalFreeDoc(editor.s
 const select = (editor, from, to = from) => editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)));
 // Typing goes as ProseMirror's input handling sends it: the plugins' handleTextInput first, else insertText over the selection.
 const type = (editor, text) => {
-  const { from, to } = editor.state.selection;
-  const deflt = () => editor.state.tr.insertText(text, from, to);
+  const { selection } = editor.state;
+  const { from, to } = selection;
+  // A text selection's input comes from the DOM with its range; any other selection's (⌘A) from a keypress over it.
+  const deflt = () => selection instanceof TextSelection ? editor.state.tr.insertText(text, from, to) : editor.state.tr.insertText(text);
   const view = { get state() { return editor.state; }, dispatch: editor.view.dispatch, composing: false };
   if (!suggestionKey.get(editor.state).props.handleTextInput?.(view, from, to, text, deflt)) editor.view.dispatch(deflt());
 };
@@ -300,6 +302,81 @@ test('G1 deleting all of a proposal\'s words shows it as no longer usable, and u
       assert.deepEqual(suggestionsFor(editor), [], `${decision.name} ${open ? 'opened' : 'pending'} redone`);
     }
   }
+});
+
+test('G8 an undo back to the untouched opened words, a move away and a redo bring the edit back cleanly', () => {
+  const editor = editorFrom('Before target after');
+  const id = propose(editor);
+  openSuggestion(editor, id);
+  type(editor, ' mine');
+  press(editor, undo);
+  assert.deepEqual(shape(only(editor)), { status: 'adopted', current: 'replacement', touched: false });
+  select(editor, 1);
+  // Nothing of the opened words reaches the file while they wait for the redo.
+  assert.equal(markdownOf(editor), 'Before target after');
+  press(editor, redo);
+  assert.equal(editor.state.doc.textContent, 'Before replacement mine after');
+  assert.deepEqual(markIds(editor.state.doc, PROPOSAL_QUOTE), []);
+  assert.deepEqual(shape(only(editor)), { status: 'adopted', current: 'replacement mine', touched: true });
+  assert.equal(acceptSuggestion(editor, id), true);
+  assert.equal(markdownOf(editor), 'Before replacement mine after');
+  assert.deepEqual([...markIds(editor.state.doc, PROPOSAL_QUOTE), ...markIds(editor.state.doc, PROPOSAL_ADOPTED)], []);
+  assert.deepEqual(suggestionsFor(editor), []);
+
+  // Once the redo is gone (new typing elsewhere), leaving the untouched words closes them again.
+  const later = editorFrom('Before target after');
+  openSuggestion(later, propose(later));
+  type(later, '!');
+  press(later, undo);
+  select(later, 1);
+  type(later, 'X');
+  select(later, 2);
+  assert.equal(only(later).status, 'pending');
+  assert.equal(later.state.doc.textContent, 'XBefore target after');
+});
+
+test('G8 opening a proposal while a redo waits does not let the redo write into it', () => {
+  const editor = editorFrom('Before target after');
+  const id = propose(editor);
+  acceptSuggestion(editor, id);
+  press(editor, undo);
+  assert.equal(only(editor).status, 'pending');
+  openSuggestion(editor, id);
+  press(editor, redo);
+  // The redo is the accept again: it writes the proposal's words over the opened ones, with no mark left.
+  assert.equal(editor.state.doc.textContent, 'Before replacement after');
+  assert.deepEqual([...markIds(editor.state.doc, PROPOSAL_QUOTE), ...markIds(editor.state.doc, PROPOSAL_ADOPTED)], []);
+  assert.deepEqual(suggestionsFor(editor), []);
+});
+
+test('G9 typing over the whole document (⌘A) replaces it, not just the opened proposal; within its paragraph the words stay in it', () => {
+  const all = editorFrom('Lead words. target after\n\nOther paragraph.');
+  openSuggestion(all, propose(all));
+  all.view.dispatch(all.state.tr.setSelection(new AllSelection(all.state.doc)));
+  type(all, 'Hello');
+  assert.equal(all.state.doc.textContent, 'Hello');
+  assert.deepEqual(markIds(all.state.doc, PROPOSAL_ADOPTED), []);
+  assert.deepEqual({ status: only(all).status, detached: only(all).detached }, { status: 'invalid', detached: true });
+  press(all, undo);
+  assert.deepEqual(shape(only(all)), { status: 'adopted', current: 'replacement', touched: false });
+
+  // Across paragraphs, from the one before into the proposal: also not an edit inside the proposal.
+  const across = editorFrom('First paragraph.\n\nLead words. target after');
+  openSuggestion(across, propose(across));
+  select(across, 3, only(across).to);
+  type(across, 'Joined');
+  assert.deepEqual(markIds(across.state.doc, PROPOSAL_ADOPTED), []);
+  assert.equal(only(across).status, 'invalid');
+
+  // In its own paragraph, a selection over all of it (and words before it) keeps the typed words in the proposal,
+  // marked exactly where they went.
+  const paragraph = editorFrom('Lead words. target after');
+  openSuggestion(paragraph, propose(paragraph));
+  select(paragraph, 1, paragraph.state.doc.content.size - 1);
+  type(paragraph, 'New words');
+  assert.equal(paragraph.state.doc.textContent, 'New words');
+  assert.deepEqual(shape(only(paragraph)), { status: 'adopted', current: 'New words', touched: true });
+  assert.deepEqual({ from: only(paragraph).from, to: only(paragraph).to }, { from: 1, to: 10 });
 });
 
 test('G2 an opened proposal with formatting in it goes through the sidecar and comes back opened', () => {

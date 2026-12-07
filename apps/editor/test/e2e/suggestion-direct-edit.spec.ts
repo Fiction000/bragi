@@ -262,7 +262,6 @@ test('E5 a look without typing closes again and never reaches a save, the file, 
     }
     await page.waitForTimeout(1500);
     expect(puts).toEqual([]);
-    expect(puts.some(body => body.includes(`"markdown":"# Direct edit\\n\\n${PROPOSAL}`))).toBe(false);
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
     expect({ file: await app.file('nat-final.md'), sidecar: await app.file('suggestions.json'), changed: await page.locator('[data-changed="true"]').count() }).toEqual(before);
     expect((await proposals(page)).undo).toBe(false);
@@ -476,7 +475,17 @@ test('E11 a double-click selects a word of the opened proposal, and a drag selec
     await page.keyboard.type('phrasing');
     expect(await first(page)).toMatchObject({ status: 'adopted', current: 'Use this phrasing.' });
     await page.keyboard.press('ControlOrMeta+z');
+    // While the redo waits, leaving the untouched words keeps them open, so the redo lands on them and nowhere else.
     await page.locator('.ProseMirror p').nth(1).click();
+    await expect.poll(async () => await first(page)).toMatchObject({ status: 'adopted', current: PROPOSAL, touched: false });
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect.poll(async () => await first(page)).toMatchObject({ status: 'adopted', current: 'Use this phrasing.' });
+    expect((await proposals(page)).items).toHaveLength(1);
+    await expect(paragraphText(page)).toHaveText(QUOTE + 'Use this phrasing.');
+    // Once new typing ends the redo, leaving the untouched words closes them.
+    await page.keyboard.press('ControlOrMeta+z');
+    await page.locator('.ProseMirror p').nth(1).click();
+    await page.keyboard.type('x');
     await expect.poll(async () => (await first(page))?.status).toBe('pending');
 
     const a = await charPoint(page, 0), b = await charPoint(page, 8);
@@ -693,9 +702,10 @@ test('E14 pending, opened and no-longer-applicable proposals at 1440 and 390, li
 test('E15 WebKit: a tap or a click opens the proposal and typing edits it in place', async () => {
   const executablePath = process.env.BRAGI_WEBKIT_EXECUTABLE ?? '';
   test.skip(!executablePath || !existsSync(executablePath), 'BRAGI_WEBKIT_EXECUTABLE names no WebKit build');
-  const browser = await webkit.launch({ executablePath });
   const app = await serve();
+  let browser: Awaited<ReturnType<typeof webkit.launch>> | undefined;
   try {
+    browser = await webkit.launch({ executablePath });
     for (const touch of [true, false]) {
       const context = await browser.newContext({ hasTouch: touch, locale: 'ja-JP', viewport: touch ? { width: 390, height: 844 } : { width: 1440, height: 900 } });
       const page = await context.newPage();
@@ -713,5 +723,5 @@ test('E15 WebKit: a tap or a click opens the proposal and typing edits it in pla
       await expect(paragraphText(page)).toHaveText(QUOTE);
       await context.close();
     }
-  } finally { await app.close(); await browser.close(); }
+  } finally { await browser?.close(); await app.close(); }
 });

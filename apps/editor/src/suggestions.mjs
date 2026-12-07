@@ -1,7 +1,7 @@
 import { Mark, mergeAttributes } from '@tiptap/core';
 import { Fragment, Slice } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
-import { closeHistory } from '@tiptap/pm/history';
+import { closeHistory, redoDepth } from '@tiptap/pm/history';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 
 // A proposal lives in the document as a mark, so ProseMirror keeps its position and undo/redo brings it back.
@@ -75,7 +75,7 @@ function derive(doc, records, detached, resolved) {
   return items;
 }
 
-const sameItems = (a, b) => a.length === b.length && a.every((item, index) => { const other = b[index]; return item.id === other.id && item.status === other.status && item.from === other.from && item.to === other.to && item.current === other.current && item.touched === other.touched && item.formatted === other.formatted && item.replacement === other.replacement; });
+const sameItems = (a, b) => a.length === b.length && a.every((item, index) => { const other = b[index]; return item.id === other.id && item.status === other.status && item.from === other.from && item.to === other.to && item.current === other.current && item.touched === other.touched && item.formatted === other.formatted && item.detached === other.detached && item.replacement === other.replacement; });
 
 function widget(text, className, id) {
   const node = document.createElement('span');
@@ -230,9 +230,11 @@ export function createSuggestionPlugin({ canOpen = () => true } = {}) {
         return { records, detached, resolved, items, decorations: items === previous.items && !tr.docChanged ? previous.decorations : decorate(next.doc, items, open) };
       },
     },
-    // An opened proposal the writer left without typing closes again, so a look never becomes an edit.
+    // An opened proposal the writer left without typing closes again, so a look never becomes an edit. Not while a redo
+    // waits: the redo is an edit of the opened words, and closing them under it would write it next to the original.
+    // The file still gets the original meanwhile, since untouched opened words are read as it.
     appendTransaction(_transactions, _old, state) {
-      if (current?.composing) return null;
+      if (current?.composing || redoDepth(state) > 0) return null;
       const { from, to } = state.selection;
       const leaving = suggestionsIn(state).filter(item => item.status === 'adopted' && !item.touched && (to < item.from || from > item.to)).sort((a, b) => b.from - a.from);
       if (!leaving.length) return null;
@@ -241,14 +243,20 @@ export function createSuggestionPlugin({ canOpen = () => true } = {}) {
       return tr.setMeta(suggestionKey, { [VIEW_ONLY]: true }).setMeta('addToHistory', false);
     },
     props: {
-      // Typed text takes the marks of the text where the selection starts. Typing over a selection that holds an opened
-      // proposal from its start (or from before it) replaces the proposal's words, so the typed words stay in it.
+      // Typed text takes the marks of the text where the selection starts. Typing over a selection in the proposal's
+      // paragraph that holds it from its start (or from before it) replaces the proposal's words, so the typed words stay
+      // in it. A selection beyond that paragraph (⌘A, several paragraphs) replaces more than the proposal: not an edit of it.
       handleTextInput(view, from, to, text, deflt) {
         if (from === to || !text) return false;
         const item = suggestionsIn(view.state).find(entry => entry.status === 'adopted' && from <= entry.from && entry.from < to);
         if (!item) return false;
+        const $item = view.state.doc.resolve(item.from);
+        if (from < $item.start() || to > $item.end()) return false;
         const tr = deflt ? deflt() : view.state.tr.insertText(text, from, to);
-        view.dispatch(tr.addMark(from, from + text.length, markType(view.state, PROPOSAL_ADOPTED).create({ id: item.id })));
+        // Where the text went: it ends at the caret the insert leaves. If it is not there, it is left unmarked.
+        const end = tr.selection.from, start = end - text.length;
+        if (start >= 0 && tr.doc.textBetween(start, end) === text) tr.addMark(start, end, markType(view.state, PROPOSAL_ADOPTED).create({ id: item.id }));
+        view.dispatch(tr);
         return true;
       },
       decorations: state => suggestionKey.getState(state)?.decorations ?? DecorationSet.empty,

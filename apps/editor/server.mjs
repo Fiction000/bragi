@@ -219,8 +219,9 @@ function imageBaseName(name) {
   return stem || 'image';
 }
 
-// Zenn articles name pictures `/images/<name>`. The file is in the article folder (the parent of editor-run-vN):
-// figures/ first, then images/, then the run's own 05_final/images/. A bare file name only: no folders, no dots.
+// Zenn articles name pictures `/images/<name>`. In CMS mode the file is in the article folder (the parent of
+// editor-run-vN): figures/ first, then images/, then the run's own 05_final/images/. In a plain workspace it is in
+// the article's own images/ folder or the workspace root's images/. A bare file name only: no folders, no dots.
 const SITE_IMAGE_TYPES = { ...IMAGE_TYPES, svg: 'image/svg+xml' };
 const SITE_IMAGE = /^\/images\/([^/\\\0?#]+)$/;
 
@@ -228,15 +229,25 @@ async function siteImageFile(runDir, target, relPath) {
   const name = SITE_IMAGE.exec(relPath)?.[1];
   if (!name || name.startsWith('.') || !SITE_IMAGE_TYPES[path.extname(name).slice(1).toLowerCase()]) return null;
   const roots = [];
-  if (!target.assetRoot && /^editor-run-v[1-9]\d*$/.test(path.basename(runDir))) {
-    const article = path.dirname(runDir);
-    roots.push([article, path.join(article, 'figures')], [article, path.join(article, 'images')]);
+  if (target.assetRoot) {
+    if (target.assetBase) roots.push([target.assetRoot, path.join(target.assetBase, 'images')]);
+    const rootImages = path.join(target.assetRoot, 'images');
+    if (!roots.some(([, dir]) => dir === rootImages)) roots.push([target.assetRoot, rootImages]);
+  } else {
+    if (/^editor-run-v[1-9]\d*$/.test(path.basename(runDir))) {
+      const article = path.dirname(runDir);
+      roots.push([article, path.join(article, 'figures')], [article, path.join(article, 'images')]);
+    }
+    roots.push([runDir, path.join(path.dirname(target.source), 'images')]);
   }
-  roots.push([target.assetRoot ?? runDir, path.join(path.dirname(target.source), 'images')]);
   for (const [limit, dir] of roots) {
     try {
+      const realLimit = await fs.realpath(limit);
       const real = await fs.realpath(path.join(dir, name));
-      if (inside(await fs.realpath(limit), real) && (await fs.stat(real)).isFile()) return real;
+      if (!inside(realLimit, real)) continue;
+      // Bragi's own state and hidden folders are not part of a plain workspace's pictures.
+      if (target.assetRoot && path.relative(realLimit, real).split(path.sep).some(part => part.startsWith('.'))) continue;
+      if ((await fs.stat(real)).isFile()) return real;
     } catch { /* try the next folder */ }
   }
   return null;

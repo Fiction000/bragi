@@ -8,6 +8,8 @@ import { placeDrafts, serialized, listMarkdown, originPath, slugFor, syncWorkspa
 
 const FRONT = '---\ntags: [a]\ncreated: 2026-12-04\n---\n\n';
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 0xff, 0xd9]);
+const SVG = Buffer.from('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
 
 async function workspace(files = {}) {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-plain-')));
@@ -375,4 +377,94 @@ test('a malformed editedAt never turns the time into NaN: the writer\'s file tim
     const [placed] = await placeDrafts(root, [draft], ['a.md']);
     assert.equal(placed.updatedAt, '2026-05-01T00:00:00.000Z');
   } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('plain mode serves Zenn /images/<name> from the article folder and the workspace root images/', async () => {
+  const { tmp, root } = await workspace({
+    'articles/post.md': '# Zenn\n\n![hero](/images/hero.png)\n',
+    'post.md': '# Top\n\n![hero](/images/hero.png)\n',
+    'articles/nested/deep.md': '# Deep\n\n![local](/images/local.jpg)\n',
+  });
+  await mkdir(path.join(root, 'images'), { recursive: true });
+  await writeFile(path.join(root, 'images', 'hero.png'), PNG);
+  await writeFile(path.join(root, 'images', 'diagram.svg'), SVG);
+  await mkdir(path.join(root, 'articles', 'nested', 'images'), { recursive: true });
+  await writeFile(path.join(root, 'articles', 'nested', 'images', 'local.jpg'), JPEG);
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    const get = (rel, src) => api(`/r/${runKey(`${slugFor(rel)}/v1`)}/api/drafts/text/assets?src=${encodeURIComponent(src)}`);
+    const zennHero = await get('articles/post.md', '/images/hero.png');
+    assert.equal(zennHero.status, 200);
+    assert.equal(zennHero.headers.get('content-type'), 'image/png');
+    assert.equal(zennHero.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await zennHero.arrayBuffer()), PNG);
+
+    const zennSvg = await get('articles/post.md', '/images/diagram.svg');
+    assert.equal(zennSvg.status, 200);
+    assert.equal(zennSvg.headers.get('content-type'), 'image/svg+xml');
+    assert.match(zennSvg.headers.get('content-security-policy'), /sandbox/);
+    assert.deepEqual(Buffer.from(await zennSvg.arrayBuffer()), SVG);
+
+    const topHero = await get('post.md', '/images/hero.png');
+    assert.equal(topHero.status, 200);
+    assert.deepEqual(Buffer.from(await topHero.arrayBuffer()), PNG);
+
+    const nestedLocal = await get('articles/nested/deep.md', '/images/local.jpg');
+    assert.equal(nestedLocal.status, 200);
+    assert.equal(nestedLocal.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await nestedLocal.arrayBuffer()), JPEG);
+
+    const nestedShared = await get('articles/nested/deep.md', '/images/hero.png');
+    assert.equal(nestedShared.status, 200);
+    assert.deepEqual(Buffer.from(await nestedShared.arrayBuffer()), PNG);
+
+    assert.equal((await get('articles/post.md', '../images/hero.png')).status, 200);
+    assert.equal((await get('articles/post.md', '/images/missing.png')).status, 404);
+    await assert.rejects(stat(path.join(root, 'articles', 'images')), { code: 'ENOENT' }, 'reads never create images/');
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('plain mode /images/ rejects symlinks escaping the workspace, dot paths, traversal, backslashes, non-files and fake images', async () => {
+  const { tmp, root } = await workspace({ 'articles/post.md': '# Zenn\n' });
+  await mkdir(path.join(root, 'images', 'subdir.png'), { recursive: true });
+  await writeFile(path.join(root, 'images', 'ok.png'), PNG);
+  await writeFile(path.join(root, 'images', '.hidden.png'), PNG);
+  await writeFile(path.join(root, 'images', 'fake.png'), '<script>alert(1)</script>');
+  await writeFile(path.join(root, 'images', 'note.txt'), 'not an image');
+  await mkdir(path.join(root, '.bragi'), { recursive: true });
+  await writeFile(path.join(root, '.bragi', 'internal.png'), PNG);
+  await writeFile(path.join(tmp, 'outside.png'), PNG);
+  await mkdir(path.join(root, 'articles', 'images'), { recursive: true });
+  const linked = await trySymlink(path.join(tmp, 'outside.png'), path.join(root, 'images', 'escape.png'));
+  if (linked) {
+    await symlink(path.join(tmp, 'outside.png'), path.join(root, 'articles', 'images', 'escape-article.png'));
+    await symlink(path.join(root, '.bragi', 'internal.png'), path.join(root, 'images', 'into-bragi.png'));
+    await symlink(path.join(root, 'images', '.hidden.png'), path.join(root, 'images', 'into-dotfile.png'));
+    await symlink(tmp, path.join(root, 'images', 'dirlink'), 'dir');
+  }
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    const get = src => api(`/r/${runKey(`${slugFor('articles/post.md')}/v1`)}/api/drafts/text/assets?src=${encodeURIComponent(src)}`);
+    assert.equal((await get('/images/ok.png')).status, 200);
+    const bad = [
+      '/images/../outside.png',
+      '/images/../../outside.png',
+      '/images/..%2Foutside.png',
+      '/images/a\\b.png',
+      '/images\\ok.png',
+      '/images/sub/ok.png',
+      '/images/.hidden.png',
+      '/images/.env',
+      '/images/fake.png',
+      '/images/note.txt',
+      '/images/subdir.png',
+      '/images/missing.png',
+      '/images/ok.png\0.png',
+      '/images/',
+      ...(linked ? ['/images/escape.png', '/images/escape-article.png', '/images/into-bragi.png', '/images/into-dotfile.png', '/images/dirlink/outside.png'] : []),
+    ];
+    for (const src of bad) assert.equal((await get(src)).status, 404, src);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
 });

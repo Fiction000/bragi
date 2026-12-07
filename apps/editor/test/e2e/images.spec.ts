@@ -3,6 +3,7 @@ import { cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/pr
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../../server.mjs';
+import { slugFor } from '../../plain.mjs';
 
 const fixture = path.resolve('test/fixtures/run');
 const evidence = process.env.BRAGI_EVIDENCE_DIR || path.join('test-results', 'evidence');
@@ -276,4 +277,31 @@ test('an error from one batch is not cleared by another batch finishing', async 
   await expect(notice).toContainText('画像を保存できませんでした');
   await notice.getByRole('button', { name: '閉じる' }).click();
   await expect(notice).toHaveCount(0);
+});
+
+test('plain mode renders Zenn /images/<name> from the vault root for articles in a subfolder', async ({ page }) => {
+  const vault = path.join(temp, 'zenn-vault');
+  await mkdir(path.join(vault, 'articles'), { recursive: true });
+  await mkdir(path.join(vault, 'images'), { recursive: true });
+  await writeFile(path.join(vault, 'images', 'hero.png'), PNG);
+  await writeFile(path.join(vault, 'articles', 'post.md'), '# Zenn Post\n\n![Hero figure](/images/hero.png)\n');
+  const plainServer = await createEditorServer({
+    draftsRoot: path.join(vault, '.bragi', 'runs'),
+    ledgerDir: path.join(vault, '.bragi', 'ledger'),
+    plainRoot: vault,
+    port: 0,
+    github: null,
+    taskNotesDir: null,
+    distill: null,
+  });
+  try {
+    const key = Buffer.from(`${slugFor('articles/post.md')}/v1`, 'utf8').toString('base64url');
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.goto(`http://127.0.0.1:${plainServer.address().port}/r/${key}/`);
+    await expect(page.locator('.ProseMirror .writer-image img')).toHaveCount(1);
+    await expect(page.locator('.ProseMirror .writer-image img').first()).toHaveAttribute('alt', 'Hero figure');
+    await loaded(page, 0);
+  } finally {
+    await new Promise(resolve => plainServer.close(resolve));
+  }
 });

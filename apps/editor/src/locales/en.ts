@@ -80,7 +80,7 @@ const en: Record<keyof typeof ja, Message> = {
   "headings.back": "Back to previous position",
   "headings.list": "List of headings",
   "diff.changed": "{n} changed",
-  "diff.legend": "Bold = paragraphs changed from the original",
+  "diff.legend": "Brass margin mark = paragraphs changed from the original",
   "search.title": "Find and replace",
   "search.peek": "Find and replace ({n})",
   "search.expand": "Expand find and replace",

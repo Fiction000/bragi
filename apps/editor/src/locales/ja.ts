@@ -77,7 +77,7 @@ export default {
   "headings.back": "元の位置へ戻る",
   "headings.list": "見出しの一覧",
   "diff.changed": "変更 {n} か所",
-  "diff.legend": "太字＝元稿から変えた段落",
+  "diff.legend": "左の真鍮の線＝元稿から変えた段落",
   "search.title": "検索・置換",
   "search.peek": "検索・置換 {n}件",
   "search.expand": "検索・置換を展開",

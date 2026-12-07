@@ -280,7 +280,7 @@ test('Cmd+O, Cmd+Shift+H, and Cmd+Shift+O stay mutually exclusive', async ({ bro
   await expect(switcher).toHaveCount(0);
 });
 
-test('diff legend tracks changed paragraph count, explains bold without left stripe, hides at zero, and appears on completion', async ({ browser }) => {
+test('diff legend tracks changed paragraph count, explains the brass margin mark, hides at zero, and appears on completion', async ({ browser }) => {
   await start();
   const page = await openPage(browser);
   const editor = page.locator('.ProseMirror');
@@ -299,14 +299,14 @@ test('diff legend tracks changed paragraph count, explains bold without left str
   await expect(legendTrigger).toHaveAttribute('aria-controls', 'diff-legend-popover');
   const popover = page.locator('.diff-legend-popover');
   await expect(popover).toBeVisible();
-  await expect(popover).toHaveText('太字＝元稿から変えた段落');
+  await expect(popover).toHaveText('左の真鍮の線＝元稿から変えた段落');
 
   const changedStyle = await editor.locator('[data-changed="true"]').first().evaluate(el => ({
-    weight: getComputedStyle(el).fontWeight,
+    width: getComputedStyle(el, '::before').width,
     before: getComputedStyle(el, '::before').backgroundColor,
   }));
-  expect(changedStyle.weight).toBe('500');
-  expect(changedStyle.before).toBe('rgba(0, 0, 0, 0)');
+  expect(changedStyle.width).toBe('2px');
+  expect(changedStyle.before).toBe('rgb(139, 103, 45)');
 
   const p1 = editor.locator('p').nth(1);
   await p1.click();
@@ -367,7 +367,7 @@ test('English UI (?lang=en) supports heading jump and diff legend in editing and
   await page.keyboard.insertText(' edited');
   await expect(legendTrigger).toHaveText('1 changed');
   await legendTrigger.click();
-  await expect(page.locator('.diff-legend-popover')).toHaveText('Bold = paragraphs changed from the original');
+  await expect(page.locator('.diff-legend-popover')).toHaveText('Brass margin mark = paragraphs changed from the original');
 
   await p0.click();
   await page.keyboard.press('End');

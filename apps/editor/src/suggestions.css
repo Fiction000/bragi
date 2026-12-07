@@ -258,3 +258,94 @@
   gap: var(--space-2);
   color: var(--ink-muted);
 }
+
+/* ⌘K on an image: the picture and its current words stand where the quote would. */
+.writer-image.inline-target {
+  background: transparent;
+}
+
+.writer-image.inline-target img {
+  outline: 2px solid var(--accent);
+  outline-offset: var(--focus-offset);
+}
+
+.inline-image-target {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  min-width: 0;
+}
+
+.inline-image-target img,
+.inline-image-thumb-missing {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  object-fit: cover;
+}
+
+.inline-image-target dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  margin: 0;
+}
+
+.inline-image-target dt {
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.inline-image-target dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
+.inline-image-field {
+  display: block;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.6 var(--font-sans);
+}
+
+.inline-diff-row .inline-image-field + del + ins {
+  margin-left: var(--space-2);
+}
+
+.inline-request .inline-image-brief {
+  max-height: 16rem;
+  overflow: auto;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--ink);
+  font: var(--text-sm)/1.7 var(--font-sans);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inline-request .inline-image-unseen {
+  margin: var(--space-2) 0 0;
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+}
+
+.inline-copy-status {
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 600px) {
+  .inline-actions {
+    flex-wrap: wrap;
+  }
+}

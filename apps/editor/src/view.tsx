@@ -19,7 +19,8 @@ import { BrandHome } from './shell';
 import { FinishDiff } from './finish-diff';
 import { pickNextDraft } from './finish-summary.mjs';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
-import { buildMultiTransaction, deleteInlineRange, inlineAnswer, inlineMultiRange, inlineRequestRange, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, locateInlineQuote, parseReplacementContent, type InlineAnswer } from './inline-request.mjs';
+import { buildImageTransaction, buildMultiTransaction, deleteInlineRange, inlineAnswer, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, liveImageAt, locateInlineQuote, parseReplacementContent, requestTarget, type InlineAnswer, type RequestTarget } from './inline-request.mjs';
+import { closeHistory } from '@tiptap/pm/history';
 import { agentErrorText } from './agent-error';
 import { charDiff, compactSegments } from './finish-summary.mjs';
 import ReviewPanel, { type ReviewAnchor, type ReviewView } from './review-panel';
@@ -58,6 +59,10 @@ type InlineMulti = { from: number; to: number; paragraphs: number; spans: { from
 // `content` holds one replacement per span for a multi-paragraph answer; null removes that span.
 type InlineResult = { kind: InlineAnswer; rows: { id: number; segments: { type: 'same' | 'del' | 'ins'; text: string }[] }[]; content: (JSONContent[] | null)[]; request: string; rationale: string };
 type InlineRange = { from: number; to: number; quote: string; context_before: string; context_after: string; occurrence: number };
+type InlineImage = Extract<RequestTarget, { kind: 'image' }>;
+// An answer about an image: `update` and `remove` change the article when accepted, `keep` and `brief` only advise.
+type ImageResult = { action: 'update' | 'remove' | 'keep' | 'brief'; alt?: string; title?: string | null; brief?: string; rationale: string; imageAttached: boolean; request: string };
+const IMAGE_LABEL: Record<ImageResult['action'], MessageKey> = { update: 'inline.imageUpdateLabel', remove: 'inline.imageRemoveLabel', keep: 'inline.adviceLabel', brief: 'inline.imageBriefLabel' };
 const reviewAnchorKey = new PluginKey<DecorationSet>('reviewAnchors');
 const reviewAnchorMarker = Extension.create({
   name: 'reviewAnchorMarker',
@@ -272,6 +277,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const [inlineRange, setInlineRange] = useState<InlineRange>();
   const [inlineMulti, setInlineMulti] = useState<InlineMulti>();
   const [inlineResult, setInlineResult] = useState<InlineResult>();
+  const [inlineImage, setInlineImage] = useState<InlineImage>();
+  const [imageResult, setImageResult] = useState<ImageResult>();
+  const [briefCopy, setBriefCopy] = useState<'' | 'copied' | 'failed'>('');
   const [, setResizeTick] = useState(0);
   const inlineComposing = useRef(false);
   const [inlineRequestText, setInlineRequestText] = useState('');
@@ -354,7 +362,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, wideReview, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, wideReview, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
   useEffect(() => () => { inlineGeneration.current++; inlineAbort.current?.abort(); }, []);
-  useEffect(() => { if (!inlineRange && !inlineMulti && !inlineError) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); return () => window.removeEventListener('resize', bump); }, [inlineRange, inlineMulti, inlineError]);
+  // The card follows the page width, and an image that finishes loading (it grows from 0px) pushes the card under it.
+  useEffect(() => { if (!inlineRange && !inlineMulti && !inlineImage && !inlineError) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); document.addEventListener('load', bump, true); return () => { window.removeEventListener('resize', bump); document.removeEventListener('load', bump, true); }; }, [inlineRange, inlineMulti, inlineImage, inlineError]);
   const saveInFlight = useRef<Promise<boolean> | null>(null);
   const save = useCallback(async () => {
     if (saveInFlight.current) return saveInFlight.current;
@@ -456,7 +465,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
         return;
       }
       if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-        if (inlineRange || inlineMulti || inlineError || inlineBusy) { if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); cancelInlineRequest(); return; }
+        if (inlineRange || inlineMulti || inlineImage || inlineError || inlineBusy) { if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); cancelInlineRequest(); return; }
         if (switcher) { e.preventDefault(); setSwitcher(false); return; }
         if (sheet === 'headings') { e.preventDefault(); cancelHeadings(); return; }
         if (sheet === 'search') { e.preventDefault(); setSheet('none'); setExpanded(false); return; }
@@ -474,7 +483,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     };
     window.addEventListener('keydown', fn);
     return () => window.removeEventListener('keydown', fn);
-  }, [editor, inlineRange, inlineMulti, inlineError, inlineBusy, focusedSuggestion, suggestions, switcher, sheet, reviewApplyBusy, diffLegendOpen]);
+  }, [editor, inlineRange, inlineMulti, inlineImage, inlineError, inlineBusy, focusedSuggestion, suggestions, switcher, sheet, reviewApplyBusy, diffLegendOpen]);
   useEffect(() => {
     if (!editor) return;
     const fn = (e: KeyboardEvent) => {
@@ -485,7 +494,10 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
         if (selection?.anchorNode && selection.focusNode && root.contains(selection.anchorNode) && root.contains(selection.focusNode)) {
           const anchor = editor.view.posAtDOM(selection.anchorNode, selection.anchorOffset);
           const head = editor.view.posAtDOM(selection.focusNode, selection.focusOffset);
-          if (anchor !== editor.state.selection.anchor || head !== editor.state.selection.head) {
+          // A selected image is a node selection; the DOM selection on or around it must not turn it back into text.
+          const current = editor.state.selection;
+          const onNode = current instanceof NodeSelection && [anchor, head].every(pos => pos >= current.from && pos <= current.to);
+          if (!onNode && (anchor !== current.anchor || head !== current.head)) {
             editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, anchor, head)));
           }
         }
@@ -504,31 +516,22 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
 
   const openInlineRequest = () => {
     if (!editor || readonlyRef.current || reviewApplyBusy || composing.current || editor.view.composing || inlineBusyRef.current) return;
-    const selectedRange = inlineRequestRange(editor);
-    setInlineResult(undefined);
-    if ('error' in selectedRange) {
-      // Only a range the one-paragraph, unformatted path can't take goes on to the multi-paragraph path.
-      const multi = selectedRange.error === t('inline.unsupported') ? inlineMultiRange(editor.state, serializeSpan) : null;
-      setInlineRange(undefined);
-      if (multi && !('error' in multi)) {
-        setInlineMulti(multi); setInlineError('');
-        editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { spans: multi.spans.map(({ from, to }) => ({ from, to })) }));
-      } else {
-        setInlineMulti(undefined); setInlineError(multi ? multi.error : selectedRange.error);
-        // A highlight from an earlier ⌘K must not outlive it, or the notice would anchor under the old selection.
-        clearInlineTarget();
-      }
-    } else {
-      setInlineMulti(undefined);
-      setInlineRange(selectedRange);
-      setInlineError('');
-      editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { spans: [{ from: selectedRange.from, to: selectedRange.to }] }));
-    }
+    const selected = requestTarget(editor.state, serializeSpan);
+    setInlineResult(undefined); setImageResult(undefined); setBriefCopy('');
+    setInlineRange(selected.kind === 'text' ? selected : undefined);
+    setInlineMulti(selected.kind === 'multi' ? selected : undefined);
+    setInlineImage(selected.kind === 'image' ? selected : undefined);
+    setInlineError(selected.kind === 'error' ? selected.message : '');
+    // A highlight from an earlier ⌘K must not outlive it, or the notice would anchor under the old selection.
+    if (selected.kind === 'error') clearInlineTarget();
+    else editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { spans: selected.kind === 'multi' ? selected.spans.map(({ from, to }) => ({ from, to })) : selected.kind === 'image' ? [{ from: selected.pos, to: selected.pos + 1 }] : [{ from: selected.from, to: selected.to }] }));
     setInlineRequestText('');
   };
   const clearInlineTarget = () => { if (editor && !editor.isDestroyed && inlineTargetSpans(editor.state)) editor.view.dispatch(editor.state.tr.setMeta(inlineTargetKey, { clear: true })); };
   // The text under a request was edited: nothing about it may be sent or applied again, so only the notice stays.
-  const dropStaleInline = () => { setInlineMulti(undefined); setInlineRange(undefined); setInlineResult(undefined); setInlineRequestText(''); clearInlineTarget(); };
+  const dropStaleInline = () => { setInlineMulti(undefined); setInlineRange(undefined); setInlineImage(undefined); setInlineResult(undefined); setImageResult(undefined); setInlineRequestText(''); clearInlineTarget(); };
+  // The image a request is about, at its mapped position, only while it is still exactly the image that was asked about.
+  const liveImagePos = (requested: InlineImage) => { const span = editor ? inlineTargetSpans(editor.state)?.[0] : undefined; return editor && span && span.to === span.from + 1 && liveImageAt(editor.state.doc, span.from, requested.image) ? span.from : null; };
   function serializeSpan(content: JSONContent[]) { return serializeMarkdown(editor!.markdown!, { type: 'doc', content: [{ type: 'paragraph', content }] }).trim(); }
   const liveSpans = () => { const mapped = editor ? inlineTargetSpans(editor.state) : null; return inlineMulti && mapped && mapped.length === inlineMulti.spans.length ? inlineMulti.spans.map((span, index) => ({ ...span, from: mapped[index].from, to: mapped[index].to })) : null; };
   const cancelInlineRequest = () => {
@@ -539,7 +542,10 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     setInlineBusy(false);
     setInlineRange(undefined);
     setInlineMulti(undefined);
+    setInlineImage(undefined);
     setInlineResult(undefined);
+    setImageResult(undefined);
+    setBriefCopy('');
     setInlineError('');
     setInlineRequestText('');
     clearInlineTarget();
@@ -652,6 +658,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     if (origin) restoreJumpOrigin(origin, true);
   };
   const sendInlineRequest = async () => {
+    if (inlineImage) return sendImageRequest();
     if (inlineMulti) return sendMultiRequest();
     if (!editor || editor.isDestroyed || !target || !inlineRange || !inlineRequestText.trim() || inlineBusyRef.current || composing.current || editor.view.composing || reviewApplyBusyRef.current) return;
     inlineBusyRef.current = true;
@@ -762,6 +769,70 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       }
     }
   };
+  const sendImageRequest = async () => {
+    if (!editor || editor.isDestroyed || !target || !inlineImage || !inlineRequestText.trim() || inlineBusyRef.current || composing.current || editor.view.composing || reviewApplyBusyRef.current) return;
+    inlineBusyRef.current = true;
+    const generation = ++inlineGeneration.current;
+    const controller = new AbortController();
+    inlineAbort.current = controller;
+    const requestTarget = target.id;
+    const requested = inlineImage;
+    const requestText = inlineRequestText.trim();
+    setInlineBusy(true);
+    setInlineError('');
+    try {
+      if (liveImagePos(requested) === null) throw new StaleInline(t('inline.imageChanged'));
+      // The server finds the image in the saved draft, so edits not yet saved are saved first.
+      if (saveInFlight.current) await saveInFlight.current;
+      if (['dirty', 'failed'].includes(status.current.save)) await save();
+      if (generation !== inlineGeneration.current) return;
+      const { image, occurrence, context_before, context_after } = requested;
+      const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision: base.current, image, occurrence, context_before, context_after, request: requestText }), signal: controller.signal });
+      if (generation !== inlineGeneration.current) return;
+      if (started.status === 409) throw new Error(t('inline.textChanged'));
+      if (!started.ok) throw new Error(agentErrorText((await started.json().catch(() => ({}))).error, t('inline.sendFailed')));
+      const session = await started.json();
+      for (let attempt = 0; attempt < 60; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 700));
+        if (generation !== inlineGeneration.current) return;
+        const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
+        if (generation !== inlineGeneration.current) return;
+        if (!response.ok) throw new Error(agentErrorText((await response.json().catch(() => ({}))).error, t('inline.resultFailed')));
+        const result = await response.json();
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result.error, t('inline.failed'), result.code));
+        if (result.status !== 'completed') continue;
+        if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
+        if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
+        if (composing.current || editor.view.composing) continue;
+        if ((result.action === 'update' || result.action === 'remove') && liveImagePos(requested) === null) throw new StaleInline(t('inline.imageChanged'));
+        setImageResult({ action: result.action, alt: result.alt, title: result.title, brief: result.brief, rationale: result.rationale ?? '', imageAttached: result.imageAttached === true, request: requestText });
+        return;
+      }
+      throw new Error(t('inline.timedOut'));
+    } catch (error) {
+      if (generation === inlineGeneration.current && error instanceof StaleInline) dropStaleInline();
+      if (generation === inlineGeneration.current && !(error instanceof DOMException && error.name === 'AbortError')) setInlineError(error instanceof Error ? error.message : t('inline.failed'));
+    } finally {
+      if (generation === inlineGeneration.current) {
+        inlineAbort.current = undefined;
+        inlineBusyRef.current = false;
+        setInlineBusy(false);
+      }
+    }
+  };
+  // One undo step: the change is kept out of the edits typed just before and after it.
+  const acceptImageResult = () => {
+    if (!editor || editor.isDestroyed || !inlineImage || !imageResult || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing) return;
+    if (imageResult.action !== 'update' && imageResult.action !== 'remove') return;
+    const pos = liveImagePos(inlineImage);
+    const tr = pos === null ? { error: 'stale' as const } : buildImageTransaction(editor.state, pos, inlineImage.image, imageResult.action === 'update' ? { action: 'update', alt: imageResult.alt ?? inlineImage.image.alt, title: imageResult.title ?? null } : { action: 'remove' });
+    if ('error' in tr) { dropStaleInline(); setInlineError(t('inline.imageChanged')); return; }
+    editor.view.dispatch(closeHistory(tr).setMeta(inlineTargetKey, { clear: true }));
+    editor.view.dispatch(closeHistory(editor.state.tr));
+    setInlineImage(undefined); setImageResult(undefined); setInlineError(''); setInlineRequestText('');
+    editor.commands.focus();
+  };
+  const copyBrief = (brief: string) => { navigator.clipboard.writeText(brief).then(() => setBriefCopy('copied'), () => setBriefCopy('failed')); };
   // The quote a single-paragraph removal was asked for, at its mapped position, removed; stale if it no longer reads the same.
   const singleDeletion = () => {
     const span = editor && inlineRange ? inlineTargetSpans(editor.state)?.[0] : undefined;
@@ -1028,13 +1099,21 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     requestAnimationFrame(() => { const live = suggestionsFor(editor).find(item => item.id === next.id); if (live) scrollEditorTo(live.from); });
   };
   const original = blocks(source), edited = blocks(draft.markdown), count = changed(original, edited);
-  // The prompt and its result sit 10px under the last line of what is being rewritten, on the text column (at most 640 wide).
+  // The prompt and its result sit 10px under the last line of what is being rewritten (or under the image), on the text column (at most 640 wide).
   const inlineAnchor = (() => {
-    if (!(inlineRange || inlineMulti || inlineError) || !shellRef.current) return null;
+    if (!(inlineRange || inlineMulti || inlineImage || inlineError) || !shellRef.current) return null;
     const lastSpan = inlineTargetSpans(editor.state)?.at(-1);
     const at = Math.min(editor.state.doc.content.size, Math.max(0, lastSpan?.to ?? inlineMulti?.to ?? inlineRange?.to ?? editor.state.selection.to));
     const caret = editor.view.coordsAtPos(at, -1), shell = shellRef.current.getBoundingClientRect(), column = editor.view.dom.getBoundingClientRect();
-    return { left: column.left - shell.left, top: caret.bottom - shell.top + 10, width: Math.min(640, column.width) };
+    // An image is taller than its line: sit under any picture in what was asked about (or selected), not on top of it.
+    // The node view's outer span is inline (one line tall); its first child is the block that holds the picture.
+    let bottom = caret.bottom;
+    editor.state.doc.nodesBetween(Math.min(at, lastSpan?.from ?? editor.state.selection.from), at, (node, pos) => {
+      if (node.type.name !== 'image') return;
+      const view = editor.view.nodeDOM(pos), picture = view instanceof HTMLElement ? view.firstElementChild ?? view : null;
+      if (picture) bottom = Math.max(bottom, picture.getBoundingClientRect().bottom);
+    });
+    return { left: column.left - shell.left, top: bottom - shell.top + 10, width: Math.min(640, column.width) };
   })();
   const next: { title: string; targetId?: string; href?: string } | null = nextTarget ? { title: nextTarget.title, targetId: nextTarget.id } : nextDraft;
   // ⋯ menu: review the section the caret is in (the text before the first heading counts as one).
@@ -1121,20 +1200,38 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       {suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
       <EditorContent editor={editor} />
       <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
-      {(inlineRange || inlineMulti || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !inlineComposing.current) void sendInlineRequest(); }}>
-        <header><kbd className="inline-keycap">{t('inline.keycap')}</kbd>{inlineResult ? <strong className="inline-asked">{inlineResult.request}</strong> : <strong>{t('inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" aria-label={t('action.close')} onClick={cancelInlineRequest}>×</button></header>
+      {(inlineRange || inlineMulti || inlineImage || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult || imageResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} data-image={inlineImage ? 'true' : undefined} data-image-action={imageResult?.action} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !imageResult && !inlineComposing.current) void sendInlineRequest(); }}>
+        <header><kbd className="inline-keycap">{t('inline.keycap')}</kbd>{inlineResult || imageResult ? <strong className="inline-asked">{(inlineResult ?? imageResult)!.request}</strong> : <strong>{t(inlineImage ? 'inline.imageHeading' : 'inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" aria-label={t('action.close')} onClick={cancelInlineRequest}>×</button></header>
         {inlineRange && inlineResult?.kind !== 'delete' && <p className="inline-quote"><q>{inlineRange.quote}</q></p>}
-        {inlineResult ? <>{inlineResult.kind !== 'rewrite' && <p className="inline-answer-label" data-testid="inline-answer-label">{t(inlineResult.kind === 'delete' ? 'inline.deleteLabel' : 'inline.adviceLabel')}</p>}
+        {inlineImage && <div className="inline-image-target" data-testid="inline-image-target">
+          {imageUrlFor(inlineImage.image.src, { apiBase, targetId: target.id }) ? <img src={imageUrlFor(inlineImage.image.src, { apiBase, targetId: target.id })} alt="" /> : <span className="inline-image-thumb-missing" aria-hidden="true" />}
+          <dl><dt>{t('inline.imageAlt')}</dt><dd>{inlineImage.image.alt || t('inline.imageNoAlt')}</dd>{inlineImage.image.title && <><dt>{t('inline.imageTitle')}</dt><dd>{inlineImage.image.title}</dd></>}</dl>
+        </div>}
+        {imageResult && inlineImage ? <>
+          <p className="inline-answer-label" data-testid="inline-answer-label">{t(IMAGE_LABEL[imageResult.action])}</p>
+          {imageResult.action === 'update' && <div className="inline-diff" role="group" aria-label={t('inline.imageDiffAria')}>
+            {([['inline.imageAlt', inlineImage.image.alt, imageResult.alt ?? inlineImage.image.alt], ['inline.imageTitle', inlineImage.image.title ?? '', imageResult.title ?? '']] as const).filter(([, before, after]) => before !== after).map(([label, before, after]) => <p key={label} className="inline-diff-row" data-testid="inline-diff-row"><span className="inline-image-field">{t(label)}</span>{before && <del>{before}</del>}{after && <ins>{after}</ins>}</p>)}
+          </div>}
+          {imageResult.action === 'remove' && <div className="inline-diff is-removal" role="group" aria-label={t('inline.imageDiffAria')}><p className="inline-diff-row" data-testid="inline-diff-row"><del>{inlineImage.image.alt || inlineImage.image.src}</del></p></div>}
+          {imageResult.action === 'brief' && imageResult.brief && <pre className="inline-image-brief" data-testid="inline-image-brief">{imageResult.brief}</pre>}
+          {imageResult.rationale.trim() && <p className="inline-rationale" data-testid="inline-rationale">{imageResult.rationale}</p>}
+          {!imageResult.imageAttached && <p className="inline-image-unseen" data-testid="inline-image-unseen">{t('inline.imageUnseen')}</p>}
+        </> : inlineResult ? <>{inlineResult.kind !== 'rewrite' && <p className="inline-answer-label" data-testid="inline-answer-label">{t(inlineResult.kind === 'delete' ? 'inline.deleteLabel' : 'inline.adviceLabel')}</p>}
           {inlineResult.kind !== 'advice' && <div className={`inline-diff${inlineResult.kind === 'delete' ? ' is-removal' : ''}`} role="group" aria-label={t('inline.diffAria')}>{inlineResult.rows.map(row => <p key={row.id} className="inline-diff-row" data-testid="inline-diff-row">{row.segments.map((seg, i) => seg.type === 'del' ? <del key={i}>{seg.text}</del> : seg.type === 'ins' ? <ins key={i}>{seg.text}</ins> : <span key={i}>{seg.text}</span>)}</p>)}</div>}
           {inlineResult.rationale.trim() && <p className="inline-rationale" data-testid="inline-rationale">{inlineResult.rationale}</p>}</>
-          : (inlineRange || inlineMulti) && <label>{t('inline.label')}<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} onCompositionStart={() => { inlineComposing.current = true; }} onCompositionEnd={() => { setTimeout(() => { inlineComposing.current = false; }, 50); }} onKeyDown={event => { if (event.key === 'Enter' && (inlineComposing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} placeholder={t('inline.placeholder')} disabled={inlineBusy} /></label>}
+          : (inlineRange || inlineMulti || inlineImage) && <label>{t('inline.label')}<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} onCompositionStart={() => { inlineComposing.current = true; }} onCompositionEnd={() => { setTimeout(() => { inlineComposing.current = false; }, 50); }} onKeyDown={event => { if (event.key === 'Enter' && (inlineComposing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} placeholder={t(inlineImage ? 'inline.imagePlaceholder' : 'inline.placeholder')} disabled={inlineBusy} /></label>}
         {inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}
         {inlineBusy && <p role="status" className="inline-busy"><ThreeStrings animated height={12} />{t('inline.busy')}</p>}
-        {inlineResult ? <div className="inline-actions">{inlineResult.kind === 'advice'
+        {imageResult ? <div className="inline-actions">{imageResult.action === 'update' || imageResult.action === 'remove'
+            ? <><button type="button" className="btn-secondary" onClick={acceptImageResult}>{t(imageResult.action === 'remove' ? 'inline.imageAcceptRemove' : 'action.adopt')}</button><button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button></>
+            : <>{imageResult.action === 'brief' && imageResult.brief && <button type="button" className="btn-secondary" onClick={() => copyBrief(imageResult.brief!)}>{t('inline.imageCopyBrief')}</button>}<button type="button" className={imageResult.action === 'brief' && imageResult.brief ? 'btn-quiet' : 'btn-secondary'} onClick={cancelInlineRequest}>{t('action.close')}</button></>}
+          <button type="button" className="btn-quiet inline-retry" onClick={() => { setImageResult(undefined); setBriefCopy(''); }}>{t('inline.retry')}</button>
+          {briefCopy && <span className="inline-copy-status" role="status">{t(briefCopy === 'copied' ? 'inline.imageCopied' : 'inline.imageCopyFailed')}</span>}</div>
+          : inlineResult ? <div className="inline-actions">{inlineResult.kind === 'advice'
             ? <button type="button" className="btn-secondary" onClick={cancelInlineRequest}>{t('action.close')}</button>
             : <><button type="button" className="btn-secondary" onClick={acceptInlineResult}>{t(inlineResult.kind === 'delete' ? 'inline.acceptDelete' : 'action.adopt')}</button><button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button></>}
           <button type="button" className="btn-quiet inline-retry" onClick={() => setInlineResult(undefined)}>{t('inline.retry')}</button></div>
-          : (inlineRange || inlineMulti) && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
+          : (inlineRange || inlineMulti || inlineImage) && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
       </form>}
       {triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <button key={`${kind}-${index}`} type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count">{reviewView!.count}</span>}</>}</button>; })}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>

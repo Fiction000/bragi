@@ -372,3 +372,23 @@ test('GET /api/drafts/:id/active-judgments lists the decisions in force for the 
   const bare = await setup({ ledger: false });
   try { assert.deepEqual(await (await bare.api(bare.r('/api/drafts/editing-v1/active-judgments'))).json(), { decisions: [] }); } finally { await bare.close(); }
 });
+
+test('a review proposal the writer edited before taking it: feedback, distillation evidence and the kept example carry the writer\'s text', async () => {
+  const prompts = [];
+  const t = await setup({ distill: async prompt => { prompts.push(prompt); return JSON.stringify({ candidates: [{ scope: 'global', kind: 'phrasing', rule: '帰った時刻と場所を一文にまとめる。', why: '書き手が自分の文に直して採った。', evidence: ['R00'] }], recurrence: [] }); } });
+  try {
+    await writeReviewSession(runDirOf(t), 'editing-v1', reviewSession('c'.repeat(32), '2026-12-06T03:00:00.000Z',
+      [finding('f1', '夕方に帰った。', '夕方、帰りました。', '体言止めを避けます。'), finding('f2', '静かな朝。', '静寂の朝。', '語を締めます。')],
+      [{ findingId: 'f1', action: 'applied', text: '夕方には家に帰った。', at: 'x' }, { findingId: 'f2', action: 'applied', at: 'x' }]));
+    const feedback = await collectReviewFeedback(runDirOf(t), 'editing-v1');
+    assert.deepEqual(feedback.map(f => [f.id, f.proposal, f.written ?? null]), [['R00', '夕方、帰りました。', '夕方には家に帰った。'], ['R01', '静寂の朝。', null]]);
+    assert.equal('written' in feedback[1], false, 'an untouched proposal carries no written text');
+    assert.equal((await t.finish()).status, 200);
+    const j = await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    assert.match(prompts[0], /\[R00\] 採った提案（書き手が直してから採った）[^]*書き手が入れた文: 夕方には家に帰った。/);
+    assert.deepEqual(j.candidates[0].evidence, [{ id: 'R00', before: '夕方に帰った。', after: '夕方には家に帰った。', review: 'applied', offered: '夕方、帰りました。' }]);
+    // The golden example keeps what the writer put in the text, never the agent's wording they replaced.
+    const ad = await (await t.api('/api/proposals/adopt', { method: 'POST', body: JSON.stringify({ id: j.candidates[0].proposalId }) })).json();
+    assert.deepEqual(ad.examples.map(e => [e.before, e.after]), [['夕方に帰った。', '夕方には家に帰った。']]);
+  } finally { await t.close(); }
+});

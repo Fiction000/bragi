@@ -151,7 +151,7 @@ test('a rejected proposal with the writer\'s reason, and a taken one, reach the 
     await expect(first).toBeVisible();
     await first.getByRole('textbox', { name: /見送るときの理由/ }).fill('「らしい」は筆者の距離感。残したい。');
     await first.getByRole('button', { name: '見送る' }).click();
-    await page.locator('.review-card[data-finding-id="f2"]').getByRole('button', { name: '採る' }).click();
+    await page.locator('.review-card[data-finding-id="f2"]').getByRole('button', { name: '採る', exact: true }).click();
     await expect(page.locator('.review-pill.is-done')).toHaveCount(2);
     await page.getByRole('button', { name: '直し終えた' }).first().click();
     await expect(page.getByRole('heading', { name: /この直しから見えた判断|判断/ }).first()).toBeVisible();

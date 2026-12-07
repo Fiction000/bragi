@@ -210,9 +210,9 @@ test('a section review proposal in a cell and one in a paragraph are both taken,
   await open(page);
   await expect(async () => { await editor(page).locator('> h1').hover(); await page.getByRole('button', { name: '「表の記事」の節を見てもらう' }).click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
   const card = (id: string) => page.locator(`.review-card[data-finding-id="${id}"]`);
-  await card('cell').getByRole('button', { name: '採る' }).click();
+  await card('cell').getByRole('button', { name: '採る', exact: true }).click();
   await expect(editor(page).locator('td', { hasText: '百二十円' })).toHaveCount(1);
-  await card('para').getByRole('button', { name: '採る' }).click();
+  await card('para').getByRole('button', { name: '採る', exact: true }).click();
   await expect(editor(page)).toContainText('本文を書き直しました。');
   await expect.poll(file).toBe(ARTICLE.replace('120円', '百二十円').replace('本文です。', '本文を書き直しました。'));
   await expect(editor(page).locator('table')).toHaveCount(2);
@@ -241,7 +241,7 @@ test('⌘K on a word in a cell proposes inside that cell, and taking it rewrites
   expect(prompts[0]).toContain('みかん');
   expect(prompts[0]).not.toContain('長い説明の入った列です');
   await expect(page.locator('.suggestion-item')).toContainText('みかん');
-  await page.getByRole('button', { name: '採る' }).click();
+  await page.getByRole('button', { name: '採る', exact: true }).click();
   await expect(editor(page).locator('td', { hasText: '蜜柑' })).toHaveCount(1);
   await settled(page);
   await expect.poll(file).toBe(ARTICLE.replace('| みかん |', '| 蜜柑 |'));

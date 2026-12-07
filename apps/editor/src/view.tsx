@@ -25,6 +25,7 @@ import { closeHistory, undoDepth } from '@tiptap/pm/history';
 import { AskCard, askTargetExtension, askTargetKey, askTargetMark, useAsk, type AskTarget } from './ask-card';
 import { agentErrorText } from './agent-error';
 import { charDiff, compactSegments } from './finish-summary.mjs';
+import { cardEditKey, editedReplacements } from './card-edit.mjs';
 import ReviewPanel, { type ReviewAnchor, type ReviewView } from './review-panel';
 import { ThreeStrings } from './brand-mark';
 import { reviewHost } from './review-slot';
@@ -58,8 +59,9 @@ const searchQuote = (value: string) => value.replace(/!\[([^\]]*)\]\([^)]+\)/g, 
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
 class StaleInline extends Error {}
 type InlineMulti = { from: number; to: number; paragraphs: number; spans: { from: number; to: number; markdown: string; text: string }[] };
-// `content` holds one replacement per span for a multi-paragraph answer; null removes that span.
-type InlineResult = { kind: InlineAnswer; rows: { id: number; segments: { type: 'same' | 'del' | 'ins'; text: string }[] }[]; content: (JSONContent[] | null)[]; request: string; rationale: string };
+// `content` holds one replacement per span for a multi-paragraph answer; null removes that span. `texts` is the same answer as
+// the agent's Markdown, which the writer can edit in the card before taking it.
+type InlineResult = { kind: InlineAnswer; rows: { id: number; segments: { type: 'same' | 'del' | 'ins'; text: string }[] }[]; content: (JSONContent[] | null)[]; texts?: string[]; request: string; rationale: string };
 type InlineRange = { from: number; to: number; quote: string; context_before: string; context_after: string; occurrence: number };
 type InlineImage = Extract<RequestTarget, { kind: 'image' }>;
 // An answer about an image: `update` and `remove` change the article when accepted, `keep` and `brief` only advise.
@@ -324,6 +326,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const [inlineRange, setInlineRange] = useState<InlineRange>();
   const [inlineMulti, setInlineMulti] = useState<InlineMulti>();
   const [inlineResult, setInlineResult] = useState<InlineResult>();
+  // The writer's edit of a multi-paragraph answer, one Markdown text per span. It belongs to one answer: a new one starts unedited.
+  const [inlineEdit, setInlineEdit] = useState<{ result: InlineResult; texts: string[] } | null>(null);
+  const inlineEdits = inlineEdit && inlineEdit.result === inlineResult ? inlineEdit.texts : null;
   const [inlineImage, setInlineImage] = useState<InlineImage>();
   const [imageResult, setImageResult] = useState<ImageResult>();
   const [briefCopy, setBriefCopy] = useState<'' | 'copied' | 'failed'>('');
@@ -584,6 +589,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
         }
       }
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.defaultPrevented || e.altKey) return;
+      // A box in a card drawn inside the text (a review card is a widget) undoes its own typing, never the article.
+      if ((e.target as HTMLElement | null)?.closest?.('textarea, input')) return;
       if (e.isComposing || e.keyCode === 229 || readonlyRef.current || !editor.isEditable) {
         e.stopImmediatePropagation();
         return;
@@ -922,7 +929,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
         const live = liveSpans();
         if (!live || 'error' in buildMultiTransaction(editor.state, live, replacements, serializeSpan)) throw new StaleInline(t('inline.sentenceEdited'));
         const kind = inlineAnswer(requested.spans.map(span => span.markdown), texts);
-        setInlineResult({ kind, request: requestText, rationale: result.rationale, content: replacements, rows: kind === 'advice' ? [] : requested.spans.map((span, id) => ({ id, segments: compactSegments(charDiff(span.markdown, texts[id])) })) });
+        setInlineResult({ kind, request: requestText, rationale: result.rationale, content: replacements, texts, rows: kind === 'advice' ? [] : requested.spans.map((span, id) => ({ id, segments: compactSegments(charDiff(span.markdown, texts[id])) })) });
         return;
       }
       throw new Error(t('inline.timedOut'));
@@ -1009,8 +1016,11 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   };
   const acceptInlineResult = () => {
     if (!editor || editor.isDestroyed || !inlineResult || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing) return;
+    // Edited rows are read like the agent's answer; one that is not a paragraph of inline Markdown stops here, before the text changes.
+    const edited = inlineMulti && inlineEdits ? editedReplacements(editor.markdown!, editor.schema, inlineEdits) : null;
+    if (edited && 'invalid' in edited) { setInlineError(t('inline.editInvalid', { n: edited.invalid[0] + 1 })); return; }
     const live = inlineMulti ? liveSpans() : null;
-    const tr = !inlineMulti ? singleDeletion() : live ? buildMultiTransaction(editor.state, live, inlineResult.content, serializeSpan) : { error: 'stale' as const };
+    const tr = !inlineMulti ? singleDeletion() : live ? buildMultiTransaction(editor.state, live, edited?.content ?? inlineResult.content, serializeSpan) : { error: 'stale' as const };
     if ('error' in tr) { dropStaleInline(); setInlineError(t('inline.sentenceEdited')); return; }
     tr.setMeta(inlineTargetKey, { clear: true });
     editor.view.dispatch(tr);
@@ -1426,7 +1436,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
           {imageResult.rationale.trim() && <p className="inline-rationale" data-testid="inline-rationale">{imageResult.rationale}</p>}
           {!imageResult.imageAttached && <p className="inline-image-unseen" data-testid="inline-image-unseen">{t('inline.imageUnseen')}</p>}
         </> : inlineResult ? <>{inlineResult.kind !== 'rewrite' && <p className="inline-answer-label" data-testid="inline-answer-label">{t(inlineResult.kind === 'delete' ? 'inline.deleteLabel' : 'inline.adviceLabel')}</p>}
-          {inlineResult.kind !== 'advice' && <div className={`inline-diff${inlineResult.kind === 'delete' ? ' is-removal' : ''}`} role="group" aria-label={t('inline.diffAria')}>{inlineResult.rows.map(row => <p key={row.id} className="inline-diff-row" data-testid="inline-diff-row">{row.segments.map((seg, i) => seg.type === 'del' ? <del key={i}>{seg.text}</del> : seg.type === 'ins' ? <ins key={i}>{seg.text}</ins> : <span key={i}>{seg.text}</span>)}</p>)}</div>}
+          {inlineResult.kind !== 'advice' && <div className={`inline-diff${inlineResult.kind === 'delete' ? ' is-removal' : ''}`} role="group" aria-label={t('inline.diffAria')}>{inlineResult.rows.map(row => inlineEdits ? <textarea key={row.id} className="inline-edit-row" data-testid="inline-edit-row" aria-label={t('inline.editRowAria', { n: row.id + 1 })} autoFocus={row.id === 0} value={inlineEdits[row.id]} onChange={event => { const texts = [...inlineEdits]; texts[row.id] = event.target.value; setInlineEdit({ result: inlineResult, texts }); setInlineError(''); }} onKeyDown={event => { const action = cardEditKey(event.nativeEvent); if (!action) return; event.preventDefault(); if (action === 'accept') acceptInlineResult(); else { setInlineEdit(null); setInlineError(''); } }} /> : <p key={row.id} className="inline-diff-row" data-testid="inline-diff-row">{row.segments.map((seg, i) => seg.type === 'del' ? <del key={i}>{seg.text}</del> : seg.type === 'ins' ? <ins key={i}>{seg.text}</ins> : <span key={i}>{seg.text}</span>)}</p>)}</div>}
           {inlineResult.rationale.trim() && <p className="inline-rationale" data-testid="inline-rationale">{inlineResult.rationale}</p>}</>
           : (inlineRange || inlineMulti || inlineImage) && <label>{t('inline.label')}<input autoFocus value={inlineRequestText} onChange={event => setInlineRequestText(event.target.value)} onCompositionStart={() => { inlineComposing.current = true; }} onCompositionEnd={() => { setTimeout(() => { inlineComposing.current = false; }, 50); }} onKeyDown={event => { if (event.key === 'Enter' && (inlineComposing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} placeholder={t(inlineImage ? 'inline.imagePlaceholder' : 'inline.placeholder')} disabled={inlineBusy} /></label>}
         {inlineError && <p className="inline-request-error" role="alert">{inlineError}</p>}
@@ -1438,7 +1448,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
           {briefCopy && <span className="inline-copy-status" role="status">{t(briefCopy === 'copied' ? 'inline.imageCopied' : 'inline.imageCopyFailed')}</span>}</div>
           : inlineResult ? <div className="inline-actions">{inlineResult.kind === 'advice'
             ? <button type="button" className="btn-secondary" onClick={cancelInlineRequest}>{t('action.close')}</button>
-            : <><button type="button" className="btn-secondary" onClick={acceptInlineResult}>{t(inlineResult.kind === 'delete' ? 'inline.acceptDelete' : 'action.adopt')}</button><button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button></>}
+            : <><button type="button" className="btn-secondary" onClick={acceptInlineResult}>{t(inlineResult.kind === 'delete' ? 'inline.acceptDelete' : 'action.adopt')}</button>{inlineMulti && inlineResult.kind === 'rewrite' && inlineResult.texts && <button type="button" className="btn-quiet inline-edit-toggle" aria-pressed={Boolean(inlineEdits)} onClick={() => { setInlineEdit(inlineEdits ? null : { result: inlineResult, texts: [...inlineResult.texts!] }); setInlineError(''); }}>{t(inlineEdits ? 'inline.editRevert' : 'inline.edit')}</button>}<button type="button" className="btn-quiet" onClick={cancelInlineRequest}>{t('inline.skip')}</button></>}
           <button type="button" className="btn-quiet inline-retry" onClick={() => setInlineResult(undefined)}>{t('inline.retry')}</button></div>
           : (inlineRange || inlineMulti || inlineImage) && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
       </form>}

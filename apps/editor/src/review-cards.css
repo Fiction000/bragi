@@ -486,3 +486,24 @@ button.review-pill:hover {
     margin-top: var(--space-6);
   }
 }
+
+/* 直してから採る: the proposal as an editable box under the diff, which follows it as the writer types. */
+.review-edit-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 5.25em;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--ink);
+  font: var(--text-sm)/1.7 var(--font-serif);
+  resize: vertical;
+}
+
+.review-edit-input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}

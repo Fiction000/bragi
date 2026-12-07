@@ -117,3 +117,11 @@ test('after an accepted proposal the remaining proposals follow the new section 
   assert.equal(after[1].base_revision, section.section_sha);
   assert.throws(() => applyFinding(clashed.markdown, after[1]), { status: 409, code: 'stale' });
 });
+
+test('a proposal the writer edited before accepting replaces the quote with their text, not the agent\'s', () => {
+  const markdown = '# One\nCurrent wording.\n\n# Two\nOther paragraph.';
+  const section = reviewSections(markdown)[0];
+  const finding = { section_id: section.section_id, base_revision: section.section_sha, anchor: { quote: 'Current wording.', occurrence: 1 }, proposal: 'Clear wording.' };
+  assert.equal(applyFinding(markdown, finding, 'My own wording.').markdown, '# One\nMy own wording.\n\n# Two\nOther paragraph.');
+  assert.equal(applyFinding(markdown, finding, undefined).markdown, '# One\nClear wording.\n\n# Two\nOther paragraph.');
+});

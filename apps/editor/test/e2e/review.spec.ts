@@ -153,8 +153,8 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     let releaseApply!: () => void;
     const applyGate = new Promise<void>(resolve => { releaseApply = resolve; });
     await page.route('**/api/reviews/*/apply?*', async route => { await applyGate; await route.continue(); });
-    await card('finding-1').getByRole('button', { name: '採る' }).click();
-    await expect(card('finding-1').getByRole('button', { name: '採る' })).toBeDisabled();
+    await card('finding-1').getByRole('button', { name: '採る', exact: true }).click();
+    await expect(card('finding-1').getByRole('button', { name: '採る', exact: true })).toBeDisabled();
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
     await expect(writerToolbar).toHaveCount(0);
     releaseApply();
@@ -173,7 +173,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     const differentSectionEdit = draft.state.markdown.replace('First sentence is clearer.', 'First sentence changed elsewhere.');
     await api(`/api/drafts/${targetId}`, { method: 'PUT', body: json({ baseRevision: draft.revision, state: { ...draft.state, markdown: differentSectionEdit } }) });
     const applyOtherSection = page.waitForResponse(response => response.url().includes('/apply') && response.request().method() === 'POST');
-    await page.locator('.review-card').getByRole('button', { name: '採る' }).first().click();
+    await page.locator('.review-card').getByRole('button', { name: '採る', exact: true }).first().click();
     expect((await applyOtherSection).status()).toBe(200);
     await expect(page.locator('.ProseMirror')).toContainText('Second section stays as written.');
     await expect(page.locator('.review-target')).toHaveCount(0);
@@ -305,7 +305,7 @@ test('a delayed apply response cannot replace the newly selected draft', async (
     const applyGate = new Promise<void>(resolve => { releaseApply = resolve; });
     const applyReceived = new Promise<void>(resolve => { resolveApplyReceived = resolve; });
     await page.route('**/api/reviews/*/apply?*', async route => { const response = await route.fetch(); resolveApplyReceived(); await applyGate; await route.fulfill({ response }); });
-    await page.getByRole('button', { name: '採る' }).click();
+    await page.getByRole('button', { name: '採る', exact: true }).click();
     await applyReceived;
     await page.getByRole('button', { name: 'First ／ Synthetic test' }).click();
     await page.getByRole('button', { name: 'Second Synthetic test' }).click();

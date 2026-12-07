@@ -172,7 +172,7 @@ test('B-1a at 1440: the card stands in the right margin by its paragraph, joined
     expect((await overflowOf(page)).scroll).toBeLessThanOrEqual(1440);
 
     // Accept ①: the paragraph changes, ① folds into 「採りました」, ② opens, and nothing goes red.
-    await first.getByRole('button', { name: '採る' }).click();
+    await first.getByRole('button', { name: '採る', exact: true }).click();
     await expect(page.locator('.ProseMirror')).toContainText('夕方、買い物の帰りに川沿いを歩きました。');
     await expect(page.locator('[data-done-action="applied"]')).toContainText('採りました');
     await expect(card(page, 'f2')).toBeVisible();
@@ -183,7 +183,7 @@ test('B-1a at 1440: the card stands in the right margin by its paragraph, joined
     // ①'s card folds away above it first, so read the place once the fold has settled.
     await expect.poll(async () => { const [secondCard, secondTarget] = await Promise.all([card(page, 'f2').boundingBox(), page.locator('.review-target').boundingBox()]); return Math.abs(secondCard!.y - secondTarget!.y) < 80; }).toBe(true);
     // Accept ②, then skip ③ with a reason.
-    await card(page, 'f2').getByRole('button', { name: '採る' }).click();
+    await card(page, 'f2').getByRole('button', { name: '採る', exact: true }).click();
     await expect(page.locator('.ProseMirror')).toContainText('雲の端がちょうど映っています。');
     await expect(card(page, 'f3')).toBeVisible();
     await expect(page.getByText('節が更新されています')).toHaveCount(0);
@@ -237,13 +237,13 @@ for (const [name, width, height] of [['b1d-inline-820', 820, 1180], ['b1d-inline
       const sizes = await first.locator('button:not([role="switch"]), input').evaluateAll(els => els.filter(el => el.getClientRects().length).map(el => el.getBoundingClientRect().height));
       expect(sizes.every(size => size >= 40)).toBeTruthy();
       await page.screenshot({ path: path.join(await evidence(), `${name}.png`), fullPage: false });
-      await first.getByRole('button', { name: '採る' }).click();
+      await first.getByRole('button', { name: '採る', exact: true }).click();
       await expect(page.locator('.ProseMirror')).toContainText('夕方、買い物の帰りに川沿いを歩きました。');
       await expect(card(page, 'f2')).toBeVisible();
       await expect(page.getByText('節が更新されています')).toHaveCount(0);
       await card(page, 'f2').getByRole('button', { name: '見送る' }).click();
       await expect(card(page, 'f3')).toBeVisible();
-      await card(page, 'f3').getByRole('button', { name: '採る' }).click();
+      await card(page, 'f3').getByRole('button', { name: '採る', exact: true }).click();
       await expect(page.locator('.ProseMirror')).toContainText('こちらを見ていました。');
       await expect.poll(async () => (await app.draft()).state.markdown).toContain('こちらを見ていました。');
       const saved = (await app.draft()).state.markdown as string;
@@ -287,7 +287,7 @@ test('real stale protection: text changed under an open proposal is refused with
     const draft = await app.draft();
     const edited = draft.state.markdown.replace('夕方、買い物の帰りに川沿いの道へ回りました。', '夕方、買い物の帰りに川沿いの道へ寄りました。');
     expect((await app.api('/api/drafts/inbody', { method: 'PUT', body: json({ baseRevision: draft.revision, state: { ...draft.state, markdown: edited } }) })).status).toBe(200);
-    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await card(page, 'f1').getByRole('button', { name: '採る', exact: true }).click();
     await expect(page.getByText('節が更新されています')).toBeVisible();
     await expect(page.getByRole('button', { name: '最新版で再レビュー' })).toBeVisible();
     await expect(page.locator('.review-card')).toHaveCount(0);
@@ -306,20 +306,20 @@ test('after an accepted edit rewrote the sentence another proposal points at, th
   try {
     await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
     await startReview(page);
-    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await card(page, 'f1').getByRole('button', { name: '採る', exact: true }).click();
     await expect(page.locator('.ProseMirror')).toContainText('買い物の帰りに川沿いを歩きました。風');
     await expect(card(page, 'f2')).toBeVisible();
     // ② points at text ① just replaced: it refuses, says why, and leaves the text alone.
     const before = (await app.draft()).state.markdown;
-    await card(page, 'f2').getByRole('button', { name: '採る' }).click();
+    await card(page, 'f2').getByRole('button', { name: '採る', exact: true }).click();
     await expect(card(page, 'f2').locator('.review-card-notice')).toHaveText('この案の対象の文が変わったため、適用しませんでした。本文はそのままです。');
-    await expect(card(page, 'f2').getByRole('button', { name: '採る' })).toBeDisabled();
+    await expect(card(page, 'f2').getByRole('button', { name: '採る', exact: true })).toBeDisabled();
     expect((await app.draft()).state.markdown).toBe(before);
     // The rest of the section is not stale: ③ is still there and acceptable after ② is skipped.
     await expect(page.getByText('節が更新されています')).toHaveCount(0);
     await card(page, 'f2').getByRole('button', { name: '見送る' }).click();
     await expect(card(page, 'f3')).toBeVisible();
-    await card(page, 'f3').getByRole('button', { name: '採る' }).click();
+    await card(page, 'f3').getByRole('button', { name: '採る', exact: true }).click();
     await expect.poll(async () => (await app.draft()).state.markdown).toContain('こちらを見ていました。');
     const saved = (await app.draft()).state.markdown as string;
     expect(saved).toContain('買い物の帰りに川沿いを歩きました。風');
@@ -335,7 +335,7 @@ test('switching drafts while an accept is still in flight leaves the toolbar and
     let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
     let seen = false;
     await page.route('**/api/reviews/*/apply?*', async route => { seen = true; await gate; await route.continue(); });
-    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await card(page, 'f1').getByRole('button', { name: '採る', exact: true }).click();
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
     expect(seen).toBe(true);
     // Move to another draft while POST /apply is still waiting.
@@ -372,7 +372,7 @@ test('the selected section changing under an accept that is still settling does 
     await page.route(/\/api\/reviews\/[a-f0-9]{32}\?/, async route => { if (route.request().method() === 'GET' && applied) { await dropped; await page.waitForTimeout(300); } await route.continue(); });
     let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
     await page.route('**/api/reviews/*/apply?*', async route => { await gate; await route.continue(); applied = true; });
-    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await card(page, 'f1').getByRole('button', { name: '採る', exact: true }).click();
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
     release();
     await expect.poll(async () => (await app.draft()).state.markdown).toContain('川沿いを歩きました');
@@ -395,7 +395,7 @@ test('a section lookup that was in flight when the writer skipped a proposal can
       if (!held) { held = true; const response = await route.fetch(); received(); await gate; await route.fulfill({ response }); return; }
       await route.continue();
     });
-    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await card(page, 'f1').getByRole('button', { name: '採る', exact: true }).click();
     await lookup;
     await expect(card(page, 'f2')).toBeVisible();
     // The writer skips ② while the older answer (which still lists ② as open) is on its way.
@@ -495,7 +495,7 @@ test('a section whose review finished with nothing left to decide starts a new r
   try {
     await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
     await startReview(page);
-    await card(page, 'f1').getByRole('button', { name: '採る' }).click();
+    await card(page, 'f1').getByRole('button', { name: '採る', exact: true }).click();
     await expect(page.locator('.ProseMirror')).toContainText('買い物の帰りに川沿いを歩きました。');
     await expect(page.getByText('このセクションの提案はすべて処理しました。').or(page.locator('.review-handled-notice'))).toBeHidden({ timeout: 8000 });
     expect(app.agent.posts.length).toBe(1);

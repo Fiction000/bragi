@@ -56,8 +56,9 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
     const pairs = editPairs(sourceMarkdown, finalMarkdown);
     // What the writer did with the review's proposals: taken, or set aside with their reason. A draft changed only that way still teaches something.
     const reviews = await collectReviewFeedback(runDir, target.id).catch(() => []);
-    // A review proposal cited as evidence reads like an edit pair: what it replaced and what it offered (a set-aside one never entered the text).
-    const byId = new Map([...pairs, ...reviews.map(r => ({ id: r.id, before: r.quote, after: r.status === 'applied' ? r.proposal : '', review: r.status, ...(r.status === 'dismissed' ? { offered: r.proposal } : {}), ...(r.reason ? { reason: r.reason } : {}) }))].map(p => [p.id, p]));
+    // A review proposal cited as evidence reads like an edit pair: what it replaced and what the writer put in the text, which is
+    // their own edit when they changed the proposal before taking it. What the agent offered is kept beside it whenever it is not the text.
+    const byId = new Map([...pairs, ...reviews.map(r => ({ id: r.id, before: r.quote, after: r.status === 'applied' ? r.written ?? r.proposal : '', review: r.status, ...(r.status === 'dismissed' || r.written !== undefined ? { offered: r.proposal } : {}), ...(r.reason ? { reason: r.reason } : {}) }))].map(p => [p.id, p]));
     if (!pairs.length && !reviews.length) return await done(0, [], []);
     const known = await knownFor(ledgerDir, proposalsDir, target.medium, draft);
     const prompt = buildDistillPrompt({ pairs, known, slug: draft, medium: target.medium, notes: notes.map(n => (typeof n === 'string' ? n : n?.text ?? n?.body ?? '')).filter(Boolean), reviews });

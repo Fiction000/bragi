@@ -404,3 +404,57 @@ test('an accepted proposal that renames the heading answers stale in the same re
     if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
   }
 });
+
+test('apply takes the writer\'s edited text: it goes into the draft, is recorded only when it differs, and a bad text is refused', async () => {
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  let input = '';
+  const quotes = [['Alpha wording.', 'Alpha, clearer.'], ['Beta wording.', 'Beta, clearer.'], ['Gamma wording.', 'Gamma, clearer.']];
+  const agentServer = http.createServer(async (req, res) => {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    if (req.method === 'POST' && req.url === '/v1/runs') { input = JSON.parse(Buffer.concat(chunks).toString()).input; res.writeHead(202, { 'content-type': 'application/json' }); res.end(json({ run_id: 'edit-run', status: 'queued' })); return; }
+    if (req.method === 'GET' && req.url === '/v1/runs/edit-run') {
+      const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)[1], sectionSha = input.match(/section_sha=([a-f0-9]{64})/)[1];
+      const finding = (n, quote, proposal) => ({ finding_id: `f${n}`, section_id: sectionId, base_revision: sectionSha, anchor: { quote, occurrence: 1 }, category: 'auto', rationale: `理由 ${n}`, proposal, decision_required: false, source_refs: [] });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(json({ run_id: 'edit-run', status: 'completed', output: json({ findings: quotes.map(([quote, proposal], index) => finding(index + 1, quote, proposal)) }) })); return;
+    }
+    res.writeHead(404); res.end();
+  });
+  const agentPort = await getFreePort(agentServer);
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${agentPort}`; process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-review-edit-')); const run = path.join(tmp, 'run'); await cp(fixture, run, { recursive: true });
+  const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
+  listing.targets = [{ id: 'edit', title: 'Edit', medium: 'Synthetic', version: 'test', source: '05_final/edit.md' }];
+  await writeFile(path.join(run, 'editor-targets.json'), json(listing));
+  await writeFile(path.join(run, '05_final/edit.md'), '# Edit\n\nAlpha wording. Beta wording. Gamma wording.\n');
+  const server = await createEditorServer({ run, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
+  const apply = (id, body) => api(`/api/reviews/${id}/apply?target=edit`, { method: 'POST', body: json(body) });
+  try {
+    const draft = await (await api('/api/drafts/edit')).json();
+    const section = reviewSections(draft.state.markdown)[0];
+    const session = await (await api('/api/reviews/start?target=edit', { method: 'POST', body: json({ sectionId: section.section_id, baseRevision: draft.revision }) })).json();
+    await api(`/api/reviews/${session.id}?target=edit`);
+    // A text that is not a non-empty string of at most 4000 characters is refused before anything is written.
+    for (const text of [42, null, '', '   \n', 'x'.repeat(4001), ['Alpha']]) {
+      const refused = await apply(session.id, { findingId: 'f1', text });
+      assert.equal(refused.status, 400, JSON.stringify(text));
+    }
+    assert.equal((await (await api('/api/drafts/edit')).json()).state.markdown, '# Edit\n\nAlpha wording. Beta wording. Gamma wording.\n');
+    const edited = await apply(session.id, { findingId: 'f1', text: 'Alpha, in my own words.' });
+    assert.equal(edited.status, 200);
+    assert.equal((await edited.json()).markdown, '# Edit\n\nAlpha, in my own words. Beta wording. Gamma wording.\n');
+    // The same text as the proposal is an ordinary accept: nothing extra is recorded.
+    assert.equal((await apply(session.id, { findingId: 'f2', text: 'Beta, clearer.' })).status, 200);
+    assert.equal((await apply(session.id, { findingId: 'f3' })).status, 200);
+    const saved = await (await api('/api/drafts/edit')).json();
+    assert.equal(saved.state.markdown, '# Edit\n\nAlpha, in my own words. Beta, clearer. Gamma, clearer.\n');
+    const record = JSON.parse(await readFile(path.join(run, '05_final/editor/edit/reviews', `${session.id}.json`), 'utf8'));
+    assert.deepEqual(record.decisions.map(item => [item.findingId, item.action, item.text ?? null]), [['f1', 'applied', 'Alpha, in my own words.'], ['f2', 'applied', null], ['f3', 'applied', null]]);
+    assert.equal('text' in record.decisions[1], false);
+  } finally {
+    await new Promise(resolve => server.close(resolve)); await new Promise(resolve => agentServer.close(resolve)); await rm(tmp, { recursive: true, force: true });
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  }
+});

@@ -91,3 +91,15 @@ test('buildDistillPrompt: review proposals are listed apart (taken vs set aside,
   assert.match(prompt, /\[R01\] 却下した提案（本文には入っていない。書き手が望んだ案ではない）\n {2}元の文: X\n {2}却下された提案: Y/);
   assert.match(prompt, /書き手が見送った理由: 残したい/);
 });
+
+test('buildDistillPrompt: a proposal the writer edited before taking it shows the agent\'s proposal and the writer\'s own text apart', () => {
+  const base = { pairs: [], known: [], slug: 's', medium: null };
+  const prompt = buildDistillPrompt({ ...base, reviews: [
+    { id: 'R00', status: 'applied', quote: '旧', proposal: '新', written: '書き手の文', rationale: '理由' },
+    { id: 'R01', status: 'applied', quote: '旧2', proposal: '新2', rationale: '理由2' },
+  ] });
+  assert.match(prompt, /\[R00\] 採った提案（書き手が直してから採った）\n {2}元の文: 旧\n {2}エージェントの提案: 新\n {2}書き手が入れた文: 書き手の文\n {2}提案の理由: 理由/);
+  assert.match(prompt, /\[R01\] 採った提案（本文に反映済み）\n {2}元の文: 旧2\n {2}提案: 新2/);
+  // The rule must come from the writer's text: the agent's discarded wording is not what they chose.
+  assert.match(prompt, /書き手が入れた文」が書き手の判断/);
+});

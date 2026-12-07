@@ -77,13 +77,14 @@ export function validateReviewResult(value, section) {
   return { valid: true, findings: value.findings };
 }
 
-export function applyFinding(markdown, finding) {
+/** `text` is what the writer put in place of the quote: the proposal, or their own edit of it. */
+export function applyFinding(markdown, finding, text = finding.proposal) {
   const section = reviewSections(markdown).find(item => item.section_id === finding.section_id);
   if (!section || section.section_sha !== finding.base_revision) throw Object.assign(new Error('節が更新されています'), { status: 409, code: 'stale', scope: 'section' });
   const pieces = section.content.split(finding.anchor.quote);
   // Only this proposal's own quote is gone or no longer unique: the others in the section are unaffected.
   if (pieces.length !== 2) throw Object.assign(new Error('節が更新されています'), { status: 409, code: 'stale', scope: 'quote' });
-  const updated = pieces[0] + finding.proposal + pieces[1];
+  const updated = pieces[0] + text + pieces[1];
   const next = markdown.slice(0, section.start) + updated + markdown.slice(section.end);
   return { markdown: next, section: reviewSections(next).find(item => item.index === section.index && item.section_id === section.section_id) ?? null };
 }
@@ -107,6 +108,7 @@ export async function readReviewSession(runDir, targetId, sessionId) {
 }
 
 const MAX_FEEDBACK = 30;
+const MAX_WRITTEN = 4000;
 
 /**
  * What the writer decided on this article's review proposals: the ones taken and the ones set aside (with their own reason, when they gave one).
@@ -129,6 +131,8 @@ export async function collectReviewFeedback(runDir, targetId) {
       const decision = session.decisions.find(item => item.findingId === finding.finding_id && ['applied', 'discarded'].includes(item.action) && !item.bulk);
       if (!decision) continue;
       const item = { id: `R${String(feedback.length).padStart(2, '0')}`, status: decision.action === 'applied' ? 'applied' : 'dismissed', quote: finding.anchor?.quote ?? '', proposal: finding.proposal ?? '', rationale: finding.rationale ?? '' };
+      // Edited before it was taken: what the writer put in the text, which may be far from the proposal.
+      if (decision.action === 'applied' && typeof decision.text === 'string') item.written = decision.text;
       if (decision.action === 'discarded' && typeof decision.reason === 'string' && decision.reason.trim()) item.reason = decision.reason.trim();
       feedback.push(item);
       if (feedback.length >= MAX_FEEDBACK) return feedback;
@@ -285,6 +289,8 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
   }
   if (req.method === 'POST' && action === 'apply') {
     const body = await readBody(req);
+    // The writer's own version of the proposal, edited in the card; a proposal is never empty, so neither is this.
+    if (body.text !== undefined && (typeof body.text !== 'string' || !body.text.trim() || body.text.length > MAX_WRITTEN)) return send(res, 400, { error: `Text must be 1-${MAX_WRITTEN} characters` });
     let outcome;
     try {
       await updateReviewSession(runDir, targetId, id, async latest => {
@@ -293,7 +299,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
         if (!finding || latest.decisions.some(item => item.findingId === finding.finding_id) || latest.status === 'discarded') { outcome = { status: 404, body: { error: 'Finding unavailable' } }; return latest; }
         const draft = await current();
         let applied;
-        try { applied = applyFinding(draft.state.markdown, finding); }
+        try { applied = applyFinding(draft.state.markdown, finding, body.text); }
         catch (error) {
           if (error.status !== 409) throw error;
           // The session still matches the document, so only this proposal fell behind (an accepted edit rewrote its quote): block just that card.
@@ -304,7 +310,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
         const state = { ...draft.state, markdown: applied.markdown };
         const saved = await saveDraft(target, state, draft.revision);
         if (!saved.saved) { outcome = { status: 409, body: { error: '本文が更新されています', code: 'stale', revision: saved.revision } }; return latest; }
-        latest.decisions.push({ findingId: finding.finding_id, action: 'applied', at: new Date().toISOString() });
+        latest.decisions.push({ findingId: finding.finding_id, action: 'applied', ...(body.text !== undefined && body.text !== finding.proposal ? { text: body.text } : {}), at: new Date().toISOString() });
         // The session follows the writer's own edit; the next /session lookup finds it by section and revision.
         // If the new text no longer parses into the same section (e.g. a proposal that added a heading), there is nothing to follow: the session goes stale as before.
         if (applied.section) {

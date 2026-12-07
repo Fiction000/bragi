@@ -245,7 +245,7 @@ async function siteImageFile(runDir, target, relPath) {
 async function serveSiteImage(res, runDir, target, relPath) {
   const real = await siteImageFile(runDir, target, relPath);
   if (!real) return response(res, 404, { error: 'Not found' });
-  const ext = path.extname(real).slice(1).toLowerCase();
+  const ext = path.extname(relPath).slice(1).toLowerCase();
   const bytes = await fs.readFile(real);
   // An SVG is served only as a picture: the sandbox CSP and nosniff keep any script in it from running.
   if (ext === 'svg' ? !/<svg[\s>]/i.test(bytes.subarray(0, 4096).toString('utf8')) : !sniffImage(bytes)) return response(res, 404, { error: 'Not found' });

@@ -123,9 +123,13 @@ test('/images/ refuses traversal, odd names, wrong types, fake images and links 
     await writeFile(path.join(t.slug, 'figures', 'note.txt'), 'x');
     await writeFile(path.join(t.slug, 'figures', '.hidden.png'), PNG);
     await writeFile(path.join(t.slug, 'figures', 'ok.png'), PNG);
+    await writeFile(path.join(t.slug, 'figures', 'real-bytes'), PNG);
+    await symlink(path.join(t.slug, 'figures', 'real-bytes'), path.join(t.slug, 'figures', 'alias.png'));
     await symlink(path.join(t.tmp, 'secret.png'), path.join(t.slug, 'figures', 'link.png'));
     await symlink(t.tmp, path.join(t.slug, 'figures', 'dir'));
     assert.equal((await t.get('/images/ok.png')).status, 200);
+    // A link inside the article to an extensionless file is served under the requested name's type, not a crash.
+    assert.equal((await t.get('/images/alias.png')).headers.get('content-type'), 'image/png');
     for (const bad of ['/images/link.png', '/images/dir/secret.png', '/images/../secret.png', '/images/..%2Fsecret.png', '/images/../../secret.png', '/images/fake.png', '/images/fake.svg', '/images/note.txt', '/images/.hidden.png', '/images/', '/images//ok.png', '/images/figures/ok.png', '/images/ok.png/..', '/images/missing.png', '/images/ok.PNG.exe', '/imagesx/ok.png', '/images\\ok.png', '//images/ok.png']) assert.equal((await t.get(bad)).status, 404, bad);
   } finally { await t.close(); }
 });

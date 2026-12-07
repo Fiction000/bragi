@@ -487,3 +487,72 @@ test('D-18 phones: after the last finding of a section is handled, a short note 
     if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
   }
 });
+
+test('E14 直してから採る: the box is a flat 1px field with 2px corners and no top accent, at 1440 and 390 in light and dark', async ({ page }) => {
+  test.setTimeout(60_000);
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  const inputs: string[] = [];
+  const agentServer = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(chunk as Buffer);
+    if (req.method === 'POST' && req.url === '/v1/runs') { inputs.push(JSON.parse(Buffer.concat(chunks).toString()).input); res.writeHead(202, { 'content-type': 'application/json' }); res.end(json({ run_id: `e14-run-${inputs.length}`, status: 'queued' })); return; }
+    const match = req.url?.match(/^\/v1\/runs\/e14-run-(\d+)$/);
+    if (req.method === 'GET' && match) {
+      const input = inputs[Number(match[1]) - 1];
+      const sectionId = input.match(/section_id=(s-[a-f0-9]+)/)![1]; const sectionSha = input.match(/section_sha=([a-f0-9]{64})/)![1];
+      const output = { findings: [{ finding_id: 'e14', section_id: sectionId, base_revision: sectionSha, anchor: { quote: '終電は、車庫から逆算して決まる。', occurrence: 1 }, category: 'auto', rationale: '主語を先に置きます。', proposal: '終電の時刻は、車庫に戻る時刻から逆算して決まる。', decision_required: false, source_refs: [] }] };
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(json({ run_id: `e14-run-${match[1]}`, status: 'completed', output: json(output) })); return;
+    }
+    if (req.method === 'GET' && req.url?.includes('/events')) { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(''); return; }
+    res.writeHead(404); res.end();
+  });
+  const agentPort = await listen(agentServer);
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${agentPort}`; process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-review-e14-')); const runDir = path.join(tmp, 'run'); await cp(fixture, runDir, { recursive: true });
+  const targetFile = path.join(runDir, 'editor-targets.json');
+  const listing = JSON.parse(await readFile(targetFile, 'utf8'));
+  listing.targets = [{ id: 'review-sample', title: 'Review sample', medium: 'Synthetic', version: 'test', source: '05_final/review-sample.md' }];
+  await writeFile(targetFile, json(listing));
+  await writeFile(path.join(runDir, '05_final/review-sample.md'), '# 終電の決め方\n\n終電は、車庫から逆算して決まる。最後に走る電車ではなく、最後に止まる電車のことだ。\n\n## 次の節\n\nここは触らない。\n');
+  const server = await createEditorServer({ run: runDir, port: 0 }); const origin = `http://127.0.0.1:${server.address().port}`;
+  const evidence = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results'); await mkdir(evidence, { recursive: true });
+  try {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width > 600 ? 900 : 844 });
+      await page.goto(origin);
+      await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
+      const card = page.locator('.review-card[data-finding-id="e14"]');
+      // The first pass starts the review; the second finds the same open proposal again.
+      if (width === 1440) await expect(async () => { await page.locator('.ProseMirror > h1').hover(); await page.locator('.section-review-trigger').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+      else await expect(async () => { if (!await card.isVisible()) await page.locator('.review-anchor-badge').first().click({ timeout: 2000 }); await expect(card).toBeVisible({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+      await expect(card).toBeVisible();
+      await card.getByRole('button', { name: '直してから採る' }).click();
+      const box = card.getByRole('textbox', { name: '採る文（直せます）' });
+      await box.fill('終電の時刻は、車庫に戻る時刻から逆算して決まる。止まる電車のことだ。');
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
+        await card.screenshot({ path: path.join(evidence, `pr4c-review-edit-${scheme}-${width}.png`) });
+        await page.screenshot({ path: path.join(evidence, `pr4c-review-edit-page-${scheme}-${width}.png`) });
+        const look = await page.evaluate(() => {
+          const sides = (el: Element) => { const s = getComputedStyle(el); return { widths: [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth], colors: [s.borderTopColor, s.borderRightColor, s.borderBottomColor, s.borderLeftColor], radius: s.borderTopLeftRadius, shadow: s.boxShadow }; };
+          const box = document.querySelector('.review-edit-input')!, card = document.querySelector('.review-card')!;
+          return { scroll: document.documentElement.scrollWidth, viewport: innerWidth, box: sides(box), card: sides(card), boxRight: box.getBoundingClientRect().right, cardRight: card.getBoundingClientRect().right };
+        });
+        expect(look.scroll).toBeLessThanOrEqual(look.viewport);
+        expect(look.boxRight).toBeLessThanOrEqual(look.cardRight);
+        expect(look.box.widths).toEqual(['1px', '1px', '1px', '1px']);
+        expect(new Set(look.box.colors).size).toBe(1);
+        expect(look.box.radius).toBe('2px');
+        expect(look.box.shadow).toBe('none');
+        // No coloured band on the card's top edge.
+        expect(look.card.widths[0]).toBe(look.card.widths[2]);
+        expect(look.card.colors[0]).toBe(look.card.colors[2]);
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve)); await new Promise(resolve => agentServer.close(resolve)); await rm(tmp, { recursive: true, force: true });
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  }
+});

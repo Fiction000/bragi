@@ -349,3 +349,25 @@
     flex-wrap: wrap;
   }
 }
+
+/* A multi-paragraph answer the writer edits before taking it: one box per paragraph, in place of that paragraph's diff. */
+.inline-request .inline-edit-row {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 5.25em;
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--ink);
+  font: var(--text-base)/1.75 var(--font-serif);
+  resize: vertical;
+}
+
+.inline-request .inline-edit-row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}

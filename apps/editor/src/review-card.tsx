@@ -4,6 +4,7 @@ import { readableDiff } from './review-diff.mjs';
 import { t } from './i18n';
 import { statementFor } from './judgment-rail.mjs';
 import { ThreeStrings } from './brand-mark';
+import { cardEditKey } from './card-edit.mjs';
 
 export type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
 export const NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
@@ -14,11 +15,11 @@ export const effectiveDecision = (finding: Finding) => finding.source_refs.find(
 
 const shortTitle = (finding: Finding) => { const text = finding.rationale.replace(/[\u3002.].*$/s, '').trim(); const chars = Array.from(text); return chars.length > 16 ? `${chars.slice(0, 16).join('')}…` : text; };
 
-// The paragraph the quote sits in, as written, and the same paragraph once the proposal replaces the quote.
-const paragraphPair = (sectionContent: string, finding: Finding) => {
+// The paragraph the quote sits in, as written, and the same paragraph once the proposal (or the writer's edit of it) replaces the quote.
+const paragraphPair = (sectionContent: string, finding: Finding, proposal: string) => {
   const block = sectionContent.split(/\n{2,}/).find(item => item.includes(finding.anchor.quote)) ?? finding.anchor.quote;
   const index = block.indexOf(finding.anchor.quote);
-  return { before: block, after: block.slice(0, index) + finding.proposal + block.slice(index + finding.anchor.quote.length) };
+  return { before: block, after: block.slice(0, index) + proposal + block.slice(index + finding.anchor.quote.length) };
 };
 
 export function Diff({ before, after, compact }: { before: string; after: string; compact?: boolean }) {
@@ -31,10 +32,14 @@ const BookIcon = () => <svg className="review-icon" width="14" height="14" viewB
 
 // `ghost`: the card is folding away after it was decided or set aside. It keeps its look while it shrinks, but it is no longer
 // a card to find, read out, or press.
-export function ProposalCard({ nodeRef, finding, index, total, position, sectionContent, judgments, busy, notice, focused, ghost = false, linked = false, onLink, onAdopt, onSkip, onAsk, children }: { nodeRef: (node: HTMLElement | null) => void; finding: Finding; index: number; total: number; position: number; sectionContent: string; judgments?: { id: string; statement: string }[]; busy: boolean; notice: string; focused: boolean; ghost?: boolean; linked?: boolean; onLink?: (numbers: number[] | null) => void; onAdopt: () => void; onSkip: (reason: string) => void; onAsk: () => void; children?: React.ReactNode }) {
+export function ProposalCard({ nodeRef, finding, index, total, position, sectionContent, judgments, busy, notice, focused, ghost = false, linked = false, onLink, onAdopt, onSkip, onAsk, children }: { nodeRef: (node: HTMLElement | null) => void; finding: Finding; index: number; total: number; position: number; sectionContent: string; judgments?: { id: string; statement: string }[]; busy: boolean; notice: string; focused: boolean; ghost?: boolean; linked?: boolean; onLink?: (numbers: number[] | null) => void; onAdopt: (text?: string) => void; onSkip: (reason: string) => void; onAsk: () => void; children?: React.ReactNode }) {
   const [compare, setCompare] = useState(false);
   const [reason, setReason] = useState('');
-  const pair = paragraphPair(sectionContent, finding);
+  // The writer's own version of the proposal while its edit box is open; the diff follows it as they type.
+  const [edit, setEdit] = useState<string | null>(null);
+  const proposal = edit ?? finding.proposal;
+  const pair = paragraphPair(sectionContent, finding, proposal);
+  const adopt = () => { if (proposal.trim()) onAdopt(proposal === finding.proposal ? undefined : proposal); };
   const decision = effectiveDecision(finding);
   const id = `review-compare-${finding.finding_id}`;
   // A card folding away is no longer under the pointer, whatever the last mouse event said.
@@ -43,11 +48,13 @@ export function ProposalCard({ nodeRef, finding, index, total, position, section
   return <article className={ghost ? 'review-card-ghost' : `review-finding review-card${focused ? ' focused' : ''}${linked ? ' is-linked' : ''}`} data-finding-id={ghost ? undefined : finding.finding_id} aria-label={ghost ? undefined : t('review.cardAria', { n: position })} aria-hidden={ghost || undefined} inert={ghost} tabIndex={ghost ? undefined : -1} ref={ghost ? undefined : nodeRef} {...link}>
     <header className="review-card-head"><span className="review-card-number" aria-hidden="true">{numberOf(index)}</span><span className="review-card-category">{t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</span><span className="review-card-counter">{t('review.counter', { n: position, total })}</span></header>
     <p className="review-card-reason">{finding.rationale}</p>
-    <div className="review-diff" data-compare={compare ? 'paragraph' : 'sentence'}><Diff before={compare ? pair.before : finding.anchor.quote} after={compare ? pair.after : finding.proposal} compact={compare} /></div>
+    <div className="review-diff" data-compare={compare ? 'paragraph' : 'sentence'}><Diff before={compare ? pair.before : finding.anchor.quote} after={compare ? pair.after : proposal} compact={compare} /></div>
+    {edit !== null && <textarea className="review-edit-input" aria-label={t('review.editLabel')} autoFocus value={edit} maxLength={4000} disabled={busy} onChange={event => setEdit(event.target.value)} onKeyDown={event => { const action = cardEditKey(event.nativeEvent); if (!action) return; event.preventDefault(); if (action === 'close') setEdit(null); else if (!busy && !notice) adopt(); }} />}
     {decision && <p className="review-effective"><BookIcon /><span>{t('review.effective')}</span><strong>{statementFor(decision, judgments ?? []) || decision}</strong></p>}
     {notice && <p className="review-card-notice" role="alert">{notice}</p>}
     <div className="review-card-actions">
-      <button type="button" className="review-btn review-btn-secondary" disabled={busy || Boolean(notice)} onClick={onAdopt}>{t('action.adopt')}</button>
+      <button type="button" className="review-btn review-btn-secondary" disabled={busy || Boolean(notice) || !proposal.trim()} onClick={adopt}>{t('action.adopt')}</button>
+      <button type="button" className="review-btn review-btn-quiet review-edit-toggle" aria-pressed={edit !== null} disabled={busy || Boolean(notice)} onClick={() => setEdit(current => current === null ? finding.proposal : null)}>{t(edit === null ? 'review.editBeforeAdopt' : 'review.editRevert')}</button>
       <button type="button" className="review-btn review-btn-quiet" disabled={busy} onClick={() => onSkip(reason)}>{t('review.skip')}</button>
       <span className="review-switch"><span id={id}>{t('review.compare')}</span><button type="button" role="switch" aria-checked={compare} aria-labelledby={id} className="review-switch-track" onClick={() => setCompare(value => !value)}><span className="review-switch-thumb" /></button></span>
     </div>

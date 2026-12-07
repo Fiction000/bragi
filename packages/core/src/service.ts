@@ -1,5 +1,6 @@
 // The three reads shared by the CLI (bragi) and the MCP server. Read-only.
 import { loadLedger } from './ledger.ts';
+import { examplesDirFor, loadExamples } from './examples.ts';
 import { defaultDraftsRoot, defaultLedgerDir, defaultTaskNotesDir, today } from './config.ts';
 import { renderContext } from './context.ts';
 import { scanDrafts } from './scan.ts';
@@ -56,9 +57,13 @@ export async function getContext(o: ServiceOptions, slug: string): Promise<strin
 /** The context Markdown plus the medium it was built for (null: unknown), so a caller can warn without parsing the text. */
 export async function getContextWithMedium(o: ServiceOptions, slug: string): Promise<{ text: string; medium: string | null }> {
   const draft = await find(o, slug);
-  const { decisions, problems } = await loadLedger(o.ledgerDir ?? defaultLedgerDir());
-  const text = renderContext(decisions, { draft: draft.slug, medium: draft.medium });
-  return { medium: draft.medium, text: problems.length > 0 ? `${text}\n> 読めなかった台帳ファイル ${problems.length}件\n${problems.map((p) => `> - ${p.file}：${p.message}\n`).join('')}` : text };
+  const ledgerDir = o.ledgerDir ?? defaultLedgerDir();
+  const { decisions, problems } = await loadLedger(ledgerDir);
+  const { examples, warnings } = await loadExamples(examplesDirFor(ledgerDir));
+  let text = renderContext(decisions, { draft: draft.slug, medium: draft.medium }, examples);
+  if (problems.length > 0) text = `${text}\n> 読めなかった台帳ファイル ${problems.length}件\n${problems.map((p) => `> - ${p.file}：${p.message}\n`).join('')}`;
+  if (warnings.length > 0) text = `${text}\n> 読めなかった事例ファイル ${warnings.length}件\n${warnings.map((p) => `> - ${p.file}：${p.message}\n`).join('')}`;
+  return { medium: draft.medium, text };
 }
 
 /** Every copy-review report, parsed, with the ledger's decisions. Read-only. */

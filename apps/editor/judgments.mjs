@@ -7,8 +7,8 @@ import { promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { collectReviewFeedback } from './review.mjs';
-import { withArticleTitle } from './src/provenance.mjs';
-import { buildDistillPrompt, editPairs, loadLedger, loadProposals, parseDistillOutput, proposeDecision, proposalsDirFor, today } from '@wle/core';
+import { storedTitle, withArticleTitle } from './src/provenance.mjs';
+import { buildDistillPrompt, createExample, editPairs, examplesDirFor, loadLedger, loadProposals, parseDistillOutput, proposeDecision, proposalsDirFor, today } from '@wle/core';
 
 const FILE = 'judgments.json';
 const running = new Map();
@@ -62,7 +62,8 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
     const known = await knownFor(ledgerDir, proposalsDir, target.medium, draft);
     const prompt = buildDistillPrompt({ pairs, known, slug: draft, medium: target.medium, notes: notes.map(n => (typeof n === 'string' ? n : n?.text ?? n?.body ?? '')).filter(Boolean), reviews });
     const out = parseDistillOutput(await agent(prompt), { pairIds: [...pairs.map(p => p.id), ...reviews.map(r => r.id)], knownIds: known.map(k => k.id) });
-    const source = path.relative(draftsRoot, runDir).split(path.sep).join('/');
+    // runDir is a real path; a drafts root behind a symlink (macOS /var -> /private/var) must be one too, or the source climbs out with ../
+    const source = path.relative(await fs.realpath(draftsRoot).catch(() => draftsRoot), runDir).split(path.sep).join('/');
     const candidates = [];
     for (const [i, c] of out.candidates.entries()) {
       const input = {
@@ -117,6 +118,45 @@ export async function readJudgments(runDir, targetId, proposalsDir) {
   const { proposals } = await loadProposals(proposalsDir);
   const status = new Map(proposals.map(p => [p.meta.id, p.meta]));
   return { ...saved, candidates: saved.candidates.map(c => ({ ...c, status: status.get(c.proposalId)?.status ?? 'missing', adoptedAs: status.get(c.proposalId)?.adopted_as ?? null })) };
+}
+
+const MAX_KEPT_EVIDENCE = 5;
+
+/**
+ * When a finish-screen proposal is adopted, its Before → After evidence is kept as golden examples linked to the new decision.
+ * The evidence is read from the article's own judgments.json (found through the proposal's source), never from the request.
+ * Best effort: anything missing or unreadable means no example, and the adoption stands either way.
+ */
+export async function keepAdoptedEvidence({ draftsRoot, ledgerDir, proposal, decision }) {
+  try {
+    if (!draftsRoot || !ledgerDir) return [];
+    const source = proposal.meta.source.replace(/\s*\(title:[^)]*\)\s*$/, '');
+    const m = /^drafts\/(.+)\/([^/#]+)#[A-Za-z0-9,]+$/.exec(source);
+    if (!m || m[1].split('/').some(part => part === '..' || part === '.' || part === '')) return [];
+    const root = await fs.realpath(draftsRoot).catch(() => path.resolve(draftsRoot));
+    const file = path.resolve(root, m[1], '05_final', 'editor', m[2], FILE);
+    const rel = path.relative(root, file);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) return [];
+    const saved = await readJson(file);
+    const candidate = saved?.candidates?.find(c => c.proposalId === proposal.meta.id);
+    const evidence = (candidate?.evidence ?? []).filter(e => e && typeof e.before === 'string' && typeof e.after === 'string' && e.review !== 'dismissed' && e.before.trim() !== e.after.trim());
+    const d = decision.meta;
+    const slugBase = d.id.replace(/^D-\d{4}-\d{2}-\d{2}-/, '').slice(0, 70);
+    const kept = [];
+    for (const e of evidence.slice(0, MAX_KEPT_EVIDENCE)) {
+      const { example } = await createExample(examplesDirFor(ledgerDir), {
+        scope: d.scope, medium: d.medium, draft: d.draft, decided_by: d.decided_by, decided_at: d.decided_at,
+        source, source_title: storedTitle(proposal.meta.source), linked_decision: d.id,
+        before: e.before, after: e.after, why: typeof candidate.why === 'string' ? candidate.why.slice(0, 500) : null,
+        slug: `${slugBase}-${String(e.id ?? kept.length).toLowerCase().replace(/[^a-z0-9]/g, '') || kept.length}`,
+      });
+      kept.push(example);
+    }
+    return kept;
+  } catch (error) {
+    console.error('judgments: could not keep the evidence as examples', error);
+    return [];
+  }
 }
 
 export const judgmentsProposalsDir = (ledgerDir, proposalsDir) => proposalsDir ?? proposalsDirFor(ledgerDir);

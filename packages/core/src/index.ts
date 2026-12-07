@@ -8,6 +8,7 @@ export * from './tasknotes.ts';
 export * from './drafts-index.ts';
 export { scanDrafts, listEditorRuns, encodeRunKey, decodeRunKey, reportStatus, reportQuestionIds, INDEX_FILE_NAME, type ScanOptions } from './scan.ts';
 export * from './ledger.ts';
+export * from './examples.ts';
 export * from './context.ts';
 export * from './service.ts';
 export * from './list.ts';

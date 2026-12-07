@@ -15,8 +15,8 @@ import { checkOrigin, isLatestVersion, originPath, placeDrafts, plainDrafts, reo
 import { commitFile } from './git.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
 import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, savedFolderProblem, setupFacts } from './setup.mjs';
-import { distillFromEnv, judgmentsProposalsDir, readJudgments, startDistill } from './judgments.mjs';
-import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
+import { distillFromEnv, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
+import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4317);
@@ -395,6 +395,26 @@ async function serveStatic(res, pathname) {
   return res.end(bytes);
 }
 
+const EXAMPLE_LIMITS = { before: 2000, after: 2000, why: 500, source: 500, source_title: 200 };
+
+/** An example as the API shows it: its fields flat, the file by name only. */
+const exampleOut = ({ meta, before, after, why, file }) => ({ ...meta, before, after, why, file: path.basename(file) });
+
+/** The body of POST /api/examples, checked: strings only, within the limits. The schema checks the rest (a real change, scope rules). */
+function exampleRequest(body) {
+  if (!body || typeof body !== 'object') return { error: 'Expected a JSON object' };
+  for (const key of ['before', 'after']) if (typeof body[key] !== 'string') return { error: `${key} must be a string` };
+  for (const key of ['why', 'medium', 'draft', 'source', 'source_title', 'linked_decision']) if (body[key] != null && typeof body[key] !== 'string') return { error: `${key} must be a string` };
+  for (const [key, max] of Object.entries(EXAMPLE_LIMITS)) if (typeof body[key] === 'string' && body[key].length > max) return { error: `${key} is longer than ${max} characters` };
+  if (!SCOPES.includes(body.scope)) return { error: 'scope is draft, medium or global' };
+  const opt = v => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  return { value: {
+    scope: body.scope, medium: body.scope === 'medium' ? opt(body.medium) : null, draft: body.scope === 'draft' ? opt(body.draft) : null,
+    source: opt(body.source) ?? 'editor', source_title: opt(body.source_title), linked_decision: opt(body.linked_decision),
+    before: body.before, after: body.after, why: opt(body.why),
+  } };
+}
+
 // run: the one run opened with --run (served at /, as before). draftsRoot: turns on the read-only list at / and
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
@@ -629,9 +649,36 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           catch (e) { if (e?.name === 'ZodError') return response(res, 400, { error: 'that scope cannot hold this decision' }); throw e; }
           const { proposal, decision } = adopted;
           activityLog?.record('candidate_adopt', { scope: decision.meta.scope, kind: decision.meta.kind, from });
-          return response(res, 200, { proposal: out(proposal), decision: out(decision) });
+          const examples = await keepAdoptedEvidence({ draftsRoot, ledgerDir, proposal, decision });
+          return response(res, 200, { proposal: out(proposal), decision: out(decision), examples: examples.map(exampleOut) });
         }
         return response(res, 404, { error: 'Not found' });
+      }
+      // Golden examples: Before → After edits the writer kept, in <ledger>/examples/. Kept, retired and restored only here, by a person.
+      if (rawPath === '/api/examples' || rawPath.startsWith('/api/examples/')) {
+        if (!dashboard || !ledgerDir) return response(res, 404, { error: 'No ledger folder is configured' });
+        // The id is checked by retire/restore themselves (400 for anything that is not E-YYYY-MM-DD-<slug>).
+        const match = /^\/api\/examples(?:\/([^/]+)\/(retire|restore))?$/.exec(rawPath);
+        if (!match) return response(res, 404, { error: 'Not found' });
+        const dir = examplesDirFor(ledgerDir);
+        if (!match[1]) {
+          if (req.method === 'GET') {
+            const { examples, warnings } = await loadExamples(dir);
+            return response(res, 200, { examples: examples.map(exampleOut), warnings, activeCount: examples.filter(e => e.meta.status === 'active').length });
+          }
+          if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+          const input = exampleRequest(await readBody(req));
+          if (input.error) return response(res, 400, { error: input.error });
+          let made;
+          try { made = await createExample(dir, { ...input.value, decided_by: loadSettings().author, decided_at: localDate() }); }
+          catch (e) { if (e?.name === 'ZodError') return response(res, 400, { error: e.issues?.[0]?.message ?? 'invalid example' }); throw e; }
+          return response(res, made.created ? 201 : 200, { example: exampleOut(made.example), ...(made.created ? {} : { duplicate: true }) });
+        }
+        if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+        const [, id, action] = match;
+        await readBody(req);
+        const example = action === 'retire' ? await retireExample(dir, id, localDate()) : await restoreExample(dir, id);
+        return response(res, 200, { example: exampleOut(example) });
       }
       const keyedMatch = dashboard ? rawPath.match(/^\/r\/([A-Za-z0-9_-]+)(\/.*)?$/) : null;
       if (keyedMatch) {

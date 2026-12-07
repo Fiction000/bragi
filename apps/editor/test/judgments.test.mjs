@@ -68,14 +68,24 @@ test('finish → judgments: one proposal per candidate, recurrence tied to the k
     const props = (await (await t.api('/api/proposals')).json()).proposals;
     const p = props.find(x => x.meta.id === c.proposalId);
     assert.deepEqual([p.meta.proposed_by, p.meta.status, p.meta.scope, p.meta.medium, p.body], ['Bragi', 'pending', 'medium', 'エッセイ', c.rule]);
-    assert.match(p.meta.source, /editing-sample\/editor-run.*#E00 \(title: [^)]+\)$/);
+    assert.match(p.meta.source, /^drafts\/editing-sample\/editor-run\/editing-v1#E00 \(title: [^)]+\)$/, 'the source stays inside drafts/ even when the drafts root is behind a symlink');
 
     // adopt with a wider scope: the decision is global and reaches another article's brief
     const ad = await t.api('/api/proposals/adopt', { method: 'POST', body: JSON.stringify({ id: c.proposalId, scope: 'global' }) });
     assert.equal(ad.status, 200);
     const done = await ad.json();
     assert.deepEqual([done.decision.meta.scope, done.decision.meta.medium], ['global', null]);
-    assert.match(await getContext({ draftsRoot: t.drafts, ledgerDir: t.led, taskNotesDir: null, github: null }, 'writing-sample'), /この記事でわかること/);
+    // its Before → After evidence is kept as a golden example linked to the decision, outside the ledger's own files
+    assert.equal(done.examples.length, 1);
+    const ex = done.examples[0];
+    assert.deepEqual([ex.scope, ex.medium, ex.linked_decision, ex.before, ex.after, ex.why, ex.status], ['global', null, done.decision.meta.id, '## TL;DR', '## この記事でわかること', '見出しを日本語に直していた。', 'active']);
+    assert.match(ex.source, /^drafts\/editing-sample\/editor-run\/editing-v1#E00$/);
+    assert.equal(typeof ex.source_title, 'string');
+    assert.deepEqual(await list(path.join(t.led, 'examples')), [ex.file]);
+    assert.deepEqual((await list(t.led)).filter(n => n.endsWith('.md')), ['D-2026-11-16-pages-q01.md', `${done.decision.meta.id}.md`].sort(), 'the ledger holds decisions only');
+    const ctx = await getContext({ draftsRoot: t.drafts, ledgerDir: t.led, taskNotesDir: null, github: null }, 'writing-sample');
+    assert.match(ctx, /この記事でわかること/);
+    assert.match(ctx, /## 具体的な修正事例集（Golden Examples: Before → After）[^]*Before:\n> ## TL;DR\n\nAfter:\n> ## この記事でわかること/);
     const again = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json();
     assert.equal(again.candidates[0].status, 'adopted');
     // a scope the ledger cannot hold is a 400, not a 500
@@ -285,6 +295,10 @@ test('finish → distillation prompt carries accepted and rejected proposals wit
     assert.deepEqual(j.reviewFeedback, { applied: 1, dismissed: 2, withReason: 1 });
     assert.deepEqual(j.candidates[0].evidence, [{ id: 'R01', before: 'じっと見ていた。', after: '', review: 'dismissed', offered: '見ていた。', reason: '「じっと」は犬の目つきそのもの。残したい。' }]);
     assert.match((await (await t.api('/api/proposals')).json()).proposals.find(p => p.meta.id === j.candidates[0].proposalId).meta.source, /#R01 \(title: /);
+    // a set-aside proposal is not an edit the writer made: adopting the judgment keeps no example from it
+    const ad = await (await t.api('/api/proposals/adopt', { method: 'POST', body: JSON.stringify({ id: j.candidates[0].proposalId }) })).json();
+    assert.deepEqual([ad.decision.meta.status, ad.examples], ['active', []]);
+    assert.deepEqual(await list(path.join(t.led, 'examples')), []);
   } finally { await t.close(); }
 });
 

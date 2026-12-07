@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { createDecision, retireDecision } from '@wle/core';
+import { createDecision, createExample, examplesDirFor, retireDecision, retireExample } from '@wle/core';
 
 const server = path.resolve('src/server.ts');
 const fixtureDrafts = path.resolve('../../packages/core/test/fixtures/drafts');
@@ -123,5 +123,39 @@ test('propose_decision over stdio: writes one candidate in the proposals folder 
       assert.equal((await readdir(P)).length, 2);
     } finally { await client.close(); }
     assert.deepEqual(await snapshot(L), ledgerBefore);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('get_context over stdio: golden examples for the article follow the decisions; none (or no folder) leaves the text as it was; a bad file never fails the call', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wle-mcp-ex-'));
+  try {
+    await cp(fixtureDrafts, path.join(dir, 'drafts'), { recursive: true });
+    const L = path.join(dir, 'ledger'), E = examplesDirFor(L);
+    await createDecision(L, { id: 'D-2026-11-16-d-q01', scope: 'draft', draft: 'deciding-sample', medium: null, kind: 'fact', status: 'active', decided_by: '著者', decided_at: '2026-11-16', source: 's', body: '既存の判断。' } as never);
+    const client = await connect(['--drafts-root', path.join(dir, 'drafts'), '--ledger', L, '--tasknotes', path.join(dir, 'none')]);
+    const ctx = async () => text(await client.callTool({ name: 'get_context', arguments: { slug: 'deciding-sample' } }));
+    try {
+      const plain = await ctx();
+      assert.doesNotMatch(plain, /Golden|事例/);
+      const ex = (over: object) => createExample(E, { scope: 'global', decided_by: '著者', decided_at: '2026-12-07', source: 's', before: 'b', after: 'a', ...over } as never);
+      await ex({ scope: 'draft', draft: 'writing-sample', before: '別記事の文。', after: '別記事の直し。' });
+      const gone = await ex({ before: '取り消した文。', after: '取り消した直し。' });
+      await retireExample(E, gone.example.meta.id, '2026-12-07');
+      assert.equal(await ctx(), plain, 'examples for another article, and retired ones, change nothing');
+
+      await ex({ scope: 'draft', draft: 'deciding-sample', before: '前置きを削る。', after: '', source_title: '合成の記事', why: '要らない。' });
+      await ex({ scope: 'medium', medium: '解説記事', before: 'らしい。', after: 'のだ。' });
+      const withExamples = await ctx();
+      assert.ok(withExamples.startsWith(plain.trimEnd()), 'the decisions part is unchanged');
+      assert.match(withExamples, /## 具体的な修正事例集（Golden Examples: Before → After）/);
+      assert.match(withExamples, /実例 2件（この記事 1・媒体 1・全体 0）/);
+      assert.match(withExamples, /記事: 合成の記事\n\nBefore:\n> 前置きを削る。\n\nAfter:\n> （削除）\n\nWhy: 要らない。/);
+      assert.doesNotMatch(withExamples, /別記事|取り消した/);
+
+      await writeFile(path.join(E, 'E-2026-12-07-broken.md'), 'not an example');
+      const r = await client.callTool({ name: 'get_context', arguments: { slug: 'deciding-sample' } });
+      assert.ok(!(r as any).isError);
+      assert.match(text(r), /読めなかった事例ファイル 1件/);
+    } finally { await client.close(); }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

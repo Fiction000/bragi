@@ -290,9 +290,9 @@ test('the source blocks of a file the schema cannot hold are null instead of an 
   const { sourceBlocks } = await import('../src/markdown.mjs');
   assert.equal(typeof sourceBlocks, 'function');
   assert.deepEqual(sourceBlocks(manager, schema, '# a\n\nb'), ['# a', 'b']);
-  const broken = { ...manager, parse: () => ({ type: 'doc', content: [{ type: 'noSuchNode' }] }) };
+  const broken = Object.assign(Object.create(manager), { parse: () => ({ type: 'doc', content: [{ type: 'noSuchNode' }] }) });
   assert.equal(sourceBlocks(broken, schema, 'x'), null);
-  const throwing = { ...manager, parse: () => { throw new Error('parse'); } };
+  const throwing = Object.assign(Object.create(manager), { parse: () => { throw new Error('parse'); } });
   assert.equal(sourceBlocks(throwing, schema, 'x'), null);
 });
 
@@ -328,4 +328,14 @@ test('a list item whose first paragraph has a line break indents the line after 
     assert.match(value.content[0].type, /^(bullet|ordered)List$/, source);
     assert.equal(write(value), source, source);
   }
+});
+
+test('the source blocks of a document the schema builds but does not accept are null', async () => {
+  const { sourceBlocks } = await import('../src/markdown.mjs');
+  // A list item must start with a paragraph; this one starts with code, which still writes as Markdown.
+  const invalid = { type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'codeBlock', content: [text('x')] }] }] }] };
+  assert.throws(() => schema.nodeFromJSON(invalid).check());
+  const reading = parse => Object.assign(Object.create(manager), { parse });
+  assert.deepEqual(sourceBlocks(reading(source => manager.parse(source)), schema, '# a\n\nb'), ['# a', 'b']);
+  assert.equal(sourceBlocks(reading(() => invalid), schema, 'x'), null);
 });

@@ -77,7 +77,9 @@ export function blockMarkdown(manager, node) {
 // (it opens read-only, and nothing in it is marked).
 export function sourceBlocks(manager, schema, source) {
   try {
-    return serializeBlocks(manager, schema.nodeFromJSON(manager.parse(source)).toJSON()).blocks;
+    const doc = schema.nodeFromJSON(manager.parse(source));
+    doc.check();
+    return serializeBlocks(manager, doc.toJSON()).blocks;
   } catch {
     return null;
   }

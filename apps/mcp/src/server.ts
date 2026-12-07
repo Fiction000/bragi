@@ -46,7 +46,7 @@ server.registerTool('get_draft', {
 }, async ({ slug }) => { try { return text(JSON.stringify(await getDraft(options, slug), null, 2)); } catch (e) { return failure(e); } });
 
 server.registerTool('get_context', {
-  description: 'The active decisions that apply to one article (global + its medium + this article), as Markdown to paste into a brief. Retired decisions are never included. Read-only.',
+  description: 'The active decisions that apply to one article (global + its medium + this article), as Markdown to paste into a brief, followed by the writer\'s golden examples (concrete Before → After edits they kept) when any apply. Retired decisions and examples are never included. Read-only.',
   inputSchema: { slug: z.string().describe('article slug, e.g. my-article-20261113') }, annotations: readOnly,
 }, async ({ slug }) => { try { return text(await getContext(options, slug)); } catch (e) { return failure(e); } });
 

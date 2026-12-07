@@ -23,7 +23,7 @@ async function send(path: string, body: unknown, what: string): Promise<Sent> {
   try {
     const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const b = await r.json().catch(() => ({}));
-    if (!r.ok || !b.example) return { ok: false, error: t('err.withStatus', { what, status: r.status }) };
+    if (!r.ok || !b?.example) return { ok: false, error: t('err.withStatus', { what, status: r.status }) };
     return { ok: true, example: b.example, duplicate: Boolean(b.duplicate) };
   } catch {
     return { ok: false, error: t('example.err.offline', { what }) };
@@ -69,6 +69,8 @@ export function SaveAsExample({ before, after, target }: { before: string; after
   const [scope, setScope] = useState<ExampleScope>(target.medium ? 'medium' : 'global');
   const [why, setWhy] = useState('');
   const [error, setError] = useState('');
+  // One retire at a time: Undo is disabled until the answer comes back.
+  const [undoing, setUndoing] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const undoRef = useRef<HTMLButtonElement>(null);
@@ -93,9 +95,10 @@ export function SaveAsExample({ before, after, target }: { before: string; after
     setState({ phase: 'saved', id: r.example.id, duplicate: r.duplicate });
   };
   const undo = async () => {
-    if (state.phase !== 'saved') return;
-    setError('');
+    if (state.phase !== 'saved' || undoing) return;
+    setUndoing(true); setError('');
     const r = await retireExampleById(state.id);
+    setUndoing(false);
     if (!r.ok) { setError(r.error); return; }
     focusNext.current = 'trigger';
     setState({ phase: 'idle' });
@@ -103,7 +106,7 @@ export function SaveAsExample({ before, after, target }: { before: string; after
   return <div className="example-save" data-testid="example-save" data-phase={state.phase}>
     {state.phase === 'saved'
       ? <p className="example-saved" role="status"><span><CheckMark />{t(state.duplicate ? 'example.already' : 'example.saved')}</span>
-        {!state.duplicate && <button type="button" ref={undoRef} className="example-link" onClick={() => void undo()}>{t('example.undo')}</button>}</p>
+        {!state.duplicate && <button type="button" ref={undoRef} className="example-link" disabled={undoing} onClick={() => void undo()}>{t('example.undo')}</button>}</p>
       : <button type="button" ref={trigger} className="example-link example-save-trigger" aria-expanded={open} onClick={() => { setError(''); focusNext.current = open ? null : 'field'; setState(open ? { phase: 'idle' } : { phase: 'open' }); }}>{t('example.save')}</button>}
     <Fold open={open} className="example-save-fold">
       <form className="example-save-bar" onSubmit={e => void save(e)}>
@@ -141,7 +144,7 @@ function ExampleCard({ e, titles, busy, onRetire, onRestore }: { e: Example; tit
         ? <button type="button" className="example-link" disabled={busy} onClick={onRestore}>{t('action.undo')}</button>
         : asking ? <span className="example-confirm" role="group" aria-label={t('example.retireAsk')}><span>{t('example.retireAsk')}</span>
           <button type="button" className="example-link" disabled={busy} onClick={() => setAsking(false)}>{t('example.cancel')}</button>
-          <button type="button" className="example-link is-strong" disabled={busy} onClick={onRetire}>{t('example.retire')}</button></span>
+          <button type="button" className="example-link is-strong" disabled={busy} onClick={() => { setAsking(false); onRetire(); }}>{t('example.retire')}</button></span>
         : <button type="button" className="example-link" disabled={busy} onClick={() => setAsking(true)}>{t('example.retire')}</button>}</span>
     </footer>
   </article>;
@@ -151,13 +154,16 @@ type Filter = 'all' | ExampleScope;
 const FILTERS: Filter[] = ['all', 'global', 'medium', 'draft'];
 
 /** The form behind "+ Add example": Before, After, an optional reason, and where it applies (with the medium or article picked from the list). */
-function AddExample({ media, drafts, onDone, onCancel }: { media: string[]; drafts: { slug: string; title: string }[]; onDone: (duplicate: boolean) => void; onCancel: () => void }) {
+function AddExample({ media, drafts, onDone, onCancel }: { media: string[]; drafts: { slug: string; title: string }[]; onDone: (made: Example, duplicate: boolean) => void; onCancel: () => void }) {
   const [before, setBefore] = useState('');
   const [after, setAfter] = useState('');
   const [why, setWhy] = useState('');
   const [scope, setScope] = useState<ExampleScope>('global');
-  const [medium, setMedium] = useState(media[0] ?? '');
-  const [draft, setDraft] = useState(drafts[0]?.slug ?? '');
+  // The lists can arrive after the form opens; until the writer picks, the choice is whatever the select shows first.
+  const [pickedMedium, setMedium] = useState('');
+  const [pickedDraft, setDraft] = useState('');
+  const medium = media.includes(pickedMedium) ? pickedMedium : media[0] ?? '';
+  const draft = drafts.some(d => d.slug === pickedDraft) ? pickedDraft : drafts[0]?.slug ?? '';
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -175,7 +181,7 @@ function AddExample({ media, drafts, onDone, onCancel }: { media: string[]; draf
     const r = await keepExample({ before, after, why, scope, medium: scope === 'medium' ? medium : null, draft: scope === 'draft' ? draft : null, source: 'editor:ledger', source_title: scope === 'draft' ? drafts.find(d => d.slug === draft)?.title ?? null : null });
     setBusy(false);
     if (!r.ok) { setError(r.error); return; }
-    onDone(r.duplicate);
+    onDone(r.example, r.duplicate);
   };
   return <form className="example-add" onSubmit={e => void submit(e)} aria-label={t('example.add')} noValidate>
     <div className="example-add-pair">
@@ -198,12 +204,22 @@ function AddExample({ media, drafts, onDone, onCancel }: { media: string[]; draf
 }
 
 /** The examples view of the Judgments tab. */
-export function ExamplesView({ examples, showRetired, titles, drafts, media, reload }: {
-  examples: Example[]; showRetired: boolean; titles?: Record<string, string>; drafts: { slug: string; title: string }[]; media: string[]; reload: () => Promise<unknown>;
+export function ExamplesView({ examples, showRetired, titles, drafts, media, reload, onChange }: {
+  examples: Example[]; showRetired: boolean; titles?: Record<string, string>; drafts: { slug: string; title: string }[]; media: string[];
+  /** Reads the list again; a failed read keeps the list as it is. */
+  reload: () => Promise<unknown>;
+  /** Puts one example, as the server answered it, into the list at once, so a later failed read cannot undo what was done. */
+  onChange: (example: Example) => void;
 }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [adding, setAdding] = useState(false);
+  // Each opening of the add form is a fresh form, even when it reopens while still folding shut.
+  const [formKey, setFormKey] = useState(0);
+  const openForm = (open: boolean) => { if (open) setFormKey(k => k + 1); setAdding(open); };
   const [busy, setBusy] = useState(false);
+  // One change at a time: `busy` disables every card's buttons until the list has been read again.
+  const begin = () => { if (busy) return false; setBusy(true); setError(''); return true; };
+  const end = () => setBusy(false);
   const [error, setError] = useState('');
   // A retired card folds shut before the list is read again; the notice under the toolbar offers to bring it back.
   const [leaving, setLeaving] = useState<string | null>(null);
@@ -218,24 +234,22 @@ export function ExamplesView({ examples, showRetired, titles, drafts, media, rel
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4000); return () => clearTimeout(timer); }, [notice]);
 
   const retire = async (e: Example) => {
-    if (busy) return;
-    setBusy(true); setError('');
+    if (!begin()) return;
     const r = await retireExampleById(e.id);
-    if (!r.ok) { setBusy(false); setError(r.error); return; }
+    if (!r.ok) { end(); setError(r.error); return; }
     setNotice('');
     if (!showRetired) { setLeaving(e.id); await new Promise(done => setTimeout(done, 260)); }
-    setUndoable(r.example);
+    onChange(r.example); setUndoable(r.example); setLeaving(null);
     await reload();
-    setLeaving(null); setBusy(false);
+    end();
   };
   const restore = async (e: Example) => {
-    if (busy) return;
-    setBusy(true); setError('');
+    if (!begin()) return;
     const r = await restoreExampleById(e.id);
-    setBusy(false);
-    if (!r.ok) { setError(r.error); return; }
-    setUndoable(null); setNotice(t('example.restored'));
+    if (!r.ok) { end(); setError(r.error); return; }
+    onChange(r.example); setUndoable(null); setNotice(t('example.restored'));
     await reload();
+    end();
   };
 
   const toolbar = <div className="examples-toolbar">
@@ -243,20 +257,20 @@ export function ExamplesView({ examples, showRetired, titles, drafts, media, rel
       {filters.map(f => <button key={f} type="button" role="radio" aria-checked={current === f} data-indicator-on={current === f || undefined} onClick={() => setFilter(f)}>{f === 'all' ? t('example.filter.all') : t(`scope.${f}`)}</button>)}
       <span className="slide-indicator is-underline example-filter-indicator" aria-hidden="true" />
     </div>}
-    <button type="button" className="btn-secondary example-add-trigger" aria-expanded={adding} onClick={() => setAdding(v => !v)}>{t('example.add')}</button>
+    <button type="button" className="btn-secondary example-add-trigger" aria-expanded={adding} onClick={() => openForm(!adding)}>{t('example.add')}</button>
   </div>;
 
   return <section className="examples" aria-label={t('example.viewTitle')}>
     {shown.length > 0 && toolbar}
     <Fold open={adding} className="example-add-fold">
-      <AddExample media={media} drafts={drafts} onCancel={() => setAdding(false)} onDone={duplicate => { setAdding(false); setUndoable(null); setNotice(t(duplicate ? 'example.already' : 'example.added.notice')); void reload(); }} />
+      <AddExample key={formKey} media={media} drafts={drafts} onCancel={() => openForm(false)} onDone={(made, duplicate) => { onChange(made); openForm(false); setUndoable(null); setNotice(t(duplicate ? 'example.already' : 'example.added.notice')); void reload(); }} />
     </Fold>
     {undoable && <p className="example-notice" role="status"><span>{t('example.retiredNotice')}</span><button type="button" className="example-link" disabled={busy} onClick={() => void restore(undoable)}>{t('action.undo')}</button></p>}
     {notice && <p className="example-notice" role="status">{notice}</p>}
     {error && <p className="example-error" role="alert">{error}</p>}
     {shown.length === 0 && !adding ? <div className="examples-empty">
       <p>{t('example.empty1')}</p><p>{t('example.empty2')}</p>
-      <button type="button" className="btn-secondary example-add-trigger" onClick={() => setAdding(true)}>{t('example.add')}</button>
+      <button type="button" className="btn-secondary example-add-trigger" onClick={() => openForm(true)}>{t('example.add')}</button>
     </div>
       : <div className="example-list stagger">{visible.map(e => <Fold key={e.id} open={leaving !== e.id} className="example-fold">
         <ExampleCard e={e} titles={titles} busy={busy} onRetire={() => void retire(e)} onRestore={() => void restore(e)} />

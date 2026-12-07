@@ -228,3 +228,114 @@ test('editor: the margin lists the examples in force under the decisions, and on
   expect(popBox.x).toBeGreaterThanOrEqual(0); expect(popBox.x + popBox.width).toBeLessThanOrEqual(820);
   expect(await overflow(page)).toEqual({ scroll: 820, viewport: 820 });
 });
+
+// Round 1 of the merge gate: rapid clicks, late answers and failed reads.
+test.describe('async and state edges', () => {
+  test('finish screen: a double click on 取り消す sends one retire and shows no error', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await editAndFinish(page);
+    const save = page.getByTestId('diff-passage').first().getByTestId('example-save');
+    await save.getByRole('button', { name: '事例として残す' }).click();
+    await save.getByRole('button', { name: '残す', exact: true }).click();
+    await expect(save.getByRole('status')).toHaveText(/事例に残しました/);
+    let retires = 0;
+    await page.route('**/api/examples/*/retire', async route => { retires++; await new Promise(r => setTimeout(r, 400)); await route.continue(); });
+    await save.getByRole('button', { name: '取り消す' }).dblclick();
+    await expect(save.getByRole('button', { name: '事例として残す' })).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(retires).toBe(1);
+    await expect(save.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('判断 tab: a restored card turns active at once, so a second 元に戻す cannot send a duplicate restore', async ({ page }) => {
+    const { example } = await seed({});
+    await page.goto(`${origin}/#/ledger/examples`);
+    await page.getByLabel('取り消し済みも表示').check();
+    const card = page.locator(`article.example-card[data-id="${example.meta.id}"]`);
+    await card.getByRole('button', { name: '外す', exact: true }).click();
+    await card.getByRole('group', { name: 'この事例を外しますか' }).getByRole('button', { name: '外す', exact: true }).click();
+    await expect(card).toHaveAttribute('data-status', 'retired');
+    // Restoring a retired card shows 外す again, not the confirmation it was left in.
+    let restores = 0;
+    await page.route('**/api/examples/*/restore', async route => { restores++; await route.continue(); });
+    await page.route('**/api/examples', async route => { if (route.request().method() === 'GET') await new Promise(r => setTimeout(r, 3000)); await route.continue(); });
+    await card.getByRole('button', { name: '元に戻す' }).click();
+    await expect(card).toHaveAttribute('data-status', 'active', { timeout: 1500 });
+    await expect(card.getByRole('button', { name: '元に戻す' })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: '外す', exact: true })).toBeVisible();
+    await expect(card.getByRole('group', { name: 'この事例を外しますか' })).toHaveCount(0);
+    expect(restores).toBe(1);
+    await expect(page.locator('.examples').getByRole('alert')).toHaveCount(0);
+  });
+
+  test('判断 tab: a list that answers late still fills the add form, and a medium example can be kept', async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    await page.route('**/api/dashboard', async route => { await gate; await route.continue(); });
+    await page.goto(`${origin}/#/ledger/examples`);
+    await page.getByRole('button', { name: '＋ 事例を追加' }).click();
+    const form = page.getByRole('form', { name: '＋ 事例を追加' });
+    await expect(form.getByRole('radio', { name: '媒体' })).toHaveCount(0);
+    release();
+    await form.getByRole('radio', { name: '媒体' }).click();
+    await expect(form.getByRole('combobox', { name: '媒体' })).toHaveValue('エッセイ');
+    await form.getByLabel('Before').fill('遅れて来た前。');
+    await form.getByLabel('After').fill('遅れて来た後。');
+    await form.getByRole('button', { name: '残す', exact: true }).click();
+    await expect(page.getByText('事例を追加しました')).toBeVisible();
+    await expect(page.locator('article.example-card[data-scope="medium"]')).toContainText('媒体：エッセイ');
+  });
+
+  test('判断 tab: a failed read of the examples says so with a retry instead of loading forever', async ({ page }) => {
+    await seed({});
+    let fail = true;
+    await page.route('**/api/examples', route => (fail && route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { error: 'boom' } }) : route.continue()));
+    await page.goto(`${origin}/#/ledger/examples`);
+    const alert = page.getByRole('alert').filter({ hasText: '修正事例を読めませんでした' });
+    await expect(alert).toBeVisible();
+    fail = false;
+    await alert.getByRole('button', { name: 'もう一度読む' }).click();
+    await expect(page.locator('article.example-card')).toHaveCount(1);
+  });
+
+  test('判断 tab: a retired card stays gone when the read after it fails', async ({ page }) => {
+    await seed({});
+    await page.goto(`${origin}/#/ledger/examples`);
+    const cards = page.locator('article.example-card');
+    await expect(cards).toHaveCount(1);
+    await page.route('**/api/examples', route => (route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { error: 'boom' } }) : route.continue()));
+    await cards.getByRole('button', { name: '外す', exact: true }).click();
+    await cards.getByRole('group', { name: 'この事例を外しますか' }).getByRole('button', { name: '外す', exact: true }).click();
+    await expect(page.getByText('事例を外しました')).toBeVisible();
+    await page.waitForTimeout(800);
+    await expect(cards).toHaveCount(0);
+  });
+
+  test('判断 tab: the add form opens empty again after it is closed', async ({ page }) => {
+    await seed({});
+    await page.goto(`${origin}/#/ledger/examples`);
+    await page.getByRole('button', { name: '＋ 事例を追加' }).click();
+    const form = page.getByRole('form', { name: '＋ 事例を追加' });
+    await form.getByLabel('Before').fill('同じ文。');
+    await form.getByLabel('After').fill('同じ文。');
+    await form.getByRole('button', { name: '残す', exact: true }).click();
+    await expect(form.getByRole('alert')).toHaveText('Before と After が同じです');
+    // Reopened while it is still folding shut: the form must not come back with the old text.
+    await form.getByRole('button', { name: 'やめる' }).click();
+    await page.getByRole('button', { name: '＋ 事例を追加' }).click();
+    await expect(form.getByLabel('Before')).toHaveValue('');
+    await expect(form.getByLabel('After')).toHaveValue('');
+    await expect(form.getByLabel('Before')).toBeFocused();
+    await expect(form.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('判断 tab: a JSON null answer is a server error, not "no connection"', async ({ page }) => {
+    await seed({});
+    await page.goto(`${origin}/#/ledger/examples`);
+    await page.route('**/api/examples/*/retire', route => route.fulfill({ status: 200, contentType: 'application/json', body: 'null' }));
+    const card = page.locator('article.example-card');
+    await card.getByRole('button', { name: '外す', exact: true }).click();
+    await card.getByRole('group', { name: 'この事例を外しますか' }).getByRole('button', { name: '外す', exact: true }).click();
+    await expect(page.locator('.examples').getByRole('alert')).toHaveText('事例を外せませんでした（200）');
+  });
+});

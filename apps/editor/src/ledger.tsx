@@ -79,8 +79,19 @@ export default function LedgerPage({ onChanged, focusCandidates = false, view: a
   const view = ownView;
   const pick = (v: LedgerView) => { setOwnView(v); onView?.(v); };
   const [examples, setExamples] = useState<Example[]>();
-  const loadExamples = useCallback(() => getJson<{ examples: Example[] }>('/api/examples', b => Array.isArray(b.examples)).then(b => setExamples(b.examples)).catch(() => {}), []);
+  // A failed read keeps the list already shown; with nothing shown yet it is an error with a retry.
+  const [examplesFailure, setExamplesFailure] = useState<LoadFailure | null>(null);
+  const [examplesLoading, setExamplesLoading] = useState(false);
+  const examplesSeq = useRef(0);
+  const loadExamples = useCallback(() => {
+    const seq = ++examplesSeq.current; setExamplesLoading(true);
+    return getJson<{ examples: Example[] }>('/api/examples', b => Array.isArray(b.examples))
+      .then(b => { if (seq === examplesSeq.current) { setExamples(b.examples); setExamplesFailure(null); } })
+      .catch(e => { if (seq === examplesSeq.current) setExamplesFailure(failureOf(e)); })
+      .finally(() => { if (seq === examplesSeq.current) setExamplesLoading(false); });
+  }, []);
   useEffect(() => { void loadExamples(); }, [loadExamples]);
+  const putExample = useCallback((made: Example) => setExamples(list => (list?.some(e => e.id === made.id) ? list.map(e => (e.id === made.id ? made : e)) : [made, ...(list ?? [])])), []);
   const [ledger, setLedger] = useState<Ledger>();
   const [error, setError] = useState('');
   const [showRetired, setShowRetired] = useState(false);
@@ -141,7 +152,8 @@ export default function LedgerPage({ onChanged, focusCandidates = false, view: a
       <label className="ledger-toggle"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> {t('ledger.showRetired')}</label></div></header>
     <ViewSwitch view={view} rules={ledger.decisions.length - retired} examples={activeExamples} onView={pick} />
     <div key={view} id="ledger-view-panel" role="tabpanel" aria-labelledby={`ledger-view-${view}`} className="ledger-view">
-    {view === 'examples' ? (examples ? <ExamplesView examples={examples} showRetired={showRetired} titles={titles} drafts={drafts} media={media} reload={loadExamples} /> : <Loading />) : <>
+    {view === 'examples' ? (examples ? <ExamplesView examples={examples} showRetired={showRetired} titles={titles} drafts={drafts} media={media} reload={loadExamples} onChange={putExample} />
+      : examplesFailure ? <LoadError what={t('example.what')} failure={examplesFailure} retrying={examplesLoading} onRetry={() => void loadExamples()} /> : <Loading />) : <>
     <CandidateQueue variant="section" titles={titles} onChanged={() => { void load(); void loadExamples(); onChanged?.(); }} focusOnLoad={focusCandidates} />
     {error && <p role="alert" className="dash-error">{error}</p>}
     {failure && <LoadError what={t('ledger.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} />}

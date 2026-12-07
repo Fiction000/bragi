@@ -649,6 +649,7 @@ export default {
   "example.filter.all": "すべて",
   "example.add": "＋ 事例を追加",
   "example.range": "範囲",
+  "example.what": "修正事例",
   "example.viewTitle": "修正事例",
   "example.restored": "事例を元に戻しました",
   "example.added.notice": "事例を追加しました",

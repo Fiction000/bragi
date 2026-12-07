@@ -652,6 +652,7 @@ const en: Record<keyof typeof ja, Message> = {
   "example.filter.all": "All",
   "example.add": "+ Add example",
   "example.range": "Scope",
+  "example.what": "the examples",
   "example.viewTitle": "Examples",
   "example.restored": "Example restored",
   "example.added.notice": "Example added",

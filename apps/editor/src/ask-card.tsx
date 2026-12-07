@@ -94,7 +94,9 @@ export function useAsk(apiBase: string) {
       if (generation.current !== mine) return;
       setSession(s => (s && s.draftId === draftId ? { ...s, ...extra, turns: s.turns.map((turn, index) => (index === s.turns.length - 1 ? { ...turn, ...change } : turn)) } : s));
     };
-    setSession(s => (s ? { ...s, input: '', turns: [...s.turns, { question: question.trim(), status: 'waiting', startedAt: Date.now() }] } : s));
+    // The waiting turn is recorded at once, so a second send before the next render sees it and stops.
+    const waitingSession: AskSession = { ...current, input: '', turns: [...current.turns, { question: question.trim(), status: 'waiting', startedAt: Date.now() }] };
+    live.current = waitingSession; setSession(waitingSession);
     try {
       const started = await fetch(`${apiBase}/api/asks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: draftId, revision, scope: target.scope, question: question.trim(), ...(thread ? { thread } : {}) }), signal: controller.signal });
       if (generation.current !== mine) return;

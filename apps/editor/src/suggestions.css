@@ -11,6 +11,16 @@
   border-bottom: 1px solid var(--accent-mark);
 }
 
+/* The yellow words of a pending proposal are a widget; a click opens them as real text, so they read as text. */
+.suggestion-inserted[data-proposal-widget] {
+  cursor: text;
+}
+
+/* The original beside an opened proposal is only there to compare with. */
+.suggestion-deleted[data-proposal-widget] {
+  user-select: none;
+}
+
 .suggestion-list {
   position: relative;
   z-index: 9;
@@ -31,6 +41,34 @@
 
 .suggestion-item.invalid {
   border-color: var(--border);
+}
+
+.suggestion-item.invalid strong {
+  display: block;
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+
+.suggestion-state {
+  display: block;
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+}
+
+.suggestion-list .suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+@media (max-width: 760px) {
+  .suggestion-list .suggestion-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .suggestion-list .suggestion-actions {
+    justify-content: flex-end;
+  }
 }
 
 .suggestion-item p {

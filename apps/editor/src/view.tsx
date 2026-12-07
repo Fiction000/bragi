@@ -33,7 +33,7 @@ import EditorMenu from './editor-menu';
 import HeadingJump, { collectHeadings, currentHeadingIndex, type HeadingItem, type JumpOrigin } from './heading-jump';
 import './suggestions.css';
 import './review-cards.css';
-import { acceptSuggestion, addSuggestion, inlineSuggestionPlugin, locateQuote, rejectSuggestion, restoreSuggestions, serializeSuggestions, suggestionKey, suggestionsFor } from './suggestions.mjs';
+import { acceptSuggestion, addSuggestion, adoptedAtSelection, createSuggestionPlugin, isViewOnly, locateQuote, openSuggestion, ProposalAdopted, ProposalQuote, proposalFreeDoc, rejectSuggestion, resetSuggestion, restoreSuggestions, serializeSuggestions, stripProposalMarks, suggestionKey, suggestionsFor } from './suggestions.mjs';
 
 type Note = { id: string; anchor: { blockIndex: number; text: string }; body: string };
 type State = { markdown: string; notes: Note[] };
@@ -80,7 +80,9 @@ const reviewAnchorMarker = Extension.create({
   },
 });
 const BubbleIcon = () => <svg className="review-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11h0A1.5 1.5 0 0 1 2.5 9.5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
-const suggestionExtension = Extension.create({ name: 'inlineSuggestions', addProseMirrorPlugins: () => [inlineSuggestionPlugin, inlineTargetPlugin] });
+// Whether a click on a proposal's yellow words may open them for editing; the editor fills this in with its own state.
+const proposalGate = { canOpen: () => false };
+const suggestionExtension = Extension.create({ name: 'inlineSuggestions', addProseMirrorPlugins: () => [createSuggestionPlugin({ canOpen: () => proposalGate.canOpen() }), inlineTargetPlugin] });
 // The blocks a section covers: from its heading (or the start, for text before the first heading) up to the next heading.
 // Ask caps what it sends from a selection the way the server does: 50 passages, 4,000 characters each, 12,000 in all.
 const MAX_ASK_SPANS = 50, MAX_ASK_SPAN = 4000, MAX_ASK_TEXT = 12_000;
@@ -389,9 +391,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const readonlyReviewApplied = useRef(false);
   const runId = useRef('run');
   const storageKey = (id: string) => `wle:${runId.current}:${id}`;
-  const readEditorMarkdown = () => withFileStyle(editor?.markdown ? serializeMarkdown(editor.markdown, editor.getJSON()) : '', savedStyle.current);
+  const readEditorMarkdown = () => withFileStyle(editor?.markdown ? serializeMarkdown(editor.markdown, proposalFreeDoc(editor.state).toJSON()) : '', savedStyle.current);
   const editor = useEditor({
-    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, changedMarker, reviewAnchorMarker, settledMarker, suggestionExtension, askTargetExtension],
+    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, changedMarker, reviewAnchorMarker, settledMarker, ProposalQuote, ProposalAdopted, suggestionExtension, askTargetExtension],
     content: '',
     onTransaction: ({ editor: e, transaction }) => {
       setSuggestions(suggestionsFor(e));
@@ -412,9 +414,10 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
           };
         }
       }
-      if (!loading.current && transaction.getMeta(suggestionKey) !== undefined) { dispatch({ type: 'edit' }); planSave(); }
+      if (!loading.current && transaction.getMeta(suggestionKey) !== undefined && !isViewOnly(transaction)) { dispatch({ type: 'edit' }); planSave(); }
     },
-    onUpdate: ({ editor: e }) => { if (loading.current || e.view.composing) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
+    // Opening a proposal, or closing it again untouched, leaves the file as it was: nothing to mark or save.
+    onUpdate: ({ editor: e, transaction, appendedTransactions }) => { const changes = [transaction, ...appendedTransactions].filter(tr => tr.docChanged); if (loading.current || e.view.composing || changes.length > 0 && changes.every(isViewOnly)) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
   });
   useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, wideReview, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, wideReview, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
@@ -430,7 +433,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       if (!t || !editor || readonlyRef.current || !['dirty', 'failed', 'conflict'].includes(status.current.save)) return status.current.save === 'saved' || status.current.save === 'clean';
       if (composing.current || editor.view.composing) return false;
       const snapshot = structuredClone(state.current);
-      const suggestionsSnapshot = serializeSuggestions(editor.state.doc, suggestionsFor(editor));
+      const suggestionsSnapshot = serializeSuggestions(editor.state);
       const encodedSuggestions = JSON.stringify(suggestionsSnapshot);
       try { localStorage.setItem(storageKey(t.id), JSON.stringify({ state: snapshot, suggestions: suggestionsSnapshot, baseRevision: base.current, savedAt: new Date().toISOString() })); }
       catch { dispatch({ type: 'backupFailed' }); return false; }
@@ -440,7 +443,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
         if (r.status === 409) { dispatch({ type: 'conflict' }); return false; }
         if (!r.ok) throw new Error();
         const result = await r.json(); base.current = result.revision;
-        const latestSuggestions = JSON.stringify(serializeSuggestions(editor.state.doc, suggestionsFor(editor)));
+        const latestSuggestions = JSON.stringify(serializeSuggestions(editor.state));
         if (JSON.stringify(state.current) === JSON.stringify(snapshot) && latestSuggestions === encodedSuggestions) { localStorage.removeItem(storageKey(t.id)); dispatch({ type: 'reset' }); dispatch({ type: 'saved' }); return true; }
         dispatch({ type: 'edit' });
         planSave();
@@ -471,20 +474,18 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     if (editor) {
       resetHistory(editor);
       markChanged(editor, data.sourceMarkdown);
-      const restored = restoreSuggestions(editor.state.doc, data.suggestions);
-      editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, restored).setMeta('addToHistory', false));
-      setSuggestions(restored);
+      setSuggestions(restoreSuggestions(editor, data.suggestions));
     }
     const k = storageKey(id); const backupKey = preserve ? `${k}:conflict-${Date.now()}` : k;
     try {
       // A local backup is unsaved editing; a finished text takes none, so it stays where it is.
       const raw = data.finished ? null : localStorage.getItem(k);
-      if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions)) { if (preserve) localStorage.setItem(backupKey, raw); setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { resetHistory(editor); markChanged(editor, data.sourceMarkdown); const restored = restoreSuggestions(editor.state.doc, backupSuggestions); editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, restored).setMeta('addToHistory', false)); setSuggestions(restored); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
+      if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions)) { if (preserve) localStorage.setItem(backupKey, raw); setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { resetHistory(editor); markChanged(editor, data.sourceMarkdown); setSuggestions(restoreSuggestions(editor, backupSuggestions)); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
     } catch {}
     loading.current = false;
   }, [apiBase, editor, save]);
   useEffect(() => { fetch(`${apiBase}/api/targets`).then(r => r.json()).then((items: Target[]) => { setTargets(items); if (items[0]) void load(items[0].id); }); }, [apiBase, load]);
-  useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string, occurrence?: number) => boolean }; const inject = (quote: string, replacement: string, occurrence?: number) => { const range = locateQuote(editor.state.doc, quote, occurrence); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; (window as Window & { __bragiUndoDepth?: () => number }).__bragiUndoDepth = () => undoDepth(editor.state); }, [editor]);
+  useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string, occurrence?: number) => boolean }; const inject = (quote: string, replacement: string, occurrence?: number) => { const range = locateQuote(editor.state.doc, quote, occurrence); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; (window as Window & { __bragiProposals?: () => unknown }).__bragiProposals = () => ({ selection: { from: editor.state.selection.from, to: editor.state.selection.to }, items: suggestionsFor(editor).map(({ id, status, from, to, ...rest }) => ({ id, status, from, to, current: 'current' in rest ? rest.current : undefined, touched: 'touched' in rest ? rest.touched : undefined })), undo: editor.can().undo(), redo: editor.can().redo() }); (window as Window & { __bragiSetSelection?: (from: number, to?: number) => void }).__bragiSetSelection = (from, to = from) => { editor.view.focus(); editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to))); }; (window as Window & { __bragiUndoDepth?: () => number }).__bragiUndoDepth = () => undoDepth(editor.state); }, [editor]);
   useEffect(() => {
     const viewport = window.visualViewport;
     const syncViewport = () => {
@@ -539,14 +540,31 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault(); void openAsk('auto'); return;
       }
-      if (!focusedSuggestion || !suggestions.some(item => item.id === focusedSuggestion && item.status === 'pending')) return;
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' || e.key === 'Tab' && target?.closest('.ProseMirror')) {
-        e.preventDefault(); acceptSuggestionFromPanel(focusedSuggestion);
+      // ⌘Enter, or Tab in the text, accepts the proposal the caret is editing, else the one ⌘K just brought.
+      const inText = Boolean(target?.closest('.ProseMirror'));
+      const decided = (inText && editor ? adoptedAtSelection(editor.state)?.id : undefined) ?? (suggestions.some(item => item.id === focusedSuggestion && (item.status === 'pending' || item.status === 'adopted')) ? focusedSuggestion : '');
+      if (!decided) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' || e.key === 'Tab' && !e.shiftKey && inText) {
+        e.preventDefault(); acceptSuggestionFromPanel(decided);
       }
     };
     window.addEventListener('keydown', fn);
     return () => window.removeEventListener('keydown', fn);
   }, [editor, inlineRange, inlineMulti, inlineImage, inlineError, inlineBusy, focusedSuggestion, suggestions, switcher, sheet, reviewApplyBusy, diffLegendOpen]);
+  // Inside an opened proposal, ⌘Enter and Tab accept it before the editor's own keys (a line break, a list indent) see them.
+  const acceptInText = useRef<(id: string) => void>(() => {});
+  useEffect(() => {
+    if (!editor) return;
+    const fn = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229 || e.altKey || !((e.metaKey || e.ctrlKey) && e.key === 'Enter' || e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey)) return;
+      if (!(e.target as Element | null)?.closest?.('.ProseMirror')) return;
+      const opened = adoptedAtSelection(editor.state);
+      if (!opened) return;
+      e.preventDefault(); e.stopPropagation(); acceptInText.current(opened.id);
+    };
+    window.addEventListener('keydown', fn, true);
+    return () => window.removeEventListener('keydown', fn, true);
+  }, [editor]);
   useEffect(() => {
     if (!editor) return;
     const fn = (e: KeyboardEvent) => {
@@ -597,7 +615,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const dropStaleInline = () => { setInlineMulti(undefined); setInlineRange(undefined); setInlineImage(undefined); setInlineResult(undefined); setImageResult(undefined); setInlineRequestText(''); clearInlineTarget(); };
   // The image a request is about, at its mapped position, only while it is still exactly the image that was asked about.
   const liveImagePos = (requested: InlineImage) => { const span = editor ? inlineTargetSpans(editor.state)?.[0] : undefined; return editor && span && span.to === span.from + 1 && liveImageAt(editor.state.doc, span.from, requested.image) ? span.from : null; };
-  function serializeSpan(content: JSONContent[]) { return serializeMarkdown(editor!.markdown!, { type: 'doc', content: [{ type: 'paragraph', content }] }).trim(); }
+  function serializeSpan(content: JSONContent[]) { return serializeMarkdown(editor!.markdown!, { type: 'doc', content: [{ type: 'paragraph', content: stripProposalMarks(content) }] }).trim(); }
   const liveSpans = () => { const mapped = editor ? inlineTargetSpans(editor.state) : null; return inlineMulti && mapped && mapped.length === inlineMulti.spans.length ? inlineMulti.spans.map((span, index) => ({ ...span, from: mapped[index].from, to: mapped[index].to })) : null; };
   const cancelInlineRequest = () => {
     inlineGeneration.current++;
@@ -999,16 +1017,21 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     setInlineMulti(undefined); setInlineRange(undefined); setInlineResult(undefined); setInlineError(''); setInlineRequestText('');
     editor.commands.focus();
   };
+  const canDecide = () => Boolean(editor) && !editor!.isDestroyed && !readonlyRef.current && status.current.finish !== 'finished' && !reviewApplyBusyRef.current && !composing.current && !editor!.view.composing;
+  proposalGate.canOpen = () => canDecide() && !inlineBusyRef.current;
   const acceptSuggestionFromPanel = (id: string) => {
-    if (!editor || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing) return;
-    acceptSuggestion(editor, id);
+    if (!canDecide()) return;
+    acceptSuggestion(editor!, id);
     setFocusedSuggestion('');
   };
+  acceptInText.current = acceptSuggestionFromPanel;
   const rejectSuggestionFromPanel = (id: string) => {
-    if (!editor || readonlyRef.current || reviewApplyBusyRef.current || composing.current || editor.view.composing) return;
-    rejectSuggestion(editor, id);
+    if (!canDecide()) return;
+    rejectSuggestion(editor!, id);
     if (focusedSuggestion === id) setFocusedSuggestion('');
   };
+  const resetSuggestionFromPanel = (id: string) => { if (canDecide() && resetSuggestion(editor!, id)) editor!.view.focus(); };
+  const editSuggestionFromPanel = (id: string) => { if (proposalGate.canOpen() && openSuggestion(editor!, id)) editor!.view.focus(); };
   const updateNote = (id: string, body: string) => { readonlyReviewApplied.current = false; const notes = state.current.notes.map(n => n.id === id ? { ...n, body } : n).filter(n => n.body.trim()); setDraft(s => ({ ...s, notes })); dispatch({ type: 'edit' }); planSave(); };
   const addNote = (index: number) => { readonlyReviewApplied.current = false; const list = blocks(state.current.markdown); const note = { id: randomUUID(), anchor: { blockIndex: index, text: list[index] ?? '' }, body: '' }; setDraft(s => ({ ...s, notes: [...s.notes, note] })); dispatch({ type: 'edit' }); planSave(); setTimeout(() => document.querySelector<HTMLElement>(`[data-note="${note.id}"]`)?.focus(), 0); };
   const switchTo = async (id: string) => {
@@ -1200,7 +1223,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     const next = replaceSelected(previous, search.matches, checkedHits, replaceText);
     if (next === previous) { setBulkResult(''); return; }
     bulkUndo.current = previous;
+    const proposals = serializeSuggestions(editor.state);
     editor.commands.setContent(next, { contentType: 'markdown', emitUpdate: false });
+    restoreSuggestions(editor, proposals, { keep: true });
     const serialized = readEditorMarkdown();
     if (serialized === previous) { bulkUndo.current = previousUndo; bulkUndoApplied.current = previousUndoApplied; setBulkResult(''); return; }
     bulkUndoApplied.current = serialized;
@@ -1215,7 +1240,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     const previous = bulkUndo.current;
     bulkUndo.current = undefined;
     bulkUndoApplied.current = undefined;
+    const proposals = serializeSuggestions(editor.state);
     editor.commands.setContent(previous, { contentType: 'markdown', emitUpdate: true });
+    restoreSuggestions(editor, proposals, { keep: true });
     setBulkResult(t('search.undone'));
   };
   const scrollEditorTo = (pos: number) => {
@@ -1241,7 +1268,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     requestAnimationFrame(() => { const range = locateQuote(editor.state.doc, editorQuote, occurrence); if (range) scrollEditorTo(range.from); });
   };
   const focusNextSuggestion = () => {
-    const pending = suggestions.filter(item => item.status === 'pending');
+    const pending = suggestions.filter(item => item.status === 'pending' || item.status === 'adopted');
     if (!pending.length) return;
     suggestionFocusIndex.current = (suggestionFocusIndex.current + 1) % pending.length;
     const next = pending[suggestionFocusIndex.current];
@@ -1343,7 +1370,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   };
   const finishedChanges = (state.current as State & { changedBlocks?: number }).changedBlocks ?? count;
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back /><span className="masthead-divider" aria-hidden="true" /><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right">{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status === 'pending').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back /><span className="masthead-divider" aria-hidden="true" /><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right">{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onHeadings={() => { openHeadings(); }}
       onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
@@ -1379,7 +1406,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       </div></section> : <>
       <div className={`review-layout${reviewView?.hostKey ? ' is-reviewing' : ''}${activeJudgments.length > 0 || activeBrief.examples.length > 0 ? ' has-rail' : ''}`}><div className="review-editor"><section className="editor-shell" ref={shellRef}>
       <JudgmentsRail items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />
-      {suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status === 'pending').length })}</span><button type="button" disabled={!suggestions.some(item => item.status === 'pending')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id}><p><del>{suggestion.quote}</del><ins>{suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.invalid')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><button type="button" disabled={reviewApplyBusy || suggestion.status !== 'pending' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button></article>)}</div>}
+      {suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status !== 'invalid').length })}</span><button type="button" disabled={!suggestions.some(item => item.status !== 'invalid')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id} data-suggestion-id={suggestion.id}><p>{suggestion.status === 'adopted' && <span className="suggestion-state">{t('suggestion.editing')}</span>}<del>{suggestion.quote}</del><ins>{suggestion.status === 'adopted' ? suggestion.current : suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.quoteChanged')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><div className="suggestion-actions"><button type="button" disabled={reviewApplyBusy || suggestion.status === 'invalid' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || readonly}>{t('action.reject')}</button>{suggestion.status === 'pending' && !suggestion.formatted && suggestion.replacement !== '' && <button type="button" disabled={reviewApplyBusy || readonly || inlineBusy} onClick={() => editSuggestionFromPanel(suggestion.id)}>{t('suggestion.edit')}</button>}{suggestion.status === 'adopted' && <button type="button" disabled={reviewApplyBusy || readonly || !suggestion.touched} onClick={() => resetSuggestionFromPanel(suggestion.id)}>{t('suggestion.reset')}</button>}</div></article>)}</div>}
       <EditorContent editor={editor} />
       <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onAsk={askEnabled ? () => void openAsk('auto') : undefined} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
       {(inlineRange || inlineMulti || inlineImage || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult || imageResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} data-image={inlineImage ? 'true' : undefined} data-image-action={imageResult?.action} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !imageResult && !inlineComposing.current) void sendInlineRequest(); }}>
@@ -1421,7 +1448,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
       </div>
-      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); setDraft(s => ({ ...s, markdown })); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); setDraft(s => ({ ...s, markdown })); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: tLabel('dash.medium', item.medium), version: item.version })}</small></button>)}</section></div>}

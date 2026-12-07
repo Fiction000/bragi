@@ -75,6 +75,14 @@ html[data-desktop-platform="darwin"] .top {
   -webkit-app-region: drag;
 }
 
+/* In the app the bar is the window's top edge, so it stays put like the editor's: a scrolled list passes under it and never
+   reaches the traffic lights or the window edge above the bar. */
+html[data-desktop-platform] .shell-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+}
+
 html[data-desktop-platform] .shell-tabs :is(a, button, input, select, textarea, [role="button"]),
 html[data-desktop-platform] .top :is(a, button, input, select, textarea, [role="button"]),
 html[data-desktop-platform] .top :is(.mobile-editor-menu, .judgments-pop, .diff-legend-popover, .save-notice, [role="menu"], [role="dialog"]) {

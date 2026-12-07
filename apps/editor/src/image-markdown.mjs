@@ -5,11 +5,12 @@ const escapeTitle = text => String(text).replace(/\\/g, '\\\\').replace(/"/g, '\
 const balanced = src => { let depth = 0; for (const char of src) { if (char === '(') depth++; else if (char === ')' && --depth < 0) return false; } return depth === 0; };
 const destination = src => (src && (/\s/.test(src) || !balanced(src)) ? `<${src}>` : src);
 
-/** `![alt](src "title")`, written the way the editor saves it. */
+/** `![alt](src =300x "title")`, written the way the editor saves it; the width is Zenn's and only there when the file had one. */
 export function renderImageMarkdown(attrs) {
   const alt = escapeAlt(attrs.alt);
+  const size = attrs.size ? ` =${attrs.size}` : '';
   const title = attrs.title ? ` "${escapeTitle(attrs.title)}"` : '';
-  return `![${alt}](${destination(String(attrs.src ?? ''))}${title})`;
+  return `![${alt}](${destination(String(attrs.src ?? ''))}${size}${title})`;
 }
 
 /** How many times `needle` appears in `text`, counting overlapping places. */

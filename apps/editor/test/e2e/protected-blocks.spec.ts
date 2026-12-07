@@ -9,7 +9,8 @@ const evidence = process.env.BRAGI_EVIDENCE_DIR || path.join('test-results', 'ev
 const station = '# 駅そばの経済学\n\nホームの立ち食いそばは、一杯四百円前後で四十年近く値段を保ってきた。[^1]回転の速さが、薄い利幅を支えている。\n\n## 数字を並べてみる\n\n朝の七時台に一杯ずつ出ていく速さは、ほかの飲食店とは桁が違う。席を持たないこと、注文から三十秒で出すこと。その二つで、駅の中でも店が続く。\n\n<details>\n  <summary>調べた店の一覧</summary>\n  東京駅・品川駅・新宿駅の 12 店。2026 年 11 月の値段。\n</details>\n\n値段を上げない店は、具材ではなく時間を削っている。かき揚げは朝に揚げ置き、つゆは一日に二度だけ仕込む。\n\n[^1]: 1986 年の国鉄の構内営業の資料による。\n';
 const plain = '# 注釈なし\n\n一つ目の段落。\n\n末尾の段落\n';
 // A heading with its text on the next line is the one thing the editor still cannot write back unchanged.
-const stuck = '# 読めない\n\n本文です。\n\n見出しの直後\n# に詰まった見出し\n';
+// marked drops a second definition of the same reference, so the file could not be written back.
+const stuck = '# 読めない\n\n本文です。\n\n[参考]: https://example.com/a\n[参考]: https://example.com/b\n';
 const other = '# 別の記事\n\n本文です。\n\n<div>別のブロック</div>\n\n末尾の段落\n';
 const sources = { station, plain, stuck, other };
 type Id = keyof typeof sources;

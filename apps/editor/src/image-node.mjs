@@ -30,6 +30,21 @@ export function imageUrlFor(src, { apiBase = '', targetId } = {}) {
   return `${apiBase}/api/drafts/${encodeURIComponent(targetId)}/assets?src=${encodeURIComponent(clean)}`;
 }
 
+// Zenn's width for an image, `![alt](src =300x)`, which CommonMark would read as plain text.
+const ZENN_IMAGE = /^!\[((?:\\.|[^\\\]\n])*)\]\(\s*(<[^<>\n]*>|[^\s()<>]+)\s+=(\d+x\d*)(?:\s+"((?:\\.|[^"\\\n])*)")?\s*\)/;
+const unescape = text => text.replace(/\\([!-/:-@[-`{-~])/g, '$1');
+const zennImage = {
+  name: 'zennImage',
+  level: 'inline',
+  start: src => src.search(/!\[(?:\\.|[^\\\]\n])*\]\([^)\n]*\s=\d+x/),
+  tokenize: src => {
+    const match = ZENN_IMAGE.exec(src);
+    if (!match) return undefined;
+    const [raw, alt, href, size, title] = match;
+    return { type: 'image', raw, href: href.replace(/^<|>$/g, ''), text: unescape(alt), title: title === undefined ? null : unescape(title), size };
+  },
+};
+
 export const ImageNode = Node.create({
   name: 'image',
   inline: true,
@@ -44,6 +59,7 @@ export const ImageNode = Node.create({
       src: { default: null },
       alt: { default: '' },
       title: { default: null },
+      size: { default: null, rendered: false },
     };
   },
   parseHTML() {
@@ -52,17 +68,20 @@ export const ImageNode = Node.create({
       getAttrs: element => {
         const src = element.getAttribute('data-src') ?? element.getAttribute('src');
         if (!isAllowedImageSrc(src)) return false;
-        return { src: src.trim(), alt: element.getAttribute('alt') ?? '', title: element.getAttribute('title') };
+        const size = element.getAttribute('data-size');
+        return { src: src.trim(), alt: element.getAttribute('alt') ?? '', title: element.getAttribute('title'), size: size && /^\d+x\d*$/.test(size) ? size : null };
       },
     }];
   },
   renderHTML({ node, HTMLAttributes }) {
-    return ['img', mergeAttributes(HTMLAttributes, { src: this.options.resolveSrc(node.attrs.src), 'data-src': node.attrs.src, alt: node.attrs.alt ?? '', loading: 'lazy' })];
+    const width = /^(\d+)x/.exec(node.attrs.size ?? '')?.[1];
+    return ['img', mergeAttributes(HTMLAttributes, { src: this.options.resolveSrc(node.attrs.src), 'data-src': node.attrs.src, alt: node.attrs.alt ?? '', loading: 'lazy', ...(node.attrs.size ? { 'data-size': node.attrs.size } : {}), ...(width ? { width } : {}) })];
   },
   markdownTokenName: 'image',
+  markdownTokenizer: zennImage,
   // Keep every image the article has so it round-trips; a source outside the allowed set just never loads.
   parseMarkdown: (token, helpers) => {
-    return helpers.createNode('image', { src: token.href, alt: token.text ?? '', title: token.title || null });
+    return helpers.createNode('image', { src: token.href, alt: token.text ?? '', title: token.title || null, ...(token.size ? { size: token.size } : {}) });
   },
   renderMarkdown: node => renderImageMarkdown(node.attrs ?? {}),
 });

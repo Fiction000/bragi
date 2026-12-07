@@ -5,6 +5,14 @@ import { canMutateAt } from './mutation-guard.mjs';
 import { t, type MessageKey } from './i18n';
 import './toolbar.css';
 
+// Row and column commands for the table the caret is in. GFM has no merged cells, so there is no merge.
+const tableItems = [
+  { command: 'addRowAfter', label: 'table.addRow' },
+  { command: 'addColumnAfter', label: 'table.addColumn' },
+  { command: 'deleteRow', label: 'table.deleteRow' },
+  { command: 'deleteColumn', label: 'table.deleteColumn' },
+] as const satisfies readonly { command: string; label: MessageKey }[];
+
 const insertItems: { id: string; label: MessageKey; run: (editor: Editor) => boolean }[] = [
   { id: 'heading', label: 'block.heading', run: (editor: Editor) => editor.chain().focus().toggleHeading({ level: 2 }).run() },
   { id: 'bullets', label: 'insert.bullets', run: (editor: Editor) => editor.chain().focus().toggleBulletList().run() },
@@ -36,6 +44,13 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
   const canEditLink = canFormat && (!selection.empty || editor.isActive('link'));
   const hasLink = editor.isActive('link');
   const hasSelection = !selection.empty;
+  const inTable = editor.isEditable && editor.isActive('table');
+  // On a desktop the table tools sit just above the table, so they never cover one of its rows.
+  const tableToolsAt = () => {
+    const { node } = editor.view.domAtPos(editor.state.selection.from);
+    const box = (node instanceof Element ? node : node.parentElement)?.closest('.tableWrapper')?.getBoundingClientRect();
+    return box ? { left: box.left, top: box.top - 6, transform: 'translateY(-100%)' } : { left: position.left, top: position.top + 4 };
+  };
   const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 759px) and (pointer: coarse)').matches);
 
   const updatePosition = useCallback(() => {
@@ -95,7 +110,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       if (current && (selection.from < current.from || selection.to > current.to)) { rangeRef.current = null; setMenu(false); setLinkOpen(false); }
       updatePosition();
     };
-    const insideOverlay = (node: Node) => !!(menuRef.current?.contains(node) || popoverRef.current?.contains(node) || (node instanceof Element && node.closest('.writer-selection-tools, .writer-empty-plus, .writer-mobile-toolbar, .writer-insert-menu, .writer-link-popover')));
+    const insideOverlay = (node: Node) => !!(menuRef.current?.contains(node) || popoverRef.current?.contains(node) || (node instanceof Element && node.closest('.writer-selection-tools, .writer-table-tools, .writer-empty-plus, .writer-mobile-toolbar, .writer-insert-menu, .writer-link-popover')));
     const onFocusIn = (event: FocusEvent) => {
       const node = event.target as Node | null;
       if (node && (dom.contains(node) || insideOverlay(node))) return;
@@ -240,6 +255,9 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       <button type="button" aria-label={t('toolbar.ask')} disabled={!canFormat} onClick={requestInline}>{t('toolbar.ask')}</button>
       {onAsk && <button type="button" aria-label={t('toolbar.question')} onClick={onAsk}>{t('toolbar.question')}</button>}
       <button type="button" aria-label={t('toolbar.hideKeyboard')} onClick={() => { (document.activeElement as HTMLElement | null)?.blur(); setMenu(false); setLinkOpen(false); rangeRef.current = null; setFocused(false); }}>↓</button>
+    </div>}
+    {focused && inTable && !suspended && (mobile || !hasSelection) && <div className={`writer-table-tools${mobile ? ' mobile' : ' writer-selection-tools'}`} style={mobile ? undefined : tableToolsAt()} role="toolbar" aria-label={t('table.tools')} onPointerDown={mobile ? event => event.preventDefault() : undefined}>
+      {tableItems.map(({ command, label }) => <button type="button" key={command} data-table-action={command} disabled={!canFormat || !editor.can()[command]()} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus()[command]().run())}>{t(label)}</button>)}
     </div>}
     {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label={t('toolbar.link')} style={mobile ? undefined : { left: position.left, top: position.top + 8 }}>
       <label>URL<input autoFocus value={url} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') { event.preventDefault(); setLinkOpen(false); rangeRef.current = null; if (editor.isEditable) editor.commands.focus(); } }} /></label>

@@ -54,3 +54,36 @@ test('a /images/ source resolves through the run API and the markdown line round
   const { renderImageMarkdown } = await import('../src/image-node.mjs');
   assert.equal(renderImageMarkdown({ src: '/images/fig3.png', alt: '構成図', title: null }), '![構成図](/images/fig3.png)');
 });
+
+test('a Zenn image width stays with the image', async () => {
+  const { createMarkdownManager, markdownExtensions, serializeMarkdown } = await import('../src/markdown.mjs');
+  const markdown = createMarkdownManager(markdownExtensions());
+  const { renderImageMarkdown } = await import('../src/image-node.mjs');
+  const find = node => node.type === 'image' ? node : (node.content ?? []).map(find).find(Boolean);
+  for (const [source, size, title] of [['![a](./a.png =300x)', '300x', null], ['![a](/images/b.png =250x "題")', '250x', '題'], ['文中 ![a](x.png =24x) も', '24x', null]]) {
+    const image = find(markdown.parse(source));
+    assert.equal(image?.attrs?.size, size, source);
+    assert.equal(image.attrs.title, title, source);
+    assert.equal(serializeMarkdown(markdown, markdown.parse(source)), source);
+  }
+  assert.equal(renderImageMarkdown({ src: 'a b.png', alt: 'x', title: null, size: '300x' }), '![x](<a b.png> =300x)');
+});
+
+test('a Zenn image whose alt text holds an escaped bracket is found where it starts', async () => {
+  const { createMarkdownManager, markdownExtensions, serializeMarkdown } = await import('../src/markdown.mjs');
+  const markdown = createMarkdownManager(markdownExtensions());
+  const source = '文中 ![a\\]b](x.png =300x) も';
+  assert.equal(ImageNode.config.markdownTokenizer.start(source), 3);
+  const find = value => value.type === 'image' ? value : (value.content ?? []).map(find).find(Boolean);
+  assert.deepEqual(find(markdown.parse(source)).attrs, { src: 'x.png', alt: 'a]b', title: null, size: '300x' });
+  assert.equal(serializeMarkdown(markdown, markdown.parse(source)), source);
+});
+
+test('a pasted image keeps a data-size only when it is a Zenn width', () => {
+  const getAttrs = ImageNode.config.parseHTML()[0].getAttrs;
+  const element = size => ({ getAttribute: name => ({ src: 'a.png', 'data-size': size })[name] ?? null });
+  assert.equal(getAttrs(element('300x')).size, '300x');
+  assert.equal(getAttrs(element('300x200')).size, '300x200');
+  for (const size of ['big', '300', '300x) ![x](y', 'x300', ' 300x']) assert.equal(getAttrs(element(size)).size, null, size);
+  assert.equal(getAttrs(element(null)).size, null);
+});

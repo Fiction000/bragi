@@ -3,7 +3,8 @@ import { Bold } from '@tiptap/extension-bold';
 import { HardBreak } from '@tiptap/extension-hard-break';
 import { HorizontalRule } from '@tiptap/extension-horizontal-rule';
 import { Italic } from '@tiptap/extension-italic';
-import { BulletList, OrderedList } from '@tiptap/extension-list';
+import { BulletList, ListItem, OrderedList, TaskItem, TaskList } from '@tiptap/extension-list';
+import { Paragraph } from '@tiptap/extension-paragraph';
 import { Heading } from '@tiptap/extension-heading';
 import CodeBlock from '@tiptap/extension-code-block';
 import { Link } from '@tiptap/extension-link';
@@ -29,8 +30,54 @@ const listLayout = {
 
 function listAttrs(list, token, attrs = {}) {
   const lead = /^[ \t]*/.exec(token.raw ?? '')?.[0];
-  return list.type ? { ...list, attrs: { ...list.attrs, ...attrs, ...(token.loose ? { loose: 'true' } : {}), ...(lead ? { lead } : {}) } } : list;
+  if (!list.type) return list;
+  return { ...list, attrs: { ...list.attrs, ...attrs, ...(token.loose ? { loose: 'true' } : {}), ...(lead ? { lead } : {}) }, content: itemGaps(list.content, token.items) };
 }
+
+// The separator before each block inside an item after its first, as the item wrote it. A blank line is kept by
+// the block (a fence or a nested list can follow its paragraph with or without one); where the item's blocks did
+// not come one per token, the item is left to the stock layout.
+export function separators(tokens = []) {
+  const gaps = [];
+  let gap = null;
+  for (const token of tokens) {
+    if (token.type === 'space') { gap = (gap ?? '') + (token.raw ?? ''); continue; }
+    gaps.push(gap);
+    const raw = token.raw ?? '';
+    const end = raw.search(/\n\s*$/);
+    gap = end < 0 ? '' : raw.slice(end);
+  }
+  return gaps;
+}
+
+function itemGaps(items = [], tokens = []) {
+  return items.map((item, index) => {
+    const gaps = separators(tokens[index]?.tokens);
+    if (item.type !== 'listItem' || !item.content || gaps.length !== item.content.length) return item;
+    return { ...item, content: item.content.map((child, i) => (i && gaps[i] !== null ? { ...child, attrs: { ...child.attrs, gap: gaps[i] } } : child)) };
+  });
+}
+
+const blankLine = gap => /\n[ \t]*\n/.test(gap);
+
+// An item lays out its blocks as its file did: a blank line before a block where there was one, none where there was
+// none (two paragraphs always need one), and nothing but the newline on an empty line.
+const styledListItem = ListItem.extend({
+  renderMarkdown: (node, helpers, context) => {
+    const children = node.content ?? [];
+    if (!children.some((child, index) => index && typeof child.attrs?.gap === 'string')) return ListItem.config.renderMarkdown(node, helpers, context);
+    const prefix = context?.parentType === 'orderedList' ? `${(context.meta?.parentAttrs?.start ?? 1) + (context.index || 0)}. ` : '- ';
+    const indent = context?.parentType === 'orderedList' ? ' '.repeat(Math.max(prefix.length, helpers.indent('').length)) : helpers.indent('');
+    return children.map((child, index) => {
+      const text = helpers.renderChild(child, index);
+      if (!index) return `${prefix}${text.split('\n').map((line, at) => (at && line ? indent + line : line)).join('\n')}`;
+      const before = children[index - 1];
+      const gap = child.attrs?.gap;
+      const blank = typeof gap === 'string' ? blankLine(gap) || (before.type === 'paragraph' && child.type === 'paragraph') : child.type === 'paragraph';
+      return `${blank ? '\n\n' : '\n'}${text.split('\n').map(line => (line ? indent + line : '')).join('\n')}`;
+    }).join('');
+  },
+});
 
 const indented = (text, lead) => (lead ? text.replace(/^(?=.)/gm, lead) : text);
 
@@ -51,10 +98,69 @@ const markedBulletList = styledList.extend({
   renderMarkdown: (node, helpers) => indented((node.content ?? []).map((item, index) => helpers.renderChild(item, index).replace(/^-/, node.attrs?.marker || '-')).join(node.attrs?.loose ? '\n\n' : '\n'), node.attrs?.lead),
 });
 
+// `1)` and `1.` are the same list; a list starting at 0 keeps its 0.
+// marked reads ordered lists (with `)`, a start of 0, and indented blocks in their items); the stock tokenizer only
+// knows `1.` and loses the indentation of a fence inside an item.
 const styledOrderedList = OrderedList.extend({
   ...listLayout,
-  parseMarkdown: (token, helpers) => listAttrs(OrderedList.config.parseMarkdown(token, helpers), token),
-  renderMarkdown: (node, helpers) => (node.content ? indented(helpers.renderChildren(node.content, node.attrs?.loose ? '\n\n' : '\n'), node.attrs?.lead) : ''),
+  markdownTokenizer: null,
+  addAttributes() {
+    return { ...listLayout.addAttributes.call(this), ...kept('delimiter', 'data-delimiter') };
+  },
+  parseMarkdown: (token, helpers) => {
+    const list = OrderedList.config.parseMarkdown(token, helpers);
+    const [, number, delimiter] = /^\s*(\d+)([.)])/.exec(token.raw ?? '') ?? [];
+    return listAttrs(list, token, { ...(Number(number) === 0 ? { start: 0 } : {}), ...(delimiter === ')' ? { delimiter } : {}) });
+  },
+  renderMarkdown: (node, helpers) => {
+    if (!node.content) return '';
+    const start = node.attrs?.start ?? 1;
+    const delimiter = node.attrs?.delimiter ?? '.';
+    // The item renderer numbers from 1 with a dot; the list's own start and delimiter replace that number.
+    const items = node.content.map((item, index) => helpers.renderChild(item, index).replace(/^\d+\./, `${start + index}${delimiter}`));
+    return indented(items.join(node.attrs?.loose ? '\n\n' : '\n'), node.attrs?.lead);
+  },
+});
+
+// A task list keeps its bullet (`*`, `+`) and an item checked with a capital X keeps it.
+const TASK_ITEM = /^(\s*)([-+*])\s+\[([ xX])\]/;
+
+export const styledTaskList = TaskList.extend({
+  addAttributes() {
+    return { ...this.parent?.(), ...kept('marker', 'data-marker') };
+  },
+  parseMarkdown: (token, helpers) => {
+    const list = TaskList.config.parseMarkdown(token, helpers);
+    const lines = (token.raw ?? '').split('\n').map(line => TASK_ITEM.exec(line)).filter(Boolean);
+    const items = lines.filter(match => match[1] === lines[0]?.[1]);
+    const marker = items[0]?.[2];
+    return {
+      ...list,
+      ...(marker && marker !== '-' ? { attrs: { ...list.attrs, marker } } : {}),
+      content: (list.content ?? []).map((item, index) => (items[index]?.[3] === 'X' ? { ...item, attrs: { ...item.attrs, check: 'X' } } : item)),
+    };
+  },
+  renderMarkdown: (node, helpers) => (node.content ?? []).map((item, index) => helpers.renderChild(item, index).replace(/^-/, node.attrs?.marker || '-')).join('\n'),
+});
+
+export const styledTaskItem = TaskItem.extend({
+  addAttributes() {
+    return { ...this.parent?.(), ...kept('check', 'data-check') };
+  },
+  renderMarkdown: (node, helpers, context) => {
+    const text = TaskItem.config.renderMarkdown(node, helpers, context);
+    return node.attrs?.checked && node.attrs?.check === 'X' ? text.replace(/^- \[x\]/, '- [X]') : text;
+  },
+});
+
+// Bragi's images are inline, so an image alone on its line stays in its paragraph; the stock paragraph would lift it
+// out to the document, where an inline node cannot stand and the editor would fold neighbouring images together.
+const imageParagraph = Paragraph.extend({
+  parseMarkdown: (token, helpers) => {
+    const tokens = token.tokens ?? [];
+    if (tokens.length === 1 && tokens[0].type === 'image') return helpers.createNode('paragraph', undefined, helpers.parseInline(tokens));
+    return Paragraph.config.parseMarkdown(token, helpers);
+  },
 });
 
 // A heading underlined with === or --- keeps its underline.
@@ -173,9 +279,9 @@ const htmlBreak = Extension.create({
   },
 });
 
-export const styledExtensions = [markedBulletList, styledOrderedList, styledHeading, delimited(Bold, 'strong', '**', '__'), delimited(Italic, 'em', '*', '_'), rule, lineBreak, htmlBreak];
+export const styledExtensions = [imageParagraph, styledListItem, markedBulletList, styledOrderedList, styledHeading, delimited(Bold, 'strong', '**', '__'), delimited(Italic, 'em', '*', '_'), rule, lineBreak, htmlBreak];
 
-export const replacedStarterKit = { bulletList: false, orderedList: false, heading: false, link: false, codeBlock: false, bold: false, italic: false, horizontalRule: false, hardBreak: false };
+export const replacedStarterKit = { paragraph: false, listItem: false, bulletList: false, orderedList: false, heading: false, link: false, codeBlock: false, bold: false, italic: false, horizontalRule: false, hardBreak: false };
 
 // `_` does not open or close everywhere `*` does: not inside a word, and not against another `_` run. Where an
 // edit leaves one that would not be read back, that run is written with asterisks.
@@ -249,6 +355,19 @@ function canWrap(content, index) {
   return ![content[index - 1], content[index + 1]].some(sibling => sibling?.type === 'text' && (sibling.marks ?? []).some(mark => own.includes(mark.type)));
 }
 
+// A line break left at either end of a paragraph (deleting the first line of a lazy continuation) would end the
+// block in the file, so it is not written.
+function trimBreaks(content) {
+  const trimmed = content.map((child, index) => {
+    if (child.type !== 'text') return child;
+    let text = child.text;
+    if (index === 0) text = text.replace(/^\n+/, '');
+    if (index === content.length - 1) text = text.replace(/\n+$/, '');
+    return text === child.text ? child : { ...child, text };
+  });
+  return trimmed.filter(child => child.type !== 'text' || child.text);
+}
+
 export function settleStyles(node, reread, { marker = null, inCell = false, wrap = true } = {}) {
   if (node.type === 'bulletList') {
     // Indenting an item creates a list with no marker of its own; it follows the list around it.
@@ -260,6 +379,7 @@ export function settleStyles(node, reread, { marker = null, inCell = false, wrap
   if (node.type === 'text' && node.marks?.some(mark => mark.type === 'link' && mark.attrs?.autolink)) node = spelledLink(node);
   if (node.type === 'text' && node.marks?.some(mark => mark.attrs?.outer) && node.marks.some(mark => mark.type === 'link')) return wrap ? wrapLink(node) : joinedEmphasis(node);
   if (!node.content) return node;
+  if (node.type === 'paragraph' || node.type === 'heading') node = { ...node, content: trimBreaks(node.content) };
   const content = node.content.map((child, index) => settleStyles(child, reread, { marker, inCell, wrap: child.type !== 'text' || canWrap(node.content, index) }));
   return { ...node, content: content.some(child => child.type === 'text') ? settleEscapes(readableEmphasis(content, reread), reread) : content };
 }

@@ -41,10 +41,13 @@ test('a line break or pipe that reaches a table cell cannot break the row', () =
   assert.equal(parsed(output).content[0].content.length, 2);
 });
 
-test('a new column gets a delimiter that matches it', () => {
+test('a new column gets a delimiter that matches it, and the other columns keep theirs', () => {
   const value = parsed('| a |\n|:-:|\n| 1 |');
   for (const row of value.content[0].content) row.content.push({ type: row.content[0].type, content: [paragraph(text('n'))] });
-  assert.equal(write(schema.nodeFromJSON(value).toJSON()), '| a | n |\n| :---: | --- |\n| 1 | n |');
+  assert.equal(write(schema.nodeFromJSON(value).toJSON()), '| a | n |\n|:-:| --- |\n| 1 | n |');
+  const removed = parsed('| 左 | 中 | 右 |\n| :-- | :-: | --: |\n| a | b | c |');
+  for (const row of removed.content[0].content) row.content.splice(1, 1);
+  assert.equal(write(schema.nodeFromJSON(removed).toJSON()), '| 左 | 右 |\n| :-- | --: |\n| a | c |');
 });
 
 test('a table row with more cells than the header keeps the extra cells', () => {
@@ -120,3 +123,219 @@ for (const [name, content] of [['plain', [text('a\\')]], ['code', [text('a\\', {
     assert.equal(textOf(second), '2', output);
   });
 }
+
+// Blocks written without a blank line between them keep their separator, unless it would join them.
+import { editorDoc } from './editor-doc.mjs';
+const opened = source => editorDoc(manager, schema, source).toJSON();
+const textAt = (value, ...path) => path.reduce((node, index) => node.content[index], value);
+
+for (const source of ['## H\nbody', 'intro\n| a | b |\n| - | - |\n| 1 | 2 |', '## H\n| a | b |\n| - | - |', '---\n| a |\n| - |', '| a |\n| - |\n## H', 'intro\n- a\n- b', 'intro\n```js\nx\n```', 'intro\n> q', 'text\n\n\n| a |\n| - |', 'a\n\n\n\nb']) {
+  test(`${JSON.stringify(source)} opens editable and saves byte for byte`, () => {
+    assert.equal(isEditableMarkdown(manager, schema, source), true);
+    assert.equal(write(opened(source)), source);
+  });
+}
+
+test('a separator that would join two blocks once one changes falls back to a blank line', () => {
+  const value = opened('## H\nbody');
+  value.content[0] = { type: 'paragraph', attrs: value.content[0].attrs, content: value.content[0].content };
+  const output = write(schema.nodeFromJSON(value).toJSON());
+  assert.equal(output, 'H\n\nbody');
+  assert.equal(opened(output).content.length, 2);
+});
+
+test('an edit next to a tight separator keeps the separator', () => {
+  const value = opened('## H\nbody\n| a |\n| - |');
+  textAt(value, 1, 0).text = 'body!';
+  assert.equal(write(value), '## H\nbody!\n| a |\n| - |');
+});
+
+test('images on their own lines stay in their own paragraphs through an edit and a save', () => {
+  const source = '# T\n\n![a](images/a.png)\n\n![b](images/b.png)\n\nLast.';
+  assert.doesNotThrow(() => schema.nodeFromJSON(manager.parse(source)).check());
+  const value = opened(source);
+  assert.deepEqual(value.content.map(node => node.type), ['heading', 'paragraph', 'paragraph', 'paragraph']);
+  textAt(value, 3, 0).text = 'Last.X';
+  assert.equal(write(value), '# T\n\n![a](images/a.png)\n\n![b](images/b.png)\n\nLast.X');
+});
+
+test('a document the schema rejects is not editable, even if it would write back the same text', () => {
+  const invalid = Object.create(manager);
+  invalid.parse = () => ({ type: 'doc', content: [{ type: 'image', attrs: { src: 'a.png', alt: 'a', title: null } }] });
+  assert.equal(isEditableMarkdown(invalid, schema, '![a](a.png)'), false);
+});
+
+test('a table row written without pipes stays a row without pipes', () => {
+  const source = '| 項目 | 値 |\n| --- | --- |\n| A | 1 |\n注: 税込';
+  assert.equal(isEditableMarkdown(manager, schema, source), true);
+  const value = opened(source);
+  assert.equal(value.content[0].type, 'table');
+  textAt(value, 0, 1, 1, 0, 0).text = '2';
+  assert.equal(write(value), '| 項目 | 値 |\n| --- | --- |\n| A | 2 |\n注: 税込');
+});
+
+test('a pipe-less row whose text would start another block gets its pipes back', () => {
+  const value = opened('| a | b |\n| - | - |\n| 1 | 2 |\nnote');
+  textAt(value, 0, 2, 0, 0, 0).text = '# not a heading';
+  const output = write(value);
+  assert.equal(opened(output).content.length, 1, output);
+  assert.equal(opened(output).content[0].content.length, 3, output);
+});
+
+test('a table without outer pipes or padding round-trips', () => {
+  const source = 'a | b\n---|---\n1 | 2';
+  assert.equal(isEditableMarkdown(manager, schema, source), true);
+  assert.equal(opened(source).content[0].type, 'table');
+});
+
+test('task markers keep their bullet and the case of their check', () => {
+  const source = '* [ ] a\n* [X] b';
+  assert.equal(isEditableMarkdown(manager, schema, source), true);
+  const value = opened(source);
+  assert.equal(value.content[0].type, 'taskList');
+  value.content[0].content[0].attrs.checked = true;
+  assert.equal(write(schema.nodeFromJSON(value).toJSON()), '* [x] a\n* [X] b');
+});
+
+test('ordered lists keep a ) delimiter and a start of 0', () => {
+  for (const source of ['1) a\n2) b', '0. a\n1. b', '0) a\n1) b']) {
+    assert.equal(isEditableMarkdown(manager, schema, source), true, source);
+    const value = opened(source);
+    assert.equal(value.content[0].type, 'orderedList', source);
+    value.content[0].content.push(structuredClone(value.content[0].content[1]));
+    const lines = write(schema.nodeFromJSON(value).toJSON()).split('\n');
+    assert.equal(lines.length, 3, source);
+    assert.match(lines[2], source.startsWith('0') ? /^2[.)] b$/ : /^3\) b$/, source);
+  }
+});
+
+test('list items with several paragraphs or a fence, and a fence in a list in a quote, stay editable', () => {
+  for (const source of ['- a\n\n  para2\n\n- b', '1. a\n\n   ```json\n   {}\n   ```\n\n2. b', '- a\n\n  ```js\n  x\n  ```', '> - a\n>\n>   ```sh\n>   npm test\n>   ```']) {
+    assert.equal(isEditableMarkdown(manager, schema, source), true, source);
+    const value = opened(source);
+    assert.notEqual(value.content[0].type, 'protectedBlock', source);
+    assert.equal(write(value), source);
+  }
+});
+
+test('a quote that ends in a lazy line keeps the file text, which marked misreports, and the rest stays editable', () => {
+  const source = '前\n> - 項目\n> - 次\n後\n\n本文\n';
+  assert.ok(isEditableMarkdown(manager, schema, source));
+  const value = parsed(source);
+  const kept = value.content.find(node => node.type === 'protectedBlock');
+  assert.equal(kept?.attrs.raw, '> - 項目\n> - 次\n後');
+  value.content.at(-1).content[0].text = '本文と追記';
+  assert.equal(write(value), '前\n> - 項目\n> - 次\n後\n\n本文と追記');
+});
+
+test('a task list right after a paragraph keeps the separator the file used', () => {
+  for (const source of ['前\n- [ ] 未着手\n- [x] 完了\n\n後', '前\n\n\n- [ ] 未着手\n\n\n後']) {
+    assert.ok(isEditableMarkdown(manager, schema, `${source}\n`), source);
+    assert.equal(write(parsed(source)), source);
+  }
+});
+
+test('deleting the first line of a lazy continuation does not leave a line break that ends the item', () => {
+  const value = parsed('1. 一\n2. 二\n後');
+  const item = value.content[0].content[1].content[0];
+  item.content[0].text = item.content[0].text.replace('二', '');
+  const output = write(value);
+  assert.equal(output, '1. 一\n2. 後');
+  assert.equal(write(parsed(output)), output);
+});
+
+test('a file that ends in a blank line opens with an empty last line, which writes nothing', () => {
+  for (const [source, last] of [['本文\n\n', 'paragraph:'], ['```\nx\n```\n\n', 'paragraph:'], ['本文\n', 'paragraph:本文']]) {
+    const value = parsed(source);
+    const node = value.content.at(-1);
+    assert.equal(`${node.type}:${node.content?.[0]?.text ?? ''}`, last, source);
+    assert.equal(withFileStyle(write(value), fileStyle(source)), source);
+    assert.ok(isEditableMarkdown(manager, schema, source));
+  }
+});
+
+test('a table without outer pipes cut down to one column is still a table', () => {
+  const value = parsed('a | b\n---|---\n1 | 2');
+  for (const row of value.content[0].content) row.content.splice(1, 1);
+  const output = write(value);
+  assert.equal(output.split('\n')[1], '|---|');
+  const reread = parsed(output);
+  assert.equal(reread.content.length, 1, output);
+  assert.equal(reread.content[0].type, 'table', output);
+  assert.equal(reread.content[0].content.length, 2, output);
+});
+
+test('a row written without pipes that becomes the header row is written with them', () => {
+  for (const source of ['| a |\n| - |\nx', '| a | b |\n| - | - |\nx']) {
+    const value = parsed(source);
+    assert.equal(value.content[0].content[1].attrs.lazy, true, source);
+    value.content[0].content.shift();
+    const output = write(value);
+    const reread = parsed(output);
+    assert.equal(reread.content[0].type, 'table', output);
+    assert.equal(reread.content[0].content[0].content[0].content[0].content[0].text, 'x', output);
+  }
+});
+
+test('a list that starts at 0 lines up item 9 under its own marker', () => {
+  const source = Array.from({ length: 10 }, (_, index) => (index === 9 ? '9. j\n\n   k' : `${index}. x${index}`)).join('\n\n');
+  assert.equal(isEditableMarkdown(manager, schema, source), true);
+  const value = opened(source);
+  assert.equal(value.content[0].type, 'orderedList');
+  assert.equal(value.content[0].attrs.start, 0);
+  assert.equal(write(value), source);
+});
+
+test('the source blocks of a file the schema cannot hold are null instead of an error', async () => {
+  const { sourceBlocks } = await import('../src/markdown.mjs');
+  assert.equal(typeof sourceBlocks, 'function');
+  assert.deepEqual(sourceBlocks(manager, schema, '# a\n\nb'), ['# a', 'b']);
+  const broken = Object.assign(Object.create(manager), { parse: () => ({ type: 'doc', content: [{ type: 'noSuchNode' }] }) });
+  assert.equal(sourceBlocks(broken, schema, 'x'), null);
+  const throwing = Object.assign(Object.create(manager), { parse: () => { throw new Error('parse'); } });
+  assert.equal(sourceBlocks(throwing, schema, 'x'), null);
+});
+
+test('a quote that ends in a lazy line ends where the next block starts on a line of its own', () => {
+  for (const [source, raw] of [
+    ['> - a\n> - b\nc\n\nb', '> - a\n> - b\nc'],
+    ['> - a\n> - b\nc\n\nc', '> - a\n> - b\nc'],
+    ['> - a\n> - b\nc\n\n> - b', '> - a\n> - b\nc'],
+    ['> - a\n> - b\nc\n\nb\n\nc', '> - a\n> - b\nc'],
+    ['x\n\n> - a\n> - b\nc\n\n- b', '> - a\n> - b\nc'],
+  ]) {
+    const value = parsed(source);
+    const kept = value.content.find(node => node.type === 'protectedBlock');
+    assert.equal(kept?.attrs.raw, raw, source);
+    assert.equal(write(value), source, source);
+    assert.equal(isEditableMarkdown(manager, schema, source), true, source);
+  }
+});
+
+test('deleting the first block does not move the next block\'s separator to the top of the file', () => {
+  for (const [source, rest] of [['a\n\n\nb', 'b'], ['# a\nb', 'b'], ['a\n\n\n\n# b', '# b'], ['\n\na\n\n\nb', 'b']]) {
+    const value = parsed(source);
+    value.content.shift();
+    assert.equal(write(value), rest, source);
+  }
+  for (const source of ['\n\na', '\na\nb', '\n\n# a\n\nb']) assert.equal(write(parsed(source)), source, source);
+});
+
+test('a list item whose first paragraph has a line break indents the line after it', () => {
+  for (const source of ['1. a\\\n   b\n\n   c', '- a  \n  b\n\n  c', '10. a\\\n    b\n\n    c']) {
+    assert.equal(isEditableMarkdown(manager, schema, source), true, source);
+    const value = opened(source);
+    assert.match(value.content[0].type, /^(bullet|ordered)List$/, source);
+    assert.equal(write(value), source, source);
+  }
+});
+
+test('the source blocks of a document the schema builds but does not accept are null', async () => {
+  const { sourceBlocks } = await import('../src/markdown.mjs');
+  // A list item must start with a paragraph; this one starts with code, which still writes as Markdown.
+  const invalid = { type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'codeBlock', content: [text('x')] }] }] }] };
+  assert.throws(() => schema.nodeFromJSON(invalid).check());
+  const reading = parse => Object.assign(Object.create(manager), { parse });
+  assert.deepEqual(sourceBlocks(reading(source => manager.parse(source)), schema, '# a\n\nb'), ['# a', 'b']);
+  assert.equal(sourceBlocks(reading(() => invalid), schema, 'x'), null);
+});

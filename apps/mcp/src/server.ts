@@ -4,6 +4,8 @@
 // writes the ledger, and there is no tool to adopt or reject a proposal: that is for a person, in the editor's UI.
 // stdout belongs to the protocol; anything else goes to stderr.
 //   node apps/mcp/src/server.ts [--drafts-root dir] [--ledger dir] [--proposals dir] [--tasknotes dir] [--drafts-index file] [--github]
+import { stat } from 'node:fs/promises';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -19,7 +21,16 @@ const options: ServiceOptions = {
 };
 
 const text = (value: string) => ({ content: [{ type: 'text' as const, text: value }] });
-const failure = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: (e as Error).message }] });
+// A settings file can outlive its writing folder (moved, deleted, unmounted). The agent then hears that, not a file system code.
+async function explain(e: unknown): Promise<string> {
+  if (options.draftsRoot) return (e as Error).message;
+  let vault: string | null;
+  try { vault = loadSettings().vault; } catch { return (e as Error).message; }
+  if (!vault) return (e as Error).message;
+  const gone = await stat(vault).then(info => !info.isDirectory(), () => true);
+  return gone ? `Bragi's writing folder "${path.basename(vault)}" was not found. Open the Bragi app and choose the folder again.` : (e as Error).message;
+}
+const failure = async (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: await explain(e) }] });
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
 const server = new McpServer({ name: 'writing-local-editor', version: '0.1.0' });

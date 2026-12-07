@@ -349,10 +349,12 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     return response(res, 200, { paths: [path.relative(runDir, path.join(files.dir, markdownFile)), path.relative(runDir, path.join(files.dir, notesFile))] });
   }
   // The judgments in force for this article (the editor's margin): the same ones its review prompt carries, one short line each.
+  // With golden examples on (a list and a ledger), also the examples the prompt carries and the article's slug, which an example
+  // kept for "this article" is filed under.
   if (match[2] === 'active-judgments') {
     if (req.method !== 'GET') return response(res, 405, { error: 'Method not allowed' });
     const brief = await reviewOptions.briefFor(target);
-    return response(res, 200, { decisions: brief.items ?? [] });
+    return response(res, 200, { decisions: brief.items ?? [], ...(reviewOptions.examples() && { examples: brief.examples ?? [], draft: reviewOptions.slug }) });
   }
   if (match[2] === 'judgments') {
     const jo = reviewOptions.judgments;
@@ -475,6 +477,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     saveDraft: (target, state, baseRevision) => saveDraftIfCurrent(runDir, target, state, baseRevision),
     slug: slugOf(runDir),
     briefFor: target => judgmentBrief(ledgerDir, { draft: slugOf(runDir), medium: target.medium ?? null }).catch(() => ({ count: 0, text: '' })),
+    examples: () => Boolean(dashboard && ledgerDir),
     judgments: draftsRoot && ledgerDir && distill ? { draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), agent: distill, activity: activityLog } : null,
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });

@@ -363,6 +363,11 @@ test('GET /api/drafts/:id/active-judgments lists the decisions in force for the 
   try {
     const body = await (await t.api(t.r('/api/drafts/editing-v1/active-judgments'))).json();
     assert.deepEqual(body.decisions.map(d => [d.id, d.scope, d.statement]), [['D-2026-11-16-pages-q01', 'global', 'ページ番号を本文に書かない']]);
+    assert.deepEqual([body.examples, body.draft], [[], 'editing-sample']);
+    // A golden example kept for this article (under the slug the margin reported) is in force here, newest first with the rest.
+    const kept = await (await t.api('/api/examples', { method: 'POST', body: JSON.stringify({ before: '前の文。', after: '後の文。', why: '短く。', scope: 'draft', draft: body.draft }) })).json();
+    const after = await (await t.api(t.r('/api/drafts/editing-v1/active-judgments'))).json();
+    assert.deepEqual(after.examples, [{ id: kept.example.id, scope: 'draft', before: '前の文。', after: '後の文。', why: '短く。' }]);
   } finally { await t.close(); }
   const bare = await setup({ ledger: false });
   try { assert.deepEqual(await (await bare.api(bare.r('/api/drafts/editing-v1/active-judgments'))).json(), { decisions: [] }); } finally { await bare.close(); }

@@ -136,7 +136,7 @@ test('390px setup entry and agent step keep cards, descriptions, radios, and foo
   expect(backBox!.x + backBox!.width).toBeLessThanOrEqual(summaryBox!.x + 1);
 });
 
-test('390px hinted dashboard wraps hint below title so article title keeps readable width', async ({ page }) => {
+test('390px first-step card stacks its words over its one way in, with the close button inside the screen', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
@@ -144,24 +144,20 @@ test('390px hinted dashboard wraps hint below title so article title keeps reada
   await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  const hintedRow = page.locator('.q-row.q-hinted').first();
-  await expect(hintedRow).toBeVisible();
-
+  const card = page.locator('.dash-orient');
+  await expect(card).toBeVisible();
   await expectVisibleBoundsWithinViewport(page, 390, '.dash');
 
-  const titleBox = await hintedRow.locator('.q-title').boundingBox();
-  const hintBox = await hintedRow.locator('.q-hint').boundingBox();
-  const closeBox = await hintedRow.locator('.q-hint-close').boundingBox();
-  expect(titleBox).not.toBeNull();
-  expect(hintBox).not.toBeNull();
-  expect(closeBox).not.toBeNull();
-
-  expect(titleBox!.width).toBeGreaterThanOrEqual(200);
-  expect(titleBox!.height).toBeLessThanOrEqual(60);
-  expect(hintBox!.width).toBeGreaterThanOrEqual(200);
-  expect(hintBox!.x + hintBox!.width).toBeLessThanOrEqual(390);
-  expect(hintBox!.y).toBeGreaterThanOrEqual(titleBox!.y + titleBox!.height - 2);
+  const noteBox = await card.locator('.dash-orient-note').boundingBox();
+  const openBox = await card.getByRole('link', { name: '最近の記事を開く' }).boundingBox();
+  const closeBox = await card.getByRole('button', { name: '閉じる' }).boundingBox();
+  expect(noteBox!.width).toBeGreaterThanOrEqual(240);
+  expect(openBox!.y).toBeGreaterThanOrEqual(noteBox!.y + noteBox!.height - 2);
+  expect(openBox!.x + openBox!.width).toBeLessThanOrEqual(390);
   expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(390);
+  expect(closeBox!.width).toBeGreaterThanOrEqual(44);
+  // The rows under it keep their full width: the card is not squeezed into one of them.
+  expect((await page.locator('.q-row .q-title').first().boundingBox())!.width).toBeGreaterThanOrEqual(240);
 });
 
 test('390px editor keeps symmetric gutters and plus-layer inside viewport', async ({ page }) => {

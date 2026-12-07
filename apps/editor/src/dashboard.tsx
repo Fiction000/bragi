@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import './dashboard.css';
 import ActivityLog from './activity-log';
 import CandidateQueue from './candidates';
@@ -6,6 +6,7 @@ import { t, getLang, localeTag, tLabel, type MessageKey } from './i18n';
 import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
+import { EMPTY_QUERY, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusOf, type ListQuery, type SortKey } from './drafts-view';
 
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
 type Gate = { verdict: 'MERGE_OK' | 'NEEDS_AUTHOR' | 'MANUAL_CHECK' | 'BLOCKED'; headSha: string | null; stale: boolean; at: string; url: string | null };
@@ -14,6 +15,7 @@ type Run = { key: string; relPath: string; targets: { id: string; title: string;
 type Draft = {
   slug: string; title: string; medium: string | null; stage: string; stageLabel: string; waitingOn: 'agent' | 'author' | 'ci' | 'none';
   openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
+  updatedAt?: string; edited?: boolean; folder?: string;
 };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; limits: { files: boolean; deeper: boolean } };
 // plain: a folder of the writer's own files. `signature` then names the state of those files when the list was read.
@@ -21,6 +23,11 @@ type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; 
 const WATCH_MS = 1000;
 const HINT_KEY = 'bragi.hint.review.dismissed';
 const hintDismissed = () => { try { return localStorage.getItem(HINT_KEY) === '1'; } catch { return false; } };
+const SORT_KEY = 'bragi.drafts.sort';
+const savedSort = (): SortKey => { try { return localStorage.getItem(SORT_KEY) === 'name' ? 'name' : 'updated'; } catch { return 'updated'; } };
+// Below this many drafts the whole list fits in a glance, and search, folders and sort would only be furniture.
+const TOOLBAR_MIN = 8;
+const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 // The server's stage names and the default author come in Japanese; they read in the writer's language unless the settings changed them.
 const STAGE_KEYS = ['writing', 'awaiting-decision', 'awaiting-confirm', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'];
 const DEFAULT_AUTHOR = ja['dash.author'];
@@ -52,6 +59,26 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
   const [actionError, setActionError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [hint, setHint] = useState(!hintDismissed());
+  const [query, setQuery] = useState<ListQuery>(() => ({ ...EMPTY_QUERY, sort: savedSort() }));
+  // How many rows each section shows; a new search or filter starts every section from its first page again.
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const findRef = useRef<HTMLInputElement>(null);
+  const narrow = (patch: Partial<ListQuery>) => {
+    setQuery(q => ({ ...q, ...patch }));
+    if (patch.text !== undefined || patch.folder !== undefined || patch.status !== undefined) setLimits({});
+    if (patch.sort) try { localStorage.setItem(SORT_KEY, patch.sort); } catch { /* the order resets next time */ }
+  };
+  // `/` finds, as in most lists; it never steals a key from a field the writer is typing in.
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || !findRef.current || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      e.preventDefault();
+      findRef.current.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active]);
   const mounted = useRef(true);
   const reading = useRef<Promise<void> | null>(null);
   const readAgain = useRef(false);
@@ -125,32 +152,48 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
   const shown = scan.drafts.filter(d => !d.archived);
   const archivedList = scan.drafts.filter(d => d.archived).sort(byTitle);
   const live = shown.filter(d => d.stage !== 'published');
-  const published = shown.filter(d => d.stage === 'published').sort(byTitle);
-  const mine = live.filter(d => d.waitingOn === 'author').sort(byTitle);
-  const agents = live.filter(d => d.waitingOn === 'agent' || d.waitingOn === 'ci').sort((a, b) => AGENT_ORDER[a.waitingOn] - AGENT_ORDER[b.waitingOn] || byTitle(a, b));
-  const rest = live.filter(d => d.waitingOn === 'none').sort(byTitle);
+  const tools = shown.length >= TOOLBAR_MIN;
+  const folders = folderCounts(shown);
+  const states = scan.plain ? { editing: live.filter(d => statusOf(d) === 'editing').length, finished: live.filter(d => statusOf(d) === 'finished').length } : null;
+  const pills = Boolean(states && (states.editing > 0 || states.finished > 0));
+  const q: ListQuery = effectiveQuery(query, { toolbar: tools, folders, pills });
+  const narrowed = isNarrowed(q);
+  const pick = (items: Draft[]) => sortDrafts(items.filter(d => matches(d, q)), q.sort);
+  const published = pick(shown.filter(d => d.stage === 'published'));
+  const mine = pick(live.filter(d => d.waitingOn === 'author'));
+  const agents = pick(live.filter(d => d.waitingOn === 'agent' || d.waitingOn === 'ci')).sort((a, b) => AGENT_ORDER[a.waitingOn] - AGENT_ORDER[b.waitingOn]);
+  const rest = pick(live.filter(d => d.waitingOn === 'none'));
+  const found = mine.length + agents.length + rest.length + published.length;
   const author = scan.author === DEFAULT_AUTHOR ? t('dash.author') : scan.author;
   const stageText = (d: Draft) => {
     const key = `dash.stage.${d.stage}` as MessageKey;
     return STAGE_KEYS.includes(d.stage) && d.stageLabel === (ja[key] as string).replaceAll('{author}', scan.author) ? t(key, { author }) : d.stageLabel;
   };
-  const firstSlug = scan.scope?.kind && hint ? (mine[0] ?? agents[0] ?? rest[0])?.slug : undefined;
+  // The first-step card: until the writer has started on anything, it points at the article they touched last.
+  const started = scan.drafts.some(d => d.edited || d.stage === 'finished');
+  const newest = sortDrafts(live.filter(d => d.waitingOn === 'author' && openRun(d)), 'updated')[0];
+  const orient = scan.scope?.kind && hint && !started && newest ? newest : undefined;
+  const open = (href: string) => (e: MouseEvent) => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } };
+  const now = new Date();
   const row = (d: Draft) => {
     const run = openRun(d);
     const href = run ? `/r/${run.key}/` : undefined;
-    // In a plain folder the section already says writing or finished, so the second line is one short phrase, never a joined string.
-    const meta = scan.plain
-      ? [d.openDecisions != null && d.openDecisions > 0 ? t('dash.row.open', { n: d.openDecisions }) : t(d.stage === 'finished' ? 'dash.row.finished' : 'dash.row.writing')]
-      : [d.medium && tLabel('dash.medium', d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
-    const hinted = d.slug === firstSlug && href;
+    // A plain folder says only what tells rows apart: where the file is, when it moved, and a state worth reading. Untouched files say nothing more.
+    const state = scan.plain && (d.stage === 'finished' ? <span className="q-state q-state-finished">{t('dash.row.finished')}</span>
+      : d.openDecisions != null && d.openDecisions > 0 ? <span className="q-state q-state-open">{t('dash.row.open', { n: d.openDecisions })}</span>
+      : d.edited ? <span className="q-state q-state-editing">{t('dash.row.editing')}</span> : null);
+    const meta = scan.plain ? [] : [d.medium && tLabel('dash.medium', d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
     // A finished row in a plain folder already names its way back in (the resume link), which is its arrow.
     const resumable = scan.plain && d.stage === 'finished' && href;
-    return <li className={`q-row${hinted ? ' q-hinted' : ''}${href ? ' q-openable' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
+    return <li className={`q-row${href ? ' q-openable' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
       <div className="q-body">
-      <h3 className="q-title">{href ? <a className="open" href={href} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } }}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</h3>
+      <h3 className="q-title">{href ? <a className="open" href={href} onClick={open(href)}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</h3>
       <p className="q-meta">
-        <span className="q-meta-text" title={[d.reasons.join('\n'), d.dueFrom && t('dash.dueFrom', { source: d.dueFrom })].filter(Boolean).join('\n') || undefined}>{meta.join(t('sep'))}</span>
-        {d.openDecisions != null && d.openDecisions > 0 && <span className="badge" title={d.placeholders.length ? t('dash.placeholders', { items: d.placeholders.join(' / ') }) : undefined}>{t('dash.open', { n: d.openDecisions })}</span>}
+        {d.folder ? <span className="q-folder">{folderLabel(d.folder)}</span> : null}
+        {d.updatedAt && <time className="q-time" dateTime={d.updatedAt} title={t('dash.updatedTitle', { date: new Date(d.updatedAt).toLocaleString(localeTag()) })}>{relativeTime(d.updatedAt, now)}</time>}
+        {state}
+        {meta.length > 0 && <span className="q-meta-text" title={[d.reasons.join('\n'), d.dueFrom && t('dash.dueFrom', { source: d.dueFrom })].filter(Boolean).join('\n') || undefined}>{meta.join(t('sep'))}</span>}
+        {!scan.plain && d.openDecisions != null && d.openDecisions > 0 && <span className="badge" title={d.placeholders.length ? t('dash.placeholders', { items: d.placeholders.join(' / ') }) : undefined}>{t('dash.open', { n: d.openDecisions })}</span>}
         {d.overridden && <span className="badge">{t('dash.manual')}</span>}
         {d.source === 'manual' && <span className="badge" title={t('dash.handAddedTitle')}>{t('dash.handAdded')}</span>}
         {d.warnings.length > 0 && <span className="badge warn" title={d.warnings.join('\n')}>{t('dash.check')}</span>}
@@ -162,17 +205,55 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
         </span>)}
       </p>
       </div>
-      {resumable && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } }}>{t('dash.row.resume')}</a>}
-      {hinted && <div className="q-hint"><a href={href} onClick={e => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href!); } }}>{t('dash.hint.title')} ›</a><p>{t('dash.hint.note')}</p></div>}
-      {hinted && <button type="button" className="q-hint-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}>×</button>}
+      {resumable && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={open(href)}>{t('dash.row.resume')}</a>}
       <button type="button" className="q-archive" disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
       {href && !resumable && <span className="q-go" aria-hidden="true">→</span>}
     </li>;
   };
-  const section = (id: string, label: string, items: Draft[], empty?: string) => <section className={`q-section q-${id}`} aria-labelledby={`q-${id}`} data-section={id}>
+  // A long section opens on its first page; the rest is one press away, and a search always looks through all of it.
+  const page = (id: string, items: Draft[], stagger = false) => {
+    const limit = limits[id] ?? PAGE;
+    const left = items.length - limit;
+    return <>
+      <ul className={stagger ? 'stagger' : undefined}>{items.slice(0, limit).map(row)}</ul>
+      {left > 0 && <p className="q-more">
+        <button type="button" onClick={() => setLimits(l => ({ ...l, [id]: limit + PAGE }))}>{t('dash.more', { n: left })}</button>
+        <button type="button" className="q-more-all" onClick={() => setLimits(l => ({ ...l, [id]: Infinity }))}>{t('dash.moreAll')}</button>
+      </p>}
+    </>;
+  };
+  const section = (id: string, label: string, items: Draft[], empty?: string) => narrowed && !items.length ? null : <section className={`q-section q-${id}`} aria-labelledby={`q-${id}`} data-section={id}>
     <h2 id={`q-${id}`}>{label}<span className="q-count">{items.length}</span></h2>
-    {items.length ? <ul className="stagger">{items.map(row)}</ul> : empty && <p className="q-empty">{empty}</p>}
+    {items.length ? page(id, items, true) : empty && <p className="q-empty">{empty}</p>}
   </section>;
+  const clear = () => { narrow({ text: '', folder: null, status: 'all' }); findRef.current?.focus(); };
+  // Shown exactly when `q` can narrow anything, so a filter that is on always has its control and its reset on screen.
+  const toolbar: ReactNode = tools && <div className="dash-tools" role="search">
+    <label className="dash-find">
+      <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
+      <span className="sr-only">{t('dash.find.label')}</span>
+      <input ref={findRef} type="search" value={query.text} placeholder={t('dash.find.placeholder')} aria-keyshortcuts="/" autoComplete="off" spellCheck={false}
+        onChange={e => narrow({ text: e.target.value })}
+        onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); if (query.text) narrow({ text: '' }); else e.currentTarget.blur(); } }} />
+      {!query.text && <kbd className="dash-find-key" aria-hidden="true">/</kbd>}
+    </label>
+    {folders.length >= 2 && <label className="dash-folder">
+      <span className="sr-only">{t('dash.find.folder')}</span>
+      <select value={q.folder === null ? '*' : `f:${q.folder}`} onChange={e => narrow({ folder: e.target.value === '*' ? null : e.target.value.slice(2) })}>
+        <option value="*">{t('dash.find.allFolders', { n: shown.length })}</option>
+        {folders.map(f => <option key={f.folder} value={`f:${f.folder}`}>{t('dash.find.folderOption', { folder: folderLabel(f.folder), n: f.n })}</option>)}
+      </select>
+    </label>}
+    <div className="dash-seg dash-sort" role="group" aria-label={t('dash.find.sort')} data-on={query.sort}>
+      {(['updated', 'name'] as const).map(k => <button type="button" key={k} aria-pressed={query.sort === k} onClick={() => narrow({ sort: k })}>{t(`dash.sort.${k}`)}</button>)}
+    </div>
+    {states && pills && <div className="dash-status" role="group" aria-label={t('dash.status.label')}>
+      {(['all', 'editing', 'finished'] as const).map(k => <button type="button" key={k} aria-pressed={q.status === k} onClick={() => narrow({ status: k })}>
+        {t(`dash.status.${k}`)}{k !== 'all' && <span className="dash-status-n">{states[k]}</span>}
+      </button>)}
+    </div>}
+    {narrowed && <p className="dash-find-count" role="status">{t('dash.find.count', { n: found, total: shown.length })}</p>}
+  </div>;
   const loaded = new Date(scan.scannedAt);
   return <main className="dash">
     <div className="dash-head">
@@ -188,9 +269,25 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
     {last && !actionError && <p className="q-notice" role="status">
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
     </p>}
+    {orient && <section className="dash-orient" aria-labelledby="dash-orient-kicker">
+      <div className="dash-orient-text">
+        <p className="dash-orient-kicker" id="dash-orient-kicker">{t('dash.hint.kicker')}</p>
+        <p className="dash-orient-note">{t('dash.hint.note')}</p>
+      </div>
+      <div className="dash-orient-actions">
+        <a className="dash-orient-open" href={`/r/${openRun(orient).key}/`} onClick={open(`/r/${openRun(orient).key}/`)}>{t('dash.hint.title')}<span className="dash-orient-arrow" aria-hidden="true">→</span></a>
+        <a className="dash-orient-target" href={`/r/${openRun(orient).key}/`} onClick={open(`/r/${openRun(orient).key}/`)}>{t('dash.hint.target', { title: orient.title })}</a>
+        {onRescope && scan.scope && live.length >= PAGE && <button type="button" className="dash-orient-narrow" onClick={() => onRescope(rescopeOf(scan.scope!))}>{t('dash.hint.narrow')}</button>}
+      </div>
+      <button type="button" className="dash-orient-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}>×</button>
+    </section>}
     {candidates && scan.drafts.length > 0 && <CandidateQueue variant="banner" active={active} titles={Object.fromEntries(scan.drafts.map(d => [d.slug, d.title]))} onChanged={onJudgmentsChanged} />}
+    {toolbar}
     {scan.drafts.length === 0 ? <p className="dash-empty">{t('dash.emptyRoot', { root: scan.root })}</p> : <>
-      {live.length === 0 ? <p className="dash-empty">{t(archivedList.length ? 'dash.emptyLive' : 'dash.emptyAll')}</p> : scan.plain ? <>
+      {narrowed && found === 0 ? <div className="dash-nomatch" role="status">
+        <p>{t('dash.find.none')}</p>
+        <button type="button" onClick={clear}>{t('dash.find.clear')}</button>
+      </div> : live.length === 0 ? <p className="dash-empty">{t(archivedList.length ? 'dash.emptyLive' : 'dash.emptyAll')}</p> : scan.plain ? <>
         {section('writing', t('dash.sectionWriting'), mine, t('dash.sectionEmpty'))}
         {rest.length > 0 && section('finished', t('dash.sectionFinished'), rest)}
       </> : <>
@@ -198,10 +295,10 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
         {agents.length > 0 && section('agents', t('dash.sectionAgents'), agents)}
         {rest.length > 0 && section('rest', t('dash.sectionRest'), rest)}
       </>}
-      {published.length > 0 && <section className="q-section q-published" data-section="published">
+      {published.length > 0 && !(narrowed && found === 0) && <section className="q-section q-published" data-section="published">
         <h2><button type="button" className="q-fold" aria-expanded={showPublished} onClick={() => setShowPublished(v => !v)}>{t('dash.published', { n: published.length })}<span className="q-chevron" aria-hidden="true" /></button></h2>
         {showPublished && <>
-          <ul>{published.map(row)}</ul>
+          {page('published', published)}
           <p className="q-bulk"><button type="button" className="q-archive" disabled={busy} onClick={() => void setArchived(published.map(d => d.slug), true, t('dash.published', { n: published.length }))}>{t('dash.archivePublished')}</button></p>
         </>}
       </section>}
@@ -223,6 +320,8 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
 // Cmd/Ctrl/Shift/Alt or a non-primary click keeps the browser's own link behavior (new tab, new window).
 const newTab = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) => e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 
+const rescopeOf = (scope: ScanScope): RescopeScope => ({ kind: scope.kind!, folders: scope.folders ?? [], ...(scope.frontmatter ? { frontmatter: scope.frontmatter } : {}) });
+
 // What the list holds, in a line, with the way to change it. The range is the writer's own choice, so it is always said.
 function ScopeLine({ scope, onRescope }: { scope: ScanScope; onRescope?: (scope: RescopeScope) => void }) {
   const raw = scope.folders ?? [];
@@ -232,5 +331,5 @@ function ScopeLine({ scope, onRescope }: { scope: ScanScope; onRescope?: (scope:
   const folders = raw.map(f => (f === '' ? t('dash.scope.top') : f));
   const list = folderSub ?? (folders.length > 2 ? t('dash.scope.more', { first: folders[0], n: folders.length - 1 }) : folders.join(t('sep')));
   const where = (folderSub || (named && folders.length)) ? t('dash.scope.line', { root: scope.root, folders: list, n: scope.count }) : t('dash.scope.whole', { root: scope.root, n: scope.count });
-  return <p className="dash-scope">{where}{scope.frontmatter && t('dash.scope.fm', scope.frontmatter)}{onRescope && <button type="button" className="dash-scope-change" onClick={() => onRescope({ kind: scope.kind!, folders: raw, ...(scope.frontmatter ? { frontmatter: scope.frontmatter } : {}) })}>{t('dash.scope.change')}</button>}</p>;
+  return <p className="dash-scope">{where}{scope.frontmatter && t('dash.scope.fm', scope.frontmatter)}{onRescope && <button type="button" className="dash-scope-change" onClick={() => onRescope(rescopeOf(scope))}>{t('dash.scope.change')}</button>}</p>;
 }

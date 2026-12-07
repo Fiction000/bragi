@@ -11,7 +11,7 @@ import { handleEditsApi } from './edits.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
-import { checkOrigin, isLatestVersion, originPath, plainDrafts, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
+import { checkOrigin, isLatestVersion, originPath, placeDrafts, plainDrafts, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
 import { commitFile } from './git.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
 import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, savedFolderProblem, setupFacts } from './setup.mjs';
@@ -373,9 +373,9 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
 
 // The list hides the runs of files that are gone or out of range (nothing is deleted); the answer also says what the range
 // holds and whether a limit cut it, so the screen never shows a short list without saying so.
-function withScope(scan, scope, listing, root) {
+async function withScope(scan, scope, listing, root) {
   const slugs = new Set(listing.files.map(slugFor));
-  return { ...scan, drafts: plainDrafts(scan.drafts.filter(d => slugs.has(d.slug))), plain: true, scope: { kind: scope?.kind ?? null, folders: scope?.folders ?? null, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}), root: path.basename(root), count: listing.files.length, limits: listing.limits } };
+  return { ...scan, drafts: await placeDrafts(root, plainDrafts(scan.drafts.filter(d => slugs.has(d.slug))), listing.files), plain: true, scope: { kind: scope?.kind ?? null, folders: scope?.folders ?? null, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}), root: path.basename(root), count: listing.files.length, limits: listing.limits } };
 }
 
 async function serveStatic(res, pathname) {
@@ -570,7 +570,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (plainRoot) { listing = await syncWorkspace(plainRoot, scope); runsCache = { at: 0, runs: [] }; keyed.clear(); }
         try {
           const scan = await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex });
-          return response(res, 200, listing ? { ...withScope(scan, scope, listing, plainRoot), signature } : scan);
+          return response(res, 200, listing ? { ...(await withScope(scan, scope, listing, plainRoot)), signature } : scan);
         } catch (error) { if (await leftForSetup(res)) return; return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
       }
       // What an open plain list asks every second: has any file been added, removed or written since it was read?

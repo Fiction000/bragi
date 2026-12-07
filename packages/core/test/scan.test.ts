@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { buildQuery, ciOf, dueFromNotes, decodeRunKey, deriveStage, findPlaceholders, gateOf, listEditorRuns, loadTaskNotes, matchPrsByBranch, parseResponse, parseTaskNote, prCandidates, reportQuestionIds, reportStatus, resolveRecord, scanDrafts, scanResultSchema, slugBase, unresolvedReviews, type GithubClient, type PrInfo, type RawPr, type StageFacts } from '../src/index.ts';
@@ -389,4 +389,37 @@ test('editor runs: each scanned run has a key that decodes to its folder under t
 
 test('a missing root is an error the caller can report, not an empty list', async () => {
   await assert.rejects(scanDrafts(path.join(fixture, 'nope')), /ENOENT/);
+});
+
+test('updatedAt and edited: the newest write to the article or its editor state, and edited only while unfinished work is saved', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-upd-'));
+  try {
+    const root = path.join(tmp, 'drafts');
+    const article = path.join(root, 'a');
+    await mkdir(article, { recursive: true });
+    await writeFile(path.join(article, 'brief.md'), '# a\n');
+    await writeFile(path.join(article, 'editor-targets.json'), JSON.stringify({ targets: [{ id: 'text', title: 'A', source: 'brief.md' }] }));
+    const old = new Date('2026-01-02T03:04:05Z');
+    await utimes(path.join(article, 'brief.md'), old, old);
+    let a = bySlug(await scanDrafts(root, { indexFile: null })).a;
+    assert.equal(a.updatedAt, old.toISOString());
+    assert.equal(a.edited, false);
+    assert.equal(a.editorRuns[0].targets[0].editedAt, undefined);
+
+    const editor = path.join(article, '05_final', 'editor', 'text', 'reviews');
+    await mkdir(editor, { recursive: true });
+    await writeFile(path.join(editor, `${'0'.repeat(32)}.json`), '{}');
+    const later = new Date('2026-03-04T05:06:07Z');
+    await utimes(path.join(editor, `${'0'.repeat(32)}.json`), later, later);
+    a = bySlug(await scanDrafts(root, { indexFile: null })).a;
+    assert.equal(a.updatedAt, later.toISOString());
+    assert.equal(a.editorRuns[0].targets[0].editedAt, later.toISOString());
+    assert.equal(a.edited, true);
+
+    await writeFile(path.join(article, '05_final', 'editor', 'text', 'finished.json'), '{}');
+    a = bySlug(await scanDrafts(root, { indexFile: null })).a;
+    assert.equal(a.edited, false, 'a finished target is not in-progress work');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 });

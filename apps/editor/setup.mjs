@@ -174,6 +174,9 @@ export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja
   if ((await listMarkdown(root)).length === 0) {
     for (const article of articles) { await atomicWrite(path.join(root, article.name), article.text); samples.push(article.name); sample ??= article.name; }
   }
+  // The list puts the newest file first, so each sample written here is dated a second before the one before it: the welcome reads first.
+  const at = Date.now();
+  for (const [i, name] of samples.entries()) await fs.utimes(path.join(root, name), new Date(at - i * 1000), new Date(at - i * 1000)).catch(() => {});
   const settings = { ...(await keptSettings(configFile)), layout: 'plain', vault: root, ...LAYOUT, agent, ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}), ...(scope ? { scope } : {}), ...(git ? { git } : {}) };
   await fs.mkdir(path.dirname(configFile), { recursive: true });
   await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');

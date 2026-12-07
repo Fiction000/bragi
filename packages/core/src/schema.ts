@@ -77,7 +77,7 @@ export const editorRunSchema = z.object({
   /** Opaque, URL-safe id of the run folder, derived from its path under the root. Only scanned runs have one. */
   key: z.string().regex(/^[A-Za-z0-9_-]+$/),
   relPath: z.string(),
-  targets: z.array(z.object({ id: z.string(), title: z.string(), medium: z.string().nullable(), finished: z.boolean(), placeholders: z.array(z.string()), agentRevision: z.boolean().optional(), verified: z.boolean().optional(), version: z.string().optional() })),
+  targets: z.array(z.object({ id: z.string(), title: z.string(), medium: z.string().nullable(), finished: z.boolean(), placeholders: z.array(z.string()), agentRevision: z.boolean().optional(), verified: z.boolean().optional(), version: z.string().optional(), editedAt: z.string().optional() })),
 });
 export type EditorRun = z.infer<typeof editorRunSchema>;
 
@@ -105,6 +105,12 @@ export const draftSchema = z.object({
   archived: z.boolean(),
   /** One line per step of the derivation, so a wrong stage can be traced. */
   reasons: z.array(z.string()),
+  /** The last write to the article's files or to its editor state (ISO). Absent when nothing could be read. */
+  updatedAt: z.string().optional(),
+  /** An unfinished editor target holds the writer's edits or a review: work started in Bragi, not just a file on disk. */
+  edited: z.boolean().optional(),
+  /** Where the article sits inside the writer's folder, forward slashes, "" at the top. Only a plain folder has one. */
+  folder: z.string().optional(),
   warnings: z.array(z.string()),
 });
 export type Draft = z.infer<typeof draftSchema>;

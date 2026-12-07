@@ -263,7 +263,7 @@
   border-radius: inherit;
 }
 
-.q-row :is(a:not(.open), button, .q-meta-text, .q-hint) {
+.q-row :is(a:not(.open), button, .q-meta-text) {
   position: relative;
   z-index: 1;
 }
@@ -513,11 +513,6 @@
   }
 
   .dash-foot > p {
-    display: none;
-  }
-
-  /* The hint wraps under the title on a phone; its own link is the way in, so the arrow would sit alone on a line. */
-  .q-hinted .q-go {
     display: none;
   }
 
@@ -1160,80 +1155,7 @@
   }
 }
 
-/* First-launch hint on the first row, and scope summary line. */
-.q-hinted {
-  background: var(--paper-hover);
-  margin: 0 calc(-1 * var(--space-3));
-  padding-left: var(--space-3);
-  padding-right: var(--space-3);
-  align-items: center;
-}
-
-.q-hint {
-  flex: none;
-  max-width: 320px;
-  text-align: right;
-  font: var(--text-sm)/1.5 var(--font-sans);
-}
-
-.q-hint a {
-  color: var(--ink);
-  font-weight: 500;
-}
-
-.q-hint p {
-  margin: 0;
-  color: var(--ink-muted);
-  font-size: var(--text-xs);
-}
-
-.dash button.q-hint-close {
-  flex: none;
-  padding: 0 var(--space-1);
-  border: 0;
-  background: none;
-  color: var(--ink-muted);
-  font: var(--text-base)/1.5 var(--font-sans);
-  cursor: pointer;
-}
-
-@media (max-width: 760px) {
-  .q-row.q-hinted {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-2) var(--space-3);
-    align-items: start;
-  }
-
-  .q-row.q-hinted .q-body {
-    grid-column: 1;
-    grid-row: 1;
-    min-width: 0;
-  }
-
-  .q-row.q-hinted .q-archive {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: end;
-  }
-
-  .q-row.q-hinted .q-hint {
-    grid-column: 1;
-    grid-row: 2;
-    max-width: none;
-    text-align: left;
-    min-width: 0;
-  }
-
-  .q-row.q-hinted .q-hint-close {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: end;
-    min-width: 44px;
-    min-height: 44px;
-  }
-}
-
+/* Scope summary line. */
 .dash-scope {
   margin: var(--space-5) 0 0;
   color: var(--ink-muted);
@@ -1275,5 +1197,533 @@
 @media (max-width: 640px) {
   .dash a.q-resume {
     display: none;
+  }
+}
+
+/* The first-step card: one sentence of orientation and one way in, above the list instead of on an arbitrary row. */
+.dash-orient {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+  margin: 0 0 var(--space-5);
+  padding: var(--space-4) calc(var(--space-6) + var(--space-2)) var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent-mark);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  animation: rise-in 240ms var(--ease-out) backwards;
+}
+
+.dash-orient-kicker {
+  margin: 0 0 var(--space-1);
+  color: var(--accent-text);
+  font: 500 var(--text-xs)/1.5 var(--font-sans);
+  letter-spacing: 0.04em;
+}
+
+.dash-orient-note {
+  margin: 0;
+  max-width: 38em;
+  word-break: auto-phrase;
+  color: var(--ink);
+  font: 400 15px/1.75 var(--font-serif);
+}
+
+.dash-orient-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.dash a.dash-orient-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--ink-inverse);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
+}
+
+.dash a.dash-orient-open:hover {
+  background: var(--accent-hover);
+  text-decoration: none;
+}
+
+.dash a.dash-orient-open:active {
+  scale: 0.98;
+}
+
+.dash a.dash-orient-open:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.dash-orient-arrow {
+  transition: translate var(--dur-fast) var(--ease-out);
+}
+
+.dash-orient-open:hover .dash-orient-arrow {
+  translate: 3px 0;
+}
+
+.dash a.dash-orient-target {
+  max-width: 280px;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash a.dash-orient-target:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+}
+
+.dash a.dash-orient-target:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.dash button.dash-orient-narrow {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.dash button.dash-orient-narrow:hover {
+  color: var(--ink);
+}
+
+.dash button.dash-orient-close {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  font: var(--text-base)/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.dash button.dash-orient-close:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.dash button.dash-orient-close:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+/* The list's own tools: find, folder, order, state. One quiet line; nothing here moves the rows until it is used. */
+.dash-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-5);
+}
+
+.dash-find {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 420px;
+}
+
+.dash-find-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.dash-find input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 34px 0 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--text-sm)/1 var(--font-sans);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.dash-find input::placeholder {
+  color: var(--ink-muted);
+}
+
+.dash-find input:hover {
+  border-color: var(--rule);
+}
+
+.dash-find input:focus-visible {
+  border-color: var(--accent-mark);
+  outline: 1px solid var(--accent-mark);
+  outline-offset: 0;
+}
+
+.dash-find-key {
+  position: absolute;
+  right: 9px;
+  min-width: 18px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+  font: 11px/1.4 var(--font-mono, ui-monospace, monospace);
+  text-align: center;
+  pointer-events: none;
+}
+
+.dash-folder {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  max-width: 260px;
+}
+
+.dash-folder::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 6px;
+  height: 6px;
+  margin-top: -5px;
+  border-right: 1.3px solid var(--ink-muted);
+  border-bottom: 1.3px solid var(--ink-muted);
+  rotate: 45deg;
+  pointer-events: none;
+}
+
+.dash-folder select {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 32px 0 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--text-sm)/1 var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  appearance: none;
+  cursor: pointer;
+}
+
+.dash-folder select:hover {
+  border-color: var(--rule);
+}
+
+.dash-folder select:focus-visible {
+  border-color: var(--accent-mark);
+  outline: 1px solid var(--accent-mark);
+  outline-offset: 0;
+}
+
+/* Two equal halves and one tile that slides between them. */
+.dash-seg {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  flex: none;
+  height: 36px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--sunken);
+}
+
+.dash-seg::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+  transition: translate var(--dur-mid) var(--ease-out);
+}
+
+.dash-seg[data-on="name"]::before {
+  translate: 100% 0;
+}
+
+.dash .dash-seg button {
+  position: relative;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  font: var(--text-sm)/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.dash .dash-seg button[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.dash .dash-seg button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.dash-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.dash .dash-status button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.dash .dash-status button:hover {
+  border-color: var(--rule);
+  color: var(--ink);
+}
+
+.dash .dash-status button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--ink-inverse);
+}
+
+.dash .dash-status button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.dash-status-n {
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-find-count {
+  margin: 0 0 0 auto;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dash-nomatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6) 0;
+  border-top: 1px solid var(--border-strong);
+  color: var(--ink-muted);
+  font: var(--text-sm)/1.6 var(--font-sans);
+}
+
+.dash-nomatch p {
+  margin: 0;
+}
+
+/* Row metadata in a plain folder: where, when, and a state only when it says something. */
+.q-folder {
+  max-width: 260px;
+  overflow: hidden;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--ink-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.q-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.q-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.q-state::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rule);
+}
+
+.q-state-editing {
+  color: var(--accent-text);
+}
+
+.q-state-editing::before,
+.q-state-open::before {
+  background: var(--accent-mark);
+}
+
+.q-state-open {
+  color: var(--ink);
+}
+
+.q-state-finished {
+  color: var(--ink);
+}
+
+.q-state-finished::before {
+  width: 7px;
+  height: 4px;
+  margin-top: -3px;
+  border-left: 1.4px solid currentColor;
+  border-bottom: 1.4px solid currentColor;
+  border-radius: 0;
+  background: none;
+  rotate: -45deg;
+}
+
+/* The rest of a long section, one press away. */
+.q-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: var(--space-4) 0 0;
+}
+
+.dash .q-more button,
+.dash .dash-nomatch button {
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--text-sm)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
+}
+
+.dash .q-more button:hover,
+.dash .dash-nomatch button:hover {
+  border-color: var(--rule);
+}
+
+.dash .q-more button:active,
+.dash .dash-nomatch button:active {
+  scale: 0.98;
+}
+
+.dash .q-more button.q-more-all {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+}
+
+.dash .q-more button.q-more-all:hover {
+  color: var(--ink);
+}
+
+.dash :is(.q-more, .dash-nomatch) button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+@media (max-width: 760px) {
+  .dash-orient {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-4) var(--space-6) var(--space-4) var(--space-4);
+  }
+
+  .dash-orient-actions {
+    align-items: flex-start;
+  }
+
+  .dash a.dash-orient-target {
+    max-width: 100%;
+  }
+
+  .dash button.dash-orient-close {
+    top: var(--space-1);
+    right: var(--space-1);
+    width: 44px;
+    height: 44px;
+  }
+
+  .dash-find {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .dash-find-key {
+    display: none;
+  }
+
+  .dash-folder {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  .dash-find-count {
+    margin-left: 0;
   }
 }

@@ -60,6 +60,33 @@ async function targetText(runDir: string, id: string, source: string | undefined
   }
 }
 
+/** The newest write the editor made for one target (draft text, notes, suggestions, reviews, the finish record), or null. */
+async function editorWrittenMs(dir: string): Promise<number | null> {
+  let newest: number | null = null;
+  for (const sub of [dir, path.join(dir, 'reviews')]) {
+    let names: string[];
+    try {
+      names = await fs.readdir(sub);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const stat = await fs.stat(path.join(sub, name)).catch(() => null);
+      if (stat?.isFile()) newest = Math.max(newest ?? 0, stat.mtimeMs);
+    }
+  }
+  return newest;
+}
+
+const newestMs = async (files: string[]) => {
+  let newest: number | null = null;
+  for (const file of files) {
+    const stat = await fs.stat(file).catch(() => null);
+    if (stat) newest = Math.max(newest ?? 0, stat.mtimeMs);
+  }
+  return newest;
+};
+
 async function findEditorRuns(root: string, articleDir: string, depth = 0): Promise<EditorRun[]> {
   const runs: EditorRun[] = [];
   const listing = await readText(path.join(articleDir, 'editor-targets.json'));
@@ -74,6 +101,7 @@ async function findEditorRuns(root: string, articleDir: string, depth = 0): Prom
       const relPath = path.relative(root, articleDir).split(path.sep).join('/');
       const targets = [];
       for (const t of parsed.data.targets) {
+        const editedMs = await editorWrittenMs(path.join(articleDir, '05_final', 'editor', t.id));
         targets.push({
           id: t.id,
           title: t.title,
@@ -81,6 +109,7 @@ async function findEditorRuns(root: string, articleDir: string, depth = 0): Prom
           finished: await exists(path.join(articleDir, '05_final', 'editor', t.id, 'finished.json')),
           placeholders: findPlaceholders(await targetText(articleDir, t.id, t.source), loadSettings().author),
           ...(t.agentRevision === true ? { agentRevision: true, verified: t.verified === true, ...(typeof t.version === 'string' ? { version: t.version } : {}) } : {}),
+          ...(editedMs !== null ? { editedAt: new Date(editedMs).toISOString() } : {}),
         });
       }
       runs.push({ key: encodeRunKey(relPath), relPath, targets });
@@ -293,6 +322,9 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
     }
 
     const first = m.editorRuns[0]?.targets[0];
+    const targets = m.editorRuns.flatMap((r) => r.targets);
+    const editedMs = targets.map((t) => (Date.parse(t.editedAt ?? '') || 0));
+    const updatedMs = Math.max(0, (await newestMs(m.files)) ?? 0, ...editedMs);
     drafts.push(draftSchema.parse({
       slug: m.slug,
       title: m.title ?? first?.title ?? m.slug,
@@ -312,6 +344,8 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       archived: m.archived,
       reasons: result.reasons,
       warnings: [...warnings, ...result.warnings],
+      ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}),
+      edited: targets.some((t) => !t.finished && t.editedAt !== undefined),
     }));
   }
   return scanResultSchema.parse({ root, author, scannedAt: now.toISOString(), drafts, skippedFiles, warnings: scanWarnings, github: githubStatus });

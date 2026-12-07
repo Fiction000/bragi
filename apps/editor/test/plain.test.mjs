@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, stat, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, stat, realpath, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
-import { serialized, listMarkdown, originPath, slugFor, syncWorkspace } from '../plain.mjs';
+import { placeDrafts, serialized, listMarkdown, originPath, slugFor, syncWorkspace } from '../plain.mjs';
 
 const FRONT = '---\ntags: [a]\ncreated: 2026-12-04\n---\n\n';
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
@@ -339,5 +339,40 @@ test('an origin that resolves into .bragi is refused', { skip: process.platform 
     await writeFile(path.join(root, '.bragi', 'x.md'), '# x\n');
     await symlink(path.join(root, '.bragi', 'x.md'), path.join(root, 'in.md'));
     await assert.rejects(originPath(root, 'in.md'), /outside/);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('the list says where each file sits and when it last changed, never an absolute path, and edited once Bragi holds a save', async () => {
+  const { tmp, root } = await workspace({ 'top.md': '# Top\n', 'Blog/a.md': '# A\n', 'Agent/Notes/b.md': '# B\n' });
+  const { api, close } = await serve(root);
+  try {
+    const stamp = (rel, iso) => utimes(path.join(root, rel), new Date(iso), new Date(iso));
+    await stamp('top.md', '2026-01-01T00:00:00Z');
+    await stamp('Blog/a.md', '2026-03-01T00:00:00Z');
+    await stamp('Agent/Notes/b.md', '2026-02-01T00:00:00Z');
+    const read = async () => Object.fromEntries((await (await api('/api/dashboard')).json()).drafts.map(d => [d.title, d]));
+    let by = await read();
+    assert.deepEqual(['Top', 'A', 'B'].map(t => by[t].folder), ['', 'Blog', 'Agent/Notes']);
+    assert.deepEqual(['Top', 'A', 'B'].map(t => by[t].updatedAt), ['2026-01-01T00:00:00.000Z', '2026-03-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z'], 'the writer\'s file, not the snapshot taken at sync');
+    assert.deepEqual(['Top', 'A', 'B'].map(t => by[t].edited), [false, false, false]);
+    for (const d of Object.values(by)) assert.ok(!d.folder.includes(root) && !path.isAbsolute(d.folder));
+
+    const base = `/r/${runKey(`${slugFor('top.md')}/v1`)}`;
+    const draft = await (await api(`${base}/api/drafts/text`)).json();
+    const put = await api(`${base}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown: '# Top\n\nedited\n', notes: [] }, baseRevision: draft.revision }) });
+    assert.equal(put.status, 200);
+    by = await read();
+    assert.equal(by.Top.edited, true);
+    assert.ok(Date.parse(by.Top.updatedAt) > Date.parse('2026-03-01T00:00:00Z'), 'a save in Bragi moves the article to the top of the newest-first order');
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a malformed editedAt never turns the time into NaN: the writer\'s file time still dates the draft', async () => {
+  const { tmp, root } = await workspace({ 'a.md': '# A\n' });
+  try {
+    await utimes(path.join(root, 'a.md'), new Date('2026-05-01T00:00:00Z'), new Date('2026-05-01T00:00:00Z'));
+    const draft = { slug: slugFor('a.md'), editorRuns: [{ targets: [{ finished: false, editedAt: 'not a date' }] }] };
+    const [placed] = await placeDrafts(root, [draft], ['a.md']);
+    assert.equal(placed.updatedAt, '2026-05-01T00:00:00.000Z');
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });

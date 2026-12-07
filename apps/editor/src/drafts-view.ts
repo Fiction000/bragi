@@ -1,0 +1,76 @@
+// How the drafts list narrows, orders and dates its rows. Pure, so a 500-file folder and a two-file sample read the same way.
+import { t, localeTag, getLang } from './i18n.ts';
+
+export type SortKey = 'updated' | 'name';
+/** all: every row. editing: work started in Bragi and not finished. finished: finalized. */
+export type StatusFilter = 'all' | 'editing' | 'finished';
+export type ListQuery = { text: string; folder: string | null; sort: SortKey; status: StatusFilter };
+export const EMPTY_QUERY: ListQuery = { text: '', folder: null, sort: 'updated', status: 'all' };
+
+export type Listed = { slug: string; title: string; stage: string; folder?: string; updatedAt?: string; edited?: boolean };
+
+export const PAGE = 40;
+
+const collator = () => new Intl.Collator(getLang(), { numeric: true, sensitivity: 'base' });
+const updatedMs = (d: Listed) => (d.updatedAt ? Date.parse(d.updatedAt) || 0 : 0);
+
+/** Newest first, or by name; ties fall back to the title and then the slug, so the order never shuffles between reads. */
+export function sortDrafts<T extends Listed>(drafts: readonly T[], sort: SortKey): T[] {
+  const c = collator();
+  const byName = (a: T, b: T) => c.compare(a.title, b.title) || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
+  return [...drafts].sort(sort === 'updated' ? (a, b) => updatedMs(b) - updatedMs(a) || byName(a, b) : byName);
+}
+
+export const statusOf = (d: Listed): Exclude<StatusFilter, 'all'> | 'untouched' => (d.stage === 'finished' ? 'finished' : d.edited ? 'editing' : 'untouched');
+
+const fold = (s: string) => s.normalize('NFKC').toLowerCase();
+
+/** Every word of the search must appear in the title, the folder or the slug. */
+export function matches(d: Listed, q: ListQuery): boolean {
+  if (q.folder !== null && (d.folder ?? '') !== q.folder) return false;
+  if (q.status !== 'all' && statusOf(d) !== q.status) return false;
+  const words = fold(q.text).split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const hay = fold(`${d.title}\n${d.folder ?? ''}\n${d.slug}`);
+  return words.every(w => hay.includes(w));
+}
+
+/**
+ * The query the list actually applies. A filter holds only while its control is on screen: no toolbar, no filters; a folder
+ * that no longer holds a shown draft, or a state with no pills, falls back to all. The sort survives only with the toolbar.
+ */
+export function effectiveQuery(query: ListQuery, on: { toolbar: boolean; folders: readonly { folder: string }[]; pills: boolean }): ListQuery {
+  if (!on.toolbar) return EMPTY_QUERY;
+  const folder = query.folder !== null && on.folders.length >= 2 && on.folders.some(f => f.folder === query.folder) ? query.folder : null;
+  return { ...query, folder, status: on.pills ? query.status : 'all' };
+}
+
+export const isNarrowed = (q: ListQuery) => q.text.trim() !== '' || q.folder !== null || q.status !== 'all';
+
+/** The folders the rows sit in, with how many each holds, in name order (the top of the folder first). */
+export function folderCounts(drafts: readonly Listed[]): { folder: string; n: number }[] {
+  const counts = new Map<string, number>();
+  for (const d of drafts) if (d.folder !== undefined) counts.set(d.folder, (counts.get(d.folder) ?? 0) + 1);
+  const c = collator();
+  return [...counts].map(([folder, n]) => ({ folder, n })).sort((a, b) => (a.folder === '' ? -1 : b.folder === '' ? 1 : c.compare(a.folder, b.folder)));
+}
+
+/** A folder path as the writer reads it: `Agent / Notes`, never a path with slashes jammed together. */
+export const folderLabel = (folder: string) => (folder === '' ? t('dash.find.top') : folder.split('/').join(' / '));
+
+/** just now, 12 min ago, 3 hours ago, yesterday, Dec 5, Oct 2025: the same steps in each language. */
+export function relativeTime(iso: string | undefined, now: Date = new Date()): string {
+  if (!iso) return '';
+  const then = new Date(iso);
+  const ms = now.getTime() - then.getTime();
+  if (Number.isNaN(ms)) return '';
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return t('dash.ago.now');
+  if (min < 60) return t('dash.ago.min', { n: min });
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((startOfDay(now) - startOfDay(then)) / 86_400_000);
+  if (days <= 0) return t('dash.ago.hour', { n: Math.max(1, Math.floor(min / 60)) });
+  if (days === 1) return t('dash.ago.yesterday');
+  const options: Intl.DateTimeFormatOptions = then.getFullYear() === now.getFullYear() ? { month: getLang() === 'ja' ? 'long' : 'short', day: 'numeric' } : { year: 'numeric', month: getLang() === 'ja' ? 'long' : 'short' };
+  return then.toLocaleDateString(localeTag(), options);
+}

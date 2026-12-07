@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, promises as fs, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, promises as fs, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,9 +14,9 @@ import { createActivityLog } from './activity.mjs';
 import { checkOrigin, isLatestVersion, originPath, plainDrafts, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
 import { commitFile } from './git.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
-import { agentStatus, applyAgent, applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, setupFacts } from './setup.mjs';
+import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, savedFolderProblem, setupFacts } from './setup.mjs';
 import { distillFromEnv, judgmentsProposalsDir, readJudgments, startDistill } from './judgments.mjs';
-import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
+import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4317);
@@ -399,7 +399,7 @@ async function serveStatic(res, pathname) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   if (webhookUrl) webhookUrl = validateWebhookUrl(webhookUrl);
@@ -444,6 +444,17 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     const dir = await fs.realpath(found.dir);
     if (!keyed.has(dir)) keyed.set(dir, loadTargets(dir, plainRoot).catch(error => { keyed.delete(dir); throw error; }));
     return { dir, targets: await keyed.get(dir), runId: key };
+  };
+  // The writing folder went away while the app ran (moved, deleted, unmounted): back to the welcome screen, which says so.
+  const leftForSetup = async (res) => {
+    const gone = setup && dashboard && plainRoot ? await savedFolderProblem(plainRoot) : null;
+    if (!gone) return false;
+    missingFolder = gone;
+    dashboard = false;
+    plainRoot = null; scope = null; git = null; draftsRoot = undefined; ledgerDir = null; proposalsDir = null;
+    runsCache = { at: 0, runs: [] }; keyed.clear();
+    response(res, 409, { error: 'Setup needed', code: 'missingFolder', missingFolder });
+    return true;
   };
   const server = http.createServer(async (req, res) => {
     // After close(), each answer ends its connection: a list asking every second would otherwise keep the server open.
@@ -495,7 +506,11 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       }
       if (rawPath === '/api/setup') {
         if (!setup) return response(res, 404, { error: 'Not found' });
-        if (req.method === 'GET') return response(res, 200, { needed: !dashboard, ...(await setupFacts()) });
+        if (req.method === 'GET') {
+          let saved = null;
+          try { saved = loadSettings().agent; } catch { /* the screen then asks with nothing chosen */ }
+          return response(res, 200, { needed: !dashboard, ...(await setupFacts()), ...(AGENTS.includes(saved) ? { agent: saved } : {}), ...(missingFolder ? { missingFolder } : {}), ...(settingsReset ? { settingsReset } : {}) });
+        }
         if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
         if (dashboard || settingUp) return response(res, 409, { error: 'Already set up' });
         settingUp = true;
@@ -513,6 +528,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           await syncWorkspace(plainRoot, scope);
           runsCache = { at: 0, runs: [] };
           dashboard = true;
+          missingFolder = null; settingsReset = false;
           activityLog?.record('setup_done', { kind: done.scope?.kind ?? 'folder', agent: done.settings.agent, sample: Boolean(done.sample) });
           return response(res, 200, { folder: done.root, sample: done.sample, scope: done.scope });
         } finally { settingUp = false; }
@@ -555,7 +571,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         try {
           const scan = await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex });
           return response(res, 200, listing ? { ...withScope(scan, scope, listing, plainRoot), signature } : scan);
-        } catch (error) { return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
+        } catch (error) { if (await leftForSetup(res)) return; return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
       }
       // What an open plain list asks every second: has any file been added, removed or written since it was read?
       if (req.method === 'GET' && rawPath === '/api/dashboard/signature') {
@@ -633,6 +649,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       if (req.method === 'GET') return await serveStatic(res, url.pathname);
       response(res, 404, { error: 'Not found' });
     } catch (error) {
+      if (await leftForSetup(res)) return;
       response(res, error.status ?? 500, { error: error.message });
     }
   });
@@ -659,12 +676,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       activityLog.record('app_start', { first_run: !existsSync(configFile) });
       // The first launch has no settings file yet: start from an empty one, which the setup screen then fills in.
       if (!existsSync(configFile)) { mkdirSync(path.dirname(configFile), { recursive: true }); writeFileSync(configFile, '{}\n', { flag: 'wx' }); }
-      const settings = loadSettings();
+      let settings, settingsReset = false;
+      try { settings = loadSettings(); } catch (error) {
+        if (!(error instanceof ConfigError)) throw error;
+        // A settings file the app cannot read is kept aside, untouched, and the welcome screen starts over.
+        renameSync(configFile, path.join(path.dirname(configFile), `bragi.config.broken-${Date.now()}.json`));
+        writeFileSync(configFile, '{}\n', { flag: 'wx' });
+        settings = loadSettings(); settingsReset = true;
+      }
       applyAgentSettings(settings);
-      const common = { port, github: null, taskNotesDir: null, setup: { configFile }, distill: distillForAgent(), activityLog };
-      return settings.vault
+      const common = { port, github: null, taskNotesDir: null, setup: { configFile }, distill: distillForAgent(), activityLog, settingsReset };
+      // A saved folder that is gone leaves the settings file as it is: a drive mounted again opens as before on the next start.
+      const missingFolder = settings.vault ? await savedFolderProblem(settings.vault) : null;
+      return settings.vault && !missingFolder
         ? createEditorServer({ ...common, draftsRoot: settings.draftsRoot, ledgerDir: settings.ledgerDir, proposalsDir: settings.proposalsDir, plainRoot: settings.layout === 'plain' ? settings.vault : null, scope: settings.scope, git: settings.git })
-        : createEditorServer(common);
+        : createEditorServer({ ...common, missingFolder });
     })();
   } else {
     // --run alone keeps the original behaviour (the editor at /). Without --run, or with --drafts-root, / is the read-only list.

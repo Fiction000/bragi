@@ -68,7 +68,7 @@ test('a link to a folder that is gone reads as not found', { skip: posixOnly }, 
 test('a folder Bragi may not read is told apart', { skip: posixOnly }, async t => {
   let locked;
   const api = await boot(t, async home => { locked = path.join(home, 'notes'); await mkdir(locked, { recursive: true }); await chmod(locked, 0); return { ...REPORTED, vault: locked }; });
-  t.after(() => chmod(locked, 0o755));
+  t.after(() => chmod(locked, 0o755).catch(() => {}));
   assert.deepEqual((await noticeOf(api)).body.missingFolder, { name: 'notes', reason: 'unreadable' });
 });
 

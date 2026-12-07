@@ -30,6 +30,29 @@ export async function setupFacts({ env = process.env } = {}) {
   return { home: os.homedir(), claude: await findClaude({ env }), keychain: process.platform === 'darwin', hasKey: Boolean(env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey()) };
 }
 
+const GONE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
+/**
+ * Why a saved writing folder can no longer be used, or null when it can. Only the folder's own name goes out, so the page
+ * never sees where on the disk it was. Never throws: it is asked while something else has already gone wrong.
+ */
+export async function savedFolderProblem(folder) {
+  const problem = reason => ({ name: path.basename(folder), reason });
+  let info;
+  try { info = await fs.stat(folder); } catch (error) { return problem(GONE.has(error.code) ? 'not_found' : 'unreadable'); }
+  if (!info.isDirectory()) return problem('not_directory');
+  try { await fs.readdir(folder); } catch { return problem('unreadable'); }
+  return null;
+}
+
+// What the setup screen chooses again. Every other saved preference (language, author, labels) survives a new folder.
+const CHOSEN = ['layout', 'vault', 'drafts', 'ledger', 'proposals', 'taskNotes', 'scope', 'git', 'agent', 'claudeBin'];
+async function keptSettings(configFile) {
+  let saved;
+  try { saved = JSON.parse(await fs.readFile(configFile, 'utf8')); } catch { return {}; }
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+  return Object.fromEntries(Object.entries(saved).filter(([key]) => !CHOSEN.includes(key)));
+}
+
 const fail = (message, status = 400, code = undefined) => Object.assign(new Error(message), { status, code });
 
 // The key goes to Keychain through `security -i` on stdin, so it never appears in a process's arguments.
@@ -151,7 +174,7 @@ export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja
   if ((await listMarkdown(root)).length === 0) {
     for (const article of articles) { await atomicWrite(path.join(root, article.name), article.text); samples.push(article.name); sample ??= article.name; }
   }
-  const settings = { layout: 'plain', vault: root, ...LAYOUT, agent, ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}), ...(scope ? { scope } : {}), ...(git ? { git } : {}) };
+  const settings = { ...(await keptSettings(configFile)), layout: 'plain', vault: root, ...LAYOUT, agent, ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}), ...(scope ? { scope } : {}), ...(git ? { git } : {}) };
   await fs.mkdir(path.dirname(configFile), { recursive: true });
   await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');
   applyAgentSettings(settings, env, { override: true });

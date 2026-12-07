@@ -1,4 +1,5 @@
-// ⌘K on a selected image: the request opens for the image itself.
+// ⌘K on an image: ask about it, read the four kinds of answer, apply the two that change the article, and stay safe when
+// the image changes, the draft changes or the card closes while the answer is on its way.
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
@@ -131,10 +132,307 @@ async function openImageRequest(page: Page, via: 'key' | 'toolbar' | 'mobile' = 
   return dialog;
 }
 
-test('⌘K on a selected image opens the image request instead of the protected-source error', async ({ page }) => {
+async function ask(dialog: Locator, request = '説明をもっと具体的に') {
+  await dialog.getByRole('textbox', { name: '依頼' }).fill(request);
+  await dialog.getByRole('button', { name: '送る' }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: '提案を作成中' })).toBeVisible();
+}
+
+async function check(page: Page, app: App, action: Action) {
+  const dialog = dialogOf(page);
+  await app.complete(ANSWERS[action]);
+  const label = dialog.getByTestId('inline-answer-label');
+  await expect(dialog.getByTestId('inline-image-unseen')).toHaveText('画像の中身は見ていません');
+  if (action === 'update') {
+    await expect(label).toHaveText('画像の説明を直す提案');
+    await expect(dialog.getByTestId('inline-diff-row')).toHaveText(['説明図川沿いの道の写真', 'タイトル夕方']);
+    await expect(dialog.locator('.inline-actions button')).toHaveText(['採る', '見送る', '頼み直す']);
+    await dialog.getByRole('button', { name: '採る' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(images(page).first()).toHaveAttribute('alt', '川沿いの道の写真');
+    await focusInEditor(page);
+    await expect.poll(async () => (await app.draft()).markdown).toBe(`Intro.\n\n![川沿いの道の写真](${app.src} "夕方")\n\nLast.\n`);
+  } else if (action === 'remove') {
+    await expect(label).toHaveText('画像を外す提案');
+    await expect(dialog.getByTestId('inline-rationale')).toHaveText('本文と同じことを言っています。');
+    await expect(dialog.locator('.inline-actions button')).toHaveText(['外すを採る', '見送る', '頼み直す']);
+    await dialog.getByRole('button', { name: '外すを採る' }).click();
+    await expect(images(page)).toHaveCount(0);
+    await focusInEditor(page);
+    await expect.poll(async () => (await app.draft()).markdown).toBe('Intro.\n\nLast.\n');
+  } else if (action === 'keep') {
+    await expect(label).toHaveText('そのまま残す提案');
+    await expect(dialog.getByTestId('inline-rationale')).toHaveText('この図は残したほうが読みやすいです。');
+    await expect(dialog.locator('.inline-actions button')).toHaveText(['閉じる', '頼み直す']);
+    await dialog.locator('.inline-actions').getByRole('button', { name: '閉じる' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect((await app.draft()).markdown).toBe(app.markdown);
+  } else {
+    await expect(label).toHaveText('画像の直し方（指示書）');
+    await expect(dialog.getByTestId('inline-image-brief')).toHaveText('- 矢印を左から右へ足す\n- 凡例を図の下に置く');
+    await expect(dialog.locator('.inline-actions button')).toHaveText(['指示をコピー', '閉じる', '頼み直す']);
+    await dialog.getByRole('button', { name: '指示をコピー' }).click();
+    await expect(dialog.getByRole('status').filter({ hasText: 'コピーしました' })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('- 矢印を左から右へ足す\n- 凡例を図の下に置く');
+    await dialog.locator('.inline-actions').getByRole('button', { name: '閉じる' }).click();
+    await expect(dialog).toHaveCount(0);
+    const state = await app.draft();
+    expect(state.markdown).toBe(app.markdown);
+    expect(state.notes).toEqual([]);
+  }
+  expect(app.posts.at(-1)!.input).toContain(`Image file: ${app.src}`);
+  expect(app.serverFetches).toEqual([]);
+}
+
+test.beforeEach(async ({ context }) => { await context.grantPermissions(['clipboard-read', 'clipboard-write']); });
+
+// CMS mode on the desktop in the light theme, plain mode on a phone in the dark theme: every image kind × every answer.
+for (const plain of [false, true]) {
+  for (const kind of ['zenn', 'relative', 'remote'] as Kind[]) {
+    for (const action of Object.keys(ANSWERS) as Action[]) {
+      test(`${plain ? 'plain · 390 · dark' : 'CMS · 1440 · light'}: ${kind} image → ${action}`, async ({ browser }) => {
+        const app = await setup({ kind, plain });
+        const context = await browser.newContext(plain ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark', locale: 'ja-JP' } : { viewport: { width: 1440, height: 960 }, colorScheme: 'light', locale: 'ja-JP' });
+        await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: app.origin });
+        const page = await context.newPage();
+        try {
+          await page.goto(app.url);
+          await loaded(page);
+          const dialog = await openImageRequest(page, plain ? 'mobile' : 'key');
+          await expect(dialog.locator('.inline-image-target dd')).toHaveText(['図']);
+          await expect.poll(() => dialog.locator('.inline-image-target img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+          await ask(dialog);
+          await check(page, app, action);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        } finally { await context.close(); await app.close(); }
+      });
+    }
+  }
+}
+
+test('the toolbar 頼む opens the image request, and ⌘K opens it again after Escape (the selected image survives the key handler)', async ({ page }) => {
   const app = await setup();
   try {
     await page.goto(app.url);
-    await openImageRequest(page);
+    await openImageRequest(page, 'toolbar');
+    await page.keyboard.press('Escape');
+    await expect(dialogOf(page)).toHaveCount(0);
+    for (let i = 0; i < 3; i++) {
+      await openImageRequest(page, 'key');
+      await page.keyboard.press('Escape');
+      await expect(dialogOf(page)).toHaveCount(0);
+    }
   } finally { await app.close(); }
 });
+
+test('an image selected together with text gets the dedicated message, not the protected-source one', async ({ page }) => {
+  const app = await setup({ body: src => `Before text ![図](${src}) after text.\n` });
+  try {
+    await page.goto(app.url);
+    await expect(images(page)).toHaveCount(1);
+    await page.locator('.ProseMirror').evaluate(root => {
+      const texts: Text[] = []; const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let node: Node | null;
+      while ((node = walker.nextNode())) if (node.textContent?.includes('text')) texts.push(node as Text);
+      const range = document.createRange(); range.setStart(texts[0], 7); range.setEnd(texts.at(-1)!, 6);
+      const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); (root as HTMLElement).focus();
+    });
+    await page.keyboard.press('Meta+k');
+    await expect(dialogOf(page).getByRole('alert')).toHaveText(MIXED);
+    await expect(dialogOf(page).getByRole('textbox')).toHaveCount(0);
+    expect(app.posts).toHaveLength(0);
+  } finally { await app.close(); }
+});
+
+test('with the Anthropic API the picture is attached and the card has no unseen note', async ({ page }) => {
+  const app = await setup({ agent: 'anthropic' });
+  try {
+    await page.goto(app.url);
+    await ask(await openImageRequest(page));
+    await expect(dialogOf(page).getByTestId('inline-answer-label')).toHaveText('画像の説明を直す提案');
+    await expect(dialogOf(page).getByTestId('inline-image-unseen')).toHaveCount(0);
+    expect(app.posts.map(post => post.input)).toEqual(['image,text']);
+  } finally { await app.close(); }
+});
+
+for (const action of ['update', 'remove'] as const) {
+  test(`${action}: accept is one undo step, and redo puts it back`, async ({ page }) => {
+    const app = await setup();
+    try {
+      await page.goto(app.url);
+      await ask(await openImageRequest(page));
+      await app.complete(ANSWERS[action]);
+      await dialogOf(page).getByRole('button', { name: action === 'update' ? '採る' : '外すを採る' }).click();
+      await focusInEditor(page);
+      const applied = action === 'update' ? `Intro.\n\n![川沿いの道の写真](${app.src} "夕方")\n\nLast.\n` : 'Intro.\n\nLast.\n';
+      await expect.poll(async () => (await app.draft()).markdown).toBe(applied);
+      await page.keyboard.press('Meta+z');
+      await expect(images(page)).toHaveCount(1);
+      await expect(images(page).first()).toHaveAttribute('alt', '図');
+      await expect.poll(async () => (await app.draft()).markdown).toBe(app.markdown);
+      await page.keyboard.press('Meta+Shift+z');
+      if (action === 'update') await expect(images(page).first()).toHaveAttribute('alt', '川沿いの道の写真'); else await expect(images(page)).toHaveCount(0);
+      await expect.poll(async () => (await app.draft()).markdown).toBe(applied);
+    } finally { await app.close(); }
+  });
+}
+
+// ---- While the answer is on its way --------------------------------------------------------------------------------
+
+test('race (a): the writer edits the alt text by hand while the answer is pending; the answer is refused and nothing else changes', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(app.url);
+    await ask(await openImageRequest(page));
+    await page.getByRole('button', { name: '画像の説明を編集: 図' }).click();
+    await page.getByRole('textbox', { name: '画像の説明（代替テキスト）' }).fill('手で直した説明');
+    await page.keyboard.press('Enter');
+    // The writer goes back to the text; the late answer must not take the caret away.
+    await page.getByText('Intro.').click();
+    await focusInEditor(page);
+    await app.complete(ANSWERS.update);
+    await expect(dialogOf(page).getByRole('alert')).toHaveText(CHANGED);
+    await expect(dialogOf(page).getByTestId('inline-diff-row')).toHaveCount(0);
+    await expect(dialogOf(page).getByRole('status').filter({ hasText: '提案を作成中' })).toHaveCount(0);
+    await expect(images(page).first()).toHaveAttribute('alt', '手で直した説明');
+    await focusInEditor(page);
+    await expect.poll(async () => (await app.draft()).markdown).toBe(`Intro.\n\n![手で直した説明](${app.src})\n\nLast.\n`);
+  } finally { await app.close(); }
+});
+
+test('race (b): the writer deletes the image while the answer is pending; the answer is refused', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(app.url);
+    await ask(await openImageRequest(page));
+    await images(page).first().click();
+    await page.keyboard.press('Backspace');
+    await expect(images(page)).toHaveCount(0);
+    await expect.poll(async () => (await app.draft()).markdown).not.toContain('![');
+    const before = (await app.draft()).markdown;
+    await app.complete(ANSWERS.remove);
+    await expect(dialogOf(page).getByRole('alert')).toHaveText(CHANGED);
+    await expect(dialogOf(page).getByRole('button', { name: '外すを採る' })).toHaveCount(0);
+    await focusInEditor(page);
+    expect((await app.draft()).markdown).toBe(before);
+  } finally { await app.close(); }
+});
+
+test('race (c): a paragraph added before the image while the answer is pending; the answer lands on the moved image', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(app.url);
+    await ask(await openImageRequest(page));
+    await page.getByText('Intro.').click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('追加の段落。');
+    await app.complete(ANSWERS.update);
+    await expect(dialogOf(page).getByTestId('inline-diff-row')).toHaveCount(2);
+    await focusInEditor(page);
+    await dialogOf(page).getByRole('button', { name: '採る' }).click();
+    await focusInEditor(page);
+    await expect.poll(async () => (await app.draft()).markdown).toBe(`Intro.\n\n追加の段落。\n\n![川沿いの道の写真](${app.src} "夕方")\n\nLast.\n`);
+  } finally { await app.close(); }
+});
+
+test('race (d): switching drafts while the answer is pending closes the card and leaves both drafts untouched', async ({ page }) => {
+  const app = await setup({ second: true });
+  try {
+    await page.goto(app.url);
+    await ask(await openImageRequest(page));
+    await page.keyboard.press('Meta+o');
+    await page.getByRole('dialog', { name: /原稿を開く/ }).getByText('Other sample').first().click();
+    await expect(page.locator('.ProseMirror')).toContainText('Other draft text.');
+    await app.complete(ANSWERS.update);
+    await page.waitForTimeout(1600);
+    await expect(dialogOf(page)).toHaveCount(0);
+    await expect(page.locator('.ProseMirror')).toHaveText('Other draft text.');
+    expect(await readFile(app.savedFile!, 'utf8').catch(() => null)).toBeNull();
+  } finally { await app.close(); }
+});
+
+test('race (e): closing the card while the answer is pending drops the answer', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(app.url);
+    const dialog = await openImageRequest(page);
+    await ask(dialog);
+    await dialog.locator('.inline-close').click();
+    await expect(dialog).toHaveCount(0);
+    await app.complete(ANSWERS.update);
+    await page.waitForTimeout(1600);
+    await expect(dialogOf(page)).toHaveCount(0);
+    await expect(images(page).first()).toHaveAttribute('alt', '図');
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))).toBe(false);
+    expect((await app.draft()).markdown).toBe(app.markdown);
+  } finally { await app.close(); }
+});
+
+test('the image is checked again at 採る: an alt edited after the answer arrived is not overwritten', async ({ page }) => {
+  const app = await setup();
+  try {
+    await page.goto(app.url);
+    await ask(await openImageRequest(page));
+    await app.complete(ANSWERS.update);
+    await expect(dialogOf(page).getByTestId('inline-diff-row')).toHaveCount(2);
+    await page.getByRole('button', { name: '画像の説明を編集: 図' }).click();
+    await page.getByRole('textbox', { name: '画像の説明（代替テキスト）' }).fill('後から直した');
+    await page.keyboard.press('Enter');
+    await dialogOf(page).getByRole('button', { name: '採る' }).click();
+    await expect(dialogOf(page).getByRole('alert')).toHaveText(CHANGED);
+    await expect(images(page).first()).toHaveAttribute('alt', '後から直した');
+    await expect.poll(async () => (await app.draft()).markdown).toBe(`Intro.\n\n![後から直した](${app.src})\n\nLast.\n`);
+  } finally { await app.close(); }
+});
+
+// ---- Evidence: the card in both themes at both widths --------------------------------------------------------------
+
+for (const [width, mobile] of [[1440, false], [390, true]] as const) {
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`evidence ${width} ${scheme}: image ⌘K input, update diff, brief card, image+text message`, async ({ browser }) => {
+      await mkdir(evidence, { recursive: true });
+      const shot = async (page: Page, name: string) => {
+        await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running'));
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        const box = await dialogOf(page).boundingBox();
+        expect(box && box.x >= 0 && box.x + box.width <= width + 0.5).toBe(true);
+        await page.screenshot({ path: path.join(evidence, `${name}-${width}-${scheme}.png`) });
+      };
+      for (const step of ['input', 'update', 'brief'] as const) {
+        const app = await setup({ body: src => `# 川沿いの散歩\n\n夕方、買い物の帰りに川沿いの道へ回りました。\n\n![図](${src})\n\n風が少し冷たくなっていました。\n` });
+        const context = await browser.newContext({ viewport: { width, height: mobile ? 844 : 960 }, hasTouch: mobile, isMobile: mobile, colorScheme: scheme, locale: 'ja-JP' });
+        const page = await context.newPage();
+        try {
+          await page.goto(app.url);
+          await loaded(page);
+          const dialog = await openImageRequest(page, mobile ? 'mobile' : 'key');
+          if (step === 'input') { await dialog.getByRole('textbox', { name: '依頼' }).fill('説明をもっと具体的に'); await shot(page, 'image-request-input'); continue; }
+          await ask(dialog, step === 'update' ? '説明をもっと具体的に' : '矢印を足して描き直したい');
+          await app.complete(ANSWERS[step]);
+          await expect(dialog.getByTestId('inline-answer-label')).toBeVisible();
+          const [picture, card] = await Promise.all([images(page).first().boundingBox(), dialog.boundingBox()]);
+          expect(card!.y).toBeGreaterThanOrEqual(picture!.y + picture!.height);
+          await shot(page, step === 'update' ? 'image-update-diff' : 'image-brief-card');
+        } finally { await context.close(); await app.close(); }
+      }
+      const app = await setup({ body: src => `夕方の帰り道 ![図](${src}) 川沿いを歩きました。\n` });
+      const context = await browser.newContext({ viewport: { width, height: mobile ? 844 : 960 }, hasTouch: mobile, isMobile: mobile, colorScheme: scheme, locale: 'ja-JP' });
+      const page = await context.newPage();
+      try {
+        await page.goto(app.url);
+        await loaded(page);
+        await page.locator('.ProseMirror').evaluate(root => {
+          const texts: Text[] = []; const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let node: Node | null;
+          while ((node = walker.nextNode())) if (node.textContent?.trim()) texts.push(node as Text);
+          const range = document.createRange(); range.setStart(texts[0], 2); range.setEnd(texts.at(-1)!, 4);
+          const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); (root as HTMLElement).focus();
+        });
+        await page.keyboard.press('Meta+k');
+        await expect(dialogOf(page).getByRole('alert')).toHaveText(MIXED);
+        const [picture, card] = await Promise.all([images(page).first().boundingBox(), dialogOf(page).boundingBox()]);
+        expect(card!.y).toBeGreaterThanOrEqual(picture!.y + picture!.height);
+        await shot(page, 'image-text-mixed');
+      } finally { await context.close(); await app.close(); }
+    });
+  }
+}

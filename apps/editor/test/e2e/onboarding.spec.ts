@@ -77,6 +77,10 @@ for (const lang of ['ja', 'en'] as const) {
       await page.getByRole('button', { name: d['setup.next'] }).click();
     }
     const rowChecked = (page: Page, label: string) => page.getByRole('row').filter({ hasText: label }).first().getByRole('checkbox');
+    // A vault opens on the range step with nothing ticked; these two hold the fixture's five articles.
+    async function tickArticles(page: Page) {
+      for (const on of ['Drafts', 'Notes/Books']) await rowChecked(page, on).check();
+    }
     async function toAgentAndStart(page: Page) {
       await expect(page.getByRole('heading', { name: d['setup.agent.title'] })).toBeVisible();
       await expect(page.getByRole('radio', { name: 'Claude Code' })).toBeChecked();
@@ -90,12 +94,34 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByText('FAKE-RATIONALE')).toBeVisible({ timeout: 15_000 });
     }
 
-    test('an Obsidian vault: the default checks leave only the five articles on the list', async ({ page }) => {
+    test('an Obsidian vault starts with nothing ticked, and ticking the two article folders lists only the five articles', async ({ page }) => {
       const vault = path.join(home, 'vault');
       await makeVault(vault);
       await whereAndNext(page, 'obsidian', vault);
       await expect(page.getByRole('heading', { name: d['setup.obsidian.title'] })).toBeVisible();
-      for (const on of ['Drafts', 'Notes/Books']) await expect(rowChecked(page, on)).toBeChecked();
+      const labels = ['Drafts', 'Notes/Books', 'Daily', 'Templates', d['setup.root.obsidian']];
+      const all = page.getByRole('button', { name: d['setup.pick.all'] });
+      const none = page.getByRole('button', { name: d['setup.pick.none'] });
+      const go = page.getByRole('button', { name: d['setup.go.scope'] });
+      for (const label of labels) await expect(rowChecked(page, label)).not.toBeChecked();
+      await expect(page.getByText(say('setup.pick.selected', 0), { exact: true })).toBeVisible();
+      await expect(page.getByText(d['setup.pick.hint'], { exact: true })).toBeVisible();
+      await expect(none).toBeDisabled();
+      await expect(go).toBeDisabled();
+
+      await all.click();
+      for (const label of labels) await expect(rowChecked(page, label)).toBeChecked();
+      await expect(page.getByText(say('setup.pick.selected', 5), { exact: true })).toBeVisible();
+      await expect(page.getByText(say('setup.count', 13), { exact: true })).toBeVisible();
+      await expect(all).toBeDisabled();
+      await expect(go).toBeEnabled();
+
+      await none.click();
+      for (const label of labels) await expect(rowChecked(page, label)).not.toBeChecked();
+      await expect(none).toBeDisabled();
+      await expect(go).toBeDisabled();
+
+      await tickArticles(page);
       for (const off of ['Daily', 'Templates', d['setup.root.obsidian']]) await expect(rowChecked(page, off)).not.toBeChecked();
       await expect(page.getByRole('row').filter({ hasText: 'Daily' }).locator('.setup-pill')).toHaveText(d['setup.tag.daily']);
       await expect(page.getByRole('row').filter({ hasText: 'Templates' }).locator('.setup-pill')).toHaveText(d['setup.tag.template']);
@@ -195,6 +221,7 @@ for (const lang of ['ja', 'en'] as const) {
       const vault = path.join(home, 'vault');
       await makeVault(vault);
       await whereAndNext(page, 'obsidian', vault);
+      await tickArticles(page);
       await expect(page.getByText(say('setup.count', 5), { exact: true })).toBeVisible();
       const go = page.getByRole('button', { name: d['setup.go.scope'] });
       await expect(go).toBeEnabled();
@@ -215,6 +242,7 @@ for (const lang of ['ja', 'en'] as const) {
       const vault = path.join(home, 'vault');
       await makeVault(vault);
       await whereAndNext(page, 'obsidian', vault);
+      await tickArticles(page);
       await expect(page.getByText(say('setup.count', 5), { exact: true })).toBeVisible();
       const go = page.getByRole('button', { name: d['setup.go.scope'] });
       await page.getByRole('button', { name: d['setup.fm.toggle'] }).click();
@@ -238,6 +266,7 @@ for (const lang of ['ja', 'en'] as const) {
       const vault = path.join(home, 'vault');
       await makeVault(vault);
       await whereAndNext(page, 'obsidian', vault);
+      await tickArticles(page);
       await expect(page.getByText(say('setup.count', 5), { exact: true })).toBeVisible();
       const held = await holdPreviews(page, 1);
       await rowChecked(page, 'Notes/Books').uncheck();   // Drafts only: 2, held
@@ -417,7 +446,7 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByRole('heading', { name: d['setup.obsidian.title'] })).toHaveCount(0);
       await s.asObsidian.click();
       await expect(page.getByRole('heading', { name: d['setup.obsidian.title'] })).toBeVisible();
-      await expect(rowChecked(page, 'Drafts')).toBeChecked();
+      await expect(rowChecked(page, 'Drafts')).not.toBeChecked();
     });
 
     test('changing the range of a folder whose .md files are gone cannot be saved', async ({ page }) => {

@@ -331,6 +331,22 @@ test('a draft changed only through review decisions still distils: a rejected pr
   } finally { await t.close(); }
 });
 
+test('adopting keeps every good evidence pair as an example even when one pair cannot be kept', async () => {
+  const t = await setup({ distill: async () => JSON.stringify(answer) });
+  try {
+    assert.equal((await t.finish()).status, 200);
+    const j = await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    const file = path.join(runDirOf(t), '05_final/editor/editing-v1/judgments.json');
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    // The first pair differs only in its line endings, so the example schema refuses it as "the same"; the second is a real edit.
+    saved.candidates[0].evidence = [{ id: 'E00', before: 'あ\r\nい', after: 'あ\nい' }, { id: 'E01', before: '前の文。', after: '後の文。' }];
+    await writeFile(file, JSON.stringify(saved));
+    const ad = await (await t.api('/api/proposals/adopt', { method: 'POST', body: JSON.stringify({ id: j.candidates[0].proposalId }) })).json();
+    assert.deepEqual(ad.examples.map(e => [e.before, e.after]), [['前の文。', '後の文。']]);
+    assert.deepEqual((await list(path.join(t.led, 'examples'))).length, 1);
+  } finally { await t.close(); }
+});
+
 test('a result saved before review feedback existed reads back unchanged', async () => {
   const t = await setup({ distill: async () => '{}' });
   try {

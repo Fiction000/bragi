@@ -55,6 +55,7 @@ test('schema: strict keys, scope rules, retired_at, same or empty texts refused;
     [{ medium: 'essay' }, /medium only goes with scope=medium/],
     [{ draft: 'a' }, /draft only goes with scope=draft/],
     [{ status: 'retired' }, /needs retired_at/],
+    [{ retired_at: '2026-12-08' }, /active example has no retired_at/],
     [{ id: 'D-2026-12-07-one' }, /E-YYYY-MM-DD/],
     [{ id: 'E-2026-12-07-../x' }, /E-YYYY-MM-DD/],
     [{ linked_decision: 'P-2026-12-07-x' }, /linked_decision/],
@@ -138,6 +139,12 @@ test('retire and restore: status lines only; restore gives back the same bytes; 
     await assert.rejects(restoreExample(E, id), (e: { status: number }) => e.status === 409);
     await assert.rejects(retireExample(E, '../etc', '2026-12-08'), (e: { status: number }) => e.status === 400);
     await assert.rejects(restoreExample(E, 'E-2026-12-07-none'), (e: { status: number }) => e.status === 404);
+    // A file edited by hand with retired_at first in the frontmatter still restores, and no retired_at is left behind.
+    await retireExample(E, id, '2026-12-08');
+    const moved = (await readFile(file, 'utf8')).replace('\nretired_at: 2026-12-08', '').replace('---\n', '---\nretired_at: 2026-12-08\n');
+    await writeFile(file, moved);
+    assert.equal((await restoreExample(E, id)).meta.retired_at, undefined);
+    assert.equal(await readFile(file, 'utf8'), original);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

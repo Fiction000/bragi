@@ -70,7 +70,7 @@ const styledListItem = ListItem.extend({
     const indent = context?.parentType === 'orderedList' ? ' '.repeat(Math.max(prefix.length, helpers.indent('').length)) : helpers.indent('');
     return children.map((child, index) => {
       const text = helpers.renderChild(child, index);
-      if (!index) return `${prefix}${text}`;
+      if (!index) return `${prefix}${text.split('\n').map((line, at) => (at && line ? indent + line : line)).join('\n')}`;
       const before = children[index - 1];
       const gap = child.attrs?.gap;
       const blank = typeof gap === 'string' ? blankLine(gap) || (before.type === 'paragraph' && child.type === 'paragraph') : child.type === 'paragraph';

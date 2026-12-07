@@ -68,7 +68,8 @@ export const ImageNode = Node.create({
       getAttrs: element => {
         const src = element.getAttribute('data-src') ?? element.getAttribute('src');
         if (!isAllowedImageSrc(src)) return false;
-        return { src: src.trim(), alt: element.getAttribute('alt') ?? '', title: element.getAttribute('title'), size: element.getAttribute('data-size') };
+        const size = element.getAttribute('data-size');
+        return { src: src.trim(), alt: element.getAttribute('alt') ?? '', title: element.getAttribute('title'), size: size && /^\d+x\d*$/.test(size) ? size : null };
       },
     }];
   },

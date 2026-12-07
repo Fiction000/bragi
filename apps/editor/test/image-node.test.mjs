@@ -78,3 +78,12 @@ test('a Zenn image whose alt text holds an escaped bracket is found where it sta
   assert.deepEqual(find(markdown.parse(source)).attrs, { src: 'x.png', alt: 'a]b', title: null, size: '300x' });
   assert.equal(serializeMarkdown(markdown, markdown.parse(source)), source);
 });
+
+test('a pasted image keeps a data-size only when it is a Zenn width', () => {
+  const getAttrs = ImageNode.config.parseHTML()[0].getAttrs;
+  const element = size => ({ getAttribute: name => ({ src: 'a.png', 'data-size': size })[name] ?? null });
+  assert.equal(getAttrs(element('300x')).size, '300x');
+  assert.equal(getAttrs(element('300x200')).size, '300x200');
+  for (const size of ['big', '300', '300x) ![x](y', 'x300', ' 300x']) assert.equal(getAttrs(element(size)).size, null, size);
+  assert.equal(getAttrs(element(null)).size, null);
+});

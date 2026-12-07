@@ -14,7 +14,7 @@ import { lenientText, neighbours, STRICT, strictText } from './markdown-escape.m
 export const TOP_LEVEL_BLOCKS = ['paragraph', 'heading', 'blockquote', 'bulletList', 'orderedList', 'taskList', 'codeBlock', 'table', 'horizontalRule', 'protectedBlock'];
 const BlockGap = Extension.create({
   name: 'blockGap',
-  addGlobalAttributes: () => [{ types: TOP_LEVEL_BLOCKS, attributes: { gap: { default: null, rendered: false, keepOnSplit: false } } }],
+  addGlobalAttributes: () => [{ types: TOP_LEVEL_BLOCKS, attributes: { gap: { default: null, rendered: false, keepOnSplit: false }, leading: { default: null, rendered: false, keepOnSplit: false } } }],
 });
 
 // The editor's Markdown dialect, shared by the editor and the corpus test.
@@ -54,7 +54,8 @@ export function serializeBlocks(manager, doc) {
   const blocks = nodes.map((node, index) => manager.renderNodeToMarkdown(node, settled, index, 0));
   let markdown = '';
   blocks.forEach((block, index) => {
-    const gap = nodes[index].attrs?.gap;
+    // The first block writes the file's own leading text, never the separator a block had before it was first.
+    const gap = index ? nodes[index].attrs?.gap : nodes[index].attrs?.leading;
     const before = index ? blocks[index - 1] : '';
     const fallback = index ? BLANK_LINE : '';
     markdown += typeof gap === 'string' && gap !== fallback && block && (before || !index) && keeps(manager, before, gap, block) ? gap : fallback;
@@ -99,26 +100,39 @@ const blockText = token => (token.raw ?? '').replace(/^(?:[ \t]*\n)+/, '').repla
 
 // Each top-level block with the text between it and the block before, found in the file itself. marked (17.0.6) can
 // report a `raw` that is not the text it read (a quote that ends in a lazy line); such a block keeps the file's own
-// text, up to where the next block starts.
-function locate(tokens, text) {
+// text, up to where the next block starts. When that cannot be told, the rest of the file stays as written.
+function locate(tokens, text, lex) {
   const blocks = tokens.filter(token => token.type !== 'space');
   const found = [];
   let cursor = 0;
-  blocks.forEach((token, index) => {
+  for (const [index, token] of blocks.entries()) {
     const body = blockText(token);
     let start = cursor;
     while (start < text.length && /\s/.test(text[start]) && !text.startsWith(body, start)) start++;
     if (text.startsWith(body, start)) {
       found.push({ token, gap: text.slice(cursor, start) });
       cursor = start + body.length;
-      return;
+      continue;
     }
-    const next = blocks[index + 1] ? text.indexOf(blockText(blocks[index + 1]), start + 1) : -1;
+    const next = nextBlockStart(text, start, blocks.slice(index + 1), lex);
     const raw = text.slice(start, next < 0 ? text.length : next).replace(/\n\s*$/, '');
     found.push({ token: kept(raw), gap: text.slice(cursor, start) });
     cursor = start + raw.length;
-  });
+    if (next < 0) break;
+  }
   return { found, rest: text.slice(cursor) };
+}
+
+// Where the blocks after a misreported one start: the first line from which the file reads as exactly those blocks.
+// Their text can also stand inside the misreported block, in the middle of a line or at the start of one.
+function nextBlockStart(text, start, rest, lex) {
+  const body = rest.length ? blockText(rest[0]) : '';
+  if (!body) return -1;
+  const kinds = rest.map(token => token.type).join();
+  for (let at = text.indexOf(body, start + 1); at >= 0; at = text.indexOf(body, at + 1)) {
+    if (text[at - 1] === '\n' && lex(text.slice(at)).filter(token => token.type !== 'space').map(token => token.type).join() === kinds) return at;
+  }
+  return -1;
 }
 
 // Wraps the editor's Markdown manager so a block that does not read back as the text the file holds stays as
@@ -146,10 +160,10 @@ export function shieldManager(manager) {
     manager.activeParseLexer = lexer;
     try {
       const content = [];
-      const { found, rest } = locate(lexer.lex(markdown), markdown.replace(/\r\n?/g, '\n'));
+      const { found, rest } = locate(lexer.lex(markdown), markdown.replace(/\r\n?/g, '\n'), source => manager.createLexer().lex(source));
       for (const { token, gap } of found) {
         const nodes = manager.parseTokens([holds(token)]);
-        if (nodes[0] && gap !== (content.length ? BLANK_LINE : '')) nodes[0] = { ...nodes[0], attrs: { ...nodes[0].attrs, gap } };
+        if (nodes[0] && gap !== (content.length ? BLANK_LINE : '')) nodes[0] = { ...nodes[0], attrs: { ...nodes[0].attrs, [content.length ? 'gap' : 'leading']: gap } };
         content.push(...nodes);
       }
       // A file that ends in a blank line opens with an empty last line to write on; it writes nothing.

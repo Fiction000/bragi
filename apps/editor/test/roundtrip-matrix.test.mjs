@@ -52,7 +52,7 @@ function* edits(doc) {
       yield { kind: 'type', where, path, angle, doc: edit(doc, path, text => [{ ...text, text: [...chars.slice(0, offset), TYPED, ...chars.slice(offset)].join('') }]) };
     }
     const letter = chars.findIndex(char => /[\p{L}\p{N}]/u.test(char));
-    if (letter >= 0 && chars.length > 1) yield { kind: 'delete', path, char: chars[letter], doc: edit(doc, path, text => [{ ...text, text: [...chars.slice(0, letter), ...chars.slice(letter + 1)].join('') }]) };
+    if (letter >= 0 && chars.length > 1) yield { kind: 'delete', path, code, char: chars[letter], doc: edit(doc, path, text => [{ ...text, text: [...chars.slice(0, letter), ...chars.slice(letter + 1)].join('') }]) };
     if (!code && chars.length >= 4) {
       const from = Math.floor(chars.length / 2) - 1;
       const bold = { type: 'bold' };

@@ -295,3 +295,37 @@ test('the source blocks of a file the schema cannot hold are null instead of an 
   const throwing = { ...manager, parse: () => { throw new Error('parse'); } };
   assert.equal(sourceBlocks(throwing, schema, 'x'), null);
 });
+
+test('a quote that ends in a lazy line ends where the next block starts on a line of its own', () => {
+  for (const [source, raw] of [
+    ['> - a\n> - b\nc\n\nb', '> - a\n> - b\nc'],
+    ['> - a\n> - b\nc\n\nc', '> - a\n> - b\nc'],
+    ['> - a\n> - b\nc\n\n> - b', '> - a\n> - b\nc'],
+    ['> - a\n> - b\nc\n\nb\n\nc', '> - a\n> - b\nc'],
+    ['x\n\n> - a\n> - b\nc\n\n- b', '> - a\n> - b\nc'],
+  ]) {
+    const value = parsed(source);
+    const kept = value.content.find(node => node.type === 'protectedBlock');
+    assert.equal(kept?.attrs.raw, raw, source);
+    assert.equal(write(value), source, source);
+    assert.equal(isEditableMarkdown(manager, schema, source), true, source);
+  }
+});
+
+test('deleting the first block does not move the next block\'s separator to the top of the file', () => {
+  for (const [source, rest] of [['a\n\n\nb', 'b'], ['# a\nb', 'b'], ['a\n\n\n\n# b', '# b'], ['\n\na\n\n\nb', 'b']]) {
+    const value = parsed(source);
+    value.content.shift();
+    assert.equal(write(value), rest, source);
+  }
+  for (const source of ['\n\na', '\na\nb', '\n\n# a\n\nb']) assert.equal(write(parsed(source)), source, source);
+});
+
+test('a list item whose first paragraph has a line break indents the line after it', () => {
+  for (const source of ['1. a\\\n   b\n\n   c', '- a  \n  b\n\n  c', '10. a\\\n    b\n\n    c']) {
+    assert.equal(isEditableMarkdown(manager, schema, source), true, source);
+    const value = opened(source);
+    assert.match(value.content[0].type, /^(bullet|ordered)List$/, source);
+    assert.equal(write(value), source, source);
+  }
+});

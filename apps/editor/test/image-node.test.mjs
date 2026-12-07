@@ -14,6 +14,7 @@ test('Markdown round-trip keeps block and inline images, alt text and titles', (
     'Inline ![x](../05_figures/b.png "A title") here.',
     '![](images/no-alt.jpg)',
     '![remote](https://example.com/c.webp)',
+    '![構成図](/images/fig3-architecture-actual.png)',
     '![blocked](javascript:alert(1))',
   ]) assert.equal(markdown.serialize(markdown.parse(source)), source);
 });
@@ -29,7 +30,8 @@ test('image markdown escapes brackets in alt text and wraps paths with parenthes
 
 test('image sources allow relative paths and http(s) only', () => {
   for (const ok of ['images/a.png', './images/a.png', '../05_figures/b.png', 'https://example.com/a.png', 'http://example.com/a.png']) assert.equal(isAllowedImageSrc(ok), true, ok);
-  for (const bad of ['javascript:alert(1)', 'data:image/png;base64,AAAA', '/etc/passwd', 'file:///etc/passwd', '', 'a<b.png']) assert.equal(isAllowedImageSrc(bad), false, bad);
+  for (const ok of ['/images/fig.png', '/images/a b.svg']) assert.equal(isAllowedImageSrc(ok), true, ok);
+  for (const bad of ['/images/', '/images/../x.png', '/images/a/b.png', '/images/.hidden.png', '//images/a.png', '/image/a.png', 'javascript:alert(1)', 'data:image/png;base64,AAAA', '/etc/passwd', 'file:///etc/passwd', '', 'a<b.png']) assert.equal(isAllowedImageSrc(bad), false, bad);
 });
 
 test('relative image sources resolve through the run API', () => {
@@ -44,4 +46,11 @@ test('URLs with stray whitespace stay URLs, and a missing src serialises without
   const { renderImageMarkdown } = await import('../src/image-node.mjs');
   assert.equal(imageUrlFor('  https://example.com/a.png ', { targetId: 'n' }), 'https://example.com/a.png');
   assert.equal(renderImageMarkdown({ src: null, alt: 'x' }), '![x]()');
+});
+
+test('a /images/ source resolves through the run API and the markdown line round-trips unchanged', async () => {
+  assert.equal(imageUrlFor('/images/fig3.png', { apiBase: '/r/key', targetId: 'n' }), '/r/key/api/drafts/n/assets?src=%2Fimages%2Ffig3.png');
+  assert.equal(imageUrlFor('/images/a/b.png', { targetId: 'n' }), '');
+  const { renderImageMarkdown } = await import('../src/image-node.mjs');
+  assert.equal(renderImageMarkdown({ src: '/images/fig3.png', alt: '構成図', title: null }), '![構成図](/images/fig3.png)');
 });

@@ -33,6 +33,7 @@ let answer: Answer = () => ({});
 const prompts: string[] = [];
 let temp: string, run: string, agent: http.Server, server: Awaited<ReturnType<typeof createEditorServer>>;
 const saved: Record<string, string | undefined> = {};
+const FAKE_KEY = 'e2e-fake-key';
 const ENV = ['BRAGI_AGENT', 'BRAGI_ANTHROPIC_API_KEY', 'BRAGI_ANTHROPIC_BASE_URL'] as const;
 
 test.beforeEach(async () => {
@@ -47,7 +48,7 @@ test.beforeEach(async () => {
   });
   await new Promise<void>(resolve => agent.listen(0, '127.0.0.1', resolve));
   for (const key of ENV) saved[key] = process.env[key];
-  Object.assign(process.env, { BRAGI_AGENT: 'anthropic', BRAGI_ANTHROPIC_API_KEY: 'e2e-fake-key', BRAGI_ANTHROPIC_BASE_URL: `http://127.0.0.1:${(agent.address() as { port: number }).port}` });
+  Object.assign(process.env, { BRAGI_AGENT: 'anthropic', BRAGI_ANTHROPIC_API_KEY: FAKE_KEY, BRAGI_ANTHROPIC_BASE_URL: `http://127.0.0.1:${(agent.address() as { port: number }).port}` });
   await mkdir(evidence, { recursive: true });
   temp = await mkdtemp(path.join(process.env.TMPDIR ?? os.tmpdir(), 'bragi-tables-'));
   run = path.join(temp, 'run');

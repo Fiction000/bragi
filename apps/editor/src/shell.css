@@ -592,6 +592,8 @@ a.masthead-brand:focus-visible {
 @media (min-width: 960px) {
   .completion .completion-column {
     grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    /* The last row takes any extra height of the left column (an open 事例として残す bar), so the next step never moves down. */
+    grid-template-rows: auto auto 1fr;
     column-gap: 64px;
     row-gap: var(--space-5);
   }

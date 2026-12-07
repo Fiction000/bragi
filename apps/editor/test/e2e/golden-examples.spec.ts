@@ -1,0 +1,230 @@
+// Golden examples in the browser: kept in one click from the finish screen (with undo), listed in the Judgments tab's
+// 修正事例 view (filter, add by hand, retire with undo), and shown in the editor's margin for the article they apply to.
+import { test, expect, type Page } from '@playwright/test';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createDecision, createExample, examplesDirFor } from '@wle/core';
+import { createEditorServer } from '../../server.mjs';
+
+const SOURCE = '## TL;DR\n\n昭和の時刻表を三冊選んで読む。\n\n辞典の説明では、340路線を収めた時刻表とされています。\n\n時刻表は編んだ人の目的で中身が変わる。\n\n単一の完成年に絞ることはできません。\n';
+const answer = { candidates: [{ scope: 'medium', kind: 'phrasing', rule: '要点まとめの見出しは「TL;DR」とせず「この記事でわかること」と書く。', why: '見出しを日本語に直していた。', evidence: ['E00'] }], recurrence: [] };
+
+let tmp: string, server: { close: (cb: () => void) => void; address: () => { port: number } }, origin: string, led: string;
+test.beforeEach(async () => {
+  tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-e2e-golden-'));
+  await cp(path.resolve('../../packages/core/test/fixtures/drafts'), path.join(tmp, 'drafts'), { recursive: true });
+  await writeFile(path.join(tmp, 'drafts/editing-sample/editor-run/05_final/e.md'), SOURCE);
+  led = path.join(tmp, 'ledger');
+  await createDecision(led, { id: 'D-2026-11-16-pages-q01', scope: 'global', kind: 'phrasing', status: 'active', decided_by: '著者', decided_at: '2026-11-16', source: 'synthetic', body: 'ページ番号を本文に書かない。' });
+  server = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), port: 0, github: null, taskNotesDir: null, ledgerDir: led, distill: async () => JSON.stringify(answer) });
+  origin = `http://127.0.0.1:${server.address().port}`;
+});
+test.afterEach(async () => { await new Promise<void>(r => server.close(() => r())); await rm(tmp, { recursive: true, force: true }); });
+
+const evidence = async () => { const dir = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results'); await mkdir(dir, { recursive: true }); return dir; };
+// Screenshots wait for every running animation and transition (theme changes included) to finish.
+const settled = async (page: Page) => { for (let i = 0; i < 2; i++) { await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null)))); await page.waitForTimeout(120); } };
+const shot = async (page: Page, name: string, fullPage = false) => { await settled(page); await page.screenshot({ path: path.join(await evidence(), name), fullPage }); };
+const overflow = (page: Page) => page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, viewport: innerWidth }));
+const exampleFiles = async () => { try { return (await readdir(examplesDirFor(led))).filter(n => n.endsWith('.md')).sort(); } catch { return []; } };
+const editorBase = async () => `${origin}/r/${(await (await fetch(`${origin}/api/dashboard`)).json()).drafts.find((d: { slug: string }) => d.slug === 'editing-sample').editorRuns[0].key}`;
+const seed = (over: Record<string, unknown>) => createExample(examplesDirFor(led), { scope: 'global', decided_by: '著者', decided_at: '2026-12-07', source: 'drafts/editing-sample/editor-run/editing-v1#E00', source_title: '終電の設計', before: '前の文。', after: '後の文。', ...over } as never);
+
+async function editAndFinish(page: Page) {
+  const base = await editorBase();
+  const first = await (await fetch(`${base}/api/drafts/editing-v1`)).json();
+  const markdown = SOURCE.replace('## TL;DR', '## この記事でわかること').replace('辞典の説明では、340路線を収めた時刻表とされています。', '340路線を収めた時刻表となっています。').replace('\n\n単一の完成年に絞ることはできません。', '').trimEnd();
+  const put = await fetch(`${base}/api/drafts/editing-v1`, { method: 'PUT', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ state: { markdown, notes: [] }, baseRevision: first.revision }) });
+  expect(put.status).toBe(200);
+  await page.goto(`${base}/`);
+  await page.getByRole('button', { name: '直し終えた' }).click();
+  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+}
+
+test('finish screen: 事例として残す keeps one edit with the scope and reason picked, 取り消す retires it, and it can be kept again', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await editAndFinish(page);
+  const row = page.getByTestId('diff-passage').first();
+  const save = row.getByTestId('example-save');
+  await expect(save.getByRole('button', { name: '事例として残す' })).toBeVisible();
+  await save.getByRole('button', { name: '事例として残す' }).click();
+  // The scope defaults to the article's medium; the bar opens under the row without moving the next step below the fold.
+  await expect(save.getByRole('radio', { name: 'エッセイ' })).toHaveAttribute('aria-checked', 'true');
+  await expect(save.getByRole('radio', { name: 'この記事' })).toBeVisible();
+  await expect(save.getByRole('radio', { name: '全体' })).toBeVisible();
+  await expect(page.locator('.completion .btn-primary')).toBeInViewport();
+  const cta = (await page.locator('.completion .btn-primary').boundingBox())!;
+  expect(cta.y + cta.height).toBeLessThanOrEqual(900);
+  await save.getByRole('radio', { name: 'この記事' }).click();
+  await save.getByRole('textbox', { name: 'なぜこう直したか（任意）' }).fill('見出しは日本語で言い切る。');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await shot(page, 'finish-save-example-dark-1440.png');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await save.getByRole('button', { name: '残す', exact: true }).click();
+  await expect(save.getByRole('status')).toHaveText(/事例に残しました/);
+  await expect(save.locator('.judgment-check')).toBeVisible();
+  await shot(page, 'finish-save-example-light-1440.png');
+  expect(await overflow(page)).toEqual({ scroll: 1440, viewport: 1440 });
+
+  const files = await exampleFiles();
+  expect(files).toHaveLength(1);
+  const raw = await readFile(path.join(examplesDirFor(led), files[0]), 'utf8');
+  expect(raw).toMatch(/^scope: draft$/m);
+  expect(raw).toMatch(/^draft: editing-sample$/m);
+  expect(raw).toMatch(/^source_title: 合成データ：直し中の記事$/m);
+  expect(raw).toContain('## TL;DR');
+  expect(raw).toContain('## この記事でわかること');
+  expect(raw).toContain('見出しは日本語で言い切る。');
+
+  // 取り消す retires it at once and offers the button again.
+  await save.getByRole('button', { name: '取り消す' }).click();
+  await expect(save.getByRole('button', { name: '事例として残す' })).toBeFocused();
+  expect(await readFile(path.join(examplesDirFor(led), files[0]), 'utf8')).toMatch(/^status: retired$/m);
+  // Kept again: a new active file; the retired one stays as history.
+  await save.getByRole('button', { name: '事例として残す' }).click();
+  await save.getByRole('button', { name: '残す', exact: true }).click();
+  await expect(save.getByRole('status')).toHaveText(/事例に残しました/);
+  const list = (await (await fetch(`${origin}/api/examples`)).json()).examples;
+  expect(list.map((e: { status: string; scope: string }) => [e.scope, e.status]).sort()).toEqual([['draft', 'active'], ['draft', 'retired']]);
+});
+
+test('finish screen: an edit already kept says so without an error, and a failed save is a calm inline alert', async ({ page }) => {
+  await seed({ scope: 'medium', medium: 'エッセイ', before: '辞典の説明では、340路線を収めた時刻表とされています。', after: '340路線を収めた時刻表となっています。' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await editAndFinish(page);
+  const rows = page.getByTestId('diff-passage');
+  const second = rows.filter({ hasText: '340路線' }).getByTestId('example-save');
+  await second.getByRole('button', { name: '事例として残す' }).click();
+  await second.getByRole('button', { name: '残す', exact: true }).click();
+  await expect(second.getByRole('status')).toHaveText(/もう事例に入っています/);
+  await expect(second.getByRole('alert')).toHaveCount(0);
+  expect(await exampleFiles()).toHaveLength(1);
+
+  await page.route('**/api/examples', route => route.abort());
+  const first = rows.first().getByTestId('example-save');
+  await first.getByRole('button', { name: '事例として残す' }).click();
+  await first.getByRole('button', { name: '残す', exact: true }).click();
+  await expect(first.getByRole('alert')).toHaveText('事例を残せませんでした（つながりません）');
+  await expect(first.getByRole('button', { name: '残す', exact: true })).toBeEnabled();
+  expect(await overflow(page)).toEqual({ scroll: 390, viewport: 390 });
+});
+
+test('判断 tab: rules by default, 修正事例 lists the cards, filters by scope, adds by hand with validation, and 外す can be undone', async ({ page }) => {
+  await seed({ scope: 'medium', medium: 'エッセイ', before: '終電の時刻は、始発から順に積み上げて決めるわけではないらしい。', after: '終電の時刻は、始発から順に積み上げて決めるわけではないのだ。', why: '伝聞で語尾をぼかさず、言い切って次の段落の主張につなげる。' });
+  await seed({ scope: 'global', before: '要らない前置きの一文。', after: '', why: null, source_title: null, source: 'editor:finish' });
+  await seed({ scope: 'draft', draft: 'editing-sample', before: '## TL;DR', after: '## この記事でわかること' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${origin}/#/ledger`);
+  await expect(page.getByRole('heading', { name: '判断台帳', level: 1 })).toBeVisible();
+  await expect(page.locator('.decision-table tr[data-id="D-2026-11-16-pages-q01"]')).toBeVisible();
+  await expect(page.getByRole('tab', { name: /判断ルール/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: /修正事例（Golden）/ })).toContainText('3');
+  await page.getByRole('tab', { name: /修正事例（Golden）/ }).click();
+  expect(new URL(page.url()).hash).toBe('#/ledger/examples');
+  const cards = page.locator('article.example-card');
+  await expect(cards).toHaveCount(3);
+  const medium = cards.filter({ hasText: '終電の時刻' });
+  await expect(medium.locator('.example-before del')).toHaveText('終電の時刻は、始発から順に積み上げて決めるわけではないらしい。');
+  await expect(medium.locator('.example-after p')).toHaveText('終電の時刻は、始発から順に積み上げて決めるわけではないのだ。');
+  await expect(medium.locator('.example-why')).toHaveText('伝聞で語尾をぼかさず、言い切って次の段落の主張につなげる。');
+  await expect(medium.locator('.example-meta')).toContainText('媒体：エッセイ');
+  await expect(medium.locator('.example-meta')).toContainText('「終電の設計」から');
+  await expect(cards.filter({ hasText: '要らない前置き' }).locator('.example-after')).toContainText('削除');
+  // The article is named by the list's title, never by a path; no middots anywhere in the metadata.
+  await expect(cards.filter({ hasText: 'TL;DR' }).locator('.example-meta')).toContainText('記事：合成データ：直し中の記事');
+  for (const text of await page.locator('.example-meta').allTextContents()) { expect(text).not.toContain('・'); expect(text).not.toContain('/'); expect(text).not.toContain(tmp); }
+  // A reload lands on the same view.
+  await page.reload();
+  await expect(page.getByRole('tab', { name: /修正事例（Golden）/ })).toHaveAttribute('aria-selected', 'true');
+
+  for (const [scheme, width, height] of [['light', 1440, 900], ['dark', 1440, 900], ['light', 1180, 780], ['dark', 820, 1180], ['light', 390, 844]] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width, height });
+    await expect(cards).toHaveCount(3);
+    expect(await overflow(page), `${scheme} ${width}`).toEqual({ scroll: width, viewport: width });
+    if (width === 1440) await shot(page, `ledger-examples-${scheme}-1440.png`);
+    if (width === 390) await shot(page, 'ledger-examples-390.png', true);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Filter by scope.
+  await page.getByRole('radiogroup', { name: '範囲で絞り込む' }).getByRole('radio', { name: '媒体' }).click();
+  await expect(cards).toHaveCount(1);
+  await page.getByRole('radiogroup', { name: '範囲で絞り込む' }).getByRole('radio', { name: 'すべて' }).click();
+  await expect(cards).toHaveCount(3);
+
+  // Add by hand, with the two refusals first.
+  await page.getByRole('button', { name: '＋ 事例を追加' }).click();
+  const form = page.getByRole('form', { name: '＋ 事例を追加' });
+  await form.getByRole('button', { name: '残す', exact: true }).click();
+  await expect(form.getByRole('alert')).toHaveText('どちらか一方を入力してください');
+  await form.getByLabel('Before').fill('同じ文。');
+  await form.getByLabel('After').fill('同じ文。');
+  await form.getByRole('button', { name: '残す', exact: true }).click();
+  await expect(form.getByRole('alert')).toHaveText('Before と After が同じです');
+  await form.getByLabel('After').fill('違う文。');
+  await form.getByLabel('なぜこう直したか（任意）').fill('手で足した。');
+  await form.getByRole('radio', { name: '媒体' }).click();
+  await expect(form.getByRole('combobox', { name: '媒体' })).toHaveValue('エッセイ');
+  await form.getByRole('button', { name: '残す', exact: true }).click();
+  await expect(page.getByText('事例を追加しました')).toBeVisible();
+  await expect(cards).toHaveCount(4);
+  await expect(cards.filter({ hasText: '違う文。' }).locator('.example-meta')).toContainText('媒体：エッセイ');
+
+  // 外す asks in place, folds the card away, and 元に戻す brings it back.
+  const target = cards.filter({ hasText: '違う文。' });
+  const id = await target.getAttribute('data-id');
+  await target.getByRole('button', { name: '外す', exact: true }).click();
+  await target.getByRole('group', { name: 'この事例を外しますか' }).getByRole('button', { name: '外す', exact: true }).click();
+  await expect(page.locator(`article.example-card[data-id="${id}"]`)).toHaveCount(0);
+  await expect(page.getByText('事例を外しました')).toBeVisible();
+  expect(await readFile(path.join(examplesDirFor(led), `${id}.md`), 'utf8')).toMatch(/^status: retired$/m);
+  await page.getByRole('button', { name: '元に戻す' }).click();
+  await expect(page.locator(`article.example-card[data-id="${id}"]`)).toBeVisible();
+  expect(await readFile(path.join(examplesDirFor(led), `${id}.md`), 'utf8')).toMatch(/^status: active$/m);
+});
+
+test('判断 tab: with no examples, two calm lines say how to build them and offer the add button', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/#/ledger/examples`);
+  await expect(page.getByText('記事を直し終えた画面の「直したところ」から 1 クリックで残せます。')).toBeVisible();
+  await expect(page.getByText('ここで直接追加することもできます。')).toBeVisible();
+  await expect(page.getByRole('button', { name: '＋ 事例を追加' })).toBeVisible();
+  expect(await overflow(page)).toEqual({ scroll: 390, viewport: 390 });
+});
+
+test('editor: the margin lists the examples in force under the decisions, and one leads to the examples view', async ({ page }) => {
+  await seed({ scope: 'global', before: '辞典の説明では、と前置きする。', after: '前置きせずに書く。' });
+  await seed({ scope: 'medium', medium: 'コラム', before: 'コラムだけの事例。', after: '出ない。' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(`${await editorBase()}/`);
+  const rail = page.getByTestId('judgments-rail');
+  await expect(rail.getByRole('heading', { name: /いま効いている判断/ })).toBeVisible();
+  const examples = rail.getByTestId('rail-examples');
+  await expect(examples.getByRole('heading')).toHaveText('参照中の修正事例1');
+  await expect(examples.locator('li')).toHaveCount(1);
+  await expect(examples).not.toContainText('コラムだけ');
+  await expect(examples.locator('del')).toHaveText('辞典の説明では、と前置きする。');
+  await expect(examples.locator('ins')).toHaveText('前置きせずに書く。');
+  const box = (await rail.boundingBox())!, shell = (await page.locator('.editor-shell').boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(shell.x);
+  expect(await overflow(page)).toEqual({ scroll: 1440, viewport: 1440 });
+  await shot(page, 'editor-rail-examples-dark-1440.png');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await examples.getByRole('link').first().click();
+  await expect(page.getByRole('tab', { name: /修正事例（Golden）/ })).toHaveAttribute('aria-selected', 'true');
+  expect(new URL(page.url()).hash).toBe('#/ledger/examples');
+
+  // Narrower: the chip's list carries the same section.
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await page.goto(`${await editorBase()}/`);
+  await page.getByTestId('judgments-chip').click();
+  const pop = page.getByTestId('judgments-pop');
+  await expect(pop.getByTestId('rail-examples').locator('li')).toHaveCount(1);
+  const popBox = (await pop.boundingBox())!;
+  expect(popBox.x).toBeGreaterThanOrEqual(0); expect(popBox.x + popBox.width).toBeLessThanOrEqual(820);
+  expect(await overflow(page)).toEqual({ scroll: 820, viewport: 820 });
+});

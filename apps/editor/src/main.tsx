@@ -90,7 +90,7 @@ function Root() {
     if (editorRoute || !dashboard) return;
     if (page === '#/connect') location.replace('#/settings');
     else if (page === '#/proposals') { setFocusCandidates(true); location.replace('#/ledger'); }
-    else if (page !== '#/ledger' && page !== '#/proposals') setFocusCandidates(false);
+    else if (page !== '#/ledger' && page !== '#/ledger/examples' && page !== '#/proposals') setFocusCandidates(false);
   }, [page, dashboard, editorRoute]);
   const [countTick, setCountTick] = useState(0);
   const refreshCounts = useCallback(() => setCountTick(t => t + 1), []);
@@ -148,14 +148,15 @@ function Root() {
   if (setup && !editorRoute) return <Setup onDone={() => readMode().then(m => runViewTransition(() => applyMode(m), 'forward'))} />;
   if (dashboard === false && !editorRoute) return <App />;
   const shell = showShell && !editorRoute && <Shell current={tabOf(page)} counts={counts} ledger={ledgerTabs} go={go} />;
-  if (dashboard && !editorRoute && (page === '#/ledger' || page === '#/proposals')) return <>{shell}<Ledger onChanged={refreshCounts} focusCandidates={focusCandidates || page === '#/proposals'} /></>;
+  // #/ledger/examples is the same tab opened on its examples view; switching views there only rewrites the address.
+  if (dashboard && !editorRoute && (page === '#/ledger' || page === '#/ledger/examples' || page === '#/proposals')) return <>{shell}<Ledger onChanged={refreshCounts} focusCandidates={focusCandidates || page === '#/proposals'} view={page === '#/ledger/examples' ? 'examples' : 'rules'} onView={view => { const hash = view === 'examples' ? '#/ledger/examples' : '#/ledger'; history.replaceState(history.state, '', hash); setPage(hash); }} /></>;
   // `mcp` is set exactly when this is the desktop app with a folder chosen: the parts of Settings that change this machine are drawn only then.
   // (#/connect is replaced by #/settings in an effect; it draws Settings meanwhile so the list never flashes.)
   if (dashboard && !editorRoute && (page === '#/settings' || page === '#/connect')) return <>{shell}<Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onLang={() => setLangTick(n => n + 1)} /></>;
   return <>
     {shell}
     {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} active={!editorRoute} onOpen={navigateWith} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} candidates={ledger} onJudgmentsChanged={refreshCounts} /></div>}
-    {editorRoute && <App key={pathname} onBack={backToList} onOpen={navigateWith} onLedger={ledgerTabs ? () => go('#/ledger') : undefined} onHome={showShell ? go : undefined} />}
+    {editorRoute && <App key={pathname} onBack={backToList} onOpen={navigateWith} onLedger={ledgerTabs ? () => go('#/ledger') : undefined} onExamples={ledgerTabs ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} />}
   </>;
 }
 // index.html already set data-theme before the first paint; this tells the desktop app's window frame the same choice.

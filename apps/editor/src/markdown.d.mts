@@ -13,6 +13,7 @@ export const ShieldedMarkdown: AnyExtension;
 export function serializeMarkdown(manager: MarkdownManager, doc: JSONContent): string;
 export function serializeBlocks(manager: MarkdownManager, doc: JSONContent): { blocks: string[]; markdown: string };
 export function blockMarkdown(manager: MarkdownManager, node: JSONContent): string;
+export function sourceBlocks(manager: MarkdownManager, schema: Schema, source: string): string[] | null;
 export const TOP_LEVEL_BLOCKS: string[];
 export function isEditableMarkdown(manager: MarkdownManager, schema: Schema, source: string): boolean;
 export function fileStyle(markdown: string): FileStyle;

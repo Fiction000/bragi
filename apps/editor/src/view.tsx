@@ -6,7 +6,7 @@ import { LanguageCodeBlockExtension } from './code-block';
 import { ImageExtension } from './image-view';
 import { imageUrlFor } from './image-node.mjs';
 import { imageDropExtension, uploadAndInsert, uploadImage } from './images';
-import { blockMarkdown, fileStyle, isEditableMarkdown, markdownExtensions, serializeBlocks, serializeMarkdown, ShieldedMarkdown, withFileStyle } from './markdown.mjs';
+import { blockMarkdown, fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, ShieldedMarkdown, sourceBlocks, withFileStyle } from './markdown.mjs';
 import { countProtected, FootnoteRefExtension, ProtectedBlockExtension, ProtectedLock } from './protected-block-view';
 import { t, tLabel, type MessageKey } from './i18n';
 import { Extension, type Editor, type JSONContent } from '@tiptap/core';
@@ -197,18 +197,18 @@ const changedMarker = Extension.create({
 });
 // Each top-level block as Markdown: the source's once per source text, the editor's once per block node (an edit
 // replaces only the nodes it touches, so the rest keep their entry).
-const sourceBlocks = { source: '', blocks: [] as string[] };
+const sourceCache: { source: string | null; blocks: string[] | null } = { source: null, blocks: null };
 const blockText = new WeakMap<ProseMirrorNode, string>();
 const blocksOf = (editor: Editor, source: string) => {
   const manager = editor.markdown!;
-  if (sourceBlocks.source !== source || !sourceBlocks.blocks.length) Object.assign(sourceBlocks, { source, blocks: serializeBlocks(manager, editor.schema.nodeFromJSON(manager.parse(source)).toJSON()).blocks });
+  if (sourceCache.source !== source) Object.assign(sourceCache, { source, blocks: sourceBlocks(manager, editor.schema, source) });
   const current: string[] = [];
   editor.state.doc.forEach(node => {
     let text = blockText.get(node);
     if (text === undefined) blockText.set(node, (text = blockMarkdown(manager, node.toJSON())));
     current.push(text);
   });
-  return { source: sourceBlocks.blocks, current };
+  return { source: sourceCache.blocks ?? current, current };
 };
 // How many blocks changed, read the way the margin marks are; a block that was deleted counts as well.
 const changedCount = (editor: Editor | null, source: string) => {

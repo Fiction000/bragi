@@ -72,6 +72,16 @@ export function blockMarkdown(manager, node) {
   return serializeBlocks(manager, { type: 'doc', content: [node] }).blocks[0] ?? '';
 }
 
+// The top-level blocks of a file as the changed-block mark compares them, or null for a file the schema cannot hold
+// (it opens read-only, and nothing in it is marked).
+export function sourceBlocks(manager, schema, source) {
+  try {
+    return serializeBlocks(manager, schema.nodeFromJSON(manager.parse(source)).toJSON()).blocks;
+  } catch {
+    return null;
+  }
+}
+
 // Writes text with only the backslashes it needs; text a paragraph could not be read back from plainly is `strict`.
 function encodeText(text, node, parentNode) {
   if ((node.marks ?? []).some(mark => (typeof mark === 'string' ? mark : mark.type) === 'code') || parentNode?.type === 'codeBlock') return text;

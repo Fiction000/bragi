@@ -253,3 +253,45 @@ test('a file that ends in a blank line opens with an empty last line, which writ
     assert.ok(isEditableMarkdown(manager, schema, source));
   }
 });
+
+test('a table without outer pipes cut down to one column is still a table', () => {
+  const value = parsed('a | b\n---|---\n1 | 2');
+  for (const row of value.content[0].content) row.content.splice(1, 1);
+  const output = write(value);
+  assert.equal(output.split('\n')[1], '|---|');
+  const reread = parsed(output);
+  assert.equal(reread.content.length, 1, output);
+  assert.equal(reread.content[0].type, 'table', output);
+  assert.equal(reread.content[0].content.length, 2, output);
+});
+
+test('a row written without pipes that becomes the header row is written with them', () => {
+  for (const source of ['| a |\n| - |\nx', '| a | b |\n| - | - |\nx']) {
+    const value = parsed(source);
+    assert.equal(value.content[0].content[1].attrs.lazy, true, source);
+    value.content[0].content.shift();
+    const output = write(value);
+    const reread = parsed(output);
+    assert.equal(reread.content[0].type, 'table', output);
+    assert.equal(reread.content[0].content[0].content[0].content[0].content[0].text, 'x', output);
+  }
+});
+
+test('a list that starts at 0 lines up item 9 under its own marker', () => {
+  const source = Array.from({ length: 10 }, (_, index) => (index === 9 ? '9. j\n\n   k' : `${index}. x${index}`)).join('\n\n');
+  assert.equal(isEditableMarkdown(manager, schema, source), true);
+  const value = opened(source);
+  assert.equal(value.content[0].type, 'orderedList');
+  assert.equal(value.content[0].attrs.start, 0);
+  assert.equal(write(value), source);
+});
+
+test('the source blocks of a file the schema cannot hold are null instead of an error', async () => {
+  const { sourceBlocks } = await import('../src/markdown.mjs');
+  assert.equal(typeof sourceBlocks, 'function');
+  assert.deepEqual(sourceBlocks(manager, schema, '# a\n\nb'), ['# a', 'b']);
+  const broken = { ...manager, parse: () => ({ type: 'doc', content: [{ type: 'noSuchNode' }] }) };
+  assert.equal(sourceBlocks(broken, schema, 'x'), null);
+  const throwing = { ...manager, parse: () => { throw new Error('parse'); } };
+  assert.equal(sourceBlocks(throwing, schema, 'x'), null);
+});

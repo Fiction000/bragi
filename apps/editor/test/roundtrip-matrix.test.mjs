@@ -24,7 +24,7 @@ const TYPED_IN_URL = encodeURIComponent(TYPED);
 const open = source => editorDoc(manager, schema, source);
 const save = (doc, source) => withFileStyle(serializeMarkdown(manager, doc), fileStyle(source));
 const html = markdown => reference.parse(markdown.replace(/\r\n/g, '\n'));
-const blockKinds = markdown => reference.lexer(markdown.replace(/\r\n/g, '\n')).filter(token => token.type !== 'space').length;
+const blockKinds = markdown => reference.lexer(markdown.replace(/\r\n/g, '\n')).filter(token => token.type !== 'space').map(token => token.type).join(',');
 
 function textPaths(node, path = [], inCode = false) {
   if (node.type === 'text') return [{ path, code: inCode || (node.marks ?? []).some(mark => mark.type === 'code'), angle: (node.marks ?? []).some(mark => mark.attrs?.autolink === 'angle') }];

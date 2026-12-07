@@ -66,7 +66,7 @@ const styledListItem = ListItem.extend({
   renderMarkdown: (node, helpers, context) => {
     const children = node.content ?? [];
     if (!children.some((child, index) => index && typeof child.attrs?.gap === 'string')) return ListItem.config.renderMarkdown(node, helpers, context);
-    const prefix = context?.parentType === 'orderedList' ? `${(context.meta?.parentAttrs?.start || 1) + (context.index || 0)}. ` : '- ';
+    const prefix = context?.parentType === 'orderedList' ? `${(context.meta?.parentAttrs?.start ?? 1) + (context.index || 0)}. ` : '- ';
     const indent = context?.parentType === 'orderedList' ? ' '.repeat(Math.max(prefix.length, helpers.indent('').length)) : helpers.indent('');
     return children.map((child, index) => {
       const text = helpers.renderChild(child, index);

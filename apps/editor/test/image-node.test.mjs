@@ -68,3 +68,13 @@ test('a Zenn image width stays with the image', async () => {
   }
   assert.equal(renderImageMarkdown({ src: 'a b.png', alt: 'x', title: null, size: '300x' }), '![x](<a b.png> =300x)');
 });
+
+test('a Zenn image whose alt text holds an escaped bracket is found where it starts', async () => {
+  const { createMarkdownManager, markdownExtensions, serializeMarkdown } = await import('../src/markdown.mjs');
+  const markdown = createMarkdownManager(markdownExtensions());
+  const source = '文中 ![a\\]b](x.png =300x) も';
+  assert.equal(ImageNode.config.markdownTokenizer.start(source), 3);
+  const find = value => value.type === 'image' ? value : (value.content ?? []).map(find).find(Boolean);
+  assert.deepEqual(find(markdown.parse(source)).attrs, { src: 'x.png', alt: 'a]b', title: null, size: '300x' });
+  assert.equal(serializeMarkdown(markdown, markdown.parse(source)), source);
+});

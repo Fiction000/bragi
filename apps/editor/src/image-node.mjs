@@ -36,7 +36,7 @@ const unescape = text => text.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 const zennImage = {
   name: 'zennImage',
   level: 'inline',
-  start: src => src.search(/!\[[^\]\n]*\]\([^)\n]*\s=\d+x/),
+  start: src => src.search(/!\[(?:\\.|[^\\\]\n])*\]\([^)\n]*\s=\d+x/),
   tokenize: src => {
     const match = ZENN_IMAGE.exec(src);
     if (!match) return undefined;

@@ -29,9 +29,11 @@ const alignOf = cell => (/^\s*:-+:\s*$/.test(cell) ? 'center' : /^\s*-+:\s*$/.te
 const DASHES = { center: ':---:', right: '---:', left: ':---' };
 
 // A column keeps its delimiter while its alignment is the one written there, so adding or removing a column leaves
-// the other columns' delimiters as they were.
+// the other columns' delimiters as they were. It has outer pipes wherever the header row has them: a single column
+// under a header with pipes would otherwise read as a heading.
 function delimiterLine(stored, columns, header) {
-  const { open, close } = stored ? splitLine(stored) : header;
+  const own = stored ? splitLine(stored) : header;
+  const open = own.open || header.open, close = own.close || header.close;
   return `${open}${columns.map(({ align, written }) => (written != null && alignOf(written) === align ? written : ` ${DASHES[align] ?? '---'} `)).join('|')}${close}`;
 }
 
@@ -74,18 +76,19 @@ const StyledTable = Table.extend({
     const rows = node.content ?? [];
     if (!rows.length) return '';
     let edges = rows.find(row => row.attrs?.edges)?.attrs.edges ?? ['|', '|'];
-    const lines = rows.map(row => {
+    const lines = rows.map((row, rowIndex) => {
       edges = row.attrs?.edges ?? edges;
       const cells = (row.content ?? []).flatMap(cell => {
         const text = (cell.content ?? []).map(block => (block.content?.length ? helpers.renderChildren(block.content) : '')).join('<br>').trim().replace(/\r?\n/g, '<br>').replace(/\\.|\|/g, match => (match === '|' ? '\\|' : match));
         // GFM has no merged cells: a span pasted from a web page keeps its text and leaves blanks beside it.
         return [padded(text, cell.attrs?.padding), ...Array((cell.attrs?.colspan ?? 1) - 1).fill('  ')];
       });
-      // A short row ends where it did, unless the cells it left out have been filled in.
+      // A short row ends where it did, unless the cells it left out have been filled in. A header row needs them all.
       const short = row.attrs?.cells;
-      if (short != null) while (cells.length > short && !cells.at(-1).trim()) cells.pop();
+      if (short != null && rowIndex) while (cells.length > short && !cells.at(-1).trim()) cells.pop();
       if (row.attrs?.overflow) cells.push(...row.attrs.overflow);
-      if (row.attrs?.lazy && cells.length === 1 && LAZY_ROW.test(cells[0])) return { cells, open: '', close: '' };
+      // The header row always has pipes, also when a row written without them takes its place.
+      if (rowIndex && row.attrs?.lazy && cells.length === 1 && LAZY_ROW.test(cells[0])) return { cells, open: '', close: '' };
       // Without outer pipes a line of one cell, or an empty edge cell, would stop being a table row.
       const bare = cells.length < 2 || !cells[0].trim() || !cells.at(-1).trim();
       return { cells, open: edges[0] || (bare ? '|' : ''), close: edges[1] || (bare ? '|' : '') };

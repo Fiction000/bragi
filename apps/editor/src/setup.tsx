@@ -7,7 +7,8 @@ import './setup.css';
 type Kind = 'obsidian' | 'github' | 'folder';
 type Step = 'where' | 'scope' | 'agent';
 export type Scope = { kind: Kind | 'sample'; folders: string[]; frontmatter?: { key: string; value: string } };
-type Facts = { needed: boolean; home: string; claude: string | null; keychain: boolean; hasKey: boolean };
+type Missing = { name: string; reason: 'not_found' | 'not_directory' | 'unreadable' };
+type Facts = { needed: boolean; home: string; claude: string | null; keychain: boolean; hasKey: boolean; agent?: 'claude' | 'anthropic'; missingFolder?: Missing; settingsReset?: boolean };
 type Row = { path: string; count: number; tag: 'template' | 'daily' | null };
 type Inspect = {
   root: string; name: string; obsidian: boolean; total: number; over: boolean; deeper?: boolean; folders: Row[]; top: { path: string; sub: number }[];
@@ -83,7 +84,8 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
       const r = await fetch('/api/setup');
       if (!r.ok) throw new Error(String(r.status));
       const f: Facts = await r.json();
-      setFacts(f); setAgent(a => (!f.claude ? 'anthropic' : a));
+      // The agent chosen before is chosen again, as long as it is still on this machine.
+      setFacts(f); setAgent(a => (!f.claude ? 'anthropic' : f.agent ?? a));
     } catch { setError(t('setup.loadFailed')); }
     finally { lookingRef.current = false; setLooking(false); }
   }, []);
@@ -259,6 +261,9 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
         <BrandEmblem className="setup-body-emblem" size={64} tone="ink" />
         <h1>{t('setup.where.title')}</h1>
         <p className="setup-sub">{t('setup.where.sub')}</p>
+        {!rescope && (facts.missingFolder || facts.settingsReset) && <p className="setup-recovery" role="status">
+          {facts.missingFolder ? t(`setup.missing.${facts.missingFolder.reason}` as MessageKey, { name: facts.missingFolder.name }) : t('setup.settingsReset')}
+        </p>}
         <button type="button" className="setup-sample-card" onClick={goSample} disabled={busy}>
           <ThreeStrings className="setup-sample-strings" height={36} />
           <span className="setup-sample-text"><strong>{t('setup.sample.link')}</strong><span>{t('setup.sample.note')}</span></span>

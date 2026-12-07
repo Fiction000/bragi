@@ -21,6 +21,8 @@ export async function getJson<T>(url: string, valid: (body: any) => boolean): Pr
   let body: any = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
   const message = body && typeof body === 'object' && typeof body.error === 'string' ? body.error : '';
+  // The writing folder went away while the app ran: the welcome screen at / says so and lets the writer choose again.
+  if (r.status === 409 && body?.code === 'missingFolder') { location.assign('/'); return new Promise<never>(() => {}); }
   if (!r.ok) throw Object.assign(new Error(message || `HTTP ${r.status}`), { failure: { kind: 'server', detail: `${r.status} ${message}`.trim() } satisfies LoadFailure });
   if (!body || typeof body !== 'object' || !valid(body)) throw Object.assign(new Error('unexpected response'), { failure: { kind: 'server', detail: `${r.status} ${t('load.unexpected')}` } satisfies LoadFailure });
   return body as T;

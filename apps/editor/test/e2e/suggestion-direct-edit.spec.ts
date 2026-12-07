@@ -284,6 +284,78 @@ test('E5 a save that falls while a proposal is open but untouched writes the ori
   } finally { await app.close(); }
 });
 
+// The proposal sits after other words in its paragraph, so typing over all of it does not start a paragraph.
+const MID = `# Direct edit\n\nLead words. ${QUOTE}\n\nKeep this paragraph.\n`;
+for (const input of ['keyboard', 'execCommand', 'ime'] as const) {
+  test(`G1 typing over all of an opened proposal in mid-paragraph (${input}) keeps it opened, with the new words in it`, async ({ page }) => {
+    const app = await serve([{ id: 'direct', title: 'Direct edit', markdown: MID }]);
+    try {
+      await start(page, app.origin);
+      await inject(page);
+      await openAt(page, 3);
+      const { from, to } = await first(page);
+      await setSelection(page, from, to);
+      if (input === 'keyboard') await page.keyboard.type('New words.');
+      else if (input === 'execCommand') await page.evaluate(() => document.execCommand('insertText', false, 'New words.'));
+      else {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Input.imeSetComposition', { text: 'New', selectionStart: 3, selectionEnd: 3 });
+        await cdp.send('Input.imeSetComposition', { text: 'New words.', selectionStart: 10, selectionEnd: 10 });
+        await cdp.send('Input.insertText', { text: 'New words.' });
+      }
+      await expect.poll(async () => await first(page)).toMatchObject({ status: 'adopted', current: 'New words.', touched: true });
+      await expect(struckWidget(page)).toHaveText(QUOTE);
+      await expect.poll(() => app.file('nat-final.md')).toBe(`# Direct edit\n\nLead words. New words.\n\nKeep this paragraph.\n`);
+    } finally { await app.close(); }
+  });
+}
+
+test('G1 typing over the whole paragraph around an opened proposal keeps it opened, with the new words in it', async ({ page }) => {
+  const app = await serve([{ id: 'direct', title: 'Direct edit', markdown: MID }]);
+  try {
+    await start(page, app.origin);
+    await inject(page);
+    await openAt(page, 3);
+    const { from, to } = await first(page);
+    await setSelection(page, from - 'Lead words. '.length, to);
+    await page.keyboard.type('New words.');
+    await expect.poll(async () => await first(page)).toMatchObject({ status: 'adopted', current: 'New words.', touched: true });
+    await expect.poll(() => app.file('nat-final.md')).toBe(`# Direct edit\n\nNew words.\n\nKeep this paragraph.\n`);
+  } finally { await app.close(); }
+});
+
+test('G1 deleting all of an opened proposal says it no longer applies, and undo brings the opened words back', async ({ page }) => {
+  const app = await serve([{ id: 'direct', title: 'Direct edit', markdown: MID }]);
+  try {
+    await start(page, app.origin);
+    await inject(page);
+    await openAt(page, PROPOSAL.length);
+    const { from, to } = await first(page);
+    await setSelection(page, from, to);
+    await page.keyboard.press('Backspace');
+    await expect.poll(async () => (await first(page))?.status).toBe('invalid');
+    await expect(page.locator('.suggestion-item.invalid strong')).toHaveText('元の文が変わったので、この提案は使えません');
+    await expect.poll(async () => JSON.parse((await app.file('suggestions.json')) ?? '[]').map((item: { status: string }) => item.status)).toEqual(['invalid']);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(async () => await first(page)).toMatchObject({ status: 'adopted', current: PROPOSAL });
+    await expect(struckWidget(page)).toHaveText(QUOTE);
+  } finally { await app.close(); }
+});
+
+test('G4 a decision right after typing in the opened words is its own undo step', async ({ page }) => {
+  const app = await serve();
+  try {
+    await start(page, app.origin);
+    await inject(page);
+    await openAt(page, PROPOSAL.length);
+    await page.keyboard.type('!');
+    await page.getByRole('button', { name: '捨てる' }).click();
+    await expect(paragraphText(page)).toHaveText(QUOTE);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(async () => await first(page)).toMatchObject({ status: 'adopted', current: `${PROPOSAL}!` });
+  } finally { await app.close(); }
+});
+
 test('E6 typing in the struck original says the proposal no longer applies, and undo makes it pending again', async ({ page }) => {
   const app = await serve();
   try {

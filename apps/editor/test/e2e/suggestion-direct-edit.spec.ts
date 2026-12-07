@@ -141,7 +141,7 @@ for (const ime of IME_CASES) {
       await expect(struckWidget(page)).toHaveText(QUOTE);
       await expect(paragraphText(page)).toHaveText(QUOTE + ime.expected);
       await expect.poll(() => app.file('nat-final.md')).toBe(withText(ime.expected));
-      expect(puts.some(body => JSON.parse(body).state.markdown.includes('かい'))).toBe(false);
+      expect(puts.some(body => { try { return String(JSON.parse(body)?.state?.markdown ?? '').includes('かい'); } catch { return body.includes('かい'); } })).toBe(false);
     } finally { await app.close(); }
   });
 }
@@ -668,7 +668,7 @@ test('E16 bulk replace with a proposal in the text keeps its undo, and a replace
     const before = await app.file('nat-final.md');
     const puts: string[] = [];
     page.on('request', request => { if (request.method() === 'PUT') puts.push(request.postData() ?? ''); });
-    await page.keyboard.press('Meta+Shift+h');
+    await page.keyboard.press('ControlOrMeta+Shift+h');
     const dialog = page.getByRole('dialog', { name: '検索・置換' });
     // A second newline at the end is written back as one: nothing changed, so nothing is marked, saved or offered to undo.
     await dialog.getByRole('checkbox', { name: '正規表現' }).check();
@@ -702,6 +702,38 @@ test('E17 only a proposal that opens on a click shows a text cursor; one over fo
     await inject(page, 'Keep this paragraph.', 'Hold this paragraph.');
     const cursors = () => page.locator('.suggestion-inserted[data-proposal-widget]').evaluateAll(nodes => nodes.map(node => [node.textContent, getComputedStyle(node).cursor]));
     await expect.poll(cursors).toEqual([[PROPOSAL, 'text'], ['Hold this paragraph.', 'auto']]);
+  } finally { await app.close(); }
+});
+
+test('E18 accept, undo, a look at the proposal, a move away and redo: the redo opens the proposal again, never beside the original', async ({ page }) => {
+  const app = await serve();
+  try {
+    await start(page, app.origin);
+    for (const key of ['ControlOrMeta+Shift+z', 'ControlOrMeta+y']) {
+      await inject(page);
+      await page.getByRole('button', { name: '採る', exact: true }).click();
+      await expect(paragraphText(page)).toHaveText(PROPOSAL);
+      await page.locator('.ProseMirror p').nth(1).click();
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect.poll(async () => (await first(page))?.status).toBe('pending');
+      await openAt(page, 3);
+      await page.locator('.ProseMirror p').nth(1).click();
+      await expect.poll(async () => (await first(page)).status).toBe('pending');
+      await expect(paragraphText(page)).toHaveText(QUOTE + PROPOSAL);
+      await page.keyboard.press(key);
+      // The look was the last step, so the redo is the look again: the proposal's words, open and untouched, never
+      // beside the original.
+      await expect.poll(async () => (await proposals(page)).items.map(item => [item.status, item.current, item.touched]), { message: key }).toEqual([['adopted', PROPOSAL, false]]);
+      const text = await paragraphText(page).evaluate(node => { const clone = node.cloneNode(true) as HTMLElement; clone.querySelectorAll('[data-proposal-widget]').forEach(widget => widget.remove()); return clone.textContent; });
+      expect(text, key).toBe(PROPOSAL);
+      await expect(struckWidget(page)).toHaveText(QUOTE);
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect.poll(async () => (await first(page)).status).toBe('pending');
+      // Back to a clean start for the next key.
+      await page.getByRole('button', { name: '捨てる', exact: true }).first().click();
+      await expect.poll(async () => (await proposals(page)).items.length).toBe(0);
+      await expect(paragraphText(page)).toHaveText(QUOTE);
+    }
   } finally { await app.close(); }
 });
 

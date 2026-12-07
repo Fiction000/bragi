@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getSchema } from '@tiptap/core';
-import { Slice } from '@tiptap/pm/model';
+import { Fragment, Slice } from '@tiptap/pm/model';
 import { AllSelection, EditorState, TextSelection } from '@tiptap/pm/state';
 import { closeHistory, history, redo, undo } from '@tiptap/pm/history';
 import { createMarkdownManager, markdownExtensions, serializeMarkdown } from '../src/markdown.mjs';
@@ -137,9 +137,10 @@ test('U3 an opened proposal is real text: typing edits it, reject brings the ori
   assert.deepEqual(editor.state.selection.toJSON(), { type: 'text', anchor: 11, head: 11 }); // `target` starts at 8; the caret is 3 characters in
   assert.equal(only(editor).status, 'adopted');
   assert.equal(only(editor).touched, false);
-  // Opening is not an edit: no undo step, and the file still reads the original.
-  assert.equal(undo(editor.state), false);
+  // Opening is not an edit: the file still reads the original. It is a step of its own, so the history is never moved
+  // around it, and an undo right away closes it again.
   assert.equal(markdownOf(editor), 'Before target after');
+  assert.equal(undo(editor.state), true);
   type(editor, 'X');
   assert.equal(editor.state.doc.textContent, 'Before repXlacement after');
   assert.deepEqual({ status: only(editor).status, current: only(editor).current, touched: only(editor).touched }, { status: 'adopted', current: 'repXlacement', touched: true });
@@ -335,18 +336,19 @@ test('G8 an undo back to the untouched opened words, a move away and a redo brin
   assert.equal(markdownOf(later), 'XBefore target after');
 });
 
-test('G8 opening a proposal while a redo waits does not let the redo write into it', () => {
+test('G8 opening a proposal while a redo waits is a new step: the redo is gone and nothing writes into the opened words', () => {
   const editor = editorFrom('Before target after');
   const id = propose(editor);
   acceptSuggestion(editor, id);
   press(editor, undo);
   assert.equal(only(editor).status, 'pending');
   openSuggestion(editor, id);
-  press(editor, redo);
-  // The redo is the accept again: it writes the proposal's words over the opened ones, with no mark left.
-  assert.equal(editor.state.doc.textContent, 'Before replacement after');
-  assert.deepEqual([...markIds(editor.state.doc, PROPOSAL_QUOTE), ...markIds(editor.state.doc, PROPOSAL_ADOPTED)], []);
-  assert.deepEqual(suggestionsFor(editor), []);
+  assert.equal(redo(editor.state), false);
+  assert.deepEqual(shape(only(editor)), { status: 'adopted', current: 'replacement', touched: false });
+  assert.deepEqual(markIds(editor.state.doc, PROPOSAL_QUOTE), []);
+  press(editor, undo);
+  assert.equal(editor.state.doc.textContent, 'Before target after');
+  assert.equal(only(editor).status, 'pending');
 });
 
 test('G10 a decision undone and then its words deleted shows as no longer usable; undo brings it back, and a redo of the decision leaves nothing', () => {
@@ -502,9 +504,12 @@ test('G3 the sidecar puts a proposal back on the occurrence it was saved at when
   // A sidecar without an occurrence (older files) still needs the words to be unique.
   const legacy = editorFrom('alpha beta. beta gamma.');
   assert.equal(restoreSuggestions(legacy, [{ id: 'old', quote: 'beta', replacement: 'x', status: 'pending' }])[0].status, 'invalid');
-  // An occurrence past the last one falls back to a unique match.
+  // The saved occurrence is gone: the match left is other words, so the proposal is not put on it.
   const shrunk = editorFrom('alpha beta.');
-  assert.equal(restoreSuggestions(shrunk, [{ id: 'gone-second', quote: 'beta', replacement: 'x', status: 'pending', occurrence: 2 }])[0].status, 'pending');
+  assert.deepEqual(restoreSuggestions(shrunk, [{ id: 'gone-second', quote: 'beta', replacement: 'x', status: 'pending', occurrence: 2 }]).map(item => [item.status, item.detached]), [['invalid', true]]);
+  assert.deepEqual(markIds(shrunk.state.doc, PROPOSAL_QUOTE), []);
+  // A file from before occurrences were saved still finds unique words.
+  assert.equal(restoreSuggestions(editorFrom('alpha beta.'), [{ id: 'legacy', quote: 'beta', replacement: 'x', status: 'pending' }])[0].status, 'pending');
 });
 
 test('G4 a decision right after typing in an opened proposal, with no pause, is its own undo step', () => {
@@ -539,14 +544,154 @@ test('G12 opening one proposal at its left edge while another closes: what is ty
   }
 });
 
-test('G6 an image put inside an opened proposal is an edit: leaving it does not write the original over the image', () => {
+test('G13 a look closes by undoing itself: accept, undo, open, leave and redo never put the proposal beside the original', () => {
   const editor = editorFrom('Before target after');
-  openSuggestion(editor, propose(editor));
-  editor.view.dispatch(editor.state.tr.insert(only(editor).from + 3, schema.nodes.image.create({ src: 'a.png', alt: 'alt' })));
-  assert.equal(only(editor).touched, true);
+  const id = propose(editor);
+  assert.equal(acceptSuggestion(editor, id), true);
+  press(editor, undo);
+  assert.equal(openSuggestion(editor, id), true);
   select(editor, 1);
-  assert.equal(only(editor).status, 'adopted');
-  assert.match(markdownOf(editor), /!\[alt\]\(a\.png\)/);
+  assert.equal(editor.state.selection.from, 1, 'the caret stays where the writer put it');
+  assert.equal(editor.state.doc.textContent, 'Before target after');
+  assert.equal(only(editor).status, 'pending');
+  press(editor, redo);
+  assert.doesNotMatch(editor.state.doc.textContent, /targetreplacement|replacementtarget/);
+  assert.equal(markIds(editor.state.doc, PROPOSAL_QUOTE).length + markIds(editor.state.doc, PROPOSAL_ADOPTED).length > 0, true);
+  assert.deepEqual([...new Set([...markIds(editor.state.doc, PROPOSAL_QUOTE), ...markIds(editor.state.doc, PROPOSAL_ADOPTED)])], [id]);
+  assert.ok(!(markIds(editor.state.doc, PROPOSAL_QUOTE).length && markIds(editor.state.doc, PROPOSAL_ADOPTED).length), 'one kind of mark at a time');
+  if (only(editor).status === 'adopted') assert.deepEqual(shape(only(editor)), { status: 'adopted', current: 'replacement', touched: false });
+  else assert.equal(editor.state.doc.textContent, 'Before target after');
+  press(editor, undo);
+  assert.equal(editor.state.doc.textContent, 'Before target after');
+  assert.equal(only(editor).status, 'pending');
+});
+
+test('G13 typing elsewhere, a proposal, a look and a move away: the next undo takes back the typing', () => {
+  const editor = editorFrom('Before target after');
+  select(editor, 1);
+  type(editor, 'foo ');
+  editor.view.dispatch(closeHistory(editor.state.tr));
+  const id = propose(editor);
+  openSuggestion(editor, id);
+  select(editor, 1);
+  assert.equal(only(editor).status, 'pending');
+  press(editor, undo);
+  assert.equal(editor.state.doc.textContent, 'Before target after');
+  assert.equal(only(editor).status, 'pending');
+});
+
+test('G13 open, type, undo, move away and redo: the typing comes back, and undo after it closes the proposal cleanly', () => {
+  const editor = editorFrom('Before target after');
+  const id = propose(editor);
+  openSuggestion(editor, id);
+  type(editor, 'x');
+  press(editor, undo);
+  assert.deepEqual(shape(only(editor)), { status: 'adopted', current: 'replacement', touched: false });
+  select(editor, 1);
+  assert.equal(only(editor).status, 'adopted', 'the history holds typing inside it, so it stays open');
+  press(editor, redo);
+  assert.deepEqual(shape(only(editor)), { status: 'adopted', current: 'replacementx', touched: true });
+  press(editor, undo);
+  press(editor, undo);
+  assert.equal(editor.state.doc.textContent, 'Before target after');
+  assert.equal(only(editor).status, 'pending');
+  assert.deepEqual(markIds(editor.state.doc, PROPOSAL_ADOPTED), []);
+});
+
+test('G15 type, undo, open, redo, type, open again and undo everything: the file comes back exactly', () => {
+  const editor = editorFrom('Before target after');
+  const id = propose(editor);
+  select(editor, 1);
+  type(editor, 'x');
+  press(editor, undo);
+  openSuggestion(editor, id, 0);
+  redo(editor.state, tr => editor.view.dispatch(tr));
+  type(editor, 'x');
+  openSuggestion(editor, id);
+  while (undo(editor.state, tr => editor.view.dispatch(tr)));
+  assert.equal(markdownOf(editor), 'Before target after');
+  assert.equal(only(editor).status, 'pending');
+});
+
+test('G15 property: any run of opening, leaving, typing, deciding, undo and redo undoes back to the file it started from (10,000 seeded runs)', () => {
+  const next = random(20261208);
+  const pick = list => list[Math.floor(next() * list.length)];
+  for (let run = 0; run < 10000; run++) {
+    const editor = editorFrom('Before target after');
+    const ids = [propose(editor, 'target', 'replacement'), propose(editor, 'after', 'later')];
+    const log = [];
+    for (let step = 0; step < 20; step++) {
+      const op = pick(['accept', 'reject', 'reset', 'open', 'open0', 'leave', 'inside', 'type', 'undo', 'redo', 'close', 'backspace']);
+      const id = pick(ids);
+      log.push(`${op}:${id.slice(-1)}`);
+      const item = suggestionsFor(editor).find(entry => entry.id === id);
+      if (op === 'accept') acceptSuggestion(editor, id);
+      else if (op === 'reject') rejectSuggestion(editor, id);
+      else if (op === 'reset') resetSuggestion(editor, id);
+      else if (op === 'open') openSuggestion(editor, id);
+      else if (op === 'open0') openSuggestion(editor, id, 0);
+      else if (op === 'leave') select(editor, 1);
+      else if (op === 'inside' && item && item.to > item.from) select(editor, item.from + 1);
+      else if (op === 'type') type(editor, pick(['x', 'yz']));
+      else if (op === 'backspace') { const { from } = editor.state.selection; if (from > 1) editor.view.dispatch(editor.state.tr.delete(from - 1, from)); }
+      else if (op === 'undo') undo(editor.state, tr => editor.view.dispatch(tr));
+      else if (op === 'redo') redo(editor.state, tr => editor.view.dispatch(tr));
+      else if (op === 'close') editor.view.dispatch(closeHistory(editor.state.tr));
+    }
+    const kinds = id => [PROPOSAL_QUOTE, PROPOSAL_ADOPTED].filter(name => markIds(editor.state.doc, name).includes(id));
+    for (const id of ids) assert.ok(kinds(id).length <= 1, `${log.join(' ')}: one kind of mark per proposal`);
+    let guard = 0;
+    while (undo(editor.state, tr => editor.view.dispatch(tr)) && guard++ < 100);
+    assert.equal(markdownOf(editor), 'Before target after', log.join(' '));
+    while (redo(editor.state, tr => editor.view.dispatch(tr)) && guard++ < 200);
+    assert.doesNotMatch(editor.state.doc.textContent, /targetreplacement|replacementtarget|afterlater|laterafter/, log.join(' '));
+  }
+});
+
+// A paragraph dropped or pasted into the middle of a proposal's words splits its mark across paragraphs.
+function splitWithParagraph(editor, at, text = 'Middle paragraph.') {
+  const paragraph = content => schema.nodes.paragraph.create(null, content ? schema.text(content) : null);
+  editor.view.dispatch(editor.state.tr.replace(at, at, new Slice(Fragment.fromArray([paragraph(), paragraph(text), paragraph()]), 1, 1)));
+}
+
+test('G14 a proposal split across paragraphs is no longer usable: leaving it keeps the paragraph between, and ⌘K works there', async () => {
+  const { requestTarget } = await import('../src/inline-request.mjs');
+  for (const opened of [true, false]) {
+    const editor = editorFrom('Before target after\n\nTail paragraph.');
+    const id = propose(editor);
+    if (opened) openSuggestion(editor, id);
+    splitWithParagraph(editor, only(editor).from + 3);
+    assert.match(editor.state.doc.textContent, /Middle paragraph\./);
+    assert.deepEqual({ status: only(editor).status, detached: only(editor).detached }, { status: 'invalid', detached: true }, `opened: ${opened}`);
+    const middle = locateQuote(editor.state.doc, 'Middle');
+    select(editor, middle.from);
+    assert.equal(requestTarget(editor.state, () => '').kind, 'text', `opened: ${opened}: ⌘K in the paragraph between`);
+    const inside = locateQuote(editor.state.doc, opened ? 'rep' : 'tar');
+    select(editor, inside.from + 1);
+    assert.equal(requestTarget(editor.state, () => '').kind, 'error', `opened: ${opened}: ⌘K on the proposal's own words`);
+    const before = editor.state.doc.textContent;
+    assert.equal(rejectSuggestion(editor, id), true);
+    assert.equal(editor.state.doc.textContent, before, `opened: ${opened}: leaving it removes no words`);
+    assert.deepEqual(suggestionsFor(editor), []);
+    assert.deepEqual([...markIds(editor.state.doc, PROPOSAL_QUOTE), ...markIds(editor.state.doc, PROPOSAL_ADOPTED)], []);
+    press(editor, undo);
+    assert.equal(only(editor).status, 'invalid');
+    assert.equal(acceptSuggestion(editor, id), false);
+    assert.equal(resetSuggestion(editor, id), false);
+  }
+});
+
+test('G6 an image put inside an opened proposal splits it: it is no longer usable, and nothing writes over the image', () => {
+  const editor = editorFrom('Before target after');
+  const id = propose(editor);
+  openSuggestion(editor, id);
+  editor.view.dispatch(editor.state.tr.insert(only(editor).from + 3, schema.nodes.image.create({ src: 'a.png', alt: 'alt' })));
+  assert.deepEqual({ status: only(editor).status, detached: only(editor).detached }, { status: 'invalid', detached: true });
+  select(editor, 1);
+  assert.match(markdownOf(editor), /rep!\[alt\]\(a\.png\)lacement/);
+  assert.equal(rejectSuggestion(editor, id), true);
+  assert.match(markdownOf(editor), /^Before rep!\[alt\]\(a\.png\)lacement after$/);
+  assert.deepEqual(suggestionsFor(editor), []);
 });
 
 // A small seeded generator, so the property test is the same on every run and every machine.

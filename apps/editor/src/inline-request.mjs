@@ -2,7 +2,7 @@ import { Fragment } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { t } from './i18n.ts';
-import { PROPOSAL_ADOPTED, PROPOSAL_QUOTE, suggestionsIn } from './suggestions.mjs';
+import { PROPOSAL_ADOPTED, PROPOSAL_QUOTE, proposalRanges, suggestionsIn } from './suggestions.mjs';
 
 // A proposal's mark is how the editor shows it, not formatting: a paragraph holding one is still plain text.
 const formatted = node => node.marks.some(mark => mark.type.name !== PROPOSAL_QUOTE && mark.type.name !== PROPOSAL_ADOPTED);
@@ -192,7 +192,8 @@ export function requestTarget(state, serialize) {
 function overlapsProposal(state) {
   const { selection } = state;
   const range = selection.empty ? { from: selection.$from.start(), to: selection.$from.end() } : selection;
-  return suggestionsIn(state).some(item => !item.detached && item.from < range.to && item.to > range.from);
+  // A proposal in pieces counts only where its pieces are, never across what lies between them.
+  return suggestionsIn(state).some(item => proposalRanges(item).some(span => span.from < range.to && span.to > range.from));
 }
 
 /** The image still at `pos` exactly as it was asked about, or null when it changed, moved or went. */

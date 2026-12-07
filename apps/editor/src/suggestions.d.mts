@@ -20,7 +20,7 @@ export type ProposalRecord = {
 /** A proposal as it shows now, read from the marks in the document. */
 export type Suggestion = ProposalRecord & (
   | { status: 'pending'; from: number; to: number; formatted?: true }
-  | { status: 'invalid'; from: number; to: number; detached?: true }
+  | { status: 'invalid'; from: number; to: number; detached?: true; fragments?: { from: number; to: number }[] }
   | { status: 'adopted'; from: number; to: number; current: string; touched: boolean }
 );
 
@@ -38,6 +38,8 @@ export function stripSlice(slice: Slice): Slice;
 export function stripProposalMarks(content: JSONContent[] | undefined): JSONContent[];
 export function suggestionsIn(state: EditorState): Suggestion[];
 export function suggestionsFor(editor: Pick<Editor, 'state'>): Suggestion[];
+/** The text a proposal's marks cover: its span, each piece of one in pieces, or nothing for one the text has lost. */
+export function proposalRanges(item: Suggestion): { from: number; to: number }[];
 export function adoptedAtSelection(state: EditorState): Extract<Suggestion, { status: 'adopted' }> | null;
 export function addSuggestion(editor: EditorLike, suggestion: ProposalRecord & { from: number; to: number; status?: 'pending' }): void;
 export function acceptSuggestion(editor: EditorLike, id: string): boolean;

@@ -146,12 +146,35 @@ function currentSpanMarkdown(state, span, serialize) {
   return serialize($from.parent.content.cut($from.parentOffset, $to.parentOffset).toJSON() ?? []);
 }
 
-/** One transaction that replaces every span, or `{ error: 'stale' }` when any span no longer reads as the Markdown that was sent. */
+/** What an answer proposes: every span unchanged is advice to keep the text, every span empty is a removal. */
+export function inlineAnswer(quotes, replacements) {
+  if (replacements.every((replacement, index) => replacement === quotes[index])) return 'advice';
+  return replacements.every(replacement => replacement === '') ? 'delete' : 'rewrite';
+}
+
+/**
+ * Removes `from..to` from its paragraph. A paragraph left with nothing goes too, unless it is the only block its parent
+ * holds; one space that separated the removed text from its neighbour goes with it, so no double space is left behind.
+ */
+export function deleteInlineRange(tr, from, to) {
+  const $from = tr.doc.resolve(from), $to = tr.doc.resolve(to);
+  if (from === $from.start() && to === $to.end() && $from.parent === $to.parent && $from.node(-1).childCount > 1) return tr.delete($from.before(), $from.after());
+  const before = from > $from.start() ? tr.doc.textBetween(from - 1, from) : '';
+  const after = to < $to.end() ? tr.doc.textBetween(to, to + 1) : '';
+  if (before === ' ' && (after === ' ' || after === '')) return tr.delete(from - 1, to);
+  if (before === '' && after === ' ') return tr.delete(from, to + 1);
+  return tr.delete(from, to);
+}
+
+/** One transaction that replaces every span (a null replacement removes it), or `{ error: 'stale' }` when any span no longer reads as the Markdown that was sent. */
 export function buildMultiTransaction(state, spans, replacements, serialize) {
   if (spans.length !== replacements.length) return { error: 'stale' };
   for (const span of spans) if (currentSpanMarkdown(state, span, serialize) !== span.markdown) return { error: 'stale' };
   const tr = state.tr;
-  for (let index = spans.length - 1; index >= 0; index--) tr.replaceWith(spans[index].from, spans[index].to, Fragment.fromJSON(state.schema, replacements[index]));
+  for (let index = spans.length - 1; index >= 0; index--) {
+    if (replacements[index] === null) deleteInlineRange(tr, spans[index].from, spans[index].to);
+    else tr.replaceWith(spans[index].from, spans[index].to, Fragment.fromJSON(state.schema, replacements[index]));
+  }
   return tr;
 }
 

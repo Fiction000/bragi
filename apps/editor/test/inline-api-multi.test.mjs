@@ -21,7 +21,7 @@ test('multi-span results must keep the span count and stay single-paragraph inli
   const spans = ['一つ目', '二つ目'];
   const good = parseMultiEditResult(json({ spans: ['一つ **目**', '二つ'], rationale: 'r' }), spans);
   assert.deepEqual(good, { valid: true, spans: [{ quote: '一つ目', replacement: '一つ **目**' }, { quote: '二つ目', replacement: '二つ' }], rationale: 'r' });
-  for (const bad of [{ spans: ['x'], rationale: 'r' }, { spans: ['x', '# 見出し'], rationale: 'r' }, { spans: ['x', '- 箇条'], rationale: 'r' }, { spans: ['x', 'a\n\nb'], rationale: 'r' }, { spans: ['x', '<div>'], rationale: 'r' }, { spans: ['x', ''], rationale: 'r' }, { spans: ['x', 'y'] }, { spans: ['x', 'y'], rationale: 'r', more: 1 }]) assert.equal(parseMultiEditResult(json(bad), spans).valid, false, json(bad));
+  for (const bad of [{ spans: ['x'], rationale: 'r' }, { spans: ['x', '# 見出し'], rationale: 'r' }, { spans: ['x', '- 箇条'], rationale: 'r' }, { spans: ['x', 'a\n\nb'], rationale: 'r' }, { spans: ['x', '<div>'], rationale: 'r' }, { spans: ['x', 'y'] }, { spans: ['x', 'y'], rationale: 'r', more: 1 }]) assert.equal(parseMultiEditResult(json(bad), spans).valid, false, json(bad));
   assert.equal(parseMultiEditResult('not json', spans).valid, false);
 });
 

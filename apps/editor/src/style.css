@@ -121,8 +121,20 @@ body {
   font-size: var(--text-lg);
 }
 
+/* A galley-proof revision mark in the margin: changed blocks keep the body weight, the brass rule carries the signal. */
 .ProseMirror [data-changed="true"] {
-  font-weight: 500;
+  position: relative;
+}
+
+.ProseMirror [data-changed="true"]::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 0.2em;
+  bottom: 0.2em;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent-mark);
 }
 
 .plus-layer {
@@ -388,7 +400,7 @@ body {
     font-size: var(--text-xl);
   }
 
-  .ProseMirror [data-changed="true"]:before {
+  .ProseMirror [data-changed="true"]::before {
     left: -12px;
   }
 

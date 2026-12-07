@@ -4,6 +4,7 @@ import { t } from './i18n';
 import { DonePill, ProposalCard, ProposalPill, WaitingCard, type Finding } from './review-card';
 import { Fold } from './fold';
 import { reviewHost } from './review-slot';
+import { agentErrorText } from './agent-error';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
 // What the Claude Code CLI says when it is installed but nobody has logged in (it ends up in the agent's error).
@@ -68,7 +69,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const request = async (route: string, body?: unknown) => {
     const response = await fetch(url(route), body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(data.error || t('review.connectFailed')), { status: response.status, code: data.code, scope: data.scope });
+    if (!response.ok) throw Object.assign(new Error(agentErrorText(data.error, t('review.connectFailed'))), { status: response.status, code: data.code, scope: data.scope });
     return data;
   };
   useEffect(() => { let live = true; setSections([]); setSectionId(''); setSession(null); setStale(false); setAnswers({}); setMessage(''); setError(''); fetch(url('/enabled')).then(response => response.json()).then(data => { if (live) setEnabled(data.enabled); }).catch(() => { if (live) setEnabled(false); }); return () => { live = false; }; }, [apiBase, targetId]);
@@ -272,7 +273,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     {!running && (live?.judgments ?? 0) > 0 && <p className="review-waiting-note review-judgments" data-testid="review-judgments">{t('review.judgments', { n: live?.judgments ?? 0 })}</p>}
     {running && <WaitingCard seconds={seconds} judgments={live?.judgments ?? 0} busy={busy} onCancel={() => void discardAll()} />}
     {live?.result?.state === 'invalid' && <p role="alert" className="review-status">{t('review.invalid')}</p>}
-    {live?.result?.state === 'failed' && <p role="alert" className="review-status">{t('review.failed')}{live.result.reason && <><br /><span className="review-reason">{CLAUDE_LOGGED_OUT.test(live.result.reason) ? t('review.loginNeeded') : live.result.reason}</span></>}</p>}
+    {live?.result?.state === 'failed' && <p role="alert" className="review-status">{t('review.failed')}{live.result.reason && <><br /><span className="review-reason">{CLAUDE_LOGGED_OUT.test(live.result.reason) ? t('review.loginNeeded') : agentErrorText(live.result.reason, '')}</span></>}</p>}
     {live && failed && !stale && <button type="button" className="review-btn review-btn-secondary" disabled={busy} onClick={() => void start()}>{t('review.again')}</button>}
     {stale && <div className="review-stale review-status"><strong>{t('review.stale')}</strong><p>{t('review.staleNote')}</p><div className="review-card-actions"><button type="button" className="review-btn review-btn-secondary" disabled={busy} onClick={() => void start()}>{t('review.again')}</button><button type="button" className="review-btn review-btn-quiet" disabled={busy} onClick={() => void discardAll()}>{t('review.discardAll')}</button></div></div>}
     {findings.length > 0 && findings.map((finding, index) => {

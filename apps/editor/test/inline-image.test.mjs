@@ -339,8 +339,8 @@ process.stdin.on('end', () => {
   process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init' }) + '\\n' + JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: fakeModel(text) }) + '\\n');
 });
 `);
-  const bin = path.join(tmp, 'fake-claude');
-  await writeFile(bin, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  const bin = path.join(tmp, process.platform === 'win32' ? 'fake-claude.cmd' : 'fake-claude');
+  await writeFile(bin, process.platform === 'win32' ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
   await chmod(bin, 0o755);
   return { env: { BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: bin, FAKE_MODEL_LOG: log }, async sync() { calls.splice(0, calls.length, ...(await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))); }, close: async () => {} };
 }

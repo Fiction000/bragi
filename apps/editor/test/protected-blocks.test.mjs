@@ -109,8 +109,11 @@ test('the text of a protected block is never rewritten, whatever it holds', () =
   assert.equal(roundTrip(raw), raw);
 });
 
-test('an article that still cannot be read back safely is read-only as a whole', () => {
-  for (const source of ['# 見出し\nすぐ下の本文', '段落\n- 項目', '段落\n# 見出し']) assert.equal(isEditableMarkdown(manager, schema, source), false, source);
+test('blocks that touch without a blank line stay editable and keep their separator', () => {
+  for (const source of ['# 見出し\nすぐ下の本文', '段落\n- 項目', '段落\n# 見出し']) {
+    assert.equal(isEditableMarkdown(manager, schema, source), true, source);
+    assert.equal(save(open(source)), source);
+  }
 });
 
 test('CRLF files keep their line endings around protected blocks', () => {

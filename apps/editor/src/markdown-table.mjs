@@ -39,6 +39,10 @@ function delimiterLine(stored, aligns, header) {
 
 const layoutAttribute = { default: null, rendered: false };
 
+// A row with no pipes is only read as a row while its text cannot start a block of its own (a heading, a quote, a
+// list, a fence, HTML), so text like that gets its pipes back.
+const LAZY_ROW = /^(?![-+*>#=_`~<|:]|\d{1,9}[.)])\S/u;
+
 const StyledTable = Table.extend({
   addAttributes() {
     return { ...this.parent?.(), delimiter: layoutAttribute };
@@ -59,8 +63,10 @@ const StyledTable = Table.extend({
         if (lines[r] === undefined) return row;
         const { open, close, cells } = splitLine(lines[r]);
         // Cells past the header's columns have nowhere to live, and a short row has fewer than the header: both are kept.
+        // A body line with no pipe at all is still a row (GFM reads it into the first cell); it keeps having none.
         const columns = row.content.length;
-        const layout = { edges: [open, close], ...(cells.length > columns ? { overflow: cells.slice(columns) } : {}), ...(cells.length < columns ? { cells: cells.length } : {}) };
+        const lazy = r > 0 && cells.length === 1 && !open && !close;
+        const layout = { ...(lazy ? { lazy: true } : { edges: [open, close] }), ...(cells.length > columns ? { overflow: cells.slice(columns) } : {}), ...(cells.length < columns ? { cells: cells.length } : {}) };
         return { ...row, attrs: layout, content: row.content.map((cell, c) => (cells[c] === undefined ? cell : { ...cell, attrs: { ...cell.attrs, padding: paddingOf(cells[c]) } })) };
       }),
     };
@@ -80,6 +86,7 @@ const StyledTable = Table.extend({
       const short = row.attrs?.cells;
       if (short != null) while (cells.length > short && !cells.at(-1).trim()) cells.pop();
       if (row.attrs?.overflow) cells.push(...row.attrs.overflow);
+      if (row.attrs?.lazy && cells.length === 1 && LAZY_ROW.test(cells[0])) return { cells, open: '', close: '' };
       // Without outer pipes a line of one cell, or an empty edge cell, would stop being a table row.
       const bare = cells.length < 2 || !cells[0].trim() || !cells.at(-1).trim();
       return { cells, open: edges[0] || (bare ? '|' : ''), close: edges[1] || (bare ? '|' : '') };
@@ -92,7 +99,7 @@ const StyledTable = Table.extend({
 
 const Row = TableRow.extend({
   addAttributes() {
-    return { ...this.parent?.(), edges: layoutAttribute, overflow: layoutAttribute, cells: layoutAttribute };
+    return { ...this.parent?.(), edges: layoutAttribute, overflow: layoutAttribute, cells: layoutAttribute, lazy: layoutAttribute };
   },
 });
 

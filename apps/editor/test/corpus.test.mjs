@@ -5,6 +5,7 @@ import { getSchema } from '@tiptap/core';
 import { MarkdownManager } from '@tiptap/markdown';
 import { splitFront } from '../server.mjs';
 import { createMarkdownManager, fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, withFileStyle } from '../src/markdown.mjs';
+import { editorDoc } from './editor-doc.mjs';
 
 const dir = new URL('./fixtures/corpus/', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('manifest.json', dir), 'utf8'));
@@ -13,7 +14,7 @@ const manager = createMarkdownManager(extensions);
 const schema = getSchema(extensions);
 
 // The editor's load and save path: front matter stays with the server, the body goes through the document model.
-const open = body => schema.nodeFromJSON(manager.parse(body)).toJSON();
+const open = body => editorDoc(manager, schema, body).toJSON();
 const save = (doc, body) => withFileStyle(serializeMarkdown(manager, doc), fileStyle(body));
 
 function textPaths(node, path = []) {
@@ -47,6 +48,17 @@ function inspect({ id }) {
 }
 
 const results = manifest.map(entry => ({ ...entry, ...inspect(entry) }));
+const bodyOf = id => splitFront(readFileSync(new URL(`${id}.md`, dir), 'utf8')).body;
+
+// The editability check must look at the document the editor really ends up holding.
+test('the document the editability check reads is the one setContent gives the editor', () => {
+  for (const { id } of manifest) {
+    const body = bodyOf(id);
+    const checked = schema.nodeFromJSON(manager.parse(body));
+    assert.doesNotThrow(() => checked.check(), id);
+    assert.deepEqual(checked.toJSON(), editorDoc(manager, schema, body).toJSON(), id);
+  }
+});
 
 test('every corpus file is listed once in the manifest', () => {
   const files = readdirSync(dir).filter(name => name.endsWith('.md')).map(name => name.slice(0, -3)).sort();

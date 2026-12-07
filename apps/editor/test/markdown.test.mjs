@@ -120,3 +120,97 @@ for (const [name, content] of [['plain', [text('a\\')]], ['code', [text('a\\', {
     assert.equal(textOf(second), '2', output);
   });
 }
+
+// Blocks written without a blank line between them keep their separator, unless it would join them.
+import { editorDoc } from './editor-doc.mjs';
+const opened = source => editorDoc(manager, schema, source).toJSON();
+const textAt = (value, ...path) => path.reduce((node, index) => node.content[index], value);
+
+for (const source of ['## H\nbody', 'intro\n| a | b |\n| - | - |\n| 1 | 2 |', '## H\n| a | b |\n| - | - |', '---\n| a |\n| - |', '| a |\n| - |\n## H', 'intro\n- a\n- b', 'intro\n```js\nx\n```', 'intro\n> q', 'text\n\n\n| a |\n| - |', 'a\n\n\n\nb']) {
+  test(`${JSON.stringify(source)} opens editable and saves byte for byte`, () => {
+    assert.equal(isEditableMarkdown(manager, schema, source), true);
+    assert.equal(write(opened(source)), source);
+  });
+}
+
+test('a separator that would join two blocks once one changes falls back to a blank line', () => {
+  const value = opened('## H\nbody');
+  value.content[0] = { type: 'paragraph', attrs: value.content[0].attrs, content: value.content[0].content };
+  const output = write(schema.nodeFromJSON(value).toJSON());
+  assert.equal(output, 'H\n\nbody');
+  assert.equal(opened(output).content.length, 2);
+});
+
+test('an edit next to a tight separator keeps the separator', () => {
+  const value = opened('## H\nbody\n| a |\n| - |');
+  textAt(value, 1, 0).text = 'body!';
+  assert.equal(write(value), '## H\nbody!\n| a |\n| - |');
+});
+
+test('images on their own lines stay in their own paragraphs through an edit and a save', () => {
+  const source = '# T\n\n![a](images/a.png)\n\n![b](images/b.png)\n\nLast.';
+  assert.doesNotThrow(() => schema.nodeFromJSON(manager.parse(source)).check());
+  const value = opened(source);
+  assert.deepEqual(value.content.map(node => node.type), ['heading', 'paragraph', 'paragraph', 'paragraph']);
+  textAt(value, 3, 0).text = 'Last.X';
+  assert.equal(write(value), '# T\n\n![a](images/a.png)\n\n![b](images/b.png)\n\nLast.X');
+});
+
+test('a document the schema rejects is not editable, even if it would write back the same text', () => {
+  const invalid = Object.create(manager);
+  invalid.parse = () => ({ type: 'doc', content: [{ type: 'image', attrs: { src: 'a.png', alt: 'a', title: null } }] });
+  assert.equal(isEditableMarkdown(invalid, schema, '![a](a.png)'), false);
+});
+
+test('a table row written without pipes stays a row without pipes', () => {
+  const source = '| 項目 | 値 |\n| --- | --- |\n| A | 1 |\n注: 税込';
+  assert.equal(isEditableMarkdown(manager, schema, source), true);
+  const value = opened(source);
+  assert.equal(value.content[0].type, 'table');
+  textAt(value, 0, 1, 1, 0, 0).text = '2';
+  assert.equal(write(value), '| 項目 | 値 |\n| --- | --- |\n| A | 2 |\n注: 税込');
+});
+
+test('a pipe-less row whose text would start another block gets its pipes back', () => {
+  const value = opened('| a | b |\n| - | - |\n| 1 | 2 |\nnote');
+  textAt(value, 0, 2, 0, 0, 0).text = '# not a heading';
+  const output = write(value);
+  assert.equal(opened(output).content.length, 1, output);
+  assert.equal(opened(output).content[0].content.length, 3, output);
+});
+
+test('a table without outer pipes or padding round-trips', () => {
+  const source = 'a | b\n---|---\n1 | 2';
+  assert.equal(isEditableMarkdown(manager, schema, source), true);
+  assert.equal(opened(source).content[0].type, 'table');
+});
+
+test('task markers keep their bullet and the case of their check', () => {
+  const source = '* [ ] a\n* [X] b';
+  assert.equal(isEditableMarkdown(manager, schema, source), true);
+  const value = opened(source);
+  assert.equal(value.content[0].type, 'taskList');
+  value.content[0].content[0].attrs.checked = true;
+  assert.equal(write(schema.nodeFromJSON(value).toJSON()), '* [x] a\n* [X] b');
+});
+
+test('ordered lists keep a ) delimiter and a start of 0', () => {
+  for (const source of ['1) a\n2) b', '0. a\n1. b', '0) a\n1) b']) {
+    assert.equal(isEditableMarkdown(manager, schema, source), true, source);
+    const value = opened(source);
+    assert.equal(value.content[0].type, 'orderedList', source);
+    value.content[0].content.push(structuredClone(value.content[0].content[1]));
+    const lines = write(schema.nodeFromJSON(value).toJSON()).split('\n');
+    assert.equal(lines.length, 3, source);
+    assert.match(lines[2], source.startsWith('0') ? /^2[.)] b$/ : /^3\) b$/, source);
+  }
+});
+
+test('list items with several paragraphs or a fence, and a fence in a list in a quote, stay editable', () => {
+  for (const source of ['- a\n\n  para2\n\n- b', '1. a\n\n   ```json\n   {}\n   ```\n\n2. b', '- a\n\n  ```js\n  x\n  ```', '> - a\n>\n>   ```sh\n>   npm test\n>   ```']) {
+    assert.equal(isEditableMarkdown(manager, schema, source), true, source);
+    const value = opened(source);
+    assert.notEqual(value.content[0].type, 'protectedBlock', source);
+    assert.equal(write(value), source);
+  }
+});

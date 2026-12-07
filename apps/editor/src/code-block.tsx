@@ -31,5 +31,6 @@ function LanguageCodeBlock({ node, updateAttributes, editor, getPos }: ReactNode
 }
 
 export const LanguageCodeBlockExtension = CodeBlock.extend({
-  addNodeView() { return ReactNodeViewRenderer(LanguageCodeBlock); },
+  // Attributes such as the changed-block mark reach the block's outer element.
+  addNodeView() { return ReactNodeViewRenderer(LanguageCodeBlock, { attrs: ({ HTMLAttributes }) => HTMLAttributes }); },
 });

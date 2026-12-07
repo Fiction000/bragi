@@ -1,24 +1,75 @@
+import { Extension } from '@tiptap/core';
 import { Markdown, MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { ImageNode } from './image-node.mjs';
 import CodeBlock from '@tiptap/extension-code-block';
 import { validateLinkUrl } from './link-url.mjs';
-import { fenced, replacedStarterKit, settleStyles, styledExtensions, styledLink } from './markdown-style.mjs';
+import { fenced, replacedStarterKit, settleStyles, styledExtensions, styledLink, styledTaskItem, styledTaskList } from './markdown-style.mjs';
 import { tableExtensions } from './markdown-table.mjs';
-import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { FootnoteRef, ProtectedBlock } from './protected-block.mjs';
 import { lenientText, neighbours, STRICT, strictText } from './markdown-escape.mjs';
 
+// The text between a top-level block and the one before it, as the file wrote it ("\n" for none, "\n\n\n" for two
+// blank lines). Null is a blank line. A block split off by Enter is the editor's own, so it starts with a blank line.
+export const TOP_LEVEL_BLOCKS = ['paragraph', 'heading', 'blockquote', 'bulletList', 'orderedList', 'taskList', 'codeBlock', 'table', 'horizontalRule', 'protectedBlock'];
+const BlockGap = Extension.create({
+  name: 'blockGap',
+  addGlobalAttributes: () => [{ types: TOP_LEVEL_BLOCKS, attributes: { gap: { default: null, rendered: false, keepOnSplit: false } } }],
+});
+
 // The editor's Markdown dialect, shared by the editor and the corpus test.
 export function markdownExtensions({ codeBlock, image = ImageNode, footnote = FootnoteRef, protectedBlock = ProtectedBlock } = {}) {
-  return [StarterKit.configure(replacedStarterKit), fenced(codeBlock ?? CodeBlock), ...styledExtensions, ...tableExtensions, TaskList, TaskItem.configure({ nested: true }), styledLink.configure({ openOnClick: false, isAllowedUri: href => validateLinkUrl(href) }), image, footnote, protectedBlock];
+  return [StarterKit.configure(replacedStarterKit), fenced(codeBlock ?? CodeBlock), ...styledExtensions, ...tableExtensions, styledTaskList, styledTaskItem.configure({ nested: true }), styledLink.configure({ openOnClick: false, isAllowedUri: href => validateLinkUrl(href) }), image, footnote, protectedBlock, BlockGap];
 }
 
 const norm = s => s.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
+const BLANK_LINE = '\n\n';
+
+const rereader = manager => content => (manager.parseUnshielded ?? manager.parse).call(manager, manager.serialize({ type: 'doc', content: [{ type: 'paragraph', content }] }));
+
+// The blocks marked reads from a text, as their kinds and their text without the separators around them.
+const blocksOf = (manager, markdown) => manager.createLexer().lex(markdown).filter(token => token.type !== 'space').map(token => `${token.type}:${token.raw.trim()}`).join('\u0000');
+const checked = new WeakMap();
+
+// A separator the file used is kept only where the blocks either side still read as they would with a blank line
+// between them: with a heading turned into a paragraph, "H\nbody" would read as one paragraph.
+function keeps(manager, before, gap, after) {
+  const key = `${before}\u0000${gap}\u0000${after}`;
+  let cache = checked.get(manager);
+  if (!cache || cache.size > 5000) checked.set(manager, (cache = new Map()));
+  let result = cache.get(key);
+  if (result === undefined) {
+    result = blocksOf(manager, before + gap + after) === blocksOf(manager, before ? before + BLANK_LINE + after : after);
+    cache.set(key, result);
+  }
+  return result;
+}
+
+
+// The document's top-level blocks as Markdown, and the file text they make with the separators between them.
+export function serializeBlocks(manager, doc) {
+  const settled = settleStyles(doc, rereader(manager));
+  if (settled.type !== 'doc') return { blocks: [], markdown: manager.serialize(settled) };
+  const nodes = settled.content ?? [];
+  const blocks = nodes.map((node, index) => manager.renderNodeToMarkdown(node, settled, index, 0));
+  let markdown = '';
+  blocks.forEach((block, index) => {
+    const gap = nodes[index].attrs?.gap;
+    const before = index ? blocks[index - 1] : '';
+    const fallback = index ? BLANK_LINE : '';
+    markdown += typeof gap === 'string' && gap !== fallback && block && (before || !index) && keeps(manager, before, gap, block) ? gap : fallback;
+    markdown += block;
+  });
+  return { blocks, markdown: manager.isEmptyOutput(markdown) ? '' : markdown };
+}
 
 export function serializeMarkdown(manager, doc) {
-  const reread = content => (manager.parseUnshielded ?? manager.parse).call(manager, manager.serialize({ type: 'doc', content: [{ type: 'paragraph', content }] }));
-  return manager.serialize(settleStyles(doc, reread));
+  return serializeBlocks(manager, doc).markdown;
+}
+
+// One top-level block as Markdown, written as the document would write it: what the changed-block mark compares.
+export function blockMarkdown(manager, node) {
+  return serializeBlocks(manager, { type: 'doc', content: [node] }).blocks[0] ?? '';
 }
 
 // Writes text with only the backslashes it needs; text a paragraph could not be read back from plainly is `strict`.
@@ -52,12 +103,24 @@ export function shieldManager(manager) {
       manager.activeParseLexer = lexer;
     }
   };
+  // Each block remembers the text that separated it from the one before, so a save writes it back.
   manager.parse = markdown => {
     const previous = manager.activeParseLexer;
     const lexer = manager.createLexer();
     manager.activeParseLexer = lexer;
     try {
-      return { type: 'doc', content: manager.parseTokens(lexer.lex(markdown).map(holds), true) };
+      const content = [];
+      let gap = '';
+      for (const token of lexer.lex(markdown)) {
+        if (token.type === 'space') { gap += token.raw ?? ''; continue; }
+        const raw = token.raw ?? '';
+        const nodes = manager.parseTokens([holds(token)]);
+        if (nodes[0] && gap !== (content.length ? BLANK_LINE : '')) nodes[0] = { ...nodes[0], attrs: { ...nodes[0].attrs, gap } };
+        content.push(...nodes);
+        const end = raw.search(/\n\s*$/);
+        gap = end < 0 ? '' : raw.slice(end);
+      }
+      return { type: 'doc', content };
     } finally {
       manager.activeParseLexer = previous;
     }
@@ -69,10 +132,12 @@ export function createMarkdownManager(extensions) {
   return shieldManager(new MarkdownManager({ extensions }));
 }
 
-// A file is editable only when what the editor would write back for it is the text it already holds.
+// A file is editable only when what the editor would write back for it is the text it already holds, from a
+// document the schema accepts as it is (the editor would otherwise rearrange it on load).
 export function isEditableMarkdown(manager, schema, source) {
   try {
     const doc = schema.nodeFromJSON(manager.parse(source));
+    doc.check();
     return norm(serializeMarkdown(manager, doc.toJSON())) === norm(source);
   } catch {
     return false;

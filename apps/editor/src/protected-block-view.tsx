@@ -68,7 +68,8 @@ function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos
 }
 
 export const ProtectedBlockExtension = ProtectedBlock.extend({
-  addNodeView() { return ReactNodeViewRenderer(ProtectedBlockView); },
+  // Attributes such as the changed-block mark reach the block's outer element.
+  addNodeView() { return ReactNodeViewRenderer(ProtectedBlockView, { attrs: ({ HTMLAttributes }) => HTMLAttributes }); },
 });
 
 export const FootnoteRefExtension = FootnoteRef.configure({ label: (id: string) => t('footnote.ref', { id }) });

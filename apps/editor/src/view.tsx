@@ -6,10 +6,11 @@ import { LanguageCodeBlockExtension } from './code-block';
 import { ImageExtension } from './image-view';
 import { imageUrlFor } from './image-node.mjs';
 import { imageDropExtension, uploadAndInsert, uploadImage } from './images';
-import { fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, ShieldedMarkdown, withFileStyle } from './markdown.mjs';
+import { blockMarkdown, fileStyle, isEditableMarkdown, markdownExtensions, serializeBlocks, serializeMarkdown, ShieldedMarkdown, withFileStyle } from './markdown.mjs';
 import { countProtected, FootnoteRefExtension, ProtectedBlockExtension, ProtectedLock } from './protected-block-view';
 import { t, tLabel, type MessageKey } from './i18n';
 import { Extension, type Editor, type JSONContent } from '@tiptap/core';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey, TextSelection, type Selection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { changedBlockIndices, randomUUID } from './model';
@@ -184,7 +185,7 @@ const changedMarker = Extension.create({
   name: 'changedMarker',
   addGlobalAttributes() {
     return [{
-      types: ['paragraph', 'heading', 'blockquote', 'bulletList', 'orderedList', 'listItem', 'table'],
+      types: ['paragraph', 'heading', 'blockquote', 'bulletList', 'orderedList', 'taskList', 'listItem', 'codeBlock', 'table', 'horizontalRule', 'protectedBlock'],
       attributes: {
         changed: {
           default: false,
@@ -195,13 +196,31 @@ const changedMarker = Extension.create({
     }];
   },
 });
-const markChanged = (editor: Editor, source: string, current: string) => {
-  const changed = changedBlockIndices(blocks(source), blocks(current));
+// Each top-level block as Markdown: the source's once per source text, the editor's once per block node (an edit
+// replaces only the nodes it touches, so the rest keep their entry).
+const sourceBlocks = { source: '', blocks: [] as string[] };
+const blockText = new WeakMap<ProseMirrorNode, string>();
+const blocksOf = (editor: Editor, source: string) => {
+  const manager = editor.markdown!;
+  if (sourceBlocks.source !== source || !sourceBlocks.blocks.length) Object.assign(sourceBlocks, { source, blocks: serializeBlocks(manager, editor.schema.nodeFromJSON(manager.parse(source)).toJSON()).blocks });
+  const current: string[] = [];
+  editor.state.doc.forEach(node => {
+    let text = blockText.get(node);
+    if (text === undefined) blockText.set(node, (text = blockMarkdown(manager, node.toJSON())));
+    current.push(text);
+  });
+  return { source: sourceBlocks.blocks, current };
+};
+// A block is changed when its Markdown is not among the source's blocks in order (longest common subsequence).
+const markChanged = (editor: Editor, source: string) => {
+  if (!editor.markdown) return;
+  const blocks = blocksOf(editor, source);
+  const changed = changedBlockIndices(blocks.source, blocks.current);
   const transaction = editor.state.tr;
   let index = 0;
   transaction.doc.forEach((node, position) => {
     const shouldMark = changed.has(index++);
-    if (node.attrs.changed !== shouldMark) transaction.setNodeMarkup(position, undefined, { ...node.attrs, changed: shouldMark });
+    if ('changed' in node.attrs && node.attrs.changed !== shouldMark) transaction.setNodeMarkup(position, undefined, { ...node.attrs, changed: shouldMark });
   });
   transaction.setMeta('addToHistory', false);
   if (transaction.docChanged) editor.view.dispatch(transaction);
@@ -357,7 +376,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       }
       if (!loading.current && transaction.getMeta(suggestionKey) !== undefined) { dispatch({ type: 'edit' }); planSave(); }
     },
-    onUpdate: ({ editor: e }) => { if (loading.current || e.view.composing) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source, markdown); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
+    onUpdate: ({ editor: e }) => { if (loading.current || e.view.composing) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
   });
   useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, wideReview, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, wideReview, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
@@ -412,7 +431,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     const unsupported = !!editor?.markdown && !isEditableMarkdown(editor.markdown, editor.schema, data.sourceMarkdown); setReadonly(unsupported);
     editor?.setEditable(!unsupported); editor?.commands.setContent(data.state.markdown, { contentType: 'markdown' });
     if (editor) {
-      markChanged(editor, data.sourceMarkdown, data.state.markdown);
+      markChanged(editor, data.sourceMarkdown);
       const restored = restoreSuggestions(editor.state.doc, data.suggestions);
       editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, restored).setMeta('addToHistory', false));
       setSuggestions(restored);
@@ -421,7 +440,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     try {
       // A local backup is unsaved editing; a finished text takes none, so it stays where it is.
       const raw = data.finished ? null : localStorage.getItem(k);
-      if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions)) { if (preserve) localStorage.setItem(backupKey, raw); setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { markChanged(editor, data.sourceMarkdown, backup.state.markdown); const restored = restoreSuggestions(editor.state.doc, backupSuggestions); editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, restored).setMeta('addToHistory', false)); setSuggestions(restored); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
+      if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions)) { if (preserve) localStorage.setItem(backupKey, raw); setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { markChanged(editor, data.sourceMarkdown); const restored = restoreSuggestions(editor.state.doc, backupSuggestions); editor.view.dispatch(editor.state.tr.setMeta(suggestionKey, restored).setMeta('addToHistory', false)); setSuggestions(restored); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
     } catch {}
     loading.current = false;
   }, [apiBase, editor, save]);
@@ -1054,7 +1073,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     const serialized = readEditorMarkdown();
     if (serialized === previous) { bulkUndo.current = previousUndo; bulkUndoApplied.current = previousUndoApplied; setBulkResult(''); return; }
     bulkUndoApplied.current = serialized;
-    markChanged(editor, source, serialized);
+    markChanged(editor, source);
     setDraft(s => ({ ...s, markdown: serialized }));
     dispatch({ type: 'edit' }); planSave();
     setBulkResult(t('search.replaced', { n: count }));

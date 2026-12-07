@@ -1,4 +1,7 @@
 import { Node, mergeAttributes } from '@tiptap/core';
+import { renderImageMarkdown } from './image-markdown.mjs';
+
+export { renderImageMarkdown };
 
 // Markdown image: `![alt](src "title")`. `src` stays exactly as written in the article (a path relative to the
 // article file, or an http(s) URL); only the editor's <img> points at a URL the browser can load.
@@ -25,17 +28,6 @@ export function imageUrlFor(src, { apiBase = '', targetId } = {}) {
   if (!targetId) return '';
   const clean = value.replace(/^(\.\/)+/, '').split(/[?#]/)[0];
   return `${apiBase}/api/drafts/${encodeURIComponent(targetId)}/assets?src=${encodeURIComponent(clean)}`;
-}
-
-const escapeAlt = text => String(text ?? '').replace(/\\/g, '\\\\').replace(/([[\]])/g, '\\$1');
-const escapeTitle = text => String(text).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-const balanced = src => { let depth = 0; for (const char of src) { if (char === '(') depth++; else if (char === ')' && --depth < 0) return false; } return depth === 0; };
-const destination = src => (src && (/\s/.test(src) || !balanced(src)) ? `<${src}>` : src);
-
-export function renderImageMarkdown(attrs) {
-  const alt = escapeAlt(attrs.alt);
-  const title = attrs.title ? ` "${escapeTitle(attrs.title)}"` : '';
-  return `![${alt}](${destination(String(attrs.src ?? ''))}${title})`;
 }
 
 export const ImageNode = Node.create({

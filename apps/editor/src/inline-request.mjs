@@ -1,5 +1,5 @@
 import { Fragment } from '@tiptap/pm/model';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { t } from './i18n.ts';
 
@@ -72,7 +72,7 @@ export function locateInlineQuote(doc, quote, occurrence, contextBefore = '', co
 // its neighbours can never change). Each span travels as Markdown, so bold, italic, code and links survive the round trip.
 
 export const MAX_INLINE_PARAGRAPHS = 12;
-const CONTAINERS = new Set(['blockquote', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem']);
+const CONTAINERS = new Set(['blockquote', 'bulletList', 'orderedList', 'listItem', 'taskList', 'taskItem', 'table', 'tableRow', 'tableCell', 'tableHeader']);
 const OPAQUE_INLINE = new Set(['footnoteRef', 'image']);
 const SPACE = /^[\s\u3000]+/;
 const TRAILING_SPACE = /[\s\u3000]+$/;
@@ -102,9 +102,9 @@ export function inlineMultiRange(state, serialize) {
     let spanFrom = empty ? start : Math.max(from, start), spanTo = empty ? start + node.content.size : Math.min(to, start + node.content.size);
     if (spanTo <= spanFrom) continue;
     let slice = node.content.cut(spanFrom - start, spanTo - start);
-    let opaque = false;
-    slice.forEach(child => { if (OPAQUE_INLINE.has(child.type.name)) opaque = true; });
-    if (opaque) return { error: t('inline.protected') };
+    let opaque = null;
+    slice.forEach(child => { if (OPAQUE_INLINE.has(child.type.name)) opaque ??= child.type.name; });
+    if (opaque) return { error: t(opaque === 'image' ? 'inline.imageMixed' : 'inline.protected') };
     // Whitespace at the edges would not survive being written as Markdown, so it stays outside the span.
     const lead = slice.firstChild?.isText ? (slice.firstChild.text.match(SPACE)?.[0].length ?? 0) : 0;
     const trail = slice.lastChild?.isText ? (slice.lastChild.text.match(TRAILING_SPACE)?.[0].length ?? 0) : 0;
@@ -122,6 +122,84 @@ export function inlineMultiRange(state, serialize) {
   if (!spans.length) return { error: t('inline.multiUnsupported') };
   if (spans.length > MAX_INLINE_PARAGRAPHS) return { error: t('inline.tooMany', { n: MAX_INLINE_PARAGRAPHS }) };
   return { multi: true, from: spans[0].from, to: spans.at(-1).to, paragraphs: spans.length, spans };
+}
+
+// ---- Images ----------------------------------------------------------------------------------------------------------
+// An image is asked about as a whole: its alt text and title can change, it can go, or the answer is advice or a brief
+// for redrawing it. Its `src` is never part of an answer.
+
+const CONTEXT = 300;
+const IMAGE = 'image';
+export const imageAttrs = node => ({ src: String(node.attrs.src ?? ''), alt: String(node.attrs.alt ?? ''), title: node.attrs.title ? String(node.attrs.title) : null });
+const sameImage = (a, b) => a.src === b.src && a.alt === b.alt && (a.title ?? null) === (b.title ?? null);
+
+function imageTarget(doc, pos) {
+  const image = imageAttrs(doc.nodeAt(pos));
+  let occurrence = 0;
+  doc.nodesBetween(0, pos + 1, (node, at) => { if (node.type.name === IMAGE && at <= pos && sameImage(imageAttrs(node), image)) occurrence++; });
+  const context_before = doc.textBetween(0, pos, '\n', '').replace(/\n+$/, '').slice(-CONTEXT);
+  const context_after = doc.textBetween(pos + 1, doc.content.size, '\n', '').replace(/^\n+/, '').slice(0, CONTEXT);
+  return { kind: 'image', pos, image, occurrence, context_before, context_after };
+}
+
+/**
+ * The image a selection asks about: a selected image, a range holding one image and no text, or a caret in a paragraph
+ * that holds only one image. An image together with text, or two images, is an error; a selection with no image is null.
+ */
+export function imageRequestTarget(state) {
+  const { doc, selection } = state;
+  if (selection instanceof NodeSelection) return selection.node.type.name === IMAGE ? imageTarget(doc, selection.from) : null;
+  const images = [];
+  let text = false;
+  if (selection.empty) {
+    const { parent } = selection.$from;
+    if (parent.type.name !== 'paragraph') return null;
+    parent.forEach((child, offset) => { if (child.type.name === IMAGE) images.push(selection.$from.start() + offset); else if (!child.isText || child.text.trim()) text = true; });
+    return images.length === 1 && !text ? imageTarget(doc, images[0]) : null;
+  }
+  doc.nodesBetween(selection.from, selection.to, (node, pos) => { if (node.type.name === IMAGE) images.push(pos); });
+  if (!images.length) return null;
+  text = doc.textBetween(selection.from, selection.to, ' ', ' ').trim() !== '';
+  return images.length === 1 && !text ? imageTarget(doc, images[0]) : { kind: 'error', message: t('inline.imageMixed') };
+}
+
+/**
+ * What ⌘K acts on: an image, a plain quote in one paragraph, a multi-paragraph or formatted range, or why none can be.
+ * `serialize` writes inline content as Markdown, for multi-paragraph spans.
+ */
+export function requestTarget(state, serialize) {
+  const image = imageRequestTarget(state);
+  if (image) return image;
+  const single = inlineRequestRange({ state });
+  if (!('error' in single)) return { kind: 'text', ...single };
+  // Only a range the one-paragraph, unformatted path can't take goes on to the multi-paragraph path.
+  if (single.error !== t('inline.unsupported')) return { kind: 'error', message: single.error };
+  const multi = inlineMultiRange(state, serialize);
+  if ('error' in multi) return { kind: 'error', message: multi.error };
+  const { multi: _, ...rest } = multi;
+  return { kind: 'multi', ...rest };
+}
+
+/** The image still at `pos` exactly as it was asked about, or null when it changed, moved or went. */
+export function liveImageAt(doc, pos, image) {
+  if (!Number.isInteger(pos) || pos < 0 || pos >= doc.content.size) return null;
+  const node = doc.nodeAt(pos);
+  return node?.type.name === IMAGE && sameImage(imageAttrs(node), image) ? node : null;
+}
+
+/**
+ * One transaction that applies an image answer at `pos` (`update` sets alt and title, `remove` takes the image out), or
+ * `{ error: 'stale' }` when the image there is no longer the one that was asked about. `src` always stays as it is.
+ */
+export function buildImageTransaction(state, pos, image, answer) {
+  const node = liveImageAt(state.doc, pos, image);
+  if (!node) return { error: 'stale' };
+  const tr = state.tr;
+  if (answer.action === 'remove') return deleteInlineRange(tr, pos, pos + node.nodeSize);
+  if (answer.action !== 'update') return { error: 'stale' };
+  const alt = typeof answer.alt === 'string' ? answer.alt : node.attrs.alt;
+  const title = answer.title === undefined ? node.attrs.title : answer.title || null;
+  return tr.setNodeMarkup(pos, undefined, { ...node.attrs, alt, title, src: node.attrs.src });
 }
 
 /** The inline content (JSON) of a replacement, or null unless it reads back as exactly one plain paragraph. */

@@ -1,5 +1,6 @@
 // The agent behind ⌘K (inline edits) and section review, behind one interface:
-//   start({ input, idempotencyKey, conversationKey }) -> { runId, status }
+//   start({ input, images?, idempotencyKey, conversationKey }) -> { runId, status }
+//   vision                  true when `images` ([{ mediaType, data }], base64) reach the model; otherwise they are dropped
 //   get(runId) -> { status, output? }   status: queued | running | completed | failed | interrupted
 //   events?(runId, lastEventId, res)    optional live stream; without it the client polls get()
 //
@@ -86,11 +87,12 @@ const MAX_TURNS = 8;
 const MAX_TRANSCRIPT = 60_000;
 
 /**
- * Runs a `complete(prompt) -> Promise<string>` function as background runs with the same shape as the runs server.
+ * Runs a `complete(prompt, { images }) -> Promise<string>` function as background runs with the same shape as the runs server.
+ * `vision` says whether `complete` passes images to the model; images belong to the turn they came with and are not replayed.
  * A conversation (same conversationKey) is replayed into the prompt, since these agents keep no state between calls.
  * Runs live in this process only: after a restart get() answers `interrupted`, which the review offers to retry.
  */
-export function oneShotProvider(name, complete, { now = () => Date.now() } = {}) {
+export function oneShotProvider(name, complete, { now = () => Date.now(), vision = false } = {}) {
   const runs = new Map(), byKey = new Map(), conversations = new Map();
   const prune = () => {
     const cutoff = now() - RUN_TTL;
@@ -99,7 +101,8 @@ export function oneShotProvider(name, complete, { now = () => Date.now() } = {})
   };
   return {
     name,
-    async start({ input, idempotencyKey, conversationKey }) {
+    vision,
+    async start({ input, images = [], idempotencyKey, conversationKey }) {
       prune();
       const existing = byKey.get(idempotencyKey);
       if (existing && runs.has(existing)) return { runId: existing, status: runs.get(existing).status };
@@ -115,7 +118,7 @@ export function oneShotProvider(name, complete, { now = () => Date.now() } = {})
         : input;
       const run = { key: idempotencyKey, status: 'running', output: null, at: now() };
       runs.set(runId, run); byKey.set(idempotencyKey, runId);
-      Promise.resolve().then(() => complete(prompt)).then(output => {
+      Promise.resolve().then(() => complete(prompt, vision && images.length ? { images } : {})).then(output => {
         run.status = 'completed'; run.output = String(output ?? '');
         history.push({ input, output: run.output }); history.at = now();
         if (history.length > MAX_TURNS) history.splice(0, history.length - MAX_TURNS);
@@ -146,11 +149,13 @@ export function keychainAnthropicKey({ platform = process.platform, exec = execF
 export const unfence = text => { const m = text.trim().match(/^```(?:json)?\s*\n([\s\S]*?)\n?```$/); return m ? m[1] : text; };
 
 export function anthropicComplete({ apiKey, model = ANTHROPIC_DEFAULT_MODEL, baseUrl = 'https://api.anthropic.com', maxTokens = 4096, timeoutMs = 300_000, fetchImpl = fetch }) {
-  return async prompt => {
+  return async (prompt, { images = [] } = {}) => {
+    // Pictures go before the text that asks about them.
+    const content = images.length ? [...images.map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), { type: 'text', text: prompt }] : prompt;
     const response = await fetchImpl(`${baseUrl.replace(/\/$/, '')}/v1/messages`, {
       method: 'POST',
       headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system: 'Return only the JSON the user asks for.', messages: [{ role: 'user', content: prompt }] }),
+      body: JSON.stringify({ model, max_tokens: maxTokens, system: 'Return only the JSON the user asks for.', messages: [{ role: 'user', content }] }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) throw new Error(`Anthropic API returned ${response.status}`);
@@ -179,7 +184,7 @@ export function agentFromEnv(env = process.env, { keychain = keychainAnthropicKe
   }
   if (kind === 'claude') {
     const command = env.BRAGI_CLAUDE_BIN || 'claude', model = env.BRAGI_AGENT_MODEL || '';
-    return cached(`claude\0${command}\0${model}`, () => oneShotProvider('claude', claudeCliAgent({ command, model })));
+    return cached(`claude\0${command}\0${model}`, () => oneShotProvider('claude', claudeCliAgent({ command, model }), { vision: true }));
   }
   if (kind === 'anthropic') {
     // The Keychain read is a synchronous child process: do it once per process, not on every poll.
@@ -187,7 +192,7 @@ export function agentFromEnv(env = process.env, { keychain = keychainAnthropicKe
     const apiKey = env.BRAGI_ANTHROPIC_API_KEY || keychainMemo.key;
     if (!apiKey) throw fail('BRAGI_AGENT=anthropic needs an API key (BRAGI_ANTHROPIC_API_KEY or the Keychain item "bragi")', 503);
     const model = env.BRAGI_AGENT_MODEL || ANTHROPIC_DEFAULT_MODEL, baseUrl = env.BRAGI_ANTHROPIC_BASE_URL || 'https://api.anthropic.com';
-    return cached(`anthropic\0${baseUrl}\0${model}\0${apiKey}`, () => oneShotProvider('anthropic', anthropicComplete({ apiKey, model, baseUrl })));
+    return cached(`anthropic\0${baseUrl}\0${model}\0${apiKey}`, () => oneShotProvider('anthropic', anthropicComplete({ apiKey, model, baseUrl }), { vision: true }));
   }
   if (kind) throw fail(`BRAGI_AGENT must be hermes, claude or anthropic (got ${kind})`, 503);
   return null;

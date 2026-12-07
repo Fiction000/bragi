@@ -147,7 +147,9 @@ async function validateState(state) {
 }
 
 function validateSuggestions(suggestions) {
-  return Array.isArray(suggestions) && suggestions.length <= 500 && suggestions.every(item => item && typeof item.id === 'string' && item.id.trim() && typeof item.quote === 'string' && item.quote && typeof item.replacement === 'string' && ['pending', 'invalid'].includes(item.status)) && new Set(suggestions.map(item => item.id)).size === suggestions.length;
+  // An opened proposal the writer typed in is `adopted`, with the words now in the text as `current`.
+  const status = item => ['pending', 'invalid'].includes(item.status) ? item.current === undefined : item.status === 'adopted' && typeof item.current === 'string' && item.current !== '';
+  return Array.isArray(suggestions) && suggestions.length <= 500 && suggestions.every(item => item && typeof item.id === 'string' && item.id.trim() && typeof item.quote === 'string' && item.quote && typeof item.replacement === 'string' && status(item)) && new Set(suggestions.map(item => item.id)).size === suggestions.length;
 }
 
 async function writeState(files, state, front = '', suggestions = []) {

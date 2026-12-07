@@ -2,6 +2,10 @@ import { Fragment } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { t } from './i18n.ts';
+import { PROPOSAL_ADOPTED, PROPOSAL_QUOTE, proposalRanges, suggestionsIn } from './suggestions.mjs';
+
+// A proposal's mark is how the editor shows it, not formatting: a paragraph holding one is still plain text.
+const formatted = node => node.marks.some(mark => mark.type.name !== PROPOSAL_QUOTE && mark.type.name !== PROPOSAL_ADOPTED);
 
 export function inlineRequestRange(editor) {
   const { doc, selection } = editor.state;
@@ -9,7 +13,7 @@ export function inlineRequestRange(editor) {
   if ($from.parent !== $to.parent || $from.parent.type.name !== 'paragraph') return { error: t('inline.unsupported') };
   const paragraph = $from.parent;
   let plain = paragraph.childCount > 0;
-  paragraph.forEach(node => { if (!node.isText || node.marks.length) plain = false; });
+  paragraph.forEach(node => { if (!node.isText || formatted(node)) plain = false; });
   if (!plain) return { error: t('inline.unsupported') };
   const quote = from === to ? paragraph.textContent : doc.textBetween(from, to, '');
   if (!quote || !quote.trim()) return { error: t('inline.unsupported') };
@@ -25,7 +29,7 @@ export function inlineRequestRange(editor) {
   doc.descendants((node, position) => {
     if (node.type.name !== 'paragraph') return;
     let isPlain = node.childCount > 0;
-    node.forEach(child => { if (!child.isText || child.marks.length) isPlain = false; });
+    node.forEach(child => { if (!child.isText || formatted(child)) isPlain = false; });
     if (!isPlain) return;
     let offset = -1;
     while ((offset = node.textContent.indexOf(quote, offset + 1)) !== -1) {
@@ -54,7 +58,7 @@ export function locateInlineQuote(doc, quote, occurrence, contextBefore = '', co
   doc.descendants((node, position) => {
     if (node.type.name !== 'paragraph') return;
     let plain = node.childCount > 0;
-    node.forEach(child => { if (!child.isText || child.marks.length) plain = false; });
+    node.forEach(child => { if (!child.isText || formatted(child)) plain = false; });
     if (!plain) return;
     const text = node.textContent;
     let offset = -1;
@@ -170,6 +174,9 @@ export function imageRequestTarget(state) {
 export function requestTarget(state, serialize) {
   const image = imageRequestTarget(state);
   if (image) return image;
+  // A caret between blocks (a gap cursor) is in no paragraph: nothing there to ask about, and no proposal's words.
+  if (state.selection.empty && state.selection.$from.depth === 0) return { kind: 'error', message: t('inline.unsupported') };
+  if (overlapsProposal(state)) return { kind: 'error', message: t('inline.overlapsProposal') };
   const single = inlineRequestRange({ state });
   if (!('error' in single)) return { kind: 'text', ...single };
   // Only a range the one-paragraph, unformatted path can't take goes on to the multi-paragraph path.
@@ -178,6 +185,15 @@ export function requestTarget(state, serialize) {
   if ('error' in multi) return { kind: 'error', message: multi.error };
   const { multi: _, ...rest } = multi;
   return { kind: 'multi', ...rest };
+}
+
+// A request over words a proposal still marks (pending, opened, or invalid after an edit) would rewrite them out from
+// under it, and its answer could not be added there: the same overlap `addSuggestion` refuses.
+function overlapsProposal(state) {
+  const { selection } = state;
+  const range = selection.empty ? { from: selection.$from.start(), to: selection.$from.end() } : selection;
+  // A proposal in pieces counts only where its pieces are, never across what lies between them.
+  return suggestionsIn(state).some(item => proposalRanges(item).some(span => span.from < range.to && span.to > range.from));
 }
 
 /** The image still at `pos` exactly as it was asked about, or null when it changed, moved or went. */

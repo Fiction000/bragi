@@ -66,3 +66,67 @@ test('a whole short paragraph is not ambiguous just because another paragraph co
   assert.equal(range.occurrence, 1);
   assert.deepEqual(locateInlineQuote(editor.state.doc, range.quote, range.occurrence, range.context_before, range.context_after), { from: range.from, to: range.to });
 });
+
+test('a proposal\'s marks are not formatting, and ⌘K over a pending or opened proposal is refused', async () => {
+  const { getSchema } = await import('@tiptap/core');
+  const { history } = await import('@tiptap/pm/history');
+  const { createMarkdownManager, markdownExtensions } = await import('../src/markdown.mjs');
+  const { addSuggestion, createSuggestionPlugin, locateQuote, openSuggestion, ProposalAdopted, ProposalQuote } = await import('../src/suggestions.mjs');
+  const { requestTarget } = await import('../src/inline-request.mjs');
+  const extensions = [...markdownExtensions(), ProposalQuote, ProposalAdopted];
+  const proposalSchema = getSchema(extensions);
+  const manager = createMarkdownManager(extensions);
+  let state = EditorState.create({ schema: proposalSchema, doc: proposalSchema.nodeFromJSON(manager.parse('Keep this start. Change this end.\n\nOther paragraph here.')), plugins: [createSuggestionPlugin(), history()] });
+  const editor = { get state() { return state; }, view: { dispatch: tr => { state = state.applyTransaction(tr).state; } } };
+  addSuggestion(editor, { id: 'p', quote: 'Change this end.', replacement: 'New end.', ...locateQuote(state.doc, 'Change this end.') });
+  const at = (from, to = from) => { state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, from, to))); return requestTarget(state, () => ''); };
+  // Other words in the same paragraph still take the plain one-paragraph path.
+  const keep = locateQuote(state.doc, 'Keep this');
+  assert.deepEqual({ kind: at(keep.from, keep.to).kind, quote: at(keep.from, keep.to).quote }, { kind: 'text', quote: 'Keep this' });
+  assert.equal(locateInlineQuote(state.doc, 'Keep this', 1, '', ' start. Change this end.')?.from, keep.from);
+  const quote = locateQuote(state.doc, 'this end');
+  assert.deepEqual(at(quote.from, quote.to), { kind: 'error', message: 'この部分には決めていない提案があります。採るか捨ててから頼んでください。' });
+  assert.equal(at(keep.from).kind, 'error', 'a caret takes the whole paragraph, which holds the proposal');
+  const other = locateQuote(state.doc, 'Other');
+  assert.equal(at(other.from).kind, 'text');
+  openSuggestion(editor, 'p');
+  const opened = locateQuote(state.doc, 'New');
+  assert.equal(at(opened.from, opened.to).kind, 'error');
+});
+
+test('⌘K over a proposal whose original was edited (invalid, still marked) is refused, as a new proposal there would be', async () => {
+  const { getSchema } = await import('@tiptap/core');
+  const { createMarkdownManager, markdownExtensions } = await import('../src/markdown.mjs');
+  const { addSuggestion, createSuggestionPlugin, locateQuote, ProposalAdopted, ProposalQuote, suggestionsIn } = await import('../src/suggestions.mjs');
+  const { requestTarget } = await import('../src/inline-request.mjs');
+  const extensions = [...markdownExtensions(), ProposalQuote, ProposalAdopted];
+  const proposalSchema = getSchema(extensions);
+  const manager = createMarkdownManager(extensions);
+  let state = EditorState.create({ schema: proposalSchema, doc: proposalSchema.nodeFromJSON(manager.parse('Keep this start. Change this end.')), plugins: [createSuggestionPlugin()] });
+  const editor = { get state() { return state; }, view: { dispatch: tr => { state = state.applyTransaction(tr).state; } } };
+  addSuggestion(editor, { id: 'p', quote: 'Change this end.', replacement: 'New end.', ...locateQuote(state.doc, 'Change this end.') });
+  editor.view.dispatch(state.tr.insertText('x', locateQuote(state.doc, 'this end').from));
+  assert.deepEqual(suggestionsIn(state).map(item => [item.status, Boolean(item.detached)]), [['invalid', false]]);
+  const edited = locateQuote(state.doc, 'xthis');
+  state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, edited.from, edited.to)));
+  assert.deepEqual(requestTarget(state, () => ''), { kind: 'error', message: 'この部分には決めていない提案があります。採るか捨ててから頼んでください。' });
+  // What the refusal prevents: an answer for these words could not be added over the invalid proposal.
+  assert.throws(() => addSuggestion(editor, { id: 'q', quote: 'xthis', replacement: 'that', ...edited }), /Overlapping suggestion/);
+});
+
+test('⌘K at a gap cursor between blocks is unsupported, not refused for every proposal in the document', async () => {
+  const { getSchema } = await import('@tiptap/core');
+  const { GapCursor } = await import('@tiptap/pm/gapcursor');
+  const { createMarkdownManager, markdownExtensions } = await import('../src/markdown.mjs');
+  const { addSuggestion, createSuggestionPlugin, locateQuote, ProposalAdopted, ProposalQuote } = await import('../src/suggestions.mjs');
+  const { requestTarget } = await import('../src/inline-request.mjs');
+  const extensions = [...markdownExtensions(), ProposalQuote, ProposalAdopted];
+  const proposalSchema = getSchema(extensions);
+  const manager = createMarkdownManager(extensions);
+  let state = EditorState.create({ schema: proposalSchema, doc: proposalSchema.nodeFromJSON(manager.parse('```\ncode\n```\n\nChange this end.')), plugins: [createSuggestionPlugin()] });
+  const editor = { get state() { return state; }, view: { dispatch: tr => { state = state.applyTransaction(tr).state; } } };
+  addSuggestion(editor, { id: 'p', quote: 'Change this end.', replacement: 'New end.', ...locateQuote(state.doc, 'Change this end.') });
+  state = state.apply(state.tr.setSelection(new GapCursor(state.doc.resolve(0))));
+  assert.equal(state.selection.$from.depth, 0);
+  assert.deepEqual(requestTarget(state, () => ''), { kind: 'error', message: 'この範囲は今は頼めません（段落内の装飾なしの文だけ）' });
+});

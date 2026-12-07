@@ -33,6 +33,16 @@ test('draft save carries suggestions and a revision conflict writes neither file
     assert.deepEqual(await Promise.all(['nat-final.md', 'suggestions.json'].map(file => readFile(path.join(files, file)))), before);
     assert.equal((await api('/api/suggestions/kawazoi')).status, 404);
     assert.equal((await api('/api/drafts/kawazoi', { method: 'PUT', body: json({ state, baseRevision: restored.revision, suggestions: [{ ...suggestions[0], status: 'accepted' }] }) })).status, 400);
+    // An opened proposal the writer typed in travels as `adopted` with its words in `current`; the shape is checked.
+    for (const bad of [{ status: 'adopted' }, { status: 'adopted', current: '' }, { status: 'adopted', current: 3 }, { status: 'pending', current: 'stray' }, { status: 'invalid', current: 'stray' }]) {
+      assert.equal((await api('/api/drafts/kawazoi', { method: 'PUT', body: json({ state, baseRevision: restored.revision, suggestions: [{ ...suggestions[0], ...bad }] }) })).status, 400, JSON.stringify(bad));
+    }
+    const adopted = [{ ...suggestions[0], status: 'adopted', current: 'my own wording' }, { id: 'legacy-invalid', quote: 'gone', replacement: 'x', status: 'invalid' }];
+    const edited = { ...state, markdown: `${state.markdown}\nmy own wording` };
+    assert.equal((await api('/api/drafts/kawazoi', { method: 'PUT', body: json({ state: edited, suggestions: adopted, baseRevision: restored.revision }) })).status, 200);
+    const reopened = await (await api('/api/drafts/kawazoi')).json();
+    assert.deepEqual(reopened.suggestions, adopted);
+    assert.deepEqual(JSON.parse(await readFile(path.join(files, 'suggestions.json'), 'utf8')), adopted);
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(tmp, { recursive: true, force: true });

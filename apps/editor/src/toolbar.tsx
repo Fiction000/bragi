@@ -44,6 +44,12 @@ export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, t
   const hasLink = editor.isActive('link');
   const hasSelection = !selection.empty;
   const inTable = editor.isEditable && editor.isActive('table');
+  // On a desktop the table tools sit just above the table, so they never cover one of its rows.
+  const tableToolsAt = () => {
+    const { node } = editor.view.domAtPos(editor.state.selection.from);
+    const box = (node instanceof Element ? node : node.parentElement)?.closest('.tableWrapper')?.getBoundingClientRect();
+    return box ? { left: box.left, top: box.top - 6, transform: 'translateY(-100%)' } : { left: position.left, top: position.top + 4 };
+  };
   const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 759px) and (pointer: coarse)').matches);
 
   const updatePosition = useCallback(() => {
@@ -247,7 +253,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onImageFiles, t
       <button type="button" aria-label={t('toolbar.ask')} disabled={!canFormat} onClick={requestInline}>{t('toolbar.ask')}</button>
       <button type="button" aria-label={t('toolbar.hideKeyboard')} onClick={() => { (document.activeElement as HTMLElement | null)?.blur(); setMenu(false); setLinkOpen(false); rangeRef.current = null; setFocused(false); }}>↓</button>
     </div>}
-    {focused && inTable && !suspended && (mobile || !hasSelection) && <div className={`writer-table-tools${mobile ? ' mobile' : ' writer-selection-tools'}`} style={mobile ? undefined : { left: position.left, top: position.top + 4 }} role="toolbar" aria-label={t('table.tools')} onPointerDown={mobile ? event => event.preventDefault() : undefined}>
+    {focused && inTable && !suspended && (mobile || !hasSelection) && <div className={`writer-table-tools${mobile ? ' mobile' : ' writer-selection-tools'}`} style={mobile ? undefined : tableToolsAt()} role="toolbar" aria-label={t('table.tools')} onPointerDown={mobile ? event => event.preventDefault() : undefined}>
       {tableItems.map(({ command, label }) => <button type="button" key={command} data-table-action={command} disabled={!canFormat || !editor.can()[command]()} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus()[command]().run())}>{t(label)}</button>)}
     </div>}
     {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label={t('toolbar.link')} style={mobile ? undefined : { left: position.left, top: position.top + 8 }}>

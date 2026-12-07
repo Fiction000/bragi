@@ -133,6 +133,8 @@ test('code, tasks, rules and kept-as-written blocks are marked when they change,
     await kept.getByRole('textbox').fill('<details>\n<summary>開く</summary>\n中身を直した\n</details>');
     await kept.getByRole('button', { name: '反映する' }).click();
     await expect.poll(marked).toEqual(['code', 'tasks', 'kept', 'rule']);
+    // The header counts the same blocks the margin marks show; the blank line inside the code block does not split it.
+    await expect(page.locator('.diff-legend-trigger')).toHaveText(/(^|\D)4(\D|$)/);
     // The paragraphs and the heading were never touched.
     await expect(editor.locator('h1')).not.toHaveAttribute('data-changed', 'true');
     await expect(editor.locator('p', { hasText: '最初の段落です。' })).not.toHaveAttribute('data-changed', 'true');

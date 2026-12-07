@@ -6,6 +6,11 @@
 .ProseMirror th{font-weight:500;color:var(--ink-strong);border-bottom-color:var(--ink-muted)}
 .ProseMirror th p,.ProseMirror td p{margin:0}
 .ProseMirror .selectedCell{background:var(--accent-soft)}
+/* The wrapper scrolls, which clips the margin mark drawn outside it, so a changed table draws the same 2px rule as
+   two shadows: the brass rule, and the page colour between it and the table. */
+.ProseMirror .tableWrapper[data-changed="true"]::before{content:none}
+.ProseMirror .tableWrapper[data-changed="true"]{box-shadow:-16px 0 0 var(--paper),-18px 0 0 var(--accent-mark)}
+@media (max-width: 700px){.ProseMirror .tableWrapper[data-changed="true"]{box-shadow:-10px 0 0 var(--paper),-12px 0 0 var(--accent-mark)}}
 
 /* Row and column tools while the caret is in a table: beside the caret on a desktop, above the keyboard bar on a phone. */
 .writer-table-tools.mobile{display:none}

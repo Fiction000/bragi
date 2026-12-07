@@ -145,6 +145,10 @@ test('row and column tools add and remove rows and columns, and the file follows
   await table.locator('td', { hasText: 'みかん' }).locator('p').click();
   await expect(tools).toBeVisible();
   await expect(tools.locator('button')).toHaveText(['行を足す', '列を足す', '行を消す', '列を消す']);
+  // The tools stand above the table and cover none of its cells.
+  const [toolsBox, tableBox] = await Promise.all([tools.boundingBox(), editor(page).locator('.tableWrapper').first().boundingBox()]);
+  expect(toolsBox!.y + toolsBox!.height).toBeLessThanOrEqual(tableBox!.y);
+  expect(toolsBox!.x).toBeCloseTo(tableBox!.x, 0);
 
   await tools.locator('[data-table-action="addRowAfter"]').click();
   await expect(table.locator('tr')).toHaveCount(4);

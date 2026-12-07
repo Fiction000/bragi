@@ -154,6 +154,8 @@ test('blocks that touch without blank lines open editable, and a one-cell edit c
   await expect.poll(() => saved('tight')).toBe(sources.tight.replace('| A | 1 |', '| AB | 1 |'));
   await expect(editor(page).locator('.tableWrapper')).toHaveAttribute('data-changed', 'true');
   await expect(editor(page).locator('[data-changed="true"]')).toHaveCount(1);
+  // The wrapper scrolls, so the mark is drawn as shadows outside it rather than a clipped ::before.
+  expect(await editor(page).locator('.tableWrapper').evaluate(el => getComputedStyle(el).boxShadow)).toMatch(/rgb\(139, 103, 45\) -18px 0px 0px/);
   await page.screenshot({ path: path.join(evidence, 'tight-adjacency-1440.png'), fullPage: true });
 });
 

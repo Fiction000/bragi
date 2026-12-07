@@ -180,7 +180,6 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
   }
   return DecorationSet.create(doc, decorations);
 };
-const changed = (a: string[], b: string[]) => { const d = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0)); for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) d[i][j] = a[i] === b[j] ? d[i + 1][j + 1] + 1 : Math.max(d[i + 1][j], d[i][j + 1]); return Math.max(a.length, b.length) - d[0][0]; };
 const changedMarker = Extension.create({
   name: 'changedMarker',
   addGlobalAttributes() {
@@ -210,6 +209,13 @@ const blocksOf = (editor: Editor, source: string) => {
     current.push(text);
   });
   return { source: sourceBlocks.blocks, current };
+};
+// How many blocks changed, read the way the margin marks are; a block that was deleted counts as well.
+const changedCount = (editor: Editor | null, source: string) => {
+  if (!editor?.markdown) return 0;
+  const all = blocksOf(editor, source);
+  const before = all.source.filter(Boolean), after = all.current.filter(Boolean);
+  return Math.max(before.length, after.length) - (after.length - changedBlockIndices(before, after).size);
 };
 // A block is changed when its Markdown is not among the source's blocks in order (longest common subsequence). An
 // empty paragraph (the one the editor keeps after a last code block, say) writes nothing, so it is never changed.
@@ -998,7 +1004,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [diffLegendOpen]);
   useEffect(() => {
-    if (changed(blocks(source), blocks(draft.markdown)) === 0) setDiffLegendOpen(false);
+    if (changedCount(editor, source) === 0) setDiffLegendOpen(false);
   }, [source, draft.markdown]);
   const search = sheet === 'search' ? findReplacements(draft.markdown, searchText, { ...bulkOptions, replacement: replaceText }) : { matches: [], error: '' };
   const hitIdentity = JSON.stringify([target?.id ?? '', search.matches.map(({ start, end, text }) => [start, end, text])]);
@@ -1119,7 +1125,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     setSheet('suggestions'); setExpanded(true);
     requestAnimationFrame(() => { const live = suggestionsFor(editor).find(item => item.id === next.id); if (live) scrollEditorTo(live.from); });
   };
-  const original = blocks(source), edited = blocks(draft.markdown), count = changed(original, edited);
+  const count = changedCount(editor, source);
   // The prompt and its result sit 10px under the last line of what is being rewritten (or under the image), on the text column (at most 640 wide).
   const inlineAnchor = (() => {
     if (!(inlineRange || inlineMulti || inlineImage || inlineError) || !shellRef.current) return null;

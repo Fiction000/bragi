@@ -276,7 +276,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
       </div>
       <div className="dash-orient-actions">
         <a className="dash-orient-open" href={`/r/${openRun(orient).key}/`} onClick={open(`/r/${openRun(orient).key}/`)}>{t('dash.hint.title')}<span className="dash-orient-arrow" aria-hidden="true">→</span></a>
-        <span className="dash-orient-target">{t('dash.hint.target', { title: orient.title })}</span>
+        <a className="dash-orient-target" href={`/r/${openRun(orient).key}/`} onClick={open(`/r/${openRun(orient).key}/`)}>{t('dash.hint.target', { title: orient.title })}</a>
         {onRescope && scan.scope && live.length >= PAGE && <button type="button" className="dash-orient-narrow" onClick={() => onRescope(rescopeOf(scan.scope!))}>{t('dash.hint.narrow')}</button>}
       </div>
       <button type="button" className="dash-orient-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}>×</button>

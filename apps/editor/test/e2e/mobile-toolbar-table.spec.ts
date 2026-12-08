@@ -169,28 +169,39 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(nearTopBox!.y + nearTopBox!.height).toBeLessThanOrEqual(844 - 8 + 0.5);
 
     // 3. Scroll the selected paragraph completely off-screen above the top bar:
-    //    toolbar must hide instead of sticking to the viewport edge, then reappear when scrolled back.
+    //    toolbar must stay mounted but become hidden/inert instead of sticking to the viewport edge,
+    //    then reappear when scrolled back.
     const maxScrollY = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
     await page.evaluate(y => window.scrollTo(0, y), maxScrollY);
-    await expect(toolbar).toHaveCount(0);
+    await expect(toolbar).not.toBeVisible();
+    await expect(toolbar).toHaveCount(1);
+    await expect(toolbar).toHaveAttribute('aria-hidden', 'true');
+    await expect(toolbar).toHaveAttribute('inert', '');
 
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(toolbar).toBeVisible();
+    await expect(toolbar).not.toHaveAttribute('aria-hidden', 'true');
+    await expect(toolbar).not.toHaveAttribute('inert', /.*/);
     await expect.poll(async () => {
       const box = await toolbar.boundingBox();
       return box !== null && box.x >= 8 - 0.5 && box.x + box.width <= 390 - 8 + 0.5 && box.y >= 60;
     }).toBe(true);
 
     // 4. Select the bottom paragraph and scroll back to the top so it sits completely below the viewport:
-    //    toolbar must hide instead of sticking to the bottom edge, then reappear when scrolled back down.
+    //    toolbar must stay mounted but hide instead of sticking to the bottom edge, then reappear when scrolled back down.
     const lastParagraph = page.locator('.ProseMirror p').last();
     await lastParagraph.scrollIntoViewIfNeeded();
     await selectText(page, '末尾の段落です。');
     await expect(toolbar).toBeVisible();
     await page.evaluate(() => window.scrollTo(0, 0));
-    await expect(toolbar).toHaveCount(0);
+    await expect(toolbar).not.toBeVisible();
+    await expect(toolbar).toHaveCount(1);
+    await expect(toolbar).toHaveAttribute('aria-hidden', 'true');
+    await expect(toolbar).toHaveAttribute('inert', '');
     await lastParagraph.scrollIntoViewIfNeeded();
     await expect(toolbar).toBeVisible();
+    await expect(toolbar).not.toHaveAttribute('aria-hidden', 'true');
+    await expect(toolbar).not.toHaveAttribute('inert', /.*/);
 
     // 5. Select text near the right edge of a line at 390px and confirm right-edge clamping.
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -201,7 +212,7 @@ for (const scheme of ['light', 'dark'] as const) {
       return box !== null && box.x >= 8 - 0.5 && box.x + box.width <= 390 - 8 + 0.5;
     }).toBe(true);
 
-    // 4. Resize narrower than the toolbar's single-row width (220px): must wrap and fit inside [8, 212] with zero clipping.
+    // 6. Resize narrower than the toolbar's single-row width (220px): must wrap and fit inside [8, 212] with zero clipping.
     await page.setViewportSize({ width: 220, height: 844 });
     await expect.poll(async () => {
       const box = await toolbar.boundingBox();
@@ -374,3 +385,79 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(proseCheck.url!.height).toBeGreaterThanOrEqual(proseCheck.url!.lineHeight * 1.8);
   });
 }
+
+test('off-screen scroll keeps selection toolbar mounted and preserves focus and link popover', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await open(page);
+
+  const toolbar = page.locator('.writer-selection-tools');
+  const maxScrollY = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  expect(maxScrollY).toBeGreaterThan(200);
+
+  // 1. Regular selection (focus inside editor, outside toolbar): scrolling off-screen hides the toolbar
+  //    without unmounting it from the DOM.
+  await selectText(page, '駅の時刻表');
+  await expect(toolbar).toBeVisible();
+  await page.evaluate(y => window.scrollTo(0, y), maxScrollY);
+  await expect(toolbar).not.toBeVisible();
+  await expect(toolbar).toHaveCount(1);
+  await expect(toolbar).toHaveAttribute('aria-hidden', 'true');
+  await expect(toolbar).toHaveAttribute('inert', '');
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(toolbar).toBeVisible();
+
+  // 2. Focus on a toolbar button: scrolling off-screen must neither unmount the toolbar nor drop focus to document.body.
+  const boldButton = toolbar.getByRole('button', { name: '太字' });
+  await boldButton.focus();
+  await expect(boldButton).toBeFocused();
+  await page.evaluate(y => window.scrollTo(0, y), maxScrollY);
+  // Wait for scroll rAF to settle.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(toolbar).toHaveCount(1);
+  await expect(toolbar).toBeVisible();
+  await expect(boldButton).toBeFocused();
+  const activeAfterButtonScroll = await page.evaluate(() => ({
+    isBody: document.activeElement === document.body,
+    inToolbar: Boolean(document.querySelector('.writer-selection-tools')?.contains(document.activeElement)),
+  }));
+  expect(activeAfterButtonScroll).toEqual({ isBody: false, inToolbar: true });
+
+  // Moving focus back into the editor while still scrolled off-screen hides the toolbar cleanly.
+  await page.locator('.ProseMirror').focus();
+  await expect(toolbar).not.toBeVisible();
+  await expect(toolbar).toHaveCount(1);
+  await expect(toolbar).toHaveAttribute('aria-hidden', 'true');
+  await expect(toolbar).toHaveAttribute('inert', '');
+
+  // 3. Focus on the block-type <select>: scrolling off-screen preserves both DOM and focus.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(toolbar).toBeVisible();
+  const blockSelect = toolbar.getByLabel('ブロックの種類');
+  await blockSelect.focus();
+  await expect(blockSelect).toBeFocused();
+  await page.evaluate(y => window.scrollTo(0, y), maxScrollY);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(toolbar).toHaveCount(1);
+  await expect(toolbar).toBeVisible();
+  await expect(blockSelect).toBeFocused();
+
+  // 4. Open link popover anchored to the toolbar: scrolling off-screen keeps both toolbar and popover mounted/visible.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(toolbar).toBeVisible();
+  await toolbar.getByRole('button', { name: 'リンク', exact: true }).click();
+  const linkPopover = page.getByRole('dialog', { name: 'リンク' });
+  const urlInput = linkPopover.getByLabel('URL');
+  await expect(linkPopover).toBeVisible();
+  await expect(urlInput).toBeFocused();
+  await page.evaluate(y => window.scrollTo(0, y), maxScrollY);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(toolbar).toHaveCount(1);
+  await expect(toolbar).toBeVisible();
+  await expect(linkPopover).toBeVisible();
+  await expect(urlInput).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(linkPopover).toHaveCount(0);
+});

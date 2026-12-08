@@ -20,6 +20,11 @@
   transform: translate(-50%, 0);
 }
 
+.writer-selection-tools[data-hidden="true"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .writer-selection-tools button,
 .writer-selection-tools select {
   height: 34px;

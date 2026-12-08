@@ -196,6 +196,7 @@ export function createSuggestionPlugin({ canOpen = () => true } = {}) {
     if (!view.editable || view.composing || !canOpen(view)) return;
     const editor = { get state() { return view.state; }, view };
     const offset = pointerOffset(node, event);
+    const editorDocTop = view.dom.getBoundingClientRect().top + window.scrollY;
     if (!openSuggestion(editor, id, offset)) return;
     view.focus();
     // A press that turns into a drag selects from where it started, now in real text.
@@ -203,7 +204,10 @@ export function createSuggestionPlugin({ canOpen = () => true } = {}) {
     const press = { x: event.clientX, y: event.clientY };
     const move = drag => {
       if (view.isDestroyed || !(drag.buttons & 1)) return stop();
-      const head = view.posAtCoords({ left: drag.clientX, top: drag.clientY });
+      // Opening a proposal updates the list above the editor, which can shift the document down mid-drag;
+      // measure that shift in document coordinates so user scrolling still moves the drag target normally.
+      const shiftY = view.dom.getBoundingClientRect().top + window.scrollY - editorDocTop;
+      const head = view.posAtCoords({ left: drag.clientX, top: drag.clientY + shiftY });
       const size = view.state.doc.content.size;
       if (head) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, Math.min(anchor, size), Math.min(head.pos, size))));
     };

@@ -1,18 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+// @ts-expect-error a plain .mjs module without types: the desktop app's own step that lists a folder's articles for the readers
+import { syncWorkspace } from '../../editor/plain.mjs';
 
 const server = path.resolve('src/server.ts');
 const REPORTED = { layout: 'plain', vault: '/nonexistent/t5r/notes', drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', agent: 'claude', lang: 'ja' };
 
-async function connect(t: { after: (fn: () => unknown) => void }, config: string) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'wle-mcp-missing-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const file = path.join(dir, 'bragi.config.json');
+async function connect(t: { after: (fn: () => unknown) => void }, config: string, file?: string) {
+  if (!file) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'wle-mcp-missing-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    file = path.join(dir, 'bragi.config.json');
+  }
   await writeFile(file, config);
   const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === 'string' && !e[0].startsWith('BRAGI_')));
   const client = new Client({ name: 'test', version: '0' });
@@ -41,4 +45,38 @@ test('a settings file that is not JSON answers with a readable error', async t =
   const r = await call(client, 'list_drafts');
   assert.equal(r.isError, true);
   assert.match(r.text, /not JSON/);
+});
+
+// Settings → open another place rewrites the settings file while an agent's MCP server is running. The server reads the
+// file on every call, so the next answer is about the new place, with no restart, and nothing of the old one comes along.
+test('after the settings file names another place, the same running server lists and explains the new place only', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wle-mcp-switch-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const place = async (name: string, marker: string) => {
+    const vault = path.join(dir, name);
+    await mkdir(path.join(vault, '.bragi', 'ledger'), { recursive: true });
+    await writeFile(path.join(vault, `${name}-article.md`), `# ${name} article\n\nText.\n`);
+    await writeFile(path.join(vault, '.bragi', 'ledger', `D-2026-12-05-${name}.md`), `---\nid: D-2026-12-05-${name}\nscope: global\nkind: fact-policy\nstatus: active\ndecided_by: Sam\ndecided_at: 2026-12-05\nsource: written by hand\n---\n\n${marker}: state only the feelings the source gives.\n`);
+    await syncWorkspace(vault);
+    return { layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', agent: 'claude', lang: 'ja' };
+  };
+  const a = await place('alpha', 'ALPHA-DECISION');
+  const b = await place('beta', 'BETA-DECISION');
+  const configFile = path.join(dir, 'bragi.config.json');
+  const client = await connect(t, JSON.stringify(a), configFile);
+  const slugs = async () => [...(await call(client, 'list_drafts')).text.matchAll(/"slug": "([^"]+)"/g)].map(m => m[1]);
+  const before = await slugs();
+  assert.equal(before.length, 1);
+  const contextA = await call(client, 'get_context', { slug: before[0] });
+  assert.equal(contextA.isError, false, contextA.text);
+  assert.match(contextA.text, /ALPHA-DECISION/);
+  await writeFile(configFile, JSON.stringify(b));
+  const after = await slugs();
+  assert.equal(after.length, 1);
+  assert.notDeepEqual(after, before);
+  const contextB = await call(client, 'get_context', { slug: after[0] });
+  assert.equal(contextB.isError, false, contextB.text);
+  assert.match(contextB.text, /BETA-DECISION/);
+  assert.doesNotMatch(contextB.text, /ALPHA-DECISION/);
+  assert.equal((await call(client, 'get_context', { slug: before[0] })).isError, true, 'an article of the old place is not found');
 });

@@ -36,6 +36,7 @@ import HeadingJump, { collectHeadings, currentHeadingIndex, type HeadingItem, ty
 import './suggestions.css';
 import './review-cards.css';
 import { acceptSuggestion, addSuggestion, adoptedAtSelection, createSuggestionPlugin, isViewOnly, locateQuote, openSuggestion, ProposalAdopted, ProposalQuote, proposalFreeDoc, rejectSuggestion, resetSuggestion, restoreSuggestions, serializeSuggestions, stripProposalMarks, suggestionKey, suggestionsFor } from './suggestions.mjs';
+import { backupKey, takeBackup } from './local-backup.mjs';
 
 type Note = { id: string; anchor: { blockIndex: number; text: string }; body: string };
 type State = { markdown: string; notes: Note[] };
@@ -401,7 +402,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const loading = useRef(false);
   const readonlyReviewApplied = useRef(false);
   const runId = useRef('run');
-  const storageKey = (id: string) => `wle:${runId.current}:${id}`;
+  // The place this article belongs to: its unsaved copy is filed under it, so another place's article at the same address never opens it.
+  const workspace = useRef('');
+  const storageKey = (id: string) => backupKey(workspace.current, runId.current, id);
   const readEditorMarkdown = () => withFileStyle(editor?.markdown ? serializeMarkdown(editor.markdown, proposalFreeDoc(editor.state).toJSON()) : '', savedStyle.current);
   const editor = useEditor({
     extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, changedMarker, reviewAnchorMarker, settledMarker, ProposalQuote, ProposalAdopted, suggestionExtension, askTargetExtension],
@@ -474,7 +477,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     if (!r.ok) return;
     const data = await r.json();
     readonlyReviewApplied.current = false;
-    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current;
+    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
     targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus(''); setGitResult(null);
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
@@ -491,7 +494,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     const k = storageKey(id); const backupKey = preserve ? `${k}:conflict-${Date.now()}` : k;
     try {
       // A local backup is unsaved editing; a finished text takes none, so it stays where it is.
-      const raw = data.finished ? null : localStorage.getItem(k);
+      const raw = data.finished ? null : takeBackup(localStorage, workspace.current, runId.current, id);
       if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions)) { if (preserve) localStorage.setItem(backupKey, raw); setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { resetHistory(editor); markChanged(editor, data.sourceMarkdown); setSuggestions(restoreSuggestions(editor, backupSuggestions)); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
     } catch {}
     loading.current = false;

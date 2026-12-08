@@ -15,7 +15,7 @@ import { createActivityLog } from './activity.mjs';
 import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
 import { commitFile } from './git.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
-import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, savedFolderProblem, setupFacts } from './setup.mjs';
+import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, savedFolderProblem, setupFacts } from './setup.mjs';
 import { distillFromEnv, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
@@ -334,7 +334,7 @@ async function saveAsset(runDir, target, body) {
 }
 
 // One run's API (everything under /api/targets and /api/drafts). `apiPath` is the path with any /r/<key> prefix removed.
-async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions }) {
+async function handleRun({ req, res, url, apiPath, runDir, targets, runId, workspace, webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions }) {
   const edits = await handleEditsApi({ req, res, apiPath, runDir, targets, ...reviewOptions });
   if (edits !== false) return edits;
   // 「尋ねる」 gets the readers only, never saveDraft: a question cannot change the draft.
@@ -347,7 +347,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
   if (req.method === 'GET' && apiPath === '/api/targets') {
     const items = [];
     for (const target of targets.values()) items.push({ id: target.id, title: target.title, medium: target.medium, version: target.version, finished: (await currentDraft(runDir, target)).finished });
-    return response(res, 200, items, { 'x-editor-run-id': runId });
+    return response(res, 200, items, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
   }
   const assetMatch = apiPath.match(/^\/api\/drafts\/([^/]+)\/assets$/);
   if (assetMatch) {
@@ -371,7 +371,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
     const draft = await currentDraft(runDir, target);
     const reopenable = draft.finished && Boolean(reviewOptions.plainRoot && target.origin) && await isLatestVersion(runDir);
     const plainDraft = reviewOptions.plainRoot && target.origin ? { slug: slugFor(target.origin), origin: target.origin, filename: path.posix.basename(target.origin), folder: path.posix.dirname(target.origin) === '.' ? '' : path.posix.dirname(target.origin) } : null;
-    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }) }, { 'x-editor-run-id': runId });
+    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
   }
   if (req.method === 'PUT' && !match[2]) {
     const body = await readBody(req);
@@ -528,6 +528,9 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
   const keyed = new Map();
+  // Which place an article belongs to, as a name that does not give the path away. The page files what it keeps for an article
+  // (an unsaved copy) under it, so two places that hold an article of the same name never share one.
+  const workspaceTag = () => createHash('sha256').update(String(draftsRoot ?? runDir)).digest('hex').slice(0, 16);
   let settingUp = false;
   let scopeQueue = Promise.resolve();
   const serializeScope = fn => {
@@ -586,19 +589,39 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         return response(res, 200, { enabled: true, ...activityLog.info() });
       }
       // First launch (desktop): until a folder is chosen, the setup API is the only one that answers.
-      // The range screens read the folder (inspect, preview) and, once set up, change the range; none of them writes outside the settings.
+      // The range screens read the folder (inspect, preview) and, once set up, change the range or open another place; none of
+      // them writes outside the settings and the place being opened.
       if (rawPath.startsWith('/api/setup/')) {
         if (!setup) return response(res, 404, { error: 'Not found' });
-        const known = { '/api/setup/inspect': 'GET', '/api/setup/preview': 'POST', '/api/setup/scope': 'POST' };
+        const known = { '/api/setup/inspect': 'GET', '/api/setup/preview': 'POST', '/api/setup/scope': 'POST', '/api/setup/location': 'POST' };
         if (!known[rawPath]) return response(res, 404, { error: 'Not found' });
         if (req.method !== known[rawPath]) return response(res, 405, { error: 'Method not allowed' });
         try {
           const body = req.method === 'POST' ? await readBody(req) : null;
-          // Once a folder is chosen it is the only folder these look at, whatever the request names.
-          const folder = plainRoot ?? (req.method === 'GET' ? new URL(req.url, 'http://local').searchParams.get('folder') : body?.folder);
+          const query = new URL(req.url, 'http://local').searchParams;
+          // Once a folder is chosen it is the only folder these look at, whatever the request names, unless the request says
+          // it is looking for another place to open (Settings → open another place).
+          const elsewhere = req.method === 'GET' ? query.get('location') === '1' : body?.location === true;
+          const folder = (elsewhere ? null : plainRoot) ?? (req.method === 'GET' ? query.get('folder') : body?.folder);
           if (rawPath === '/api/setup/inspect') return response(res, 200, await inspectFolder(folder, { home: setup.home }));
           if (rawPath === '/api/setup/preview') return response(res, 200, await previewScope(folder, body?.scope, { home: setup.home }));
           if (!dashboard || !plainRoot) return response(res, 409, { error: 'Setup needed' });
+          if (rawPath === '/api/setup/location') return await serializeScope(async () => {
+            const previous = workspaceTag();
+            // The new place is listed before the settings name it, so a place that cannot be listed is never saved.
+            const done = await (setup.applyLocation ?? applyLocation)({
+              configFile: setup.configFile, folder: body?.folder, scope: body?.scope, sample: body?.sample === true, lang: body?.lang, home: setup.home, env: setup.env ?? process.env,
+              beforeSave: placed => syncWorkspace(placed.root, placed.scope),
+            });
+            // From here on every read is of the new place: the lists, the ledger, the examples and each article.
+            plainRoot = done.root; scope = done.scope; git = done.git;
+            draftsRoot = path.join(done.root, done.settings.drafts);
+            ledgerDir = path.join(done.root, done.settings.ledger);
+            proposalsDir = path.join(done.root, done.settings.proposals);
+            runsCache = { at: 0, runs: [] }; keyed.clear();
+            missingFolder = null;
+            return response(res, 200, { scope, sample: done.sample, previous });
+          });
           return await serializeScope(async () => {
             const done = await (setup.applyScope ?? applyScope)({ configFile: setup.configFile, root: plainRoot, scope: body?.scope });
             scope = done.scope; git = done.git;
@@ -789,11 +812,11 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!found) return response(res, 404, { error: 'Unknown run' });
         const rest = keyedMatch[2] ?? '/';
         if (req.method === 'GET' && !rest.startsWith('/api/')) return rest === '/' ? await serveStatic(res, '/') : response(res, 404, { error: 'Not found' });
-        const handled = await handleRun({ req, res, url, apiPath: rest, runDir: found.dir, targets: found.targets, runId: found.runId, webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(found.dir) });
+        const handled = await handleRun({ req, res, url, apiPath: rest, runDir: found.dir, targets: found.targets, runId: found.runId, workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(found.dir) });
         return handled === false ? response(res, 404, { error: 'Not found' }) : handled;
       }
       if (runDir) {
-        const handled = await handleRun({ req, res, url, apiPath: rawPath, runDir, targets, runId: path.basename(runDir), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(runDir) });
+        const handled = await handleRun({ req, res, url, apiPath: rawPath, runDir, targets, runId: path.basename(runDir), workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(runDir) });
         if (handled !== false) return handled;
       } else if (rawPath.startsWith('/api/')) return response(res, 404, { error: 'Not found' });
       if (req.method === 'GET') return await serveStatic(res, url.pathname);

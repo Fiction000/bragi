@@ -1,6 +1,7 @@
 // Settings (Figma A-3): where you write, the agent and its key, the MCP clients, the language and the local log, on one
 // page. The server decides what exists: server mode answers 404 for the agent, MCP and log parts, so those rows are not
-// drawn; the workspace row and the language are always there. No path of this machine and no key is ever drawn.
+// drawn, nor are changing the range and opening another place; the workspace row and the language are always there.
+// No path of this machine and no key is ever drawn.
 import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import './dashboard.css';
 import './settings.css';
@@ -37,7 +38,7 @@ function Row({ id, title, children }: { id: string; title: string; children: Rea
   </section>;
 }
 
-function Workspace({ scan, onRescope }: { scan: Scan; onRescope?: (scope: Scope) => void }) {
+function Workspace({ scan, onRescope, onRelocate }: { scan: Scan; onRescope?: (scope: Scope) => void; onRelocate?: () => void }) {
   const scope = scan.scope;
   const name = scope?.root ?? baseName(scan.root);
   const kind = scope?.kind;
@@ -55,6 +56,7 @@ function Workspace({ scan, onRescope }: { scan: Scan; onRescope?: (scope: Scope)
       </div>
       <div className="settings-actions">
         {onRescope && kind && <button type="button" className="btn-secondary" onClick={() => onRescope({ kind, folders: raw, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}) })}>{t('dash.scope.change')}</button>}
+        {onRelocate && <button type="button" className="btn-secondary" onClick={onRelocate}>{t('settings.where.open')}</button>}
         {reveal && <button type="button" className="btn-quiet" onClick={() => { setFailed(false); void reveal().then(ok => setFailed(!ok), () => setFailed(true)); }}>{t('settings.reveal')}</button>}
       </div>
     </div>
@@ -213,7 +215,7 @@ function ActivityRow() {
   </Row>;
 }
 
-export default function Settings({ desktop, activity, onRescope, onLang }: { desktop: boolean; activity: boolean; onRescope?: (scope: Scope) => void; onLang: () => void }) {
+export default function Settings({ desktop, activity, onRescope, onRelocate, onLang }: { desktop: boolean; activity: boolean; onRescope?: (scope: Scope) => void; onRelocate?: () => void; onLang: () => void }) {
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -224,7 +226,7 @@ export default function Settings({ desktop, activity, onRescope, onLang }: { des
   }, [attempt]);
   return <main className="dash settings" data-testid="settings">
     <h1>{t('settings.title')}</h1>
-    {scan ? <Row id="where" title={t('settings.where.title')}><Workspace scan={scan} onRescope={desktop ? onRescope : undefined} /></Row>
+    {scan ? <Row id="where" title={t('settings.where.title')}><Workspace scan={scan} onRescope={desktop ? onRescope : undefined} onRelocate={desktop ? onRelocate : undefined} /></Row>
       : failure ? <Row id="where" title={t('settings.where.title')}><LoadError what={t('settings.where.title')} failure={failure} onRetry={() => setAttempt(n => n + 1)} /></Row> : null}
     {desktop && <AgentRow />}
     {desktop && <McpRow />}

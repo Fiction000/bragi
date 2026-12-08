@@ -44,8 +44,10 @@ export async function savedFolderProblem(folder) {
   return null;
 }
 
+// Where the writer writes. Opening another place rewrites these and nothing else.
+const LOCATION = ['layout', 'vault', 'drafts', 'ledger', 'proposals', 'taskNotes', 'scope', 'git'];
 // What the setup screen chooses again. Every other saved preference (language, author, labels) survives a new folder.
-const CHOSEN = ['layout', 'vault', 'drafts', 'ledger', 'proposals', 'taskNotes', 'scope', 'git', 'agent', 'claudeBin'];
+const CHOSEN = [...LOCATION, 'agent', 'claudeBin'];
 async function keptSettings(configFile) {
   let saved;
   try { saved = JSON.parse(await fs.readFile(configFile, 'utf8')); } catch { return {}; }
@@ -131,33 +133,25 @@ async function checkGit(root, env) {
   if (!found.repo) throw fail('That folder is not a git repository', 400, 'notRepo');
 }
 
-/** Validates the choice, prepares the folder and writes the settings file. Returns what the server needs to switch to it. */
-export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja', scope: rawScope = null, sample: wantSample = false, env = process.env, lookup = {}, home = os.homedir() }) {
-  if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
-  let root = null;
-  if (wantSample) {
-    // The sample folder is only looked at here; it is created after the agent is known to work, so a refused setup leaves nothing behind.
+// The place half of setup, in two parts so a refusal of anything (the place, or the agent after it) leaves nothing behind:
+// `checkPlace` only reads, `preparePlace` writes into the chosen place (never the settings).
+async function checkPlace({ folder, scope: rawScope, sample, env, home }) {
+  if (sample) {
+    // The sample folder is only looked at here; it is created once everything else is known to work.
     const spot = await fs.stat(sampleSpot(home)).catch(() => null);
     if (spot && !spot.isDirectory()) throw fail('~/Documents/Bragi is a file, not a folder', 400, 'notFolder');
-  } else {
-    root = await resolveFolder(folder, { home });
-    if (!(await writable(root))) throw fail('Bragi cannot write to that folder', 400, 'readOnly');
+    return { root: null, scope: null, git: null };
   }
-  let scope = null, git = null;
-  if (!wantSample && rawScope) {
-    scope = await checkScope(root, rawScope);
-    if (scope.kind === 'github') { await checkGit(root, env); git = { commit: true }; }
-  }
-  if (!AGENTS.includes(agent)) throw fail('Choose an agent', 400, 'agent');
-  let claudeBin = null;
-  if (agent === 'claude') {
-    claudeBin = await findClaude({ env, ...lookup });
-    if (!claudeBin) throw fail('Claude Code was not found. Install it, or choose an API key.', 400, 'noClaude');
-  } else if (apiKey) {
-    await storeKey(String(apiKey));
-    // This process uses the new key at once, even when an older one is in the environment.
-    env.BRAGI_ANTHROPIC_API_KEY = String(apiKey);
-  } else if (!(env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey())) throw fail('Enter an API key', 400, 'noKey');
+  const root = await resolveFolder(folder, { home });
+  if (!(await writable(root))) throw fail('Bragi cannot write to that folder', 400, 'readOnly');
+  if (!rawScope) return { root, scope: null, git: null };
+  const scope = await checkScope(root, rawScope);
+  if (scope.kind === 'github') await checkGit(root, env);
+  return { root, scope, git: scope.kind === 'github' ? { commit: true } : null };
+}
+
+async function preparePlace(checked, { sample: wantSample, lang, env, home }) {
+  let { root, scope } = checked;
   const articles = SAMPLE[lang === 'en' ? 'en' : 'ja'];
   let sample = null;
   const samples = [];
@@ -170,18 +164,57 @@ export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja
     for (const article of articles) if (await atomicWriteOnce(path.join(root, article.name), article.text)) { samples.push(article.name); sample ??= article.name; }
   }
   for (const dir of Object.values(LAYOUT)) await fs.mkdir(path.join(root, dir), { recursive: true });
-  if (git) await excludeBragi(root, { env });
+  if (checked.git) await excludeBragi(root, { env });
   if ((await listMarkdown(root)).length === 0) {
     for (const article of articles) { await atomicWrite(path.join(root, article.name), article.text); samples.push(article.name); sample ??= article.name; }
   }
   // The list puts the newest file first, so each sample written here is dated a second before the one before it: the welcome reads first.
   const at = Date.now();
   for (const [i, name] of samples.entries()) await fs.utimes(path.join(root, name), new Date(at - i * 1000), new Date(at - i * 1000)).catch(() => {});
-  const settings = { ...(await keptSettings(configFile)), layout: 'plain', vault: root, ...LAYOUT, agent, ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}), ...(scope ? { scope } : {}), ...(git ? { git } : {}) };
+  return { root, scope, git: checked.git, sample, samples };
+}
+
+const placeSettings = ({ root, scope, git }) => ({ layout: 'plain', vault: root, ...LAYOUT, ...(scope ? { scope } : {}), ...(git ? { git } : {}) });
+
+/** Validates the choice, prepares the folder and writes the settings file. Returns what the server needs to switch to it. */
+export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja', scope: rawScope = null, sample: wantSample = false, env = process.env, lookup = {}, home = os.homedir() }) {
+  if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
+  const checked = await checkPlace({ folder, scope: rawScope, sample: wantSample, env, home });
+  if (!AGENTS.includes(agent)) throw fail('Choose an agent', 400, 'agent');
+  let claudeBin = null;
+  if (agent === 'claude') {
+    claudeBin = await findClaude({ env, ...lookup });
+    if (!claudeBin) throw fail('Claude Code was not found. Install it, or choose an API key.', 400, 'noClaude');
+  } else if (apiKey) {
+    await storeKey(String(apiKey));
+    // This process uses the new key at once, even when an older one is in the environment.
+    env.BRAGI_ANTHROPIC_API_KEY = String(apiKey);
+  } else if (!(env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey())) throw fail('Enter an API key', 400, 'noKey');
+  const placed = await preparePlace(checked, { sample: wantSample, lang, env, home });
+  const settings = { ...(await keptSettings(configFile)), ...placeSettings(placed), agent, ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}) };
   await fs.mkdir(path.dirname(configFile), { recursive: true });
   await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');
   applyAgentSettings(settings, env, { override: true });
-  return { root, sample, samples, settings, scope, git };
+  return { root: placed.root, sample: placed.sample, samples: placed.samples, settings, scope: placed.scope, git: placed.git };
+}
+
+/**
+ * Settings → open another place: the same checks and preparation as setup, for the place only. The agent, its program, the
+ * language and every other saved choice are kept as they are. Nothing is written to the settings until the new place is
+ * ready (`beforeSave` is the server's last step of that, such as listing the place), so a refusal at any point keeps the
+ * settings file byte for byte. `lang` only picks the sample's language.
+ */
+export async function applyLocation({ configFile, folder, scope: rawScope = null, sample: wantSample = false, lang = 'ja', env = process.env, home = os.homedir(), beforeSave = async () => {} }) {
+  if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
+  const checked = await checkPlace({ folder, scope: rawScope, sample: wantSample, env, home });
+  const placed = await preparePlace(checked, { sample: wantSample, lang, env, home });
+  await beforeSave(placed);
+  // Read strictly: a settings file that cannot be read is refused, never replaced by one without the agent and the rest.
+  const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
+  const kept = Object.fromEntries(Object.entries(saved).filter(([key]) => !LOCATION.includes(key)));
+  const settings = { ...kept, ...placeSettings(placed) };
+  await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');
+  return { root: placed.root, sample: placed.sample, settings, scope: placed.scope, git: placed.git };
 }
 
 /** "Change the range" after setup: re-checks the new range against the folder and rewrites only `scope` (and `git`) in the settings. */

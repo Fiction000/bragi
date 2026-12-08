@@ -127,8 +127,10 @@ export async function startDistill({ unlessDone = false, ...options }) {
 /** The saved result with each candidate's current proposal status (pending / adopted / rejected). */
 export async function readJudgments(runDir, targetId, proposalsDir) {
   const file = fileFor(runDir, targetId);
-  const saved = await readJson(file);
+  let saved = await readJson(file);
   if (!saved) return null;
+  // A run can end between that read and this check: read again before calling it interrupted.
+  if (saved.status === 'working' && !running.has(file)) saved = (await readJson(file)) ?? saved;
   // "working" with no job in this process: the server stopped mid-run (only this process runs jobs for its drafts).
   if (saved.status === 'working' && !running.has(file)) return { status: 'failed', draft: saved.draft, startedAt: saved.startedAt, error: 'interrupted: the editor stopped while the agent was working', errorCode: 'cancelled' };
   // A failure saved by an older version kept the agent's own words: read back only its kind, never that text.

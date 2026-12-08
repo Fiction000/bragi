@@ -10,6 +10,7 @@ import { detectGit, excludeBragi } from './git.mjs';
 import { claudeCliAgent } from './judgments.mjs';
 import { anthropicComplete, keychainAnthropicKey, KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE } from './agent.mjs';
 import { listMarkdown, STATE_DIR, titleFor } from './plain.mjs';
+import { publicWorkspace, recentWorkspaces, rememberWorkspace } from './workspaces.mjs';
 
 export const AGENTS = ['claude', 'anthropic'];
 const LAYOUT = { drafts: `${STATE_DIR}/runs`, ledger: `${STATE_DIR}/ledger`, proposals: `${STATE_DIR}/proposals` };
@@ -48,11 +49,10 @@ export async function savedFolderProblem(folder) {
 const LOCATION = ['layout', 'vault', 'drafts', 'ledger', 'proposals', 'taskNotes', 'scope', 'git'];
 // What the setup screen chooses again. Every other saved preference (language, author, labels) survives a new folder.
 const CHOSEN = [...LOCATION, 'agent', 'claudeBin'];
-async function keptSettings(configFile) {
+async function savedSettings(configFile) {
   let saved;
   try { saved = JSON.parse(await fs.readFile(configFile, 'utf8')); } catch { return {}; }
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
-  return Object.fromEntries(Object.entries(saved).filter(([key]) => !CHOSEN.includes(key)));
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
 }
 
 const fail = (message, status = 400, code = undefined) => Object.assign(new Error(message), { status, code });
@@ -150,7 +150,8 @@ async function checkPlace({ folder, scope: rawScope, sample, env, home }) {
   return { root, scope, git: scope.kind === 'github' ? { commit: true } : null };
 }
 
-async function preparePlace(checked, { sample: wantSample, lang, env, home }) {
+// `seed: false` is for going back to a place opened before: an empty one is left empty, never given the sample again.
+async function preparePlace(checked, { sample: wantSample, lang, env, home, seed = true }) {
   let { root, scope } = checked;
   const articles = SAMPLE[lang === 'en' ? 'en' : 'ja'];
   let sample = null;
@@ -165,7 +166,7 @@ async function preparePlace(checked, { sample: wantSample, lang, env, home }) {
   }
   for (const dir of Object.values(LAYOUT)) await fs.mkdir(path.join(root, dir), { recursive: true });
   if (checked.git) await excludeBragi(root, { env });
-  if ((await listMarkdown(root)).length === 0) {
+  if (seed && (await listMarkdown(root)).length === 0) {
     for (const article of articles) { await atomicWrite(path.join(root, article.name), article.text); samples.push(article.name); sample ??= article.name; }
   }
   // The list puts the newest file first, so each sample written here is dated a second before the one before it: the welcome reads first.
@@ -191,7 +192,10 @@ export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja
     env.BRAGI_ANTHROPIC_API_KEY = String(apiKey);
   } else if (!(env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey())) throw fail('Enter an API key', 400, 'noKey');
   const placed = await preparePlace(checked, { sample: wantSample, lang, env, home });
-  const settings = { ...(await keptSettings(configFile)), ...placeSettings(placed), agent, ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}) };
+  const previous = await savedSettings(configFile);
+  const kept = Object.fromEntries(Object.entries(previous).filter(([key]) => !CHOSEN.includes(key)));
+  const settings = { ...kept, ...placeSettings(placed), agent, ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}) };
+  settings.recentWorkspaces = rememberWorkspace(previous, settings);
   await fs.mkdir(path.dirname(configFile), { recursive: true });
   await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');
   applyAgentSettings(settings, env, { override: true });
@@ -204,15 +208,16 @@ export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja
  * ready (`beforeSave` is the server's last step of that, such as listing the place), so a refusal at any point keeps the
  * settings file byte for byte. `lang` only picks the sample's language.
  */
-export async function applyLocation({ configFile, folder, scope: rawScope = null, sample: wantSample = false, lang = 'ja', env = process.env, home = os.homedir(), beforeSave = async () => {} }) {
+export async function applyLocation({ configFile, folder, scope: rawScope = null, sample: wantSample = false, lang = 'ja', env = process.env, home = os.homedir(), seed = true, beforeSave = async () => {} }) {
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
   const checked = await checkPlace({ folder, scope: rawScope, sample: wantSample, env, home });
-  const placed = await preparePlace(checked, { sample: wantSample, lang, env, home });
+  const placed = await preparePlace(checked, { sample: wantSample, lang, env, home, seed });
   await beforeSave(placed);
   // Read strictly: a settings file that cannot be read is refused, never replaced by one without the agent and the rest.
   const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
   const kept = Object.fromEntries(Object.entries(saved).filter(([key]) => !LOCATION.includes(key)));
   const settings = { ...kept, ...placeSettings(placed) };
+  settings.recentWorkspaces = rememberWorkspace(saved, settings);
   await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');
   return { root: placed.root, sample: placed.sample, settings, scope: placed.scope, git: placed.git };
 }
@@ -225,9 +230,45 @@ export async function applyScope({ configFile, root, scope: rawScope, env = proc
   const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
   const { git: _old, ...rest } = saved;
   const next = { ...rest, scope, ...(scope.kind === 'github' ? { git: { commit: true } } : {}) };
+  next.recentWorkspaces = rememberWorkspace(saved, next);
   await atomicWrite(configFile, JSON.stringify(next, null, 2) + '\n');
   if (scope.kind === 'github') await excludeBragi(root, { env });
   return { scope, git: next.git ?? null };
+}
+
+const readSaved = async configFile => JSON.parse(await fs.readFile(configFile, 'utf8'));
+
+/** The recent places for the page: names, kinds and whether each folder can still be read. Reads only, and no path goes out. */
+export async function listWorkspaces({ configFile }) {
+  const [open, ...others] = recentWorkspaces(await readSaved(configFile));
+  if (!open) return [];
+  return [publicWorkspace(open, { current: true, available: true }), ...(await Promise.all(others.map(async e => publicWorkspace(e, { current: false, available: !(await savedFolderProblem(e.vault)) }))))];
+}
+
+const otherWorkspace = (saved, id) => {
+  const list = recentWorkspaces(saved);
+  const found = list.find(e => e.id === id);
+  if (!found) throw fail('That place is not in the list', 404, 'unknownWorkspace');
+  return { list, found, current: found === list[0] };
+};
+
+/** One press back to a recent place, with every check opening a new place makes. null when it is already the open one. */
+export async function applyWorkspace({ configFile, id, env = process.env, home = os.homedir(), beforeSave }) {
+  if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
+  const { found, current } = otherWorkspace(await readSaved(configFile), id);
+  if (current) return null;
+  const gone = await savedFolderProblem(found.vault);
+  if (gone) throw gone.reason === 'unreadable' ? fail('Bragi cannot read that folder', 400, 'readOnly') : fail('That folder does not exist', 400, 'missing');
+  return applyLocation({ configFile, folder: found.vault, scope: found.scope, env, home, seed: false, beforeSave });
+}
+
+/** Takes a place out of the list. Only the settings file changes: the folder, its files and its .bragi are left as they are. */
+export async function removeWorkspace({ configFile, id }) {
+  if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
+  const saved = await readSaved(configFile);
+  const { list, found, current } = otherWorkspace(saved, id);
+  if (current) throw fail('The open place stays in the list', 409, 'currentWorkspace');
+  await atomicWrite(configFile, JSON.stringify({ ...saved, recentWorkspaces: list.filter(e => e !== found) }, null, 2) + '\n');
 }
 
 const KEY_SHAPE = /^[A-Za-z0-9_-]{20,300}$/;

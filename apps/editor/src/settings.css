@@ -81,6 +81,16 @@
   color: var(--danger);
 }
 
+/* Recent places, under the open one. */
+.settings-places {
+  margin-top: var(--space-4);
+}
+
+.dash.settings .settings-places h3 {
+  margin: 0 0 var(--space-1);
+  font-weight: 500;
+}
+
 /* Buttons: Secondary is a flat 1px strong rule on the surface; Quiet is text only. */
 .settings .btn-secondary {
   border-color: var(--border-strong);

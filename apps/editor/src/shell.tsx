@@ -1,5 +1,5 @@
 import { t, type MessageKey } from './i18n';
-import { BrandLockup } from './brand-mark';
+import { BrandEmblem, BrandWordmark } from './brand-mark';
 import { useSlidingIndicator } from './view-transition';
 
 export type Tab = 'drafts' | 'ledger' | 'settings';
@@ -18,10 +18,11 @@ export const tabOf = (hash: string): Tab => (hash === '#/ledger' || hash === '#/
 
 const Gear = () => <svg className="shell-gear" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" d="M6.7 1.5h2.6l.4 1.7 1.2.7 1.7-.5 1.3 2.2-1.3 1.2v1.4l1.3 1.2-1.3 2.2-1.7-.5-1.2.7-.4 1.7H6.7l-.4-1.7-1.2-.7-1.7.5-1.3-2.2 1.3-1.2V6.8L2.1 5.6l1.3-2.2 1.7.5 1.2-.7z" /><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>;
 
-// The brand lockup in a masthead: a link home (the drafts list) when there is one, a plain mark otherwise.
+// The wordmark in a masthead: a link home (the drafts list) when there is one, a plain mark otherwise.
 // `go` lets the editor route ask before leaving unsaved changes; plain hash links do the rest.
+// The emblem is the narrow editor's stand-in for the wordmark; shell.css shows one of the two.
 export function BrandHome({ go, back = false }: { go?: (hash: string) => void; back?: boolean }) {
-  const lockup = <BrandLockup tone="paper" />;
+  const lockup = <><BrandWordmark /><BrandEmblem className="masthead-brand-emblem" size={20} tone="paper" /></>;
   if (!go) return <span className="masthead-brand">{lockup}</span>;
   return <a className="masthead-brand" href="/#/" aria-label={back ? t('shell.brandHome') : undefined} onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); go('#/'); }}>{lockup}</a>;
 }

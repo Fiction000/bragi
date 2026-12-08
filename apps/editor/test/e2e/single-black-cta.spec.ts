@@ -1,0 +1,306 @@
+// Brand Book 1 & 4 + Design Polish PR 5 (P1-8, P1-27, P1-31, P1-32, P2-8):
+// Obsidian black (`background: var(--accent)`) is reserved for at most ONE primary action per screen
+// (and ZERO on Settings, which has no primary CTA). Segmented controls across Dashboard, Finish,
+// Ledger (add example), and Settings share the 2px-radius flat track with a 1px ink-bordered
+// selected tile instead of black fills or 999px pills.
+import { test, expect, type Page } from '@playwright/test';
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createDecision, proposeDecision } from '@wle/core';
+// @ts-expect-error a plain .mjs module without types
+import { createEditorServer } from '../../server.mjs';
+
+const ARTICLE = '# 終電の設計\n\n駅の時刻表を眺めていると、最後の行だけが妙に重く見える。\n\n終電の時刻は、始発から順に積み上げて決めるわけではないらしい。\n';
+const DISTILL_ANSWER = {
+  candidates: [
+    { scope: 'medium', kind: 'phrasing', rule: '伝聞の「らしい」で言い切りを避けない。', why: '文末を言い切りに直していた。', evidence: ['E00'] },
+    { scope: 'global', kind: 'phrasing', rule: '段落の最後は短い言い切りで閉じる。', why: '結語を簡潔にしていた。', evidence: ['E00'] },
+  ],
+  recurrence: [],
+};
+
+type AppHandle = {
+  origin: string;
+  editorBase: string;
+  close: () => Promise<void>;
+};
+
+async function startFixture(): Promise<AppHandle> {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-single-black-')));
+  const vault = path.join(tmp, 'ノート');
+  await mkdir(path.join(vault, '記事'), { recursive: true });
+  await mkdir(path.join(vault, '下書き'), { recursive: true });
+  await mkdir(path.join(vault, '.obsidian'), { recursive: true });
+
+  await writeFile(path.join(vault, '記事', 'shuuden.md'), ARTICLE);
+  for (let i = 1; i <= 8; i++) {
+    const dir = i % 2 === 0 ? '記事' : '下書き';
+    await writeFile(path.join(vault, dir, `draft-${i}.md`), `# 下書き ${i}\n\n本文のサンプル ${i}。\n`);
+  }
+
+  const bin = path.join(tmp, 'bin');
+  await mkdir(bin, { recursive: true });
+  await writeFile(path.join(bin, 'claude'), '#!/bin/sh\n');
+  await chmod(path.join(bin, 'claude'), 0o755);
+
+  const led = path.join(vault, '.bragi', 'ledger');
+  const proposals = path.join(vault, '.bragi', 'proposals');
+  await mkdir(led, { recursive: true });
+  await mkdir(proposals, { recursive: true });
+  await createDecision(led, {
+    id: 'D-2026-11-16-pages-q01',
+    scope: 'global',
+    kind: 'phrasing',
+    status: 'active',
+    decided_by: '著者',
+    decided_at: '2026-11-16',
+    source: 'synthetic',
+    body: 'ページ番号を本文に書かない。',
+  });
+  await proposeDecision(proposals, led, {
+    slug: 'cand-01',
+    proposed_by: 'e2e-agent',
+    scope: 'global',
+    kind: 'phrasing',
+    source: 'synthetic#Q01',
+    body: '抽象名詞だけで文を閉じない。',
+  }, '2026-12-08');
+
+  const configFile = path.join(tmp, 'app', 'bragi.config.json');
+  const scope = { kind: 'obsidian', folders: ['記事', '下書き'] };
+  await mkdir(path.dirname(configFile), { recursive: true });
+  await writeFile(configFile, JSON.stringify({
+    layout: 'plain',
+    vault,
+    drafts: '.bragi/runs',
+    ledger: '.bragi/ledger',
+    proposals: '.bragi/proposals',
+    agent: 'claude',
+    scope,
+  }));
+  const env = { PATH: bin, APPDATA: path.join(tmp, 'AppData'), BRAGI_AGENT: 'claude' };
+  const setup = { configFile, home: tmp, env, keychain: () => null, storeKey: async () => true, lookup: { home: tmp, systemDirs: [] } };
+
+  const server = await createEditorServer({
+    port: 0,
+    desktopToken: null,
+    webhookUrl: undefined,
+    github: null,
+    taskNotesDir: null,
+    draftsRoot: path.join(vault, '.bragi', 'runs'),
+    ledgerDir: led,
+    proposalsDir: proposals,
+    plainRoot: vault,
+    scope,
+    setup,
+    distill: async () => JSON.stringify(DISTILL_ANSWER),
+  });
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+  // Edit one draft via API so both the Dashboard status filter and the Finish screen with 2 distilled candidates are active.
+  const dash = await (await fetch(`${origin}/api/dashboard`)).json();
+  const target = dash.drafts.find((d: { title: string }) => d.title === '終電の設計');
+  const run = target.editorRuns[0];
+  const editorBase = `${origin}/r/${run.key}`;
+  const targetsRes = await (await fetch(`${editorBase}/api/targets`)).json();
+  const targetId = targetsRes[0].id;
+  const stateRes = await (await fetch(`${editorBase}/api/drafts/${encodeURIComponent(targetId)}`)).json();
+  const edited = ARTICLE.replace('決めるわけではないらしい。', '決めるわけではない。');
+  const put = await fetch(`${editorBase}/api/drafts/${encodeURIComponent(targetId)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', origin },
+    body: JSON.stringify({ state: { markdown: edited, notes: [] }, baseRevision: stateRes.revision }),
+  });
+  if (put.status !== 200) throw new Error(`PUT failed: ${put.status}`);
+
+  return {
+    origin,
+    editorBase,
+    close: async () => {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await rm(tmp, { recursive: true, force: true });
+    },
+  };
+}
+
+const resolveTokenBg = (page: Page, token: string) =>
+  page.evaluate(varName => {
+    const probe = document.createElement('i');
+    probe.style.background = `var(${varName})`;
+    document.body.append(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  }, token);
+
+/** Returns every visible page-content element whose computed backgroundColor equals `--accent`. */
+async function visibleAccentElements(page: Page) {
+  return page.evaluate(() => {
+    const probe = document.createElement('i');
+    probe.style.background = 'var(--accent)';
+    document.body.append(probe);
+    const accent = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+
+    const isClippedHidden = (el: Element) => {
+      for (let cur: Element | null = el.parentElement; cur && cur !== document.body; cur = cur.parentElement) {
+        const s = getComputedStyle(cur);
+        if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return true;
+        if (s.overflow === 'hidden' || s.overflowY === 'hidden' || s.overflowX === 'hidden') {
+          const r = cur.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return true;
+        }
+      }
+      return false;
+    };
+
+    const hits: { selector: string; text: string; bg: string }[] = [];
+    for (const el of document.querySelectorAll('body *')) {
+      // Direction B's obsidian masthead (nav.shell-tabs and header.top bar) uses --masthead/--on-masthead
+      // (which share hex values with --accent in light or dark mode), and the 16px circular radio dot uses --border-strong.
+      if (el.closest('nav.shell-tabs') || el.matches('header.top, .settings-radio')) continue;
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
+      if (isClippedHidden(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      if (style.backgroundColor === accent) {
+        const cls = typeof (el as HTMLElement).className === 'string'
+          ? (el as HTMLElement).className.trim().split(/\s+/).filter(Boolean).map(c => `.${c}`).join('')
+          : '';
+        hits.push({
+          selector: `${el.tagName.toLowerCase()}${cls}`,
+          text: (el.textContent ?? '').trim().slice(0, 40),
+          bg: style.backgroundColor,
+        });
+      }
+    }
+    return { accent, hits };
+  });
+}
+
+const settled = async (page: Page) => {
+  await expect.poll(() => page.locator('.fold.is-opening, .fold.is-closing, .fold.is-appearing').count()).toBe(0);
+  await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
+};
+
+const assertFramedSegment = async (page: Page, thumbSelector: string, activeBtnSelector: string) => {
+  const borderStrong = await resolveTokenBg(page, '--border-strong');
+  const surface = await resolveTokenBg(page, '--surface');
+  const inkStrong = await resolveTokenBg(page, '--ink-strong');
+  const thumb = page.locator(thumbSelector).first();
+  await expect(thumb).toBeVisible();
+  const thumbStyle = await thumb.evaluate(el => {
+    const s = getComputedStyle(el);
+    return { bg: s.backgroundColor, borderColor: s.borderTopColor, borderWidth: s.borderTopWidth, radius: parseFloat(s.borderRadius) };
+  });
+  expect(thumbStyle.bg).toBe(surface);
+  expect(thumbStyle.borderColor).toBe(borderStrong);
+  expect(thumbStyle.borderWidth).toBe('1px');
+  expect(thumbStyle.radius).toBeLessThanOrEqual(2);
+
+  const btn = page.locator(activeBtnSelector).first();
+  const btnStyle = await btn.evaluate(el => {
+    const s = getComputedStyle(el);
+    return { color: s.color, weight: Number(s.fontWeight) };
+  });
+  expect(btnStyle.color).toBe(inkStrong);
+  expect(btnStyle.weight).toBeGreaterThanOrEqual(500);
+};
+
+let app!: AppHandle;
+test.beforeEach(async () => { app = await startFixture(); });
+test.afterEach(async () => { if (app) await app.close(); });
+
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(`single-black invariant (${scheme})`, () => {
+    test('dashboard (P1-8 & P2-8): <= 1 black element, 2px status segment, candidate keeps --accent-wash', async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${app.origin}/?lang=ja`);
+
+      const statusGroup = page.locator('.dash-status');
+      await expect(statusGroup).toBeVisible();
+      const activeStatus = statusGroup.locator('button[aria-pressed="true"]');
+      await expect(activeStatus).toBeVisible();
+      await settled(page);
+
+      const { hits } = await visibleAccentElements(page);
+      expect(hits.length, `Dashboard (${scheme}) visible --accent elements: ${JSON.stringify(hits)}`).toBeLessThanOrEqual(1);
+      if (hits.length === 1) expect(hits[0].selector).toContain('dash-orient-open');
+      expect(await activeStatus.evaluate(el => parseFloat(getComputedStyle(el).borderRadius))).toBeLessThanOrEqual(2);
+      await assertFramedSegment(page, '.dash-status-thumb', '.dash-status button[aria-pressed="true"]');
+
+      // P2-8: Dashboard candidate band intentionally retains --accent-wash.
+      const dashCand = page.locator('.cand').first();
+      await expect(dashCand).toBeVisible();
+      expect(await dashCand.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(await resolveTokenBg(page, '--accent-wash'));
+    });
+
+    test('finish screen (P1-27): <= 1 black element even with 2 judgment scope pickers and SaveAsExample open', async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${app.editorBase}/?lang=ja`);
+      await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
+      await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+      await expect(page.locator('article.judgment')).toHaveCount(2);
+      await expect(page.locator('.completion .btn-primary')).toBeVisible();
+      await settled(page);
+
+      const finish = await visibleAccentElements(page);
+      expect(finish.hits.length, `Finish (${scheme}) visible --accent elements: ${JSON.stringify(finish.hits)}`).toBeLessThanOrEqual(1);
+      expect(finish.hits).toHaveLength(1);
+      expect(finish.hits[0]?.selector).toContain('btn-primary');
+      await assertFramedSegment(page, '.judgment-scope-thumb', '.judgment-scope button.is-on');
+
+      const saveTrigger = page.getByRole('button', { name: '事例として残す' }).first();
+      await expect(saveTrigger).toBeVisible();
+      await saveTrigger.click();
+      await expect(page.locator('.completion .example-scope')).toBeVisible();
+      await settled(page);
+
+      const withSave = await visibleAccentElements(page);
+      expect(withSave.hits.length, `Finish + SaveAsExample (${scheme}) visible --accent elements: ${JSON.stringify(withSave.hits)}`).toBeLessThanOrEqual(1);
+      expect(withSave.hits).toHaveLength(1);
+      expect(withSave.hits[0]?.selector).toContain('btn-primary');
+      await assertFramedSegment(page, '.completion .example-scope-thumb', '.completion .example-scope button.is-on');
+    });
+
+    test('ledger add-example form (P1-31 & P2-8): <= 1 black element (keep CTA only) and ledger candidate keeps --surface', async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      await page.goto(`${app.origin}/?lang=ja#/ledger`);
+      const ledgerCand = page.locator('.cand-section').first();
+      await expect(ledgerCand).toBeVisible();
+      expect(await ledgerCand.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(await resolveTokenBg(page, '--surface'));
+
+      await page.goto(`${app.origin}/?lang=ja#/ledger/examples`);
+      await page.locator('.example-add-trigger').first().click();
+      await expect(page.locator('form.example-add')).toBeVisible();
+      await expect(page.locator('.example-scope')).toBeVisible();
+      await settled(page);
+
+      const { hits } = await visibleAccentElements(page);
+      expect(hits.length, `Ledger add form (${scheme}) visible --accent elements: ${JSON.stringify(hits)}`).toBeLessThanOrEqual(1);
+      expect(hits).toHaveLength(1);
+      expect(hits[0]?.selector).toContain('btn-primary');
+      await assertFramedSegment(page, 'form.example-add .example-scope-thumb', 'form.example-add .example-scope button.is-on');
+    });
+
+    test('settings (P1-32): 0 black elements across language and theme segments', async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${app.origin}/?lang=ja#/settings`);
+      await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
+      await expect(page.locator('.settings-segments')).toHaveCount(2);
+      await settled(page);
+
+      const { hits } = await visibleAccentElements(page);
+      expect(hits, `Settings (${scheme}) visible --accent elements`).toHaveLength(0);
+      await assertFramedSegment(page, '[data-section="language"] .settings-thumb', '[data-section="language"] .settings-segments button.on');
+      await assertFramedSegment(page, '[data-section="theme"] .settings-thumb', '[data-section="theme"] .settings-segments button.on');
+    });
+  });
+}

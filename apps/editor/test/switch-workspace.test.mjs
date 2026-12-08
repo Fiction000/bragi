@@ -19,7 +19,7 @@ const CLAUDE = process.platform === 'win32' ? 'claude.cmd' : 'claude';
 const posixOnly = process.platform === 'win32' || process.getuid?.() === 0;
 const exists = file => stat(file).then(() => true, () => false);
 const withGit = env => ({ ...env, PATH: `${env.PATH}${path.delimiter}${process.env.PATH}` });
-const gitEnv = home => ({ ...process.env, HOME: home, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_SYSTEM: os.devNull });
+const gitEnv = home => ({ ...process.env, HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' });
 const SAME_NAME = '同じ名前.md';
 // A key in the shape the agent route accepts; the Keychain is a stand-in that only says it was stored.
 const STAND_IN = 'stand-in-'.padEnd(32, 'x');

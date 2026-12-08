@@ -3,9 +3,11 @@
 // is shown and left alone. The same build started with flags (server mode) has no entry point and no API.
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { parse as parseToml } from 'smol-toml';
 import ja from '../../src/locales/ja.ts';
 import en from '../../src/locales/en.ts';
 // @ts-expect-error a plain .mjs fixture shared with the unit tests
@@ -27,8 +29,8 @@ async function start(args: string[], extra: NodeJS.ProcessEnv = {}) {
 
 test.beforeEach(async () => {
   home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-connect-')));
-  // Built by hand, so nothing points at the real home or the real settings.
-  env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming'), XDG_CONFIG_HOME: path.join(home, '.config'), TMPDIR: home };
+  // Built by hand with a minimal PATH (just Node) so real CLIs like codex/agy on the developer's machine never leak in.
+  env = { PATH: path.dirname(process.execPath), SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming'), XDG_CONFIG_HOME: path.join(home, '.config'), TMPDIR: home };
   const vault = path.join(home, 'notes');
   await mkdir(path.join(vault, '.bragi', 'ledger'), { recursive: true });
   await writeFile(path.join(vault, 'article.md'), '# Article\n\nText.\n');
@@ -37,7 +39,24 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => { await stopServer(server); await rm(home, { recursive: true, force: true }); });
 
-const desktop = () => start(['--desktop'], { BRAGI_CONFIG: path.join(home, 'bragi.config.json') });
+const desktop = (extra: NodeJS.ProcessEnv = {}) => start(['--desktop'], { BRAGI_CONFIG: path.join(home, 'bragi.config.json'), ...extra });
+
+async function installFakeCli(binDir: string, name: string, scriptBody: string) {
+  await mkdir(binDir, { recursive: true });
+  const scriptPath = path.join(binDir, `${name}-impl.mjs`);
+  await writeFile(scriptPath, `import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+const argv = process.argv.slice(2);
+${scriptBody}
+`);
+  if (process.platform === 'win32') {
+    await writeFile(path.join(binDir, `${name}.cmd`), `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`);
+    return;
+  }
+  const shPath = path.join(binDir, name);
+  await writeFile(shPath, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`);
+  await chmod(shPath, 0o755);
+}
 
 for (const lang of ['ja', 'en'] as const) {
   const d = (lang === 'ja' ? ja : en) as Record<string, any>;
@@ -256,7 +275,7 @@ for (const lang of ['ja', 'en'] as const) {
       await desktop();
       await page.goto(`${origin}/?lang=${lang}`);
       await page.getByRole('link', { name: d['shell.tab.settings'] }).click();
-      await expect(page.locator('li[data-client]')).toHaveCount(3);
+      await expect(page.locator('li[data-client]')).toHaveCount(4);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       const boxes = (selector: string) => page.locator(selector).evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
       for (const box of [...await boxes('li[data-client] button'), ...await boxes('.shell-tabs a')]) {
@@ -271,28 +290,224 @@ for (const lang of ['ja', 'en'] as const) {
       }
     });
 
+    test('Codex shows as permanent unavailable row when missing, and detected CLIs register and unregister cleanly', async ({ page }) => {
+      // 1. Without codex or agy in PATH: Codex appears as unavailable, Antigravity is hidden.
+      await desktop();
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const codexMissing = page.locator('li[data-client="codex"]');
+      await expect(codexMissing).toHaveAttribute('data-state', 'unavailable');
+      await expect(codexMissing).toContainText(d['connect.state.unavailable']);
+      await expect(codexMissing).toContainText(d['connect.unavailable'].replace('{name}', 'Codex'));
+      await expect(codexMissing.getByRole('button')).toHaveCount(0);
+      await expect(page.locator('li[data-client="antigravity"]')).toHaveCount(0);
+      await expect(page.locator('.settings-clients')).not.toContainText(home);
+      await expect(page.locator('.settings-clients')).not.toContainText('codex mcp');
+      await stopServer(server);
+
+      // 2. With fake codex and agy in PATH: both appear, register, survive reload, unregister, and mask CLI stderr.
+      const binDir = path.join(home, 'e2e-bin');
+      const failFlag = path.join(home, 'agy-fail.flag');
+      const canary = 'E2E_RAW_STDERR_CANARY_8888';
+      await installFakeCli(binDir, 'codex', `
+const file = path.join(process.env.HOME || process.env.USERPROFILE, '.codex', 'config.toml');
+const q = s => JSON.stringify(s);
+if (argv[0] === 'mcp' && argv[1] === 'add') {
+  const env = {};
+  let i = 3;
+  while (i < argv.length && argv[i] !== '--') { if (argv[i] === '--env') { const kv = argv[++i]; const eq = kv.indexOf('='); env[kv.slice(0, eq)] = kv.slice(eq + 1); } i++; }
+  const cmd = argv[i + 1], args = argv.slice(i + 2);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, ['[mcp_servers.bragi]', 'command = ' + q(cmd), 'args = [' + args.map(q).join(', ') + ']', '', '[mcp_servers.bragi.env]', ...Object.entries(env).map(([k, v]) => k + ' = ' + q(v))].join('\\n') + '\\n');
+  process.exit(0);
+}
+if (argv[0] === 'mcp' && argv[1] === 'remove') {
+  if (existsSync(file)) writeFileSync(file, '');
+  process.exit(0);
+}
+process.exit(1);
+`);
+      await installFakeCli(binDir, 'agy', `
+const file = path.join(process.env.HOME || process.env.USERPROFILE, '.gemini', 'config', 'mcp_config.json');
+if (argv[0] === 'mcp' && argv[1] === 'list') { console.log('No MCP servers configured.'); process.exit(0); }
+if (existsSync(${JSON.stringify(failFlag)})) { console.error(${JSON.stringify(canary)}); process.exit(1); }
+if (argv[0] === 'mcp' && argv[1] === 'add') {
+  const env = {};
+  let i = 2;
+  while (i < argv.length && argv[i].startsWith('-')) { if (argv[i] === '--env') { const kv = argv[++i]; const eq = kv.indexOf('='); env[kv.slice(0, eq)] = kv.slice(eq + 1); } i++; }
+  const name = argv[i++], command = argv[i++], args = argv.slice(i);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ mcpServers: { [name]: { command, args, env, disabled: false } } }, null, 2) + '\\n');
+  process.exit(0);
+}
+if (argv[0] === 'mcp' && argv[1] === 'remove') {
+  writeFileSync(file, JSON.stringify({ mcpServers: {} }, null, 2) + '\\n');
+  process.exit(0);
+}
+process.exit(1);
+`);
+      await desktop({ PATH: `${binDir}${path.delimiter}${path.dirname(process.execPath)}` });
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+
+      const codex = page.locator('li[data-client="codex"]');
+      const agy = page.locator('li[data-client="antigravity"]');
+      await expect(codex).toHaveAttribute('data-state', 'absent');
+      await expect(agy).toHaveAttribute('data-state', 'absent');
+
+      await codex.getByRole('button', { name: d['connect.register'] }).click();
+      await expect(codex).toHaveAttribute('data-state', 'current');
+      await expect(codex.getByRole('status')).toHaveText(d['connect.done.generic'].replace('{name}', 'Codex'));
+
+      await agy.getByRole('button', { name: d['connect.register'] }).click();
+      await expect(agy).toHaveAttribute('data-state', 'current');
+      await expect(agy.getByRole('status')).toHaveText(d['connect.done.generic'].replace('{name}', 'Antigravity'));
+
+      await page.reload();
+      await expect(codex).toHaveAttribute('data-state', 'current');
+      await expect(agy).toHaveAttribute('data-state', 'current');
+
+      await codex.getByRole('button', { name: d['settings.mcp.remove'] }).click();
+      await expect(codex).toHaveAttribute('data-state', 'absent');
+      await agy.getByRole('button', { name: d['settings.mcp.remove'] }).click();
+      await expect(agy).toHaveAttribute('data-state', 'absent');
+
+      // When a CLI fails with sensitive stderr, the UI shows the localized error message and never leaks stderr.
+      await writeFile(failFlag, '1');
+      await agy.getByRole('button', { name: d['connect.register'] }).click();
+      await expect(agy.getByRole('alert')).toHaveText(d['connect.err.cli']);
+      await expect(page.getByTestId('settings')).not.toContainText(canary);
+    });
+
     test('renders and registers a client added by the server registry without UI changes', async ({ page }) => {
       await desktop();
       await page.route('**/api/mcp', async route => {
         const response = await route.fetch(), body = await response.json();
-        body.clients.push({ id: 'codex', name: 'Codex', mode: 'ownCli', state: 'absent' });
+        body.clients.push({ id: 'windsurf', name: 'Windsurf', mode: 'ownCli', state: 'absent' });
         await route.fulfill({ response, json: body });
       });
       await page.route('**/api/mcp/register', async route => {
         const body = route.request().postDataJSON();
-        if (body?.client === 'codex') {
-          await route.fulfill({ status: 200, json: { id: 'codex', name: 'Codex', mode: 'ownCli', state: 'current' } });
+        if (body?.client === 'windsurf') {
+          await route.fulfill({ status: 200, json: { id: 'windsurf', name: 'Windsurf', mode: 'ownCli', state: 'current' } });
           return;
         }
         await route.continue();
       });
       await page.goto(`${origin}/?lang=${lang}#/settings`);
-      const codex = page.locator('li[data-client="codex"]');
-      await expect(codex).toContainText('Codex');
-      await expect(codex).toHaveAttribute('data-state', 'absent');
-      await codex.getByRole('button', { name: d['connect.register'] }).click();
-      await expect(codex).toHaveAttribute('data-state', 'current');
-      await expect(codex.getByRole('status')).toHaveText(d['connect.done.generic'].replace('{name}', 'Codex'));
+      const windsurf = page.locator('li[data-client="windsurf"]');
+      await expect(windsurf).toContainText('Windsurf');
+      await expect(windsurf).toHaveAttribute('data-state', 'absent');
+      await windsurf.getByRole('button', { name: d['connect.register'] }).click();
+      await expect(windsurf).toHaveAttribute('data-state', 'current');
+      await expect(windsurf.getByRole('status')).toHaveText(d['connect.done.generic'].replace('{name}', 'Windsurf'));
+    });
+
+    test('copies JSON and TOML config snippets with zero secrets and hides them when blocked', async ({ page }) => {
+      const secretKeys = ['BRAGI_ANTHROPIC_API_KEY', 'BRAGI_HERMES_API_KEY', 'OPENAI_API_KEY'] as const;
+      const canaries = Object.fromEntries(secretKeys.map((key, i) => [key, `bragi-canary-e2e-${i}-${randomBytes(8).toString('hex')}`]));
+      await desktop(canaries);
+      await page.addInitScript(() => {
+        const copied: string[] = [];
+        (window as any).__copiedSnippets = copied;
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: { writeText: async (text: string) => { copied.push(text); } },
+        });
+      });
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+
+      const disclosure = page.getByTestId('mcp-snippets');
+      await expect(disclosure).toBeVisible();
+      await expect(disclosure).not.toHaveAttribute('open', '');
+      // Collapsed by default: no raw paths or secrets visible on initial Settings render.
+      await expect(page.getByTestId('mcp-snippet-code')).toBeHidden();
+      expect(await page.getByTestId('settings').innerText()).not.toContain(home);
+
+      await disclosure.locator('summary').click();
+      await expect(disclosure).toHaveAttribute('open', '');
+
+      // Default format is JSON.
+      const code = page.getByTestId('mcp-snippet-code');
+      const copyBtn = page.getByTestId('copy-mcp-snippet');
+      await expect(code).toHaveAttribute('data-format', 'json');
+      await expect(copyBtn).toHaveText(d['connect.manual.copy.json']);
+      await copyBtn.click();
+      await expect(page.getByTestId('copy-mcp-snippet-status')).toHaveText(d['connect.manual.copied']);
+      await expect(copyBtn).toHaveAttribute('data-copy-state', 'copied');
+
+      // Switch to TOML: previous status resets and TOML snippet copies cleanly.
+      await disclosure.getByRole('radio', { name: 'TOML' }).click();
+      await expect(page.getByTestId('copy-mcp-snippet-status')).toHaveCount(0);
+      await expect(code).toHaveAttribute('data-format', 'toml');
+      await expect(copyBtn).toHaveText(d['connect.manual.copy.toml']);
+      await copyBtn.click();
+      await expect(page.getByTestId('copy-mcp-snippet-status')).toHaveText(d['connect.manual.copied']);
+
+      const copied = await page.evaluate(() => (window as any).__copiedSnippets as string[]);
+      expect(copied).toHaveLength(2);
+      const parsedJson = JSON.parse(copied[0]);
+      expect(parsedJson.mcpServers.bragi.command).toBe(process.execPath);
+      expect(parsedJson.mcpServers.bragi.args).toHaveLength(1);
+      expect(parsedJson.mcpServers.bragi.env).toEqual({ BRAGI_CONFIG: path.join(home, 'bragi.config.json') });
+
+      const parsedToml = JSON.parse(JSON.stringify(parseToml(copied[1])));
+      expect(parsedToml.mcp_servers.bragi.command).toBe(process.execPath);
+      expect(parsedToml.mcp_servers.bragi.args).toHaveLength(1);
+      expect(parsedToml.mcp_servers.bragi.env).toEqual({ BRAGI_CONFIG: path.join(home, 'bragi.config.json') });
+
+      for (const secret of Object.values(canaries)) {
+        expect(copied[0]).not.toContain(secret);
+        expect(copied[1]).not.toContain(secret);
+      }
+
+      // When clipboard access fails (both Clipboard API and execCommand fallback), shows localized failure notice.
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: { writeText: async () => { throw new Error('denied'); } },
+        });
+        document.execCommand = () => false;
+      });
+      await copyBtn.click();
+      await expect(page.getByTestId('copy-mcp-snippet-status')).toHaveText(d['connect.manual.copyFailed']);
+      await expect(page.getByTestId('copy-mcp-snippet-status')).toHaveAttribute('role', 'alert');
+      await expect(copyBtn).toHaveAttribute('data-copy-state', 'failed');
+
+      // Narrow phone viewport fits without horizontal overflow even when the snippet panel is expanded.
+      await page.setViewportSize({ width: 375, height: 740 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+      // Blocked launch (App Translocation / DMG): hides snippet copy panel and shows the blocked alert.
+      await page.route('**/api/mcp', async route => {
+        const response = await route.fetch(), body = await response.json();
+        body.blocked = 'temporary';
+        body.snippets = null;
+        await route.fulfill({ response, json: body });
+      });
+      await page.reload();
+      await expect(page.locator('[data-section="mcp"]').getByRole('alert')).toHaveText(d['connect.blocked.temporary']);
+      await expect(page.getByTestId('mcp-snippets')).toHaveCount(0);
+    });
+
+    test('unknown error code falls back to a single alert without duplicating messages', async ({ page }) => {
+      await desktop();
+      let failAfterPress = false;
+      await page.route('**/api/mcp', async route => {
+        const response = await route.fetch(), body = await response.json();
+        if (failAfterPress) {
+          body.clients = body.clients.map((c: any) => (c.id === 'claude-code' ? { ...c, state: 'error', code: 'unknown_future_code' } : c));
+        }
+        await route.fulfill({ response, json: body });
+      });
+      await page.route('**/api/mcp/register', async route => {
+        failAfterPress = true;
+        await route.fulfill({ status: 500, json: { error: 'raw error', code: 'unknown_future_code' } });
+      });
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const row = page.locator('li[data-client="claude-code"]');
+      await row.getByRole('button', { name: d['connect.register'] }).click();
+      await expect(row).toHaveAttribute('data-state', 'error');
+      await expect(row.getByRole('alert')).toHaveCount(1);
+      await expect(row.getByRole('alert')).toHaveText(d['connect.err.cli']);
     });
 
     test('server mode shows no entry point and refuses the API', async ({ page }) => {

@@ -104,3 +104,16 @@ test('resolveLang: the server-set language (BRAGI_LANG) beats the browser but no
   assert.equal(resolveLang({ search: '?lang=en', stored: null, configured: 'ja', languages: [] }), 'en');
   assert.equal(resolveLang({ search: '', stored: null, configured: 'xx', languages: ['ja-JP'] }), 'ja');
 });
+
+test('ja copy: Before/After labels are localized, rename title/submit match in ja and en, and numbers have a half-width space before units', () => {
+  assert.equal(ja['example.before'], '直す前');
+  assert.equal(ja['example.after'], '直した後');
+  assert.doesNotMatch(ja['example.err.same'], /\b(Before|After)\b/);
+
+  assert.equal(ja['draft.rename.title'], ja['draft.rename.submit']);
+  assert.equal(en['draft.rename.title'], en['draft.rename.submit']);
+
+  const UNSPACED_UNIT = /(?:\{(?:n|done|applied|dismissed|withReason|total|k)\}|\d)(?:件|か所|本|秒|分|時間|字|段落|項目|フォルダ|MB)/;
+  const bad = Object.entries(ja).filter(([, value]) => UNSPACED_UNIT.test(value)).map(([key, value]) => `${key}: ${value}`);
+  assert.deepEqual(bad, []);
+});

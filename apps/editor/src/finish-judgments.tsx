@@ -3,6 +3,7 @@
 // person picks; rejecting marks the proposal. Nothing reaches the ledger without a click here or on the proposals page.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t, tLabel } from './i18n';
+import { mediumLabel } from './display-names';
 import { agentErrorText, type AgentFailure } from './agent-error';
 import { T } from './i18n-react';
 import { Fold } from './fold';
@@ -44,7 +45,7 @@ function CandidateRow({ c, medium, retired, onAdopt, onReject, onUndo }: { c: Ca
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : t('save.failed')); } finally { setBusy(false); } };
-  const options: [Scope, string][] = [['draft', t('judge.scope.draft')], ['medium', medium], ['global', t('scope.global')]];
+  const options: [Scope, string][] = [['draft', t('judge.scope.draft')], ['medium', mediumLabel(medium)], ['global', t('scope.global')]];
   const adopted = c.status === 'adopted' && !retired;
   const resolved = c.status !== 'pending';
   const segments = useSlidingIndicator<HTMLDivElement>(`${scope}:${c.status}`);

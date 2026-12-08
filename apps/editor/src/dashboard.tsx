@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNo
 import './dashboard.css';
 import ActivityLog from './activity-log';
 import CandidateQueue from './candidates';
-import { t, getLang, localeTag, tLabel, type MessageKey } from './i18n';
+import { t, getLang, localeTag, type MessageKey } from './i18n';
+import { mediumLabel } from './display-names';
 import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { GitBadge, useWorkspaces, WorkspaceBar, type GitState } from './workspaces';
 import { EMPTY_QUERY, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusOf, type ListQuery, type SortKey } from './drafts-view';
 import { CreateDraftDialog, RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
+import { useSlidingIndicator } from './view-transition';
 
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
 type Gate = { verdict: 'MERGE_OK' | 'NEEDS_AUTHOR' | 'MANUAL_CHECK' | 'BLOCKED'; headSha: string | null; stale: boolean; at: string; url: string | null };
@@ -40,6 +42,16 @@ const PR_STATE: Record<Pr['state'], MessageKey> = { open: 'dash.pr.open', merged
 const byTitle = (a: Draft, b: Draft) => a.title.localeCompare(b.title, getLang());
 // Inside the agents and CI section, CI comes first (closest to done), then the agent.
 const AGENT_ORDER = { ci: 0, agent: 1, author: 2, none: 3 } as const;
+function StatusSegments({ status, states, onSelect }: { status: ListQuery['status']; states: { editing: number; finished: number }; onSelect: (next: ListQuery['status']) => void }) {
+  const ref = useSlidingIndicator<HTMLDivElement>(`${status}:${states.editing}:${states.finished}:${getLang()}`);
+  return <div className="dash-status" role="group" aria-label={t('dash.status.label')} ref={ref}>
+    {(['all', 'editing', 'finished'] as const).map(k => <button type="button" key={k} aria-pressed={status === k} data-indicator-on={status === k || undefined} onClick={() => onSelect(k)}>
+      {t(`dash.status.${k}`)}{k !== 'all' && <span className="dash-status-n figures">{states[k]}</span>}
+    </button>)}
+    <span className="slide-indicator dash-status-thumb" aria-hidden="true" />
+  </div>;
+}
+
 const openRun = (d: Draft) => d.editorRuns.find(r => r.targets.some(t => !t.finished)) ?? d.editorRuns[0];
 
 // Archiving only flags the article; the same call with false brings it back.
@@ -213,7 +225,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
     const state = scan.plain && (d.stage === 'finished' ? <span className="q-state q-state-finished">{t('dash.row.finished')}</span>
       : d.openDecisions != null && d.openDecisions > 0 ? <span className="q-state q-state-open">{t('dash.row.open', { n: d.openDecisions })}</span>
       : d.edited ? <span className="q-state q-state-editing">{t('dash.row.editing')}</span> : null);
-    const meta = scan.plain ? [] : [d.medium && tLabel('dash.medium', d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
+    const meta = scan.plain ? [] : [d.medium && mediumLabel(d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
     // A finished row in a plain folder already names its way back in (the resume link), which is its arrow.
     const resumable = scan.plain && d.stage === 'finished' && href;
     const menuOpen = openMenuSlug === d.slug;
@@ -287,11 +299,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
     <div className="dash-seg dash-sort" role="group" aria-label={t('dash.find.sort')} data-on={query.sort}>
       {(['updated', 'name'] as const).map(k => <button type="button" key={k} aria-pressed={query.sort === k} onClick={() => narrow({ sort: k })}>{t(`dash.sort.${k}`)}</button>)}
     </div>
-    {states && pills && <div className="dash-status" role="group" aria-label={t('dash.status.label')}>
-      {(['all', 'editing', 'finished'] as const).map(k => <button type="button" key={k} aria-pressed={q.status === k} onClick={() => narrow({ status: k })}>
-        {t(`dash.status.${k}`)}{k !== 'all' && <span className="dash-status-n figures">{states[k]}</span>}
-      </button>)}
-    </div>}
+    {states && pills && <StatusSegments status={q.status} states={states} onSelect={status => narrow({ status })} />}
     {narrowed && <p className="dash-find-count" role="status">{t('dash.find.count', { n: found, total: shown.length })}</p>}
   </div>;
   const loaded = new Date(scan.scannedAt);

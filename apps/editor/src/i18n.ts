@@ -61,10 +61,14 @@ export function t(key: MessageKey, params?: Params): string {
   return fill(new Intl.PluralRules(current).select(n) === 'one' ? entry.one : entry.other, params);
 }
 
+// Returns the localized string when `key` is an own key of the active dictionary, else null.
+export function tOptional(key: string): string | null {
+  return Object.hasOwn(dictionaries[current], key) ? t(key as MessageKey) : null;
+}
+
 // A label for data that names one of a closed set (a decision's kind, say): `prefix.value` if we have it, else the value as given.
 export function tLabel(prefix: string, value: string): string {
-  const key = `${prefix}.${value}`;
-  return key in dictionaries[current] ? t(key as MessageKey) : value;
+  return tOptional(`${prefix}.${value}`) ?? value;
 }
 
 if (typeof document !== 'undefined') setLang(current);

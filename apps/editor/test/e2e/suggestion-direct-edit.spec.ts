@@ -683,7 +683,7 @@ test('E16 bulk replace with a proposal in the text keeps its undo, and a replace
     await dialog.getByLabel('検索語').fill('Keep');
     await dialog.getByLabel('置換後').fill('Hold');
     await dialog.getByRole('button', { name: '選択した 1 件を置換' }).click();
-    await expect(dialog.getByText('1件を置換しました。')).toBeVisible();
+    await expect(dialog.getByText('1 件を置換しました。')).toBeVisible();
     await expect(dialog.getByRole('button', { name: '元に戻す' })).toBeVisible();
     await expect.poll(() => app.file('nat-final.md')).toBe(`# Direct edit\n\n${QUOTE}\n\nHold *this* paragraph.\n`);
     expect((await first(page)).status).toBe('pending');

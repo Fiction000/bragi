@@ -238,9 +238,11 @@ for (const lang of ['ja', 'en'] as const) {
       const other = lang === 'ja' ? 'English' : '日本語', otherDict = (lang === 'ja' ? en : ja) as Record<string, any>;
       const group = page.getByRole('radiogroup', { name: d['settings.lang.title'] });
       await expect(group.getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' })).toHaveAttribute('aria-checked', 'true');
-      // The chosen segment's fill is the thumb that glides between segments (the button's own fill gives way to it once measured).
+      // The chosen segment is framed by a gliding 1px ink-bordered surface tile (no black fill, since Settings has no primary CTA).
       await expect(group).toHaveClass(/has-indicator/);
-      await expect(group.locator('.settings-thumb')).toHaveCSS('background-color', 'rgb(28, 25, 22)');
+      await expect(group.locator('.settings-thumb')).toHaveCSS('background-color', 'rgb(251, 249, 244)');
+      await expect(group.locator('.settings-thumb')).toHaveCSS('border-top-color', 'rgb(28, 25, 22)');
+      await expect(group.locator('.settings-thumb')).toHaveCSS('border-top-width', '1px');
       await group.getByRole('radio', { name: other }).click();
       await expect(page.getByRole('heading', { level: 1, name: otherDict['settings.title'] })).toBeVisible();
       await expect(page).toHaveURL(/#\/settings$/);

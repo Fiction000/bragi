@@ -43,7 +43,7 @@ test('20 the home screen is a read-only queue: the author first, then agents and
   }
   await expect(page.getByRole('heading', { name: /の番/ })).toHaveCSS('color', 'rgb(43, 39, 35)');
   // Published is one folded line; opening it adds the row at the end and closing hides it again.
-  const fold = page.getByRole('button', { name: /^公開済み 1件/ });
+  const fold = page.getByRole('button', { name: /^公開済み 1 件/ });
   await expect(fold).toHaveAttribute('aria-expanded', 'false');
   await expect(stageRow(page, 'override-sample')).toHaveCount(0);
   const initiallyVisible = await rows.evaluateAll(items => items.map(item => item.getAttribute('data-slug')));
@@ -57,7 +57,7 @@ test('20 the home screen is a read-only queue: the author first, then agents and
   await expect(rows).toHaveCount(8);
   await fold.click();
   await page.reload();
-  await expect(page.getByRole('button', { name: /^公開済み 1件/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: /^公開済み 1 件/ })).toHaveAttribute('aria-expanded', 'false');
   await expect(rows).toHaveCount(8);
   // The stages the files say, for the three kinds of synthetic run and the rest.
   const meta = (slug: string) => stageRow(page, slug).locator('.q-meta');
@@ -113,7 +113,7 @@ test('20b empty states: nothing for the author, all published, and no drafts at 
   await page.reload();
   await expect(page.getByText('未公開の下書きはありません。')).toBeVisible();
   await expect(page.getByText(/に記事のフォルダがありません。/)).toHaveCount(0);
-  await page.getByRole('button', { name: /^公開済み 1件/ }).click();
+  await page.getByRole('button', { name: /^公開済み 1 件/ }).click();
   await expect(page.locator('.q-row[data-slug]')).toHaveCount(1);
 
   await page.unroute('**/api/dashboard');
@@ -587,7 +587,7 @@ test('24 判断の候補: the list shows the pending candidates as a band, 採�
     await expect(band.locator('li.cand-row')).toHaveCount(2);
     await expect(row('P-2026-11-21-adopt-me').locator('.cand-statement')).toHaveText('合成：確認表にない心情は書かない。');
     await expect(row('P-2026-11-21-adopt-me').locator('.cand-from')).toHaveText(/^「.+」の直しから$/);
-    await expect(row('P-2026-11-21-reject-me').locator('.cand-from')).toHaveText('syntheticから');
+    await expect(row('P-2026-11-21-reject-me').locator('.cand-from')).toHaveText('サンプルから');
     await expect(band).not.toContainText('Q01');
     expect(await band.evaluate(e => getComputedStyle(e).backgroundColor)).toBe(await page.evaluate(() => { const probe = document.createElement('i'); probe.style.background = 'var(--accent-wash)'; document.body.append(probe); const c = getComputedStyle(probe).backgroundColor; probe.remove(); return c; }));
     // Polish PR 1: a flat band on the brass wash with a 1px rule and a 2px corner, no shadow.
@@ -656,7 +656,7 @@ test('25 片付け: a row is put away and comes back; published can be put away 
   await expect(page.getByRole('status').filter({ hasText: 'を片付けました' })).toBeVisible();
   await expect(row).toHaveCount(0);
   expect(JSON.parse(await readFile(override, 'utf8'))).toEqual({ archived: true });
-  const fold = page.getByRole('button', { name: /^片付けたもの 1件/ });
+  const fold = page.getByRole('button', { name: /^片付けたもの 1 件/ });
   await expect(fold).toHaveAttribute('aria-expanded', 'false');
   await page.screenshot({ path: path.join(EVIDENCE, '25-archive-notice.png') });
 
@@ -665,7 +665,7 @@ test('25 片付け: a row is put away and comes back; published can be put away 
   await expect(fold).toHaveCount(0);
   await expect(readFile(override, 'utf8')).rejects.toThrow();
 
-  await page.getByRole('button', { name: /^公開済み 1件/ }).click();
+  await page.getByRole('button', { name: /^公開済み 1 件/ }).click();
   await page.getByRole('button', { name: '公開済みをまとめて片付ける' }).click();
   await expect(page.getByRole('button', { name: /^公開済み/ })).toHaveCount(0);
   await fold.click();
@@ -676,11 +676,11 @@ test('25 片付け: a row is put away and comes back; published can be put away 
 
   // A reload reads the flag back from the files.
   await page.reload();
-  await expect(page.getByRole('button', { name: /^片付けたもの 1件/ })).toBeVisible();
-  await page.getByRole('button', { name: /^片付けたもの 1件/ }).click();
+  await expect(page.getByRole('button', { name: /^片付けたもの 1 件/ })).toBeVisible();
+  await page.getByRole('button', { name: /^片付けたもの 1 件/ }).click();
   await away.hover();
   await away.getByRole('button', { name: /を一覧に戻す$/ }).click();
-  await expect(page.getByRole('button', { name: /^公開済み 1件/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^公開済み 1 件/ })).toBeVisible();
   expect(JSON.parse(await readFile(path.join(drafts, 'override-sample', 'status.override.json'), 'utf8')).archived).toBeUndefined();
 });
 

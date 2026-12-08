@@ -1162,27 +1162,40 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .judgment-scope > div {
-  display: flex;
-  padding: 0;
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  padding: 2px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  overflow: hidden;
+  background: var(--sunken);
 }
 
 .completion .judgment .judgment-scope button {
-  border: 0;
+  position: relative;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: none;
+  background: transparent;
   padding: var(--space-1) var(--space-3);
   color: var(--ink-muted);
   font: var(--text-xs)/1.5 var(--font-sans);
   cursor: pointer;
 }
 
+.completion .judgment .judgment-scope button:hover:not(.is-on) {
+  color: var(--ink);
+}
+
 .completion .judgment .judgment-scope button.is-on {
-  background: var(--accent);
-  color: var(--ink-inverse);
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-strong);
   font-weight: 500;
+}
+
+.completion .judgment .judgment-scope button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .completion .judgment-buttons {
@@ -1222,19 +1235,17 @@ a.masthead-brand:focus-visible {
   vertical-align: -1px;
 }
 
-/* The chosen scope's fill is one thumb that glides between the three segments once measured (as in Settings). */
-.completion .judgment-scope > div {
-  position: relative;
-  isolation: isolate;
-}
-
+/* The chosen scope is framed by one ink-bordered surface tile that glides between segments once measured (no black fill). */
 .completion .judgment-scope-thumb {
   z-index: -1;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: var(--accent);
+  background: var(--surface);
 }
 
 .completion .judgment .judgment-scope > .has-indicator button.is-on {
+  border-color: transparent;
   background: transparent;
 }
 

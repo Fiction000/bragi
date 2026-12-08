@@ -185,6 +185,17 @@ const settled = async (page: Page) => {
   await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
 };
 
+const maybeShot = async (page: Page, name: string) => {
+  const dir = process.env.BRAGI_EVIDENCE_DIR;
+  if (!dir) return;
+  await mkdir(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: true });
+};
+
+const noOverflow = async (page: Page, label: string) => {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${label}: horizontal overflow`).toBeLessThanOrEqual(0);
+};
+
 const assertFramedSegment = async (page: Page, thumbSelector: string, activeBtnSelector: string) => {
   const borderStrong = await resolveTokenBg(page, '--border-strong');
   const surface = await resolveTokenBg(page, '--surface');
@@ -217,25 +228,29 @@ for (const scheme of ['light', 'dark'] as const) {
   test.describe(`single-black invariant (${scheme})`, () => {
     test('dashboard (P1-8 & P2-8): <= 1 black element, 2px status segment, candidate keeps --accent-wash', async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.goto(`${app.origin}/?lang=ja`);
+      for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
+        await page.setViewportSize(vp);
+        await page.goto(`${app.origin}/?lang=ja`);
 
-      const statusGroup = page.locator('.dash-status');
-      await expect(statusGroup).toBeVisible();
-      const activeStatus = statusGroup.locator('button[aria-pressed="true"]');
-      await expect(activeStatus).toBeVisible();
-      await settled(page);
+        const statusGroup = page.locator('.dash-status');
+        await expect(statusGroup).toBeVisible();
+        const activeStatus = statusGroup.locator('button[aria-pressed="true"]');
+        await expect(activeStatus).toBeVisible();
+        await settled(page);
 
-      const { hits } = await visibleAccentElements(page);
-      expect(hits.length, `Dashboard (${scheme}) visible --accent elements: ${JSON.stringify(hits)}`).toBeLessThanOrEqual(1);
-      if (hits.length === 1) expect(hits[0].selector).toContain('dash-orient-open');
-      expect(await activeStatus.evaluate(el => parseFloat(getComputedStyle(el).borderRadius))).toBeLessThanOrEqual(2);
-      await assertFramedSegment(page, '.dash-status-thumb', '.dash-status button[aria-pressed="true"]');
+        const { hits } = await visibleAccentElements(page);
+        expect(hits.length, `Dashboard (${scheme} ${vp.width}) visible --accent elements: ${JSON.stringify(hits)}`).toBeLessThanOrEqual(1);
+        if (hits.length === 1) expect(hits[0].selector).toContain('dash-orient-open');
+        expect(await activeStatus.evaluate(el => parseFloat(getComputedStyle(el).borderRadius))).toBeLessThanOrEqual(2);
+        await assertFramedSegment(page, '.dash-status-thumb', '.dash-status button[aria-pressed="true"]');
+        await noOverflow(page, `dashboard ${scheme} ${vp.width}`);
 
-      // P2-8: Dashboard candidate band intentionally retains --accent-wash.
-      const dashCand = page.locator('.cand').first();
-      await expect(dashCand).toBeVisible();
-      expect(await dashCand.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(await resolveTokenBg(page, '--accent-wash'));
+        // P2-8: Dashboard candidate band intentionally retains --accent-wash.
+        const dashCand = page.locator('.cand').first();
+        await expect(dashCand).toBeVisible();
+        expect(await dashCand.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(await resolveTokenBg(page, '--accent-wash'));
+        await maybeShot(page, `dashboard-${scheme}-${vp.width}`);
+      }
     });
 
     test('finish screen (P1-27): <= 1 black element even with 2 judgment scope pickers and SaveAsExample open', async ({ page }) => {
@@ -248,12 +263,19 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.locator('.completion .btn-primary')).toBeVisible();
       await settled(page);
 
-      const finish = await visibleAccentElements(page);
-      expect(finish.hits.length, `Finish (${scheme}) visible --accent elements: ${JSON.stringify(finish.hits)}`).toBeLessThanOrEqual(1);
-      expect(finish.hits).toHaveLength(1);
-      expect(finish.hits[0]?.selector).toContain('btn-primary');
-      await assertFramedSegment(page, '.judgment-scope-thumb', '.judgment-scope button.is-on');
+      for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
+        await page.setViewportSize(vp);
+        await settled(page);
+        const finish = await visibleAccentElements(page);
+        expect(finish.hits.length, `Finish (${scheme} ${vp.width}) visible --accent elements: ${JSON.stringify(finish.hits)}`).toBeLessThanOrEqual(1);
+        expect(finish.hits).toHaveLength(1);
+        expect(finish.hits[0]?.selector).toContain('btn-primary');
+        await assertFramedSegment(page, '.judgment-scope-thumb', '.judgment-scope button.is-on');
+        await noOverflow(page, `finish ${scheme} ${vp.width}`);
+        await maybeShot(page, `finish-${scheme}-${vp.width}`);
+      }
 
+      await page.setViewportSize({ width: 1440, height: 900 });
       const saveTrigger = page.getByRole('button', { name: '事例として残す' }).first();
       await expect(saveTrigger).toBeVisible();
       await saveTrigger.click();
@@ -282,25 +304,35 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.locator('.example-scope')).toBeVisible();
       await settled(page);
 
-      const { hits } = await visibleAccentElements(page);
-      expect(hits.length, `Ledger add form (${scheme}) visible --accent elements: ${JSON.stringify(hits)}`).toBeLessThanOrEqual(1);
-      expect(hits).toHaveLength(1);
-      expect(hits[0]?.selector).toContain('btn-primary');
-      await assertFramedSegment(page, 'form.example-add .example-scope-thumb', 'form.example-add .example-scope button.is-on');
+      for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
+        await page.setViewportSize(vp);
+        await settled(page);
+        const { hits } = await visibleAccentElements(page);
+        expect(hits.length, `Ledger add form (${scheme} ${vp.width}) visible --accent elements: ${JSON.stringify(hits)}`).toBeLessThanOrEqual(1);
+        expect(hits).toHaveLength(1);
+        expect(hits[0]?.selector).toContain('btn-primary');
+        await assertFramedSegment(page, 'form.example-add .example-scope-thumb', 'form.example-add .example-scope button.is-on');
+        await noOverflow(page, `ledger ${scheme} ${vp.width}`);
+        await maybeShot(page, `ledger-${scheme}-${vp.width}`);
+      }
     });
 
     test('settings (P1-32): 0 black elements across language and theme segments', async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.goto(`${app.origin}/?lang=ja#/settings`);
-      await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
-      await expect(page.locator('.settings-segments')).toHaveCount(2);
-      await settled(page);
+      for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
+        await page.setViewportSize(vp);
+        await page.goto(`${app.origin}/?lang=ja#/settings`);
+        await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
+        await expect(page.locator('.settings-segments')).toHaveCount(2);
+        await settled(page);
 
-      const { hits } = await visibleAccentElements(page);
-      expect(hits, `Settings (${scheme}) visible --accent elements`).toHaveLength(0);
-      await assertFramedSegment(page, '[data-section="language"] .settings-thumb', '[data-section="language"] .settings-segments button.on');
-      await assertFramedSegment(page, '[data-section="theme"] .settings-thumb', '[data-section="theme"] .settings-segments button.on');
+        const { hits } = await visibleAccentElements(page);
+        expect(hits, `Settings (${scheme} ${vp.width}) visible --accent elements`).toHaveLength(0);
+        await assertFramedSegment(page, '[data-section="language"] .settings-thumb', '[data-section="language"] .settings-segments button.on');
+        await assertFramedSegment(page, '[data-section="theme"] .settings-thumb', '[data-section="theme"] .settings-segments button.on');
+        await noOverflow(page, `settings ${scheme} ${vp.width}`);
+        await maybeShot(page, `settings-${scheme}-${vp.width}`);
+      }
     });
   });
 }

@@ -1,5 +1,7 @@
 /* Judgment candidates queue (Figma A-1a banner, A-1b one-line card, and the full review on the Judgments tab). */
-/* The band is a warm editorial slip: the brass wash, a 1px rule, flat. It folds away as one when its last row is handled. */
+/* P2-8 (intentional surface distinction): on the Dashboard the candidate slip keeps the warm brass wash
+   (--accent-wash) so pending items separate softly from the draft rows; on the Judgments tab (.cand-section)
+   it rests on paper (--surface) above the ledger. */
 .cand-fold {
   margin: 0 0 var(--space-5);
 }

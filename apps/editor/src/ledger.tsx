@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import ConfirmDialog, { shortSource } from './confirm-dialog';
+import ConfirmDialog from './confirm-dialog';
 import CandidateQueue from './candidates';
 import './dashboard.css';
 import { t, tLabel } from './i18n';
-import { articleTitleFor, sourceDraft } from './provenance.mjs';
+import { formatLedgerSource, formatScope } from './display-names';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { useSlidingIndicator } from './view-transition';
 import { ExamplesView, type Example } from './examples';
@@ -26,20 +26,15 @@ export function Markdown({ text }: { text: string }) {
   return <>{text.trim().split(/\n\s*\n/).map((para, i) => <p key={i}>{para.split('\n').flatMap((line, j) => [j > 0 ? <br key={`b${j}`} /> : null, ...inline(line, `${i}-${j}-`)])}</p>)}</>;
 }
 
-// The scope on one line: medium, article and slug, or all.
+// The scope on one line: localized medium, article and title, or all.
 export function scopeLabel(m: { scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null }, titles?: Record<string, string>) {
-  // An article is named by its title when the list knows it, not by its folder name.
-  const draft = m.draft && titles && Object.hasOwn(titles, m.draft) ? titles[m.draft] : m.draft;
-  const what = m.scope === 'medium' ? m.medium : m.scope === 'draft' ? draft : null;
-  return what ? t('scope.with', { scope: t(`scope.${m.scope}`), what }) : t(`scope.${m.scope}`);
+  return formatScope(m, titles);
 }
 // Where a decision came from, in words: the article's title (the list's current one, else the one stored with the source),
-// else the name of the file it was read from; a drafts/ path whose article cannot be named says so instead of showing the path.
+// else a localized source label; a drafts/ path whose article cannot be named says so instead of showing the path.
 export function Source({ source, titles }: { source: string; titles?: Record<string, string> }) {
-  const title = articleTitleFor(source, titles);
-  const s = shortSource(source);
-  const label = title ? t('ledger.fromArticle', { title }) : sourceDraft(source) ? t('ledger.fromGone') : s.name;
-  return <span className="ledger-source" title={source}><span className="source-name">{label}</span>{!title && !sourceDraft(source) && s.anchor && <small>{s.anchor}</small>}</span>;
+  const { label, anchor } = formatLedgerSource(source, titles);
+  return <span className="ledger-source" title={source}><span className="source-name">{label}</span>{anchor && <small>{anchor}</small>}</span>;
 }
 
 // The ⋯ of one row (D-10a): a small menu with Retire… only.
@@ -175,7 +170,7 @@ export default function LedgerPage({ onChanged, focusCandidates = false, view: a
     </div>
     {asking && <ConfirmDialog title={t('ledger.confirmTitle')} danger busy={busy} confirm={t('ledger.confirm')}
       quote={<Markdown text={asking.body.split(/\n\s*\n/)[0]} />}
-      meta={[scopeLabel(asking.meta), kindLabel(asking.meta.kind), `${asking.meta.decided_at} ${asking.meta.decided_by}`].join(t('sep'))}
+      meta={[scopeLabel(asking.meta, titles), kindLabel(asking.meta.kind), `${asking.meta.decided_at} ${asking.meta.decided_by}`].join(t('sep'))}
       note={t('ledger.confirmNote')}
       onCancel={() => setAsking(null)} onConfirm={() => void retire(asking)} />}
   </main>;

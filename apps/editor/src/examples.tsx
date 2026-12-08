@@ -6,6 +6,7 @@ import { t } from './i18n';
 import { Fold } from './fold';
 import { useSlidingIndicator } from './view-transition';
 import { scopeLabel } from './ledger';
+import { mediumLabel } from './display-names';
 import './examples.css';
 
 export type ExampleScope = 'draft' | 'medium' | 'global';
@@ -191,7 +192,7 @@ function AddExample({ media, drafts, onDone, onCancel, onBusy }: { media: string
     <label className="example-add-why"><span>{t('example.whyLabel')}</span><input type="text" value={why} maxLength={EXAMPLE_LIMITS.why} disabled={busy} onChange={e => setWhy(e.target.value)} /></label>
     <div className="example-add-scope">
       <ScopeSegments label={t('example.range')} options={options} value={scope} onChange={setScope} disabled={busy} />
-      {scope === 'medium' && <select aria-label={t('scope.medium')} value={medium} disabled={busy} onChange={e => setMedium(e.target.value)}>{media.map(m => <option key={m} value={m}>{m}</option>)}</select>}
+      {scope === 'medium' && <select aria-label={t('scope.medium')} value={medium} disabled={busy} onChange={e => setMedium(e.target.value)}>{media.map(m => <option key={m} value={m}>{mediumLabel(m)}</option>)}</select>}
       {scope === 'draft' && <select aria-label={t('scope.draft')} value={draft} disabled={busy} onChange={e => setDraft(e.target.value)}>{drafts.map(d => <option key={d.slug} value={d.slug}>{d.title}</option>)}</select>}
     </div>
     {tried && problem && <p className="example-error" role="alert">{problem}</p>}

@@ -45,10 +45,10 @@ async function editAndFinish(page) {
 test('the completion screen lists the judgments; 採る with 全体 writes a global decision, 捨てる marks the proposal', async ({ page }) => {
   await editAndFinish(page);
   await expect(page.getByText('直しを読んで、判断を探しています…')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3 件' })).toBeVisible();
   const first = page.locator('article.judgment').first();
   await expect(first.getByRole('radio', { name: 'エッセイ' })).toHaveAttribute('aria-checked', 'true');
-  await first.getByRole('button', { name: /根拠の直し 1か所/ }).click();
+  await first.getByRole('button', { name: /根拠の直し 1 か所/ }).click();
   await expect(first.locator('del')).toHaveText('## TL;DR');
   await expect(first.locator('ins')).toHaveText('## この記事でわかること');
   await first.getByRole('radio', { name: '全体' }).click();
@@ -69,7 +69,7 @@ test('a failing agent shows the error and 再試行 brings the judgments', async
   await expect(page.getByText('確定は済んでいます。')).toBeVisible();
   fail = false;
   await page.getByRole('button', { name: '再試行' }).click();
-  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3 件' })).toBeVisible();
 });
 
 test('a finish without judgments offers 判断を探す instead of waiting forever', async ({ page }) => {
@@ -85,7 +85,7 @@ test('a finish without judgments offers 判断を探す instead of waiting forev
   const file = path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json');
   await expect.poll(async () => JSON.parse(await readFile(file, 'utf8').catch(() => '{}')).status).toBe('done');
   await page.getByRole('button', { name: '判断を探す' }).click();
-  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3 件' })).toBeVisible();
 });
 
 test('a read that fails offers 読み込み直す, which reads again instead of starting a new run', async ({ page }) => {
@@ -99,5 +99,5 @@ test('a read that fails offers 読み込み直す, which reads again instead of 
   const file = path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json');
   await expect.poll(async () => JSON.parse(await readFile(file, 'utf8').catch(() => '{}')).status).toBe('done');
   await page.getByRole('button', { name: '読み込み直す' }).click();
-  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3件' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3 件' })).toBeVisible();
 });

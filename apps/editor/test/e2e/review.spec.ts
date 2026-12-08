@@ -133,7 +133,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     const suggestionAdded = await mobilePage.evaluate(() => { const quote = 'First sentence is unclear.'; return { quote, added: (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.(quote, 'A mobile review test proposal.') ?? false }; });
     expect(suggestionAdded.added).toBeTruthy();
     await mobilePage.getByRole('button', { name: '編集メニュー' }).click();
-    await mobilePage.getByRole('button', { name: /提案 1件/ }).click();
+    await mobilePage.getByRole('button', { name: '提案 1 件', exact: true }).click();
     await expect(mobilePage.locator('.suggestion-list')).toBeVisible();
     await mobilePage.getByRole('button', { name: '提案を開く' }).click();
     await expect(mobilePage.locator('.suggestion-list.is-open')).toBeVisible();

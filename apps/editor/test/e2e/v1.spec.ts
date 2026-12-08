@@ -375,7 +375,7 @@ test('20 bulk replacement saves selected prose only and one undo restores exact 
   await expect(dialog.getByText('該当 2 件')).toBeVisible();
   await dialog.getByRole('checkbox', { name: '置換候補 2' }).uncheck();
   await dialog.getByRole('button', { name: '選択した 1 件を置換' }).click();
-  await expect(dialog.getByText('1件を置換しました。')).toBeVisible();
+  await expect(dialog.getByText('1 件を置換しました。')).toBeVisible();
   await expect(editor().locator('[data-changed="true"]')).toHaveCount(1);
   await waitSaved();
   const saved = Buffer.from(`---
@@ -465,7 +465,7 @@ test('24 switching documents resets hit selection and result status', async ({ b
   await dialog.getByLabel('置換後').fill('語');
   await expect(dialog.getByRole('button', { name: '選択した 1 件を置換' })).toBeEnabled();
   await dialog.getByRole('button', { name: '選択した 1 件を置換' }).click();
-  await expect(dialog.getByText('1件を置換しました。')).toBeVisible();
+  await expect(dialog.getByText('1 件を置換しました。')).toBeVisible();
   const remaining = dialog.getByRole('checkbox', { name: '置換候補 1' });
   await remaining.uncheck();
   await dialog.getByRole('button', { name: '閉じる' }).click();
@@ -475,7 +475,7 @@ test('24 switching documents resets hit selection and result status', async ({ b
   await page.keyboard.press('Meta+Shift+h');
   await expect(dialog.getByText('該当 1 件')).toBeVisible();
   await expect(dialog.getByRole('checkbox', { name: '置換候補 1' })).toBeChecked();
-  await expect(dialog.getByText('1件を置換しました。')).toHaveCount(0);
+  await expect(dialog.getByText('1 件を置換しました。')).toHaveCount(0);
 });
 
 test('25 Cmd+O and Cmd+Shift+H never leave both dialogs open', async () => {

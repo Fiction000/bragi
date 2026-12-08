@@ -190,9 +190,9 @@ test('more than three edited passages: three shown, the toggle shows all and fol
   await page.getByRole('button', { name: '直し終えた' }).first().click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(3);
-  const toggle = page.getByRole('button', { name: /すべての直しを見る（\d+か所）/ });
+  const toggle = page.getByRole('button', { name: /すべての直しを見る（\d+ か所）/ });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  const total = Number((await toggle.textContent())!.match(/(\d+)か所/)![1]);
+  const total = Number((await toggle.textContent())!.match(/(\d+) か所/)![1]);
   expect(total).toBeGreaterThan(3);
   await toggle.click();
   await expect(page.getByTestId('diff-passage')).toHaveCount(total);

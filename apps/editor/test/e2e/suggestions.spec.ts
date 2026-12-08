@@ -154,13 +154,13 @@ test('search next navigates each repeated match in formatted text', async ({ pag
     await page.getByRole('button', { name: '検索・置換', exact: true }).click();
     await page.getByRole('button', { name: '検索・置換を展開' }).click();
     await page.getByLabel('検索語').fill('phrase');
-    await expect(page.locator('.search-sheet-peek')).toContainText('2件');
+    await expect(page.locator('.search-sheet-peek')).toContainText('2 件');
     const next = page.locator('.search-sheet-peek').getByRole('button', { name: '次へ' });
     await next.click();
     await page.waitForFunction(() => { const match = [...document.querySelectorAll('.ProseMirror p')].find(element => element.textContent?.includes('phrase first')); const sheet = document.querySelector('.search-replace'); return Boolean(match && sheet && match.getBoundingClientRect().top >= 56 && match.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top); });
     await next.click();
     await page.getByLabel('検索語').fill('**phrase second**');
-    await expect(page.locator('.search-sheet-peek')).toContainText('1件');
+    await expect(page.locator('.search-sheet-peek')).toContainText('1 件');
     await next.click();
     await page.waitForFunction(() => { const match = [...document.querySelectorAll('.ProseMirror p')].find(element => element.textContent?.includes('phrase second')); const sheet = document.querySelector('.search-replace'); return Boolean(match && sheet && match.getBoundingClientRect().top >= 56 && match.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top); }, undefined, { timeout: 4000 });
     const firstTop = await page.locator('.ProseMirror p').filter({ hasText: 'phrase first' }).evaluate(element => element.getBoundingClientRect().top);

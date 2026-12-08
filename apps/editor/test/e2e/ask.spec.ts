@@ -218,7 +218,7 @@ test('selection → answer → follow-up → copy → close: Markdown answer, fl
     expect(box.width).toBeLessThanOrEqual(560);
 
     await askAndWait(page, 'この段落の主張は伝わる？');
-    await expect(dialog.getByTestId('ask-elapsed')).toHaveText(/^\d+秒$/);
+    await expect(dialog.getByTestId('ask-elapsed')).toHaveText(/^\d+ 秒$/);
     await expect.poll(() => app.asks().length).toBe(1);
     expect(app.asks()[0][1].input).toContain('<target>\n水面に空が残っていました\n</target>');
     await app.answer(json({ answer: ANSWER }));

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Markdown, kindLabel, scopeLabel } from './ledger';
-import ConfirmDialog, { shortSource } from './confirm-dialog';
+import ConfirmDialog from './confirm-dialog';
+import { formatCandidateScope, formatProvenance } from './display-names';
 import { t } from './i18n';
 import { ThreeStrings } from './brand-mark';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
@@ -10,17 +11,13 @@ type Meta = { id: string; proposed_by: string; proposed_at: string; status: 'pen
 export type Proposal = { meta: Meta; body: string; file: string };
 type Data = { dir: string; proposals: Proposal[]; problems: { file: string; message: string }[] };
 
-// Where the judgment came from, in words: the article's title when the list knows it, else the name of the file it was
-// read from (never a path), else the kind of judgment.
+// Where the judgment came from, in words: the article's title when known, else a localized source label, else the kind of judgment.
 export function provenance(p: Proposal, titles?: Record<string, string>) {
-  const title = p.meta.draft && titles && Object.hasOwn(titles, p.meta.draft) ? titles[p.meta.draft] : undefined;
-  if (title) return t('queue.fromDraft', { title });
-  const name = shortSource(p.meta.source).name;
-  return name ? t('queue.fromSource', { name }) : kindLabel(p.meta.kind);
+  return formatProvenance(p, titles);
 }
 
 // The range a judgment would apply to, in a word or two (the article's own name is already in the line before it).
-const scopeChip = (m: Meta) => (m.scope === 'medium' && m.medium ? `${t('scope.medium')} ${m.medium}` : t(`scope.${m.scope}`));
+const scopeChip = (m: Meta) => formatCandidateScope(m);
 
 // How long a handled row shows its result before it folds, and how long the fold takes (the CSS transition, 220ms, with room).
 const SAY_MS = 900;
@@ -153,7 +150,7 @@ export default function CandidateQueue({ variant, titles, onChanged, focusOnLoad
       title={t(asking.action === 'adopt' ? 'proposals.confirmAdoptTitle' : 'proposals.confirmRejectTitle')}
       confirm={t(asking.action === 'adopt' ? 'action.adopt' : 'queue.skip')}
       quote={<Markdown text={asking.p.body.split(/\n\s*\n/)[0]} />}
-      meta={[scopeLabel(asking.p.meta), kindLabel(asking.p.meta.kind), `${asking.p.meta.proposed_at} ${asking.p.meta.proposed_by}`].join(t('sep'))}
+      meta={[scopeLabel(asking.p.meta, titles), kindLabel(asking.p.meta.kind), `${asking.p.meta.proposed_at} ${asking.p.meta.proposed_by}`].join(t('sep'))}
       note={t(asking.action === 'adopt' ? 'proposals.confirmAdoptNote' : 'proposals.confirmRejectNote')}
       onCancel={() => setAsking(null)} onConfirm={() => void resolve(asking.p, asking.action)} />}
   </section></div>;

@@ -97,7 +97,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
       // P1-16: known keys by name in the sans face; the writer's own key as written.
       const fm = page.locator('.editor-shell .fm');
-      await fm.locator('.fm-toggle').click();
+      await fm.locator('button.fm-toggle').click();
       await expect(fm.locator('.fm-row dt')).toHaveText(['タイトル', '絵文字', '種類', 'トピック', '公開', 'myCustomKey']);
       expect(await fm.locator('.fm-row dt').first().evaluate(el => getComputedStyle(el).fontFamily)).toContain('Noto Sans JP');
       // P1-17: an off switch has an edge you can see against the paper.

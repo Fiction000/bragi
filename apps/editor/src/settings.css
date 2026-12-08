@@ -9,7 +9,7 @@
   margin: var(--space-5) 0 0;
   padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--border-strong);
-  font: 500 var(--text-2xl)/1.4 var(--font-serif);
+  font: 500 var(--text-2xl)/1.4 var(--font-display);
 }
 
 .settings-row {
@@ -282,6 +282,15 @@
   font: var(--text-sm) var(--font-sans);
 }
 
+.settings-client-missing,
+.settings-clients li[data-state="unavailable"] .settings-client-name {
+  color: var(--ink-muted);
+}
+
+.settings-client-missing {
+  font: var(--text-sm) var(--font-sans);
+}
+
 /* Agent instructions copy row inside MCP settings: quiet rule separator, no decorative header bar. */
 .settings-mcp-prompt {
   margin-top: var(--space-4);
@@ -312,31 +321,37 @@
   color: var(--danger);
 }
 
-/* Language and appearance: flat segments in a 1px frame; the chosen one is the primary (accent fill, inverse text). */
+/* Language and appearance: flat segments on a sunken track; the chosen one is framed by a 1px ink rule and bold ink text (no black fill, as Settings has no primary CTA). */
 .settings-segments {
   position: relative;
   isolation: isolate;
   display: inline-flex;
-  border: 1px solid var(--rule);
+  padding: 2px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
-  overflow: hidden;
+  background: var(--sunken);
 }
 
-/* The chosen segment's fill is one thumb that glides between segments once measured; until then the button fills itself. */
+/* The chosen segment's framed tile glides between segments once measured; until then the button frames itself. */
 .settings-thumb {
   z-index: -1;
-  background: var(--accent);
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
 }
 
 .settings-segments.has-indicator button.on {
+  border-color: transparent;
   background: transparent;
 }
 
 .settings-segments button {
-  min-height: 38px;
+  position: relative;
+  min-height: 34px;
   padding: 0 18px;
-  border: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-muted);
   font: var(--text-sm) var(--font-sans);
@@ -348,12 +363,14 @@
 }
 
 .settings-segments button.on {
-  background: var(--accent);
-  color: var(--ink-inverse);
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-strong);
+  font-weight: 500;
 }
 
 .settings-segments button:focus-visible {
-  outline-offset: calc(-1 * var(--space-1));
+  outline-offset: -2px;
 }
 
 @media (max-width: 760px) {

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, stat, realpa
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
-import { placeDrafts, serialized, listMarkdown, originPath, slugFor, syncWorkspace } from '../plain.mjs';
+import { placeDrafts, serialized, listMarkdown, originPath, slugFor, syncWorkspace, titleFor } from '../plain.mjs';
 
 const FRONT = '---\ntags: [a]\ncreated: 2026-12-04\n---\n\n';
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
@@ -466,5 +466,88 @@ test('plain mode /images/ rejects symlinks escaping the workspace, dot paths, tr
       ...(linked ? ['/images/escape.png', '/images/escape-article.png', '/images/into-bragi.png', '/images/into-dotfile.png', '/images/dirlink/outside.png'] : []),
     ];
     for (const src of bad) assert.equal((await get(src)).status, 404, src);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('titleFor prefers YAML frontmatter title over H1 and filename, handling Zenn, Obsidian, quotes, escapes, CRLF, BOM, and multiline values', () => {
+  // Zenn format without body H1
+  const zennNoH1 = '---\ntitle: "終電の設計"\nemoji: "🚃"\ntype: "tech"\ntopics: ["rails", "design"]\npublished: false\n---\n\n本文に H1 は書かない。\n';
+  assert.equal(titleFor('articles/shuuden-no-sekkei.md', zennNoH1), '終電の設計');
+
+  // Zenn format with inline comment and body H1: frontmatter title wins
+  const zennWithH1 = '---\ntitle: "Bragi で記事を直す" # 仮題\nemoji: "📝"\n---\n\n# はじめに\n\n本文です。\n';
+  assert.equal(titleFor('articles/bragi-draft.md', zennWithH1), 'Bragi で記事を直す');
+
+  // Obsidian format with and without body H1
+  assert.equal(titleFor('notes/kawa-memo.md', '---\ntitle: 河原のメモ\ntags: [daily]\n---\n\n# 別の見出し\n'), '河原のメモ');
+  assert.equal(titleFor('notes/book-log.md', '---\ntitle: 読書ノート\ncreated: 2026-12-08\n---\n\n見出しなしの本文。\n'), '読書ノート');
+
+  // Quotes, escapes, and colons in title
+  assert.equal(titleFor('a.md', '---\ntitle: "引用 \\"テスト\\" \\\\ パス"\n---\n\n本文\n'), '引用 "テスト" \\ パス');
+  assert.equal(titleFor('b.md', "---\ntitle: 'It''s a: colon title'\n---\n\nBody\n"), "It's a: colon title");
+  assert.equal(titleFor('c.md', '---\ntitle: "設計: フロントマター入門"\n---\n\n本文\n'), '設計: フロントマター入門');
+
+  // CRLF line endings
+  assert.equal(titleFor('crlf.md', '---\r\ntitle: "CRLF タイトル"\r\nemoji: "📝"\r\n---\r\n\r\n本文\r\n'), 'CRLF タイトル');
+
+  // UTF-8 BOM (both frontmatter and plain H1)
+  assert.equal(titleFor('bom-fm.md', '\uFEFF---\ntitle: "BOM 記事"\n---\n\n本文\n'), 'BOM 記事');
+  assert.equal(titleFor('bom-h1.md', '\uFEFF# BOM 見出し\n\n本文\n'), 'BOM 見出し');
+
+  // Multiline block scalars (literal and folded)
+  assert.equal(titleFor('lit.md', '---\ntitle: |\n  一行目\n  二行目\n---\n\n本文\n'), '一行目 二行目');
+  assert.equal(titleFor('fold.md', '---\ntitle: >-\n  First line\n  second line\n---\n\nBody\n'), 'First line second line');
+
+  // Closing delimiter at EOF without trailing newline
+  assert.equal(titleFor('eof.md', '---\ntitle: EOF タイトル\n---'), 'EOF タイトル');
+
+  // Scalar alias
+  assert.equal(titleFor('alias.md', '---\nbase: &b "共有タイトル"\ntitle: *b\n---\n\n本文\n'), '共有タイトル');
+
+  // H1 only and filename fallback (no frontmatter or frontmatter without title)
+  assert.equal(titleFor('plain-slug.md', '# 素の見出し\n\n本文\n'), '素の見出し');
+  assert.equal(titleFor('no-title.md', '---\ntags: [a]\n---\n\n# 本文見出し\n'), '本文見出し');
+  assert.equal(titleFor('empty-fm.md', '---\n---\n# 空フロントの後\n'), '空フロントの後');
+  assert.equal(titleFor('dir/fallback-slug.md', '見出しもフロントマターもない本文。\n'), 'fallback-slug');
+  assert.equal(titleFor('dir/fm-no-h1.md', '---\ntags: [a]\n---\n\n本文だけ。\n'), 'fm-no-h1');
+});
+
+test('titleFor safely falls back to H1 then filename for empty, non-string, or broken YAML frontmatter titles', () => {
+  const skippedFronts = [
+    '---\ntitle: ""\n---\n',
+    '---\ntitle: "   \\t  "\n---\n',
+    '---\ntitle:\n---\n',
+    '---\ntitle: null\n---\n',
+    '---\ntitle: ~\n---\n',
+    '---\ntitle: [a, b]\n---\n',
+    '---\ntitle:\n  ja: 題名\n---\n',
+    '---\ntitle: true\n---\n',
+    '---\ntitle: false\n---\n',
+    '---\ntitle: 123\n---\n',
+    '---\ntitle: "unterminated\ntags: [a, b\n---\n',
+    '---\ntitle: one\ntitle: two\n---\n',
+    '---\n- item1\n- item2\n---\n',
+  ];
+  for (const front of skippedFronts) {
+    assert.equal(titleFor('articles/sample-slug.md', `${front}\n# フォールバック見出し\n\n本文\n`), 'フォールバック見出し', front);
+    assert.equal(titleFor('articles/sample-slug.md', `${front}\n本文だけ。\n`), 'sample-slug', front);
+  }
+});
+
+test('dashboard and editor target API expose frontmatter title instead of filename slug for Zenn and Obsidian drafts', async () => {
+  const { tmp, root } = await workspace({
+    'articles/shuuden-no-sekkei.md': '---\ntitle: "終電の設計"\nemoji: "🚃"\ntype: "tech"\ntopics: ["design"]\npublished: false\n---\n\n本文に H1 はない。\n',
+    'notes/kawa-memo.md': '---\ntitle: 川沿いのメモ\ntags: [essay]\n---\n\n# 別の見出し\n\n本文。\n',
+  });
+  const { api, close } = await serve(root);
+  try {
+    const dash = await (await api('/api/dashboard')).json();
+    const bySlug = Object.fromEntries(dash.drafts.map(d => [d.slug, d]));
+    assert.equal(bySlug[slugFor('articles/shuuden-no-sekkei.md')].title, '終電の設計');
+    assert.equal(bySlug[slugFor('notes/kawa-memo.md')].title, '川沿いのメモ');
+
+    const zennKey = runKey(`${slugFor('articles/shuuden-no-sekkei.md')}/v1`);
+    const zennDraft = await (await api(`/r/${zennKey}/api/drafts/text`)).json();
+    assert.equal(zennDraft.target.title, '終電の設計');
   } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
 });

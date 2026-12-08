@@ -67,7 +67,7 @@ function ViewSwitch({ view, rules, examples, onView }: { view: LedgerView; rules
   const tabs: [LedgerView, string, number | undefined][] = [['rules', t('ledger.view.rules'), rules], ['examples', t('ledger.view.examples'), examples]];
   return <div className="ledger-views" role="tablist" aria-label={t('ledger.view.aria')} ref={ref}>
     {tabs.map(([id, label, n]) => <button key={id} type="button" role="tab" id={`ledger-view-${id}`} aria-selected={view === id} aria-controls="ledger-view-panel" data-indicator-on={view === id || undefined} onClick={() => onView(id)}>
-      {label}{n !== undefined && <span className="ledger-views-count">{n}</span>}</button>)}
+      {label}{n !== undefined && <span className="ledger-views-count figures">{n}</span>}</button>)}
     <span className="slide-indicator is-underline ledger-views-indicator" aria-hidden="true" />
   </div>;
 }
@@ -164,7 +164,7 @@ export default function LedgerPage({ onChanged, focusCandidates = false, view: a
           <td className="cell-scope">{scopeLabel(d.meta, titles)}</td>
           <td className="cell-kind">{kindLabel(d.meta.kind)}</td>
           <td className="ledger-body"><Markdown text={d.body} /></td>
-          <td className="nowrap cell-date">{d.meta.decided_at}<small>{d.meta.decided_by}</small></td>
+          <td className="nowrap cell-date"><span className="figures">{d.meta.decided_at}</span><small>{d.meta.decided_by}</small></td>
           <td className="cell-source"><Source source={d.meta.source} titles={titles} /></td>
           <td className="cell-action">{d.meta.status === 'active' ? <RowMenu onRetire={() => { if (!busy) setAsking(d); }} /> : <span className="tag">{t('ledger.retiredTag', { date: d.meta.retired_at ?? '' })}</span>}</td>
         </tr>)}</tbody>

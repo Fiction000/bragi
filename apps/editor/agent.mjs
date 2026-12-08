@@ -12,6 +12,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { claudeCliAgent } from './judgments.mjs';
+import { ProviderError, fetchFailure, failureFields, httpFailure, kindFromText } from './providers/errors.mjs';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 
@@ -25,20 +26,34 @@ export function hermesApiConfig(env = process.env) {
   return { base: url.toString().replace(/\/$/, ''), key: env.BRAGI_HERMES_API_KEY };
 }
 
+const HERMES = 'hermes-runs';
+
+/** A runs server answer as JSON, every way it can fail sorted into a ProviderError. `unknownStatus` keeps get()'s 503. */
+async function runsJson(request, unknownStatus) {
+  let response;
+  try { response = await request; } catch (error) { throw fetchFailure(error, HERMES); }
+  if (!response.ok) {
+    const failure = httpFailure(response, HERMES);
+    if (unknownStatus && failure.kind === 'unknown') failure.status = unknownStatus;
+    throw failure;
+  }
+  try { return await response.json(); } catch { throw new ProviderError('parse', HERMES); }
+}
+
 export function hermesProvider(config) {
   return {
     name: 'hermes',
     async start({ input, idempotencyKey, conversationKey }) {
-      const response = await fetch(`${config.base}/v1/runs`, { method: 'POST', headers: { Authorization: `Bearer ${config.key}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, 'x-hermes-session-key': conversationKey }, body: JSON.stringify({ input }) });
-      if (!response.ok) throw fail(`Agent API returned ${response.status}`, response.status === 401 || response.status === 403 ? 502 : response.status === 429 || response.status >= 500 ? 503 : 502);
-      const data = await response.json();
-      if (typeof data.run_id !== 'string' || !data.run_id) throw fail('Agent API response omitted run_id', 502);
+      const data = await runsJson(fetch(`${config.base}/v1/runs`, { method: 'POST', headers: { Authorization: `Bearer ${config.key}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey, 'x-hermes-session-key': conversationKey }, body: JSON.stringify({ input }) }));
+      if (typeof data.run_id !== 'string' || !data.run_id) throw new ProviderError('parse', HERMES);
       return { runId: data.run_id, status: data.status ?? 'queued' };
     },
     async get(runId) {
-      const response = await fetch(`${config.base}/v1/runs/${encodeURIComponent(runId)}`, { headers: { Authorization: `Bearer ${config.key}` } });
-      if (!response.ok) throw fail(`Agent API returned ${response.status}`, response.status === 401 || response.status === 403 ? 502 : 503);
-      return response.json();
+      const data = await runsJson(fetch(`${config.base}/v1/runs/${encodeURIComponent(runId)}`, { headers: { Authorization: `Bearer ${config.key}` } }), 503);
+      // The runs server's own words about a failure stay here: only their kind goes on.
+      if (data?.error == null || data.error === '') return data;
+      const { error, ...rest } = data;
+      return { ...rest, ...failureFields(new ProviderError(kindFromText(typeof error === 'string' ? error : JSON.stringify(error)), HERMES)) };
     },
     events: (runId, lastEventId, res) => proxyRunsEvents(config, runId, lastEventId, res),
   };
@@ -82,6 +97,7 @@ export async function proxyRunsEvents(config, runId, lastEventId, res) {
 // ---- One-shot agents (Claude Code CLI, Anthropic API) --------------------------------------------------------------
 
 const RUN_TTL = 30 * 60 * 1000;
+const PROVIDERS = { claude: 'claude-cli', anthropic: 'anthropic' };
 const MAX_RUNS = 500;
 const MAX_TURNS = 8;
 const MAX_TRANSCRIPT = 60_000;
@@ -92,7 +108,7 @@ const MAX_TRANSCRIPT = 60_000;
  * A conversation (same conversationKey) is replayed into the prompt, since these agents keep no state between calls.
  * Runs live in this process only: after a restart get() answers `interrupted`, which the review offers to retry.
  */
-export function oneShotProvider(name, complete, { now = () => Date.now(), vision = false } = {}) {
+export function oneShotProvider(name, complete, { now = () => Date.now(), vision = false, provider = PROVIDERS[name] } = {}) {
   const runs = new Map(), byKey = new Map(), conversations = new Map();
   const prune = () => {
     const cutoff = now() - RUN_TTL;
@@ -123,17 +139,18 @@ export function oneShotProvider(name, complete, { now = () => Date.now(), vision
         history.push({ input, output: run.output }); history.at = now();
         if (history.length > MAX_TURNS) history.splice(0, history.length - MAX_TURNS);
         conversations.set(conversationKey, history);
-      }, error => { run.status = 'failed'; run.error = String(error?.message ?? error).slice(0, 300); });
+      }, error => { run.status = 'failed'; run.failure = failureFields(error, provider); });
       return { runId, status: 'running' };
     },
     async get(runId) {
       const run = runs.get(runId);
       if (!run) return { run_id: runId, status: 'interrupted' };
-      return { run_id: runId, status: run.status, ...(run.status === 'completed' ? { output: run.output } : {}), ...(run.error ? { error: run.error } : {}) };
+      return { run_id: runId, status: run.status, ...(run.status === 'completed' ? { output: run.output } : {}), ...run.failure };
     },
   };
 }
 
+const ANTHROPIC = 'anthropic';
 export const ANTHROPIC_DEFAULT_MODEL = 'claude-opus-5-5';
 export const KEYCHAIN_SERVICE = 'bragi';
 export const KEYCHAIN_ACCOUNT = 'anthropic-api-key';
@@ -149,23 +166,28 @@ export function keychainAnthropicKey({ platform = process.platform, exec = execF
 export const unfence = text => { const m = text.trim().match(/^```(?:json)?\s*\n([\s\S]*?)\n?```$/); return m ? m[1] : text; };
 
 export function anthropicComplete({ apiKey, model = ANTHROPIC_DEFAULT_MODEL, baseUrl = 'https://api.anthropic.com', maxTokens = 4096, timeoutMs = 300_000, fetchImpl = fetch }) {
-  return async (prompt, { images = [] } = {}) => {
+  const complete = async (prompt, { images = [] } = {}) => {
     // Pictures go before the text that asks about them.
     const content = images.length ? [...images.map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), { type: 'text', text: prompt }] : prompt;
-    const response = await fetchImpl(`${baseUrl.replace(/\/$/, '')}/v1/messages`, {
-      method: 'POST',
-      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: maxTokens, system: 'Return only the JSON the user asks for.', messages: [{ role: 'user', content }] }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) throw new Error(`Anthropic API returned ${response.status}`);
-    const data = await response.json();
-    if (data.stop_reason === 'refusal') throw new Error('Anthropic API refused the request');
-    if (data.stop_reason === 'max_tokens') throw new Error('Anthropic API response was truncated at max_tokens');
-    const text = Array.isArray(data.content) ? data.content.filter(part => part?.type === 'text').map(part => part.text).join('') : '';
-    if (!text) throw new Error('Anthropic API returned no text');
+    let response, data;
+    try {
+      response = await fetchImpl(`${baseUrl.replace(/\/$/, '')}/v1/messages`, {
+        method: 'POST',
+        headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+        body: JSON.stringify({ model, max_tokens: maxTokens, system: 'Return only the JSON the user asks for.', messages: [{ role: 'user', content }] }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) { throw fetchFailure(error, ANTHROPIC); }
+    if (!response.ok) throw httpFailure(response, ANTHROPIC);
+    try { data = await response.json(); } catch (error) { throw error?.name === 'TimeoutError' || error?.name === 'AbortError' ? fetchFailure(error, ANTHROPIC) : new ProviderError('parse', ANTHROPIC); }
+    if (data?.stop_reason === 'refusal') throw new ProviderError('refused', ANTHROPIC);
+    if (data?.stop_reason === 'max_tokens') throw new ProviderError('truncated', ANTHROPIC);
+    const text = Array.isArray(data?.content) ? data.content.filter(part => part?.type === 'text').map(part => part.text).join('') : '';
+    if (!text) throw new ProviderError('parse', ANTHROPIC);
     return unfence(text);
   };
+  complete.provider = ANTHROPIC;
+  return complete;
 }
 
 // ---- Choosing one ---------------------------------------------------------------------------------------------------

@@ -14,10 +14,12 @@ import { makeVault } from '../fixtures/vault.mjs';
 import { stopServer } from '../fixtures/stop-server.mjs';
 
 const FAKE = `import { appendFileSync } from 'node:fs';
+// Bragi starts the CLI with an allow-listed environment only, so the fake finds its files beside itself.
+const here = (name) => new URL('../' + name, import.meta.url).pathname.replace(/^\\/([A-Za-z]:)/, '$1');
 let input = '';
 process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {
-  appendFileSync(process.env.FAKE_MODEL_LOG, JSON.stringify(input) + '\\n');
+  appendFileSync(here('prompts.jsonl'), JSON.stringify(input) + '\\n');
   let result;
   const pair = input.match(/\\[(E\\d+)\\]/);
   if (pair) result = { candidates: [], recurrence: [] };
@@ -57,7 +59,7 @@ for (const lang of ['ja', 'en'] as const) {
       await writeFile(path.join(bin, 'fake-claude.mjs'), FAKE);
       await writeFile(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake-claude.mjs')}" "$@"\n`);
       await chmod(path.join(bin, 'claude'), 0o755);
-      const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, TMPDIR: tmp, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', BRAGI_CONFIG: path.join(home, 'Library', 'Bragi', 'bragi.config.json'), FAKE_MODEL_LOG: log };
+      const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, TMPDIR: tmp, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', BRAGI_CONFIG: path.join(home, 'Library', 'Bragi', 'bragi.config.json') };
       server = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
       let errors = '';
       server.stderr!.on('data', c => { errors += c; });

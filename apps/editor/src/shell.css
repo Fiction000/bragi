@@ -187,7 +187,13 @@ a.masthead-brand:focus-visible {
   color: var(--on-accent-muted);
   font-size: var(--text-xs);
   font-weight: 400;
-  font-variant-numeric: tabular-nums;
+}
+
+/* A tab and its Bodoni count share one baseline, and the row stays centred in the masthead. */
+.shell-tabs a:has(> .shell-count) {
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: baseline;
 }
 
 /* Editor masthead: the [B]ragi wordmark (back to the list; the emblem alone on narrow screens), a hairline, the title and medium
@@ -429,7 +435,7 @@ a.masthead-brand:focus-visible {
 
 .completion .completion-head h1 {
   margin: 0 0 var(--space-3);
-  font: 500 var(--text-xl)/1.4 var(--font-serif);
+  font: 500 var(--text-xl)/1.4 var(--font-display);
 }
 
 .completion .completion-head p {
@@ -921,8 +927,9 @@ a.masthead-brand:focus-visible {
 }
 
 .section-review-count {
-  font: 500 var(--text-xs)/1 var(--font-sans);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1;
 }
 
 
@@ -1187,27 +1194,40 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .judgment-scope > div {
-  display: flex;
-  padding: 0;
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  padding: 2px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  overflow: hidden;
+  background: var(--sunken);
 }
 
 .completion .judgment .judgment-scope button {
-  border: 0;
+  position: relative;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: none;
+  background: transparent;
   padding: var(--space-1) var(--space-3);
   color: var(--ink-muted);
   font: var(--text-xs)/1.5 var(--font-sans);
   cursor: pointer;
 }
 
+.completion .judgment .judgment-scope button:hover:not(.is-on) {
+  color: var(--ink);
+}
+
 .completion .judgment .judgment-scope button.is-on {
-  background: var(--accent);
-  color: var(--ink-inverse);
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-strong);
   font-weight: 500;
+}
+
+.completion .judgment .judgment-scope button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .completion .judgment-buttons {
@@ -1247,19 +1267,17 @@ a.masthead-brand:focus-visible {
   vertical-align: -1px;
 }
 
-/* The chosen scope's fill is one thumb that glides between the three segments once measured (as in Settings). */
-.completion .judgment-scope > div {
-  position: relative;
-  isolation: isolate;
-}
-
+/* The chosen scope is framed by one ink-bordered surface tile that glides between segments once measured (no black fill). */
 .completion .judgment-scope-thumb {
   z-index: -1;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: var(--accent);
+  background: var(--surface);
 }
 
 .completion .judgment .judgment-scope > .has-indicator button.is-on {
+  border-color: transparent;
   background: transparent;
 }
 
@@ -1489,7 +1507,6 @@ a.masthead-brand:focus-visible {
   color: var(--ink);
   outline: var(--focus-ring);
   outline-offset: -2px;
-  box-shadow: inset 2px 0 0 var(--ink);
 }
 
 .heading-jump-text {

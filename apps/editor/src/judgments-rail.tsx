@@ -66,7 +66,7 @@ function Examples({ examples, onExamples }: { examples: ActiveExample[]; onExamp
   const open = (event: MouseEvent<HTMLAnchorElement>) => { if (!onExamples || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); onExamples(); };
   const more = examples.length - SHOWN_EXAMPLES;
   return <section className="judgments-examples" data-testid="rail-examples" aria-label={t('rail.examplesAria')}>
-    <h3 className="judgments-sub">{t('rail.examples')}<span className="judgments-count">{examples.length}</span></h3>
+    <h3 className="judgments-sub">{t('rail.examples')}<span className="judgments-count figures">{examples.length}</span></h3>
     <ul className="judgments-example-list">{examples.slice(0, SHOWN_EXAMPLES).map(e => <li key={e.id} data-example-id={e.id}>
       <a href="/#/ledger/examples" onClick={open} title={`${e.before} → ${e.after}`}>
         {e.before ? <del>{clip(e.before)}</del> : <span className="judgments-example-tag">{t('example.added')}</span>}
@@ -84,7 +84,7 @@ export function JudgmentsRail({ items, examples = [], state, onLedger, onExample
   if (!items.length && !examples.length) return null;
   return <div className="judgments-rail-slot"><aside className="judgments-rail" data-testid="judgments-rail" aria-label={t('rail.aria')}>
     {items.length > 0 && <>
-      <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
+      <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count figures">{items.length}</span></h2>
       <Rows items={items} state={state} linked={linked} onLink={onLink} />
     </>}
     <Examples examples={examples} onExamples={onExamples} />
@@ -113,7 +113,7 @@ export function JudgmentsChip({ items, examples = [], state, onLedger, onExample
     <button type="button" className="judgments-chip" data-testid="judgments-chip" data-count={items.length || examples.length} aria-expanded={open} aria-label={items.length ? t('rail.chipAria', { n: items.length }) : label} onClick={() => setOpen(value => !value)}><ThreeStrings height={12} /><span className="judgments-chip-label">{label}</span></button>
     {open && <section className="judgments-pop" data-testid="judgments-pop" aria-label={t('rail.aria')}>
       {items.length > 0 && <>
-        <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count">{items.length}</span></h2>
+        <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count figures">{items.length}</span></h2>
         <Rows items={items} state={state} linked={linked} onLink={onLink} />
       </>}
       <Examples examples={examples} onExamples={onExamples ? () => { setOpen(false); onExamples(); } : undefined} />

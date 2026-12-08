@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { agentFromEnv, unfence } from './agent.mjs';
-import { agentUnreachable } from './src/agent-unreachable.mjs';
+import { runFailure } from './providers/errors.mjs';
 import { withJudgments } from './brief.mjs';
 import { reviewSections } from './review.mjs';
 import { countOccurrences, renderImageMarkdown } from './src/image-markdown.mjs';
@@ -202,7 +202,7 @@ export async function handleAskApi(deps) {
     const run = await agent.get(ask.runId);
     ask.status = run.status ?? ask.status;
     if (FAILED.includes(ask.status)) {
-      ask.result = { status: 'failed', error: '質問に失敗しました', ...(agentUnreachable(run.error) ? { code: 'agent_unreachable' } : {}) };
+      ask.result = { status: 'failed', error: '質問に失敗しました', ...runFailure(run) };
       return send(res, 200, ask.result);
     }
     if (!DONE.includes(ask.status)) return send(res, 200, { status: ask.status });

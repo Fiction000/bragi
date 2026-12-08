@@ -157,7 +157,7 @@
   font: var(--text-xs)/1.6 var(--font-sans);
 }
 
-/* ---- A scope picker: segments with one brass thumb (the judgment card's, outside the card) ---- */
+/* ---- A scope picker: flat segments on a sunken track, chosen one framed by a 1px ink rule (no black fill) ---- */
 
 .example-scope {
   display: flex;
@@ -170,42 +170,62 @@
 .example-scope > div {
   position: relative;
   isolation: isolate;
-  display: flex;
+  display: inline-flex;
+  padding: 2px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  overflow: hidden;
+  background: var(--sunken);
 }
 
 .example-scope button,
-.completion .example-scope button,
-.completion .example-scope button:hover {
-  border: 0;
+.completion .example-scope button {
+  position: relative;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: none;
+  background: transparent;
   padding: var(--space-1) var(--space-3);
   color: var(--ink-muted);
   font: var(--text-xs)/1.5 var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.example-scope button:hover:not(.is-on),
+.completion .example-scope button:hover:not(.is-on) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink);
 }
 
 .example-scope button.is-on,
-.completion .example-scope button.is-on {
-  background: var(--accent);
-  color: var(--ink-inverse);
+.completion .example-scope button.is-on,
+.completion .example-scope button.is-on:hover {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-strong);
   font-weight: 500;
 }
 
 .example-scope > .has-indicator button.is-on,
-.completion .example-scope > .has-indicator button.is-on {
+.completion .example-scope > .has-indicator button.is-on,
+.completion .example-scope > .has-indicator button.is-on:hover {
+  border-color: transparent;
   background: transparent;
+}
+
+.example-scope button:focus-visible,
+.completion .example-scope button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .example-scope-thumb {
   z-index: -1;
+  box-sizing: border-box;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: var(--accent);
+  background: var(--surface);
 }
 
 /* ---- Judgments tab: 判断ルール | 修正事例 ---- */
@@ -246,7 +266,6 @@
   color: var(--ink-muted);
   font-weight: 400;
   font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
 }
 
 .ledger-views-indicator {
@@ -445,7 +464,6 @@
 }
 
 .example-meta-date {
-  font-variant-numeric: tabular-nums;
 }
 
 .example-meta-actions {

@@ -13,6 +13,8 @@
 //   BRAGI_AUTHOR       what the person who decides is called in labels and in `decided_by`   default: 著者
 //   BRAGI_TASK_IDS     task id patterns an article may mention, regex sources separated by "|||"   default: none
 // The file may also hold "stageLabels": { "<stage>": "<label>" }; "{author}" in a label is replaced by the author name.
+// A top-level key this version does not know is ignored and named in `warnings`, so a file from a newer version stays usable.
+// A known key of the wrong type is refused.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -42,6 +44,16 @@ const scopeSchema = z.object({
 });
 export type Scope = z.infer<typeof scopeSchema>;
 
+// A choice of agent. The id is any string here: which ids can run is the editor's business, so a newer one does not make the
+// file unreadable.
+const providerSchema = z.object({
+  id: z.string().min(1),
+  bin: z.string().min(1).optional(),
+  model: z.string().min(1).nullable().optional(),
+  baseUrl: z.string().min(1).nullable().optional(),
+});
+export type ProviderChoice = z.infer<typeof providerSchema>;
+
 const fileSchema = z
   .object({
     vault: z.string().min(1),
@@ -57,14 +69,15 @@ const fileSchema = z
     layout: z.enum(['plain']),
     agent: z.enum(['claude', 'anthropic', 'hermes']),
     claudeBin: z.string().min(1),
+    provider: providerSchema,
+    distillProvider: providerSchema,
     scope: scopeSchema,
     // GitHub kind: finishing a draft also commits that one file (never pushes).
     git: z.object({ commit: z.boolean() }),
     // The desktop app's recently opened places. Only the editor reads it, entry by entry, so a damaged one cannot make this file unreadable.
     recentWorkspaces: z.unknown(),
   })
-  .partial()
-  .strict();
+  .partial();
 
 export class ConfigError extends Error {}
 
@@ -86,28 +99,40 @@ export type Settings = {
   layout: 'plain' | null;
   agent: 'claude' | 'anthropic' | 'hermes' | null;
   claudeBin: string | null;
+  provider: ProviderChoice | null;
+  /** Accepted so a file may hold it; nothing reads it yet. */
+  distillProvider: ProviderChoice | null;
   /** The articles the list shows; null shows every .md in the vault, as before this setting existed. */
   scope: Scope | null;
   git: { commit: boolean } | null;
+  /** What was ignored in the settings file. Names keys, never their values. */
+  warnings: string[];
 };
 
-function readFile(file: string | undefined): z.infer<typeof fileSchema> {
-  if (!file) return {};
+function readFile(file: string | undefined): { data: z.infer<typeof fileSchema>; warnings: string[] } {
+  if (!file) return { data: {}, warnings: [] };
   let raw: string;
   try {
     raw = readFileSync(file, 'utf8');
   } catch (e) {
     throw new ConfigError(`BRAGI_CONFIG ${file} cannot be read: ${(e as Error).message}`);
   }
-  const parsed = fileSchema.safeParse((() => { try { return JSON.parse(raw); } catch (e) { throw new ConfigError(`BRAGI_CONFIG ${file} is not JSON: ${(e as Error).message}`); } })());
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch (e) {
+    throw new ConfigError(`BRAGI_CONFIG ${file} is not JSON: ${(e as Error).message}`);
+  }
+  const parsed = fileSchema.safeParse(json);
   if (!parsed.success) throw new ConfigError(`BRAGI_CONFIG ${file}: ${parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}`);
-  return parsed.data;
+  const unknown = Object.keys(json as object).filter((key) => !Object.hasOwn(fileSchema.shape, key));
+  return { data: parsed.data, warnings: unknown.map((key) => `unknown setting ${JSON.stringify(key)} is ignored`) };
 }
 
 const abs = (vault: string | null, p: string): string | null => (path.isAbsolute(p) ? path.normalize(p) : vault ? path.join(vault, p) : null);
 
 export function loadSettings(env: Record<string, string | undefined> = process.env): Settings {
-  const file = readFile(env.BRAGI_CONFIG);
+  const { data: file, warnings } = readFile(env.BRAGI_CONFIG);
   const pick = <K extends keyof typeof file>(envName: string, key: K): (typeof file)[K] | string | undefined => env[envName] || file[key];
   const vaultRaw = (pick('BRAGI_VAULT', 'vault') as string | undefined) ?? null;
   const vault = vaultRaw ? path.resolve(vaultRaw) : null;
@@ -140,8 +165,11 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     layout: file.layout ?? null,
     agent: file.agent ?? null,
     claudeBin: file.claudeBin ?? null,
+    provider: file.provider ?? null,
+    distillProvider: file.distillProvider ?? null,
     scope: file.scope ?? null,
     git: file.git ?? null,
+    warnings,
   };
 }
 

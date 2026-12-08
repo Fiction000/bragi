@@ -162,26 +162,38 @@ for (const lang of ['ja', 'en'] as const) {
     test('the agent connection: register, see it registered, take it out; the file keeps what was not Bragi', async ({ page }) => {
       await start();
       const file = path.join(tmp, '.claude.json');
+      const cursorFile = path.join(tmp, '.cursor', 'mcp.json');
       await writeFile(file, JSON.stringify({ keep: 1, mcpServers: { other: { command: 'x' } } }));
+      await mkdir(path.dirname(cursorFile), { recursive: true });
+      await writeFile(cursorFile, JSON.stringify({ mcpServers: { other: { command: 'y' } } }));
       await page.goto(`${origin}/?lang=${lang}#/settings`);
-      const row = page.locator('li[data-client="claude-code"]'), desktop = page.locator('li[data-client="claude-desktop"]');
+      const row = page.locator('li[data-client="claude-code"]'), desktop = page.locator('li[data-client="claude-desktop"]'), cursor = page.locator('li[data-client="cursor"]');
       await expect(row).toBeVisible();
+      await expect(cursor).toBeVisible();
       await expect(row.getByTestId('registered-claude-code')).toHaveCount(0);
       await row.getByRole('button', { name: d['connect.register'] }).click();
       await expect(row.getByTestId('registered-claude-code')).toHaveText(d['settings.mcp.done']);
       await expect(row.getByRole('button', { name: d['settings.mcp.remove'] })).toBeVisible();
       await expect(desktop.getByRole('button', { name: d['connect.register'] })).toBeVisible();
       expect(Object.keys(JSON.parse(await readFile(file, 'utf8')).mcpServers)).toEqual(['other', 'bragi']);
+      await cursor.getByRole('button', { name: d['connect.register'] }).click();
+      await expect(cursor.getByTestId('registered-cursor')).toHaveText(d['settings.mcp.done']);
+      expect(Object.keys(JSON.parse(await readFile(cursorFile, 'utf8')).mcpServers)).toEqual(['other', 'bragi']);
       await page.reload();
       await expect(row.getByTestId('registered-claude-code')).toBeVisible();
+      await expect(cursor.getByTestId('registered-cursor')).toBeVisible();
       await row.getByRole('button', { name: d['settings.mcp.remove'] }).click();
       await expect(row.getByTestId('registered-claude-code')).toHaveCount(0);
       await expect(row.getByRole('button', { name: d['connect.register'] })).toBeVisible();
       expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ keep: 1, mcpServers: { other: { command: 'x' } } });
+      await cursor.getByRole('button', { name: d['settings.mcp.remove'] }).click();
+      await expect(cursor.getByTestId('registered-cursor')).toHaveCount(0);
+      expect(JSON.parse(await readFile(cursorFile, 'utf8'))).toEqual({ mcpServers: { other: { command: 'y' } } });
       // The old Connect address opens this same screen.
       await page.goto(`${origin}/?lang=${lang}#/connect`);
       await expect(page).toHaveURL(/#\/settings$/);
       await expect(page.locator('li[data-client="claude-code"]')).toHaveAttribute('data-state', 'absent');
+      await expect(page.locator('li[data-client="cursor"]')).toHaveAttribute('data-state', 'absent');
     });
 
     test('a settings file that cannot be read is shown as a problem, with no path', async ({ page }) => {
@@ -226,9 +238,11 @@ for (const lang of ['ja', 'en'] as const) {
       const other = lang === 'ja' ? 'English' : '日本語', otherDict = (lang === 'ja' ? en : ja) as Record<string, any>;
       const group = page.getByRole('radiogroup', { name: d['settings.lang.title'] });
       await expect(group.getByRole('radio', { name: lang === 'ja' ? '日本語' : 'English' })).toHaveAttribute('aria-checked', 'true');
-      // The chosen segment's fill is the thumb that glides between segments (the button's own fill gives way to it once measured).
+      // The chosen segment is framed by a gliding 1px ink-bordered surface tile (no black fill, since Settings has no primary CTA).
       await expect(group).toHaveClass(/has-indicator/);
-      await expect(group.locator('.settings-thumb')).toHaveCSS('background-color', 'rgb(28, 25, 22)');
+      await expect(group.locator('.settings-thumb')).toHaveCSS('background-color', 'rgb(251, 249, 244)');
+      await expect(group.locator('.settings-thumb')).toHaveCSS('border-top-color', 'rgb(28, 25, 22)');
+      await expect(group.locator('.settings-thumb')).toHaveCSS('border-top-width', '1px');
       await group.getByRole('radio', { name: other }).click();
       await expect(page.getByRole('heading', { level: 1, name: otherDict['settings.title'] })).toBeVisible();
       await expect(page).toHaveURL(/#\/settings$/);

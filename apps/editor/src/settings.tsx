@@ -11,7 +11,7 @@ import { buildAgentInstructionsPrompt } from './agent-prompt';
 import { copyTextToClipboard } from './clipboard';
 import { getTheme, setTheme, THEME_MODES, type ThemeMode } from './theme';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
-import { NAMES, reason as mcpReason, useMcpClients, type ClientId } from './connect';
+import { clientName, reason as mcpReason, useMcpClients } from './connect';
 import type { Scope } from './setup';
 import { useSlidingIndicator } from './view-transition';
 import { GitBadge, useWorkspaces, WorkspaceRows, type GitState } from './workspaces';
@@ -163,17 +163,19 @@ function McpRow() {
       const off = loading || busy !== null;
       return <li key={c.id} data-client={c.id} data-state={c.state}>
         <div className="settings-client-line">
-          <span className="settings-client-name">{NAMES[c.id as ClientId]}</span>
+          <span className="settings-client-name">{clientName(c)}</span>
           <span className="settings-client-actions">
             {c.state === 'current' && <><span className="settings-done" data-testid={`registered-${c.id}`}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>{t('settings.mcp.done')}</span>
               <button type="button" className="btn-quiet" disabled={off} onClick={() => void unregister(c.id)}>{t('settings.mcp.remove')}</button></>}
+            {c.state === 'unavailable' && <span className="settings-client-missing">{t('connect.state.unavailable')}</span>}
             {c.state === 'error' && <button type="button" className="btn-secondary" disabled={off} onClick={recheck}>{t('connect.recheck')}</button>}
             {(c.state === 'absent' || c.state === 'outdated') && <button type="button" className="btn-secondary" disabled={off || status.blocked !== null} onClick={() => void register(c.id)}>{t(busy === c.id ? 'connect.writing' : c.state === 'absent' ? 'connect.register' : 'connect.update')}</button>}
           </span>
         </div>
+        {c.state === 'unavailable' && <p className="settings-note">{t('connect.unavailable', { name: clientName(c) })}</p>}
         {c.state === 'outdated' && <p className="settings-note">{t('connect.outdated')}</p>}
         {note?.ok && <p className="settings-note" role="status">{note.text}</p>}
-        {c.state === 'error' && <p className="settings-problem" role="alert">{mcpReason(c.code, c.code ?? '')}</p>}
+        {c.state === 'error' && <p className="settings-problem" role="alert">{mcpReason(c.code, t('connect.err.cli'))}</p>}
         {note && !note.ok && note.text !== mcpReason(c.code, '') && <p className="settings-problem" role="alert">{note.text}</p>}
       </li>;
     })}</ul>

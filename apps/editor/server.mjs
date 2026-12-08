@@ -97,7 +97,7 @@ async function draftFiles(runDir, id, { create = false } = {}) {
   if (create) await fs.mkdir(dir, { recursive: true });
   const real = await realpathAllowMissing(dir);
   if (!inside(runDir, real)) throw new Error('Editor path outside run');
-  return { dir: real, markdown: path.join(real, 'nat-final.md'), notes: path.join(real, 'nat-notes.json'), suggestions: path.join(real, 'suggestions.json'), finished: path.join(real, 'finished.json') };
+  return { dir: real, markdown: path.join(real, 'nat-final.md'), notes: path.join(real, 'nat-notes.json'), suggestions: path.join(real, 'suggestions.json'), finished: path.join(real, 'finished.json'), split: path.join(real, 'nat-final.split.json') };
 }
 
 // Obsidian YAML front matter is metadata, not prose: keep it out of the editor and re-attach it byte-for-byte on write.
@@ -108,15 +108,36 @@ async function readSource(target) {
   return { raw, ...splitFront(raw) };
 }
 
+// nat-final.md is the front matter followed by the text. A text that starts with a line break would read back as part of
+// the front matter (and the front matter's revision would move with it), so where a read would cut the file elsewhere, the
+// cut is kept beside it, tied to the file's bytes.
+async function writeDraftText(files, front, body) {
+  const text = front + body;
+  if (splitFront(text).front === front) await fs.rm(files.split, { force: true });
+  else await atomicWrite(files.split, JSON.stringify({ front: front.length, sha256: createHash('sha256').update(text).digest('hex') }) + '\n');
+  await atomicWrite(files.markdown, text);
+}
+
+async function readDraftText(files) {
+  const text = await fs.readFile(files.markdown, 'utf8');
+  let cut = null;
+  try { cut = JSON.parse(await fs.readFile(files.split, 'utf8')); } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
+  if (Number.isInteger(cut?.front) && cut.front <= text.length && cut.sha256 === createHash('sha256').update(text).digest('hex')) {
+    const front = text.slice(0, cut.front);
+    if (front === '' || splitFront(front).front === front) return { front, body: text.slice(cut.front) };
+  }
+  return splitFront(text);
+}
+
 async function currentDraft(runDir, target) {
   const files = await draftFiles(runDir, target.id);
-  for (const file of [files.markdown, files.notes, files.suggestions, files.finished]) {
+  for (const file of [files.markdown, files.notes, files.suggestions, files.finished, files.split]) {
     try { if (!inside(runDir, await fs.realpath(file))) throw new Error('Draft path outside run'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
   const source = await readSource(target);
   let saved = null, notes = null;
-  try { saved = splitFront(await fs.readFile(files.markdown, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  try { saved = await readDraftText(files); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   try { notes = JSON.parse(await fs.readFile(files.notes, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   // A draft whose front matter alone was edited has nat-final.md (that front matter over the source text) but no notes.
   const state = { markdown: saved ? saved.body : source.body, notes: saved && notes ? notes : [] };
@@ -152,7 +173,7 @@ function validateSuggestions(suggestions) {
 }
 
 async function writeState(files, state, front = '', suggestions = []) {
-  await atomicWrite(files.markdown, front + state.markdown);
+  await writeDraftText(files, front, state.markdown);
   await atomicWrite(files.notes, JSON.stringify(state.notes, null, 2) + '\n');
   await atomicWrite(files.suggestions, JSON.stringify(suggestions, null, 2) + '\n');
 }
@@ -474,7 +495,7 @@ async function handleFrontmatter({ req, res, url, runDir, target, reviewOptions 
     catch (error) { if (error instanceof FrontmatterError) return response(res, error.status, { error: error.message }); throw error; }
     if (next !== draft.front) {
       const files = await draftFiles(runDir, target.id, { create: true });
-      await atomicWrite(files.markdown, next + draft.state.markdown);
+      await writeDraftText(files, next, draft.state.markdown);
     }
     return response(res, 200, await view({ ...draft, front: next }));
   });

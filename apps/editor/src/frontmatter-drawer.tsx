@@ -98,7 +98,7 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
           setSave('saved');
           return true;
         }
-        if (r.status === 409 && body?.error === 'Already finished') { setView(v => (v ? { ...v, finished: true } : v)); setSave('failed'); }
+        if (r.status === 409 && body?.error === 'Already finished') { if (viewRef.current) { viewRef.current = { ...viewRef.current, finished: true }; setView(viewRef.current); } setSave('failed'); }
         else setSave(r.status === 409 ? 'conflict' : 'failed');
       } catch { setSave('failed'); }
       return false;
@@ -149,7 +149,7 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
   const valuesOf = (key: string) => (values && Object.hasOwn(values, key) && Array.isArray(values[key]) ? values[key] : []);
 
   return <section className={`fm${open ? ' is-open' : ''}`} aria-label={t('fm.aria')} data-fm-state={save}>
-    <button type="button" className="fm-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { if (open) { if (!unwritten) void flush(); } else if (!view.workspace) void loadWorkspace(); setOpen(o => !o); setAdding(false); }}>
+    <button type="button" className="fm-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { if (open) { if (!unwritten && !inflight.current) void flush(); } else if (!view.workspace) void loadWorkspace(); setOpen(o => !o); setAdding(false); }}>
       <span className="fm-chevron" aria-hidden="true" />
       <span className="fm-title">{view.fields.length ? t('fm.summary', { n: view.fields.length }) : t(view.status === 'invalid' ? 'fm.summaryInvalid' : 'fm.add')}</span>
       {!open && chips.map(chip => <span key={chip} className="fm-chip">{chip}</span>)}

@@ -142,7 +142,7 @@ test('an open edit is closed when another article is opened, and the new block s
   await block.getByRole('button', { name: /元のテキストで直す/ }).click();
   await block.getByRole('textbox').fill('<details>書きかけ</details>');
   await page.getByRole('button', { name: /^駅そば ／/ }).click();
-  await page.getByRole('button', { name: /^別の記事 note/ }).click();
+  await page.getByRole('button', { name: /^別の記事 ノート/ }).click();
   await expect(editor(page)).toContainText('末尾の段落');
   await expect(page.locator('.protected-text')).toHaveCount(0);
   await expect(page.locator('.protected-block').first().locator('.protected-body')).toHaveText('<div>別のブロック</div>');

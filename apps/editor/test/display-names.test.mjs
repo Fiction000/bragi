@@ -71,6 +71,15 @@ test('sourceLabel maps known internal source IDs in ja and en and returns null f
   });
 });
 
+test('a real file name or path is never read as an internal source ID', () => {
+  for (const source of ['review.md', 'text.md', 'notes/review', 'notes\\text', 'sample.mdx#Q01', 'review (2).md']) {
+    assert.equal(sourceLabel(source), null, source);
+  }
+  assert.equal(sourceLabel('review'), 'レビュー');
+  assert.deepEqual(formatLedgerSource('review.md#Q03'), { label: '記録', anchor: 'Q03' });
+  assert.equal(formatProvenance({ meta: { draft: null, kind: 'phrasing', source: 'drafts/gone/v1/text.md' } }), '言い回し');
+});
+
 test('formatProvenance resolves article titles, localizes known IDs, and falls back safely for unknown IDs', () => {
   const proposal = (over = {}) => ({
     meta: { draft: null, kind: 'phrasing', source: 'text', ...over },

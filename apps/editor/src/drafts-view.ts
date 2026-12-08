@@ -2,8 +2,8 @@
 import { t, localeTag, getLang } from './i18n.ts';
 
 export type SortKey = 'updated' | 'name';
-/** all: every row. editing: work started in Bragi and not finished. finished: finalized. */
-export type StatusFilter = 'all' | 'editing' | 'finished';
+/** all: every row. writing: not finalized yet. finished: finalized. The same two groups the list's headings name. */
+export type StatusFilter = 'all' | 'writing' | 'finished';
 export type ListQuery = { text: string; folder: string | null; sort: SortKey; status: StatusFilter };
 export const EMPTY_QUERY: ListQuery = { text: '', folder: null, sort: 'updated', status: 'all' };
 
@@ -21,7 +21,7 @@ export function sortDrafts<T extends Listed>(drafts: readonly T[], sort: SortKey
   return [...drafts].sort(sort === 'updated' ? (a, b) => updatedMs(b) - updatedMs(a) || byName(a, b) : byName);
 }
 
-export const statusOf = (d: Listed): Exclude<StatusFilter, 'all'> | 'untouched' => (d.stage === 'finished' ? 'finished' : d.edited ? 'editing' : 'untouched');
+export const statusOf = (d: Listed): Exclude<StatusFilter, 'all'> => (d.stage === 'finished' ? 'finished' : 'writing');
 
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 
@@ -33,6 +33,13 @@ export function matches(d: Listed, q: ListQuery): boolean {
   if (!words.length) return true;
   const hay = fold(`${d.title}\n${d.folder ?? ''}\n${d.slug}`);
   return words.every(w => hay.includes(w));
+}
+
+/** How many rows each state holds under the current search and folder: the one count behind the head, the pills and the headings. */
+export function statusCounts(drafts: readonly Listed[], q: ListQuery): Record<Exclude<StatusFilter, 'all'>, number> {
+  const counts = { writing: 0, finished: 0 };
+  for (const d of drafts) if (matches(d, { ...q, status: 'all' })) counts[statusOf(d)]++;
+  return counts;
 }
 
 /**

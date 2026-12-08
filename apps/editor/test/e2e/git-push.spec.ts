@@ -144,8 +144,9 @@ test('edited article info and the writer’s commit message arrive at the remote
   await start(page, BRANCH, { [POST]: article('終電の設計') });
   const before = git(repo.root, repo.env, 'rev-parse', 'HEAD');
   const drawer = page.locator('.editor-shell .fm');
-  await drawer.locator('.fm-toggle').click();
-  await drawer.getByRole('textbox', { name: 'title' }).fill('終電の設計（改）');
+  // The placeholder line shown while the fields load is a span; wait for the button.
+  await drawer.locator('button.fm-toggle').click();
+  await drawer.getByRole('textbox', { name: 'タイトル' }).fill('終電の設計（改）');
   await page.getByText(d['commit.note.summary']).click();
   await page.getByRole('textbox', { name: d['commit.note.summary'] }).fill('題を直す');
   await finishButton(page).click();

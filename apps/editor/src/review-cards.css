@@ -1,10 +1,26 @@
 /* In-body review cards (Figma B-1a, B-1b, B-1d, Z suggestion card).
    From 1200px the cards stand in the right margin beside their paragraph; narrower, the same cards open under it. */
 
-/* The text moves left while a review is open, so the 336px card fits in the margin next to it. */
+/* From 1200px the page is fixed columns, review open or not, so the text never steps aside for a card: 684px of text,
+   40px, then the card column ending on the frame the masthead uses. --review-floor is the least room left of the text. */
 @media (min-width: 1200px) {
-  .review-layout.is-reviewing .editor-shell {
-    margin-left: max(var(--space-5), min(calc(50% - 462px), calc(100% - 1084px)));
+  .review-layout {
+    --review-floor: var(--space-5);
+  }
+
+  .review-layout .editor-shell {
+    margin-left: max(var(--review-floor), calc(100% - var(--frame-pad) - 1060px));
+  }
+
+  .review-layout .review-cluster {
+    width: min(336px, calc(100vw - var(--frame-pad) - var(--review-floor) - 724px));
+  }
+}
+
+/* Wide enough for 「いま効いている判断」 (judgments-rail.css): 216px, 40px, and 24px to the window edge. */
+@media (min-width: 1424px) {
+  .review-layout {
+    --review-floor: 280px;
   }
 }
 
@@ -246,9 +262,9 @@
   width: 28px;
   height: 16px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
-  background: var(--border);
+  background: var(--surface);
   cursor: pointer;
 }
 
@@ -259,20 +275,22 @@
 }
 
 .review-switch-track[aria-checked="true"] {
+  border-color: var(--accent);
   background: var(--accent);
 }
 
 .review-switch-thumb {
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 1px;
+  left: 1px;
   width: 12px;
   height: 12px;
   border-radius: 6px;
-  background: var(--surface);
+  background: var(--ink-muted);
 }
 
 .review-switch-track[aria-checked="true"] .review-switch-thumb {
+  background: var(--surface);
   transform: translateX(12px);
 }
 
@@ -503,7 +521,7 @@ button.review-pill:hover {
   background: var(--surface);
   box-shadow: none;
   color: var(--ink);
-  font: var(--text-sm)/1.7 var(--font-serif);
+  font: 400 var(--text-base)/1.75 var(--font-serif);
   resize: vertical;
 }
 

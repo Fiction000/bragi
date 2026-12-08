@@ -328,6 +328,8 @@
 .q-go {
   flex: none;
   align-self: center;
+  width: 1.2em;
+  text-align: center;
   color: var(--ink-muted);
   font: var(--text-base)/1 var(--font-sans);
   opacity: 0.4;

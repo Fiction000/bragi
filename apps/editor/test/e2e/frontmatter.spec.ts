@@ -73,14 +73,14 @@ test('closed by default; boolean, date, tags and text edits keep every other byt
   const toggle = fm.locator('.fm-toggle');
   await expect(toggle).toContainText('記事の情報（6 項目）');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(fm.locator('.fm-chip')).toHaveText(['下書き', 'topics 2']);
+  await expect(fm.locator('.fm-chip')).toHaveText(['下書き', 'トピック 2']);
   await expect(fm.locator('.fm-panel')).toBeHidden();
   // One quiet line: the text starts no more than one line lower.
   expect((await fm.boundingBox())!.height).toBeLessThanOrEqual(40);
 
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  const row = (key: string) => fm.locator('.fm-row').filter({ has: page.locator('dt', { hasText: new RegExp(`^${key}$`) }) });
+  const row = (key: string) => fm.locator(`.fm-row[data-key="${key}"]`);
   await expect(row('author')).toContainText('そのまま残します');
   await expect(row('author').locator('input, textarea, [role=switch]')).toHaveCount(0);
 
@@ -102,8 +102,8 @@ test('closed by default; boolean, date, tags and text edits keep every other byt
   await saved(page, async () => { await row('title').locator('input').fill('川沿いの帰り道（改）'); await row('title').locator('input').blur(); });
   await saved(page, async () => {
     await fm.getByRole('button', { name: '項目を足す' }).click();
-    await expect(fm.locator('.fm-suggest')).toContainText('description');
-    await fm.locator('.fm-suggest').getByRole('button', { name: 'description' }).click();
+    await expect(fm.locator('.fm-suggest')).toContainText('説明');
+    await fm.locator('.fm-suggest').getByRole('button', { name: '説明' }).click();
   });
   await expect(row('description').locator('input')).toHaveValue('');
 
@@ -195,7 +195,7 @@ for (const scheme of ['light', 'dark'] as const) {
       const fm = drawer(page);
       await expect(fm.locator('.fm-toggle')).toBeVisible();
       await page.screenshot({ path: path.join(EVIDENCE, `${viewport.width}-${scheme}-closed.png`) });
-      await fm.locator('.fm-toggle').click();
+      await fm.locator('button.fm-toggle').click();
       await fm.getByRole('button', { name: '項目を足す' }).click();
       await expect(fm.locator('.fm-suggest')).toBeVisible();
       await page.waitForTimeout(300);
@@ -212,7 +212,7 @@ for (const scheme of ['light', 'dark'] as const) {
 }
 
 // Round 2: what the merge gate found in the drawer's async state. Each test fails on 0279e2d.
-const rowOf = (page: Page, key: string) => drawer(page).locator('.fm-row').filter({ has: page.locator('dt', { hasText: new RegExp(`^${key}$`) }) });
+const rowOf = (page: Page, key: string) => drawer(page).locator(`.fm-row[data-key="${key}"]`);
 const isWrite = (url: URL) => url.pathname.endsWith('/frontmatter');
 const failWrites = (page: Page, times?: number) => page.route(isWrite, route => (route.request().method() === 'POST' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' }) : route.fallback()), { times });
 const openDrawer = async (page: Page) => {
@@ -291,10 +291,10 @@ test('a field whose last write failed can still be removed', async ({ page }) =>
   await expect.poll(() => posts.length).toBeGreaterThanOrEqual(2);
   await page.unroute(isWrite);
 
-  await saved(page, () => rowOf(page, 'date').getByRole('button', { name: 'date を外す' }).click());
+  await saved(page, () => rowOf(page, 'date').getByRole('button', { name: '日付 を外す' }).click());
   await expect(rowOf(page, 'date')).toHaveCount(0);
   // The title still waits to be written; the date it was sent with is gone, so only the title goes.
-  await saved(page, () => rowOf(page, 'title').getByRole('button', { name: 'title を外す' }).click());
+  await saved(page, () => rowOf(page, 'title').getByRole('button', { name: 'タイトル を外す' }).click());
   await expect(rowOf(page, 'title')).toHaveCount(0);
   expect(posts.filter(s => s !== 500)).toEqual([200, 200]);
   const front = await frontOf('post.md');
@@ -317,7 +317,7 @@ test('the workspace read that lands late keeps the edits made while it was on it
   release();
   await late;
   await drawer(page).getByRole('button', { name: '項目を足す' }).click();
-  await expect(drawer(page).locator('.fm-suggest')).toContainText('description');
+  await expect(drawer(page).locator('.fm-suggest')).toContainText('説明');
   await expect(rowOf(page, 'published').getByRole('switch')).toHaveAttribute('aria-checked', 'true');
   await expect(rowOf(page, 'title').locator('input')).toHaveValue('届く前に打った題');
   await saved(page, () => rowOf(page, 'title').locator('input').blur());
@@ -342,7 +342,7 @@ test('a tag field named like an Object method shows and takes tags', async ({ pa
   const fm = drawer(page);
   await openDrawer(page);
   await fm.getByRole('button', { name: '項目を足す' }).click();
-  await expect(fm.locator('.fm-suggest')).toContainText('topics');
+  await expect(fm.locator('.fm-suggest')).toContainText('トピック');
   await fm.getByRole('textbox', { name: '項目名' }).fill('constructor');
   await fm.getByRole('combobox', { name: '種類' }).selectOption('list');
   await saved(page, () => fm.getByRole('button', { name: '足す', exact: true }).click());
@@ -385,7 +385,7 @@ test('an add or a remove whose write failed stops the finish and is sent again b
   await failWrites(page);
   const fm = drawer(page);
   await fm.getByRole('button', { name: '項目を足す' }).click();
-  await fm.locator('.fm-suggest').getByRole('button', { name: 'description' }).click();
+  await fm.locator('.fm-suggest').getByRole('button', { name: '説明' }).click();
   await expect(fm).toHaveAttribute('data-fm-state', 'failed');
   await page.getByRole('button', { name: '直し終えた' }).first().click();
   await expect(fm).toHaveAttribute('data-fm-state', 'failed');
@@ -398,7 +398,7 @@ test('an add or a remove whose write failed stops the finish and is sent again b
   expect(await frontOf('post.md')).toContain('description: ""');
 
   await failWrites(page);
-  await rowOf(page, 'emoji').getByRole('button', { name: 'emoji を外す' }).click();
+  await rowOf(page, 'emoji').getByRole('button', { name: '絵文字 を外す' }).click();
   await expect(fm).toHaveAttribute('data-fm-state', 'failed');
   await page.getByRole('button', { name: '直し終えた' }).first().click();
   await expect(fm).toHaveAttribute('data-fm-state', 'failed');

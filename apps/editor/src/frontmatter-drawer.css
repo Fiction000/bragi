@@ -118,7 +118,7 @@
   padding-top: 5px;
   overflow-wrap: anywhere;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.6 var(--font-mono);
+  font: var(--text-xs)/1.6 var(--font-sans);
 }
 
 .fm-row dd {
@@ -194,9 +194,9 @@ textarea.fm-text {
   width: 28px;
   height: 16px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
-  background: var(--border);
+  background: var(--surface);
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out);
 }
@@ -208,6 +208,7 @@ textarea.fm-text {
 }
 
 .fm-switch-track[aria-checked="true"] {
+  border-color: var(--accent);
   background: var(--accent);
 }
 
@@ -218,16 +219,17 @@ textarea.fm-text {
 
 .fm-switch-thumb {
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 1px;
+  left: 1px;
   width: 12px;
   height: 12px;
   border-radius: 6px;
-  background: var(--surface);
+  background: var(--ink-muted);
   transition: transform var(--dur-mid) var(--ease-spring);
 }
 
 .fm-switch-track[aria-checked="true"] .fm-switch-thumb {
+  background: var(--surface);
   transform: translateX(12px);
 }
 
@@ -338,7 +340,7 @@ textarea.fm-text {
 .fm-foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2) var(--space-4);
   margin: var(--space-4) 0;
@@ -377,7 +379,8 @@ textarea.fm-text {
 }
 
 .fm-custom button:disabled {
-  opacity: 0.45;
+  border-color: var(--ink-faint);
+  color: var(--ink-faint);
   cursor: default;
 }
 
@@ -401,10 +404,6 @@ textarea.fm-text {
   gap: var(--space-2);
   margin: 0;
   color: var(--ink-muted);
-}
-
-.fm-suggest button {
-  font-family: var(--font-mono);
 }
 
 .fm-custom {
@@ -472,4 +471,18 @@ textarea.fm-text {
   color: var(--danger);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The finish screen: no card around the line, one rule above and one below. (.completion gives every button a frame.) */
+.completion .fm {
+  margin: 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+
+.completion .fm .fm-toggle {
+  padding: 0;
+  border: 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.4 var(--font-sans);
 }

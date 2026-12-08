@@ -18,6 +18,7 @@ import { FrontmatterError, frontRevision, inferWorkspaceSchema, parseFrontmatter
 import { listScoped } from './scope.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
 import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, applyWorkspace, distillForAgent, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
+import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
 import { distillFromEnv, hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
@@ -746,7 +747,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!setup) return response(res, 404, { error: 'Not found' });
         if (req.method === 'GET') {
           let saved = null;
-          try { saved = loadSettings().agent; } catch { /* the screen then asks with nothing chosen */ }
+          try { saved = resolveProviderSettings(loadSettings(), {}).agent; } catch { /* the screen then asks with nothing chosen */ }
           return response(res, 200, { needed: !dashboard, ...(await setupFacts()), ...(AGENTS.includes(saved) ? { agent: saved } : {}), ...(missingFolder ? { missingFolder } : {}), ...(settingsReset ? { settingsReset } : {}) });
         }
         if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
@@ -1000,6 +1001,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const option = name => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
   const port = Number(option('--port') ?? PORT);
+  normalizeAgentEnv();
   let started;
   if (args.includes('--desktop')) {
     // The desktop app: everything comes from the settings file (BRAGI_CONFIG), which the first-launch screen writes.
@@ -1019,6 +1021,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         writeFileSync(configFile, '{}\n', { flag: 'wx' });
         settings = loadSettings(); settingsReset = true;
       }
+      // On stdout: the desktop shell takes anything on stderr during startup as a failure to start.
+      const chosen = resolveProviderSettings(settings, {});
+      const unsupported = settings.provider && !chosen.agent ? [`provider ${JSON.stringify(settings.provider.id)} is not supported by this version, so no agent is chosen`] : [];
+      for (const warning of [...settings.warnings, ...unsupported]) process.stdout.write(`settings: ${warning}\n`);
       applyAgentSettings(settings);
       const common = { port, github: null, taskNotesDir: null, setup: { configFile }, distill: distillForAgent(), activityLog, settingsReset };
       // A saved folder that is gone leaves the settings file as it is: a drive mounted again opens as before on the next start.

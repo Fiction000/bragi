@@ -363,7 +363,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     inlineAbort.current?.abort();
     const pending = inlinePending.current;
     inlinePending.current = null;
-    if (pending) void fetch(`${apiBase}/api/edits/${pending.id}?target=${encodeURIComponent(pending.target)}`, { method: 'DELETE', keepalive: true }).catch(() => {});
+    if (pending) void fetch(`${apiBase}/api/edits/${pending.id}?target=${encodeURIComponent(pending.target)}`, { method: 'DELETE', headers: { 'content-type': 'application/json' }, keepalive: true }).catch(() => {});
   };
   const inlineGeneration = useRef(0);
   const asker = useAsk(apiBase);

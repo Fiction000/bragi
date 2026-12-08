@@ -84,7 +84,7 @@ export function useAsk(apiBase: string) {
     generation.current++; abort.current?.abort(); abort.current = undefined;
     const asked = pending.current;
     pending.current = null;
-    if (asked) void fetch(`${apiBase}/api/asks/${asked.id}?target=${encodeURIComponent(asked.draftId)}`, { method: 'DELETE', keepalive: true }).catch(() => {});
+    if (asked) void fetch(`${apiBase}/api/asks/${asked.id}?target=${encodeURIComponent(asked.draftId)}`, { method: 'DELETE', headers: { 'content-type': 'application/json' }, keepalive: true }).catch(() => {});
   };
   useEffect(() => () => stopWaiting(), []);
   const open = (draftId: string, target: AskTarget) => { stopWaiting(); setSession({ draftId, target, turns: [], input: '' }); };

@@ -443,3 +443,26 @@ test('a write that fails after the drawer is closed shows its error, on the clos
   await saved(page, () => fm.getByRole('button', { name: '再試行' }).click());
   expect(await frontOf('post.md')).toContain('title: "閉じる前の題"');
 });
+
+// Round 5: what the merge gate found on 4e9250c. Fails on 4e9250c.
+test('a multiline field added from the drawer is a text area, and its lines stay lines after a save and a reload', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(editorUrl('post.md'));
+  const fm = drawer(page);
+  await openDrawer(page);
+  await fm.getByRole('button', { name: '項目を足す' }).click();
+  await fm.getByRole('textbox', { name: '項目名' }).fill('summary');
+  await fm.getByRole('combobox', { name: '種類' }).selectOption('multiline');
+  await saved(page, () => fm.getByRole('button', { name: '足す', exact: true }).click());
+  expect(await frontOf('post.md')).toMatch(/\nsummary: \|-$/);
+  const area = rowOf(page, 'summary').locator('textarea');
+  await expect(area).toBeVisible();
+  await area.fill('一行目\n二行目');
+  await saved(page, () => area.blur());
+  expect(await frontOf('post.md')).toContain('summary: |-\n  一行目\n  二行目');
+
+  await page.reload();
+  await openDrawer(page);
+  await expect(rowOf(page, 'summary').locator('textarea')).toHaveValue('一行目\n二行目');
+  expect(errors).toEqual([]);
+});

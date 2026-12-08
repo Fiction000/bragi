@@ -418,3 +418,29 @@ test('random edits (seeded): every result splits the same way, reads back the in
     for (const key of Object.keys(before)) if (key !== field.key) assert.deepEqual(now[key], before[key], key);
   }
 });
+
+// Round 5: what the merge gate found on 4e9250c. Each test fails on 4e9250c.
+test('a multiline field added empty is written as a block scalar, reads back as multiline, and takes lines', () => {
+  for (const [front, eol] of [['---\ntitle: t\n---\n\n', '\n'], [crlf('---\ntitle: t\n---\n\n'), '\r\n'], ['', '\n']]) {
+    const added = patchFrontmatter(front, { add: [{ key: 'summary', kind: 'multiline', value: '' }] });
+    const field = parseFrontmatter(added).fields.find(f => f.key === 'summary');
+    assert.deepEqual([field.kind, field.value, field.editable], ['multiline', '', true], added);
+    const edited = patchFrontmatter(added, { set: { summary: 'line1\nline2' } });
+    assert.ok(edited.includes(`summary: |-${eol}  line1${eol}  line2${eol}`), JSON.stringify(edited));
+    const again = parseFrontmatter(edited).fields.find(f => f.key === 'summary');
+    assert.deepEqual([again.kind, again.value, again.editable], ['multiline', 'line1\nline2', true]);
+    assert.equal(patchFrontmatter(edited, { set: { summary: 'line1\nline2' } }), edited, 'the same text again changes nothing');
+    assert.equal(toJS(edited).title, front ? 't' : undefined);
+  }
+  const lines = patchFrontmatter('---\na: 1\n---\n', { add: [{ key: 'note', kind: 'multiline', value: 'x\ny' }] });
+  assert.equal(lines, '---\na: 1\nnote: |-\n  x\n  y\n---\n');
+  assert.equal(parseFrontmatter(lines).fields.find(f => f.key === 'note').kind, 'multiline');
+});
+
+test('an empty value with a comment after it is read-only, so the comment is never lost', () => {
+  const front = '---\nnote: # keep this\ntitle: t\n---\n';
+  const note = parseFrontmatter(front).fields.find(f => f.key === 'note');
+  assert.equal(note.editable, false);
+  assert.throws(() => patchFrontmatter(front, { set: { note: 'x' } }), { status: 409 });
+  assert.equal(parseFrontmatter('---\nnote:\n---\n').fields[0].editable, true);
+});

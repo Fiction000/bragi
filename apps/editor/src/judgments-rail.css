@@ -17,7 +17,6 @@
 .judgments-count {
   color: var(--ink-muted);
   font-weight: 400;
-  font-variant-numeric: tabular-nums;
 }
 
 .judgments-list {

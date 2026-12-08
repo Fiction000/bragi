@@ -36,7 +36,7 @@ export default function Shell({ current, counts, ledger, go }: { current: Tab | 
   return <nav className="shell-tabs" aria-label="Bragi" ref={indicated}>
     <BrandHome go={go} />
     {tabs.map(tab => <a key={tab.id} className={`shell-tab-${tab.id}${tab.id === 'settings' ? ' shell-settings' : ''}`} href={`/${tab.hash}`} aria-current={current === tab.id ? 'page' : undefined} data-indicator-on={current === tab.id || undefined} onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); go(tab.hash); }}>
-      {tab.id === 'settings' ? <><Gear /><span className="shell-label">{t(tab.label)}</span></> : t(tab.label)}{counts[tab.id] !== undefined && <span className="shell-count">{counts[tab.id]}</span>}
+      {tab.id === 'settings' ? <><Gear /><span className="shell-label">{t(tab.label)}</span></> : t(tab.label)}{counts[tab.id] !== undefined && <span className="shell-count figures">{counts[tab.id]}</span>}
     </a>)}
     <span className="slide-indicator is-underline shell-indicator" aria-hidden="true" />
   </nav>;

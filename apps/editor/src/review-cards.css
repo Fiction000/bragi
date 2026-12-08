@@ -111,12 +111,16 @@
 .review-card-category,
 .review-card-counter {
   color: var(--ink-muted);
-  font: var(--text-xs)/1 var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: 1;
+}
+
+.review-card-category {
+  font-family: var(--font-sans);
 }
 
 .review-card-counter {
   margin-left: auto;
-  font-variant-numeric: tabular-nums;
 }
 
 .ProseMirror .review-slot p {
@@ -370,8 +374,8 @@ button.review-pill:hover {
 .review-elapsed {
   margin-left: auto;
   color: var(--ink-muted);
-  font: var(--text-xs)/1 var(--font-sans);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  line-height: 1;
 }
 
 .review-progress-track {

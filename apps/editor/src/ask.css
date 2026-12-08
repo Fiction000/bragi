@@ -1,4 +1,4 @@
-/* Ask (Direction B): a flat surface with one hairline. No shadow, no accent band along any edge. */
+/* Ask (Direction B): one surface, one hairline, no accent band along any edge. Only the floating layouts cast a shadow. */
 .ask-card {
   box-sizing: border-box;
   z-index: 30;
@@ -18,11 +18,13 @@
 
 .ask-card.is-anchored {
   position: absolute;
+  box-shadow: var(--shadow-md);
 }
 
 /* Phones: a sheet along the bottom, full width, above the bottom bar and the home indicator. */
 .ask-card.is-sheet {
   position: fixed;
+  box-shadow: var(--shadow-md);
   inset: auto 0 calc(var(--writer-keyboard-inset, 0px) + var(--bragi-bottom-bar, 0px) + env(safe-area-inset-bottom));
   width: auto;
   max-height: 70dvh;

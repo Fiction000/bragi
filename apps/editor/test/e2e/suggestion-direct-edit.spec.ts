@@ -750,7 +750,7 @@ test('E14 pending, opened and no-longer-applicable proposals at 1440 and 390, li
     await openAt(page, PROPOSAL.length);
     await page.keyboard.type(' Mine');
     const third = page.locator('.ProseMirror p').nth(2);
-    const inside = await page.locator('.suggestion-deleted[data-proposal-quote]').last().evaluate(element => { const range = document.createRange(); range.setStart(element.firstChild!, 1); range.setEnd(element.firstChild!, 2); const rect = range.getBoundingClientRect(); return { x: rect.left + 1, y: rect.top + rect.height / 2 }; });
+    const inside = await page.locator('.suggestion-deleted[data-proposal-quote]').last().evaluate(element => { element.scrollIntoView({ block: 'center' }); const range = document.createRange(); range.setStart(element.firstChild!, 1); range.setEnd(element.firstChild!, 2); const rect = range.getBoundingClientRect(); return { x: rect.left + 1, y: rect.top + rect.height / 2 }; });
     await page.mouse.click(inside.x, inside.y);
     await page.keyboard.type('Z');
     await expect(third).toContainText('TZhe third line');

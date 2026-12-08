@@ -732,7 +732,7 @@ const en: Record<keyof typeof ja, Message> = {
   "dash.status.finished": "Finalized",
   "dash.more": "Show more ({n} left)",
   "dash.moreAll": "Show all",
-  "dash.hint.kicker": "Getting started",
+  "dash.hint.heading": "Getting started",
   "dash.hint.target": "“{title}”",
   "dash.hint.narrow": "Narrow the folders",
   "setup.stepOf": "{n} / 3",

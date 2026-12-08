@@ -729,7 +729,7 @@ export default {
   "dash.status.finished": "確定済み",
   "dash.more": "さらに表示（残り {n} 件）",
   "dash.moreAll": "すべて表示",
-  "dash.hint.kicker": "はじめに",
+  "dash.hint.heading": "はじめに",
   "dash.hint.target": "「{title}」",
   "dash.hint.narrow": "対象フォルダを絞る",
   "setup.stepOf": "{n} / 3",

@@ -439,7 +439,9 @@ test('race: closing while the answer is on its way drops it; focus returns to th
 test('race: closing while the question is still being started stops that run on the server, and the next question keeps its own', async ({ page }) => {
   const app = await setup();
   const deletes: string[] = [];
-  page.on('request', request => { if (request.method() === 'DELETE' && /\/api\/asks\//.test(request.url())) deletes.push(request.url()); });
+  page.on('response', response => {
+    if (response.request().method() === 'DELETE' && response.status() === 200 && /\/api\/asks\//.test(response.url())) deletes.push(response.url());
+  });
   // The server starts the first question, but its answer (the id to cancel) is held until the writer has moved on.
   let firstId = '', release = () => {};
   await page.route(/\/api\/asks$/, async route => {
@@ -623,9 +625,15 @@ test('race: a section question whose lookup is still on its way is dropped by Es
   });
   const askSection = async () => {
     const before = releases.length;
-    await mainEditor(page).locator('h2').hover();
+    const trigger = page.getByRole('button', { name: '節「橋の下」について尋ねる' });
+    // The heading hover listener attaches once /api/reviews/enabled resolves; nudge the pointer so each retry fires mousemove.
+    let attempt = 0;
+    await expect(async () => {
+      await mainEditor(page).locator('h2').hover({ position: { x: 8 + (attempt++ % 2) * 12, y: 8 } });
+      await expect(trigger).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 10_000 });
     hold = true;
-    await page.getByRole('button', { name: '節「橋の下」について尋ねる' }).click();
+    await trigger.click();
     await expect.poll(() => releases.length).toBe(before + 1);
   };
   const letGo = async () => { releases.splice(0).forEach(release => release()); await page.waitForTimeout(800); };

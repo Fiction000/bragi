@@ -58,6 +58,8 @@ function classify(node, hint) {
   if (node == null) return { kind: hint ?? 'string', value: hint === 'list' ? [] : hint === 'boolean' ? false : '', editable: true, empty: true };
   if (containsAlias(node) || hasProps(node)) return { kind: 'complex', editable: false, reason: 'anchor' };
   if (isScalar(node)) {
+    // `key: # note` has nowhere to put a value without moving the comment.
+    if (node.value === null && hasComments(node)) return { kind: 'complex', editable: false, reason: 'comment' };
     if (node.value === null) return { kind: hint ?? 'string', value: hint === 'list' ? [] : hint === 'boolean' ? false : '', editable: true, empty: true };
     if (node.type === 'BLOCK_LITERAL' || node.type === 'BLOCK_FOLDED') return { kind: 'multiline', value: String(node.value), editable: true };
     if (typeof node.value === 'boolean') return { kind: 'boolean', value: node.value, editable: true };
@@ -216,10 +218,12 @@ function replacement(text, pair, field, value, eol) {
 
 const keyIndent = (text, pair) => pair.key.range[0] - (text.lastIndexOf('\n', pair.key.range[0] - 1) + 1);
 
-function newValueText(value, eol) {
+// A multiline value is always a block scalar, an empty one too, so it reads back as multiline.
+function newValueText(value, eol, kind) {
   if (typeof value === 'boolean') return String(value);
   if (Array.isArray(value)) return `[${value.map(v => scalarText(v, { flow: true })).join(', ')}]`;
-  if (value.includes('\n')) return (blockFor(value, '|', '  ', eol) ?? JSON.stringify(value) + eol).slice(0, -eol.length);
+  if (kind === 'multiline' && value === '') return '|-';
+  if (kind === 'multiline' || value.includes('\n')) return (blockFor(value, '|', '  ', eol) ?? JSON.stringify(value) + eol).slice(0, -eol.length);
   return value === '' ? '""' : scalarText(value);
 }
 
@@ -288,7 +292,7 @@ export function patchFrontmatter(originalFront, changes = {}, { eolHint = '\n' }
   for (let i = 1; i < spans.length; i++) if (spans[i].end > spans[i - 1].start) throw new FrontmatterError('Overlapping changes', 409);
   for (const span of spans) text = text.slice(0, span.start) + span.text + text.slice(span.end);
   for (const item of additions) {
-    text += `${item.key}: ${newValueText(item.value, a.eol)}${a.eol}`;
+    text += `${item.key}: ${newValueText(item.value, a.eol, item.kind)}${a.eol}`;
   }
   const inner = text.endsWith(a.eol) ? text.slice(0, -a.eol.length) : text;
   const next = a.open + inner + a.close;

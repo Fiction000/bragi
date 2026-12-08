@@ -20,6 +20,7 @@ import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register
 import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, applyWorkspace, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
 import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
 import { resolveDistill } from './providers/registry.mjs';
+import { ACCOUNTS, brokerBackend, createSecretStore, desktopChannel, useSecrets } from './secrets.mjs';
 import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
@@ -753,7 +754,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (req.method === 'GET') {
           let saved = null;
           try { saved = resolveProviderSettings(loadSettings(), {}).agent; } catch { /* the screen then asks with nothing chosen */ }
-          return response(res, 200, { needed: !dashboard, ...(await setupFacts()), ...(AGENTS.includes(saved) ? { agent: saved } : {}), ...(missingFolder ? { missingFolder } : {}), ...(settingsReset ? { settingsReset } : {}) });
+          return response(res, 200, { needed: !dashboard, ...(await setupFacts({ secrets: setup.secrets })), ...(AGENTS.includes(saved) ? { agent: saved } : {}), ...(missingFolder ? { missingFolder } : {}), ...(settingsReset ? { settingsReset } : {}) });
         }
         if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
         if (dashboard || settingUp) return response(res, 409, { error: 'Already set up' });
@@ -761,7 +762,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         try {
           const body = await readBody(req);
           let done;
-          try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, scope: body?.scope, sample: body?.sample === true, home: setup.home, agent: body?.agent, apiKey: body?.apiKey, lang: body?.lang }); }
+          try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, scope: body?.scope, sample: body?.sample === true, home: setup.home, agent: body?.agent, apiKey: body?.apiKey, lang: body?.lang, secrets: setup.secrets }); }
           catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
           plainRoot = done.root;
           scope = done.scope; git = done.git;
@@ -804,13 +805,13 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!setup || (rawPath !== '/api/settings' && rawPath !== '/api/settings/agent')) return response(res, 404, { error: 'Not found' });
         if (req.method !== (rawPath === '/api/settings' ? 'GET' : 'POST')) return response(res, 405, { error: 'Method not allowed' });
         const env = setup.env ?? process.env;
-        const agentOptions = { env, keychain: setup.keychain, lookup: setup.lookup };
+        const agentOptions = { env, secrets: setup.secrets, lookup: setup.lookup };
         if (req.method === 'GET') return response(res, 200, await agentStatus(agentOptions));
         const body = await readBody(req);
         try {
           // The same queue as the range: both rewrite the one settings file.
           return await serializeScope(async () => {
-            const done = await (setup.applyAgent ?? applyAgent)({ configFile: setup.configFile, agent: body?.agent, apiKey: body?.apiKey, store: setup.storeKey, ...agentOptions });
+            const done = await (setup.applyAgent ?? applyAgent)({ configFile: setup.configFile, agent: body?.agent, apiKey: body?.apiKey, ...agentOptions });
             return response(res, 200, done);
           });
         } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
@@ -1029,6 +1030,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const unsupported = settings.provider && !chosen.agent ? [`provider ${JSON.stringify(settings.provider.id)} is not supported by this version, so no agent is chosen`] : [];
       for (const warning of [...settings.warnings, ...unsupported]) process.stdout.write(`settings: ${warning}\n`);
       applyAgentSettings(settings);
+      // Windows and Linux: the app's main process keeps the keys (safeStorage). The stored one is read now, so an agent
+      // resolved later has it at once.
+      const channel = process.platform === 'darwin' ? null : desktopChannel();
+      if (channel) {
+        const secrets = createSecretStore({ backend: brokerBackend(channel) });
+        useSecrets(secrets);
+        await secrets.get(ACCOUNTS.anthropic);
+      }
       const common = { port, github: null, taskNotesDir: null, setup: { configFile }, activityLog, settingsReset };
       // A saved folder that is gone leaves the settings file as it is: a drive mounted again opens as before on the next start.
       const missingFolder = settings.vault ? await savedFolderProblem(settings.vault) : null;

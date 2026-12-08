@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error a plain .mjs module without types
 import { createEditorServer } from '../../server.mjs';
+import { testSecrets } from '../fixtures/secret-store.mjs';
 import ja from '../../src/locales/ja.ts';
 
 const d = ja as Record<string, any>;
@@ -43,7 +44,7 @@ async function start() {
   await mkdir(path.dirname(configFile), { recursive: true });
   await writeFile(configFile, JSON.stringify({ layout: 'plain', vault: a, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', agent: 'claude', claudeBin: path.join(bin, 'claude'), author: 'Sam', lang: 'ja', scope }, null, 2) + '\n');
   const env = { PATH: bin, BRAGI_AGENT: 'claude' };
-  const setup = { configFile, home: tmp, env, keychain: () => null, storeKey: async () => true, lookup: { home: tmp, systemDirs: [] } };
+  const setup = { configFile, home: tmp, env, secrets: testSecrets(), lookup: { home: tmp, systemDirs: [] } };
   server = await createEditorServer({
     port: 0, desktopToken: null, webhookUrl: undefined, github: null, taskNotesDir: null, distill: null,
     draftsRoot: path.join(a, '.bragi', 'runs'), ledgerDir: path.join(a, '.bragi', 'ledger'), proposalsDir: path.join(a, '.bragi', 'proposals'),

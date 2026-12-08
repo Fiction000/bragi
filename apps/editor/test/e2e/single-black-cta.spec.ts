@@ -10,6 +10,7 @@ import path from 'node:path';
 import { createDecision, proposeDecision } from '@wle/core';
 // @ts-expect-error a plain .mjs module without types
 import { createEditorServer } from '../../server.mjs';
+import { testSecrets } from '../fixtures/secret-store.mjs';
 
 const ARTICLE = '# 終電の設計\n\n駅の時刻表を眺めていると、最後の行だけが妙に重く見える。\n\n終電の時刻は、始発から順に積み上げて決めるわけではないらしい。\n';
 const DISTILL_ANSWER = {
@@ -80,7 +81,7 @@ async function startFixture(): Promise<AppHandle> {
     scope,
   }));
   const env = { PATH: bin, APPDATA: path.join(tmp, 'AppData'), BRAGI_AGENT: 'claude' };
-  const setup = { configFile, home: tmp, env, keychain: () => null, storeKey: async () => true, lookup: { home: tmp, systemDirs: [] } };
+  const setup = { configFile, home: tmp, env, secrets: testSecrets(), lookup: { home: tmp, systemDirs: [] } };
 
   const server = await createEditorServer({
     port: 0,

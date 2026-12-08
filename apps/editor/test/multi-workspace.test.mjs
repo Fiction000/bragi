@@ -14,6 +14,7 @@ import path from 'node:path';
 import { loadSettings } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
 import { workspaceId } from '../workspaces.mjs';
+import { testSecrets } from './fixtures/secret-store.mjs';
 
 const CLAUDE = process.platform === 'win32' ? 'claude.cmd' : 'claude';
 const posixOnly = process.platform === 'win32' || process.getuid?.() === 0;
@@ -37,7 +38,7 @@ async function serve({ saved } = {}) {
   };
   const oldPath = process.env.PATH;
   process.env.PATH = env.PATH;
-  const setup = { configFile, home, env, keychain: () => null, storeKey: async () => true, lookup: { home, systemDirs: [] } };
+  const setup = { configFile, home, env, secrets: testSecrets(), lookup: { home, systemDirs: [] } };
   let server;
   const start = async (options = {}) => {
     server = await createEditorServer({ port: 0, github: null, taskNotesDir: null, distill: null, setup, ...options });

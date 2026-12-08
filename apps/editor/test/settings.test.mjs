@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
 import { mcpRegister, mcpStatus, mcpUnregister } from '../mcp-register.mjs';
+import { testSecrets } from './fixtures/secret-store.mjs';
 
 const CLAUDE = process.platform === 'win32' ? 'claude.cmd' : 'claude';
 const STAND_IN = 'stand-in-key-SECRETSECRETSECRETSECRET';
@@ -31,7 +32,7 @@ async function workspace(home, { withClaude = true, settings = {} } = {}) {
   await put(configFile, JSON.stringify({ layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', agent: 'claude', scope: { kind: 'folder', folders: [''] }, ...settings }));
   const env = { PATH: bin, APPDATA: path.join(home, 'AppData', 'Roaming'), BRAGI_AGENT: 'claude' };
   const stored = [];
-  const setup = { configFile, home, env, keychain: () => null, storeKey: async key => { stored.push(key); return true; } };
+  const setup = { configFile, home, env, secrets: testSecrets({ stored }) };
   const options = { draftsRoot: path.join(vault, '.bragi', 'runs'), ledgerDir: path.join(vault, '.bragi', 'ledger'), proposalsDir: path.join(vault, '.bragi', 'proposals'), plainRoot: vault, scope: { kind: 'folder', folders: [''] }, github: null, taskNotesDir: null, distill: null };
   return { vault, configFile, env, setup, stored, options };
 }
@@ -98,7 +99,9 @@ test('a key is replaced without choosing the agent again, and a key that is alre
       const NEXT = 'stand-in-key-OTHEROTHEROTHEROTHER';
       assert.equal((await post('/api/settings/agent', { agent: 'anthropic', apiKey: NEXT })).status, 200);
       assert.deepEqual(w.stored, [NEXT]);
-      assert.equal(w.env.BRAGI_ANTHROPIC_API_KEY, NEXT);
+      // The new key is used at once, from this process's memory: the environment is left as it was (I2).
+      assert.equal(w.setup.secrets.chosen('anthropic-api-key'), NEXT);
+      assert.equal(w.env.BRAGI_ANTHROPIC_API_KEY, STAND_IN);
     });
   });
 });
@@ -129,7 +132,7 @@ test('a bad key, a missing key, an unknown agent and a missing Claude Code are r
 test('a key that cannot be stored is reported without the key, and the agent is not switched', async () => {
   await withHome(async home => {
     const w = await workspace(home);
-    const failing = { ...w.setup, storeKey: async () => { throw Object.assign(new Error('Could not save the key to Keychain'), { status: 500, code: 'keychain' }); } };
+    const failing = { ...w.setup, secrets: testSecrets({ fail: Object.assign(new Error('Could not save the key to Keychain'), { status: 500, code: 'keychain' }) }) };
     await serve({ ...w.options, setup: failing }, async ({ post }) => {
       const answer = await post('/api/settings/agent', { agent: 'anthropic', apiKey: STAND_IN });
       assert.equal(answer.status, 500);
@@ -138,6 +141,7 @@ test('a key that cannot be stored is reported without the key, and the agent is 
       assert.ok(!text.includes('SECRET'), text);
       assert.equal((await json(w.configFile)).agent, 'claude');
       assert.equal(w.env.BRAGI_ANTHROPIC_API_KEY, undefined);
+      assert.equal(failing.secrets.peek('anthropic-api-key'), null);
     });
   });
 });

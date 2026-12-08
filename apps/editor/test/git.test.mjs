@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
 import { slugFor } from '../plain.mjs';
-import { detectGit, commitFile } from '../git.mjs';
+import { detectGit, commitFile, githubRepo, gitStatusSummary } from '../git.mjs';
 
 const runKey = rel => Buffer.from(rel, 'utf8').toString('base64url');
 const isolated = tmp => ({ ...process.env, HOME: tmp, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
@@ -111,6 +111,60 @@ test('commitFile reports a failure with its reason instead of throwing', async (
     const merging = await commitFile(root, 'content/posts/終電の設計.md', { env });
     assert.equal(merging.committed, false, 'a half-finished merge refuses a partial commit, and says so');
   } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('gitStatusSummary says the branch and how many commits the upstream does not have', async () => {
+  const { tmp, env, root } = await repo();
+  try {
+    assert.deepEqual(await gitStatusSummary(root, { env }), { branch: 'main', detached: false, hasUpstream: true, ahead: 0, remoteUrl: null });
+    for (const n of [1, 2]) git(root, env, 'commit', '--allow-empty', '-m', `local ${n}`);
+    assert.equal((await gitStatusSummary(root, { env })).ahead, 2);
+    assert.equal((await gitStatusSummary(path.join(root, 'content', 'posts'), { env })).branch, 'main', 'a folder inside a clone belongs to it');
+    git(root, env, 'checkout', '-q', '-b', 'feat/new');
+    assert.deepEqual(await gitStatusSummary(root, { env }), { branch: 'feat/new', detached: false, hasUpstream: false, ahead: null, remoteUrl: null });
+    git(root, env, 'checkout', '-q', '--detach');
+    assert.deepEqual(await gitStatusSummary(root, { env }), { branch: null, detached: true, hasUpstream: false, ahead: null, remoteUrl: null });
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('gitStatusSummary is quiet about an empty repository, a folder outside git and a missing git', async () => {
+  const { tmp, env, root } = await repo();
+  try {
+    const empty = path.join(tmp, 'empty'), plain = path.join(tmp, 'plain');
+    execFileSync('git', ['init', '-q', '-b', 'main', empty], { env });
+    await mkdir(plain);
+    assert.deepEqual(await gitStatusSummary(empty, { env }), { branch: 'main', detached: false, hasUpstream: false, ahead: null, remoteUrl: null });
+    assert.equal(await gitStatusSummary(plain, { env }), null);
+    assert.equal(await gitStatusSummary(path.join(tmp, 'nowhere'), { env }), null);
+    assert.equal(await gitStatusSummary(root, { env: { ...env, PATH: path.join(tmp, 'nowhere') } }), null);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('gitStatusSummary only reads what is on this disk: no command that could reach a remote', async () => {
+  const { tmp, env, root } = await repo();
+  try {
+    git(root, env, 'remote', 'set-url', 'origin', 'https://writer:not-a-real-token@github.com/someone/blog.git');
+    git(root, env, 'commit', '--allow-empty', '-m', 'local');
+    const trace = path.join(tmp, 'trace.log');
+    const summary = await gitStatusSummary(root, { env: { ...env, GIT_TRACE: trace } });
+    assert.deepEqual(summary, { branch: 'main', detached: false, hasUpstream: true, ahead: 1, remoteUrl: 'someone/blog' });
+    assert.doesNotMatch(JSON.stringify(summary), /writer|not-a-real-token/);
+    const ran = (await readFile(trace, 'utf8')).split('\n').flatMap(line => /trace: (?:built-in|run_command|exec): (.*)$/.exec(line)?.[1] ?? []);
+    assert.ok(ran.length >= 4, `the trace lists the commands: ${ran.join(' | ')}`);
+    for (const command of ran) assert.match(command, /^git (rev-parse|symbolic-ref|rev-list|remote get-url) /, command);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('only owner/repo of a github.com address comes out, whatever else the address carries', () => {
+  for (const url of [
+    'https://github.com/owner/repo', 'https://github.com/owner/repo.git', 'https://github.com/owner/repo/', 'https://user@github.com/owner/repo.git',
+    'https://x-access:placeholder@github.com/owner/repo.git', 'ssh://git@github.com:22/owner/repo.git', 'git@github.com:owner/repo.git', 'github.com:owner/repo',
+  ]) assert.equal(githubRepo(url), 'owner/repo', url);
+  assert.equal(githubRepo('git@github.com:owner/repo.name.git'), 'owner/repo.name');
+  for (const url of [
+    'https://gitlab.com/owner/repo.git', 'https://github.com.evil.example/owner/repo', 'https://evil.example/github.com/owner/repo', 'https://evil.example?@github.com/owner/repo',
+    'https://github.com/owner', 'https://github.com/owner/repo/extra', 'https://github.com/owner/repo?token=x', 'https://github.com/owner/..', '/srv/git/remote.git', 'file:///tmp/remote.git', '',
+  ]) assert.equal(githubRepo(url), null, url);
 });
 
 async function serveRepo({ identity = true } = {}) {

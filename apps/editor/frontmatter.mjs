@@ -7,6 +7,7 @@ import path from 'node:path';
 import { isAlias, isMap, isPair, isScalar, isSeq, parseDocument } from 'yaml';
 
 const FRONT = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n)+/;
+const FRONT_HEAD = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 // A key starts with a letter, digit or underscore, so it can never begin a list item or a `---` line.
 const SAFE_KEY = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
 export const safeKey = key => typeof key === 'string' && SAFE_KEY.test(key) && key !== '__proto__';
@@ -22,6 +23,31 @@ export class FrontmatterError extends Error {
 export function splitFrontmatter(text) {
   const m = FRONT.exec(text);
   return m ? { front: m[0], body: text.slice(m[0].length) } : { front: '', body: text };
+}
+
+/**
+ * Extracts a normalized non-empty string `title` from leading YAML front matter together with the remaining body,
+ * so callers parse and strip the front matter block once.
+ */
+export function extractFrontmatterTitle(text) {
+  const raw = typeof text === 'string' ? text : '';
+  const clean = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+  if (!clean.startsWith('---')) return { title: null, body: clean };
+  const m = FRONT_HEAD.exec(clean);
+  if (!m) return { title: null, body: clean };
+  const inner = m[1] ?? '';
+  const body = clean.slice(m[0].length);
+  if (!inner.trim()) return { title: null, body };
+  let doc;
+  try { doc = parseDocument(inner + '\n', { uniqueKeys: true, prettyErrors: false }); }
+  catch { return { title: null, body }; }
+  if (doc.errors.length || !isMap(doc.contents)) return { title: null, body };
+  const pair = doc.contents.items.find(item => isPair(item) && isScalar(item.key) && item.key.value === 'title');
+  if (!pair) return { title: null, body };
+  const node = isAlias(pair.value) ? pair.value.resolve(doc) : pair.value;
+  if (!isScalar(node) || typeof node.value !== 'string') return { title: null, body };
+  const title = node.value.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+  return { title: title || null, body };
 }
 
 export const frontRevision = front => createHash('sha256').update(front).digest('hex').slice(0, 16);

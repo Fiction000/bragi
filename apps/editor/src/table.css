@@ -1,21 +1,157 @@
 /* Tables sit in the text column; a wide one scrolls inside its own wrapper. Rules only under the header and
    between rows: no frame and no band across the top. A column's alignment arrives as the cell's inline text-align. */
-.ProseMirror .tableWrapper{max-width:100%;overflow-x:auto;margin:0 0 30px}
-.ProseMirror table{width:100%;border-collapse:collapse;font:15px/1.7 var(--font-sans)}
-.ProseMirror th,.ProseMirror td{min-width:6em;padding:8px 12px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:break-word}
-.ProseMirror th{font-weight:500;color:var(--ink-strong);border-bottom-color:var(--ink-muted)}
-.ProseMirror th p,.ProseMirror td p{margin:0}
-.ProseMirror .selectedCell{background:var(--accent-soft)}
+@property --table-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --table-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.ProseMirror .tableWrapper {
+  --table-fade-size: 28px;
+  --table-fade-start: 0px;
+  --table-fade-end: 0px;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0 0 30px;
+  scroll-padding-inline: var(--table-fade-size);
+  mask:
+    linear-gradient(var(--paper), var(--paper)) no-clip subtract,
+    linear-gradient(to right, var(--paper), transparent) 0 0 / var(--table-fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, var(--paper)) 100% 0 / var(--table-fade-end) 100% no-repeat no-clip;
+  animation: table-reveal-fade-start linear both, table-hide-fade-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--table-fade-size), calc(100% - var(--table-fade-size)) 100%;
+}
+
+@keyframes table-reveal-fade-start {
+  to {
+    --table-fade-start: var(--table-fade-size);
+  }
+}
+
+@keyframes table-hide-fade-end {
+  from {
+    --table-fade-end: var(--table-fade-size);
+  }
+}
+
+@supports not (animation-timeline: scroll()) {
+  .ProseMirror .tableWrapper {
+    mask: none;
+    animation: none;
+    background:
+      linear-gradient(to right, var(--paper) 30%, transparent) left / 2.5rem 100% no-repeat local,
+      linear-gradient(to left, var(--paper) 30%, transparent) right / 2.5rem 100% no-repeat local,
+      linear-gradient(to right, var(--sunken), transparent) left / 1.25rem 100% no-repeat scroll,
+      linear-gradient(to left, var(--sunken), transparent) right / 1.25rem 100% no-repeat scroll;
+  }
+}
+
+.ProseMirror table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 15px/1.7 var(--font-sans);
+}
+
+.ProseMirror th,
+.ProseMirror td {
+  min-width: 8em;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+/* Scale cell minimum width by column count so 3-column tables stay compact at 390px while 4+ column tables
+   keep numeric units ("3 時間 10 分", "1,200 円") unbroken and scroll cleanly inside the wrapper. */
+.ProseMirror table:has(tr:first-child > :nth-child(3)) th,
+.ProseMirror table:has(tr:first-child > :nth-child(3)) td {
+  min-width: 7em;
+}
+
+.ProseMirror table:has(tr:first-child > :nth-child(4)) th,
+.ProseMirror table:has(tr:first-child > :nth-child(4)) td {
+  min-width: 8em;
+}
+
+.ProseMirror table:has(tr:first-child > :nth-child(5)) th,
+.ProseMirror table:has(tr:first-child > :nth-child(5)) td {
+  min-width: 7.5em;
+}
+
+.ProseMirror th {
+  font-weight: 500;
+  color: var(--ink-strong);
+  border-bottom-color: var(--ink-muted);
+}
+
+.ProseMirror th p,
+.ProseMirror td p {
+  margin: 0;
+}
+
+.ProseMirror .selectedCell {
+  background: var(--accent-soft);
+}
+
 /* The wrapper scrolls, which clips the margin mark drawn outside it, so a changed table draws the same 2px rule as
    two shadows: the brass rule, and the page colour between it and the table. */
-.ProseMirror .tableWrapper[data-changed="true"]::before{content:none}
-.ProseMirror .tableWrapper[data-changed="true"]{box-shadow:-16px 0 0 var(--paper),-18px 0 0 var(--accent-mark)}
-@media (max-width: 700px){.ProseMirror .tableWrapper[data-changed="true"]{box-shadow:-10px 0 0 var(--paper),-12px 0 0 var(--accent-mark)}}
+.ProseMirror .tableWrapper[data-changed="true"]::before {
+  content: none;
+}
+
+.ProseMirror .tableWrapper[data-changed="true"] {
+  box-shadow: -16px 0 0 var(--paper), -18px 0 0 var(--accent-mark);
+}
+
+@media (max-width: 700px) {
+  .ProseMirror .tableWrapper[data-changed="true"] {
+    box-shadow: -10px 0 0 var(--paper), -12px 0 0 var(--accent-mark);
+  }
+}
 
 /* Row and column tools while the caret is in a table: beside the caret on a desktop, above the keyboard bar on a phone. */
-.writer-table-tools.mobile{display:none}
-@media (max-width: 759px) and (pointer: coarse){
-  .writer-table-tools.mobile{position:fixed;z-index:20;left:0;right:0;bottom:calc(56px + var(--writer-keyboard-inset, 0px) + var(--bragi-bottom-bar, 0px) + env(safe-area-inset-bottom));height:44px;display:flex;align-items:center;justify-content:space-around;background:var(--paper);border-top:1px solid var(--border);padding:0 var(--space-1)}
-  .writer-table-tools.mobile button{flex:1;min-width:44px;height:44px;border:0;background:transparent;color:var(--ink);padding:0 var(--space-1);font:var(--text-xs) var(--font-sans);white-space:nowrap}
-  .writer-table-tools.mobile button:disabled{opacity:.4}
+.writer-table-tools.mobile {
+  display: none;
+}
+
+@media (max-width: 759px) and (pointer: coarse) {
+  .writer-table-tools.mobile {
+    position: fixed;
+    z-index: 20;
+    left: 0;
+    right: 0;
+    bottom: calc(56px + var(--writer-keyboard-inset, 0px) + var(--bragi-bottom-bar, 0px) + env(safe-area-inset-bottom));
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    background: var(--paper);
+    border-top: 1px solid var(--border);
+    padding: 0 var(--space-1);
+  }
+
+  .writer-table-tools.mobile button {
+    flex: 1;
+    min-width: 44px;
+    height: 44px;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    padding: 0 var(--space-1);
+    font: var(--text-xs) var(--font-sans);
+    white-space: nowrap;
+  }
+
+  .writer-table-tools.mobile button:disabled {
+    opacity: 0.4;
+  }
 }

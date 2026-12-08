@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { validateLinkUrl } from './link-url.mjs';
 import { canMutateAt } from './mutation-guard.mjs';
 import { isImeComposing } from './ime.mjs';
+import { computeSelectionToolbarPosition } from './toolbar-position.mjs';
 import { t, type MessageKey } from './i18n';
 import './toolbar.css';
 
@@ -36,6 +37,18 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
   const [url, setUrl] = useState('');
   const [badUrl, setBadUrl] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0 });
+  const [selectionAnchor, setSelectionAnchor] = useState({
+    anchorX: 0,
+    anchorTop: 0,
+    anchorBottom: 0,
+    anchorStartBottom: 0,
+    safeTop: 8,
+    headingBottom: null as number | null,
+    viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1024,
+    viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 768,
+  });
+  const [toolbarSize, setToolbarSize] = useState({ width: 0, height: 0 });
+  const selectionToolsRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const rangeRef = useRef<{ from: number; to: number } | null>(null);
@@ -53,26 +66,107 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     return box ? { left: box.left, top: box.top - 6, transform: 'translateY(-100%)' } : { left: position.left, top: position.top + 4 };
   };
   const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 759px) and (pointer: coarse)').matches);
+  const showSelectionTools = !mobile && hasSelection && focused && !suspended;
+
+  const measureToolbar = useCallback(() => {
+    const el = selectionToolsRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 && rect.height <= 0) return;
+    setToolbarSize(prev => (Math.abs(prev.width - rect.width) > 0.5 || Math.abs(prev.height - rect.height) > 0.5
+      ? { width: rect.width, height: rect.height }
+      : prev));
+  }, []);
 
   const updatePosition = useCallback(() => {
     if (editor.isDestroyed) return;
     const { from, to, empty } = editor.state.selection;
     const coords = editor.view.coordsAtPos(empty ? from : Math.min(to, from + 1));
-    setPosition({ left: Math.max(8, Math.min((coords.left + coords.right) / 2, window.innerWidth - 8)), top: coords.top });
-  }, [editor]);
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    setPosition({ left: Math.max(8, Math.min((coords.left + coords.right) / 2, viewportWidth - 8)), top: coords.top });
+
+    let anchorX = (coords.left + coords.right) / 2;
+    let anchorTop = coords.top;
+    let anchorStartBottom = coords.bottom;
+    let anchorBottom = coords.bottom;
+    if (!empty) {
+      try {
+        const first = editor.view.coordsAtPos(from, 1);
+        const last = editor.view.coordsAtPos(to, -1);
+        anchorTop = Math.min(coords.top, first.top);
+        anchorStartBottom = Math.max(coords.bottom, first.bottom);
+        anchorBottom = Math.max(anchorStartBottom, last.bottom);
+        anchorX = Math.abs(first.top - last.top) < 4 && last.right > first.left
+          ? (first.left + last.right) / 2
+          : (first.left + first.right) / 2;
+      } catch {
+        // Keep fallback start coordinates when a non-text selection cannot resolve side offsets.
+      }
+    }
+
+    const topBar = document.querySelector<HTMLElement>('header.top');
+    const topBarRect = topBar?.getBoundingClientRect();
+    const safeTop = topBarRect && topBarRect.height > 0 && topBarRect.top <= 1 && topBarRect.bottom > 0
+      ? topBarRect.bottom + 8
+      : 8;
+
+    let headingBottom: number | null = null;
+    try {
+      const { node } = editor.view.domAtPos(from);
+      const anchorEl = node instanceof Element ? node : node.parentElement;
+      const activeHeading = anchorEl?.closest('h1, h2, h3');
+      for (const heading of editor.view.dom.querySelectorAll('h1, h2, h3')) {
+        if (heading === activeHeading) continue;
+        const rect = heading.getBoundingClientRect();
+        if (rect.height <= 0 || rect.bottom > anchorTop + 2) continue;
+        if (headingBottom === null || rect.bottom > headingBottom) headingBottom = rect.bottom;
+      }
+    } catch {
+      // Ignore transient DOM resolution errors during document swaps.
+    }
+
+    setSelectionAnchor({ anchorX, anchorTop, anchorBottom, anchorStartBottom, safeTop, headingBottom, viewportWidth, viewportHeight });
+    measureToolbar();
+  }, [editor, measureToolbar]);
+
+  useLayoutEffect(() => {
+    if (!showSelectionTools) return;
+    updatePosition();
+    const el = selectionToolsRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => updatePosition());
+    observer.observe(el);
+    observer.observe(editor.view.dom);
+    const shell = editor.view.dom.closest('.editor-shell');
+    if (shell) observer.observe(shell);
+    if (document.body) observer.observe(document.body);
+    return () => observer.disconnect();
+  }, [editor, showSelectionTools, updatePosition]);
+
+  const selectionToolsPos = computeSelectionToolbarPosition({
+    ...selectionAnchor,
+    toolbarWidth: toolbarSize.width,
+    toolbarHeight: toolbarSize.height,
+  });
 
   useEffect(() => {
-    const update = () => updatePosition();
+    let alive = true;
+    const update = () => { if (alive) updatePosition(); };
     editor.on('selectionUpdate', update); editor.on('transaction', update);
     window.addEventListener('scroll', update, true);
     window.addEventListener('resize', update);
     window.visualViewport?.addEventListener('scroll', update);
     window.visualViewport?.addEventListener('resize', update);
+    document.fonts?.addEventListener?.('loadingdone', update);
+    void document.fonts?.ready.then(update);
     updatePosition();
     return () => {
+      alive = false;
       editor.off('selectionUpdate', update); editor.off('transaction', update);
       window.removeEventListener('scroll', update, true); window.removeEventListener('resize', update);
       window.visualViewport?.removeEventListener('scroll', update); window.visualViewport?.removeEventListener('resize', update);
+      document.fonts?.removeEventListener?.('loadingdone', update);
     };
   }, [editor, updatePosition]);
 
@@ -232,7 +326,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
 
   return <>
     <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden data-testid="image-file-input" onChange={event => { const files = [...(event.target.files ?? [])]; const pos = imagePos.current; event.target.value = ''; imagePos.current = null; if (files.length && pos !== null) onImageFiles(files, pos); }} />
-    {!mobile && hasSelection && focused && !suspended && <div className="writer-selection-tools" style={{ left: position.left, top: position.top + 4 }} role="toolbar" aria-label={t('toolbar.format')}>
+    {showSelectionTools && <div ref={selectionToolsRef} className="writer-selection-tools" data-placement={selectionToolsPos.placement} style={{ left: selectionToolsPos.left, top: selectionToolsPos.top }} role="toolbar" aria-label={t('toolbar.format')}>
       <select aria-label={t('toolbar.blockType')} value={editor.isActive('heading', { level: 3 }) ? 'h3' : editor.isActive('heading', { level: 2 }) ? 'h2' : 'p'} disabled={!canFormat} onChange={event => mutateSelection(() => event.target.value === 'p' ? editor.chain().focus().setParagraph().run() : editor.chain().focus().toggleHeading({ level: Number(event.target.value.slice(1)) as 2 | 3 }).run())}>
         <option value="p">{t('toolbar.body')}</option><option value="h2">{t('toolbar.h2')}</option><option value="h3">{t('toolbar.h3')}</option>
       </select>

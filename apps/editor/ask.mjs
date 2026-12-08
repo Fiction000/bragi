@@ -3,7 +3,8 @@
 // refuses to start when handed a writer, so a later edit cannot quietly wire one in. Asks live in memory only.
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { agentFromEnv, unfence } from './agent.mjs';
+import { resolveAgent } from './providers/registry.mjs';
+import { unfence } from './unfence.mjs';
 import { runFailure } from './providers/errors.mjs';
 import { withJudgments } from './brief.mjs';
 import { reviewSections } from './review.mjs';
@@ -157,7 +158,7 @@ export async function handleAskApi(deps) {
   if (unknown.length) throw new TypeError(`handleAskApi takes read-only dependencies only (got ${unknown.join(', ')})`);
   const { req, res, apiPath, runDir, targets, currentDraft, readBody, send, briefFor = async () => ({ count: 0, text: '' }), readImage = async () => null, store = defaultStore } = deps;
   if (!apiPath.startsWith('/api/asks')) return false;
-  const agent = agentFromEnv();
+  const agent = resolveAgent();
   if (req.method === 'GET' && apiPath === '/api/asks/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
   if (!agent) return send(res, 503, { error: 'Agent API is not configured' });
   if (req.method === 'POST' && apiPath === '/api/asks') {
@@ -189,14 +190,24 @@ export async function handleAskApi(deps) {
     }
     // The thread is kept only once the agent has the question.
     (store.thread(threadId, owner) ?? store.openThread(owner, threadId)).at = store.now();
-    Object.assign(ask, { runId: launched.runId, status: launched.status });
+    // Closed while the agent was being reached: stop the run as soon as there is one.
+    if (ask.result) await agent.cancel(launched.runId).catch(() => {});
+    else Object.assign(ask, { runId: launched.runId, status: launched.status });
     return send(res, 202, { id, thread: threadId, status: launched.status, ...(scope.kind === 'image' ? { imageAttached: Boolean(picture) } : {}) });
   }
   const match = apiPath.match(/^\/api\/asks\/([a-f0-9]{32})$/);
+  const ask = match ? store.get(match[1]) : null;
+  if (match && (!ask || ask.runDir !== runDir || new URL(req.url, 'http://localhost').searchParams.get('target') !== ask.targetId)) return send(res, 404, { error: 'Question not found' });
+  // The card was closed, a new question opened or the draft switched: the answer on its way is not wanted, so it is stopped.
+  if (req.method === 'DELETE' && match) {
+    if (!ask.result) {
+      ask.status = 'cancelled';
+      ask.result = { status: 'failed', error: '質問に失敗しました', errorCode: 'cancelled' };
+      if (ask.runId) await agent.cancel(ask.runId).catch(() => {});
+    }
+    return send(res, 200, { status: ask.status });
+  }
   if (req.method === 'GET' && match) {
-    const ask = store.get(match[1]);
-    const targetId = new URL(req.url, 'http://localhost').searchParams.get('target');
-    if (!ask || ask.runDir !== runDir || targetId !== ask.targetId) return send(res, 404, { error: 'Question not found' });
     if (ask.result) return send(res, 200, ask.result);
     if (!ask.runId) return send(res, 200, { status: 'queued' });
     const run = await agent.get(ask.runId);

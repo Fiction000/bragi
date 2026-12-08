@@ -356,6 +356,15 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const [inlineBusy, setInlineBusy] = useState(false);
   const inlineBusyRef = useRef(false);
   const inlineAbort = useRef<AbortController | undefined>(undefined);
+  // The ⌘K request the agent is working on, so a cancel stops it on the server as well.
+  const inlinePending = useRef<{ id: string; target: string } | null>(null);
+  const stopInlineRun = () => {
+    inlineGeneration.current++;
+    inlineAbort.current?.abort();
+    const pending = inlinePending.current;
+    inlinePending.current = null;
+    if (pending) void fetch(`${apiBase}/api/edits/${pending.id}?target=${encodeURIComponent(pending.target)}`, { method: 'DELETE', keepalive: true }).catch(() => {});
+  };
   const inlineGeneration = useRef(0);
   const asker = useAsk(apiBase);
   const askRef = useRef(asker); askRef.current = asker;
@@ -445,7 +454,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   });
   useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, wideReview, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, wideReview, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
-  useEffect(() => () => { inlineGeneration.current++; inlineAbort.current?.abort(); }, []);
+  useEffect(() => () => stopInlineRun(), []);
   // The card follows the page width, and an image that finishes loading (it grows from 0px) pushes the card under it.
   useEffect(() => { if (!inlineRange && !inlineMulti && !inlineImage && !inlineError) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); document.addEventListener('load', bump, true); return () => { window.removeEventListener('resize', bump); document.removeEventListener('load', bump, true); }; }, [inlineRange, inlineMulti, inlineImage, inlineError]);
   const saveInFlight = useRef<Promise<boolean> | null>(null);
@@ -646,8 +655,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   function serializeSpan(content: JSONContent[]) { return serializeMarkdown(editor!.markdown!, { type: 'doc', content: [{ type: 'paragraph', content: stripProposalMarks(content) }] }).trim(); }
   const liveSpans = () => { const mapped = editor ? inlineTargetSpans(editor.state) : null; return inlineMulti && mapped && mapped.length === inlineMulti.spans.length ? inlineMulti.spans.map((span, index) => ({ ...span, from: mapped[index].from, to: mapped[index].to })) : null; };
   const cancelInlineRequest = () => {
-    inlineGeneration.current++;
-    inlineAbort.current?.abort();
+    stopInlineRun();
     inlineAbort.current = undefined;
     inlineBusyRef.current = false;
     setInlineBusy(false);
@@ -873,6 +881,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       if (started.status === 409) throw new Error(t('inline.textChanged'));
       if (!started.ok) throw new Error(agentErrorText(await started.json().catch(() => ({})), t('inline.sendFailed')));
       const session = await started.json();
+      inlinePending.current = { id: session.id, target: requestTarget };
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
@@ -909,6 +918,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     } finally {
       if (generation === inlineGeneration.current) {
         inlineAbort.current = undefined;
+        inlinePending.current = null;
         inlineBusyRef.current = false;
         setInlineBusy(false);
       }
@@ -932,6 +942,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       if (started.status === 409) throw new Error(t('inline.textChanged'));
       if (!started.ok) throw new Error(agentErrorText(await started.json().catch(() => ({})), t('inline.sendFailed')));
       const session = await started.json();
+      inlinePending.current = { id: session.id, target: requestTarget };
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
@@ -960,6 +971,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     } finally {
       if (generation === inlineGeneration.current) {
         inlineAbort.current = undefined;
+        inlinePending.current = null;
         inlineBusyRef.current = false;
         setInlineBusy(false);
       }
@@ -988,6 +1000,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       if (started.status === 409) throw new Error(t('inline.textChanged'));
       if (!started.ok) throw new Error(agentErrorText(await started.json().catch(() => ({})), t('inline.sendFailed')));
       const session = await started.json();
+      inlinePending.current = { id: session.id, target: requestTarget };
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
@@ -1011,6 +1024,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     } finally {
       if (generation === inlineGeneration.current) {
         inlineAbort.current = undefined;
+        inlinePending.current = null;
         inlineBusyRef.current = false;
         setInlineBusy(false);
       }

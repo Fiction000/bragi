@@ -5,15 +5,20 @@
 // Data lives outside the repo (it is the writer's unpublished text):
 //   node eval/distill-eval.mjs <data-dir> [model]
 // <data-dir> holds edit-pairs.json ([{ slug, medium, id, before, after }]) and ledger-snapshot.json (KnownJudgment[]).
+// The agent is the one the editor would distil with (BRAGI_AGENT, BRAGI_DISTILL); with none chosen, Claude Code.
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { buildDistillPrompt, parseDistillOutput } from '@wle/core';
-import { claudeCliAgent } from '../apps/editor/judgments.mjs';
+import { resolveDistill } from '../apps/editor/providers/registry.mjs';
+import { runToEnd } from '../apps/editor/providers/runs.mjs';
 
 const [data, model = ''] = process.argv.slice(2);
 if (!data) { console.error('usage: node eval/distill-eval.mjs <data-dir> [model]'); process.exit(2); }
 const out = path.join(data, `run-${(model || 'default').replace(/[^\w.-]/g, '_')}.json`);
-const agent = claudeCliAgent({ command: process.env.BRAGI_CLAUDE_BIN || 'claude', model, timeoutMs: 600_000 });
+const env = { ...process.env, ...(model ? { BRAGI_DISTILL_MODEL: model } : {}) };
+if (!env.BRAGI_AGENT && !env.BRAGI_HERMES_API_URL) env.BRAGI_DISTILL ??= 'claude';
+const agent = resolveDistill(env);
+if (!agent) { console.error('no agent can run: set BRAGI_AGENT (and its key or URL), or BRAGI_DISTILL=claude'); process.exit(2); }
 
 const pairs = JSON.parse(await readFile(path.join(data, 'edit-pairs.json'), 'utf8'));
 const ledger = JSON.parse(await readFile(path.join(data, 'ledger-snapshot.json'), 'utf8'));
@@ -25,7 +30,8 @@ const produced = [], log = [];
 for (const slug of order) {
   const ps = bySlug.get(slug), medium = ps[0].medium ?? null;
   const known = [...ledger, ...produced];
-  const text = await agent(buildDistillPrompt({ pairs: ps, known, slug, medium }));
+  const key = `bragi-eval-${slug}-${Date.now()}`;
+  const text = await runToEnd(agent, { input: buildDistillPrompt({ pairs: ps, known, slug, medium }), idempotencyKey: key, conversationKey: key });
   const result = parseDistillOutput(text, { pairIds: ps.map(p => p.id), knownIds: known.map(k => k.id) });
   result.candidates.forEach((c, i) => produced.push({ ...c, id: `P-eval-${slug}-${i}`, status: 'pending', medium: c.scope === 'medium' ? medium : null, body: c.rule }));
   log.push({ slug, pairs: ps.length, raw: text, out: result });

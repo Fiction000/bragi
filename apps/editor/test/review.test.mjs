@@ -5,7 +5,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { applyFinding, rebaseFindings, hermesApiConfig, proxyAgentEvents, readReviewSession, reviewSections, updateReviewSession, validateReviewResult, writeReviewSession } from '../review.mjs';
+import { hermesApiConfig, proxyRunsEvents as proxyAgentEvents } from '../providers/adapters/hermes-runs.mjs';
+import { applyFinding, rebaseFindings, readReviewSession, reviewSections, updateReviewSession, validateReviewResult, writeReviewSession } from '../review.mjs';
 
 const FAKE_KEY = 'fake-test-key';
 

@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error a plain .mjs module without types
 import { createEditorServer } from '../../server.mjs';
+import { testSecrets } from '../fixtures/secret-store.mjs';
 import ja from '../../src/locales/ja.ts';
 
 const d = ja as Record<string, any>;
@@ -53,7 +54,7 @@ async function start() {
   server = await createEditorServer({
     port: 0, desktopToken: null, webhookUrl: undefined, github: null, taskNotesDir: null, distill: null,
     draftsRoot: path.join(vault, '.bragi', 'runs'), ledgerDir: path.join(vault, '.bragi', 'ledger'), proposalsDir: path.join(vault, '.bragi', 'proposals'),
-    plainRoot: vault, scope, setup: { configFile, home: tmp, env, keychain: () => null, storeKey: async () => true, lookup: { home: tmp, systemDirs: [] } },
+    plainRoot: vault, scope, setup: { configFile, home: tmp, env, secrets: testSecrets(), lookup: { home: tmp, systemDirs: [] } },
   });
   origin = `http://127.0.0.1:${server.address().port}`;
 }

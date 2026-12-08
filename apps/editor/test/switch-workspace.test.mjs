@@ -14,6 +14,7 @@ import path from 'node:path';
 import { applyLocation, applySetup } from '../setup.mjs';
 import { createEditorServer } from '../server.mjs';
 import { makeVault } from './fixtures/vault.mjs';
+import { testSecrets } from './fixtures/secret-store.mjs';
 
 const CLAUDE = process.platform === 'win32' ? 'claude.cmd' : 'claude';
 const posixOnly = process.platform === 'win32' || process.getuid?.() === 0;
@@ -160,7 +161,7 @@ async function serve() {
   const { a, b } = await twoPlaces(made.home);
   const oldPath = process.env.PATH;
   process.env.PATH = made.env.PATH;
-  const server = await createEditorServer({ port: 0, github: null, taskNotesDir: null, distill: null, setup: { configFile: made.configFile, home: made.home, env: made.env, keychain: () => null, storeKey: async () => true, lookup: { home: made.home, systemDirs: [] } } });
+  const server = await createEditorServer({ port: 0, github: null, taskNotesDir: null, distill: null, setup: { configFile: made.configFile, home: made.home, env: made.env, secrets: testSecrets(), lookup: { home: made.home, systemDirs: [] } } });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const send = async (url, body) => {
     const r = await fetch(origin + url, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) });

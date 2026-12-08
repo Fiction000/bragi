@@ -7,8 +7,9 @@ import { DESCRIPTORS, descriptorFor } from './descriptors.mjs';
 import { resolveProviderSettings } from './settings.mjs';
 import { oneShotProvider } from './runs.mjs';
 import { claudeCliAgent, claudeCliProvider } from './adapters/claude-cli.mjs';
-import { anthropicComplete, anthropicProvider, keychainAnthropicKey } from './adapters/anthropic-messages.mjs';
+import { anthropicComplete, anthropicProvider } from './adapters/anthropic-messages.mjs';
 import { hermesAgentProvider, hermesApiConfig, hermesProvider } from './adapters/hermes-runs.mjs';
+import { ACCOUNTS, defaultSecrets } from '../secrets.mjs';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 
@@ -16,8 +17,9 @@ const fail = (message, status) => Object.assign(new Error(message), { status });
 const ADAPTERS = {
   'claude-cli': {
     key: c => [c.bin, c.model],
-    runs: c => oneShotProvider('claude', claudeCliAgent({ command: c.bin, model: c.model }), { vision: true }),
-    provider: c => claudeCliProvider({ command: c.bin, model: c.model }),
+    // The CLI's environment is filtered from the one the choice was made with (child-env.mjs), not always this process's.
+    runs: c => oneShotProvider('claude', claudeCliAgent({ command: c.bin, model: c.model, env: c.env }), { vision: true }),
+    provider: c => claudeCliProvider({ command: c.bin, model: c.model, env: c.env }),
   },
   'anthropic-messages': {
     key: c => [c.baseUrl, c.model, c.apiKey],
@@ -35,8 +37,16 @@ const cache = new Map();
 let keychainMemo;
 const cached = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 
-/** The Anthropic key: the environment's, else the Keychain's, read once per process (it is a synchronous child process). */
+/** What the store holds for Anthropic: memory, else the Keychain on macOS (a synchronous child process). */
+const storedAnthropicKey = () => defaultSecrets().peek(ACCOUNTS.anthropic);
+
+/**
+ * The Anthropic key: one chosen in this process (settings screen), else the environment's, else the stored one, read once
+ * per process.
+ */
 function anthropicKey(env, keychain) {
+  const chosen = defaultSecrets().chosen(ACCOUNTS.anthropic);
+  if (chosen) return chosen;
   if (env.BRAGI_ANTHROPIC_API_KEY) return env.BRAGI_ANTHROPIC_API_KEY;
   if (keychainMemo === undefined || keychainMemo.fn !== keychain || !keychainMemo.key) keychainMemo = { fn: keychain, key: keychain() };
   return keychainMemo.key;
@@ -47,7 +57,7 @@ function anthropicKey(env, keychain) {
  * provider is chosen but cannot run here. The finish-time distillation keeps its own model and override:
  * BRAGI_DISTILL=claude runs Claude Code whatever the chosen agent is, and BRAGI_DISTILL_MODEL picks its model.
  */
-function configure(settings, env, { role = 'agent', keychain = keychainAnthropicKey } = {}) {
+function configure(settings, env, { role = 'agent', keychain = storedAnthropicKey } = {}) {
   const distill = role === 'distill';
   const chosen = distill && env.BRAGI_DISTILL === 'claude' ? resolveProviderSettings({}, { BRAGI_AGENT: 'claude-cli', BRAGI_CLAUDE_BIN: env.BRAGI_CLAUDE_BIN }) : resolveProviderSettings(settings ?? {}, env);
   const descriptor = chosen.id ? descriptorFor(chosen.id) : null;
@@ -62,11 +72,12 @@ function configure(settings, env, { role = 'agent', keychain = keychainAnthropic
     if (!config.hermes) throw fail('BRAGI_AGENT=hermes needs BRAGI_HERMES_API_URL and BRAGI_HERMES_API_KEY', 503);
   } else if (descriptor.adapter === 'claude-cli') {
     config.bin = chosen.bin || 'claude';
+    config.env = env;
     // The distiller never took the chosen agent's model for Claude Code: only its own.
     config.model = (distill ? env.BRAGI_DISTILL_MODEL : chosen.model) || '';
   } else if (descriptor.adapter === 'anthropic-messages') {
     const key = anthropicKey(env, keychain);
-    if (!key) throw fail('BRAGI_AGENT=anthropic needs an API key (BRAGI_ANTHROPIC_API_KEY or the Keychain item "bragi")', 503);
+    if (!key) throw fail('BRAGI_AGENT=anthropic needs an API key (BRAGI_ANTHROPIC_API_KEY, or one saved on the settings screen)', 503);
     config.apiKey = key;
     config.model = (distill && env.BRAGI_DISTILL_MODEL) || chosen.model || descriptor.defaultModel;
     config.baseUrl = chosen.baseUrl || descriptor.baseUrl;
@@ -97,7 +108,7 @@ export const registry = {
   },
 
   /** Which CLIs are on this machine and whether a key is set. Says whether a key is there; never what it is. */
-  async detect({ env = process.env, home = os.homedir(), systemDirs, keychain = keychainAnthropicKey } = {}) {
+  async detect({ env = process.env, home = os.homedir(), systemDirs, keychain = storedAnthropicKey } = {}) {
     return Promise.all(DESCRIPTORS.map(async d => {
       if (d.detect) { const found = await findCli(d, { env, home, systemDirs }); return { id: d.id, found: Boolean(found), ...(found ? { path: found } : {}) }; }
       if (d.key) return { id: d.id, found: true, keyConfigured: Boolean(env[d.key.envVar] || keychain()) };

@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, session, shell, utilityProcess } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, screen, session, shell, utilityProcess } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -7,6 +7,7 @@ const { startServer } = require('./server-process.cjs');
 const { windowChrome, initialWindowBounds, FALLBACK_WORK_AREA } = require('./window-chrome.cjs');
 const { applyThemeSource } = require('./theme-source.cjs');
 const { savedPlace } = require('./saved-place.cjs');
+const { attachSecretBroker, createSecretBroker } = require('./secret-broker.cjs');
 
 const RESTART_URL = 'bragi-desktop://restart';
 const serverEntry = app.isPackaged ? path.join(process.resourcesPath, 'server', 'server.mjs') : path.join(__dirname, 'bundle', 'server.mjs');
@@ -16,6 +17,10 @@ let server = null;
 let origin = null;
 let quitting = false;
 let starting = false;
+
+// Windows and Linux: the server keeps API keys through this process's safeStorage (macOS uses the Keychain itself).
+let secretBroker = null;
+const secrets = () => (secretBroker ??= createSecretBroker({ safeStorage, dir: path.join(app.getPath('userData'), 'secrets') }));
 
 const escapeHtml = text => String(text ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -38,7 +43,12 @@ async function launch() {
     let started;
     try {
       started = await startServer({
-        fork: (entry, args, options) => utilityProcess.fork(entry, args, options),
+        // The broker answers from the first message on: the server reads its key before it reports a port.
+        fork: (entry, args, options) => {
+          const child = utilityProcess.fork(entry, args, options);
+          if (process.platform !== 'darwin') attachSecretBroker(child, secrets());
+          return child;
+        },
         entry: serverEntry,
         configFile: path.join(app.getPath('userData'), 'bragi.config.json'),
         token,

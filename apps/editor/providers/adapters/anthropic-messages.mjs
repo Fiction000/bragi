@@ -1,5 +1,4 @@
-// The Anthropic Messages API with the writer's own key (the environment, or the macOS Keychain).
-import { execFileSync } from 'node:child_process';
+// The Anthropic Messages API with the writer's own key (the environment, or the one the SecretStore keeps).
 import { ProviderError, fetchFailure, httpFailure } from '../errors.mjs';
 import { descriptorFor } from '../descriptors.mjs';
 import { unfence } from '../../unfence.mjs';
@@ -8,17 +7,8 @@ const ANTHROPIC = 'anthropic';
 const DESCRIPTOR = descriptorFor(ANTHROPIC);
 export const ANTHROPIC_DEFAULT_MODEL = DESCRIPTOR.defaultModel;
 export const ANTHROPIC_BASE_URL = DESCRIPTOR.baseUrl;
-export const KEYCHAIN_SERVICE = DESCRIPTOR.key.keychainService;
-export const KEYCHAIN_ACCOUNT = DESCRIPTOR.key.keychainAccount;
 const VERSION = '2023-06-01';
 const PROBE_TIMEOUT = 15_000;
-
-/** The key from the macOS login Keychain (`security add-generic-password -s bragi -a anthropic-api-key -w`), or null. */
-export function keychainAnthropicKey({ platform = process.platform, exec = execFileSync } = {}) {
-  if (platform !== 'darwin') return null;
-  try { return String(exec('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 })).trim() || null; }
-  catch { return null; }
-}
 
 const base = url => url.replace(/\/$/, '');
 const headers = apiKey => ({ 'x-api-key': apiKey, 'anthropic-version': VERSION, 'content-type': 'application/json' });

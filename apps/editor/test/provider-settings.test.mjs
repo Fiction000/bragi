@@ -134,7 +134,7 @@ async function place(t, saved) {
 const NEWER = { agent: 'claude', provider: { id: 'anthropic', model: 'from-file' }, distillProvider: { id: 'codex-cli' }, futureFeature: { enabled: true } };
 
 for (const [screen, choose] of [
-  ['settings', p => applyAgent({ configFile: p.configFile, agent: 'claude', env: p.env, keychain: () => null })],
+  ['settings', p => applyAgent({ configFile: p.configFile, agent: 'claude', env: p.env })],
   ['setup', p => applySetup({ configFile: p.configFile, folder: p.notes, agent: 'claude', env: p.env })],
 ]) {
   test(`a choice on the ${screen} screen wins over a saved provider, now and on the next start`, async t => {
@@ -154,6 +154,6 @@ for (const [screen, choose] of [
 test('a model the person set in the environment survives a choice on screen', async t => {
   const p = await place(t, {});
   p.env.BRAGI_AGENT_MODEL = 'mine';
-  await applyAgent({ configFile: p.configFile, agent: 'claude', env: p.env, keychain: () => null });
+  await applyAgent({ configFile: p.configFile, agent: 'claude', env: p.env });
   assert.equal(p.env.BRAGI_AGENT_MODEL, 'mine');
 });

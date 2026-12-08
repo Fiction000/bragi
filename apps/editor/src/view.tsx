@@ -276,7 +276,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const [draft, setDraft] = useState<State>({ markdown: '', notes: [] });
   const [model, dispatch] = useReducer(reducer, { save: 'clean', finish: 'idle' });
   const shellRef = useRef<HTMLElement | null>(null);
-  const frontmatterFlush = useRef<(() => Promise<void>) | null>(null);
+  const frontmatterFlush = useRef<(() => Promise<boolean>) | null>(null);
   const targetIdRef = useRef<string | undefined>(undefined);
   const [imageStatus, setImageStatus] = useState('');
   const draftGenRef = useRef(0);
@@ -1070,8 +1070,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     const id = target!.id;
     const gen = draftGenRef.current;
     if (['dirty', 'failed'].includes(status.current.save) && !await save()) return;
-    // An article-info edit still settling is written before the finish reads the draft.
-    await frontmatterFlush.current?.();
+    // An article-info edit still settling is written before the finish reads the draft; one that cannot be written stops it.
+    if (frontmatterFlush.current && !await frontmatterFlush.current()) return;
     // Another article or a fresh reload of this one may have opened while the save was on its way.
     if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
     // The previous article's commit result is not this one's; and an answer is only read by the article it was asked for.

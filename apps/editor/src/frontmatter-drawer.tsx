@@ -21,53 +21,81 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const initial = (kind: Kind): Value => (kind === 'boolean' ? false : kind === 'list' ? [] : kind === 'date' ? today() : '');
 const SAVE_TEXT: Record<Save, MessageKey | null> = { idle: null, saving: 'save.saving', saved: 'save.saved', failed: 'save.failed', conflict: 'fm.conflict' };
 
-export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { apiBase: string; targetId: string; readonly: boolean; flushRef?: MutableRefObject<(() => Promise<void>) | null> }) {
+export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { apiBase: string; targetId: string; readonly: boolean; flushRef?: MutableRefObject<(() => Promise<boolean>) | null> }) {
   const [view, setView] = useState<FrontView | null>(null);
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, Value>>({});
   const [save, setSave] = useState<Save>('idle');
   const [adding, setAdding] = useState(false);
-  const viewRef = useRef(view), draftsRef = useRef(drafts), inflight = useRef<Promise<void> | null>(null);
-  viewRef.current = view; draftsRef.current = drafts;
+  // The refs are what the async writes read; they change in the same tick as the state, never inside a deferred updater.
+  const viewRef = useRef(view), draftsRef = useRef(drafts), inflight = useRef<Promise<boolean> | null>(null), loads = useRef(0);
+  viewRef.current = view;
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const panelId = useId();
   const url = `${apiBase}/api/drafts/${encodeURIComponent(targetId)}/frontmatter`;
+  const replaceDrafts = useCallback((next: Record<string, Value>) => { draftsRef.current = next; setDrafts(next); }, []);
+  // Drafts the server now holds, or whose field is gone, are done.
+  const pending = (fields: Field[]) => Object.fromEntries(Object.entries(draftsRef.current).filter(([key, value]) => { const field = fields.find(f => f.key === key); return field && !same(value, field.value); }));
 
-  // Closed, the drawer needs only the fields; what the other articles use is read once it is opened.
+  // Replaces the fields and drops the drafts: the first read, and the reload after a conflict. A write that lands after the
+  // read started is newer than the read, so it wins.
   const load = useCallback(async (withWorkspace = false) => {
-    const r = await fetch(withWorkspace ? `${url}?workspace=1` : url);
-    if (!r.ok) return;
-    setView(await r.json()); setDrafts({}); setSave('idle');
-  }, [url]);
+    const mine = ++loads.current;
+    try {
+      const r = await fetch(withWorkspace ? `${url}?workspace=1` : url);
+      if (!r.ok) return;
+      const data = await r.json();
+      if (mine !== loads.current) return;
+      viewRef.current = data; setView(data); replaceDrafts({}); setSave('idle');
+    } catch { /* the line stays as it was */ }
+  }, [url, replaceDrafts]);
   useEffect(() => { void load(); }, [load]);
+  // Closed, the drawer needs only the fields; what the other articles use is read once it is opened, and only that is taken
+  // from the answer, so edits and writes made meanwhile stay.
+  const workspaceAsked = useRef(false);
+  const loadWorkspace = useCallback(async () => {
+    if (workspaceAsked.current) return;
+    workspaceAsked.current = true;
+    try {
+      const r = await fetch(`${url}?workspace=1`);
+      const data = r.ok ? await r.json() : null;
+      if (data?.workspace) setView(v => (v && !v.workspace ? { ...v, workspace: data.workspace } : v));
+      else workspaceAsked.current = false;
+    } catch { workspaceAsked.current = false; }
+  }, [url]);
 
   // One write at a time; each sends every value that differs from what the server last said, plus any add or remove.
-  const flush = useCallback(async (changes: Changes = {}): Promise<void> => {
+  // True when nothing is left unwritten.
+  const flush = useCallback(async (changes: Changes = {}): Promise<boolean> => {
+    clearTimeout(timer.current);
     while (inflight.current) await inflight.current;
     const current = viewRef.current;
-    if (!current || current.finished) return;
-    const set = Object.fromEntries(Object.entries(draftsRef.current).filter(([key, value]) => !same(value, current.fields.find(f => f.key === key)?.value)));
-    if (!Object.keys(set).length && !changes.add?.length && !changes.remove?.length) return;
+    const remove = changes.remove ?? [];
+    // A field being removed is not also set, whatever was typed into it.
+    if (remove.length) replaceDrafts(Object.fromEntries(Object.entries(draftsRef.current).filter(([key]) => !remove.includes(key))));
+    const set = current ? pending(current.fields) : draftsRef.current;
+    if (!Object.keys(set).length && !changes.add?.length && !remove.length) return true;
+    if (!current || current.finished) return false;
     const run = (async () => {
       setSave('saving');
       try {
         const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: current.revision, set, ...changes }) });
         const body = await r.json().catch(() => null);
         if (r.ok) {
-          setView(body); viewRef.current = body;
-          setDrafts(prev => {
-            const next: Record<string, Value> = {};
-            for (const [key, value] of Object.entries(prev)) if (!same(value, (body as FrontView).fields.find(f => f.key === key)?.value) && !changes.remove?.includes(key)) next[key] = value;
-            draftsRef.current = next;
-            return next;
-          });
+          loads.current++;
+          viewRef.current = body; setView(body);
+          replaceDrafts(pending((body as FrontView).fields));
           setSave('saved');
-        } else if (r.status === 409 && body?.error === 'Already finished') { setView(v => (v ? { ...v, finished: true } : v)); setSave('failed'); }
+          return true;
+        }
+        if (r.status === 409 && body?.error === 'Already finished') { setView(v => (v ? { ...v, finished: true } : v)); setSave('failed'); }
         else setSave(r.status === 409 ? 'conflict' : 'failed');
       } catch { setSave('failed'); }
+      return false;
     })();
     inflight.current = run;
-    try { await run; } finally { inflight.current = null; }
-  }, [url]);
+    try { return await run; } finally { inflight.current = null; }
+  }, [url, replaceDrafts]);
 
   useEffect(() => {
     if (!flushRef) return;
@@ -76,9 +104,8 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
   }, [flush, flushRef]);
 
   // Text settles before it is written; switches, tags and dates are written at once.
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const edit = (key: string, value: Value, delay = 0) => {
-    setDrafts(prev => { const next = { ...prev, [key]: value }; draftsRef.current = next; return next; });
+    replaceDrafts({ ...draftsRef.current, [key]: value });
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), delay);
   };
@@ -94,9 +121,11 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
   const suggestions = (view.workspace?.keys ?? []).filter(k => !present.has(k.key)).slice(0, 8);
   const addField = (key: string, kind: Kind) => { setAdding(false); void flush({ add: [{ key, kind, value: initial(kind) }] }); };
   const saveKey = SAVE_TEXT[save];
+  const values = view.workspace?.values;
+  const valuesOf = (key: string) => (values && Object.hasOwn(values, key) && Array.isArray(values[key]) ? values[key] : []);
 
   return <section className={`fm${open ? ' is-open' : ''}`} aria-label={t('fm.aria')} data-fm-state={save}>
-    <button type="button" className="fm-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { if (open) void flush(); else if (!view.workspace) void load(true); setOpen(o => !o); setAdding(false); }}>
+    <button type="button" className="fm-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { if (open) void flush(); else if (!view.workspace) void loadWorkspace(); setOpen(o => !o); setAdding(false); }}>
       <span className="fm-chevron" aria-hidden="true" />
       <span className="fm-title">{view.fields.length ? t('fm.summary', { n: view.fields.length }) : t(view.status === 'invalid' ? 'fm.summaryInvalid' : 'fm.add')}</span>
       {!open && chips.map(chip => <span key={chip} className="fm-chip">{chip}</span>)}
@@ -109,7 +138,7 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
           {view.fields.map(field => <div key={field.key} className="fm-row" data-kind={field.editable ? field.kind : 'complex'}>
             <dt><label htmlFor={`${panelId}-${field.key}`}>{field.key}</label></dt>
             <dd>
-              <FieldControl id={`${panelId}-${field.key}`} field={field} value={valueOf(field)} locked={locked} suggestions={view.workspace?.values[field.key] ?? []} onChange={edit} onCommit={() => void flush()} />
+              <FieldControl id={`${panelId}-${field.key}`} field={field} value={valueOf(field)} locked={locked} suggestions={valuesOf(field.key)} onChange={edit} onCommit={() => void flush()} />
               {field.editable && !locked && <button type="button" className="fm-remove" aria-label={t('fm.remove', { key: field.key })} onClick={() => void flush({ remove: [field.key] })}>×</button>}
             </dd>
           </div>)}
@@ -145,7 +174,7 @@ function FieldControl({ id, field, value, locked, suggestions, onChange, onCommi
   if (field.kind === 'date') {
     const text = String(value ?? '');
     const rest = text.slice(10);
-    return <span className="fm-date"><input id={id} type="date" value={text.slice(0, 10)} disabled={locked} onChange={e => { if (e.target.value) onChange(field.key, e.target.value + rest); }} />{rest && <span className="fm-time">{rest.replace(/^[Tt ]/, '')}</span>}</span>;
+    return <span className="fm-date"><input id={id} type="date" value={text.slice(0, 10)} disabled={locked} onChange={e => onChange(field.key, e.target.value ? e.target.value + rest : '')} />{rest && <span className="fm-time">{rest.replace(/^[Tt ]/, '')}</span>}</span>;
   }
   if (field.kind === 'list') return <TagList id={id} field={field} tags={Array.isArray(value) ? value : []} locked={locked} suggestions={suggestions} onChange={tags => onChange(field.key, tags)} />;
   if (field.kind === 'multiline') return <textarea id={id} className="fm-text" rows={Math.min(8, Math.max(2, String(value ?? '').split('\n').length))} value={String(value ?? '')} disabled={locked} onChange={e => onChange(field.key, e.target.value, 700)} onBlur={onCommit} />;
@@ -177,7 +206,8 @@ function TagList({ id, field, tags, locked, suggestions, onChange }: { id: strin
 function AddField({ suggestions, present, onAdd, onCancel }: { suggestions: { key: string; kind: Kind }[]; present: Set<string>; onAdd: (key: string, kind: Kind) => void; onCancel: () => void }) {
   const [key, setKey] = useState('');
   const [kind, setKind] = useState<Exclude<Kind, 'complex'>>('string');
-  const valid = KEY.test(key) && !present.has(key);
+  const keyOk = KEY.test(key) && key !== '__proto__';
+  const valid = keyOk && !present.has(key);
   return <div className="fm-adder">
     {suggestions.length > 0 && <p className="fm-suggest"><span>{t('fm.suggested')}</span>{suggestions.map(s => <button key={s.key} type="button" onClick={() => onAdd(s.key, s.kind)}>{s.key}</button>)}</p>}
     <form className="fm-custom" onSubmit={e => { e.preventDefault(); if (valid) onAdd(key, kind); }}>
@@ -186,6 +216,6 @@ function AddField({ suggestions, present, onAdd, onCancel }: { suggestions: { ke
       <button type="submit" disabled={!valid}>{t('fm.addConfirm')}</button>
       <button type="button" className="fm-cancel" onClick={onCancel}>{t('action.close')}</button>
     </form>
-    {key !== '' && !KEY.test(key) && <p className="fm-hint">{t('fm.keyInvalid')}</p>}
+    {key !== '' && !keyOk && <p className="fm-hint">{t('fm.keyInvalid')}</p>}
   </div>;
 }

@@ -60,6 +60,8 @@ const fileSchema = z
     scope: scopeSchema,
     // GitHub kind: finishing a draft also commits that one file (never pushes).
     git: z.object({ commit: z.boolean() }),
+    // The desktop app's recently opened places. Only the editor reads it, entry by entry, so a damaged one cannot make this file unreadable.
+    recentWorkspaces: z.unknown(),
   })
   .partial()
   .strict();

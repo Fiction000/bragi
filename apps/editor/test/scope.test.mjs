@@ -196,7 +196,7 @@ test('the list shows only the scope, hides runs left from an earlier scope, and 
     try {
       const body = await s.get('/api/dashboard');
       assert.deepEqual(body.drafts.map(d => d.title).sort(), ['終電の設計', '時刻表を読む楽しみ', '読書メモA', '読書メモB', '読書メモC'].sort());
-      assert.deepEqual(body.scope, { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'], root: 'vault', count: 5, limits: { files: false, deeper: false } });
+      assert.deepEqual(body.scope, { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'], root: 'vault', count: 5, limits: { files: false, deeper: false }, git: null });
     } finally { await s.close(); }
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
@@ -209,7 +209,7 @@ test('with no scope the list shows every file and carries no scope line of its o
     try {
       const body = await s.get('/api/dashboard');
       assert.equal(body.drafts.length, 13);
-      assert.deepEqual(body.scope, { kind: null, folders: null, root: 'vault', count: 13, limits: { files: false, deeper: false } });
+      assert.deepEqual(body.scope, { kind: null, folders: null, root: 'vault', count: 13, limits: { files: false, deeper: false }, git: null });
     } finally { await s.close(); }
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });

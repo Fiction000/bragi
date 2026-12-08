@@ -8,6 +8,8 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { collectReviewFeedback } from './review.mjs';
 import { storedTitle, withArticleTitle } from './src/provenance.mjs';
+import { cliEnv } from './providers/child-env.mjs';
+import { ProviderError, failureFields, isErrorKind, kindFromText } from './providers/errors.mjs';
 import { buildDistillPrompt, createExample, editPairs, examplesDirFor, loadLedger, loadProposals, parseDistillOutput, proposeDecision, proposalsDirFor, today } from '@wle/core';
 
 const FILE = 'judgments.json';
@@ -70,7 +72,10 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
     if (!pairs.length && !reviews.length) return await done(0, [], []);
     const known = await knownFor(ledgerDir, proposalsDir, target.medium, draft);
     const prompt = buildDistillPrompt({ pairs, known, slug: draft, medium: target.medium, notes: notes.map(n => (typeof n === 'string' ? n : n?.text ?? n?.body ?? '')).filter(Boolean), reviews });
-    const out = parseDistillOutput(await agent(prompt), { pairIds: [...pairs.map(p => p.id), ...reviews.map(r => r.id)], knownIds: known.map(k => k.id) });
+    const said = await agent(prompt);
+    let out;
+    try { out = parseDistillOutput(said, { pairIds: [...pairs.map(p => p.id), ...reviews.map(r => r.id)], knownIds: known.map(k => k.id) }); }
+    catch { throw new ProviderError('parse', agent.provider); }
     // runDir is a real path; a drafts root behind a symlink (macOS /var -> /private/var) must be one too, or the source climbs out with ../
     const source = path.relative(await fs.realpath(draftsRoot).catch(() => draftsRoot), runDir).split(path.sep).join('/');
     const candidates = [];
@@ -93,7 +98,8 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
     const recurrence = out.recurrence.map(r => ({ id: r.id, body: knownById.get(r.id).body, known: knownById.get(r.id).status, evidence: r.evidence.map(id => byId.get(id)) }));
     await done(pairs.length, candidates, recurrence, reviews);
   } catch (error) {
-    await writeJson(file, { status: 'failed', draft, startedAt, error: String(error?.message ?? error).slice(0, 500) });
+    // Only the kind of failure is kept: the file sits in the writer's drafts folder and the finish screen shows it.
+    await writeJson(file, { status: 'failed', draft, startedAt, ...failureFields(error, agent.provider) });
   }
 }
 
@@ -122,7 +128,9 @@ export async function readJudgments(runDir, targetId, proposalsDir) {
   const saved = await readJson(file);
   if (!saved) return null;
   // "working" with no job in this process: the server stopped mid-run (only this process runs jobs for its drafts).
-  if (saved.status === 'working' && !running.has(file)) return { status: 'failed', draft: saved.draft, startedAt: saved.startedAt, error: 'interrupted: the editor stopped while the agent was working' };
+  if (saved.status === 'working' && !running.has(file)) return { status: 'failed', draft: saved.draft, startedAt: saved.startedAt, error: 'interrupted: the editor stopped while the agent was working', errorCode: 'cancelled' };
+  // A failure saved by an older version kept the agent's own words: read back only its kind, never that text.
+  if (saved.status === 'failed' && !isErrorKind(saved.errorCode)) return { status: 'failed', draft: saved.draft, startedAt: saved.startedAt, ...failureFields(new ProviderError('unknown')) };
   if (saved.status !== 'done' || !saved.candidates?.length) return saved;
   const { proposals } = await loadProposals(proposalsDir);
   const status = new Map(proposals.map(p => [p.meta.id, p.meta]));
@@ -193,43 +201,59 @@ function lastResult(stdout) {
   return result;
 }
 
-export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs = 300_000 } = {}) {
+const CLAUDE = 'claude-cli';
+// cmd.exe answers 9009, and says so, when the command it was asked to start does not exist.
+const NOT_FOUND_ON_WINDOWS = /is not recognized as an internal or external command/i;
+
+/**
+ * Failures are ProviderErrors of a fixed message: the CLI's stdout and stderr are read only to tell its kind
+ * (not logged in, rate limited, …). Its environment is the allow-list in providers/child-env.mjs, never Bragi's keys.
+ */
+export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs = 300_000, env = process.env } = {}) {
   const plainArgv = args ?? claudeArgs(model);
   // On Windows the CLI is usually a .cmd shim, which Node only starts through cmd.exe; a real .exe is started directly.
   const shell = process.platform === 'win32' && !/\.exe$/i.test(command);
   // cmd.exe would still read these inside quotes; the command and model come from settings, so refuse rather than escape.
   if (shell && [command, ...plainArgv].some(a => /["%&|<>^!]/.test(a))) throw new Error('BRAGI_CLAUDE_BIN and BRAGI_DISTILL_MODEL may not contain " % & | < > ^ ! on Windows');
-  return (prompt, { images = [] } = {}) => new Promise((resolve, reject) => {
+  const complete = (prompt, { images = [] } = {}) => new Promise((resolve, reject) => {
+    // Read at each call, not once: the environment it comes from may change while the editor runs.
+    const childEnv = cliEnv(env, ['CLAUDE_CONFIG_DIR']);
     const argv = images.length ? streamArgs(plainArgv) : plainArgv;
     let settled = false;
     const done = (fn, v) => { if (!settled) { settled = true; clearTimeout(timer); fn(v); } };
+    const failed = kind => done(reject, new ProviderError(kind, CLAUDE));
     const child = shell
-      ? spawn(forWindowsShell([command])[0], forWindowsShell(argv), { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, shell: true })
-      : spawn(command, argv, { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined });
+      ? spawn(forWindowsShell([command])[0], forWindowsShell(argv), { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, env: childEnv, shell: true })
+      : spawn(command, argv, { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, env: childEnv });
     let stdout = '', stderr = '';
     // Through cmd.exe, child.kill() would stop only cmd.exe and leave the CLI running: end the whole tree.
     const stop = () => (shell && child.pid ? spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill()) : child.kill());
-    const timer = setTimeout(() => { stop(); done(reject, new Error('the agent took too long')); }, timeoutMs);
+    const timer = setTimeout(() => { stop(); failed('timeout'); }, timeoutMs);
     child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stderr += d; });
     // A CLI that exits before reading the prompt breaks the pipe; the exit code below says why.
     child.stdin.on('error', () => {});
-    child.on('error', e => done(reject, new Error(`could not start ${command}: ${e.message}`)));
+    child.on('error', e => failed(e.code === 'ENOENT' ? 'not_installed' : 'unknown'));
     child.on('close', code => {
-      if (code !== 0) return done(reject, new Error(`${command} exited with ${code}: ${(stderr || stdout).slice(-300)}`));
-      try {
-        const data = images.length ? lastResult(stdout) : JSON.parse(stdout);
-        if (data.is_error) return done(reject, new Error(String(data.result ?? 'agent error').slice(0, 300)));
-        const detail = data.result != null && String(data.result).trim() ? `: ${String(data.result).trim()}` : '';
-        if (data.stop_reason === 'refusal') return done(reject, new Error(`Claude CLI refused the request${detail}`.slice(0, 300)));
-        if (typeof data.subtype === 'string' && data.subtype.startsWith('error')) return done(reject, new Error(`Claude CLI error (${data.subtype})${detail}`.slice(0, 300)));
-        done(resolve, String(data.result ?? ''));
-      } catch { done(reject, new Error('the agent returned something that is not JSON')); }
+      if (code !== 0) {
+        // Read for its kind only: a logged-out CLI says so on stdout and exits 1.
+        if (shell && (code === 9009 || NOT_FOUND_ON_WINDOWS.test(stderr))) return failed('not_installed');
+        return failed(kindFromText(`${stdout}\n${stderr}`));
+      }
+      let data;
+      try { data = images.length ? lastResult(stdout) : JSON.parse(stdout); } catch { return failed('parse'); }
+      if (data?.is_error) return failed(kindFromText(String(data.result ?? '')));
+      if (data?.stop_reason === 'refusal') return failed('refused');
+      if (data?.stop_reason === 'max_tokens') return failed('truncated');
+      if (typeof data?.subtype === 'string' && data.subtype.startsWith('error')) return failed(data.subtype === 'error_max_turns' ? 'truncated' : 'unknown');
+      done(resolve, String(data?.result ?? ''));
     });
     child.stdin.end(images.length ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: [...images.map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), { type: 'text', text: prompt }] } })}\n` : prompt);
   });
+  complete.provider = CLAUDE;
+  return complete;
 }
 
 export function distillFromEnv(env = process.env) {
-  return env.BRAGI_DISTILL === 'claude' ? claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '' }) : null;
+  return env.BRAGI_DISTILL === 'claude' ? claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '', env }) : null;
 }

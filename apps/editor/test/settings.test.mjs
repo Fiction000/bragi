@@ -197,7 +197,7 @@ test('the range changes through the API Settings uses, and the settings file kee
   });
 });
 
-for (const client of ['claude-code', 'claude-desktop']) {
+for (const client of ['claude-code', 'claude-desktop', 'cursor']) {
   test(`unregistering ${client} removes Bragi's entry and keeps everything else, byte for the rest`, async () => {
     await withHome(async home => {
       const env = { APPDATA: path.join(home, 'AppData', 'Roaming') };
@@ -235,12 +235,14 @@ test('unregistering works through the API, and the status afterwards says absent
   await withHome(async home => {
     const w = await workspace(home);
     await serve({ ...w.options, setup: w.setup }, async ({ get, post }) => {
-      assert.equal((await post('/api/mcp/register', { client: 'claude-code' })).status, 200);
-      const done = await post('/api/mcp/unregister', { client: 'claude-code' });
-      assert.equal(done.status, 200);
-      assert.equal((await done.json()).state, 'absent');
-      const status = await (await get('/api/mcp')).json();
-      assert.equal(status.clients.find(c => c.id === 'claude-code').state, 'absent');
+      for (const client of ['claude-code', 'cursor']) {
+        assert.equal((await post('/api/mcp/register', { client })).status, 200);
+        const done = await post('/api/mcp/unregister', { client });
+        assert.equal(done.status, 200);
+        assert.equal((await done.json()).state, 'absent');
+        const status = await (await get('/api/mcp')).json();
+        assert.equal(status.clients.find(c => c.id === client).state, 'absent');
+      }
       assert.equal((await post('/api/mcp/unregister', { client: '/etc/passwd' })).status, 400);
       assert.equal((await get('/api/mcp/unregister')).status, 405);
     });

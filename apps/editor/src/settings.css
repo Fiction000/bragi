@@ -282,6 +282,15 @@
   font: var(--text-sm) var(--font-sans);
 }
 
+.settings-client-missing,
+.settings-clients li[data-state="unavailable"] .settings-client-name {
+  color: var(--ink-muted);
+}
+
+.settings-client-missing {
+  font: var(--text-sm) var(--font-sans);
+}
+
 /* Language and appearance: flat segments on a sunken track; the chosen one is framed by a 1px ink rule and bold ink text (no black fill, as Settings has no primary CTA). */
 .settings-segments {
   position: relative;

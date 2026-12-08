@@ -11,6 +11,7 @@ import { claudeCliAgent } from './judgments.mjs';
 import { anthropicComplete, keychainAnthropicKey, KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE } from './agent.mjs';
 import { listMarkdown, STATE_DIR, titleFor } from './plain.mjs';
 import { publicWorkspace, recentWorkspaces, rememberWorkspace } from './workspaces.mjs';
+import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
 
 export const AGENTS = ['claude', 'anthropic'];
 const LAYOUT = { drafts: `${STATE_DIR}/runs`, ledger: `${STATE_DIR}/ledger`, proposals: `${STATE_DIR}/proposals` };
@@ -48,7 +49,7 @@ export async function savedFolderProblem(folder) {
 // Where the writer writes. Opening another place rewrites these and nothing else.
 const LOCATION = ['layout', 'vault', 'drafts', 'ledger', 'proposals', 'taskNotes', 'scope', 'git'];
 // What the setup screen chooses again. Every other saved preference (language, author, labels) survives a new folder.
-const CHOSEN = [...LOCATION, 'agent', 'claudeBin'];
+const CHOSEN = [...LOCATION, 'agent', 'claudeBin', 'provider'];
 async function savedSettings(configFile) {
   let saved;
   try { saved = JSON.parse(await fs.readFile(configFile, 'utf8')); } catch { return {}; }
@@ -301,23 +302,39 @@ export async function applyAgent({ configFile, agent, apiKey, env = process.env,
     // This process uses the new key at once, even when an older one is in the environment.
     env.BRAGI_ANTHROPIC_API_KEY = apiKey;
   }
-  const { claudeBin: _old, ...rest } = saved;
+  // A saved `provider` would win over `agent` on the next start, so the choice made here removes it.
+  const { claudeBin: _old, provider: _provider, ...rest } = saved;
   await atomicWrite(configFile, JSON.stringify({ ...rest, agent, ...(claudeBin ? { claudeBin } : {}) }, null, 2) + '\n');
   applyAgentSettings({ agent, ...(claudeBin ? { claudeBin } : {}) }, env, { override: true });
   if (!claudeBin) delete env.BRAGI_CLAUDE_BIN;
   return agentStatus({ env, keychain, lookup });
 }
 
+// The model a settings file put into an environment, so a later choice on screen can take it back out.
+const modelFromFile = new WeakMap();
+
 /** At startup the environment wins over the saved settings; a choice made on the setup screen wins over both. */
 export function applyAgentSettings(settings, env = process.env, { override = false } = {}) {
-  if (settings.agent && (override || !env.BRAGI_AGENT)) env.BRAGI_AGENT = settings.agent;
-  if (settings.claudeBin && (override || !env.BRAGI_CLAUDE_BIN)) env.BRAGI_CLAUDE_BIN = settings.claudeBin;
+  normalizeAgentEnv(env);
+  const saved = resolveProviderSettings(settings, {});
+  if (saved.agent && (override || !env.BRAGI_AGENT)) env.BRAGI_AGENT = saved.agent;
+  // The program is kept even when another agent runs: BRAGI_DISTILL=claude uses it.
+  const claudeBin = saved.id === 'claude-cli' ? saved.bin : settings.claudeBin;
+  if (claudeBin && (override || !env.BRAGI_CLAUDE_BIN)) env.BRAGI_CLAUDE_BIN = claudeBin;
+  if (override && modelFromFile.has(env)) {
+    if (env.BRAGI_AGENT_MODEL === modelFromFile.get(env)) delete env.BRAGI_AGENT_MODEL;
+    modelFromFile.delete(env);
+  }
+  if (saved.model && !env.BRAGI_AGENT_MODEL && resolveProviderSettings({}, env).id === saved.id) {
+    env.BRAGI_AGENT_MODEL = saved.model;
+    modelFromFile.set(env, saved.model);
+  }
 }
 
 /** Judgment candidates come from the same agent the writer chose, unless BRAGI_DISTILL says otherwise. */
 export function distillForAgent(env = process.env) {
-  if (env.BRAGI_DISTILL === 'claude') return claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '' });
-  if (env.BRAGI_AGENT === 'claude') return claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '' });
+  if (env.BRAGI_DISTILL === 'claude') return claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '', env });
+  if (env.BRAGI_AGENT === 'claude') return claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '', env });
   if (env.BRAGI_AGENT === 'anthropic') {
     const apiKey = env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey();
     return apiKey ? anthropicComplete({ apiKey, model: env.BRAGI_DISTILL_MODEL || env.BRAGI_AGENT_MODEL || undefined, baseUrl: env.BRAGI_ANTHROPIC_BASE_URL || undefined }) : null;

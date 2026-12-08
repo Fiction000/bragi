@@ -2,17 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { t, type MessageKey } from './i18n';
 import { getJson, failureOf, type LoadFailure } from './load-state';
 
-// The state of both clients and the two presses that change it, used by the agent connection row of the Settings screen (the old Connect page is gone; #/connect opens Settings).
+// The state of the registered MCP clients and the presses that change it, used by the agent connection row of the Settings screen (the old Connect page is gone; #/connect opens Settings).
 // `unavailable` is true when the server has no such API (server mode answers 404): the caller then shows nothing.
 
-// Desktop app only: one button per client writes Bragi's MCP server into that client's own settings (mcp-register.mjs).
-export type ClientId = 'claude-code' | 'claude-desktop';
-export type State = 'absent' | 'current' | 'outdated' | 'error';
-export type Client = { id: ClientId; path: string; state: State; code?: string };
+// Desktop app only: one button per client from the server registry registers Bragi's MCP server (mcp-register.mjs).
+export type ClientId = string;
+export type RegistrationMode = 'jsonFile' | 'ownCli';
+export type State = 'absent' | 'current' | 'outdated' | 'error' | 'unavailable';
+export type Client = { id: ClientId; name?: string; mode?: RegistrationMode; available?: boolean; path?: string; state: State; code?: string };
 export type Status = { clients: Client[]; entry: { command: string; args: string[]; env: Record<string, string> }; blocked: 'temporary' | 'noServer' | null };
 
-export const NAMES: Record<ClientId, string> = { 'claude-code': 'Claude Code', 'claude-desktop': 'Claude Desktop' };
-const ACTION: Record<State, MessageKey> = { absent: 'connect.register', outdated: 'connect.update', current: 'connect.again', error: 'connect.register' };
+export const NAMES: Record<string, string> = { 'claude-code': 'Claude Code', 'claude-desktop': 'Claude Desktop', cursor: 'Cursor', codex: 'Codex', antigravity: 'Antigravity' };
+export const clientName = (client: Pick<Client, 'id' | 'name'>) => client.name || NAMES[client.id] || client.id;
+export const doneMessage = (client: Pick<Client, 'id' | 'name'>) => {
+  const key = `connect.done.${client.id}` as MessageKey;
+  return t(key) !== key ? t(key) : t('connect.done.generic', { name: clientName(client) });
+};
 // A code the screen has words for is shown in the writer's language; anything else shows the server's own sentence.
 export const reason = (code: string | undefined, fallback: string) => {
   const key = `connect.err.${code}` as MessageKey;
@@ -49,10 +54,13 @@ export function useMcpClients() {
       const body = await response.json().catch(() => ({}));
       generation.current++;
       if (response.ok) {
-        setStatus(s => s && { ...s, clients: s.clients.map(c => (c.id === id ? body as Client : c)) });
-        if (action === 'register') setSaid(s => ({ ...s, [id]: { ok: true, text: t(`connect.done.${id}`) } }));
+        const updated = body as Client;
+        const prior = status?.clients.find(c => c.id === id);
+        const merged: Client = { ...(prior ? { name: prior.name, mode: prior.mode } : {}), ...updated };
+        setStatus(s => s && { ...s, clients: s.clients.map(c => (c.id === id ? { ...c, ...updated } : c)) });
+        if (action === 'register') setSaid(s => ({ ...s, [id]: { ok: true, text: doneMessage(merged) } }));
       } else {
-        setSaid(s => ({ ...s, [id]: { ok: false, text: reason(body.code, body.error || String(response.status)) } }));
+        setSaid(s => ({ ...s, [id]: { ok: false, text: reason(body.code, t('connect.err.cli')) } }));
         reload();
       }
     } catch (e) { generation.current++; setSaid(s => ({ ...s, [id]: { ok: false, text: (e as Error).message } })); }

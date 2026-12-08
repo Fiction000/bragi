@@ -8,7 +8,7 @@ import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { markdownExtensions, ShieldedMarkdown } from './markdown.mjs';
 import { imageUrlFor } from './image-node.mjs';
-import { agentUnreachable } from './agent-unreachable.mjs';
+import { agentFailureText, type AgentFailure } from './agent-error';
 import type { RequestImage } from './inline-request.mjs';
 import { ThreeStrings } from './brand-mark';
 import { t, type MessageKey } from './i18n';
@@ -66,7 +66,7 @@ export const askTargetMark = (state: EditorState) => askTargetKey.getState(state
 
 const POLL_MS = 700;
 const MAX_POLLS = 430; // about five minutes, the agents' own limit
-const failure = (error: unknown, code?: string) => (code === 'agent_unreachable' || agentUnreachable(String(error ?? '')) ? t('agent.unreachable') : code === 'empty' ? t('ask.empty') : t('ask.failed'));
+const failure = (result: AgentFailure) => agentFailureText(result) ?? (result.code === 'empty' ? t('ask.empty') : t('ask.failed'));
 class AskFailure extends Error {}
 
 /**
@@ -103,7 +103,7 @@ export function useAsk(apiBase: string) {
       const opened = await started.json().catch(() => ({}));
       if (generation.current !== mine) return;
       if (started.status === 409) throw new AskFailure(t('ask.sectionMissing'));
-      if (!started.ok) throw new AskFailure(agentUnreachable(opened.error) ? t('agent.unreachable') : t('ask.sendFailed'));
+      if (!started.ok) throw new AskFailure(agentFailureText(opened) ?? t('ask.sendFailed'));
       update({}, { thread: opened.thread });
       for (let attempt = 0; attempt < MAX_POLLS; attempt++) {
         await new Promise(resolve => setTimeout(resolve, POLL_MS));
@@ -112,7 +112,7 @@ export function useAsk(apiBase: string) {
         if (generation.current !== mine) return;
         const result = await response.json().catch(() => ({}));
         if (generation.current !== mine) return;
-        if (!response.ok || result.status === 'failed') throw new AskFailure(failure(result.error, result.code));
+        if (!response.ok || result.status === 'failed') throw new AskFailure(failure(result));
         if (result.status !== 'completed') continue;
         update({ status: 'answered', answer: result.answer, stale: result.stale === true, imageAttached: result.imageAttached }, { thread: result.thread ?? opened.thread });
         return;
@@ -120,7 +120,7 @@ export function useAsk(apiBase: string) {
       throw new AskFailure(t('ask.timedOut'));
     } catch (error) {
       if (generation.current !== mine || (error instanceof DOMException && error.name === 'AbortError')) return;
-      update({ status: 'failed', error: error instanceof AskFailure ? error.message : failure(error) });
+      update({ status: 'failed', error: error instanceof AskFailure ? error.message : t('ask.failed') });
     } finally {
       if (generation.current === mine) abort.current = undefined;
     }

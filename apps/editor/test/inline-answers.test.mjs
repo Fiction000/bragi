@@ -105,8 +105,13 @@ test('a multi-span answer with deleted spans applies as one undoable transaction
   assert.equal(save(undone(next).doc), save(state.doc));
 });
 
-test('raw network failures from an agent read as a calm localized message', () => {
-  for (const raw of ['fetch failed', 'connect ECONNREFUSED 127.0.0.1:8642', 'agent_unreachable', 'getaddrinfo ENOTFOUND localhost']) assert.match(agentErrorText(raw, 'fallback'), /エージェントに接続できませんでした/);
-  assert.equal(agentErrorText('依頼に失敗しました', 'fallback'), '依頼に失敗しました');
-  assert.equal(agentErrorText('', 'fallback'), 'fallback');
+test('an agent failure reads by its kind, never by the text that came with it', () => {
+  assert.equal(agentErrorText({ error: 'fetch failed', errorCode: 'network', provider: 'anthropic' }, 'fallback'), 'Anthropic API に届きませんでした。接続を確かめてください。');
+  assert.match(agentErrorText({ error: 'fetch failed', errorCode: 'network', provider: 'hermes-runs' }, 'fallback'), /エージェントに接続できませんでした/);
+  assert.match(agentErrorText({ errorCode: 'network' }, 'fallback'), /エージェントに接続できませんでした/);
+  // An answer from before errorCode still reads calmly.
+  assert.match(agentErrorText({ error: '依頼に失敗しました', code: 'agent_unreachable' }, 'fallback'), /エージェントに接続できませんでした/);
+  assert.equal(agentErrorText({ error: '依頼に失敗しました' }, 'fallback'), '依頼に失敗しました');
+  assert.equal(agentErrorText({ error: '' }, 'fallback'), 'fallback');
+  assert.equal(agentErrorText(undefined, 'fallback'), 'fallback');
 });

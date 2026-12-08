@@ -299,6 +299,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const [sourceSession, setSourceSession] = useState<SourceSession | null>(null);
   const sourceSessionRef = useRef<SourceSession | null>(null);
   sourceSessionRef.current = sourceSession;
+  const sourceOpeningRef = useRef(false);
+  const sourceOpenGenRef = useRef(0);
   const sourceComposing = useRef(false);
   const [sourceSchemaError, setSourceSchemaError] = useState(false);
   const hadDirtyBeforeSourceRef = useRef(false);
@@ -462,6 +464,27 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   // The card follows the page width, and an image that finishes loading (it grows from 0px) pushes the card under it.
   useEffect(() => { if (!inlineRange && !inlineMulti && !inlineImage && !inlineError) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); document.addEventListener('load', bump, true); return () => { window.removeEventListener('resize', bump); document.removeEventListener('load', bump, true); }; }, [inlineRange, inlineMulti, inlineImage, inlineError]);
   const saveInFlight = useRef<Promise<boolean> | null>(null);
+  const suggestionsForSave = useCallback((markdown: string) => {
+    if (!editor) return [];
+    const saved = serializeSuggestions(editor.state);
+    if (!saved.length || !sourceSessionRef.current || markdown === sourceSessionRef.current.entryBody) return saved;
+    let doc: ProseMirrorNode;
+    try {
+      doc = editor.schema.nodeFromJSON(editor.markdown!.parse(markdown));
+      doc.check();
+    } catch {
+      return saved.map(({ current: _c, ...rest }) => ({ ...rest, status: 'invalid' as const }));
+    }
+    return saved.map(item => {
+      if (item.status === 'invalid') return item;
+      const words = item.status === 'adopted' && typeof item.current === 'string' ? item.current : typeof item.quote === 'string' ? item.quote : '';
+      const occurrence = typeof item.occurrence === 'number' ? item.occurrence : undefined;
+      const found = words ? (occurrence != null ? locateQuote(doc, words, occurrence) : locateQuote(doc, words)) : null;
+      if (found) return item;
+      const { current: _c, ...rest } = item;
+      return { ...rest, status: 'invalid' as const };
+    });
+  }, [editor]);
   const save = useCallback(async () => {
     if (saveInFlight.current) return saveInFlight.current;
     const operation = (async () => {
@@ -473,13 +496,13 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       const snapshot = structuredClone(state.current);
       const frontSnapshot = pendingFrontRef.current;
       const baseFrontRev = frontRevRef.current;
-      const suggestionsSnapshot = serializeSuggestions(editor.state);
+      const suggestionsSnapshot = suggestionsForSave(snapshot.markdown);
       const encodedSuggestions = JSON.stringify(suggestionsSnapshot);
-      try { localStorage.setItem(storageKey(t.id), JSON.stringify({ state: snapshot, ...(frontSnapshot !== null ? { front: frontSnapshot } : {}), suggestions: suggestionsSnapshot, baseRevision: base.current, savedAt: new Date().toISOString() })); }
+      try { localStorage.setItem(storageKey(t.id), JSON.stringify({ state: snapshot, ...(frontSnapshot !== null ? { front: frontSnapshot, ...(baseFrontRev ? { baseFrontRevision: baseFrontRev } : {}) } : {}), suggestions: suggestionsSnapshot, baseRevision: base.current, savedAt: new Date().toISOString() })); }
       catch { dispatch({ type: 'backupFailed' }); return false; }
       dispatch({ type: 'saving' });
       try {
-        const payload = { state: snapshot, suggestions: suggestionsSnapshot, baseRevision: base.current, ...(frontSnapshot !== null ? { front: frontSnapshot, baseFrontRevision: baseFrontRev } : {}) };
+        const payload = { state: snapshot, suggestions: suggestionsSnapshot, baseRevision: base.current, ...(frontSnapshot !== null ? { front: frontSnapshot, ...(baseFrontRev ? { baseFrontRevision: baseFrontRev } : {}) } : {}) };
         const r = await fetch(`${apiBase}/api/drafts/${t.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
         if (r.status === 409) { dispatch({ type: 'conflict' }); return false; }
         if (!r.ok) throw new Error();
@@ -487,6 +510,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
         if (frontSnapshot !== null) {
           frontRef.current = frontSnapshot;
           if (typeof result.frontRevision === 'string') frontRevRef.current = result.frontRevision;
+          frontSyncedRef.current = true;
           if (pendingFrontRef.current === frontSnapshot) pendingFrontRef.current = null;
           setFrontRefresh(n => n + 1);
         }
@@ -499,7 +523,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
           setSourceSession(nextSession);
           hadDirtyBeforeSourceRef.current = false;
         }
-        const latestSuggestions = JSON.stringify(serializeSuggestions(editor.state));
+        const latestSuggestions = JSON.stringify(suggestionsForSave(state.current.markdown));
         if (JSON.stringify(state.current) === JSON.stringify(snapshot) && latestSuggestions === encodedSuggestions && pendingFrontRef.current === null) { localStorage.removeItem(storageKey(t.id)); dispatch({ type: 'reset' }); dispatch({ type: 'saved' }); return true; }
         dispatch({ type: 'edit' });
         planSave();
@@ -509,7 +533,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     saveInFlight.current = operation;
     try { return await operation; }
     finally { if (saveInFlight.current === operation) saveInFlight.current = null; }
-  }, [apiBase, editor]);
+  }, [apiBase, editor, suggestionsForSave]);
   const planSave = useCallback(() => { clearTimeout(timer.current); timer.current = setTimeout(() => { if (!composing.current && !sourceComposing.current && !editor?.view.composing && !sourceSessionRef.current?.error) void save(); }, 800); }, [editor, save]);
 
   const load = useCallback(async (id: string, preserve = false) => {
@@ -519,28 +543,69 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     if (!r.ok) return;
     const data = await r.json();
     readonlyReviewApplied.current = false;
-    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
+    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceOpenGenRef.current += 1; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
-    targetIdRef.current = data.target.id; draftGenRef.current += 1; setDraftGen(draftGenRef.current); setImageStatus(''); setGitResult(null);
+    const loadedTarget = { ...data.target, finished: data.finished };
+    targetIdRef.current = data.target.id; currentTarget.current = loadedTarget; draftGenRef.current += 1; const loadGen = draftGenRef.current; setDraftGen(loadGen); setImageStatus(''); setGitResult(null);
     setCommitNote(data.commitNote ? '' : null); setPushable(data.git ?? null); setPushed(false);
-    setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
+    setTarget(loadedTarget); setSource(data.sourceMarkdown); state.current = data.state; setDraft(data.state); dispatch({ type: 'reset' });
     if (data.finished) dispatch({ type: 'finished' });
     setReopenable(Boolean(data.reopenable)); setReopening('idle');
     setPlainDraft(data.plainDraft ?? null); setRenameOpen(false); setDraftActionError('');
-    const unsupported = !!editor?.markdown && !isEditableMarkdown(editor.markdown, editor.schema, data.sourceMarkdown); setReadonly(unsupported);
+    const unsupported = !!editor?.markdown && !isEditableMarkdown(editor.markdown, editor.schema, data.sourceMarkdown); setReadonly(unsupported); readonlyRef.current = unsupported;
     editor?.setEditable(!unsupported); editor?.commands.setContent(data.state.markdown, { contentType: 'markdown' });
     if (editor) {
       resetHistory(editor);
       markChanged(editor, data.sourceMarkdown);
       setSuggestions(restoreSuggestions(editor, data.suggestions));
     }
+    loading.current = false;
     const k = storageKey(id); const backupKey = preserve ? `${k}:conflict-${Date.now()}` : k;
     try {
       // A local backup is unsaved editing; a finished text takes none, so it stays where it is.
       const raw = data.finished ? null : takeBackup(localStorage, workspace.current, runId.current, id);
-      if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; const backupFrontChanged = typeof backup.front === 'string' && backup.front !== frontRef.current; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions) || backupFrontChanged) { if (preserve) localStorage.setItem(backupKey, raw); if (backupFrontChanged) pendingFrontRef.current = backup.front; setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { resetHistory(editor); markChanged(editor, data.sourceMarkdown); setSuggestions(restoreSuggestions(editor, backupSuggestions)); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
-    } catch {}
-    loading.current = false;
+      if (raw) {
+        const backup = JSON.parse(raw);
+        const backupSuggestions = backup.suggestions ?? data.suggestions;
+        if (typeof backup.front === 'string') {
+          try {
+            const fmRes = await fetch(`${apiBase}/api/drafts/${encodeURIComponent(id)}/frontmatter`);
+            if (draftGenRef.current !== loadGen) return;
+            if (fmRes.ok) {
+              const fm = await fmRes.json();
+              if (typeof fm.raw === 'string') {
+                frontRef.current = fm.raw;
+                frontRevRef.current = typeof fm.revision === 'string' ? fm.revision : '';
+                frontSyncedRef.current = true;
+              }
+            }
+          } catch { /* fall back to omitting baseFrontRevision if server frontmatter read failed */ }
+        }
+        if (draftGenRef.current !== loadGen) return;
+        const backupFrontChanged = typeof backup.front === 'string' && (!frontSyncedRef.current || backup.front !== frontRef.current);
+        if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions) || backupFrontChanged) {
+          if (preserve) localStorage.setItem(backupKey, raw);
+          if (backupFrontChanged) {
+            pendingFrontRef.current = backup.front;
+            if (typeof backup.baseFrontRevision === 'string' && backup.baseFrontRevision) frontRevRef.current = backup.baseFrontRevision;
+          }
+          loading.current = true;
+          state.current = backup.state;
+          setDraft(backup.state);
+          base.current = backup.baseRevision;
+          editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' });
+          if (editor) {
+            resetHistory(editor);
+            markChanged(editor, data.sourceMarkdown);
+            setSuggestions(restoreSuggestions(editor, backupSuggestions));
+          }
+          loading.current = false;
+          status.current = { save: 'dirty', finish: 'idle' };
+          dispatch({ type: 'edit' });
+          if (!unsupported) setTimeout(() => void save(), 0);
+        }
+      }
+    } catch { loading.current = false; }
   }, [apiBase, editor, save]);
   useEffect(() => { fetch(`${apiBase}/api/targets`).then(r => r.json()).then((items: Target[]) => { setTargets(items); if (items[0]) void load(items[0].id); }); }, [apiBase, load]);
   useEffect(() => { if (!editor || new URLSearchParams(location.search).get('__test') !== '1') return; const testWindow = window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string, occurrence?: number) => boolean }; const inject = (quote: string, replacement: string, occurrence?: number) => { const range = locateQuote(editor.state.doc, quote, occurrence); if (!range) return false; addSuggestion(editor, { id: randomUUID(), origin: 'inline', request: 'test injection', base_revision: base.current, ...range, quote, replacement, rationale: '', author: 'test-agent', status: 'pending', created_at: new Date().toISOString() }); return true; }; testWindow.__bragiInjectSuggestion = inject; (window as Window & { __bragiProposals?: () => unknown }).__bragiProposals = () => ({ selection: { from: editor.state.selection.from, to: editor.state.selection.to }, items: suggestionsFor(editor).map(({ id, status, from, to, ...rest }) => ({ id, status, from, to, current: 'current' in rest ? rest.current : undefined, touched: 'touched' in rest ? rest.touched : undefined })), undo: editor.can().undo(), redo: editor.can().redo() }); (window as Window & { __bragiSetSelection?: (from: number, to?: number) => void }).__bragiSetSelection = (from, to = from) => { editor.view.focus(); editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to))); }; (window as Window & { __bragiUndoDepth?: () => number }).__bragiUndoDepth = () => undoDepth(editor.state); }, [editor]);
@@ -1107,6 +1172,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const updateNote = (id: string, body: string) => { readonlyReviewApplied.current = false; const notes = state.current.notes.map(n => n.id === id ? { ...n, body } : n).filter(n => n.body.trim()); setDraft(s => ({ ...s, notes })); dispatch({ type: 'edit' }); planSave(); };
   const addNote = (index: number) => { readonlyReviewApplied.current = false; const list = blocks(state.current.markdown); const note = { id: randomUUID(), anchor: { blockIndex: index, text: list[index] ?? '' }, body: '' }; setDraft(s => ({ ...s, notes: [...s.notes, note] })); dispatch({ type: 'edit' }); planSave(); setTimeout(() => document.querySelector<HTMLElement>(`[data-note="${note.id}"]`)?.focus(), 0); };
   const switchTo = async (id: string) => {
+    sourceOpenGenRef.current += 1;
     cancelInlineRequest(); closeAsk(false);
     if (saveInFlight.current) await saveInFlight.current;
     if (!reviewApplyBusy && ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !await save()) return;
@@ -1116,37 +1182,53 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const canLeave = useCallback(() => (!['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !sourceSessionRef.current?.error) || window.confirm(t('leave.confirm')), []);
   useEffect(() => { setConfirmLeave(canLeave); return () => setConfirmLeave(undefined); }, [canLeave]);
   const syncFront = useCallback((raw: string, revision: string) => {
-    if (pendingFrontRef.current !== null) return;
+    if (pendingFrontRef.current !== null) {
+      if (!frontSyncedRef.current) {
+        frontRef.current = raw;
+        if (!frontRevRef.current) frontRevRef.current = revision;
+        frontSyncedRef.current = true;
+      }
+      return;
+    }
     frontRef.current = raw;
     frontRevRef.current = revision;
     frontSyncedRef.current = true;
   }, []);
   const openSource = async () => {
     const activeTarget = currentTarget.current;
-    if (!editor || editor.isDestroyed || !activeTarget || status.current.finish === 'finished' || composing.current || editor.view.composing || reviewApplyBusyRef.current) return;
-    if (frontmatterFlush.current && !await frontmatterFlush.current()) return;
+    if (sourceOpeningRef.current || sourceSessionRef.current || !editor || editor.isDestroyed || !activeTarget || status.current.finish === 'finished' || composing.current || editor.view.composing || reviewApplyBusyRef.current) return;
+    sourceOpeningRef.current = true;
+    const openGen = ++sourceOpenGenRef.current;
     const gen = draftGenRef.current;
-    if (!frontSyncedRef.current && pendingFrontRef.current === null) {
-      try {
-        const res = await fetch(`${apiBase}/api/drafts/${encodeURIComponent(activeTarget.id)}/frontmatter`);
-        if (draftGenRef.current !== gen || currentTarget.current?.id !== activeTarget.id) return;
-        if (res.ok) {
-          const fm = await res.json();
-          if (typeof fm.raw === 'string') {
-            frontRef.current = fm.raw;
-            frontRevRef.current = fm.revision ?? '';
-            frontSyncedRef.current = true;
+    const stillValid = () => draftGenRef.current === gen && sourceOpenGenRef.current === openGen && currentTarget.current?.id === activeTarget.id && !reviewApplyBusyRef.current && status.current.finish !== 'finished' && !editor.isDestroyed && !composing.current && !editor.view.composing;
+    try {
+      if (frontmatterFlush.current && !await frontmatterFlush.current()) return;
+      if (!stillValid()) return;
+      if (!frontSyncedRef.current && pendingFrontRef.current === null) {
+        try {
+          const res = await fetch(`${apiBase}/api/drafts/${encodeURIComponent(activeTarget.id)}/frontmatter`);
+          if (!stillValid()) return;
+          if (res.ok) {
+            const fm = await res.json();
+            if (!stillValid()) return;
+            if (typeof fm.raw === 'string') {
+              frontRef.current = fm.raw;
+              frontRevRef.current = fm.revision ?? '';
+              frontSyncedRef.current = true;
+            }
           }
-        }
-      } catch { /* open with what we have */ }
+        } catch { /* open with what we have */ }
+      }
+      if (!stillValid()) return;
+      cancelInlineRequest(); closeAsk(false); headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); setSourceSchemaError(false);
+      hadDirtyBeforeSourceRef.current = ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save);
+      const activeFront = pendingFrontRef.current ?? frontRef.current;
+      const session = createSourceSession(activeFront, state.current.markdown);
+      sourceSessionRef.current = session;
+      setSourceSession(session);
+    } finally {
+      sourceOpeningRef.current = false;
     }
-    if (draftGenRef.current !== gen || currentTarget.current?.id !== activeTarget.id) return;
-    cancelInlineRequest(); closeAsk(false); headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); setSourceSchemaError(false);
-    hadDirtyBeforeSourceRef.current = ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save);
-    const activeFront = pendingFrontRef.current ?? frontRef.current;
-    const session = createSourceSession(activeFront, state.current.markdown);
-    sourceSessionRef.current = session;
-    setSourceSession(session);
   };
   const applySourceChange = (nextText: string, isComposingNow = false) => {
     const current = sourceSessionRef.current;
@@ -1618,7 +1700,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   };
   const finishedChanges = (state.current as State & { changedBlocks?: number }).changedBlocks ?? count;
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back /><span className="masthead-divider" aria-hidden="true" /><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right">{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span>{model.finish !== 'finished' && <button type="button" className="source-toggle" data-testid="source-toggle" aria-pressed={Boolean(sourceSession)} title={t(sourceSession ? 'source.back' : 'source.open')} onClick={() => { if (sourceSession) exitSource(); else void openSource(); }}>{t(sourceSession ? 'source.backShort' : 'source.openShort')}</button>}<button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back /><span className="masthead-divider" aria-hidden="true" /><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right">{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span>{model.finish !== 'finished' && <button type="button" className="source-toggle" data-testid="source-toggle" disabled={reviewApplyBusy} aria-pressed={Boolean(sourceSession)} title={t(sourceSession ? 'source.back' : 'source.open')} onClick={() => { if (sourceSession) exitSource(); else void openSource(); }}>{t(sourceSession ? 'source.backShort' : 'source.openShort')}</button>}<button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} sourceDisabled={reviewApplyBusy} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onToggleSource={() => { setSheet('none'); setExpanded(false); if (sourceSession) exitSource(); else void openSource(); }}
       onHeadings={() => { openHeadings(); }}
@@ -1723,7 +1805,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       {!sourceSession && <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>}
       {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div>}</section>
       </div>
-      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); setDraft(s => ({ ...s, markdown })); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const cur = sourceSessionRef.current; if (cur.text === cur.committedDisplay && !cur.error) { const rebased = createSourceSession(pendingFrontRef.current ?? frontRef.current, markdown); sourceSessionRef.current = rebased; setSourceSession(rebased); } else { clearTimeout(timer.current); pendingFrontRef.current = null; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); } } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: tLabel('dash.medium', item.medium), version: item.version })}</small></button>)}</section></div>}

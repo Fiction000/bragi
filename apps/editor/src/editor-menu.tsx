@@ -8,6 +8,7 @@ export type EditorMenuProps = {
   // After finishing the text is gone, so the tools that act on it are off.
   finished?: boolean;
   sourceMode?: boolean;
+  sourceDisabled?: boolean;
   pendingSuggestions: number | null;
   showList: boolean;
   finishBlocked: boolean;
@@ -32,7 +33,7 @@ export default function EditorMenu(p: EditorMenuProps) {
   return <nav className="mobile-editor-menu" aria-label={t('menu.aria')}>
     <div className="menu-version"><small>{t('menu.version')}</small><p>{p.version}</p></div>
     <button type="button" onClick={p.onSwitch}>{t('menu.switch')}<span className="menu-chevron" aria-hidden="true">›</span></button>
-    {p.onToggleSource && <button type="button" disabled={p.finished} onClick={p.onToggleSource}>{t(p.sourceMode ? 'source.back' : 'source.open')}<kbd aria-hidden="true">⌘⇧M</kbd></button>}
+    {p.onToggleSource && <button type="button" disabled={p.finished || p.sourceDisabled} onClick={p.onToggleSource}>{t(p.sourceMode ? 'source.back' : 'source.open')}<kbd aria-hidden="true">⌘⇧M</kbd></button>}
     <button type="button" disabled={p.finished || p.sourceMode} onClick={p.onHeadings}>{t('headings.title')}<kbd aria-hidden="true">⌘⇧O</kbd></button>
     <button type="button" disabled={p.readonly || p.finished || p.sourceMode} onClick={p.onSearch}>{t('search.title')}<kbd aria-hidden="true">⌘⇧H</kbd></button>
     <button type="button" disabled={p.finished || p.sourceMode} onClick={p.onReview}>{t('menu.review')}</button>

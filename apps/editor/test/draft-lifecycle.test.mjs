@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, realpath, chmod, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
 import { createDraft, duplicateDraft, renameDraft, slugFor, syncWorkspace } from '../plain.mjs';
+import { reviewSections } from '../review.mjs';
 import { filenameFromTitle, validateExplicitFilename } from '../src/draft-filename.mjs';
 
 const FRONT = '---\ntags: [essay]\nsecret_note: DO_NOT_COPY\n---\n\n';
@@ -21,7 +23,7 @@ async function workspace(files = {}) {
   return { tmp, root };
 }
 
-async function servePlain(root, { scope = null } = {}) {
+async function servePlain(root, { scope = null, distill = null } = {}) {
   const server = await createEditorServer({
     draftsRoot: path.join(root, '.bragi', 'runs'),
     ledgerDir: path.join(root, '.bragi', 'ledger'),
@@ -30,7 +32,7 @@ async function servePlain(root, { scope = null } = {}) {
     port: 0,
     github: null,
     taskNotesDir: null,
-    distill: null,
+    distill,
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const api = (url, init = {}) => fetch(origin + url, {
@@ -691,4 +693,331 @@ test('regression(case-only-rename): renaming alpha.md -> Alpha.md succeeds via c
     await syncWorkspace(root);
     assert.deepEqual(await readdir(path.join(root, '.bragi', 'runs', newSlug)), ['v1']);
   } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('regression(rename-busy): rejects rename with 409 busy while server-side review, inline edit, ask, save, or distill is active, then succeeds once finished', async () => {
+  const savedEnv = {
+    BRAGI_AGENT: process.env.BRAGI_AGENT,
+    BRAGI_HERMES_API_URL: process.env.BRAGI_HERMES_API_URL,
+    BRAGI_HERMES_API_KEY: process.env.BRAGI_HERMES_API_KEY,
+  };
+  const runs = new Map();
+  let seq = 0;
+  let releaseReview = false;
+  let releaseEdit = false;
+  let releaseAsk = false;
+  const fakeAgent = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (req.method === 'POST' && req.url === '/v1/runs') {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const input = String(body.input ?? '');
+      const kind = input.startsWith("Answer the writer's question")
+        ? 'ask'
+        : input.includes('Edit only the exact quoted text')
+          ? 'edit'
+          : 'review';
+      const id = `fake-${kind}-${++seq}`;
+      runs.set(id, { kind, status: 'running', input });
+      res.writeHead(202, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ run_id: id, status: 'queued' }));
+      return;
+    }
+    const m = req.url?.match(/^\/v1\/runs\/(fake-[a-z]+-\d+)$/);
+    if (req.method === 'GET' && m && runs.has(m[1])) {
+      const run = runs.get(m[1]);
+      if (run.kind === 'review' && releaseReview && run.status !== 'completed') {
+        const sectionId = run.input.match(/section_id=(s-[a-f0-9]+)/)?.[1] ?? '';
+        const sectionSha = run.input.match(/section_sha=([a-f0-9]{64})/)?.[1] ?? '';
+        run.status = 'completed';
+        run.output = JSON.stringify({
+          findings: [{
+            finding_id: 'f-busy-1',
+            section_id: sectionId,
+            base_revision: sectionSha,
+            anchor: { quote: '最初の段落です。', occurrence: 1 },
+            category: 'auto',
+            rationale: '文末を整えます。',
+            proposal: '最初の段落を整えました。',
+            decision_required: false,
+            source_refs: [],
+          }],
+        });
+      } else if (run.kind === 'edit' && releaseEdit && run.status !== 'completed') {
+        run.status = 'completed';
+        run.output = JSON.stringify({
+          quote: '最初の段落です。',
+          replacement: '最初の段落を整えました。',
+          rationale: '簡潔にしました。',
+        });
+      } else if (run.kind === 'ask' && releaseAsk && run.status !== 'completed') {
+        run.status = 'completed';
+        run.output = JSON.stringify({ answer: 'そのまま進めて問題ありません。' });
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ run_id: m[1], status: run.status, ...(run.output ? { output: run.output } : {}) }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const agentPort = await new Promise(resolve => fakeAgent.listen(0, '127.0.0.1', () => resolve(fakeAgent.address().port)));
+  process.env.BRAGI_AGENT = 'hermes';
+  process.env.BRAGI_HERMES_API_URL = `http://127.0.0.1:${agentPort}`;
+  process.env.BRAGI_HERMES_API_KEY = 'fake-key';
+
+  let releaseDistill;
+  const distillPromise = new Promise(resolve => { releaseDistill = resolve; });
+  const { tmp, root } = await workspace({ 'Blog/alpha.md': '# タイトル\n\n最初の段落です。\n' });
+  await mkdir(path.join(root, '.bragi', 'ledger'), { recursive: true });
+  const { server, origin, api, close } = await servePlain(root, { distill: () => distillPromise });
+  try {
+    let curSlug = slugFor('Blog/alpha.md');
+    let dash = await (await api('/api/dashboard')).json();
+    let curBase = `/r/${dash.drafts.find(d => d.slug === curSlug).editorRuns[0].key}`;
+    let draft = await (await api(`${curBase}/api/drafts/text`)).json();
+
+    // 1. Active section review blocks rename with 409 busy; once completed, rename succeeds
+    const section = reviewSections(draft.state.markdown)[0];
+    const startRev = await api(`${curBase}/api/reviews/start?target=text`, {
+      method: 'POST',
+      body: JSON.stringify({ sectionId: section.section_id, baseRevision: draft.revision }),
+    });
+    assert.equal(startRev.status, 202);
+    const revSession = await startRev.json();
+
+    const busyRev = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: curSlug, newName: 'renamed-1' }),
+    });
+    assert.equal(busyRev.status, 409);
+    assert.equal((await busyRev.json()).code, 'busy');
+    assert.deepEqual(await readdir(path.join(root, 'Blog')), ['alpha.md']);
+    const revOnDisk = JSON.parse(await readFile(path.join(root, '.bragi', 'runs', curSlug, 'v1', '05_final', 'editor', 'text', 'reviews', `${revSession.id}.json`), 'utf8'));
+    assert.notEqual(revOnDisk.status, 'discarded');
+
+    releaseReview = true;
+    const revDone = await (await api(`${curBase}/api/reviews/${revSession.id}?target=text`)).json();
+    assert.equal(revDone.status, 'completed');
+    assert.equal(revDone.result?.state, 'valid');
+
+    const ok1 = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: curSlug, newName: 'renamed-1' }),
+    });
+    assert.equal(ok1.status, 200);
+    const r1 = await ok1.json();
+    curSlug = r1.slug;
+    curBase = r1.url.replace(/\/$/, '');
+    draft = await (await api(`${curBase}/api/drafts/text`)).json();
+
+    // 2. Active inline edit blocks rename with 409 busy; once settled, rename succeeds
+    const startEdit = await api(`${curBase}/api/edits`, {
+      method: 'POST',
+      body: JSON.stringify({
+        target: 'text',
+        revision: draft.revision,
+        quote: '最初の段落です。',
+        occurrence: 1,
+        context_before: '',
+        context_after: '',
+        request: '簡潔にしてください',
+      }),
+    });
+    assert.equal(startEdit.status, 202);
+    const editSession = await startEdit.json();
+
+    const busyEdit = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: curSlug, newName: 'renamed-2' }),
+    });
+    assert.equal(busyEdit.status, 409);
+    assert.equal((await busyEdit.json()).code, 'busy');
+
+    releaseEdit = true;
+    const editDone = await (await api(`${curBase}/api/edits/${editSession.id}?target=text`)).json();
+    assert.equal(editDone.status, 'completed');
+
+    const ok2 = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: curSlug, newName: 'renamed-2' }),
+    });
+    assert.equal(ok2.status, 200);
+    const r2 = await ok2.json();
+    curSlug = r2.slug;
+    curBase = r2.url.replace(/\/$/, '');
+    draft = await (await api(`${curBase}/api/drafts/text`)).json();
+
+    // 3. Active Ask blocks rename with 409 busy; once settled, rename succeeds
+    const startAsk = await api(`${curBase}/api/asks`, {
+      method: 'POST',
+      body: JSON.stringify({
+        target: 'text',
+        revision: draft.revision,
+        scope: { kind: 'article' },
+        question: '構成はどうですか？',
+      }),
+    });
+    assert.equal(startAsk.status, 202);
+    const askSession = await startAsk.json();
+
+    const busyAsk = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: curSlug, newName: 'renamed-3' }),
+    });
+    assert.equal(busyAsk.status, 409);
+    assert.equal((await busyAsk.json()).code, 'busy');
+
+    releaseAsk = true;
+    const askDone = await (await api(`${curBase}/api/asks/${askSession.id}?target=text`)).json();
+    assert.equal(askDone.status, 'completed');
+
+    const ok3 = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: curSlug, newName: 'renamed-3' }),
+    });
+    assert.equal(ok3.status, 200);
+    const r3 = await ok3.json();
+    curSlug = r3.slug;
+    curBase = r3.url.replace(/\/$/, '');
+    draft = await (await api(`${curBase}/api/drafts/text`)).json();
+
+    // 4. In-flight save (PUT from another tab) blocks rename with 409 busy; once saved, rename succeeds and preserves edit
+    const port = server.address().port;
+    const putPayload = JSON.stringify({
+      state: { markdown: '# タイトル\n\n別タブからの保存本文。\n', notes: [] },
+      baseRevision: draft.revision,
+    });
+    const splitAt = Math.floor(putPayload.length / 2);
+    const putDone = new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: `${curBase}/api/drafts/text`,
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          origin,
+          'content-length': Buffer.byteLength(putPayload),
+        },
+      }, res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      });
+      req.on('error', reject);
+      req.write(putPayload.slice(0, splitAt), () => {
+        // Give the server headroom (including slower Windows CI runners) to enter handleRun/readBody before firing rename
+        setTimeout(async () => {
+          try {
+            const busySave = await api('/api/drafts/rename', {
+              method: 'POST',
+              body: JSON.stringify({ slug: curSlug, newName: 'renamed-4' }),
+            });
+            assert.equal(busySave.status, 409);
+            assert.equal((await busySave.json()).code, 'busy');
+          } catch (err) {
+            req.destroy();
+            reject(err);
+            return;
+          }
+          req.end(putPayload.slice(splitAt));
+        }, 100);
+      });
+    });
+    const putRes = await putDone;
+    assert.equal(putRes.status, 200);
+
+    const ok4 = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: curSlug, newName: 'renamed-4' }),
+    });
+    assert.equal(ok4.status, 200);
+    const r4 = await ok4.json();
+    curSlug = r4.slug;
+    curBase = r4.url.replace(/\/$/, '');
+    draft = await (await api(`${curBase}/api/drafts/text`)).json();
+    assert.equal(draft.state.markdown, '# タイトル\n\n別タブからの保存本文。\n');
+
+    // 5. Active background judgment distillation after finish blocks rename with 409 busy; once done, rename succeeds
+    const fin = await api(`${curBase}/api/drafts/text/finish`, {
+      method: 'POST',
+      body: JSON.stringify({ baseRevision: draft.revision }),
+    });
+    assert.equal(fin.status, 200);
+
+    const busyDistill = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: curSlug, newName: 'renamed-5' }),
+    });
+    assert.equal(busyDistill.status, 409);
+    assert.equal((await busyDistill.json()).code, 'busy');
+
+    releaseDistill(JSON.stringify({ candidates: [], recurrence: [] }));
+    let judgedStatus = '';
+    for (let i = 0; i < 100; i++) {
+      const j = await (await api(`${curBase}/api/drafts/text/judgments`)).json();
+      judgedStatus = j.status;
+      if (judgedStatus === 'done') break;
+      await new Promise(r => setTimeout(r, 20));
+    }
+    assert.equal(judgedStatus, 'done');
+
+    const ok5 = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: curSlug, newName: 'renamed-5' }),
+    });
+    assert.equal(ok5.status, 200);
+    assert.deepEqual(await readdir(path.join(root, 'Blog')), ['renamed-5.md']);
+  } finally {
+    releaseDistill?.(JSON.stringify({ candidates: [], recurrence: [] }));
+    await close();
+    await new Promise(resolve => fakeAgent.close(resolve));
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('regression(orphan-live-origin): rename rejects with 409 when existing target run dir points to a still-existing origin file, but backs up genuine orphan runs', async () => {
+  const existsPath = p => access(p).then(() => true, () => false);
+  const { tmp, root } = await workspace({
+    'Blog/alpha.md': '# Alpha\n\nBody.\n',
+    'Blog/live-other.md': '# Live Other\n\nStill exists.\n',
+  });
+  try {
+    await syncWorkspace(root, null);
+    const alphaSlug = slugFor('Blog/alpha.md');
+    const betaSlug = slugFor('Blog/beta.md');
+    const betaRunDir = path.join(root, '.bragi', 'runs', betaSlug);
+
+    // Seed a target run dir whose latest run points to an origin file that STILL EXISTS
+    await mkdir(path.join(betaRunDir, 'v1'), { recursive: true });
+    await writeFile(path.join(betaRunDir, 'v1', 'source.md'), '# Live Other\n\nStill exists.\n');
+    await writeFile(
+      path.join(betaRunDir, 'v1', 'editor-targets.json'),
+      JSON.stringify({
+        targets: [{ id: 'text', title: 'Live Other', medium: 'article', version: 'v1', source: 'source.md', origin: 'Blog/live-other.md', originSha256: 'abc' }],
+      }, null, 2) + '\n',
+    );
+
+    await assert.rejects(
+      () => renameDraft(root, alphaSlug, 'beta.md', null),
+      err => err.status === 409,
+    );
+    assert.equal(await existsPath(path.join(root, 'Blog', 'alpha.md')), true, 'alpha.md untouched');
+    assert.equal(await existsPath(path.join(root, 'Blog', 'beta.md')), false, 'beta.md not created');
+    assert.equal(await existsPath(path.join(betaRunDir, 'v1', 'editor-targets.json')), true, 'live run dir not moved');
+    assert.equal(await existsPath(path.join(root, '.bragi', 'backups', 'orphaned-runs')), false, 'no orphan backup created');
+
+    // Now delete Blog/live-other.md so betaRunDir becomes a genuine orphan run -> rename succeeds and evacuates it
+    await rm(path.join(root, 'Blog', 'live-other.md'));
+    const renamed = await renameDraft(root, alphaSlug, 'beta.md', null);
+    assert.equal(renamed.origin, 'Blog/beta.md');
+    assert.equal(await existsPath(path.join(root, 'Blog', 'beta.md')), true);
+    const backups = await readdir(path.join(root, '.bragi', 'backups', 'orphaned-runs'));
+    assert.equal(backups.length, 1);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
 });

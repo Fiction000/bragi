@@ -760,6 +760,7 @@ const en: Record<keyof typeof ja, Message> = {
   "draft.err.titleEmpty": "Enter a title.",
   "draft.err.invalidFilename": "That file name cannot be used (avoid symbols, “..”, or a leading “.”).",
   "draft.err.exists": "A file with that name already exists.",
+  "draft.err.busy": "Wait for the agent or review to finish before renaming.",
   "draft.err.invalidFolder": "That folder is not valid.",
   "draft.err.saveFirst": "Save your changes first, then try again.",
   "draft.err.create": "Could not create the draft: {error}",

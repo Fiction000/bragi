@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { agentFromEnv, unfence } from './agent.mjs';
 import { agentUnreachable } from './src/agent-unreachable.mjs';
 import { reviewInput } from './review.mjs';
@@ -8,11 +9,23 @@ import { countOccurrences, renderImageMarkdown } from './src/image-markdown.mjs'
 const requests = new Map();
 const REQUEST_TTL = 30 * 60 * 1000;
 const MAX_REQUESTS = 500;
+const EDIT_TERMINAL = ['completed', 'succeeded', 'failed', 'cancelled', 'interrupted', 'discarded'];
+const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
 const plainText = value => typeof value === 'string' && !/[*_`\[\]#\n\r]/.test(value);
 
 function pruneRequests() {
   const now = Date.now();
   for (const [id, session] of requests) if (now - session.createdAt > REQUEST_TTL) requests.delete(id);
+}
+
+/** True when any inline edit request under `articleDir` is still in progress. */
+export function hasActiveEdits(articleDir) {
+  pruneRequests();
+  for (const session of requests.values()) {
+    if (!inside(articleDir, session.runDir)) continue;
+    if (!session.result && !EDIT_TERMINAL.includes(session.status)) return true;
+  }
+  return false;
 }
 
 function validateRequest(value) {

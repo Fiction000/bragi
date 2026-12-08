@@ -373,7 +373,7 @@ test('responsive layout and themes: zero overflow and zero console errors across
   expect(errors).toEqual([]);
 });
 
-test('rename failure (409 conflict) preserves running review, Ask, and inline request; rename success detaches client without discarding server review', async ({ page }) => {
+test('rename failure (409 conflict and 409 busy) preserves running review, Ask, and inline request; rename succeeds once review finishes', async ({ page }) => {
   type FakeRun = { kind: 'review' | 'ask'; status: string; input: string; output?: string };
   const runs = new Map<string, FakeRun>();
   const sseSockets = new Set<http.ServerResponse>();
@@ -544,8 +544,36 @@ test('rename failure (409 conflict) preserves running review, Ask, and inline re
     await expect(inlineForm.locator('input')).toHaveValue('もっと簡潔にしてください');
     await expect(page.getByTestId('review-waiting')).toBeVisible();
 
-    // 5. Now rename to a valid non-conflicting name -> succeeds without server discardAll; migrated review resumes on new URL
+    // 5. Attempting rename to a valid non-conflicting name while review is running must return 409 busy and leave file & review intact
     const beforeUrl = page.url();
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await page.locator('.mobile-editor-menu').getByRole('button', { name: '名前を変える' }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('新しいファイル名').fill('first-renamed');
+    const busyRespPromise = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
+    await dialog.getByRole('button', { name: '名前を変える' }).click();
+    const busyResp = await busyRespPromise;
+    expect(busyResp.status()).toBe(409);
+    const busyBody = await busyResp.json();
+    expect(busyBody.code).toBe('busy');
+    await expect(dialog.locator('.draft-dialog-error')).toContainText('エージェントの処理やレビューが終わってから名前を変えてください。');
+    await dialog.getByRole('button', { name: 'やめる' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // File, URL, running review, and inline request must all remain untouched
+    expect(page.url()).toBe(beforeUrl);
+    expect(discardCalls).toEqual([]);
+    expect((await readdir(path.join(vault, 'Blog'))).sort()).toEqual(['first.md', 'taken.md']);
+    await expect(page.getByTestId('review-waiting')).toBeVisible();
+    await expect(inlineForm).toBeVisible();
+    await expect(inlineForm.locator('input')).toHaveValue('もっと簡潔にしてください');
+    const sessionStillActive = JSON.parse(await readFile(path.join(reviewsDir, sessionFiles[0]), 'utf8'));
+    expect(sessionStillActive.status).not.toBe('discarded');
+
+    // 6. Release the fake review; once it finishes, rename to first-renamed succeeds and preserves completed findings on the new URL
+    releaseReview = true;
+    await expect(page.getByText('文末を整えます。')).toBeVisible({ timeout: 10_000 });
+
     await page.getByRole('button', { name: '編集メニュー' }).click();
     await page.locator('.mobile-editor-menu').getByRole('button', { name: '名前を変える' }).click();
     await expect(dialog).toBeVisible();
@@ -557,12 +585,7 @@ test('rename failure (409 conflict) preserves running review, Ask, and inline re
     await expect(page).not.toHaveURL(beforeUrl);
     await expect(inlineForm).toHaveCount(0);
     expect(discardCalls).toEqual([]);
-    await expect(page.getByTestId('review-waiting')).toBeVisible();
-
-    // Release the fake review and confirm it completes on the renamed URL
-    releaseReview = true;
     await expect(page.getByText('文末を整えます。')).toBeVisible({ timeout: 10_000 });
-    expect(discardCalls).toEqual([]);
     expect((await readdir(path.join(vault, 'Blog'))).sort()).toEqual(['first-renamed.md', 'taken.md']);
     expect(errors).toEqual([]);
   } finally {

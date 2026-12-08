@@ -13,6 +13,14 @@ import { buildDistillPrompt, createExample, editPairs, examplesDirFor, loadLedge
 const FILE = 'judgments.json';
 const running = new Map();
 
+/** True when a finish-time judgment distillation is currently running under `articleDir`. */
+export function hasActiveDistill(articleDir) {
+  for (const file of running.keys()) {
+    if (file === articleDir || file.startsWith(articleDir + path.sep)) return true;
+  }
+  return false;
+}
+
 const fileFor = (runDir, targetId) => path.join(runDir, '05_final', 'editor', targetId, FILE);
 
 async function readJson(file) {

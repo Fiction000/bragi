@@ -6,9 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAccessVerifier } from './access.mjs';
 import { createFinishedEvent, listPendingOutboxes, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
-import { handleReviewApi, reviewSections } from './review.mjs';
-import { handleEditsApi } from './edits.mjs';
-import { handleAskApi } from './ask.mjs';
+import { handleReviewApi, hasActiveReviews, reviewSections } from './review.mjs';
+import { handleEditsApi, hasActiveEdits } from './edits.mjs';
+import { handleAskApi, hasActiveAsks } from './ask.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
@@ -16,7 +16,7 @@ import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, 
 import { commitFile } from './git.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
 import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, savedFolderProblem, setupFacts } from './setup.mjs';
-import { distillFromEnv, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
+import { distillFromEnv, hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -528,6 +528,41 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
   const keyed = new Map();
+  const activeRunOps = new Map();
+  const renamingArticles = new Set();
+  const isRenaming = dir => {
+    for (const articleDir of renamingArticles) if (inside(articleDir, dir)) return true;
+    return false;
+  };
+  const hasActiveRunOps = articleDir => {
+    for (const [dir, count] of activeRunOps) if (count > 0 && inside(articleDir, dir)) return true;
+    return false;
+  };
+  const hasActiveRunWork = async (articleDir) => {
+    if (hasActiveRunOps(articleDir)) return true;
+    if (hasActiveEdits(articleDir)) return true;
+    if (hasActiveAsks(articleDir)) return true;
+    if (hasActiveDistill(articleDir)) return true;
+    if (await hasActiveReviews(articleDir)) return true;
+    return false;
+  };
+  const tracksRunWork = (method, apiPath) =>
+    method !== 'GET' ||
+    (apiPath.startsWith('/api/reviews/') && apiPath !== '/api/reviews/enabled' && apiPath !== '/api/reviews/sections') ||
+    (apiPath.startsWith('/api/edits/') && apiPath !== '/api/edits/enabled') ||
+    (apiPath.startsWith('/api/asks/') && apiPath !== '/api/asks/enabled');
+  const runTracked = async (dir, method, apiPath, res, fn) => {
+    if (!tracksRunWork(method, apiPath)) return fn();
+    if (isRenaming(dir)) return response(res, 409, { error: 'Draft is being renamed', code: 'busy' });
+    activeRunOps.set(dir, (activeRunOps.get(dir) ?? 0) + 1);
+    try {
+      return await fn();
+    } finally {
+      const next = (activeRunOps.get(dir) ?? 1) - 1;
+      if (next <= 0) activeRunOps.delete(dir);
+      else activeRunOps.set(dir, next);
+    }
+  };
   // Which place an article belongs to, as a name that does not give the path away. The page files what it keeps for an article
   // (an unsaved copy) under it, so two places that hold an article of the same name never share one.
   const workspaceTag = () => createHash('sha256').update(String(draftsRoot ?? runDir)).digest('hex').slice(0, 16);
@@ -723,7 +758,22 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             ? await createDraft(plainRoot, body, scope)
             : rawPath === '/api/drafts/duplicate'
               ? await duplicateDraft(plainRoot, body?.slug, scope)
-              : await renameDraft(plainRoot, body?.slug, body?.newName, scope);
+              : await renameDraft(plainRoot, body?.slug, body?.newName, scope, {
+                  async withArticleLock(articleDir, proceed) {
+                    renamingArticles.add(articleDir);
+                    try {
+                      if (await hasActiveRunWork(articleDir)) {
+                        throw Object.assign(new Error('Draft has active agent work or save in progress'), { status: 409, code: 'busy' });
+                      }
+                      const out = await proceed();
+                      runsCache = { at: 0, runs: [] };
+                      keyed.clear();
+                      return out;
+                    } finally {
+                      renamingArticles.delete(articleDir);
+                    }
+                  },
+                });
           runsCache = { at: 0, runs: [] };
           keyed.clear();
           return response(res, rawPath === '/api/drafts/create' ? 201 : 200, result);
@@ -812,11 +862,11 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!found) return response(res, 404, { error: 'Unknown run' });
         const rest = keyedMatch[2] ?? '/';
         if (req.method === 'GET' && !rest.startsWith('/api/')) return rest === '/' ? await serveStatic(res, '/') : response(res, 404, { error: 'Not found' });
-        const handled = await handleRun({ req, res, url, apiPath: rest, runDir: found.dir, targets: found.targets, runId: found.runId, workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(found.dir) });
+        const handled = await runTracked(found.dir, req.method, rest, res, () => handleRun({ req, res, url, apiPath: rest, runDir: found.dir, targets: found.targets, runId: found.runId, workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(found.dir) }));
         return handled === false ? response(res, 404, { error: 'Not found' }) : handled;
       }
       if (runDir) {
-        const handled = await handleRun({ req, res, url, apiPath: rawPath, runDir, targets, runId: path.basename(runDir), workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(runDir) });
+        const handled = await runTracked(runDir, req.method, rawPath, res, () => handleRun({ req, res, url, apiPath: rawPath, runDir, targets, runId: path.basename(runDir), workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(runDir) }));
         if (handled !== false) return handled;
       } else if (rawPath.startsWith('/api/')) return response(res, 404, { error: 'Not found' });
       if (req.method === 'GET') return await serveStatic(res, url.pathname);

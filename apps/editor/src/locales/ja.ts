@@ -757,6 +757,7 @@ export default {
   "draft.err.titleEmpty": "タイトルを入力してください。",
   "draft.err.invalidFilename": "このファイル名は使えません（記号や「..」、先頭の「.」は避けてください）。",
   "draft.err.exists": "同じ名前のファイルがすでにあります。",
+  "draft.err.busy": "エージェントの処理やレビューが終わってから名前を変えてください。",
   "draft.err.invalidFolder": "保存先のフォルダが正しくありません。",
   "draft.err.saveFirst": "未保存の変更を保存してから、もう一度試してください。",
   "draft.err.create": "下書きを作れませんでした：{error}",

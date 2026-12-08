@@ -32,6 +32,7 @@ export function localizedDraftError(error: unknown, fallbackKey: 'draft.err.crea
   if (error instanceof DraftApiError) {
     if (error.code === 'titleEmpty') return t('draft.err.titleEmpty');
     if (error.code === 'invalidFilename') return t('draft.err.invalidFilename');
+    if (error.code === 'busy') return t('draft.err.busy');
     if (error.code === 'exists' || error.status === 409) return t('draft.err.exists');
     if (error.code === 'invalidFolder') return t('draft.err.invalidFolder');
     return t(fallbackKey, { error: error.message });

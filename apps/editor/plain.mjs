@@ -469,98 +469,112 @@ async function moveFileSafely(src, dst) {
 }
 
 /** Renames a plain draft inside the same folder and migrates its .bragi/runs/<slug> history and origin references. */
-export const renameDraft = (rootInput, slug, newName, scope = null) => serialized(() => renameDraftNow(rootInput, slug, newName, scope));
+export const renameDraft = (rootInput, slug, newName, scope = null, options = null) => serialized(() => renameDraftNow(rootInput, slug, newName, scope, options));
 
-async function renameDraftNow(rootInput, slug, newName, scope) {
+async function renameDraftNow(rootInput, slug, newName, scope, options = null) {
   const root = await fs.realpath(rootInput);
   const checked = validateExplicitFilename(newName);
   if (!checked.ok) throw fail(checked.message, checked.code, 400);
   const info = await resolveArticleBySlug(root, slug, scope);
-  const oldName = path.basename(info.originFile);
-  if (checked.filename.normalize('NFC') === oldName.normalize('NFC')) {
-    throw fail('A file with that name already exists', 'exists', 409);
-  }
-  const entries = await fs.readdir(info.realDir);
-  const normTarget = normalizeFilenameKey(checked.filename);
-  if (entries.some(entry => entry !== oldName && normalizeFilenameKey(entry) === normTarget)) {
-    throw fail('A file with that name already exists', 'exists', 409);
-  }
-  const newRel = info.folder === '' ? checked.filename : `${info.folder}/${checked.filename}`;
-  const newSlug = slugFor(newRel);
-  const newFile = path.join(info.realDir, checked.filename);
-  const runsRoot = await fs.realpath(path.join(root, RUNS_DIR));
-  const newArticleDir = path.join(runsRoot, newSlug);
-
-  let originMoved = false;
-  let orphanBackupPath = null;
-  let runDirMoved = false;
-  const updatedTargets = [];
-
-  try {
-    await moveFileSafely(info.originFile, newFile);
-    originMoved = true;
-    await syncDir(info.realDir);
+  const perform = async () => {
+    const oldName = path.basename(info.originFile);
+    if (checked.filename.normalize('NFC') === oldName.normalize('NFC')) {
+      throw fail('A file with that name already exists', 'exists', 409);
+    }
+    const entries = await fs.readdir(info.realDir);
+    const normTarget = normalizeFilenameKey(checked.filename);
+    if (entries.some(entry => entry !== oldName && normalizeFilenameKey(entry) === normTarget)) {
+      throw fail('A file with that name already exists', 'exists', 409);
+    }
+    const newRel = info.folder === '' ? checked.filename : `${info.folder}/${checked.filename}`;
+    const newSlug = slugFor(newRel);
+    const newFile = path.join(info.realDir, checked.filename);
+    const runsRoot = await fs.realpath(path.join(root, RUNS_DIR));
+    const newArticleDir = path.join(runsRoot, newSlug);
 
     if (newArticleDir !== info.articleDir && await exists(newArticleDir)) {
-      const orphanDir = path.join(root, STATE_DIR, 'backups', 'orphaned-runs');
-      await fs.mkdir(orphanDir, { recursive: true });
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const candidate = path.join(orphanDir, `${newSlug}-${stamp}-${randomUUID().slice(0, 8)}`);
-      await fs.rename(newArticleDir, candidate);
-      orphanBackupPath = candidate;
-      await syncDir(runsRoot);
-    }
-
-    if (newArticleDir !== info.articleDir) {
-      await fs.rename(info.articleDir, newArticleDir);
-      runDirMoved = true;
-      await syncDir(runsRoot);
-    }
-
-    let latestTitle = info.target.title;
-    for (const n of info.verList) {
-      const runDir = path.join(newArticleDir, `v${n}`);
-      const targetsFile = path.join(runDir, 'editor-targets.json');
-      let origBytes;
-      try {
-        origBytes = await fs.readFile(targetsFile);
-      } catch (error) {
-        if (error.code === 'ENOENT') continue;
-        throw error;
-      }
-      const listing = JSON.parse(origBytes.toString('utf8'));
-      if (!Array.isArray(listing.targets)) continue;
-      const sourceText = await fs.readFile(path.join(runDir, 'source.md'), 'utf8').catch(() => '');
-      for (const item of listing.targets) {
-        if (item && typeof item.origin === 'string') {
-          item.origin = newRel;
-          item.title = titleFor(newRel, sourceText);
-          if (n === info.latest) latestTitle = item.title;
+      const existingLatest = (await versions(newArticleDir)).at(-1);
+      const existingTarget = existingLatest !== undefined ? await readRun(path.join(newArticleDir, `v${existingLatest}`)) : null;
+      if (existingTarget?.origin) {
+        const liveOrigin = await originPath(root, existingTarget.origin).catch(() => null);
+        if (liveOrigin && liveOrigin !== info.originFile) {
+          throw fail('A draft run for that name already exists', 'exists', 409);
         }
       }
-      await atomicWrite(targetsFile, JSON.stringify(listing, null, 2) + '\n');
-      updatedTargets.push({ file: targetsFile, origBytes });
     }
 
-    const key = encodeRunKey(`${newSlug}/v${info.latest}`);
-    return { slug: newSlug, oldSlug: slug, origin: newRel, oldOrigin: info.target.origin, filename: checked.filename, folder: info.folder, title: latestTitle, key, url: `/r/${key}/` };
-  } catch (error) {
-    for (let i = updatedTargets.length - 1; i >= 0; i--) {
-      const { file, origBytes } = updatedTargets[i];
-      await atomicWrite(file, origBytes).catch(() => {});
+    let originMoved = false;
+    let orphanBackupPath = null;
+    let runDirMoved = false;
+    const updatedTargets = [];
+
+    try {
+      await moveFileSafely(info.originFile, newFile);
+      originMoved = true;
+      await syncDir(info.realDir);
+
+      if (newArticleDir !== info.articleDir && await exists(newArticleDir)) {
+        const orphanDir = path.join(root, STATE_DIR, 'backups', 'orphaned-runs');
+        await fs.mkdir(orphanDir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const candidate = path.join(orphanDir, `${newSlug}-${stamp}-${randomUUID().slice(0, 8)}`);
+        await fs.rename(newArticleDir, candidate);
+        orphanBackupPath = candidate;
+        await syncDir(runsRoot);
+      }
+
+      if (newArticleDir !== info.articleDir) {
+        await fs.rename(info.articleDir, newArticleDir);
+        runDirMoved = true;
+        await syncDir(runsRoot);
+      }
+
+      let latestTitle = info.target.title;
+      for (const n of info.verList) {
+        const runDir = path.join(newArticleDir, `v${n}`);
+        const targetsFile = path.join(runDir, 'editor-targets.json');
+        let origBytes;
+        try {
+          origBytes = await fs.readFile(targetsFile);
+        } catch (error) {
+          if (error.code === 'ENOENT') continue;
+          throw error;
+        }
+        const listing = JSON.parse(origBytes.toString('utf8'));
+        if (!Array.isArray(listing.targets)) continue;
+        const sourceText = await fs.readFile(path.join(runDir, 'source.md'), 'utf8').catch(() => '');
+        for (const item of listing.targets) {
+          if (item && typeof item.origin === 'string') {
+            item.origin = newRel;
+            item.title = titleFor(newRel, sourceText);
+            if (n === info.latest) latestTitle = item.title;
+          }
+        }
+        await atomicWrite(targetsFile, JSON.stringify(listing, null, 2) + '\n');
+        updatedTargets.push({ file: targetsFile, origBytes });
+      }
+
+      const key = encodeRunKey(`${newSlug}/v${info.latest}`);
+      return { slug: newSlug, oldSlug: slug, origin: newRel, oldOrigin: info.target.origin, filename: checked.filename, folder: info.folder, title: latestTitle, key, url: `/r/${key}/` };
+    } catch (error) {
+      for (let i = updatedTargets.length - 1; i >= 0; i--) {
+        const { file, origBytes } = updatedTargets[i];
+        await atomicWrite(file, origBytes).catch(() => {});
+      }
+      if (runDirMoved) {
+        await fs.rename(newArticleDir, info.articleDir).catch(() => {});
+        await syncDir(runsRoot).catch(() => {});
+      }
+      if (orphanBackupPath) {
+        await fs.rename(orphanBackupPath, newArticleDir).catch(() => {});
+        await syncDir(runsRoot).catch(() => {});
+      }
+      if (originMoved) {
+        await fs.rename(newFile, info.originFile).catch(() => {});
+        await syncDir(info.realDir).catch(() => {});
+      }
+      throw error;
     }
-    if (runDirMoved) {
-      await fs.rename(newArticleDir, info.articleDir).catch(() => {});
-      await syncDir(runsRoot).catch(() => {});
-    }
-    if (orphanBackupPath) {
-      await fs.rename(orphanBackupPath, newArticleDir).catch(() => {});
-      await syncDir(runsRoot).catch(() => {});
-    }
-    if (originMoved) {
-      await fs.rename(newFile, info.originFile).catch(() => {});
-      await syncDir(info.realDir).catch(() => {});
-    }
-    throw error;
-  }
+  };
+  return options?.withArticleLock ? options.withArticleLock(info.articleDir, perform) : perform();
 }

@@ -6,6 +6,7 @@ const path = require('node:path');
 const { startServer } = require('./server-process.cjs');
 const { windowChrome, initialWindowBounds, FALLBACK_WORK_AREA } = require('./window-chrome.cjs');
 const { applyThemeSource } = require('./theme-source.cjs');
+const { savedPlace } = require('./saved-place.cjs');
 
 const RESTART_URL = 'bragi-desktop://restart';
 const serverEntry = app.isPackaged ? path.join(process.resourcesPath, 'server', 'server.mjs') : path.join(__dirname, 'bundle', 'server.mjs');
@@ -121,11 +122,9 @@ ipcMain.handle('bragi:choose-folder', async event => {
 // holds the path and cannot ask for another one.
 ipcMain.handle('bragi:reveal-workspace', async event => {
   if (!fromOurPage(event)) return false;
-  try {
-    const { vault } = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'bragi.config.json'), 'utf8'));
-    if (typeof vault !== 'string' || !path.isAbsolute(vault) || !fs.statSync(vault).isDirectory()) return false;
-    return (await shell.openPath(vault)) === '';
-  } catch { return false; }
+  const vault = savedPlace(path.join(app.getPath('userData'), 'bragi.config.json'));
+  if (!vault) return false;
+  try { return (await shell.openPath(vault)) === ''; } catch { return false; }
 });
 
 // Shows the activation log (the server writes it next to the settings file) in Finder or Explorer; the folder when there is no log yet.

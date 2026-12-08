@@ -244,7 +244,7 @@ test('11 failed save retains recoverable local backup and retry saves', async ()
   expect(await notice.evaluate(e => getComputedStyle(e).position)).toBe('absolute');
   expect(await notice.evaluate(e => e.closest('header.top') !== null)).toBe(true);
   await expect(page.getByRole('button', { name: '直し終えた' })).toBeDisabled();
-  expect(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('wle:')))).toBe(true);
+  expect(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('wle@')))).toBe(true);
   await page.unroute('**/api/drafts/kawazoi');
   await page.getByRole('button', { name: '再試行' }).click();
   await waitSaved();

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { validateLinkUrl } from './link-url.mjs';
 import { canMutateAt } from './mutation-guard.mjs';
 import { isImeComposing } from './ime.mjs';
+import { computeSelectionToolbarPosition } from './toolbar-position.mjs';
 import { t, type MessageKey } from './i18n';
 import './toolbar.css';
 
@@ -32,10 +33,23 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
   const [active, setActive] = useState(0);
   const [menu, setMenu] = useState(false);
   const [focused, setFocused] = useState(editor.isFocused);
+  const [selectionToolsFocused, setSelectionToolsFocused] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState('');
   const [badUrl, setBadUrl] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0 });
+  const [selectionAnchor, setSelectionAnchor] = useState({
+    anchorX: 0,
+    anchorTop: 0,
+    anchorBottom: 0,
+    anchorStartBottom: 0,
+    safeTop: 8,
+    headingBottom: null as number | null,
+    viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1024,
+    viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 768,
+  });
+  const [toolbarSize, setToolbarSize] = useState({ width: 0, height: 0 });
+  const selectionToolsRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const rangeRef = useRef<{ from: number; to: number } | null>(null);
@@ -53,28 +67,176 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     return box ? { left: box.left, top: box.top - 6, transform: 'translateY(-100%)' } : { left: position.left, top: position.top + 4 };
   };
   const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 759px) and (pointer: coarse)').matches);
+  const showSelectionTools = !mobile && hasSelection && focused && !suspended;
+  const mobileRef = useRef(mobile);
+  mobileRef.current = mobile;
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  const suspendedRef = useRef(suspended);
+  suspendedRef.current = suspended;
+  const rafRef = useRef<number | null>(null);
+
+  const measureToolbar = useCallback(() => {
+    const el = selectionToolsRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 && rect.height <= 0) return;
+    setToolbarSize(prev => (Math.abs(prev.width - rect.width) > 0.5 || Math.abs(prev.height - rect.height) > 0.5
+      ? { width: rect.width, height: rect.height }
+      : prev));
+  }, []);
 
   const updatePosition = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
     if (editor.isDestroyed) return;
     const { from, to, empty } = editor.state.selection;
     const coords = editor.view.coordsAtPos(empty ? from : Math.min(to, from + 1));
-    setPosition({ left: Math.max(8, Math.min((coords.left + coords.right) / 2, window.innerWidth - 8)), top: coords.top });
-  }, [editor]);
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const nextLeft = Math.max(8, Math.min((coords.left + coords.right) / 2, viewportWidth - 8));
+    const nextTop = coords.top;
+    setPosition(prev => (Math.abs(prev.left - nextLeft) <= 0.5 && Math.abs(prev.top - nextTop) <= 0.5
+      ? prev
+      : { left: nextLeft, top: nextTop }));
+
+    if (mobileRef.current || suspendedRef.current || empty || (!focusedRef.current && !editor.isFocused)) return;
+
+    let anchorX = (coords.left + coords.right) / 2;
+    let anchorTop = coords.top;
+    let anchorStartBottom = coords.bottom;
+    let anchorBottom = coords.bottom;
+    try {
+      const first = editor.view.coordsAtPos(from, 1);
+      const last = editor.view.coordsAtPos(to, -1);
+      anchorTop = Math.min(coords.top, first.top);
+      anchorStartBottom = Math.max(coords.bottom, first.bottom);
+      anchorBottom = Math.max(anchorStartBottom, last.bottom);
+      anchorX = Math.abs(first.top - last.top) < 4 && last.right > first.left
+        ? (first.left + last.right) / 2
+        : (first.left + first.right) / 2;
+    } catch {
+      // Keep fallback start coordinates when a non-text selection cannot resolve side offsets.
+    }
+
+    const topBar = document.querySelector<HTMLElement>('header.top');
+    const topBarRect = topBar?.getBoundingClientRect();
+    const safeTop = topBarRect && topBarRect.height > 0 && topBarRect.top <= 1 && topBarRect.bottom > 0
+      ? topBarRect.bottom + 8
+      : 8;
+
+    let headingBottom: number | null = null;
+    try {
+      const { node } = editor.view.domAtPos(from);
+      const anchorEl = node instanceof Element ? node : node.parentElement;
+      const activeHeading = anchorEl?.closest('h1, h2, h3');
+      for (const heading of editor.view.dom.querySelectorAll('h1, h2, h3')) {
+        if (heading === activeHeading) continue;
+        const rect = heading.getBoundingClientRect();
+        if (rect.height <= 0 || rect.bottom > anchorTop + 2) continue;
+        if (headingBottom === null || rect.bottom > headingBottom) headingBottom = rect.bottom;
+      }
+    } catch {
+      // Ignore transient DOM resolution errors during document swaps.
+    }
+
+    setSelectionAnchor(prev => {
+      const sameHeading = prev.headingBottom === headingBottom
+        || (prev.headingBottom !== null && headingBottom !== null && Math.abs(prev.headingBottom - headingBottom) <= 0.5);
+      if (
+        Math.abs(prev.anchorX - anchorX) <= 0.5 &&
+        Math.abs(prev.anchorTop - anchorTop) <= 0.5 &&
+        Math.abs(prev.anchorBottom - anchorBottom) <= 0.5 &&
+        Math.abs(prev.anchorStartBottom - anchorStartBottom) <= 0.5 &&
+        Math.abs(prev.safeTop - safeTop) <= 0.5 &&
+        sameHeading &&
+        prev.viewportWidth === viewportWidth &&
+        prev.viewportHeight === viewportHeight
+      ) {
+        return prev;
+      }
+      return { anchorX, anchorTop, anchorBottom, anchorStartBottom, safeTop, headingBottom, viewportWidth, viewportHeight };
+    });
+    measureToolbar();
+  }, [editor, measureToolbar]);
+
+  const schedulePositionUpdate = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      updatePosition();
+    });
+  }, [updatePosition]);
+
+  useEffect(() => () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const selectionToolsPos = computeSelectionToolbarPosition({
+    ...selectionAnchor,
+    toolbarWidth: toolbarSize.width,
+    toolbarHeight: toolbarSize.height,
+  });
+  const selectionToolsHasFocus = selectionToolsRef.current
+    ? typeof document !== 'undefined' && selectionToolsRef.current.contains(document.activeElement)
+    : selectionToolsFocused;
+  const keepSelectionToolsVisible = selectionToolsHasFocus || menu || linkOpen;
+  const selectionToolsHidden = !selectionToolsPos.visible && !keepSelectionToolsVisible;
 
   useEffect(() => {
-    const update = () => updatePosition();
-    editor.on('selectionUpdate', update); editor.on('transaction', update);
-    window.addEventListener('scroll', update, true);
-    window.addEventListener('resize', update);
-    window.visualViewport?.addEventListener('scroll', update);
-    window.visualViewport?.addEventListener('resize', update);
+    if (!showSelectionTools) setSelectionToolsFocused(false);
+  }, [showSelectionTools]);
+
+  useLayoutEffect(() => {
+    if (!showSelectionTools) return;
+    updatePosition();
+  }, [showSelectionTools, updatePosition]);
+
+  useLayoutEffect(() => {
+    if (!showSelectionTools) return;
+    measureToolbar();
+    const el = selectionToolsRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => schedulePositionUpdate());
+    observer.observe(el);
+    observer.observe(editor.view.dom);
+    const shell = editor.view.dom.closest('.editor-shell');
+    if (shell) observer.observe(shell);
+    if (document.body) observer.observe(document.body);
+    return () => observer.disconnect();
+  }, [editor, showSelectionTools, measureToolbar, schedulePositionUpdate]);
+
+  useEffect(() => {
+    let alive = true;
+    const syncUpdate = () => { if (alive) updatePosition(); };
+    const throttledUpdate = () => { if (alive) schedulePositionUpdate(); };
+    editor.on('selectionUpdate', syncUpdate);
+    editor.on('transaction', throttledUpdate);
+    editor.on('update', throttledUpdate);
+    window.addEventListener('scroll', throttledUpdate, true);
+    window.addEventListener('resize', throttledUpdate);
+    window.visualViewport?.addEventListener('scroll', throttledUpdate);
+    window.visualViewport?.addEventListener('resize', throttledUpdate);
+    document.fonts?.addEventListener?.('loadingdone', throttledUpdate);
+    void document.fonts?.ready.then(throttledUpdate);
     updatePosition();
     return () => {
-      editor.off('selectionUpdate', update); editor.off('transaction', update);
-      window.removeEventListener('scroll', update, true); window.removeEventListener('resize', update);
-      window.visualViewport?.removeEventListener('scroll', update); window.visualViewport?.removeEventListener('resize', update);
+      alive = false;
+      editor.off('selectionUpdate', syncUpdate);
+      editor.off('transaction', throttledUpdate);
+      editor.off('update', throttledUpdate);
+      window.removeEventListener('scroll', throttledUpdate, true);
+      window.removeEventListener('resize', throttledUpdate);
+      window.visualViewport?.removeEventListener('scroll', throttledUpdate);
+      window.visualViewport?.removeEventListener('resize', throttledUpdate);
+      document.fonts?.removeEventListener?.('loadingdone', throttledUpdate);
     };
-  }, [editor, updatePosition]);
+  }, [editor, updatePosition, schedulePositionUpdate]);
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 759px) and (pointer: coarse)');
@@ -109,7 +271,6 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       const current = rangeRef.current;
       const selection = editor.state.selection;
       if (current && (selection.from < current.from || selection.to > current.to)) { rangeRef.current = null; setMenu(false); setLinkOpen(false); }
-      updatePosition();
     };
     const insideOverlay = (node: Node) => !!(menuRef.current?.contains(node) || popoverRef.current?.contains(node) || (node instanceof Element && node.closest('.writer-selection-tools, .writer-table-tools, .writer-empty-plus, .writer-mobile-toolbar, .writer-insert-menu, .writer-link-popover')));
     const onFocusIn = (event: FocusEvent) => {
@@ -232,7 +393,23 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
 
   return <>
     <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden data-testid="image-file-input" onChange={event => { const files = [...(event.target.files ?? [])]; const pos = imagePos.current; event.target.value = ''; imagePos.current = null; if (files.length && pos !== null) onImageFiles(files, pos); }} />
-    {!mobile && hasSelection && focused && !suspended && <div className="writer-selection-tools" style={{ left: position.left, top: position.top + 4 }} role="toolbar" aria-label={t('toolbar.format')}>
+    {showSelectionTools && (
+      <div
+        ref={selectionToolsRef}
+        className="writer-selection-tools"
+        data-placement={selectionToolsPos.placement}
+        data-hidden={selectionToolsHidden ? 'true' : undefined}
+        aria-hidden={selectionToolsHidden || undefined}
+        inert={selectionToolsHidden}
+        style={{ left: selectionToolsPos.left, top: selectionToolsPos.top }}
+        role="toolbar"
+        aria-label={t('toolbar.format')}
+        onFocus={() => setSelectionToolsFocused(true)}
+        onBlur={event => {
+          const next = event.relatedTarget as Node | null;
+          if (!next || !event.currentTarget.contains(next)) setSelectionToolsFocused(false);
+        }}
+      >
       <select aria-label={t('toolbar.blockType')} value={editor.isActive('heading', { level: 3 }) ? 'h3' : editor.isActive('heading', { level: 2 }) ? 'h2' : 'p'} disabled={!canFormat} onChange={event => mutateSelection(() => event.target.value === 'p' ? editor.chain().focus().setParagraph().run() : editor.chain().focus().toggleHeading({ level: Number(event.target.value.slice(1)) as 2 | 3 }).run())}>
         <option value="p">{t('toolbar.body')}</option><option value="h2">{t('toolbar.h2')}</option><option value="h3">{t('toolbar.h3')}</option>
       </select>
@@ -241,7 +418,8 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       <button type="button" disabled={!canEditLink} onMouseDown={event => event.preventDefault()} onClick={openLink}>{t(hasLink ? 'toolbar.editLink' : 'toolbar.link')}</button>
       <button type="button" disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={requestInline}>{t('toolbar.ask')}</button>
       {onAsk && <button type="button" onMouseDown={event => event.preventDefault()} onClick={onAsk}>{t('toolbar.question')}</button>}
-    </div>}
+    </div>
+    )}
     {!mobile && focused && selection.empty && editor.state.selection.$from.parent.type.name === 'paragraph' && editor.state.selection.$from.parent.content.size === 0 && <button type="button" className="writer-empty-plus" aria-label={t('toolbar.insertMenu')} style={{ left: Math.max(8, position.left - 350), top: position.top + 2 }} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={openMenu}>{t('icon.plus')}</button>}
     {menu && <div ref={menuRef} tabIndex={-1} className={`writer-insert-menu${mobile ? ' mobile' : ''}`} role="menu" aria-label={t('toolbar.insert')} onKeyDown={menuKeys}>
       {insertItems.map((item, index) => <button type="button" role="menuitem" key={item.id} autoFocus={index === active} tabIndex={index === active ? 0 : -1} disabled={!rangeCanMutate(rangeRef.current)} aria-label={t(item.label)} className={index === active ? 'active' : ''} onFocus={() => setActive(index)} onClick={() => insert(index)}>{t(item.label)}</button>)}

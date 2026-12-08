@@ -352,12 +352,12 @@ test('selecting across two paragraphs opens ⌘K under the selection, shows per-
       const lastBottom = Math.max(...targets.flatMap(el => [...el.getClientRects()].map(r => r.bottom)));
       const card = document.querySelector('.inline-request')!.getBoundingClientRect();
       const column = document.querySelector('.ProseMirror')!.getBoundingClientRect();
-      return { targets: targets.length, gap: card.top - lastBottom, cardLeft: card.left, columnLeft: column.left, width: card.width, background: getComputedStyle(targets[0]).backgroundColor, selectionVar: getComputedStyle(document.documentElement).getPropertyValue('--selection').trim() };
+      return { targets: targets.length, gap: card.top - lastBottom, cardLeft: card.left, columnLeft: column.left, columnWidth: column.width, width: card.width, background: getComputedStyle(targets[0]).backgroundColor, selectionVar: getComputedStyle(document.documentElement).getPropertyValue('--selection').trim() };
     });
     expect(geometry.targets).toBe(2);
     expect(Math.abs(geometry.gap - 10)).toBeLessThanOrEqual(2);
     expect(Math.abs(geometry.cardLeft - geometry.columnLeft)).toBeLessThanOrEqual(1);
-    expect(geometry.width).toBeLessThanOrEqual(640);
+    expect(Math.abs(geometry.width - geometry.columnWidth)).toBeLessThanOrEqual(1);
     expect(geometry.selectionVar.toLowerCase()).toBe('#e7ddc8');
     expect(geometry.background).toBe('rgb(231, 221, 200)');
     await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く、言い切りで');
@@ -377,6 +377,8 @@ test('selecting across two paragraphs opens ⌘K under the selection, shows per-
     await expect(dialog.getByRole('button', { name: '頼み直す' })).toBeVisible();
     await dialog.getByRole('button', { name: '採る' }).click();
     await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('toolbar', { name: '書式' })).toHaveCount(0);
+    expect(await page.evaluate(() => window.getSelection()!.isCollapsed)).toBe(true);
     const expected = '# Sample\n\nThe last train is set by counting backwards.\n\nIn short, the last train is the one that must stop, not the one that can run.\n\nUntouched closing paragraph.\n';
     expect(await savedMarkdown(page, app.origin)).toBe(expected);
     await page.reload();
@@ -473,7 +475,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 820, height: 1000
       expect(metrics.scroll).toBeLessThanOrEqual(metrics.inner);
       expect(metrics.left).toBeGreaterThanOrEqual(0);
       expect(metrics.right).toBeLessThanOrEqual(metrics.inner);
-      expect(metrics.width).toBeLessThanOrEqual(640);
+      expect(metrics.width).toBeLessThanOrEqual(684);
       if (process.env.BRAGI_EVIDENCE_DIR) await page.screenshot({ path: path.join(process.env.BRAGI_EVIDENCE_DIR, `cmdk-multiline-${viewport.width}.png`) });
     } finally { await app.close(); }
   });
@@ -709,3 +711,59 @@ test('E14 直す rows: flat 1px boxes with 2px corners, no shadow and no top acc
     }
   } finally { await app.close(); }
 });
+
+// What a floating layer's shadow computes to when it is exactly --shadow-md in the current theme.
+const shadowMd = (page) => page.evaluate(() => { const probe = document.body.appendChild(document.createElement('div')); probe.style.boxShadow = 'var(--shadow-md)'; const value = getComputedStyle(probe).boxShadow; probe.remove(); return value; });
+
+for (const [width, height] of [[1440, 900], [390, 844]]) for (const scheme of ['light', 'dark'] as const) {
+  test(`the ⌘K layer floats on the text column and 送る clears the focus ring, ${width} ${scheme}`, async ({ page }) => {
+    const app = await setup();
+    try {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height });
+      await page.goto(`${app.origin}/`);
+      await selectText(page, 'phrase');
+      await page.keyboard.press('Meta+k');
+      const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+      const input = dialog.getByRole('textbox', { name: '依頼' }), send = dialog.getByRole('button', { name: '送る' });
+      await expect(input).toBeFocused();
+      expect(await shadowMd(page)).not.toBe('none');
+      await expect(dialog).toHaveCSS('box-shadow', await shadowMd(page));
+      const column = (await page.locator('.editor-shell .ProseMirror').boundingBox())!, box = (await dialog.boundingBox())!;
+      expect(Math.abs(box.width - column.width)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(box.x - column.x)).toBeLessThanOrEqual(0.5);
+      const ring = await input.evaluate(el => { const s = getComputedStyle(el); return el.getBoundingClientRect().bottom + parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset); });
+      expect((await send.boundingBox())!.y).toBeGreaterThanOrEqual(ring);
+      await expect(send).toHaveClass(/\bbtn-secondary\b/);
+      await expect(dialog.getByRole('button', { name: '閉じる' }).locator('svg')).toHaveCount(1);
+      if (process.env.BRAGI_EVIDENCE_DIR) await page.screenshot({ animations: 'disabled', path: path.join(process.env.BRAGI_EVIDENCE_DIR, `cmdk-open-${width}-${scheme}.png`) });
+    } finally { await app.close(); }
+  });
+
+  test(`a ⌘K answer leaves no selection toolbar, and the proposal's buttons are themed, ${width} ${scheme}`, async ({ page }) => {
+    const app = await setup();
+    try {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height });
+      await page.goto(`${app.origin}/`);
+      await sendRequest(page);
+      await expect.poll(() => app.posts.length).toBe(1);
+      // The writer is back on the sentence they asked about when the answer lands.
+      await selectText(page, 'phrase');
+      await expect(page.getByRole('toolbar', { name: '書式' })).toBeVisible();
+      completeNext(app.posts, app.runs, 'word');
+      await expect(page.locator('.suggestion-item')).toHaveCount(1);
+      await expect(page.getByRole('toolbar', { name: '書式' })).toHaveCount(0);
+      expect(await page.evaluate(() => window.getSelection()!.isCollapsed)).toBe(true);
+      if (width < 760) await page.getByRole('button', { name: '提案を開く' }).click();
+      const actions = page.locator('.suggestion-actions button');
+      await expect(actions).toHaveText(['採る', '捨てる', '直す']);
+      await expect(actions.nth(0)).toHaveClass(/\bbtn-secondary\b/);
+      for (const index of [1, 2]) await expect(actions.nth(index)).toHaveClass(/\bbtn-quiet\b/);
+      for (const index of [0, 1, 2]) await expect(actions.nth(index)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(actions.nth(0)).toHaveCSS('border-top-style', 'solid');
+      await expect(actions.nth(1)).toHaveCSS('border-top-width', '0px');
+      if (process.env.BRAGI_EVIDENCE_DIR) await page.screenshot({ animations: 'disabled', path: path.join(process.env.BRAGI_EVIDENCE_DIR, `proposal-${width}-${scheme}.png`) });
+    } finally { await app.close(); }
+  });
+}

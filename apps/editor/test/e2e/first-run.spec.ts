@@ -91,8 +91,11 @@ test('first launch to a judgment reaching the next article, on screen only', asy
   await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
   await setUpFolder(page, notes);
   await page.getByRole('button', { name: 'このフォルダで進む' }).click();
-  await expect(page.getByText('見つかりました')).toBeVisible();
-  await expect(page.getByText(/\/claude$/)).toBeVisible();
+  await expect(page.getByText('この Mac で見つかりました')).toBeVisible();
+  await expect(page.locator('.setup-path-details')).not.toHaveAttribute('open', '');
+  await expect(page.locator('.setup-path-code')).toBeHidden();
+  await page.locator('.setup-path-details summary').click();
+  await expect(page.locator('.setup-path-code')).toHaveText(/\/claude$/);
   await page.getByRole('button', { name: 'Bragi を始める' }).click();
 
   await page.getByText('Bragi へようこそ').first().click();

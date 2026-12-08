@@ -17,6 +17,9 @@ export type EditorMenuProps = {
   // Ask about the whole article: it changes nothing, so it stays on for read-only and finished texts.
   onAsk?: () => void;
   onSuggestions: () => void;
+  onRename?: () => void;
+  onDuplicate?: () => void;
+  draftActionBusy?: boolean;
   onList: () => void;
   onFinish: () => void;
 };
@@ -32,6 +35,8 @@ export default function EditorMenu(p: EditorMenuProps) {
     <button type="button" disabled={p.finished} onClick={p.onReview}>{t('menu.review')}</button>
     {p.onAsk && <button type="button" onClick={p.onAsk}>{t('menu.askArticle')}</button>}
     {p.pendingSuggestions !== null && <button type="button" disabled={p.finished} onClick={p.onSuggestions}>{t('suggestion.count', { n: p.pendingSuggestions })}</button>}
+    {p.onRename && <button type="button" disabled={p.draftActionBusy} onClick={p.onRename}>{t('draft.rename.action')}</button>}
+    {p.onDuplicate && <button type="button" disabled={p.draftActionBusy} onClick={p.onDuplicate}>{t('draft.duplicate.action')}</button>}
     {p.showList && <a className="to-list" href="/" onClick={e => { if (!plainClick(e)) return; e.preventDefault(); p.onList(); }}>{t('nav.toList')}</a>}
     <button type="button" className="menu-finish" disabled={p.finishBlocked} onClick={p.onFinish}>{t('finish.button')}</button>
   </nav>;

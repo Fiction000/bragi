@@ -2,6 +2,7 @@
 // The handler is given only what reads a draft (currentDraft, briefFor, readImage). It has no way to save one, and it
 // refuses to start when handed a writer, so a later edit cannot quietly wire one in. Asks live in memory only.
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { agentFromEnv, unfence } from './agent.mjs';
 import { agentUnreachable } from './src/agent-unreachable.mjs';
 import { withJudgments } from './brief.mjs';
@@ -18,6 +19,7 @@ const MAX_SPANS_TOTAL = 12_000;
 const MAX_ANSWER = 20_000;
 const FAILED = ['failed', 'cancelled', 'interrupted', 'discarded'];
 const DONE = ['completed', 'succeeded'];
+const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
 const READ_ONLY_DEPS = new Set(['req', 'res', 'apiPath', 'runDir', 'targets', 'currentDraft', 'readBody', 'send', 'briefFor', 'readImage', 'store']);
 
 /** Asks and their threads, in memory: each is dropped 30 minutes after it started, and at most 500 are held. */
@@ -36,6 +38,14 @@ export function createAskStore({ now = () => Date.now(), ttl = ASK_TTL, max = MA
     add(id, ask) { asks.set(id, ask); },
     remove(id) { asks.delete(id); },
     get(id) { prune(); return asks.get(id); },
+    hasActive(articleDir) {
+      prune();
+      for (const ask of asks.values()) {
+        if (!inside(articleDir, ask.runDir)) continue;
+        if (!ask.result && !DONE.includes(ask.status) && !FAILED.includes(ask.status)) return true;
+      }
+      return false;
+    },
     thread(id, owner) { prune(); const thread = id ? threads.get(id) : null; return thread && thread.runDir === owner.runDir && thread.targetId === owner.targetId ? thread : null; },
     openThread(owner, id = randomUUID().replaceAll('-', '')) { const thread = { id, ...owner, at: now() }; threads.set(id, thread); return thread; },
     clear() { asks.clear(); threads.clear(); },
@@ -43,6 +53,11 @@ export function createAskStore({ now = () => Date.now(), ttl = ASK_TTL, max = MA
 }
 
 const defaultStore = createAskStore();
+
+/** True when any Ask request under `articleDir` is still in progress. */
+export function hasActiveAsks(articleDir, store = defaultStore) {
+  return store.hasActive(articleDir);
+}
 
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
 const exactKeys = (value, keys, optional = []) => Object.keys(value).every(key => keys.includes(key) || optional.includes(key)) && keys.every(key => Object.hasOwn(value, key));

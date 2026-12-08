@@ -8,6 +8,7 @@ import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { GitBadge, useWorkspaces, WorkspaceBar, type GitState } from './workspaces';
 import { EMPTY_QUERY, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusOf, type ListQuery, type SortKey } from './drafts-view';
+import { CreateDraftDialog, RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
 
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
 type Gate = { verdict: 'MERGE_OK' | 'NEEDS_AUTHOR' | 'MANUAL_CHECK' | 'BLOCKED'; headSha: string | null; stale: boolean; at: string; url: string | null };
@@ -16,7 +17,7 @@ type Run = { key: string; relPath: string; targets: { id: string; title: string;
 type Draft = {
   slug: string; title: string; medium: string | null; stage: string; stageLabel: string; waitingOn: 'agent' | 'author' | 'ci' | 'none';
   openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
-  updatedAt?: string; edited?: boolean; folder?: string;
+  updatedAt?: string; edited?: boolean; folder?: string; file?: string;
 };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; limits: { files: boolean; deeper: boolean }; git?: GitState | null };
 // plain: a folder of the writer's own files. `signature` then names the state of those files when the list was read.
@@ -57,7 +58,11 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
   const [busy, setBusy] = useState(false);
   // The last archive or restore, for the one-line notice and its undo.
   const [last, setLast] = useState<{ slugs: string[]; archived: boolean; label: string } | null>(null);
+  const [lifecycleNotice, setLifecycleNotice] = useState('');
   const [actionError, setActionError] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [renaming, setRenaming] = useState<Draft | null>(null);
+  const [openMenuSlug, setOpenMenuSlug] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [hint, setHint] = useState(!hintDismissed());
   const [query, setQuery] = useState<ListQuery>(() => ({ ...EMPTY_QUERY, sort: savedSort() }));
@@ -136,11 +141,22 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
     next = setTimeout(() => void watch(), WATCH_MS);
     return () => { live = false; clearTimeout(next); };
   }, [active, scan?.plain, refresh]);
+  useEffect(() => {
+    if (!openMenuSlug) return;
+    const onPointerDown = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('.q-row-menu')) setOpenMenuSlug(null);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenMenuSlug(null); };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKey); };
+  }, [openMenuSlug]);
   useEffect(() => { if (scan) onCount?.(scan.drafts.filter(d => !d.archived && d.stage !== 'published').length); }, [scan, onCount]);
   if (!scan && failure) return <main className="dash"><h1>{t('dash.title')}</h1><LoadError what={t('dash.what')} failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /></main>;
   if (!scan) return <main className="dash" aria-busy="true"><h1>{t('dash.title')}</h1><Loading /></main>;
   const setArchived = async (slugs: string[], archived: boolean, label: string, undo = false) => {
-    setBusy(true); setActionError(''); changes.current++;
+    setBusy(true); setActionError(''); setLifecycleNotice(''); changes.current++;
     const done: string[] = [];
     try { for (const slug of slugs) { await postArchived(slug, archived); done.push(slug); } }
     catch (e) { setActionError(t(done.length ? (archived ? 'dash.err.archivePartial' : 'dash.err.restorePartial') : (archived ? 'dash.err.archive' : 'dash.err.restore'), { done: done.length, error: (e as Error).message })); }
@@ -148,6 +164,19 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
       changes.current++;
       setScan(s => s && { ...s, drafts: s.drafts.map(d => done.includes(d.slug) ? { ...d, archived } : d) });
       setLast(undo || done.length !== slugs.length ? null : { slugs: done, archived, label });
+      setBusy(false);
+    }
+  };
+  const duplicateRow = async (d: Draft) => {
+    setBusy(true); setActionError(''); setLast(null); setLifecycleNotice(''); changes.current++;
+    try {
+      await postDuplicateDraft(d.slug);
+      changes.current++;
+      await refresh();
+      setLifecycleNotice(t('draft.duplicate.notice', { label: t('dash.quoteTitle', { title: d.title }) }));
+    } catch (e) {
+      setActionError(localizedDraftError(e, 'draft.err.duplicate'));
+    } finally {
       setBusy(false);
     }
   };
@@ -187,7 +216,9 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
     const meta = scan.plain ? [] : [d.medium && tLabel('dash.medium', d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
     // A finished row in a plain folder already names its way back in (the resume link), which is its arrow.
     const resumable = scan.plain && d.stage === 'finished' && href;
-    return <li className={`q-row${href ? ' q-openable' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
+    const menuOpen = openMenuSlug === d.slug;
+    const canManage = Boolean(scan.plain && !d.archived && run);
+    return <li className={`q-row${href ? ' q-openable' : ''}${menuOpen ? ' is-menu-open' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
       <div className="q-body">
       <h3 className="q-title">{href ? <a className="open" href={href} onClick={open(href)}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</h3>
       <p className="q-meta">
@@ -209,6 +240,13 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
       </div>
       {resumable && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={open(href)}>{t('dash.row.resume')}</a>}
       <button type="button" className="q-archive" disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
+      {canManage && <div className="row-menu q-row-menu">
+        <button type="button" className="row-menu-trigger q-row-menu-trigger" disabled={busy} aria-label={t('draft.rowActions', { title: d.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setOpenMenuSlug(menuOpen ? null : d.slug)}>⋯</button>
+        {menuOpen && <div className="row-menu-list" role="menu">
+          <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); setActionError(''); setLifecycleNotice(''); setRenaming(d); }}>{t('draft.rename.action')}</button>
+          <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); void duplicateRow(d); }}>{t('draft.duplicate.action')}</button>
+        </div>}
+      </div>}
       {href && !resumable && <span className="q-go" aria-hidden="true">→</span>}
     </li>;
   };
@@ -257,21 +295,28 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
     {narrowed && <p className="dash-find-count" role="status">{t('dash.find.count', { n: found, total: shown.length })}</p>}
   </div>;
   const loaded = new Date(scan.scannedAt);
+  const createFolders = scan.scope?.folders && scan.scope.folders.length > 0
+    ? scan.scope.folders
+    : [...new Set(['', ...scan.drafts.map(d => d.folder ?? '')])].sort((a, b) => a.localeCompare(b));
   // With one place the list says where it is in its one quiet line below; with more, the places sit above the list.
   const several = places.list.length >= 2;
   const git = scan.scope?.kind === 'github' ? scan.scope.git : null;
   return <main className="dash">
     <div className="dash-head">
       <h1>{t('dash.title')}</h1>
-      {/* A quiet live summary: what is in progress, what is out, and when the list was read (the full date on hover). */}
-      <p className="dash-summary">
-        {live.length > 0 && <span className="dash-pill">{t('dash.summary.live', { n: live.length })}</span>}
-        {published.length > 0 && <span className="dash-pill">{t('dash.summary.published', { n: published.length })}</span>}
-        <time className="dash-synced" dateTime={scan.scannedAt} title={t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) })}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>
-      </p>
+      {/* A quiet live summary and, in plain workspaces, the button to start a new draft. */}
+      <div className="dash-head-right">
+        <p className="dash-summary">
+          {live.length > 0 && <span className="dash-pill">{t('dash.summary.live', { n: live.length })}</span>}
+          {published.length > 0 && <span className="dash-pill">{t('dash.summary.published', { n: published.length })}</span>}
+          <time className="dash-synced" dateTime={scan.scannedAt} title={t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) })}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>
+        </p>
+        {scan.plain && <button type="button" className="dash-new-btn" disabled={busy} onClick={() => { setActionError(''); setLifecycleNotice(''); setCreateOpen(true); }}>{t('draft.new.button')}</button>}
+      </div>
     </div>
     {several && <WorkspaceBar places={places} git={git} />}
     {actionError && <p className="q-notice dash-error" role="alert">{actionError}</p>}
+    {lifecycleNotice && !actionError && !last && <p className="q-notice" role="status">{lifecycleNotice}</p>}
     {last && !actionError && <p className="q-notice" role="status">
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
     </p>}
@@ -320,6 +365,30 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
       {scan.skippedFiles.length > 0 && <p>{t('dash.skipped', { n: scan.skippedFiles.length })}</p>}
       {activityLog && <ActivityLog />}
     </footer>}
+    {createOpen && <CreateDraftDialog
+      folders={createFolders}
+      initialFolder={q.folder ?? createFolders[0] ?? ''}
+      onCancel={() => setCreateOpen(false)}
+      onCreated={created => {
+        setCreateOpen(false);
+        changes.current++;
+        void refresh();
+        if (onOpen) onOpen(created.url); else location.assign(created.url);
+      }}
+    />}
+    {renaming && <RenameDraftDialog
+      slug={renaming.slug}
+      currentFilename={renaming.file ?? `${renaming.title}.md`}
+      folder={renaming.folder ?? ''}
+      onCancel={() => setRenaming(null)}
+      onRenamed={renamed => {
+        setRenaming(null);
+        setLast(null);
+        changes.current++;
+        setLifecycleNotice(t('draft.rename.notice', { name: renamed.filename }));
+        void refresh();
+      }}
+    />}
   </main>;
 }
 

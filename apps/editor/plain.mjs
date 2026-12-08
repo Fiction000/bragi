@@ -5,6 +5,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { atomicWrite, atomicWriteOnce, syncDir } from './atomic.mjs';
+import { extractFrontmatterTitle, splitFrontmatter } from './frontmatter.mjs';
 import { frontMatches, listScoped, TREE_CAP } from './scope.mjs';
 import { encodeRunKey } from '@wle/core';
 import { filenameFromTitle, normalizeFilenameKey, stemOfFilename, validateExplicitFilename } from './src/draft-filename.mjs';
@@ -29,7 +30,9 @@ export function slugFor(relPath) {
 }
 
 export function titleFor(relPath, text) {
-  const heading = /^#[ \t]+(.+?)[ \t#]*$/m.exec(text.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n/, ''));
+  const { title, body } = extractFrontmatterTitle(text);
+  if (title) return title;
+  const heading = /^#[ \t]+(.+?)[ \t#]*$/m.exec(body);
   return heading ? heading[1].trim() : path.posix.basename(relPath).replace(/\.md$/i, '');
 }
 
@@ -204,15 +207,9 @@ export async function writeBack(rootInput, runDir, contents) {
 const fail = (message, code, status = 400) => Object.assign(new Error(message), { status, code });
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,120}$/;
 const FRONT_BLOCK_RE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
-const FRONT_ATTACH_RE = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n)+/;
 const MAX_TITLE_LEN = 200;
 const TEMPLATE_SAMPLE_CAP = 20;
 const TEMPLATE_HEAD_BYTES = 8 * 1024;
-
-function splitFrontLocal(text) {
-  const m = FRONT_ATTACH_RE.exec(text);
-  return m ? { front: m[0], body: text.slice(m[0].length) } : { front: '', body: text };
-}
 
 function isSafeFolderText(folder) {
   if (typeof folder !== 'string' || folder.includes('\0') || folder.includes('\\') || path.isAbsolute(folder) || /^[A-Za-z]:/.test(folder)) return false;
@@ -412,7 +409,7 @@ async function duplicateDraftNow(rootInput, slug, scope) {
   if (!finished && sha256(diskBytes) === info.target.originSha256 && await exists(natFinal)) {
     const diskText = diskBytes.toString('utf8');
     const savedText = await fs.readFile(natFinal, 'utf8');
-    copyBytes = Buffer.from(splitFrontLocal(diskText).front + splitFrontLocal(savedText).body, 'utf8');
+    copyBytes = Buffer.from(splitFrontmatter(diskText).front + splitFrontmatter(savedText).body, 'utf8');
   }
   const stem = stemOfFilename(path.posix.basename(info.target.origin));
   const existing = new Set((await fs.readdir(info.realDir)).map(normalizeFilenameKey));
@@ -439,7 +436,8 @@ async function duplicateDraftNow(rootInput, slug, scope) {
     throw fail('Duplicated draft could not be indexed within the current workspace scope or limits', 'notIndexed', 422);
   }
   const key = encodeRunKey(`${newSlug}/v${latest}`);
-  return { slug: newSlug, sourceSlug: slug, origin: newRel, filename: copyName, folder: info.folder, title: titleFor(newRel, copyBytes.toString('utf8')), key, url: `/r/${key}/` };
+  const createdTarget = await readRun(path.join(root, RUNS_DIR, newSlug, `v${latest}`));
+  return { slug: newSlug, sourceSlug: slug, origin: newRel, filename: copyName, folder: info.folder, title: createdTarget?.title ?? titleFor(newRel, copyBytes.toString('utf8')), key, url: `/r/${key}/` };
 }
 
 // Moves a file without overwriting a destination created concurrently by another process.

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { t, type MessageKey } from './i18n';
 import { getJson, failureOf, type LoadFailure } from './load-state';
 
@@ -10,7 +10,9 @@ export type ClientId = string;
 export type RegistrationMode = 'jsonFile' | 'ownCli';
 export type State = 'absent' | 'current' | 'outdated' | 'error' | 'unavailable';
 export type Client = { id: ClientId; name?: string; mode?: RegistrationMode; available?: boolean; path?: string; state: State; code?: string };
-export type Status = { clients: Client[]; entry: { command: string; args: string[]; env: Record<string, string> }; blocked: 'temporary' | 'noServer' | null };
+export type SnippetFormat = 'json' | 'toml';
+export type Snippets = Record<SnippetFormat, string>;
+export type Status = { clients: Client[]; entry: { command: string; args: string[]; env: Record<string, string> }; blocked: 'temporary' | 'noServer' | null; snippets?: Snippets | null };
 
 export const NAMES: Record<string, string> = { 'claude-code': 'Claude Code', 'claude-desktop': 'Claude Desktop', cursor: 'Cursor', codex: 'Codex', antigravity: 'Antigravity' };
 export const clientName = (client: Pick<Client, 'id' | 'name'>) => client.name || NAMES[client.id] || client.id;
@@ -67,4 +69,78 @@ export function useMcpClients() {
     finally { busyRef.current = false; setBusy(null); }
   };
   return { status, failure, unavailable, loading, busy, said, reload, recheck, register: (id: ClientId) => press(id, 'register'), unregister: (id: ClientId) => press(id, 'unregister') };
+}
+
+const SNIPPET_FORMATS: { id: SnippetFormat; label: string }[] = [{ id: 'json', label: 'JSON' }, { id: 'toml', label: 'TOML' }];
+
+// Clipboard copy with a readonly-textarea fallback for contexts where the Async Clipboard API is unavailable or denied.
+async function copySnippetText(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fall through to legacy copy */ }
+  if (typeof document === 'undefined' || !document.body) return false;
+  const previousFocus = document.activeElement as HTMLElement | null;
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.setAttribute('readonly', '');
+  field.setAttribute('aria-hidden', 'true');
+  field.style.cssText = 'position:fixed;inset-block-start:0;inset-inline-start:0;opacity:0;pointer-events:none;';
+  document.body.append(field);
+  field.select();
+  field.setSelectionRange(0, text.length);
+  try {
+    return typeof document.execCommand === 'function' && document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    previousFocus?.focus?.({ preventScroll: true });
+  }
+}
+
+export function McpSnippets({ snippets }: { snippets: Snippets | null | undefined }) {
+  const [format, setFormat] = useState<SnippetFormat>('json');
+  const [copy, setCopy] = useState<{ state: 'idle' | 'copied' | 'failed'; tick: number }>({ state: 'idle', tick: 0 });
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+  if (!snippets) return null;
+  const text = snippets[format];
+  const choose = (next: SnippetFormat) => {
+    if (next === format) return;
+    clearTimeout(timerRef.current);
+    setCopy(prev => ({ state: 'idle', tick: prev.tick }));
+    setFormat(next);
+  };
+  const onFormatKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const group = e.currentTarget;
+    const idx = SNIPPET_FORMATS.findIndex(f => f.id === format);
+    const next = SNIPPET_FORMATS[(idx + step + SNIPPET_FORMATS.length) % SNIPPET_FORMATS.length].id;
+    choose(next);
+    requestAnimationFrame(() => (group.querySelector('[aria-checked="true"]') as HTMLElement | null)?.focus());
+  };
+  const handleCopy = async () => {
+    const ok = await copySnippetText(text);
+    clearTimeout(timerRef.current);
+    setCopy(prev => ({ state: ok ? 'copied' : 'failed', tick: prev.tick + 1 }));
+    timerRef.current = setTimeout(() => setCopy(prev => ({ ...prev, state: 'idle' })), 2500);
+  };
+  return <details className="connect-manual" data-testid="mcp-snippets">
+    <summary>{t('connect.manual')}</summary>
+    <p className="connect-snippet-note">{t(`connect.manual.note.${format}` as MessageKey)}</p>
+    <div className="connect-snippet-bar">
+      <div className="connect-snippet-formats" role="radiogroup" aria-label={t('connect.manual.format')} onKeyDown={onFormatKey}>
+        {SNIPPET_FORMATS.map(f => <button key={f.id} type="button" role="radio" aria-checked={format === f.id} tabIndex={format === f.id ? 0 : -1} data-snippet-format={f.id} className={format === f.id ? 'on' : undefined} onClick={() => choose(f.id)}>{f.label}</button>)}
+      </div>
+      <button type="button" className="btn-secondary" data-testid="copy-mcp-snippet" data-format={format} data-copy-state={copy.state} onClick={() => void handleCopy()}>{t(`connect.manual.copy.${format}` as MessageKey)}</button>
+      {copy.state !== 'idle' && <span key={copy.tick} className={`connect-snippet-status${copy.state === 'failed' ? ' is-failed' : ''}`} role={copy.state === 'failed' ? 'alert' : 'status'} data-testid="copy-mcp-snippet-status">{t(copy.state === 'copied' ? 'connect.manual.copied' : 'connect.manual.copyFailed')}</span>}
+    </div>
+    <pre data-testid="mcp-snippet-code" data-format={format}>{text}</pre>
+  </details>;
 }

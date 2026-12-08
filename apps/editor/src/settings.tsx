@@ -9,7 +9,7 @@ import './connect.css';
 import { getLang, setLang, t, type Lang, type MessageKey } from './i18n';
 import { getTheme, setTheme, THEME_MODES, type ThemeMode } from './theme';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
-import { clientName, reason as mcpReason, useMcpClients } from './connect';
+import { clientName, McpSnippets, reason as mcpReason, useMcpClients } from './connect';
 import type { Scope } from './setup';
 import { useSlidingIndicator } from './view-transition';
 import { GitBadge, useWorkspaces, WorkspaceRows, type GitState } from './workspaces';
@@ -147,6 +147,7 @@ function McpRow() {
     <ul className="settings-clients">{status.clients.map(c => {
       const note = said[c.id];
       const off = loading || busy !== null;
+      const rowError = c.state === 'error' ? mcpReason(c.code, t('connect.err.cli')) : null;
       return <li key={c.id} data-client={c.id} data-state={c.state}>
         <div className="settings-client-line">
           <span className="settings-client-name">{clientName(c)}</span>
@@ -161,14 +162,11 @@ function McpRow() {
         {c.state === 'unavailable' && <p className="settings-note">{t('connect.unavailable', { name: clientName(c) })}</p>}
         {c.state === 'outdated' && <p className="settings-note">{t('connect.outdated')}</p>}
         {note?.ok && <p className="settings-note" role="status">{note.text}</p>}
-        {c.state === 'error' && <p className="settings-problem" role="alert">{mcpReason(c.code, t('connect.err.cli'))}</p>}
-        {note && !note.ok && note.text !== mcpReason(c.code, '') && <p className="settings-problem" role="alert">{note.text}</p>}
+        {rowError && <p className="settings-problem" role="alert">{rowError}</p>}
+        {note && !note.ok && note.text !== rowError && <p className="settings-problem" role="alert">{note.text}</p>}
       </li>;
     })}</ul>
-    {!status.blocked && <details className="connect-manual"><summary>{t('connect.manual')}</summary>
-      <p>{t('connect.manual.note')}</p>
-      <pre>{JSON.stringify({ mcpServers: { bragi: status.entry } }, null, 2)}</pre>
-    </details>}
+    {!status.blocked && <McpSnippets snippets={status.snippets} />}
   </Row>;
 }
 

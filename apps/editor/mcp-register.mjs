@@ -12,7 +12,7 @@ import { constants, existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { parse as parseToml } from 'smol-toml';
+import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { atomicWrite } from './atomic.mjs';
 
 const NAME = 'bragi';
@@ -73,13 +73,41 @@ const WIN_ENV = new Set([
 ]);
 const WIN_CMD_UNSAFE = /["%&|<>^!\r\n]/;
 
-function cliEnv({ env = process.env, home, extraKeys = [], platform = process.platform }) {
+export function cliEnv({ env = process.env, home, extraKeys = [], platform = process.platform, bin, execPath } = {}) {
   const allowed = new Set([...COMMON_ENV, ...(platform === 'win32' ? WIN_ENV : []), ...extraKeys]);
   const out = {};
   for (const [key, value] of Object.entries(env ?? {})) {
     if (typeof value !== 'string') continue;
     if (key.startsWith('BRAGI_')) continue;
     if (allowed.has(key) || /^LC_[A-Z0-9_]+$/.test(key)) out[key] = value;
+  }
+  // Prepend the resolved CLI directory and the Node runtime directory to PATH so `#!/usr/bin/env node` shims (e.g. codex)
+  // still run when macOS Finder launches the GUI app with a minimal system PATH.
+  const pathMod = platform === 'win32' ? path.win32 : path.posix;
+  const delim = platform === 'win32' ? ';' : ':';
+  const effectiveExecPath = execPath !== undefined ? execPath : (platform === process.platform ? process.execPath : undefined);
+  const prependDirs = [];
+  for (const candidate of [bin, effectiveExecPath]) {
+    if (typeof candidate !== 'string' || !candidate) continue;
+    const dir = pathMod.dirname(candidate);
+    if (dir && dir !== '.') prependDirs.push(dir);
+  }
+  const existingPath = [out.PATH, out.Path].filter(Boolean).join(delim);
+  const mergedDirs = [];
+  const seen = new Set();
+  const norm = dir => (platform === 'win32' ? dir.toLowerCase() : dir);
+  for (const dir of [...prependDirs, ...existingPath.split(delim)]) {
+    if (!dir) continue;
+    const key = norm(dir);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    mergedDirs.push(dir);
+  }
+  if (mergedDirs.length > 0) {
+    const pathKey = platform === 'win32' && !Object.hasOwn(out, 'PATH') && Object.hasOwn(out, 'Path') ? 'Path' : 'PATH';
+    delete out.PATH;
+    delete out.Path;
+    out[pathKey] = mergedDirs.join(delim);
   }
   // Pin the child CLI to the same home directory Bragi reads from (essential for isolated homes and tests).
   if (typeof home === 'string' && home) {
@@ -125,8 +153,8 @@ async function findCli(binary, { home, env = process.env, platform = process.pla
 // Note '=' is NOT in the unquoted allowlist because batch files split unquoted KEY=VALUE tokens on '='.
 export const quoteWindowsCmdArg = arg => (/^[\w\-.:/\\]+$/.test(arg) ? arg : `"${arg.replace(/(\\+)$/, '$1$1')}"`);
 
-function runCli(bin, argv, { home, env = process.env, platform = process.platform, cliTimeoutMs = CLI_TIMEOUT_MS, extraEnv = [], clientName = 'Client' } = {}) {
-  const safeEnv = cliEnv({ env, home, extraKeys: extraEnv, platform });
+function runCli(bin, argv, { home, env = process.env, platform = process.platform, cliTimeoutMs = CLI_TIMEOUT_MS, extraEnv = [], clientName = 'Client', execPath } = {}) {
+  const safeEnv = cliEnv({ env, home, extraKeys: extraEnv, platform, bin, execPath });
   const isWinCmd = platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
   if (isWinCmd && [bin, ...argv].some(arg => WIN_CMD_UNSAFE.test(arg))) {
     return Promise.reject(fail('cli', `${clientName} command rejected unsafe characters`, 400));
@@ -363,7 +391,33 @@ export function mcpLaunch({ configFile, here, env = process.env, execPath = proc
   };
 }
 
-const serverOf = ({ command, args, env }) => ({ command, args, env });
+const LAUNCH_ENV_KEYS = ['BRAGI_CONFIG', 'ELECTRON_RUN_AS_NODE'];
+function safeLaunchEnv(env) {
+  const out = {};
+  for (const key of LAUNCH_ENV_KEYS) {
+    if (typeof env?.[key] === 'string' && env[key] !== '') out[key] = env[key];
+  }
+  return out;
+}
+const serverOf = ({ command, args, env }) => ({
+  command,
+  args: Array.isArray(args) ? [...args] : [],
+  env: safeLaunchEnv(env),
+});
+
+/**
+ * Config snippets (JSON and TOML) for MCP clients outside 1-click registration (Windsurf, Zed, Gemini CLI, etc.).
+ * Carries only the server launch command, args, and allowlisted launch env (BRAGI_CONFIG, and ELECTRON_RUN_AS_NODE in
+ * Electron) — never API keys or secrets. Returns null when the launch is blocked so broken temporary paths are never copied.
+ */
+export function mcpSnippets(launch) {
+  if (!launch || launch.blocked) return null;
+  const server = serverOf(launch);
+  return {
+    json: JSON.stringify({ mcpServers: { [NAME]: server } }, null, 2),
+    toml: stringifyToml({ mcp_servers: { [NAME]: server } }).trimEnd(),
+  };
+}
 
 // The file as it is now. `target` is where a write goes: a symlinked settings file (dotfiles) keeps its link.
 async function readConfig(file) {
@@ -511,7 +565,12 @@ export function createMcpRegistrar(registry = CLIENTS) {
     /** Where each visible client stands. Reads only: no file or folder is created. One client's probe error never breaks the rest. */
     status: async options => {
       const rows = (await Promise.all(Object.values(registry).map(client => probeClient(client, options)))).filter(Boolean);
-      return { clients: rows, entry: serverOf(options.launch), blocked: options.launch.blocked };
+      return {
+        clients: rows,
+        entry: serverOf(options.launch),
+        blocked: options.launch.blocked,
+        snippets: mcpSnippets(options.launch),
+      };
     },
     /** Adds or updates Bragi's MCP server for one client. Pressing again converges: an up-to-date file is not rewritten. */
     register: async (id, options) => {

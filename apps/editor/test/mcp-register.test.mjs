@@ -3,13 +3,14 @@
 // Every test uses a temporary home and a hand-built environment, so the developer's real settings are never read or written.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { parse as parseToml } from 'smol-toml';
 import { createEditorServer } from '../server.mjs';
 import { atomicWrite } from '../atomic.mjs';
-import { createMcpRegistrar, mcpClients, mcpConfigPath, mcpLaunch, mcpRegister, mcpStatus, mcpUnregister, quoteWindowsCmdArg } from '../mcp-register.mjs';
+import { cliEnv, createMcpRegistrar, mcpClients, mcpConfigPath, mcpLaunch, mcpRegister, mcpSnippets, mcpStatus, mcpUnregister, quoteWindowsCmdArg } from '../mcp-register.mjs';
 import { callMcp } from './fixtures/mcp-call.mjs';
 
 const launch = { command: '/apps/Bragi', args: ['/apps/server/mcp.mjs'], env: { BRAGI_CONFIG: '/data/bragi.config.json', ELECTRON_RUN_AS_NODE: '1' }, blocked: null };
@@ -970,5 +971,257 @@ test('HTTP API exposes Codex and detected Antigravity and hides raw CLI stderr o
       assert.equal(JSON.parse(bodyText).code, 'cli');
       assert.ok(!bodyText.includes(canary), 'HTTP response must never leak raw CLI stderr');
     });
+  });
+});
+
+// ---- B-3: JSON / TOML config snippets, canary secret containment (I2), and Finder minimal PATH hardening ----
+
+test('mcpSnippets generates parseable JSON and TOML for packaged, checkout, and Windows paths', async () => {
+  const cases = [
+    {
+      name: 'packaged Electron',
+      launch: { command: '/Applications/Bragi.app/Contents/MacOS/Bragi', args: ['/Applications/Bragi.app/Contents/Resources/server/mcp.mjs'], env: { BRAGI_CONFIG: '/mac/writer/Library/Application Support/Bragi/bragi.config.json', ELECTRON_RUN_AS_NODE: '1' }, blocked: null },
+      expectedEnv: { BRAGI_CONFIG: '/mac/writer/Library/Application Support/Bragi/bragi.config.json', ELECTRON_RUN_AS_NODE: '1' },
+    },
+    {
+      name: 'plain Node checkout',
+      launch: { command: '/usr/local/bin/node', args: ['/repo/apps/mcp/src/server.ts'], env: { BRAGI_CONFIG: '/repo/bragi.config.json' }, blocked: null },
+      expectedEnv: { BRAGI_CONFIG: '/repo/bragi.config.json' },
+    },
+    {
+      name: 'Windows paths with spaces and backslashes',
+      launch: { command: 'C:\\Program Files\\Bragi\\Bragi.exe', args: ['C:\\Program Files\\Bragi\\resources\\server\\mcp.mjs'], env: { BRAGI_CONFIG: 'C:\\Users\\writer\\AppData\\Roaming\\Bragi\\bragi.config.json', ELECTRON_RUN_AS_NODE: '1' }, blocked: null },
+      expectedEnv: { BRAGI_CONFIG: 'C:\\Users\\writer\\AppData\\Roaming\\Bragi\\bragi.config.json', ELECTRON_RUN_AS_NODE: '1' },
+    },
+  ];
+  for (const tc of cases) {
+    const snippets = mcpSnippets(tc.launch);
+    assert.ok(snippets, tc.name);
+    const parsedJson = JSON.parse(snippets.json);
+    assert.deepEqual(parsedJson, {
+      mcpServers: {
+        bragi: {
+          command: tc.launch.command,
+          args: tc.launch.args,
+          env: tc.expectedEnv,
+        },
+      },
+    }, `${tc.name}: JSON structure`);
+
+    const parsedToml = JSON.parse(JSON.stringify(parseToml(snippets.toml)));
+    assert.deepEqual(parsedToml, {
+      mcp_servers: {
+        bragi: {
+          command: tc.launch.command,
+          args: tc.launch.args,
+          env: tc.expectedEnv,
+        },
+      },
+    }, `${tc.name}: TOML structure`);
+  }
+
+  // mcpStatus returns the same snippets when unblocked, and null when blocked.
+  await withHome(async ({ ctx }) => {
+    const okStatus = await mcpStatus(ctx);
+    assert.deepEqual(okStatus.snippets, mcpSnippets(ctx.launch));
+    for (const blocked of ['temporary', 'noServer']) {
+      assert.equal(mcpSnippets({ ...ctx.launch, blocked }), null);
+      assert.equal((await mcpStatus({ ...ctx, launch: { ...ctx.launch, blocked } })).snippets, null);
+    }
+  });
+});
+
+test('mcpSnippets refuses App Translocation, DMG, and missing-server launches', async () => {
+  await withHome(async ({ home }) => {
+    const bundle = path.join(home, 'bundle');
+    await put(path.join(bundle, 'mcp.mjs'), '');
+    for (const badCommand of [
+      '/private/var/folders/ab/T/AppTranslocation/1-2/d/Bragi.app/Contents/MacOS/Bragi',
+      '/Volumes/Bragi 0.1.0-arm64/Bragi.app/Contents/MacOS/Bragi',
+      '/Volumes/Bragi/Bragi.app/Contents/MacOS/Bragi',
+    ]) {
+      const blocked = mcpLaunch({ configFile: '/c.json', here: bundle, env: { BRAGI_APP_EXECUTABLE: badCommand }, execPath: '/helper', electron: true, platform: 'darwin' });
+      assert.equal(blocked.blocked, 'temporary', badCommand);
+      assert.equal(mcpSnippets(blocked), null, badCommand);
+    }
+    const missing = mcpLaunch({ configFile: '/c.json', here: path.join(home, 'missing'), env: {}, execPath: '/node', electron: false });
+    assert.equal(missing.blocked, 'noServer');
+    assert.equal(mcpSnippets(missing), null);
+  });
+});
+
+test('canary secrets never appear in JSON or TOML snippets or /api/mcp responses (I2)', async () => {
+  await withHome(async ({ home, env }) => {
+    const token = tag => `bragi-canary-${tag}-${randomBytes(8).toString('hex')}`;
+    const secretKeys = [
+      'BRAGI_ANTHROPIC_API_KEY',
+      'BRAGI_HERMES_API_KEY',
+      'OPENAI_API_KEY',
+      'GEMINI_API_KEY',
+      'XAI_API_KEY',
+      'ANTHROPIC_API_KEY',
+      'SECRET_TOKEN',
+    ];
+    const canaries = Object.fromEntries(secretKeys.map((key, i) => [key, token(`s${i}`)]));
+    const bundle = path.join(home, 'bundle');
+    await put(path.join(bundle, 'mcp.mjs'), '');
+
+    // 1. Through mcpLaunch with canary secrets in process env.
+    const packaged = mcpLaunch({
+      configFile: path.join(home, 'bragi.config.json'),
+      here: bundle,
+      env: { ...env, ...canaries, BRAGI_APP_EXECUTABLE: '/Applications/Bragi.app/Contents/MacOS/Bragi' },
+      execPath: '/helper',
+      electron: true,
+      platform: 'darwin',
+    });
+    const fromLaunch = mcpSnippets(packaged);
+    assert.ok(fromLaunch);
+
+    // 2. Defense-in-depth: even if a tampered launch object carries secret env keys, mcpSnippets strips them.
+    const fromTampered = mcpSnippets({
+      command: '/apps/Bragi',
+      args: ['/apps/server/mcp.mjs'],
+      env: { BRAGI_CONFIG: '/data/bragi.config.json', ...canaries },
+      blocked: null,
+    });
+    assert.ok(fromTampered);
+
+    // 3. Through live HTTP GET /api/mcp with canary secrets in setup.env.
+    const { configFile, options } = await workspace(home);
+    let apiBody = '';
+    await serve({ ...options, setup: { configFile, home, env: { ...env, ...canaries } } }, async ({ origin }) => {
+      const res = await fetch(`${origin}/api/mcp`);
+      assert.equal(res.status, 200);
+      apiBody = await res.text();
+    });
+    const apiJson = JSON.parse(apiBody);
+    assert.ok(apiJson.snippets?.json && apiJson.snippets?.toml);
+    assert.deepEqual(Object.keys(JSON.parse(apiJson.snippets.json).mcpServers.bragi.env), ['BRAGI_CONFIG']);
+    assert.deepEqual(Object.keys(parseToml(apiJson.snippets.toml).mcp_servers.bragi.env), ['BRAGI_CONFIG']);
+
+    for (const [label, payload] of [
+      ['launch.json', fromLaunch.json],
+      ['launch.toml', fromLaunch.toml],
+      ['tampered.json', fromTampered.json],
+      ['tampered.toml', fromTampered.toml],
+      ['api.raw', apiBody],
+      ['api.snippets.json', apiJson.snippets.json],
+      ['api.snippets.toml', apiJson.snippets.toml],
+    ]) {
+      for (const [key, secret] of Object.entries(canaries)) {
+        assert.equal(payload.includes(secret), false, `${label} leaked canary ${key}`);
+      }
+    }
+    assert.deepEqual(Object.keys(JSON.parse(fromTampered.json).mcpServers.bragi.env), ['BRAGI_CONFIG']);
+    assert.deepEqual(Object.keys(parseToml(fromTampered.toml).mcp_servers.bragi.env), ['BRAGI_CONFIG']);
+  });
+});
+
+test('cliEnv prepends bin dir and execPath dir to PATH without duplicates while keeping secret allowlist', () => {
+  const canary = `bragi-canary-clienv-${randomBytes(8).toString('hex')}`;
+  const mac = cliEnv({
+    env: {
+      PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin',
+      BRAGI_ANTHROPIC_API_KEY: canary,
+      OPENAI_API_KEY: canary,
+      CODEX_HOME: '/custom/codex',
+    },
+    extraKeys: ['CODEX_HOME'],
+    bin: '/opt/homebrew/bin/codex',
+    execPath: '/mac/writer/.nvm/versions/node/v22/bin/node',
+    platform: 'darwin',
+  });
+  assert.deepEqual(mac.PATH.split(':'), [
+    '/opt/homebrew/bin',
+    '/mac/writer/.nvm/versions/node/v22/bin',
+    '/usr/bin',
+    '/bin',
+    '/usr/sbin',
+    '/sbin',
+  ]);
+  assert.equal(mac.CODEX_HOME, '/custom/codex');
+  assert.equal(mac.BRAGI_ANTHROPIC_API_KEY, undefined);
+  assert.equal(mac.OPENAI_API_KEY, undefined);
+
+  // Deduplicates when bin and execPath share a directory.
+  const sameDir = cliEnv({
+    env: { PATH: '/usr/bin:/bin' },
+    bin: '/opt/homebrew/bin/codex',
+    execPath: '/opt/homebrew/bin/node',
+    platform: 'darwin',
+  });
+  assert.deepEqual(sameDir.PATH.split(':'), ['/opt/homebrew/bin', '/usr/bin', '/bin']);
+
+  // Windows Path key case preservation and case-insensitive deduplication.
+  const win = cliEnv({
+    env: { Path: 'C:\\Windows\\System32;c:\\users\\writer\\appdata\\roaming\\npm' },
+    bin: 'C:\\Users\\writer\\AppData\\Roaming\\npm\\codex.cmd',
+    execPath: 'C:\\Program Files\\nodejs\\node.exe',
+    platform: 'win32',
+  });
+  assert.equal(win.PATH, undefined);
+  assert.deepEqual(win.Path.split(';'), [
+    'C:\\Users\\writer\\AppData\\Roaming\\npm',
+    'C:\\Program Files\\nodejs',
+    'C:\\Windows\\System32',
+  ]);
+});
+
+test('ownCli under Finder minimal PATH runs `#!/usr/bin/env` CLIs by prepending bin and runtime dirs', { skip: process.platform === 'win32' }, async () => {
+  await withHome(async ({ home, env }) => {
+    const brewDir = path.join(home, 'fake-brew-bin');
+    await mkdir(brewDir, { recursive: true });
+    // Install a sibling runtime next to `codex` (simulating Homebrew/nvm node outside Finder's /usr/bin:/bin PATH).
+    const runtimeShim = path.join(brewDir, 'bragi-test-node-runtime');
+    await writeFile(runtimeShim, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+    await chmod(runtimeShim, 0o755);
+
+    const logPath = path.join(brewDir, 'codex.calls.jsonl');
+    const codexPath = path.join(brewDir, 'codex');
+    await writeFile(codexPath, `#!/usr/bin/env bragi-test-node-runtime
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+const LOG = ${JSON.stringify(logPath)};
+const argv = process.argv.slice(2);
+appendFileSync(LOG, JSON.stringify({ argv, path: process.env.PATH }) + '\\n');
+${FAKE_CODEX_SCRIPT}
+`);
+    await chmod(codexPath, 0o755);
+
+    // Finder GUI launch provides only minimal system PATH; `codex` is discovered via systemDirs.
+    const finderCtx = {
+      home,
+      env: { ...env, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+      launch,
+      systemDirs: [brewDir],
+    };
+    const done = await mcpRegister('codex', finderCtx);
+    assert.equal(done.state, 'current');
+    const calls = await readCalls(logPath);
+    assert.equal(calls.length, 1);
+    const childPathDirs = calls[0].path.split(':');
+    assert.equal(childPathDirs[0], brewDir);
+    assert.ok(childPathDirs.includes(path.dirname(process.execPath)));
+
+    // Also verify a `#!/usr/bin/env node` CLI in a separate dir resolves node via prepended dirname(process.execPath).
+    const localBin = path.join(home, 'local-bin');
+    await mkdir(localBin, { recursive: true });
+    const nodeCodex = path.join(localBin, 'codex');
+    await writeFile(nodeCodex, `#!/usr/bin/env node
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+const argv = process.argv.slice(2);
+${FAKE_CODEX_SCRIPT}
+`);
+    await chmod(nodeCodex, 0o755);
+    const nodeCtx = {
+      home,
+      env: { ...env, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+      launch: { ...launch, env: { BRAGI_CONFIG: '/data/node-path.json' } },
+      systemDirs: [localBin],
+    };
+    const updated = await mcpRegister('codex', nodeCtx);
+    assert.equal(updated.state, 'current');
   });
 });

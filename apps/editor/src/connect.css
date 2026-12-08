@@ -73,13 +73,67 @@
 }
 
 .connect-clients button:focus-visible,
-.connect-manual summary:focus-visible {
+.connect-manual summary:focus-visible,
+.connect-snippet-formats button:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 
-.connect-manual pre {
+.connect-snippet-note {
   margin: var(--space-2) 0 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.6 var(--font-sans);
+}
+
+.connect-snippet-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.connect-snippet-formats {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.connect-snippet-formats button {
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: var(--text-xs) var(--font-mono);
+  cursor: pointer;
+}
+
+.connect-snippet-formats button:hover:not(.on) {
+  color: var(--ink);
+}
+
+.connect-snippet-formats button.on {
+  background: var(--sunken);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.connect-snippet-status {
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.connect-snippet-status.is-failed {
+  color: var(--danger);
+}
+
+.connect-manual pre {
+  margin: var(--space-3) 0 0;
   padding: var(--space-3) var(--space-4);
   background: var(--paper-muted);
   border-radius: var(--radius-sm);
@@ -96,7 +150,8 @@
     gap: var(--space-3);
   }
 
-  .connect-clients button {
+  .connect-clients button,
+  .connect-snippet-formats button {
     min-height: 44px;
   }
 

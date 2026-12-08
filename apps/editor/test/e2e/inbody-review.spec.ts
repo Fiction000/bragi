@@ -137,7 +137,9 @@ test('B-1a at 1440: the card stands in the right margin by its paragraph, joined
     await expect(first).toBeVisible();
     const paragraph = page.locator('.ProseMirror > p').first();
     const [cardBox, paragraphBox, shellBox] = await Promise.all([first.boundingBox(), paragraph.boundingBox(), page.locator('.editor-shell').boundingBox()]);
-    expect(cardBox!.width).toBeCloseTo(336, 0);
+    // 1440 - 140 (frame) - 280 (judgments side) - 684 (text) - 40.
+    expect(cardBox!.width).toBeCloseTo(296, 0);
+    expect(cardBox!.x + cardBox!.width).toBeCloseTo(1440 - 140, 0);
     expect(cardBox!.x).toBeGreaterThanOrEqual(paragraphBox!.x + paragraphBox!.width + 39);
     expect(cardBox!.x + cardBox!.width).toBeLessThanOrEqual(1440);
     expect(Math.abs(cardBox!.y - paragraphBox!.y)).toBeLessThan(48);
@@ -539,3 +541,29 @@ test('a section lookup started while a skip is still in flight cannot overwrite 
     await expect(card(page, 'f1')).toHaveCount(0);
   } finally { await app.agent.close(); }
 });
+
+for (const width of [1200, 1440, 1920]) {
+  test(`opening and closing a review at ${width} leaves the text where it is, and the card column ends on the frame`, async ({ page }) => {
+    const app = await startApp();
+    try {
+      await page.setViewportSize({ width, height: 900 }); await page.goto(app.origin);
+      await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
+      const textX = async () => (await page.locator('.editor-shell').boundingBox())!.x;
+      const before = await textX();
+      await startReview(page);
+      const first = card(page, 'f1');
+      await expect(first).toBeVisible();
+      expect(await textX()).toBe(before);
+      const box = (await first.boundingBox())!;
+      expect(box.x + box.width).toBeCloseTo(width - Math.max(24, (width - 1160) / 2), 0);
+      expect(box.width).toBeGreaterThanOrEqual(280);
+      // 直してから採る writes in the face and size of the diff above it.
+      await first.getByRole('button', { name: '直してから採る' }).click();
+      const type = (selector: string) => first.locator(selector).first().evaluate(el => { const s = getComputedStyle(el); return [s.fontFamily, s.fontSize, s.lineHeight]; });
+      expect(await type('.review-edit-input')).toEqual(await type('.review-diff'));
+      for (const id of ['f1', 'f2', 'f3']) await card(page, id).getByRole('button', { name: '見送る', exact: true }).click();
+      await expect(page.locator('.review-card')).toHaveCount(0);
+      expect(await textX()).toBe(before);
+    } finally { await app.agent.close(); }
+  });
+}

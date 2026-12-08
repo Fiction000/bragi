@@ -21,8 +21,13 @@ export function mediumLabel(medium: string): string {
   return tOptional(`medium.${trimmed.toLowerCase()}`) ?? trimmed;
 }
 
-/** Display name for a known internal source ID (e.g. `text`, `synthetic`, `editor:finish`), else null. */
+// The source without its trailing note and anchor, folders and extension kept.
+const bare = (source: string) => source.replace(/\s*[\uff08(][^\uff08\uff09()]*[\uff09)]\s*$/, '').split('#')[0].trim();
+
+/** Display name for a known internal source ID (e.g. `text`, `synthetic`, `editor:finish`), else null. A path or a file name
+    (`review.md`) is the writer's own file, never an ID. */
 export function sourceLabel(source: string): string | null {
+  if (/[\\/]|\.[a-z0-9]+$/i.test(bare(source))) return null;
   const raw = shortSource(source).name.trim().toLowerCase();
   if (!raw) return null;
   const key = Object.hasOwn(SOURCE_ALIASES, raw) ? SOURCE_ALIASES[raw] : raw;
@@ -37,7 +42,8 @@ export function formatProvenance(
   const draftTitle = p.meta.draft && titles && Object.hasOwn(titles, p.meta.draft) ? titles[p.meta.draft] : undefined;
   const title = draftTitle || articleTitleFor(p.meta.source, titles);
   if (title) return t('queue.fromDraft', { title });
-  const known = sourceLabel(p.meta.source);
+  // Bragi's own drafts/<article>/…/<target> sources end in a target ID.
+  const known = sourceLabel(sourceDraft(p.meta.source) ? bare(p.meta.source).split('/').pop()! : p.meta.source);
   if (known) return t('queue.fromSource', { name: known });
   return tOptional(`kind.${p.meta.kind}`) ?? t('source.unknown');
 }

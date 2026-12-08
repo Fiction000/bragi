@@ -191,7 +191,8 @@ test.describe('the workspace', () => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(app.origin);
       await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
-      await expect(page.locator('.dash-summary .dash-pill').first()).toHaveText('進行中 3');
+      await expect(page.locator('.dash-summary .dash-pill').first()).toHaveText(/^書いている \d$/);
+      expect(await page.locator('.dash-summary .dash-pill').first().innerText()).toBe(`書いている ${await page.locator('[data-section="writing"] .q-count').innerText()}`);
       await expect(page.locator('.dash-synced')).toHaveText(/^\d{2}:\d{2} に読み込み$/);
       // The bottom keeps only the desktop log link, as one quiet line; the load time moved to the head.
       await expect(page.locator('main.dash > footer')).not.toContainText('読み込み');

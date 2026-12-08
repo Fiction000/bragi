@@ -127,6 +127,11 @@ body {
   font-size: var(--text-lg);
 }
 
+/* The space over a section heading is the same whatever block ends before it (a protected block and a code block end shorter). */
+.ProseMirror > * + h2 {
+  margin-top: 30px;
+}
+
 /* A galley-proof revision mark in the margin: changed blocks keep the body weight, the brass rule carries the signal. */
 .ProseMirror [data-changed="true"] {
   position: relative;
@@ -181,8 +186,9 @@ body {
   text-underline-offset: 4px;
 }
 
-.ProseMirror ::selection {
+::selection {
   background: var(--accent-soft);
+  color: var(--ink);
 }
 
 .notes-layer {
@@ -583,20 +589,6 @@ body {
 
   .top.is-hidden {
     transform: translateY(-100%);
-  }
-
-  .save-state {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  .save-state:before {
-    content: '';
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: currentColor;
   }
 
   .mobile-menu-trigger,

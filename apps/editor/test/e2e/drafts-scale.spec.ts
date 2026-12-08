@@ -151,8 +151,8 @@ test('work started in Bragi says so, the first-step card steps aside, and state 
   await expect(writing.locator('.q-row').first().locator('.q-state')).toHaveText('直しています');
   await expect(page.locator('.dash-orient')).toHaveCount(0);
   const states = page.getByRole('group', { name: '状態' });
-  await states.getByRole('button', { name: /直し中/ }).click();
-  await expect(writing.locator('.q-row')).toHaveCount(1);
+  await states.getByRole('button', { name: /確定済み/ }).click();
+  await expect(writing).toHaveCount(0);
 });
 
 test('the masthead owns the top edge: nothing else paints in its top 8px, at rest or scrolled, in the desktop frame', async ({ page }) => {

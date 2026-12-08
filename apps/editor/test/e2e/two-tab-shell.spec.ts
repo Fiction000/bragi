@@ -117,9 +117,20 @@ test('Drafts in a plain folder: two sections, one-phrase second lines with no mi
   const row = finished.locator('.q-row');
   await expect(row.locator('.q-meta .q-state')).toHaveText('確定しました');
   const resume = row.getByRole('link', { name: '再開する' });
+  const rowMenu = row.locator('.q-row-menu-trigger');
   await expect(resume).toBeVisible();
-  const [rowBox, resumeBox] = [await row.boundingBox(), await resume.boundingBox()];
-  expect(resumeBox!.x + resumeBox!.width).toBeGreaterThan(rowBox!.x + rowBox!.width - 80);
+  await expect(rowMenu).toBeVisible();
+  const [rowBox, bodyBox, resumeBox, menuBox] = await Promise.all([
+    row.boundingBox(),
+    row.locator('.q-body').boundingBox(),
+    resume.boundingBox(),
+    rowMenu.boundingBox(),
+  ]);
+  expect(resumeBox!.x).toBeGreaterThanOrEqual(bodyBox!.x + bodyBox!.width);
+  expect(resumeBox!.x + resumeBox!.width).toBeGreaterThan(rowBox!.x + rowBox!.width / 2);
+  expect(menuBox!.x).toBeGreaterThanOrEqual(resumeBox!.x + resumeBox!.width);
+  expect(menuBox!.x + menuBox!.width).toBeGreaterThan(rowBox!.x + rowBox!.width - 80);
+  expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(resume).toBeHidden();
   await expect(row.locator('.q-title a')).toBeVisible();

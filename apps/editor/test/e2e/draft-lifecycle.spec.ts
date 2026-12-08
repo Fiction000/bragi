@@ -1,10 +1,13 @@
 import { test, expect, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error shared plain .mjs fixture
 import { stopServer } from '../fixtures/stop-server.mjs';
+// @ts-expect-error shared plain .mjs helper
+import { slugFor } from '../../plain.mjs';
 
 const EVIDENCE = process.env.BRAGI_EVIDENCE_DIR ?? '';
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
@@ -14,7 +17,7 @@ let vault: string;
 let server: ChildProcess | null = null;
 let origin: string;
 
-async function startDesktopServer(files: Record<string, string>, folders: string[]) {
+async function startDesktopServer(files: Record<string, string>, folders: string[], extraEnv: Record<string, string> = {}) {
   home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-m2-e2e-')));
   vault = path.join(home, 'Vault');
   await mkdir(path.join(vault, '.bragi', 'ledger'), { recursive: true });
@@ -43,16 +46,19 @@ async function startDesktopServer(files: Record<string, string>, folders: string
     XDG_CONFIG_HOME: path.join(home, '.config'),
     TMPDIR: home,
     BRAGI_CONFIG: path.join(home, 'bragi.config.json'),
+    ...extraEnv,
   };
   const child = (server = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   }));
   let stderr = '';
+  let stdout = '';
   child.stderr!.on('data', chunk => { stderr += chunk; });
   origin = await new Promise((resolve, reject) => {
     child.stdout!.on('data', chunk => {
-      const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(String(chunk));
+      stdout += String(chunk);
+      const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(stdout);
       if (m) resolve(m[1]);
     });
     child.on('exit', code => reject(new Error(`server exited ${code}: ${stderr}`)));
@@ -63,6 +69,7 @@ test.afterEach(async () => {
   await stopServer(server);
   server = null;
   if (home) await rm(home, { recursive: true, force: true });
+  home = '';
 });
 
 async function expectNoHorizontalOverflow(page: Page, viewportWidth: number, rootSelector: string) {
@@ -172,6 +179,7 @@ test('duplicate from dashboard and editor keeps original file intact and allows 
   const rowMenu = page.locator('.q-row .row-menu-list');
   await expect(rowMenu).toBeVisible();
   await expect(rowMenu.getByRole('menuitem')).toHaveText(['名前を変える', '複製する']);
+  await expect(rowMenu.getByRole('menuitem', { name: /削除|Delete/i })).toHaveCount(0);
 
   const dupDashResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/duplicate') && r.request().method() === 'POST');
   await rowMenu.getByRole('menuitem', { name: '複製する' }).click();
@@ -363,4 +371,202 @@ test('responsive layout and themes: zero overflow and zero console errors across
   }
 
   expect(errors).toEqual([]);
+});
+
+test('rename failure (409 conflict) preserves running review, Ask, and inline request; rename success detaches client without discarding server review', async ({ page }) => {
+  type FakeRun = { kind: 'review' | 'ask'; status: string; input: string; output?: string };
+  const runs = new Map<string, FakeRun>();
+  const sseSockets = new Set<http.ServerResponse>();
+  let releaseReview = false;
+  let seq = 0;
+  const fakeAgent = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    if (req.method === 'POST' && req.url === '/v1/runs') {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const input = String(body.input ?? '');
+      const kind: 'review' | 'ask' = input.startsWith("Answer the writer's question") ? 'ask' : 'review';
+      const id = `fake-${kind}-${++seq}`;
+      runs.set(id, {
+        kind,
+        status: kind === 'ask' ? 'completed' : 'running',
+        input,
+        ...(kind === 'ask' ? { output: '構成は明快です。そのまま進めて問題ありません。' } : {}),
+      });
+      res.writeHead(202, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ run_id: id, status: 'queued' }));
+      return;
+    }
+    const ev = req.url?.match(/^\/v1\/runs\/(fake-[a-z]+-\d+)\/events$/);
+    if (req.method === 'GET' && ev) {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      res.write(': connected\n\n');
+      sseSockets.add(res);
+      req.on('close', () => { sseSockets.delete(res); });
+      return;
+    }
+    const m = req.url?.match(/^\/v1\/runs\/(fake-[a-z]+-\d+)$/);
+    if (req.method === 'GET' && m && runs.has(m[1])) {
+      const run = runs.get(m[1])!;
+      if (run.kind === 'review' && releaseReview && run.status !== 'completed') {
+        const sectionId = run.input.match(/section_id=(s-[a-f0-9]+)/)?.[1] ?? '';
+        const sectionSha = run.input.match(/section_sha=([a-f0-9]{64})/)?.[1] ?? '';
+        run.status = 'completed';
+        run.output = JSON.stringify({
+          findings: [{
+            finding_id: 'finding-rename-1',
+            section_id: sectionId,
+            base_revision: sectionSha,
+            anchor: { quote: '最初の段落です。', occurrence: 1 },
+            category: 'auto',
+            rationale: '文末を整えます。',
+            proposal: '最初の段落を整えました。',
+            decision_required: false,
+            source_refs: [],
+          }],
+        });
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ run_id: m[1], status: run.status, ...(run.output ? { output: run.output } : {}) }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  const agentPort = await new Promise<number>(resolve => fakeAgent.listen(0, '127.0.0.1', () => resolve((fakeAgent.address() as import('node:net').AddressInfo).port)));
+
+  try {
+    await startDesktopServer(
+      {
+        'Blog/first.md': '# リネーム衝突テスト\n\n最初の段落です。\n',
+        'Blog/taken.md': '# 既存の別記事\n\n他ファイル。\n',
+      },
+      ['Blog'],
+      {
+        BRAGI_AGENT: 'hermes',
+        BRAGI_HERMES_API_URL: `http://127.0.0.1:${agentPort}`,
+        BRAGI_HERMES_API_KEY: 'fake-key',
+      },
+    );
+    const errors: string[] = [];
+    const discardCalls: string[] = [];
+    page.on('console', m => { if (m.type() === 'error' && !/status of 409 \(Conflict\)/.test(m.text())) errors.push(m.text()); });
+    page.on('pageerror', e => errors.push(String(e)));
+    page.on('request', req => {
+      if (req.method() === 'POST' && /\/api\/reviews\/[^/]+\/discard/.test(req.url())) {
+        discardCalls.push(req.url());
+      }
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin);
+    await page.locator('.q-row a.open', { hasText: 'リネーム衝突テスト' }).click();
+    await expect(page.locator('.ProseMirror > h1')).toBeVisible();
+
+    // 1. Start a section review (stays running)
+    await page.locator('.ProseMirror > h1').hover();
+    await page.locator('.section-review-trigger').click();
+    await expect(page.getByTestId('review-waiting')).toBeVisible();
+
+    // 2. Open Ask and receive an answer
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await page.locator('.mobile-editor-menu').getByRole('button', { name: '尋ねる' }).click();
+    const askDialog = page.getByRole('dialog', { name: '尋ねる' });
+    await expect(askDialog).toBeVisible();
+    await askDialog.locator('input').fill('構成はどうですか？');
+    await askDialog.getByRole('button', { name: '尋ねる' }).click();
+    await expect(askDialog.getByTestId('ask-answer')).toContainText('構成は明快です。');
+
+    // 3. Attempt a conflicting rename (-> 409) and cancel dialog
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await page.locator('.mobile-editor-menu').getByRole('button', { name: '名前を変える' }).click();
+    const dialog = page.locator('dialog.draft-dialog[open]');
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('新しいファイル名').fill('taken');
+    const conflictResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
+    await dialog.getByRole('button', { name: '名前を変える' }).click();
+    expect((await conflictResp).status()).toBe(409);
+    await expect(dialog.locator('.draft-dialog-error')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // Neither running review nor Ask may be destroyed by the failed rename
+    expect(discardCalls).toEqual([]);
+    await expect(page.getByTestId('review-waiting')).toBeVisible();
+    await expect(askDialog).toBeVisible();
+    await expect(askDialog.getByTestId('ask-answer')).toContainText('構成は明快です。');
+
+    // Verify on-disk review session is still active (not discarded)
+    const oldSlug = slugFor('Blog/first.md');
+    const reviewsDir = path.join(vault, '.bragi', 'runs', oldSlug, 'v1', '05_final', 'editor', 'text', 'reviews');
+    const sessionFiles = (await readdir(reviewsDir)).filter(f => f.endsWith('.json'));
+    expect(sessionFiles.length).toBeGreaterThan(0);
+    const sessionOnDisk = JSON.parse(await readFile(path.join(reviewsDir, sessionFiles[0]), 'utf8'));
+    expect(sessionOnDisk.status).not.toBe('discarded');
+
+    // 4. Open inline request (⌘K) while review is still running, then hit 409 rename conflict again
+    await page.evaluate(() => {
+      const root = document.querySelector('.ProseMirror:not(.ask-answer-doc)') as HTMLElement;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        const at = node.textContent!.indexOf('最初の段落です。');
+        if (at < 0) continue;
+        root.focus();
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + '最初の段落です。'.length);
+        const sel = window.getSelection()!;
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return;
+      }
+    });
+    await page.keyboard.press(`${MOD}+k`);
+    const inlineForm = page.locator('.inline-request');
+    await expect(inlineForm).toBeVisible();
+    await inlineForm.locator('input').fill('もっと簡潔にしてください');
+
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await page.locator('.mobile-editor-menu').getByRole('button', { name: '名前を変える' }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('新しいファイル名').fill('taken');
+    const conflictResp2 = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
+    await dialog.getByRole('button', { name: '名前を変える' }).click();
+    expect((await conflictResp2).status()).toBe(409);
+    await expect(dialog.locator('.draft-dialog-error')).toBeVisible();
+    await dialog.getByRole('button', { name: 'やめる' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // Both inline request and running review must remain intact
+    expect(discardCalls).toEqual([]);
+    await expect(inlineForm).toBeVisible();
+    await expect(inlineForm.locator('input')).toHaveValue('もっと簡潔にしてください');
+    await expect(page.getByTestId('review-waiting')).toBeVisible();
+
+    // 5. Now rename to a valid non-conflicting name -> succeeds without server discardAll; migrated review resumes on new URL
+    const beforeUrl = page.url();
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await page.locator('.mobile-editor-menu').getByRole('button', { name: '名前を変える' }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('新しいファイル名').fill('first-renamed');
+    const okResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
+    await dialog.getByRole('button', { name: '名前を変える' }).click();
+    expect((await okResp).status()).toBe(200);
+
+    await expect(page).not.toHaveURL(beforeUrl);
+    await expect(inlineForm).toHaveCount(0);
+    expect(discardCalls).toEqual([]);
+    await expect(page.getByTestId('review-waiting')).toBeVisible();
+
+    // Release the fake review and confirm it completes on the renamed URL
+    releaseReview = true;
+    await expect(page.getByText('文末を整えます。')).toBeVisible({ timeout: 10_000 });
+    expect(discardCalls).toEqual([]);
+    expect((await readdir(path.join(vault, 'Blog'))).sort()).toEqual(['first-renamed.md', 'taken.md']);
+    expect(errors).toEqual([]);
+  } finally {
+    for (const s of sseSockets) s.end();
+    await new Promise<void>(resolve => fakeAgent.close(() => resolve()));
+  }
 });

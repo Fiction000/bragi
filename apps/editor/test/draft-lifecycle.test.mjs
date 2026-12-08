@@ -381,13 +381,13 @@ test('security: rejects traversal, absolute paths, dot folders, symlink escapes,
       assert.equal(res.status, 400, `rename newName ${JSON.stringify(newName)} must be 400`);
     }
 
-    // Exact collision and case-insensitive collision -> 409 (files intact)
+    // Exact collision and cross-file case-insensitive collision -> 409 (files intact)
     const exactCol = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: alphaSlug, newName: 'Beta.md' }) });
     assert.equal(exactCol.status, 409);
     const caseCol = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: alphaSlug, newName: 'beta' }) });
     assert.equal(caseCol.status, 409);
-    const selfCaseCol = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: alphaSlug, newName: 'alpha' }) });
-    assert.equal(selfCaseCol.status, 409);
+    const selfExactCol = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: alphaSlug, newName: 'Alpha' }) });
+    assert.equal(selfExactCol.status, 409);
     assert.equal(await readFile(path.join(root, 'Blog', 'Alpha.md'), 'utf8'), '# Alpha\n\nkeep alpha\n');
     assert.equal(await readFile(path.join(root, 'Blog', 'Beta.md'), 'utf8'), '# Beta\n\nkeep beta\n');
 
@@ -648,4 +648,47 @@ test('create and duplicate return an explicit error instead of a 404 URL when sy
     const body = await res.json();
     assert.equal(body.code, 'notIndexed');
   } finally { await s2.close(); await rm(w2.tmp, { recursive: true, force: true }); }
+});
+
+test('regression(case-only-rename): renaming alpha.md -> Alpha.md succeeds via case-only path while cross-file and exact self collisions still return 409', async () => {
+  const { tmp, root } = await workspace({
+    'Blog/alpha.md': '# Alpha\n\nkeep alpha\n',
+    'Blog/Beta.md': '# Beta\n\nkeep beta\n',
+  });
+  const { api, close } = await servePlain(root);
+  try {
+    const oldSlug = slugFor('Blog/alpha.md');
+
+    // Exact same name -> 409
+    const sameRes = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: oldSlug, newName: 'alpha' }) });
+    assert.equal(sameRes.status, 409);
+
+    // Cross-file case-insensitive collision -> 409
+    const otherCaseRes = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: oldSlug, newName: 'beta' }) });
+    assert.equal(otherCaseRes.status, 409);
+
+    // Case-only self-rename (alpha.md -> Alpha.md) -> 200
+    const caseSelfRes = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: oldSlug, newName: 'Alpha.md' }) });
+    assert.equal(caseSelfRes.status, 200);
+    const renamed = await caseSelfRes.json();
+    const newSlug = slugFor('Blog/Alpha.md');
+    assert.equal(renamed.filename, 'Alpha.md');
+    assert.equal(renamed.origin, 'Blog/Alpha.md');
+    assert.equal(renamed.slug, newSlug);
+    assert.notEqual(newSlug, oldSlug);
+
+    // On-disk casing, content, run dir, editor-targets.json, and new URL all updated cleanly
+    const blogFiles = (await readdir(path.join(root, 'Blog'))).sort();
+    assert.deepEqual(blogFiles, ['Alpha.md', 'Beta.md']);
+    assert.equal(await readFile(path.join(root, 'Blog', 'Alpha.md'), 'utf8'), '# Alpha\n\nkeep alpha\n');
+    const targetsJson = JSON.parse(await readFile(path.join(root, '.bragi', 'runs', newSlug, 'v1', 'editor-targets.json'), 'utf8'));
+    assert.equal(targetsJson.targets[0].origin, 'Blog/Alpha.md');
+    const draftRes = await api(`${renamed.url.replace(/\/$/, '')}/api/drafts/text`);
+    assert.equal(draftRes.status, 200);
+    assert.equal((await draftRes.json()).plainDraft.filename, 'Alpha.md');
+
+    // Subsequent sync does not duplicate versions
+    await syncWorkspace(root);
+    assert.deepEqual(await readdir(path.join(root, '.bragi', 'runs', newSlug)), ['v1']);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
 });

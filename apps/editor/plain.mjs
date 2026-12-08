@@ -476,9 +476,13 @@ async function renameDraftNow(rootInput, slug, newName, scope) {
   const checked = validateExplicitFilename(newName);
   if (!checked.ok) throw fail(checked.message, checked.code, 400);
   const info = await resolveArticleBySlug(root, slug, scope);
+  const oldName = path.basename(info.originFile);
+  if (checked.filename.normalize('NFC') === oldName.normalize('NFC')) {
+    throw fail('A file with that name already exists', 'exists', 409);
+  }
   const entries = await fs.readdir(info.realDir);
   const normTarget = normalizeFilenameKey(checked.filename);
-  if (entries.some(entry => normalizeFilenameKey(entry) === normTarget)) {
+  if (entries.some(entry => entry !== oldName && normalizeFilenameKey(entry) === normTarget)) {
     throw fail('A file with that name already exists', 'exists', 409);
   }
   const newRel = info.folder === '' ? checked.filename : `${info.folder}/${checked.filename}`;

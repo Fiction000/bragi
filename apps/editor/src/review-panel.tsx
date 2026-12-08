@@ -21,7 +21,7 @@ export const REVIEW_HOST_PREFIX = 'review-cluster:';
 // True whenever the section shows the plain start trigger: no review, a cancelled one, or one that finished with nothing left to decide.
 const openOf = (session: Session) => session.result?.state === 'valid' ? (session.result.findings ?? []).filter(finding => !session.decisions.some(item => item.findingId === finding.finding_id)).length : 0;
 const canStartFresh = (session: Session | null, isStale: boolean) => !session || session.status === 'discarded' || (!isStale && !RUNNING.includes(session.status) && !['failed', 'cancelled', 'interrupted'].includes(session.status) && session.result?.state !== 'invalid' && session.result?.state !== 'failed' && openOf(session) === 0);
-export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onAnchorFocus, onApplied, onAnchors, onView, onJudgmentState, onFocusFindingReady, onApplyBusyChange, onSectionStartReady, onCancelRunningReady, judgments, linked = [], onLink }: { judgments?: { id: string; statement: string }[]; linked?: number[]; onLink?: (numbers: number[] | null) => void; apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string, finding: Finding) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onView: (view: ReviewView | null) => void; onJudgmentState?: (state: { waiting: boolean; proposals: { number: number; refs: string[] }[] }) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number, headingText: string) => void) | null) => void; onCancelRunningReady?: (cancel: (() => Promise<void>) | null) => void }) {
+export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onAnchorFocus, onApplied, onAnchors, onView, onJudgmentState, onFocusFindingReady, onApplyBusyChange, onSectionStartReady, onDetachReady, judgments, linked = [], onLink }: { judgments?: { id: string; statement: string }[]; linked?: number[]; onLink?: (numbers: number[] | null) => void; apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string, finding: Finding) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onView: (view: ReviewView | null) => void; onJudgmentState?: (state: { waiting: boolean; proposals: { number: number; refs: string[] }[] }) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number, headingText: string) => void) | null) => void; onDetachReady?: (detach: (() => void) | null) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -113,6 +113,8 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   // A cancelled (discarded) review counts as no review at all, so the heading trigger can start a new one.
   const live = sessionCurrent && session!.status !== 'discarded' ? session : null;
   const running = Boolean(live && RUNNING.includes(live.status));
+  const pollCleanupRef = useRef<(() => void) | null>(null);
+  const elapsedCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!live || !RUNNING.includes(live.status)) return;
     let current = true;
@@ -121,9 +123,18 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     const timer = window.setInterval(() => { request(`/${sessionId}`).then(receive).catch(error => { if (current) setError(error.message); }); }, 1200);
     const stream = new EventSource(url(`/${sessionId}/events`));
     stream.onmessage = () => { request(`/${sessionId}`).then(receive).catch(() => {}); };
-    return () => { current = false; clearInterval(timer); stream.close(); };
+    const stop = () => { current = false; clearInterval(timer); stream.close(); };
+    pollCleanupRef.current = stop;
+    return () => { stop(); if (pollCleanupRef.current === stop) pollCleanupRef.current = null; };
   }, [live?.id, live?.status, targetId, sectionId]);
-  useEffect(() => { if (!running) return; setNow(Date.now()); const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [running, session?.id]);
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const stop = () => { clearInterval(timer); };
+    elapsedCleanupRef.current = stop;
+    return () => { stop(); if (elapsedCleanupRef.current === stop) elapsedCleanupRef.current = null; };
+  }, [running, session?.id]);
 
   const findings = !stale && live?.result?.state === 'valid' ? live.result.findings ?? [] : [];
   const decisionFor = (finding: Finding) => live?.decisions.find(item => item.findingId === finding.finding_id);
@@ -168,12 +179,23 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     onSectionStartReady?.(canStartFromHeading ? startFromHeading : null);
   }, [canStartFromHeading, startFromHeading, onSectionStartReady]);
   useEffect(() => () => onSectionStartReady?.(null), [onSectionStartReady]);
-  const cancelRunningRef = useRef<(() => Promise<void>) | null>(null);
-  const cancelRunning = useCallback(async () => { await cancelRunningRef.current?.(); }, []);
+  const detachClient = useCallback(() => {
+    identity.current = { targetId: '', sectionId: '' };
+    startGen.current += 1;
+    opGen.current += 1;
+    pendingStart.current = '';
+    pollCleanupRef.current?.();
+    pollCleanupRef.current = null;
+    elapsedCleanupRef.current?.();
+    elapsedCleanupRef.current = null;
+    setSession(null);
+    setStale(false);
+    setError('');
+  }, []);
   useEffect(() => {
-    onCancelRunningReady?.(running ? cancelRunning : null);
-    return () => onCancelRunningReady?.(null);
-  }, [running, cancelRunning, onCancelRunningReady]);
+    onDetachReady?.(detachClient);
+    return () => onDetachReady?.(null);
+  }, [detachClient, onDetachReady]);
   // D-18: once every finding in the section is handled, say so for 3 seconds.
   const allHandled = findings.length > 0 && open.length === 0;
   // Fires only when this same session goes from "something left" to "all handled" while we watch it:
@@ -272,7 +294,6 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     } catch (e) { if (identity.current.targetId === target && identity.current.sectionId === selected) setError((e as Error).message); }
     finally { if (opGen.current === op && identity.current.targetId === target) setBusy(false); }
   };
-  cancelRunningRef.current = running && live ? discardAll : null;
   const notice = handledNotice && createPortal(<p className="review-handled-notice" role="status">{t('review.allHandled')}</p>, document.body);
   const startedAt = Date.parse(live?.startedAt ?? live?.createdAt ?? '') || now;
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));

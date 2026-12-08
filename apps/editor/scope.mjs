@@ -101,7 +101,18 @@ async function hasDeeper(dir, depth, budget = { left: 2000 }) {
 
 /** The scope's files as forward-slash paths relative to the root, sorted, with whether a limit cut the list. */
 export async function listScoped(rootInput, scope, { maxFiles = MAX_FILES } = {}) {
-  if (!scope) return walkAll(rootInput);
+  if (!scope || scope.folders == null) {
+    const walked = await walkAll(rootInput);
+    if (!scope?.frontmatter) return walked;
+    const root = await fs.realpath(rootInput);
+    const files = [];
+    for (const rel of walked.files) {
+      if (!frontMatches(await frontOf(path.join(root, rel)), scope.frontmatter)) continue;
+      if (files.length >= maxFiles) { walked.limits.files = true; break; }
+      files.push(rel);
+    }
+    return { files, limits: walked.limits };
+  }
   const root = await fs.realpath(rootInput);
   const candidates = [], limits = { files: false, deeper: false }, checked = [], budget = { left: 2000 };
   for (const folder of [...new Set(scope.folders)].filter(safeFolderText).sort(byName)) {

@@ -151,6 +151,49 @@ export async function writeReviewSession(runDir, targetId, session) {
 }
 
 const reviewSessionQueues = new Map();
+const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
+const TERMINAL_REVIEW_STATUSES = ['failed', 'cancelled', 'interrupted', 'discarded'];
+const DONE_REVIEW_STATUSES = ['completed', 'succeeded'];
+
+function isActiveReviewSession(session) {
+  if (!session || typeof session !== 'object' || typeof session.status !== 'string') return false;
+  if (TERMINAL_REVIEW_STATUSES.includes(session.status)) return false;
+  if (DONE_REVIEW_STATUSES.includes(session.status) && session.result) return false;
+  return true;
+}
+
+/** True when any review session under `articleDir` has an in-flight queue write or an active non-terminal review. */
+export async function hasActiveReviews(articleDir) {
+  for (const file of reviewSessionQueues.keys()) {
+    if (inside(articleDir, file)) return true;
+  }
+  let versions;
+  try { versions = await fs.readdir(articleDir, { withFileTypes: true }); }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  for (const ver of versions) {
+    if (!ver.isDirectory() || !/^v\d+$/.test(ver.name)) continue;
+    const editorDir = path.join(articleDir, ver.name, '05_final', 'editor');
+    let targets;
+    try { targets = await fs.readdir(editorDir, { withFileTypes: true }); }
+    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    for (const target of targets) {
+      if (!target.isDirectory()) continue;
+      const reviewsDir = path.join(editorDir, target.name, 'reviews');
+      let names;
+      try { names = await fs.readdir(reviewsDir); }
+      catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+      for (const name of names) {
+        if (!/^[a-f0-9]{32}\.json$/.test(name)) continue;
+        let session;
+        try { session = JSON.parse(await fs.readFile(path.join(reviewsDir, name), 'utf8')); }
+        catch { continue; }
+        if (isActiveReviewSession(session)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 export async function updateReviewSession(runDir, targetId, sessionId, update, initial = null) {
   const file = path.join(runDir, '05_final', 'editor', targetId, 'reviews', `${sessionId}.json`);
   const previous = reviewSessionQueues.get(file) ?? Promise.resolve();

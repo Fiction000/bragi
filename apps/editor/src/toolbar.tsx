@@ -172,6 +172,13 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     }
   }, []);
 
+  const selectionToolsPos = computeSelectionToolbarPosition({
+    ...selectionAnchor,
+    toolbarWidth: toolbarSize.width,
+    toolbarHeight: toolbarSize.height,
+  });
+  const renderSelectionTools = showSelectionTools && selectionToolsPos.visible;
+
   useLayoutEffect(() => {
     if (!showSelectionTools) return;
     if (rafRef.current !== null) {
@@ -179,6 +186,11 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       rafRef.current = null;
     }
     updatePosition();
+  }, [showSelectionTools, updatePosition]);
+
+  useLayoutEffect(() => {
+    if (!renderSelectionTools) return;
+    measureToolbar();
     const el = selectionToolsRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => schedulePositionUpdate());
@@ -188,13 +200,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     if (shell) observer.observe(shell);
     if (document.body) observer.observe(document.body);
     return () => observer.disconnect();
-  }, [editor, showSelectionTools, updatePosition, schedulePositionUpdate]);
-
-  const selectionToolsPos = computeSelectionToolbarPosition({
-    ...selectionAnchor,
-    toolbarWidth: toolbarSize.width,
-    toolbarHeight: toolbarSize.height,
-  });
+  }, [editor, renderSelectionTools, measureToolbar, schedulePositionUpdate]);
 
   useEffect(() => {
     let alive = true;
@@ -372,7 +378,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
 
   return <>
     <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden data-testid="image-file-input" onChange={event => { const files = [...(event.target.files ?? [])]; const pos = imagePos.current; event.target.value = ''; imagePos.current = null; if (files.length && pos !== null) onImageFiles(files, pos); }} />
-    {showSelectionTools && <div ref={selectionToolsRef} className="writer-selection-tools" data-placement={selectionToolsPos.placement} style={{ left: selectionToolsPos.left, top: selectionToolsPos.top }} role="toolbar" aria-label={t('toolbar.format')}>
+    {renderSelectionTools && <div ref={selectionToolsRef} className="writer-selection-tools" data-placement={selectionToolsPos.placement} style={{ left: selectionToolsPos.left, top: selectionToolsPos.top }} role="toolbar" aria-label={t('toolbar.format')}>
       <select aria-label={t('toolbar.blockType')} value={editor.isActive('heading', { level: 3 }) ? 'h3' : editor.isActive('heading', { level: 2 }) ? 'h2' : 'p'} disabled={!canFormat} onChange={event => mutateSelection(() => event.target.value === 'p' ? editor.chain().focus().setParagraph().run() : editor.chain().focus().toggleHeading({ level: Number(event.target.value.slice(1)) as 2 | 3 }).run())}>
         <option value="p">{t('toolbar.body')}</option><option value="h2">{t('toolbar.h2')}</option><option value="h3">{t('toolbar.h3')}</option>
       </select>

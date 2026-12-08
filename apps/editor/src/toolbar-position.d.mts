@@ -17,6 +17,7 @@ export interface SelectionToolbarPosition {
   left: number;
   top: number;
   placement: 'above' | 'below';
+  visible: boolean;
 }
 
 export function computeSelectionToolbarPosition(input: SelectionToolbarPositionInput): SelectionToolbarPosition;

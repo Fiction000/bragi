@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isNumericUnitCell } from '../src/markdown-table.mjs';
+import { getSchema } from '@tiptap/core';
+import { MarkdownManager } from '@tiptap/markdown';
+import StarterKit from '@tiptap/starter-kit';
+import { EditorState } from '@tiptap/pm/state';
+import { editorDoc } from './editor-doc.mjs';
+import { isNumericUnitCell, tableExtensions } from '../src/markdown-table.mjs';
 
 test('recognizes numeric and quantity+unit cells across Japanese and ASCII formats', () => {
   const numeric = [
@@ -48,4 +53,30 @@ test('rejects Japanese prose, URLs, identifiers, and multi-line text so they wra
   for (const sample of nonNumeric) {
     assert.equal(isNumericUnitCell(sample), false, `expected "${sample}" to stay wrappable`);
   }
+});
+
+test('decorates numeric cells inside tables nested within blockquotes and list items', () => {
+  const md = [
+    '> | 項目 | 時間 | 備考 |',
+    '> | --- | --: | --- |',
+    '> | 点検 | 3 時間 10 分 | 通常の手順です |',
+    '',
+    '- 項目',
+    '',
+    '  | 項目 | 金額 |',
+    '  | --- | --: |',
+    '  | 料金 | 1,200 円 |',
+  ].join('\n');
+  const extensions = [StarterKit, ...tableExtensions];
+  const manager = new MarkdownManager({ extensions });
+  const schema = getSchema(extensions);
+  const doc = editorDoc(manager, schema, md);
+  const styledTable = tableExtensions[0];
+  const plugins = styledTable.config.addProseMirrorPlugins.call({ parent: () => [] });
+  const numericPlugin = plugins.find(p => p.spec.key?.key?.startsWith('bragiNumericTableCells'));
+  assert.ok(numericPlugin, 'expected numeric cell ProseMirror plugin');
+  const state = EditorState.create({ doc, plugins: [numericPlugin] });
+  const decos = numericPlugin.props.decorations(state);
+  const decoratedTexts = decos.find().map(d => doc.nodeAt(d.from)?.textContent);
+  assert.deepEqual(decoratedTexts, ['3 時間 10 分', '1,200 円']);
 });

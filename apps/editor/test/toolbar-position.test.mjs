@@ -127,8 +127,47 @@ test('falls back to first selected line bottom when a tall selection spans past 
     viewportHeight: 844,
     safeTop: 68,
   });
+  assert.equal(pos.visible, true);
   assert.equal(pos.placement, 'below');
   const box = renderedBox(pos, 300, 44);
   assert.equal(box.top, 116);
   assert.ok(box.bottom <= 844 - 8);
+});
+
+test('hides toolbar when selection scrolls completely above safeTop or below viewportHeight', () => {
+  const scrolledAbove = computeSelectionToolbarPosition({
+    anchorX: 120,
+    anchorTop: -40,
+    anchorBottom: 60,
+    toolbarWidth: 260,
+    toolbarHeight: 44,
+    viewportWidth: 390,
+    viewportHeight: 844,
+    safeTop: 68,
+  });
+  assert.equal(scrolledAbove.visible, false);
+
+  const scrolledBelow = computeSelectionToolbarPosition({
+    anchorX: 120,
+    anchorTop: 844,
+    anchorBottom: 876,
+    toolbarWidth: 260,
+    toolbarHeight: 44,
+    viewportWidth: 390,
+    viewportHeight: 844,
+    safeTop: 68,
+  });
+  assert.equal(scrolledBelow.visible, false);
+
+  const partiallyVisibleTop = computeSelectionToolbarPosition({
+    anchorX: 120,
+    anchorTop: 50,
+    anchorBottom: 82,
+    toolbarWidth: 260,
+    toolbarHeight: 44,
+    viewportWidth: 390,
+    viewportHeight: 844,
+    safeTop: 68,
+  });
+  assert.equal(partiallyVisibleTop.visible, true);
 });

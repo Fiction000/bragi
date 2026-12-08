@@ -38,14 +38,13 @@ function buildNumericCellDecorations(doc) {
   const decorations = [];
   doc.descendants((node, pos) => {
     const name = node.type.name;
-    if (name === 'table' || name === 'tableRow') return true;
     if (name === 'tableCell' || name === 'tableHeader') {
       if (!cellHasHardBreak(node) && isNumericUnitCell(node.textContent)) {
         decorations.push(Decoration.node(pos, pos + node.nodeSize, { 'data-numeric-cell': 'true' }));
       }
       return false;
     }
-    return false;
+    return node.isBlock && !node.isTextblock;
   });
   return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
 }

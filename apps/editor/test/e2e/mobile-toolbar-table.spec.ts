@@ -168,7 +168,32 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(nearTopBox!.y).toBeGreaterThanOrEqual(selectionBottom - 2);
     expect(nearTopBox!.y + nearTopBox!.height).toBeLessThanOrEqual(844 - 8 + 0.5);
 
-    // 3. Select text near the right edge of a line at 390px and confirm right-edge clamping.
+    // 3. Scroll the selected paragraph completely off-screen above the top bar:
+    //    toolbar must hide instead of sticking to the viewport edge, then reappear when scrolled back.
+    const maxScrollY = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+    await page.evaluate(y => window.scrollTo(0, y), maxScrollY);
+    await expect(toolbar).toHaveCount(0);
+
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(toolbar).toBeVisible();
+    await expect.poll(async () => {
+      const box = await toolbar.boundingBox();
+      return box !== null && box.x >= 8 - 0.5 && box.x + box.width <= 390 - 8 + 0.5 && box.y >= 60;
+    }).toBe(true);
+
+    // 4. Select the bottom paragraph and scroll back to the top so it sits completely below the viewport:
+    //    toolbar must hide instead of sticking to the bottom edge, then reappear when scrolled back down.
+    const lastParagraph = page.locator('.ProseMirror p').last();
+    await lastParagraph.scrollIntoViewIfNeeded();
+    await selectText(page, '末尾の段落です。');
+    await expect(toolbar).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(toolbar).toHaveCount(0);
+    await lastParagraph.scrollIntoViewIfNeeded();
+    await expect(toolbar).toBeVisible();
+
+    // 5. Select text near the right edge of a line at 390px and confirm right-edge clamping.
+    await page.evaluate(() => window.scrollTo(0, 0));
     await selectText(page, '妙に重く見える。');
     await expect(toolbar).toBeVisible();
     await expect.poll(async () => {

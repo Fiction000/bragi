@@ -30,6 +30,11 @@ export function computeSelectionToolbarPosition({
     : viewportWidth / 2;
 
   const minTop = Math.max(margin, safeTop);
+  const visibleTop = Math.max(0, safeTop);
+  if (anchorBottom <= visibleTop || anchorTop >= viewportHeight) {
+    return { left, top: minTop, placement: 'below', visible: false };
+  }
+
   const maxBottom = Math.max(minTop + toolbarHeight, viewportHeight - margin);
 
   const aboveBottom = anchorTop - gap;
@@ -41,22 +46,22 @@ export function computeSelectionToolbarPosition({
   const belowFits = belowTop + toolbarHeight <= maxBottom;
 
   if (!hitsTop && !hitsHeading && aboveBottom <= maxBottom) {
-    return { left, top: aboveBottom, placement: 'above' };
+    return { left, top: aboveBottom, placement: 'above', visible: true };
   }
 
   if (belowFits) {
-    return { left, top: belowTop, placement: 'below' };
+    return { left, top: belowTop, placement: 'below', visible: true };
   }
 
   const startBelowTop = Math.max(minTop, anchorStartBottom + gap);
   if (startBelowTop + toolbarHeight <= maxBottom) {
-    return { left, top: startBelowTop, placement: 'below' };
+    return { left, top: startBelowTop, placement: 'below', visible: true };
   }
 
   if (!hitsTop && aboveBottom <= maxBottom) {
-    return { left, top: aboveBottom, placement: 'above' };
+    return { left, top: aboveBottom, placement: 'above', visible: true };
   }
 
   const clampedTop = Math.max(minTop, Math.min(belowTop, maxBottom - toolbarHeight));
-  return { left, top: clampedTop, placement: 'below' };
+  return { left, top: clampedTop, placement: 'below', visible: true };
 }

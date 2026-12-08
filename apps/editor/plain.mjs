@@ -3,9 +3,11 @@
 // snapshot of the file (source.md) so the rest of the editor works on its usual run layout unchanged.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
-import { atomicWrite } from './atomic.mjs';
-import { listScoped, TREE_CAP } from './scope.mjs';
+import { createHash, randomUUID } from 'node:crypto';
+import { atomicWrite, atomicWriteOnce, syncDir } from './atomic.mjs';
+import { frontMatches, listScoped, TREE_CAP } from './scope.mjs';
+import { encodeRunKey } from '@wle/core';
+import { filenameFromTitle, normalizeFilenameKey, stemOfFilename, validateExplicitFilename } from './src/draft-filename.mjs';
 
 export const STATE_DIR = '.bragi';
 export const RUNS_DIR = path.join(STATE_DIR, 'runs');
@@ -143,7 +145,7 @@ export async function placeDrafts(rootInput, drafts, files) {
     const editedMs = Math.max(0, ...draft.editorRuns.flatMap(r => r.targets.map(t => (Date.parse(t.editedAt ?? '') || 0))));
     const updatedMs = Math.max(fileMs, editedMs);
     const dir = path.posix.dirname(rel);
-    return { ...draft, folder: dir === '.' ? '' : dir, ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}) };
+    return { ...draft, folder: dir === '.' ? '' : dir, file: path.posix.basename(rel), ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}) };
   }));
 }
 
@@ -195,4 +197,384 @@ export async function writeBack(rootInput, runDir, contents) {
   await atomicWrite(file, contents);
   await fs.chmod(file, mode & 0o777);
   return { written: true, path: target.origin };
+}
+
+// --- Draft lifecycle operations (plain workspaces only; never deletes user files) ---
+
+const fail = (message, code, status = 400) => Object.assign(new Error(message), { status, code });
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,120}$/;
+const FRONT_BLOCK_RE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const FRONT_ATTACH_RE = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n)+/;
+const MAX_TITLE_LEN = 200;
+const TEMPLATE_SAMPLE_CAP = 20;
+const TEMPLATE_HEAD_BYTES = 8 * 1024;
+
+function splitFrontLocal(text) {
+  const m = FRONT_ATTACH_RE.exec(text);
+  return m ? { front: m[0], body: text.slice(m[0].length) } : { front: '', body: text };
+}
+
+function isSafeFolderText(folder) {
+  if (typeof folder !== 'string' || folder.includes('\0') || folder.includes('\\') || path.isAbsolute(folder) || /^[A-Za-z]:/.test(folder)) return false;
+  if (folder === '') return true;
+  return folder.split('/').every(part => part !== '' && part !== '.' && part !== '..' && !part.startsWith('.'));
+}
+
+function assertValidSlug(slug) {
+  if (typeof slug !== 'string' || !SLUG_RE.test(slug)) throw fail('Invalid draft slug', 'invalidSlug', 400);
+}
+
+async function assertNoSymlinkSegments(root, relSegments, expectLastDir) {
+  let cur = root;
+  for (let i = 0; i < relSegments.length; i++) {
+    cur = path.join(cur, relSegments[i]);
+    let lst;
+    try { lst = await fs.lstat(cur); }
+    catch (error) {
+      if (error.code === 'ENOENT') throw fail(expectLastDir ? 'Folder does not exist' : 'File not found', expectLastDir ? 'invalidFolder' : 'notFound', expectLastDir ? 400 : 404);
+      throw error;
+    }
+    if (lst.isSymbolicLink()) throw fail('Symlinks are not allowed', 'invalidFolder', 400);
+    const isLast = i === relSegments.length - 1;
+    if (!isLast || expectLastDir) {
+      if (!lst.isDirectory()) throw fail('Path is not a folder', 'invalidFolder', 400);
+    } else if (!lst.isFile()) {
+      throw fail('Origin is not a regular file', 'invalidPath', 400);
+    }
+  }
+  const real = await fs.realpath(cur);
+  if (!inside(root, real) || path.relative(root, real).split(path.sep).some(p => p.startsWith('.'))) {
+    throw fail('Path outside workspace', 'invalidFolder', 400);
+  }
+  return real;
+}
+
+async function resolveSafeFolder(root, folderInput, scope, { allowSubfolders = false } = {}) {
+  const scopedFolders = scope == null || scope.folders == null ? null : scope.folders;
+  const folder = folderInput === undefined || folderInput === null
+    ? (Array.isArray(scopedFolders) && scopedFolders.length ? scopedFolders[0] : '')
+    : folderInput;
+  if (!isSafeFolderText(folder)) throw fail('Invalid folder path', 'invalidFolder', 400);
+  if (scopedFolders !== null) {
+    if (!Array.isArray(scopedFolders)) throw fail('Folder is outside the configured scope', 'invalidFolder', 400);
+    const allowed = allowSubfolders
+      ? scopedFolders.some(f => typeof f === 'string' && (f === '' || folder === f || folder.startsWith(`${f}/`)))
+      : scopedFolders.includes(folder);
+    if (!allowed) throw fail('Folder is outside the configured scope', 'invalidFolder', 400);
+  }
+  const segments = folder === '' ? [] : folder.split('/');
+  const realDir = await assertNoSymlinkSegments(root, segments, true);
+  return { folder, realDir };
+}
+
+async function resolveSafeOriginNoSymlink(root, relPath) {
+  try { checkOrigin(relPath); } catch { throw fail('Unsafe origin path', 'invalidPath', 400); }
+  if (relPath.includes('\\') || /^[A-Za-z]:/.test(relPath)) throw fail('Unsafe origin path', 'invalidPath', 400);
+  const segments = relPath.split('/');
+  if (segments.some(part => part === '' || part === '.' || part === '..' || part.startsWith('.'))) {
+    throw fail('Unsafe origin path', 'invalidPath', 400);
+  }
+  return assertNoSymlinkSegments(root, segments, false);
+}
+
+async function resolveArticleBySlug(root, slug, scope) {
+  assertValidSlug(slug);
+  const runsRoot = path.join(root, RUNS_DIR);
+  const articleDir = path.join(runsRoot, slug);
+  let lst;
+  try { lst = await fs.lstat(articleDir); }
+  catch (error) {
+    if (error.code === 'ENOENT') throw fail('Draft not found', 'notFound', 404);
+    throw error;
+  }
+  if (lst.isSymbolicLink() || !lst.isDirectory()) throw fail('Invalid draft run', 'invalidSlug', 400);
+  const realArticle = await fs.realpath(articleDir);
+  if (!inside(await fs.realpath(runsRoot), realArticle)) throw fail('Invalid draft run', 'invalidSlug', 400);
+  const verList = await versions(realArticle);
+  if (verList.length === 0) throw fail('Draft not found', 'notFound', 404);
+  const latest = verList.at(-1);
+  const latestRunDir = path.join(realArticle, `v${latest}`);
+  const target = await readRun(latestRunDir);
+  if (!target) throw fail('Draft not found', 'notFound', 404);
+  const originFile = await resolveSafeOriginNoSymlink(root, target.origin);
+  const dirName = path.posix.dirname(target.origin);
+  const folder = dirName === '.' ? '' : dirName;
+  const { realDir } = await resolveSafeFolder(root, folder, scope, { allowSubfolders: true });
+  return { articleDir: realArticle, verList, latest, latestRunDir, target, originFile, folder, realDir };
+}
+
+function yamlScalar(value) {
+  return /^[A-Za-z0-9_.-]+$/.test(value) ? value : JSON.stringify(value);
+}
+
+async function commonFrontmatterKeys(realDir) {
+  let entries;
+  try { entries = (await fs.readdir(realDir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name)); }
+  catch { return []; }
+  const keySets = [];
+  let firstOrder = null;
+  let checked = 0;
+  for (const entry of entries) {
+    if (checked >= TEMPLATE_SAMPLE_CAP) break;
+    if (!entry.isFile() || entry.isSymbolicLink() || entry.name.startsWith('.') || !/\.md$/i.test(entry.name)) continue;
+    checked++;
+    let handle;
+    let head = '';
+    try {
+      handle = await fs.open(path.join(realDir, entry.name), 'r');
+      const { bytesRead, buffer } = await handle.read(Buffer.alloc(TEMPLATE_HEAD_BYTES), 0, TEMPLATE_HEAD_BYTES, 0);
+      head = buffer.subarray(0, bytesRead).toString('utf8');
+    } catch { continue; }
+    finally { await handle?.close(); }
+    const m = FRONT_BLOCK_RE.exec(head);
+    if (!m) continue;
+    const keys = [];
+    for (const line of m[1].split(/\r?\n/)) {
+      const km = /^([A-Za-z0-9_-]+)[ \t]*:/.exec(line);
+      if (km && !keys.includes(km[1])) keys.push(km[1]);
+    }
+    if (keys.length === 0) continue;
+    if (!firstOrder) firstOrder = keys;
+    keySets.push(new Set(keys));
+  }
+  if (!firstOrder || keySets.length === 0) return [];
+  return firstOrder.filter(key => keySets.every(set => set.has(key)));
+}
+
+async function buildInitialMarkdown(cleanTitle, realDir, { useTemplate, scope }) {
+  const templateKeys = useTemplate ? await commonFrontmatterKeys(realDir) : [];
+  const scopeFm = scope?.frontmatter?.key ? scope.frontmatter : null;
+  const fmLines = [];
+  const seen = new Set();
+  for (const key of templateKeys) {
+    seen.add(key);
+    if (scopeFm && key === scopeFm.key) fmLines.push(`${key}: ${yamlScalar(scopeFm.value)}`);
+    else fmLines.push(`${key}:`);
+  }
+  if (scopeFm && !seen.has(scopeFm.key)) {
+    fmLines.push(`${scopeFm.key}: ${yamlScalar(scopeFm.value)}`);
+  }
+  if (fmLines.length > 0) return `---\n${fmLines.join('\n')}\n---\n\n# ${cleanTitle}\n\n`;
+  return `# ${cleanTitle}\n\n`;
+}
+
+/** Creates a new Markdown draft in a plain workspace (or scoped folder) and syncs its initial run. */
+export const createDraft = (rootInput, input, scope = null) => serialized(() => createDraftNow(rootInput, input, scope));
+
+async function createDraftNow(rootInput, input, scope) {
+  const root = await fs.realpath(rootInput);
+  if (!input || typeof input !== 'object') throw fail('Invalid request body', 'invalidBody', 400);
+  const rawTitle = typeof input.title === 'string' ? input.title.replace(/[\r\n]+/g, ' ').trim() : '';
+  if (!rawTitle) throw fail('Title is required', 'titleEmpty', 400);
+  if (rawTitle.length > MAX_TITLE_LEN) throw fail('Title is too long', 'titleTooLong', 400);
+  const { folder, realDir } = await resolveSafeFolder(root, input.folder, scope);
+  const existing = new Set((await fs.readdir(realDir)).map(normalizeFilenameKey));
+  const contents = await buildInitialMarkdown(rawTitle, realDir, { useTemplate: input.useTemplate === true, scope });
+  let chosenName = '';
+  const hasExplicit = input.filename !== undefined && input.filename !== null && String(input.filename).trim() !== '';
+  if (hasExplicit) {
+    const checked = validateExplicitFilename(input.filename);
+    if (!checked.ok) throw fail(checked.message, checked.code, 400);
+    if (existing.has(normalizeFilenameKey(checked.filename))) throw fail('A file with that name already exists', 'exists', 409);
+    const wrote = await atomicWriteOnce(path.join(realDir, checked.filename), contents);
+    if (!wrote) throw fail('A file with that name already exists', 'exists', 409);
+    chosenName = checked.filename;
+  } else {
+    const stem = stemOfFilename(filenameFromTitle(rawTitle));
+    for (let n = 1; n <= 999; n++) {
+      const candidate = n === 1 ? `${stem}.md` : `${stem}-${n}.md`;
+      if (existing.has(normalizeFilenameKey(candidate))) continue;
+      if (await atomicWriteOnce(path.join(realDir, candidate), contents)) { chosenName = candidate; break; }
+    }
+    if (!chosenName) throw fail('Could not allocate a unique file name', 'exists', 409);
+  }
+  const relPath = folder === '' ? chosenName : `${folder}/${chosenName}`;
+  await syncNow(root, scope);
+  const slug = slugFor(relPath);
+  const latest = (await versions(path.join(root, RUNS_DIR, slug))).at(-1);
+  if (latest === undefined) {
+    throw fail('Created draft could not be indexed within the current workspace scope or limits', 'notIndexed', 422);
+  }
+  const key = encodeRunKey(`${slug}/v${latest}`);
+  return { slug, origin: relPath, filename: chosenName, folder, title: rawTitle, key, url: `/r/${key}/` };
+}
+
+/** Duplicates an existing plain draft in the same folder without touching the original file, run, or ledger. */
+export const duplicateDraft = (rootInput, slug, scope = null) => serialized(() => duplicateDraftNow(rootInput, slug, scope));
+
+async function duplicateDraftNow(rootInput, slug, scope) {
+  const root = await fs.realpath(rootInput);
+  const info = await resolveArticleBySlug(root, slug, scope);
+  const diskBytes = await fs.readFile(info.originFile);
+  let copyBytes = diskBytes;
+  const finished = await readFinished(info.latestRunDir);
+  const natFinal = path.join(info.latestRunDir, '05_final', 'editor', TARGET_ID, 'nat-final.md');
+  if (!finished && sha256(diskBytes) === info.target.originSha256 && await exists(natFinal)) {
+    const diskText = diskBytes.toString('utf8');
+    const savedText = await fs.readFile(natFinal, 'utf8');
+    copyBytes = Buffer.from(splitFrontLocal(diskText).front + splitFrontLocal(savedText).body, 'utf8');
+  }
+  const stem = stemOfFilename(path.posix.basename(info.target.origin));
+  const existing = new Set((await fs.readdir(info.realDir)).map(normalizeFilenameKey));
+  let copyName = '';
+  for (let n = 1; n <= 999; n++) {
+    const candidate = n === 1 ? `${stem}-copy.md` : `${stem}-copy-${n}.md`;
+    if (existing.has(normalizeFilenameKey(candidate))) continue;
+    if (await atomicWriteOnce(path.join(info.realDir, candidate), copyBytes)) { copyName = candidate; break; }
+  }
+  if (!copyName) throw fail('Could not allocate a copy file name', 'exists', 409);
+  const newRel = info.folder === '' ? copyName : `${info.folder}/${copyName}`;
+  const listing = await syncNow(root, scope);
+  const newSlug = slugFor(newRel);
+  const scopedFolders = scope == null || scope.folders == null ? null : scope.folders;
+  const inNestedScopeFolder = Array.isArray(scopedFolders) && !scopedFolders.includes(info.folder);
+  if (inNestedScopeFolder && !listing.limits.files) {
+    const head = copyBytes.subarray(0, 16 * 1024).toString('utf8');
+    if (!scope.frontmatter || frontMatches(head, scope.frontmatter)) {
+      await syncFile(root, newRel);
+    }
+  }
+  const latest = (await versions(path.join(root, RUNS_DIR, newSlug))).at(-1);
+  if (latest === undefined) {
+    throw fail('Duplicated draft could not be indexed within the current workspace scope or limits', 'notIndexed', 422);
+  }
+  const key = encodeRunKey(`${newSlug}/v${latest}`);
+  return { slug: newSlug, sourceSlug: slug, origin: newRel, filename: copyName, folder: info.folder, title: titleFor(newRel, copyBytes.toString('utf8')), key, url: `/r/${key}/` };
+}
+
+// Moves a file without overwriting a destination created concurrently by another process.
+// Case-only renames use fs.rename so macOS/Windows case-insensitive filesystems stay compatible.
+async function moveFileSafely(src, dst) {
+  if (normalizeFilenameKey(path.basename(src)) === normalizeFilenameKey(path.basename(dst))) {
+    await fs.rename(src, dst);
+    return;
+  }
+  try {
+    await fs.link(src, dst);
+  } catch (error) {
+    if (error.code === 'EEXIST') throw fail('A file with that name already exists', 'exists', 409);
+    if (['EXDEV', 'EPERM', 'ENOTSUP', 'ENOSYS', 'EACCES'].includes(error.code)) {
+      if (await exists(dst)) throw fail('A file with that name already exists', 'exists', 409);
+      await fs.rename(src, dst);
+      return;
+    }
+    throw error;
+  }
+  try {
+    await fs.unlink(src);
+  } catch (error) {
+    await fs.unlink(dst).catch(() => {});
+    throw error;
+  }
+}
+
+/** Renames a plain draft inside the same folder and migrates its .bragi/runs/<slug> history and origin references. */
+export const renameDraft = (rootInput, slug, newName, scope = null, options = null) => serialized(() => renameDraftNow(rootInput, slug, newName, scope, options));
+
+async function renameDraftNow(rootInput, slug, newName, scope, options = null) {
+  const root = await fs.realpath(rootInput);
+  const checked = validateExplicitFilename(newName);
+  if (!checked.ok) throw fail(checked.message, checked.code, 400);
+  const info = await resolveArticleBySlug(root, slug, scope);
+  const perform = async () => {
+    const oldName = path.basename(info.originFile);
+    if (checked.filename.normalize('NFC') === oldName.normalize('NFC')) {
+      throw fail('A file with that name already exists', 'exists', 409);
+    }
+    const entries = await fs.readdir(info.realDir);
+    const normTarget = normalizeFilenameKey(checked.filename);
+    if (entries.some(entry => entry !== oldName && normalizeFilenameKey(entry) === normTarget)) {
+      throw fail('A file with that name already exists', 'exists', 409);
+    }
+    const newRel = info.folder === '' ? checked.filename : `${info.folder}/${checked.filename}`;
+    const newSlug = slugFor(newRel);
+    const newFile = path.join(info.realDir, checked.filename);
+    const runsRoot = await fs.realpath(path.join(root, RUNS_DIR));
+    const newArticleDir = path.join(runsRoot, newSlug);
+
+    if (newArticleDir !== info.articleDir && await exists(newArticleDir)) {
+      const existingLatest = (await versions(newArticleDir)).at(-1);
+      const existingTarget = existingLatest !== undefined ? await readRun(path.join(newArticleDir, `v${existingLatest}`)) : null;
+      if (existingTarget?.origin) {
+        const liveOrigin = await originPath(root, existingTarget.origin).catch(() => null);
+        if (liveOrigin && liveOrigin !== info.originFile) {
+          throw fail('A draft run for that name already exists', 'exists', 409);
+        }
+      }
+    }
+
+    let originMoved = false;
+    let orphanBackupPath = null;
+    let runDirMoved = false;
+    const updatedTargets = [];
+
+    try {
+      await moveFileSafely(info.originFile, newFile);
+      originMoved = true;
+      await syncDir(info.realDir);
+
+      if (newArticleDir !== info.articleDir && await exists(newArticleDir)) {
+        const orphanDir = path.join(root, STATE_DIR, 'backups', 'orphaned-runs');
+        await fs.mkdir(orphanDir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const candidate = path.join(orphanDir, `${newSlug}-${stamp}-${randomUUID().slice(0, 8)}`);
+        await fs.rename(newArticleDir, candidate);
+        orphanBackupPath = candidate;
+        await syncDir(runsRoot);
+      }
+
+      if (newArticleDir !== info.articleDir) {
+        await fs.rename(info.articleDir, newArticleDir);
+        runDirMoved = true;
+        await syncDir(runsRoot);
+      }
+
+      let latestTitle = info.target.title;
+      for (const n of info.verList) {
+        const runDir = path.join(newArticleDir, `v${n}`);
+        const targetsFile = path.join(runDir, 'editor-targets.json');
+        let origBytes;
+        try {
+          origBytes = await fs.readFile(targetsFile);
+        } catch (error) {
+          if (error.code === 'ENOENT') continue;
+          throw error;
+        }
+        const listing = JSON.parse(origBytes.toString('utf8'));
+        if (!Array.isArray(listing.targets)) continue;
+        const sourceText = await fs.readFile(path.join(runDir, 'source.md'), 'utf8').catch(() => '');
+        for (const item of listing.targets) {
+          if (item && typeof item.origin === 'string') {
+            item.origin = newRel;
+            item.title = titleFor(newRel, sourceText);
+            if (n === info.latest) latestTitle = item.title;
+          }
+        }
+        await atomicWrite(targetsFile, JSON.stringify(listing, null, 2) + '\n');
+        updatedTargets.push({ file: targetsFile, origBytes });
+      }
+
+      const key = encodeRunKey(`${newSlug}/v${info.latest}`);
+      return { slug: newSlug, oldSlug: slug, origin: newRel, oldOrigin: info.target.origin, filename: checked.filename, folder: info.folder, title: latestTitle, key, url: `/r/${key}/` };
+    } catch (error) {
+      for (let i = updatedTargets.length - 1; i >= 0; i--) {
+        const { file, origBytes } = updatedTargets[i];
+        await atomicWrite(file, origBytes).catch(() => {});
+      }
+      if (runDirMoved) {
+        await fs.rename(newArticleDir, info.articleDir).catch(() => {});
+        await syncDir(runsRoot).catch(() => {});
+      }
+      if (orphanBackupPath) {
+        await fs.rename(orphanBackupPath, newArticleDir).catch(() => {});
+        await syncDir(runsRoot).catch(() => {});
+      }
+      if (originMoved) {
+        await fs.rename(newFile, info.originFile).catch(() => {});
+        await syncDir(info.realDir).catch(() => {});
+      }
+      throw error;
+    }
+  };
+  return options?.withArticleLock ? options.withArticleLock(info.articleDir, perform) : perform();
 }

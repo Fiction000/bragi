@@ -186,7 +186,9 @@ test('cancelling an in-flight request frees the dialog for another request and i
 test('cancelling while the request is still being started stops that run on the server, and the next request keeps its own', async ({ page }) => {
   const app = await setup();
   const deletes: string[] = [];
-  page.on('request', request => { if (request.method() === 'DELETE' && /\/api\/edits\//.test(request.url())) deletes.push(request.url()); });
+  page.on('response', response => {
+    if (response.request().method() === 'DELETE' && response.status() === 200 && /\/api\/edits\//.test(response.url())) deletes.push(response.url());
+  });
   // The server starts the first run, but its answer (the id to cancel) is held until the writer has moved on.
   let firstId = '', release = () => {};
   await page.route(/\/api\/edits$/, async route => {

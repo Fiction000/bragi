@@ -16,6 +16,10 @@ import { probeRunsServer } from '../providers/adapters/hermes-runs.mjs';
 import { oneShotProvider } from '../providers/runs.mjs';
 import { claudeCliAgent, probeClaudeCli } from '../providers/adapters/claude-cli.mjs';
 import { applyAgent } from '../setup.mjs';
+import { registry, resolveAgent, resolveDistill } from '../providers/registry.mjs';
+import { ACCOUNTS, useSecrets } from '../secrets.mjs';
+import { brokerSecrets, testSecrets } from './fixtures/secret-store.mjs';
+import { fakeSafeStorage } from '../../desktop/test/fake-safe-storage.mjs';
 import { createActivityLog } from '../activity.mjs';
 
 const CANARY = `bragi-canary-${randomBytes(12).toString('hex')}`;
@@ -129,8 +133,8 @@ test('canary: no failure path leaks a key or an agent\'s own words into files, r
   const distill = prompt => distillWith(prompt);
   try {
     await withEnv({ BRAGI_ANTHROPIC_API_KEY: CANARY, BRAGI_HERMES_API_KEY: CANARY, OPENAI_API_KEY: CANARY, ANTHROPIC_API_KEY: CANARY }, async () => {
-      // The settings screen path: the key goes to the store (here, nowhere) and this process, never to bragi.config.json.
-      await applyAgent({ configFile, agent: 'anthropic', apiKey: CANARY, env: process.env, store: async () => false });
+      // The settings screen path: the key goes to the store (here, memory) and this process, never to bragi.config.json.
+      await applyAgent({ configFile, agent: 'anthropic', apiKey: CANARY, env: process.env, secrets: testSecrets() });
       const server = await createEditorServer({ draftsRoot: drafts, port: 0, github: null, taskNotesDir: null, ledgerDir: ledger, distill, activityLog: createActivityLog(path.join(tmp, 'config', 'activation.jsonl')) });
       const origin = `http://127.0.0.1:${server.address().port}`;
       const api = async (url, init = {}) => {
@@ -262,5 +266,69 @@ test('the Claude CLI gets an allow-listed environment: no BRAGI_* key or other s
     assert.equal(handed.env.CLAUDE_CONFIG_DIR, path.join(tmp, 'claude-home'), 'the CLI\'s own config folder is passed');
     assert.equal(handed.env.LC_ALL, 'C');
     assert.ok(!plain.argv.includes('hello') && !handed.argv.includes('hello'), 'the prompt goes on stdin, not argv');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('the registry starts the Claude CLI with the environment it was resolved with, filtered, not this process\'s', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-cli-env-'));
+  try {
+    const cli = await fakeCli(path.join(tmp, 'cli'));
+    const configDir = path.join(tmp, 'claude-home');
+    await withEnv({ BRAGI_ANTHROPIC_API_KEY: CANARY }, async () => {
+      const saved = process.env.CLAUDE_CONFIG_DIR;
+      delete process.env.CLAUDE_CONFIG_DIR;
+      try {
+        const env = { ...process.env, CLAUDE_CONFIG_DIR: configDir, BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: cli.bin, BRAGI_AGENT_MODEL: 'm-handed-env', BRAGI_HERMES_API_KEY: CANARY };
+        const runs = registry.resolve(null, env);
+        const { runId } = await runs.start({ input: 'hello', idempotencyKey: 'env-k', conversationKey: 'env-c' });
+        await until(() => runs.get(runId), run => run.status !== 'running', 'the CLI run');
+        await registry.provider(null, env).complete({ prompt: 'hello' });
+      } finally { if (saved !== undefined) process.env.CLAUDE_CONFIG_DIR = saved; }
+    });
+    const seen = await cli.seen();
+    assert.equal(seen.length, 2);
+    for (const { env } of seen) {
+      assert.equal(env.CLAUDE_CONFIG_DIR, configDir, 'the handed-in environment reached the CLI');
+      assert.deepEqual(Object.keys(env).filter(k => /^BRAGI_|API_KEY/i.test(k)), [], 'and was filtered on the way');
+      assert.ok(!json(env).includes(CANARY));
+    }
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('canary: a key saved through the desktop store is ciphertext on disk, survives a restart, and reaches no environment or CLI', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-canary-store-'));
+  const cliDir = path.join(tmp, 'cli');
+  try {
+    const cli = await fakeCli(cliDir);
+    const dir = path.join(tmp, 'userData', 'secrets'), storage = fakeSafeStorage();
+    const configFile = path.join(tmp, 'userData', 'bragi.config.json');
+    await mkdir(path.dirname(configFile), { recursive: true });
+    await writeFile(configFile, '{}\n');
+    await withEnv({}, async () => {
+      useSecrets(brokerSecrets({ dir, storage }).store);
+      try {
+        // Saved on the settings screen, then the app started again: the key comes back from the broker, not the environment.
+        await applyAgent({ configFile, agent: 'anthropic', apiKey: CANARY, env: process.env });
+        const restarted = brokerSecrets({ dir, storage }).store;
+        assert.equal(await restarted.get(ACCOUNTS.anthropic), CANARY);
+        useSecrets(restarted);
+        assert.equal(resolveAgent({ BRAGI_AGENT: 'anthropic' }).name, 'anthropic', 'the restarted process has the key');
+        // Every CLI this process starts, the agent and the distiller alike, runs without it.
+        const base = { ...process.env, BRAGI_CLAUDE_BIN: cli.bin };
+        for (const runs of [resolveAgent({ ...base, BRAGI_AGENT: 'claude', BRAGI_AGENT_MODEL: 'm-store' }), resolveDistill({ ...base, BRAGI_AGENT: 'anthropic', BRAGI_DISTILL: 'claude', BRAGI_DISTILL_MODEL: 'm-store-distill' })]) {
+          const { runId } = await runs.start({ input: 'hello', idempotencyKey: `s-${Math.random()}`, conversationKey: 'c' });
+          await until(() => runs.get(runId), run => run.status !== 'running', 'the CLI run');
+        }
+        const leaked = Object.keys(process.env).filter(k => String(process.env[k]).includes(CANARY));
+        assert.deepEqual(leaked, [], 'the process environment never held the key');
+      } finally { useSecrets(null); }
+    });
+    const seen = await cli.seen();
+    assert.equal(seen.length, 2);
+    for (const { argv, env } of seen) assert.ok(!json(argv).includes(CANARY) && !json(env).includes(CANARY), 'no CLI argv or env has the key');
+    assert.deepEqual((await readdir(dir)), ['anthropic-api-key.bin']);
+    const leaks = [];
+    for (const file of await filesUnder(tmp, cliDir)) if ((await readFile(file)).includes(CANARY)) leaks.push(path.relative(tmp, file));
+    assert.deepEqual(leaks, [], 'no file, the encrypted one included, has the key in the clear');
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });

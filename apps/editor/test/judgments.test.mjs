@@ -9,7 +9,7 @@ import { createDecision, getContext, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
 import { collectReviewFeedback, writeReviewSession } from '../review.mjs';
 import { startDistill } from '../judgments.mjs';
-import { claudeArgs, claudeCliAgent, forWindowsShell } from '../providers/adapters/claude-cli.mjs';
+import { claudeArgs, claudeCliAgent, forWindowsShell, refuseOnWindowsShell } from '../providers/adapters/claude-cli.mjs';
 import { resolveDistill } from '../providers/registry.mjs';
 import { runToEnd } from '../providers/runs.mjs';
 import { ProviderError } from '../providers/errors.mjs';
@@ -138,6 +138,17 @@ test('the Claude Code CLI arguments survive cmd.exe: empty and spaced ones are q
   assert.equal(win[win.indexOf('--system-prompt') + 1], '"Return only the JSON the user asks for."');
   assert.ok(!claudeArgs('').includes('--model'));
   assert.deepEqual(claudeArgs('opus').slice(1, 3), ['--model', 'opus']);
+});
+
+test('refuseOnWindowsShell rejects cmd.exe metacharacters and newlines (\\r, \\n) on Windows', () => {
+  for (const ch of ['"', '%', '&', '|', '<', '>', '^', '!', '\r', '\n']) {
+    assert.throws(() => refuseOnWindowsShell(`claude${ch}calc`, [], 'win32'), /on Windows/, `command with ${JSON.stringify(ch)}`);
+    assert.throws(() => refuseOnWindowsShell('claude', ['--model', `opus${ch}calc`], 'win32'), /on Windows/, `argv with ${JSON.stringify(ch)}`);
+  }
+  // Safe values, direct .exe paths (spawned without cmd.exe), and non-Windows platforms are allowed.
+  assert.doesNotThrow(() => refuseOnWindowsShell('claude', claudeArgs('opus'), 'win32'));
+  assert.doesNotThrow(() => refuseOnWindowsShell('C:\\Program Files\\claude.exe', ['--model', 'a\nb'], 'win32'));
+  assert.doesNotThrow(() => refuseOnWindowsShell('claude', ['--model', 'a\nb'], 'darwin'));
 });
 
 test('a CLI that exits before reading the prompt rejects instead of crashing the server', async () => {

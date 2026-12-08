@@ -1,13 +1,12 @@
 // First launch of the desktop app: the writer picks a folder and an agent on screen, and this writes the settings file
 // the server then runs from. Nothing here is needed when the server is started with flags or environment (cms mode).
 import { promises as fs, constants } from 'node:fs';
-import { execFile } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { checkScope, folderTree, hasObsidian, listScoped, MAX_FILES, obsidianFolders, suggestedFolders } from './scope.mjs';
 import { detectGit, excludeBragi } from './git.mjs';
-import { keychainAnthropicKey, KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE } from './providers/adapters/anthropic-messages.mjs';
+import { ACCOUNTS, defaultSecrets, KEY_SHAPE } from './secrets.mjs';
 import { descriptorFor } from './providers/descriptors.mjs';
 import { findCli } from './providers/registry.mjs';
 import { listMarkdown, STATE_DIR, titleFor } from './plain.mjs';
@@ -20,8 +19,12 @@ const LAYOUT = { drafts: `${STATE_DIR}/runs`, ledger: `${STATE_DIR}/ledger`, pro
 /** Claude Code on PATH or in the usual install places a Finder-launched app does not have on PATH, or null. */
 export const findClaude = options => findCli(descriptorFor('claude-cli'), options);
 
-export async function setupFacts({ env = process.env } = {}) {
-  return { home: os.homedir(), claude: await findClaude({ env }), keychain: process.platform === 'darwin', hasKey: Boolean(env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey()) };
+// Whether an Anthropic key is there: chosen in this process, in the environment, or in the store. Never what it is.
+const hasAnthropicKey = async (env, secrets) => Boolean(secrets.chosen(ACCOUNTS.anthropic) || env.BRAGI_ANTHROPIC_API_KEY || (await secrets.get(ACCOUNTS.anthropic)));
+
+/** `keychain`: a key entered here is kept across restarts (the Keychain, or safeStorage on Windows and Linux). */
+export async function setupFacts({ env = process.env, secrets = defaultSecrets() } = {}) {
+  return { home: os.homedir(), claude: await findClaude({ env }), keychain: await secrets.canPersist(), hasKey: await hasAnthropicKey(env, secrets) };
 }
 
 const GONE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
@@ -50,17 +53,7 @@ async function savedSettings(configFile) {
 
 const fail = (message, status = 400, code = undefined) => Object.assign(new Error(message), { status, code });
 
-// The key goes to Keychain through `security -i` on stdin, so it never appears in a process's arguments.
-function storeKey(key) {
-  if (!KEY_SHAPE.test(key)) return Promise.reject(fail('That does not look like an Anthropic API key', 400, 'badKey'));
-  if (process.platform !== 'darwin') return Promise.resolve(false);
-  return new Promise((resolve, reject) => {
-    const child = execFile('security', ['-i'], { timeout: 10_000 }, error => (error ? reject(fail('Could not save the key to Keychain', 500, 'keychain')) : resolve(true)));
-    // If security exits early, the write fails with EPIPE; the exit callback already reports it.
-    child.stdin.on('error', () => {});
-    child.stdin.end(`add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${KEYCHAIN_ACCOUNT} -w ${key}\n`);
-  });
-}
+const checkKey = key => { if (typeof key !== 'string' || !KEY_SHAPE.test(key)) throw fail('That does not look like an Anthropic API key', 400, 'badKey'); };
 
 // Two cohesive articles. The first teaches review, finishing and adopting a judgment; the second is an unfinished draft
 // written in the habit the first one teaches against, so the judgment adopted there has something to act on. The titles
@@ -171,7 +164,7 @@ async function preparePlace(checked, { sample: wantSample, lang, env, home, seed
 const placeSettings = ({ root, scope, git }) => ({ layout: 'plain', vault: root, ...LAYOUT, ...(scope ? { scope } : {}), ...(git ? { git } : {}) });
 
 /** Validates the choice, prepares the folder and writes the settings file. Returns what the server needs to switch to it. */
-export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja', scope: rawScope = null, sample: wantSample = false, env = process.env, lookup = {}, home = os.homedir() }) {
+export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja', scope: rawScope = null, sample: wantSample = false, env = process.env, lookup = {}, home = os.homedir(), secrets = defaultSecrets() }) {
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
   const checked = await checkPlace({ folder, scope: rawScope, sample: wantSample, env, home });
   if (!AGENTS.includes(agent)) throw fail('Choose an agent', 400, 'agent');
@@ -180,10 +173,10 @@ export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja
     claudeBin = await findClaude({ env, ...lookup });
     if (!claudeBin) throw fail('Claude Code was not found. Install it, or choose an API key.', 400, 'noClaude');
   } else if (apiKey) {
-    await storeKey(String(apiKey));
-    // This process uses the new key at once, even when an older one is in the environment.
-    env.BRAGI_ANTHROPIC_API_KEY = String(apiKey);
-  } else if (!(env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey())) throw fail('Enter an API key', 400, 'noKey');
+    checkKey(String(apiKey));
+    // Kept by the store, and held in this process's memory so it is used at once, even over an older one in the environment.
+    await secrets.set(ACCOUNTS.anthropic, String(apiKey));
+  } else if (!(await hasAnthropicKey(env, secrets))) throw fail('Enter an API key', 400, 'noKey');
   const placed = await preparePlace(checked, { sample: wantSample, lang, env, home });
   const previous = await savedSettings(configFile);
   const kept = Object.fromEntries(Object.entries(previous).filter(([key]) => !CHOSEN.includes(key)));
@@ -264,21 +257,19 @@ export async function removeWorkspace({ configFile, id }) {
   await atomicWrite(configFile, JSON.stringify({ ...saved, recentWorkspaces: list.filter(e => e !== found) }, null, 2) + '\n');
 }
 
-const KEY_SHAPE = /^[A-Za-z0-9_-]{20,300}$/;
-
 /** Which agent is in use and what is on this Mac. Says whether a key is set; never what it is. */
-export async function agentStatus({ env = process.env, keychain = keychainAnthropicKey, lookup = {} } = {}) {
+export async function agentStatus({ env = process.env, secrets = defaultSecrets(), lookup = {} } = {}) {
   const claudeBin = await findClaude({ env, ...lookup });
   const mode = AGENTS.includes(env.BRAGI_AGENT) ? env.BRAGI_AGENT : null;
-  return { agent: { mode, claudeFound: Boolean(claudeBin), keyConfigured: Boolean(env.BRAGI_ANTHROPIC_API_KEY || keychain()) } };
+  return { agent: { mode, claudeFound: Boolean(claudeBin), keyConfigured: await hasAnthropicKey(env, secrets) } };
 }
 
 /**
  * Settings screen: switch the agent, and replace the key when one is given. Everything is checked before anything is
- * written, so a refusal changes nothing. The key goes to Keychain (`store`) and this process's environment, never to the
- * settings file, and no message made here carries it.
+ * written, so a refusal changes nothing. The key goes to the store (`secrets`), which also holds it in this process's
+ * memory: never to the settings file or the environment, and no message made here carries it.
  */
-export async function applyAgent({ configFile, agent, apiKey, env = process.env, lookup = {}, store = storeKey, keychain = keychainAnthropicKey }) {
+export async function applyAgent({ configFile, agent, apiKey, env = process.env, lookup = {}, secrets = defaultSecrets() }) {
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
   if (!AGENTS.includes(agent)) throw fail('Choose an agent', 400, 'agent');
   let claudeBin = null;
@@ -286,20 +277,17 @@ export async function applyAgent({ configFile, agent, apiKey, env = process.env,
     claudeBin = await findClaude({ env, ...lookup });
     if (!claudeBin) throw fail('Claude Code was not found. Install it, or choose an API key.', 400, 'noClaude');
   } else if (apiKey !== undefined && apiKey !== null && apiKey !== '') {
-    if (typeof apiKey !== 'string' || !KEY_SHAPE.test(apiKey)) throw fail('That does not look like an Anthropic API key', 400, 'badKey');
-  } else if (!(env.BRAGI_ANTHROPIC_API_KEY || keychain())) throw fail('Enter an API key', 400, 'noKey');
+    checkKey(apiKey);
+  } else if (!(await hasAnthropicKey(env, secrets))) throw fail('Enter an API key', 400, 'noKey');
   const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
-  if (agent === 'anthropic' && apiKey) {
-    await store(apiKey);
-    // This process uses the new key at once, even when an older one is in the environment.
-    env.BRAGI_ANTHROPIC_API_KEY = apiKey;
-  }
+  // Used at once, even over an older key in the environment.
+  if (agent === 'anthropic' && apiKey) await secrets.set(ACCOUNTS.anthropic, apiKey);
   // A saved `provider` would win over `agent` on the next start, so the choice made here removes it.
   const { claudeBin: _old, provider: _provider, ...rest } = saved;
   await atomicWrite(configFile, JSON.stringify({ ...rest, agent, ...(claudeBin ? { claudeBin } : {}) }, null, 2) + '\n');
   applyAgentSettings({ agent, ...(claudeBin ? { claudeBin } : {}) }, env, { override: true });
   if (!claudeBin) delete env.BRAGI_CLAUDE_BIN;
-  return agentStatus({ env, keychain, lookup });
+  return agentStatus({ env, secrets, lookup });
 }
 
 // The model a settings file put into an environment, so a later choice on screen can take it back out.

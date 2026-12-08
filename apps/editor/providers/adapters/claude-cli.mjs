@@ -58,10 +58,10 @@ function runCli(command, argv, { input = '', env, timeoutMs, signal }) {
   });
 }
 
-function refuseOnWindowsShell(command, argv) {
-  // cmd.exe would still read these inside quotes; the command and model come from settings, so refuse rather than escape.
-  const shell = process.platform === 'win32' && !/\.exe$/i.test(command);
-  if (shell && [command, ...argv].some(a => /["%&|<>^!]/.test(a))) throw new Error('BRAGI_CLAUDE_BIN and BRAGI_DISTILL_MODEL may not contain " % & | < > ^ ! on Windows');
+export function refuseOnWindowsShell(command, argv, platform = process.platform) {
+  // cmd.exe would still read these inside quotes (and treats CR/LF as command separators); refuse rather than escape.
+  const shell = platform === 'win32' && !/\.exe$/i.test(command);
+  if (shell && [command, ...argv].some(a => /["%&|<>^!\r\n]/.test(a))) throw new Error('BRAGI_CLAUDE_BIN and BRAGI_DISTILL_MODEL may not contain " % & | < > ^ ! or newlines on Windows');
 }
 
 /** The CLI's answer, sorted: what it was cut off or refused for counts before the generic error flag. */

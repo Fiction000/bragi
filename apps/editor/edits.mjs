@@ -176,7 +176,7 @@ export async function handleEditsApi({ req, res, apiPath, runDir, targets, curre
     if (!session.result) {
       session.status = 'cancelled';
       session.result = { status: 'failed', error: '依頼に失敗しました', errorCode: 'cancelled' };
-      await agent.cancel(session.runId).catch(() => {});
+      if (session.runId) await agent.cancel(session.runId).catch(() => {});
     }
     return send(res, 200, { status: session.status });
   }

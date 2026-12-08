@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error a plain .mjs module without types
 import { createEditorServer } from '../../server.mjs';
+import { testSecrets } from '../fixtures/secret-store.mjs';
 // @ts-expect-error a plain .mjs module without types
 import { createActivityLog } from '../../activity.mjs';
 import ja from '../../src/locales/ja.ts';
@@ -33,7 +34,7 @@ async function start({ desktop = true, claude = true, keyed = false } = {}) {
   await writeFile(configFile, JSON.stringify({ layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', agent: 'claude', scope }));
   env = { PATH: bin, APPDATA: path.join(tmp, 'AppData'), BRAGI_AGENT: 'claude', ...(keyed ? { BRAGI_ANTHROPIC_API_KEY: STAND_IN } : {}) };
   stored = [];
-  const setup = { configFile, home: tmp, env, keychain: () => null, storeKey: async (key: string) => { stored.push(key); return true; }, lookup: { home: tmp, systemDirs: [] } };
+  const setup = { configFile, home: tmp, env, secrets: testSecrets({ stored }), lookup: { home: tmp, systemDirs: [] } };
   server = await createEditorServer({
     port: 0, desktopToken: null, webhookUrl: undefined, github: null, taskNotesDir: null, distill: null,
     draftsRoot: path.join(vault, '.bragi', 'runs'), ledgerDir: path.join(vault, '.bragi', 'ledger'), proposalsDir: path.join(vault, '.bragi', 'proposals'),

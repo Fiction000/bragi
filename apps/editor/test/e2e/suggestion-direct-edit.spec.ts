@@ -559,6 +559,8 @@ test('E12 E13 while ⌘K waits a proposal does not open; an answer that arrives 
   const app = await serve();
   const ask = async () => {
     await page.evaluate(() => { const p = document.querySelectorAll('.ProseMirror p')[1]; const range = document.createRange(); range.selectNodeContents(p); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); });
+    // Wait for ProseMirror's selectionchange observer to sync the DOM selection onto paragraph 2 before ⌘K.
+    await expect.poll(async () => { const state = await proposals(page); return state.selection.from !== state.selection.to && state.selection.from > (state.items[0]?.to ?? 0); }).toBe(true);
     await page.keyboard.press('ControlOrMeta+k');
     await page.getByRole('textbox', { name: '依頼' }).fill('補って');
     await page.getByRole('button', { name: '送る' }).click();

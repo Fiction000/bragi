@@ -425,7 +425,10 @@ test('off-screen scroll keeps selection toolbar mounted and preserves focus and 
   expect(activeAfterButtonScroll).toEqual({ isBody: false, inToolbar: true });
 
   // Moving focus back into the editor while still scrolled off-screen hides the toolbar cleanly.
-  await page.locator('.ProseMirror').focus();
+  // Use preventScroll so focusing .ProseMirror does not scroll the selection back into the viewport.
+  await page.locator('.ProseMirror').evaluate(el => (el as HTMLElement).focus({ preventScroll: true }));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
   await expect(toolbar).not.toBeVisible();
   await expect(toolbar).toHaveCount(1);
   await expect(toolbar).toHaveAttribute('aria-hidden', 'true');

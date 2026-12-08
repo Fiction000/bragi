@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bragi.local/contracts/edit-multi.schema.json",
+  "title": "edit-multi",
+  "description": "⌘K, several paragraphs: one rewritten span per span sent, in order. Checked by parseMultiEditResult (apps/editor/edits.mjs).",
+  "type": "object",
+  "properties": {
+    "spans": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "maxItems": 12,
+      "description": "Inline Markdown, one paragraph each. \"\" removes that span."
+    },
+    "rationale": {
+      "type": "string",
+      "maxLength": 2000
+    }
+  },
+  "required": [
+    "spans",
+    "rationale"
+  ],
+  "additionalProperties": false
+}

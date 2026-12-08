@@ -1,0 +1,131 @@
+/* Whole-article raw Markdown (Source) view: flat paper-and-ink surface, 1px hairline rules, no top decorative bar. */
+.source-view {
+  width: 100%;
+  margin: 0 0 var(--space-6);
+}
+
+.source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: 0 0 var(--space-3);
+  margin: 0 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.source-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.source-heading {
+  color: var(--ink-strong);
+  font: 500 var(--text-sm)/1.5 var(--font-sans);
+}
+
+.source-hint {
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.source-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.source-actions .source-back {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border-color: var(--rule);
+  background: var(--surface);
+  font-size: var(--text-xs);
+}
+
+.source-actions .source-back:hover:not(:disabled) {
+  background: var(--paper-hover);
+}
+
+.source-actions .source-revert {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: var(--text-xs) var(--font-sans);
+  cursor: pointer;
+}
+
+.source-actions .source-revert:hover {
+  color: var(--ink);
+}
+
+.source-actions .source-revert:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.source-error {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--danger);
+  font: var(--text-xs)/1.6 var(--font-sans);
+}
+
+.source-textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 460px;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 var(--text-sm)/1.8 var(--font-mono);
+  tab-size: 2;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.source-textarea:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  border-color: var(--rule);
+}
+
+.source-textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.source-textarea[readonly] {
+  background: var(--sunken);
+  color: var(--ink-muted);
+}
+
+@media (max-width: 760px) {
+  .source-bar {
+    gap: var(--space-2);
+  }
+
+  .source-actions .source-back,
+  .source-actions .source-revert {
+    min-height: 36px;
+  }
+
+  .source-textarea {
+    min-height: 360px;
+    padding: var(--space-3) var(--space-4);
+  }
+}

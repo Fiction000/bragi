@@ -291,6 +291,36 @@
   font: var(--text-sm) var(--font-sans);
 }
 
+/* Agent instructions copy row inside MCP settings: quiet rule separator, no decorative header bar. */
+.settings-mcp-prompt {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.settings-mcp-prompt-title {
+  margin: 0 0 var(--space-1);
+  color: var(--ink);
+  font: 500 var(--text-sm)/1.5 var(--font-sans);
+}
+
+.settings-mcp-prompt-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.settings-copy-status {
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.settings-copy-status.is-failed {
+  color: var(--danger);
+}
+
 /* Language and appearance: flat segments on a sunken track; the chosen one is framed by a 1px ink rule and bold ink text (no black fill, as Settings has no primary CTA). */
 .settings-segments {
   position: relative;

@@ -1,4 +1,4 @@
-// Starting and cancelling an agent run from the editor (⌘K and 尋ねる).
+// Starting and cancelling an agent run from the editor (⌘K and the Ask card).
 
 /** Tell the server to stop a run no one waits for. keepalive, so it still goes out while the page closes. */
 export function cancelAgentRun(url: string) {

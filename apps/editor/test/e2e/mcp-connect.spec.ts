@@ -3,9 +3,11 @@
 // is shown and left alone. The same build started with flags (server mode) has no entry point and no API.
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { parse as parseToml } from 'smol-toml';
 import ja from '../../src/locales/ja.ts';
 import en from '../../src/locales/en.ts';
 // @ts-expect-error a plain .mjs fixture shared with the unit tests
@@ -397,6 +399,115 @@ process.exit(1);
       await windsurf.getByRole('button', { name: d['connect.register'] }).click();
       await expect(windsurf).toHaveAttribute('data-state', 'current');
       await expect(windsurf.getByRole('status')).toHaveText(d['connect.done.generic'].replace('{name}', 'Windsurf'));
+    });
+
+    test('copies JSON and TOML config snippets with zero secrets and hides them when blocked', async ({ page }) => {
+      const secretKeys = ['BRAGI_ANTHROPIC_API_KEY', 'BRAGI_HERMES_API_KEY', 'OPENAI_API_KEY'] as const;
+      const canaries = Object.fromEntries(secretKeys.map((key, i) => [key, `bragi-canary-e2e-${i}-${randomBytes(8).toString('hex')}`]));
+      await desktop(canaries);
+      await page.addInitScript(() => {
+        const copied: string[] = [];
+        (window as any).__copiedSnippets = copied;
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: { writeText: async (text: string) => { copied.push(text); } },
+        });
+      });
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+
+      const disclosure = page.getByTestId('mcp-snippets');
+      await expect(disclosure).toBeVisible();
+      await expect(disclosure).not.toHaveAttribute('open', '');
+      // Collapsed by default: no raw paths or secrets visible on initial Settings render.
+      await expect(page.getByTestId('mcp-snippet-code')).toBeHidden();
+      expect(await page.getByTestId('settings').innerText()).not.toContain(home);
+
+      await disclosure.locator('summary').click();
+      await expect(disclosure).toHaveAttribute('open', '');
+
+      // Default format is JSON.
+      const code = page.getByTestId('mcp-snippet-code');
+      const copyBtn = page.getByTestId('copy-mcp-snippet');
+      await expect(code).toHaveAttribute('data-format', 'json');
+      await expect(copyBtn).toHaveText(d['connect.manual.copy.json']);
+      await copyBtn.click();
+      await expect(page.getByTestId('copy-mcp-snippet-status')).toHaveText(d['connect.manual.copied']);
+      await expect(copyBtn).toHaveAttribute('data-copy-state', 'copied');
+
+      // Switch to TOML: previous status resets and TOML snippet copies cleanly.
+      await disclosure.getByRole('radio', { name: 'TOML' }).click();
+      await expect(page.getByTestId('copy-mcp-snippet-status')).toHaveCount(0);
+      await expect(code).toHaveAttribute('data-format', 'toml');
+      await expect(copyBtn).toHaveText(d['connect.manual.copy.toml']);
+      await copyBtn.click();
+      await expect(page.getByTestId('copy-mcp-snippet-status')).toHaveText(d['connect.manual.copied']);
+
+      const copied = await page.evaluate(() => (window as any).__copiedSnippets as string[]);
+      expect(copied).toHaveLength(2);
+      const parsedJson = JSON.parse(copied[0]);
+      expect(parsedJson.mcpServers.bragi.command).toBe(process.execPath);
+      expect(parsedJson.mcpServers.bragi.args).toHaveLength(1);
+      expect(parsedJson.mcpServers.bragi.env).toEqual({ BRAGI_CONFIG: path.join(home, 'bragi.config.json') });
+
+      const parsedToml = JSON.parse(JSON.stringify(parseToml(copied[1])));
+      expect(parsedToml.mcp_servers.bragi.command).toBe(process.execPath);
+      expect(parsedToml.mcp_servers.bragi.args).toHaveLength(1);
+      expect(parsedToml.mcp_servers.bragi.env).toEqual({ BRAGI_CONFIG: path.join(home, 'bragi.config.json') });
+
+      for (const secret of Object.values(canaries)) {
+        expect(copied[0]).not.toContain(secret);
+        expect(copied[1]).not.toContain(secret);
+      }
+
+      // When clipboard access fails (both Clipboard API and execCommand fallback), shows localized failure notice.
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: { writeText: async () => { throw new Error('denied'); } },
+        });
+        document.execCommand = () => false;
+      });
+      await copyBtn.click();
+      await expect(page.getByTestId('copy-mcp-snippet-status')).toHaveText(d['connect.manual.copyFailed']);
+      await expect(page.getByTestId('copy-mcp-snippet-status')).toHaveAttribute('role', 'alert');
+      await expect(copyBtn).toHaveAttribute('data-copy-state', 'failed');
+
+      // Narrow phone viewport fits without horizontal overflow even when the snippet panel is expanded.
+      await page.setViewportSize({ width: 375, height: 740 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+      // Blocked launch (App Translocation / DMG): hides snippet copy panel and shows the blocked alert.
+      await page.route('**/api/mcp', async route => {
+        const response = await route.fetch(), body = await response.json();
+        body.blocked = 'temporary';
+        body.snippets = null;
+        await route.fulfill({ response, json: body });
+      });
+      await page.reload();
+      await expect(page.locator('[data-section="mcp"]').getByRole('alert')).toHaveText(d['connect.blocked.temporary']);
+      await expect(page.getByTestId('mcp-snippets')).toHaveCount(0);
+    });
+
+    test('unknown error code falls back to a single alert without duplicating messages', async ({ page }) => {
+      await desktop();
+      let failAfterPress = false;
+      await page.route('**/api/mcp', async route => {
+        const response = await route.fetch(), body = await response.json();
+        if (failAfterPress) {
+          body.clients = body.clients.map((c: any) => (c.id === 'claude-code' ? { ...c, state: 'error', code: 'unknown_future_code' } : c));
+        }
+        await route.fulfill({ response, json: body });
+      });
+      await page.route('**/api/mcp/register', async route => {
+        failAfterPress = true;
+        await route.fulfill({ status: 500, json: { error: 'raw error', code: 'unknown_future_code' } });
+      });
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const row = page.locator('li[data-client="claude-code"]');
+      await row.getByRole('button', { name: d['connect.register'] }).click();
+      await expect(row).toHaveAttribute('data-state', 'error');
+      await expect(row.getByRole('alert')).toHaveCount(1);
+      await expect(row.getByRole('alert')).toHaveText(d['connect.err.cli']);
     });
 
     test('server mode shows no entry point and refuses the API', async ({ page }) => {

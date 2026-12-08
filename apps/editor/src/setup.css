@@ -75,12 +75,16 @@
   font: 500 var(--text-xl)/1.45 var(--font-display);
   margin: 0 0 var(--space-6);
   overflow-wrap: break-word;
+  text-wrap: balance;
+  word-break: auto-phrase;
   min-width: 0;
 }
 
 .setup-lead {
   margin: 0 0 var(--space-4);
   color: var(--ink);
+  text-wrap: pretty;
+  word-break: auto-phrase;
 }
 
 .sr-only {
@@ -134,6 +138,7 @@
 
 .setup-who a,
 .setup-who button,
+.setup-who details,
 .setup-key {
   position: relative;
   z-index: 1;
@@ -192,6 +197,7 @@
 .setup-opens {
   font-size: var(--text-sm);
   line-height: 1.55;
+  word-break: auto-phrase;
   min-width: 0;
 }
 
@@ -203,13 +209,48 @@
   color: var(--ink-muted);
   font-size: var(--text-xs);
   line-height: 1.6;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+  word-break: auto-phrase;
   min-width: 0;
 }
 
-.setup-who.mono {
+.setup-path-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  list-style: none;
+}
+
+.setup-path-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.setup-path-details summary::before {
+  content: '›';
+  display: inline-block;
+  transition: rotate var(--dur-fast) var(--ease-out);
+}
+
+.setup-path-details[open] summary::before {
+  rotate: 90deg;
+}
+
+.setup-path-details summary:hover {
+  color: var(--ink);
+}
+
+.setup-path-code {
+  display: block;
+  margin-top: var(--space-1);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .setup-who.setup-acts {
@@ -319,6 +360,8 @@
   margin: 0 0 var(--space-4);
   color: var(--ink-muted);
   font-size: var(--text-xs);
+  text-wrap: pretty;
+  word-break: auto-phrase;
 }
 
 .setup-pill {
@@ -404,6 +447,8 @@
   margin: 0;
   color: var(--ink-muted);
   font-size: var(--text-xs);
+  text-wrap: pretty;
+  word-break: auto-phrase;
 }
 
 .setup-fm-body input {
@@ -422,6 +467,8 @@
   margin: var(--space-5) 0 0;
   font-size: var(--text-sm);
   color: var(--ink);
+  text-wrap: pretty;
+  word-break: auto-phrase;
 }
 
 .setup-deeper {
@@ -433,6 +480,8 @@
   color: var(--ink);
   border-left: 0;
   font-size: var(--text-sm);
+  text-wrap: pretty;
+  word-break: auto-phrase;
 }
 
 .setup-error-row {
@@ -492,6 +541,8 @@
 
 .setup-count {
   font: 500 var(--text-base)/1.5 var(--font-serif);
+  text-wrap: balance;
+  word-break: auto-phrase;
 }
 
 .setup-titles,
@@ -685,25 +736,6 @@
     font: 500 var(--text-sm) var(--font-sans);
   }
 
-  .setup-progress {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-1);
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: -1px;
-    height: 2px;
-  }
-
-  .setup-progress span {
-    background: var(--border);
-  }
-
-  .setup-progress span.on {
-    background: var(--ink);
-  }
-
   .setup-body {
     padding-top: var(--space-5);
   }
@@ -711,6 +743,14 @@
   .setup h1 {
     font-size: var(--text-lg);
     margin-bottom: var(--space-4);
+  }
+
+  .setup-where {
+    margin-top: 0;
+  }
+
+  .setup-count {
+    font-size: var(--text-sm);
   }
 
   .setup-foot-note:empty + .setup-go {
@@ -809,7 +849,7 @@
     position: absolute;
     left: 0;
     right: 0;
-    bottom: -1px;
+    bottom: 0;
     height: 2px;
   }
 
@@ -901,6 +941,7 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
     color: var(--on-accent-muted);
     font: var(--text-sm)/1.6 var(--font-serif);
     letter-spacing: 0.08em;
+    word-break: auto-phrase;
   }
 
   .setup-top {
@@ -1036,11 +1077,23 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   color: var(--ink-inverse);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .setup-sample-card:hover:not(:disabled) {
   border-color: var(--accent-hover);
   background: var(--accent-hover);
+}
+
+.setup-sample-card.is-secondary {
+  border-color: var(--rule);
+  background: transparent;
+  color: var(--ink);
+}
+
+.setup-sample-card.is-secondary:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface);
 }
 
 .setup-sample-card:focus-visible {
@@ -1051,6 +1104,10 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
 .setup .setup-sample-strings {
   display: inline-flex;
   color: var(--ink-inverse);
+}
+
+.setup .setup-sample-card.is-secondary .setup-sample-strings {
+  color: var(--ink-muted);
 }
 
 .setup .setup-sample-strings i {
@@ -1067,6 +1124,7 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
 
 .setup-sample-text strong {
   font: 500 var(--text-lg)/1.4 var(--font-serif);
+  word-break: auto-phrase;
 }
 
 .setup-sample-text span {
@@ -1075,6 +1133,10 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   line-height: 1.5;
   text-wrap: balance;
   word-break: auto-phrase;
+}
+
+.setup-sample-card.is-secondary .setup-sample-text span {
+  color: var(--ink-muted);
 }
 
 .setup-sample-go {
@@ -1176,7 +1238,7 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   height: 16px;
   margin-top: -8px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--border-strong);
   opacity: 0;
   scale: 0.6;
   transition: opacity var(--dur-fast) var(--ease-out), scale var(--dur-mid) var(--ease-spring);
@@ -1229,8 +1291,9 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   justify-content: center;
   gap: var(--space-2);
   height: 44px;
+  box-sizing: border-box;
   padding: 0 var(--space-5);
-  border: 0;
+  border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--ink-inverse);
@@ -1240,11 +1303,15 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
 }
 
 .setup .setup-reveal-go:hover:not(:disabled) {
+  border-color: var(--accent-hover);
   background: var(--accent-hover);
 }
 
 .setup .setup-reveal-go:disabled {
-  opacity: 0.4;
+  border-color: var(--border);
+  background: var(--sunken);
+  color: var(--ink-muted);
+  opacity: 1;
   cursor: default;
 }
 
@@ -1270,6 +1337,8 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   color: var(--ink-muted);
   font-size: var(--text-xs);
   line-height: 1.6;
+  text-wrap: pretty;
+  word-break: auto-phrase;
 }
 
 .setup .setup-soon button {
@@ -1278,13 +1347,10 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   background: none;
   color: var(--ink-muted);
   font-size: var(--text-xs);
-  text-decoration: underline;
-  text-decoration-color: var(--border);
-  text-underline-offset: 3px;
-  cursor: pointer;
+  text-decoration: none;
+  cursor: default;
 }
 
-.setup .setup-soon button:hover,
 .setup .setup-soon button.pressed {
   color: var(--ink);
 }

@@ -2,13 +2,27 @@
   position: fixed;
   z-index: 8;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 16px);
   transform: translate(-50%, -100%);
+  transition-property: none;
   padding: var(--space-1);
   background: var(--ink);
   color: var(--paper);
   border: 1px solid var(--ink);
+}
+
+.writer-selection-tools[data-placement="below"] {
+  transform: translate(-50%, 0);
+}
+
+.writer-selection-tools[data-hidden="true"] {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .writer-selection-tools button,
@@ -295,7 +309,6 @@
   display: block;
   max-width: 100%;
   height: auto;
-  border-radius: var(--radius-sm);
 }
 
 .writer-image.is-selected img {

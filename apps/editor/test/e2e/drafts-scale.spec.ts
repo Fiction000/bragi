@@ -62,7 +62,7 @@ test('120 drafts: newest first, a first page with the rest one press away, and q
   await expect(writing.locator('.q-row')).toHaveCount(40);
   expect((await titles(page))[0]).toBe(NEWEST);
   await expect(writing.locator('.q-row').first().locator('.q-folder')).toHaveText('Blog');
-  await expect(writing.locator('.q-row').first().locator('.q-time')).toHaveText('5分前');
+  await expect(writing.locator('.q-row').first().locator('.q-time')).toHaveText('5 分前');
 
   const metas = await page.locator('.q-meta').allInnerTexts();
   for (const meta of metas) { expect(meta).not.toContain('書きかけ'); expect(meta).not.toMatch(/[・·]/); }

@@ -33,11 +33,4 @@ export default function ConfirmDialog({ title, quote, meta, note, confirm, dange
   </dialog>;
 }
 
-// Source: the file name without folders or extension, and the anchor (Q09) if there is one. The full text stays in the tooltip.
-export function shortSource(source: string) {
-  const plain = source.replace(/[\uff08(].*$/s, '').trim();
-  const [file, anchor] = plain.split('#');
-  const name = (file.split(/[\\/]/).pop() ?? file).replace(/\.[a-z0-9]+$/i, '').trim() || source;
-  const q = anchor?.match(/Q\d+/)?.[0] ?? null;
-  return { name, anchor: q };
-}
+export { shortSource } from './display-names';

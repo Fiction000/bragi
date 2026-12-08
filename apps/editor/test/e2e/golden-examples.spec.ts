@@ -166,11 +166,11 @@ test('判断 tab: rules by default, 修正事例 lists the cards, filters by sco
   const form = page.getByRole('form', { name: '＋ 事例を追加' });
   await form.getByRole('button', { name: '残す', exact: true }).click();
   await expect(form.getByRole('alert')).toHaveText('どちらか一方を入力してください');
-  await form.getByLabel('Before').fill('同じ文。');
-  await form.getByLabel('After').fill('同じ文。');
+  await form.getByLabel('直す前').fill('同じ文。');
+  await form.getByLabel('直した後').fill('同じ文。');
   await form.getByRole('button', { name: '残す', exact: true }).click();
-  await expect(form.getByRole('alert')).toHaveText('Before と After が同じです');
-  await form.getByLabel('After').fill('違う文。');
+  await expect(form.getByRole('alert')).toHaveText('直す前と直した後が同じです');
+  await form.getByLabel('直した後').fill('違う文。');
   await form.getByLabel('なぜこう直したか（任意）').fill('手で足した。');
   await form.getByRole('radio', { name: '媒体' }).click();
   await expect(form.getByRole('combobox', { name: '媒体' })).toHaveValue('エッセイ');
@@ -285,8 +285,8 @@ test.describe('async and state edges', () => {
     release();
     await form.getByRole('radio', { name: '媒体' }).click();
     await expect(form.getByRole('combobox', { name: '媒体' })).toHaveValue('エッセイ');
-    await form.getByLabel('Before').fill('遅れて来た前。');
-    await form.getByLabel('After').fill('遅れて来た後。');
+    await form.getByLabel('直す前').fill('遅れて来た前。');
+    await form.getByLabel('直した後').fill('遅れて来た後。');
     await form.getByRole('button', { name: '残す', exact: true }).click();
     await expect(page.getByText('事例を追加しました')).toBeVisible();
     await expect(page.locator('article.example-card[data-scope="medium"]')).toContainText('媒体：エッセイ');
@@ -322,16 +322,16 @@ test.describe('async and state edges', () => {
     await page.goto(`${origin}/#/ledger/examples`);
     await page.getByRole('button', { name: '＋ 事例を追加' }).click();
     const form = page.getByRole('form', { name: '＋ 事例を追加' });
-    await form.getByLabel('Before').fill('同じ文。');
-    await form.getByLabel('After').fill('同じ文。');
+    await form.getByLabel('直す前').fill('同じ文。');
+    await form.getByLabel('直した後').fill('同じ文。');
     await form.getByRole('button', { name: '残す', exact: true }).click();
-    await expect(form.getByRole('alert')).toHaveText('Before と After が同じです');
+    await expect(form.getByRole('alert')).toHaveText('直す前と直した後が同じです');
     // Reopened while it is still folding shut: the form must not come back with the old text.
     await form.getByRole('button', { name: 'やめる' }).click();
     await page.getByRole('button', { name: '＋ 事例を追加' }).click();
-    await expect(form.getByLabel('Before')).toHaveValue('');
-    await expect(form.getByLabel('After')).toHaveValue('');
-    await expect(form.getByLabel('Before')).toBeFocused();
+    await expect(form.getByLabel('直す前')).toHaveValue('');
+    await expect(form.getByLabel('直した後')).toHaveValue('');
+    await expect(form.getByLabel('直す前')).toBeFocused();
     await expect(form.getByRole('alert')).toHaveCount(0);
   });
 
@@ -392,13 +392,13 @@ test.describe('gate round 2', () => {
     const trigger = page.locator('.examples-toolbar').getByRole('button', { name: '＋ 事例を追加' });
     await trigger.click();
     const form = page.getByRole('form', { name: '＋ 事例を追加' });
-    await form.getByLabel('Before').fill('保存中の前。');
-    await form.getByLabel('After').fill('保存中の後。');
+    await form.getByLabel('直す前').fill('保存中の前。');
+    await form.getByLabel('直した後').fill('保存中の後。');
     await form.getByRole('button', { name: '残す', exact: true }).click();
     await expect(trigger).toBeDisabled();
     await trigger.click({ force: true });
     await expect(form).toBeVisible();
-    await expect(form.getByLabel('Before')).toHaveValue('保存中の前。');
+    await expect(form.getByLabel('直す前')).toHaveValue('保存中の前。');
     release();
     await expect(page.getByText('事例を追加しました')).toBeVisible();
     await expect(page.locator('article.example-card')).toHaveCount(2);
@@ -416,8 +416,8 @@ test.describe('gate round 2', () => {
     await expect(page.locator('article.example-card')).toHaveCount(1);
     await page.getByRole('button', { name: '＋ 事例を追加' }).click();
     const form = page.getByRole('form', { name: '＋ 事例を追加' });
-    await form.getByLabel('Before').fill('隠れる前。');
-    await form.getByLabel('After').fill('隠れる後。');
+    await form.getByLabel('直す前').fill('隠れる前。');
+    await form.getByLabel('直した後').fill('隠れる後。');
     await form.getByRole('button', { name: '残す', exact: true }).click();
     await expect(page.getByText('事例を追加しました')).toBeVisible();
     await expect(filter.getByRole('radio', { name: 'すべて' })).toHaveAttribute('aria-checked', 'true');

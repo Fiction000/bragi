@@ -38,8 +38,8 @@ test('folder labels never show a raw path, and relative times read naturally in 
   const now = new Date(2026, 11, 7, 11, 48);
   const ago = ms => new Date(now.getTime() - ms).toISOString();
   assert.equal(relativeTime(ago(20_000), now), 'たった今');
-  assert.equal(relativeTime(ago(12 * 60_000), now), '12分前');
-  assert.equal(relativeTime(ago(3 * 3_600_000), now), '3時間前');
+  assert.equal(relativeTime(ago(12 * 60_000), now), '12 分前');
+  assert.equal(relativeTime(ago(3 * 3_600_000), now), '3 時間前');
   assert.equal(relativeTime(new Date(2026, 11, 6, 23, 0).toISOString(), now), '昨日');
   assert.equal(relativeTime(new Date(2026, 11, 5, 9, 0).toISOString(), now), '12月5日');
   assert.equal(relativeTime(new Date(2025, 9, 3).toISOString(), now), '2025年10月');

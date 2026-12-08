@@ -24,8 +24,8 @@ const say = (key: string, params: Record<string, string | number> = {}) => Objec
 let repo: any, server: any, origin: string, errors: string[];
 const saved: Record<string, string | undefined> = {};
 
-async function start(page: Page, branch: string) {
-  repo = await githubClone();
+async function start(page: Page, branch: string, files?: Record<string, string>) {
+  repo = await githubClone({ files });
   for (const [key, value] of Object.entries(GIT_ISOLATION(repo.tmp) as Record<string, string>)) { saved[key] = process.env[key]; process.env[key] = value; }
   if (branch !== 'main') git(repo.root, repo.env, 'switch', '-qc', branch);
   server = await createEditorServer({ draftsRoot: path.join(repo.root, '.bragi', 'runs'), ledgerDir: path.join(repo.root, '.bragi', 'ledger'), plainRoot: repo.root, scope: { kind: 'github', folders: ['content/posts'] }, git: { commit: true }, port: 0, desktopToken: null, webhookUrl: undefined, github: null, taskNotesDir: null, distill: null });
@@ -52,6 +52,7 @@ async function edit(page: Page) {
 const finishButton = (page: Page) => page.locator('button.finish-primary');
 const sendButton = (page: Page) => page.getByRole('button', { name: d['push.button'], exact: true });
 const remoteHas = (branch: string) => repo.refs().includes(`refs/heads/${branch}`);
+const confirmDialog = (page: Page) => page.getByRole('dialog', { name: d['push.dialog.title'] });
 
 test('finishing and cancelling send nothing; confirming sends the branch and offers a pull request', async ({ page }) => {
   await start(page, BRANCH);
@@ -138,8 +139,31 @@ test('a branch switched while the dialog is open is not sent, and a failed push 
   await expect(sendButton(page)).toBeVisible();
 });
 
+test('edited article info and the writer’s commit message arrive at the remote in one commit', async ({ page }) => {
+  const article = (title: string) => `---\ntitle: "${title}"\ndraft: true # まだ\n---\n\n# 終電の設計\n\n初稿。\n`;
+  await start(page, BRANCH, { [POST]: article('終電の設計') });
+  const before = git(repo.root, repo.env, 'rev-parse', 'HEAD');
+  const drawer = page.locator('.editor-shell .fm');
+  await drawer.locator('.fm-toggle').click();
+  await drawer.getByRole('textbox', { name: 'title' }).fill('終電の設計（改）');
+  await page.getByText(d['commit.note.summary']).click();
+  await page.getByRole('textbox', { name: d['commit.note.summary'] }).fill('題を直す');
+  await finishButton(page).click();
+  await expect(sendButton(page)).toBeVisible();
+  if (EVIDENCE) await page.screenshot({ path: path.join(EVIDENCE, 'finish-with-article-info.png'), animations: 'disabled' });
+  expect(git(repo.root, repo.env, 'rev-list', '--count', `${before}..HEAD`)).toBe('1');
+  expect(remoteHas(BRANCH), 'finishing did not push').toBe(false);
+
+  await sendButton(page).click();
+  await confirmDialog(page).getByRole('button', { name: d['push.dialog.confirm'], exact: true }).click();
+  await expect(page.getByText(say('push.sent', { branch: BRANCH }))).toBeVisible();
+  const remote = (...args: string[]) => git(repo.remote, repo.env, ...args);
+  expect(remote('log', '-1', '--format=%s', BRANCH)).toBe('題を直す');
+  expect(remote('show', `${BRANCH}:${POST}`)).toBe(article('終電の設計（改）').trimEnd());
+  expect(errors).toEqual([]);
+});
+
 const switcherItem = (page: Page) => page.getByRole('dialog', { name: d['switcher.title'] }).getByRole('button');
-const confirmDialog = (page: Page) => page.getByRole('dialog', { name: d['push.dialog.title'] });
 
 // Every article of a plain run has the id `text`, so opening “another” one can be a load of the same id.
 test('opening the same id again drops the old outcome and the open dialog, and shows what is unsent now', async ({ page }) => {
@@ -181,6 +205,7 @@ test('a push that answers after another article was opened leaves that article�
   await page.route('**/r/*/api/drafts/**', route => {
     const [, id, action] = /drafts\/([^/?]+)(?:\/([^/?]+))?/.exec(route.request().url())!;
     if (action === 'finish') return route.fulfill({ json: { changedBlocks: 1, writeBack: { written: true, git: { committed: true, sha: `sha-${id}`, branch: `branch-${id}`, ahead: 1, isDefaultBranch: false, canPush: true } } } });
+    if (action === 'frontmatter') return route.fulfill({ json: { status: 'none', fields: [], revision: 'f1', finished: false } });
     if (action) return route.fulfill({ json: { status: 'off', decisions: [] } });
     if (route.request().method() === 'PUT') return route.fulfill({ json: { revision: 'r2' } });
     return route.fulfill({ json: { target: item(id), sourceMarkdown: '初稿。\n', state: { markdown: '初稿。\n', notes: [] }, revision: 'r1', finished: false, commitNote: true } });

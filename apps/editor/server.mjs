@@ -14,6 +14,8 @@ import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
 import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
 import { commitFile, gitStatusSummary, pushCurrentBranch, pushRefusal, pushState } from './git.mjs';
+import { FrontmatterError, frontRevision, inferWorkspaceSchema, parseFrontmatter, patchFrontmatter, splitFrontmatter } from './frontmatter.mjs';
+import { listScoped } from './scope.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
 import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, applyWorkspace, distillForAgent, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
 import { distillFromEnv, hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
@@ -95,41 +97,59 @@ async function draftFiles(runDir, id, { create = false } = {}) {
   if (create) await fs.mkdir(dir, { recursive: true });
   const real = await realpathAllowMissing(dir);
   if (!inside(runDir, real)) throw new Error('Editor path outside run');
-  return { dir: real, markdown: path.join(real, 'nat-final.md'), notes: path.join(real, 'nat-notes.json'), suggestions: path.join(real, 'suggestions.json'), finished: path.join(real, 'finished.json') };
+  return { dir: real, markdown: path.join(real, 'nat-final.md'), notes: path.join(real, 'nat-notes.json'), suggestions: path.join(real, 'suggestions.json'), finished: path.join(real, 'finished.json'), split: path.join(real, 'nat-final.split.json') };
 }
 
 // Obsidian YAML front matter is metadata, not prose: keep it out of the editor and re-attach it byte-for-byte on write.
-export function splitFront(text) {
-  const m = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n)+/.exec(text);
-  return m ? { front: m[0], body: text.slice(m[0].length) } : { front: '', body: text };
-}
+export const splitFront = splitFrontmatter;
 
 async function readSource(target) {
   const raw = await fs.readFile(target.source, 'utf8');
   return { raw, ...splitFront(raw) };
 }
 
+// nat-final.md is the front matter followed by the text. A text that starts with a line break would read back as part of
+// the front matter (and the front matter's revision would move with it), so where a read would cut the file elsewhere, the
+// cut is kept beside it, tied to the file's bytes.
+async function writeDraftText(files, front, body) {
+  const text = front + body;
+  if (splitFront(text).front === front) await fs.rm(files.split, { force: true });
+  else await atomicWrite(files.split, JSON.stringify({ front: front.length, sha256: createHash('sha256').update(text).digest('hex') }) + '\n');
+  await atomicWrite(files.markdown, text);
+}
+
+async function readDraftText(files) {
+  const text = await fs.readFile(files.markdown, 'utf8');
+  let cut = null;
+  try { cut = JSON.parse(await fs.readFile(files.split, 'utf8')); } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; }
+  if (Number.isInteger(cut?.front) && cut.front <= text.length && cut.sha256 === createHash('sha256').update(text).digest('hex')) {
+    const front = text.slice(0, cut.front);
+    if (front === '' || splitFront(front).front === front) return { front, body: text.slice(cut.front) };
+  }
+  return splitFront(text);
+}
+
 async function currentDraft(runDir, target) {
   const files = await draftFiles(runDir, target.id);
-  for (const file of [files.markdown, files.notes, files.suggestions, files.finished]) {
+  for (const file of [files.markdown, files.notes, files.suggestions, files.finished, files.split]) {
     try { if (!inside(runDir, await fs.realpath(file))) throw new Error('Draft path outside run'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
-  let state;
-  try {
-    const markdown = splitFront(await fs.readFile(files.markdown, 'utf8')).body;
-    const notes = JSON.parse(await fs.readFile(files.notes, 'utf8'));
-    state = { markdown, notes };
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    state = { markdown: (await readSource(target)).body, notes: [] };
-  }
+  const source = await readSource(target);
+  let saved = null, notes = null;
+  try { saved = await readDraftText(files); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  try { notes = JSON.parse(await fs.readFile(files.notes, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  // A draft whose front matter alone was edited has nat-final.md (that front matter over the source text) but no notes.
+  const state = { markdown: saved ? saved.body : source.body, notes: saved && notes ? notes : [] };
+  // The front matter as it stands: the saved draft's once one exists, so every later write keeps an edit made to it.
+  const front = saved ? saved.front : source.front;
   let suggestions = [];
   try { suggestions = JSON.parse(await fs.readFile(files.suggestions, 'utf8')); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (!validateSuggestions(suggestions)) throw new Error('Invalid saved suggestions');
-  const revision = state.markdown === (await readSource(target)).body && state.notes.length === 0 && suggestions.length === 0 && !(await exists(files.markdown)) ? sourceRevision(target, state.markdown) : revisionFor(state, suggestions);
-  return { files, state, suggestions, revision, finished: await exists(files.finished) };
+  // The revision names the text: an edit to the front matter alone leaves it as it was.
+  const revision = state.markdown === source.body && state.notes.length === 0 && suggestions.length === 0 && !(saved && notes) ? sourceRevision(target, state.markdown) : revisionFor(state, suggestions);
+  return { files, state, front, suggestions, revision, finished: await exists(files.finished) };
 }
 
 // A plain workspace refreshes an unedited snapshot when its file changes, so its untouched revision names the text it
@@ -153,7 +173,7 @@ function validateSuggestions(suggestions) {
 }
 
 async function writeState(files, state, front = '', suggestions = []) {
-  await atomicWrite(files.markdown, front + state.markdown);
+  await writeDraftText(files, front, state.markdown);
   await atomicWrite(files.notes, JSON.stringify(state.notes, null, 2) + '\n');
   await atomicWrite(files.suggestions, JSON.stringify(suggestions, null, 2) + '\n');
 }
@@ -170,7 +190,7 @@ async function saveNow(runDir, target, state, baseRevision, suggestions) {
   const nextSuggestions = suggestions ?? current.suggestions;
   if (!validateSuggestions(nextSuggestions)) throw Object.assign(new Error('Invalid suggestions'), { status: 400 });
   const files = await draftFiles(runDir, target.id, { create: true });
-  await writeState(files, state, (await readSource(target)).front, nextSuggestions);
+  await writeState(files, state, current.front, nextSuggestions);
   return { saved: true, revision: revisionFor(state, nextSuggestions) };
 }
 
@@ -361,7 +381,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     }
     return response(res, 404, { error: 'Not found' });
   }
-  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|active-judgments|reopen))?$/);
+  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|active-judgments|reopen|frontmatter))?$/);
   if (apiPath.startsWith('/api/') && !match && req.method === 'GET') return response(res, 404, { error: 'Not found' });
   if (!match) return false;
   const id = decodeURIComponent(match[1]);
@@ -391,7 +411,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     while (await exists(path.join(files.dir, markdownFile))) {
       const suffix = randomUUID().slice(0, 8); markdownFile = `nat-final.conflict-${stamp}-${suffix}.md`; notesFile = markdownFile.replace('.md', '.notes.json');
     }
-    await atomicWrite(path.join(files.dir, markdownFile), (await readSource(target)).front + body.state.markdown);
+    await atomicWrite(path.join(files.dir, markdownFile), (await currentDraft(runDir, target)).front + body.state.markdown);
     await atomicWrite(path.join(files.dir, notesFile), JSON.stringify(body.state.notes, null, 2) + '\n');
     return response(res, 200, { paths: [path.relative(runDir, path.join(files.dir, markdownFile)), path.relative(runDir, path.join(files.dir, notesFile))] });
   }
@@ -427,11 +447,11 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       if (body.baseRevision !== draft.revision) return response(res, 409, { revision: draft.revision });
       const finishFiles = await draftFiles(runDir, id, { create: true });
       const src = await readSource(target), sourceMarkdown = src.body;
-      const record = { id, finishedAt: new Date().toISOString(), sourceSha256: createHash('sha256').update(src.raw).digest('hex'), finalSha256: createHash('sha256').update(src.front + draft.state.markdown).digest('hex'), changedBlocks: changedCount(sourceMarkdown, draft.state.markdown), notes: draft.state.notes.length, unchanged: sourceMarkdown === draft.state.markdown };
+      const record = { id, finishedAt: new Date().toISOString(), sourceSha256: createHash('sha256').update(src.raw).digest('hex'), finalSha256: createHash('sha256').update(draft.front + draft.state.markdown).digest('hex'), changedBlocks: changedCount(sourceMarkdown, draft.state.markdown), notes: draft.state.notes.length, unchanged: sourceMarkdown === draft.state.markdown && draft.front === src.front };
       if (!await atomicWriteOnce(finishFiles.finished, JSON.stringify(record, null, 2) + '\n')) return response(res, 409, { error: 'Already finished' });
       reviewOptions.activity?.record('finish');
       // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
-      const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, src.front + draft.state.markdown).catch(error => ({ written: false, reason: error.message })) : null;
+      const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, draft.front + draft.state.markdown).catch(error => ({ written: false, reason: error.message })) : null;
       // A GitHub clone also gets one commit of that file. It can fail for reasons outside Bragi; the finish stands either way.
       if (writeBackResult?.written && reviewOptions.git?.commit) {
         writeBackResult.git = await commitFile(reviewOptions.plainRoot, writeBackResult.path, { env: reviewOptions.gitEnv, message: body.commitMessage }).catch(() => ({ committed: false, reason: 'failed', message: 'git failed' }));
@@ -448,6 +468,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult, reopenable: true } : record);
     });
   }
+  if (match[2] === 'frontmatter') return handleFrontmatter({ req, res, url, runDir, target, reviewOptions });
   if (req.method === 'POST' && match[2] === 'reopen') {
     if (!reviewOptions.plainRoot || !target.origin) return response(res, 404, { error: 'Not found' });
     await readBody(req);
@@ -457,6 +478,33 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     return response(res, 200, { key: encodeRunKey(path.relative(await fs.realpath(reviewOptions.draftsRoot), await fs.realpath(next)).split(path.sep).join('/')) });
   }
   return false;
+}
+
+// Front matter without a schema file: GET reads it (with ?workspace=1, also what the workspace's other articles use, which
+// costs a read of their heads and is only asked for once the drawer is opened); POST changes only the fields it names, in
+// the same queue as saving, and leaves the text and every other byte of the block as they were.
+async function handleFrontmatter({ req, res, url, runDir, target, reviewOptions }) {
+  const view = async (draft, withWorkspace = true) => {
+    const schema = withWorkspace ? await reviewOptions.frontmatterSchema().catch(() => ({ sampled: 0, keys: [], values: {} })) : null;
+    const hints = Object.fromEntries((schema?.keys ?? []).map(entry => [entry.key, entry.kind]));
+    return { ...parseFrontmatter(draft.front, { hints }), finished: draft.finished, workspace: schema };
+  };
+  if (req.method === 'GET') return response(res, 200, await view(await currentDraft(runDir, target), url.searchParams.get('workspace') === '1'));
+  if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+  const body = await readBody(req);
+  return serialized(async () => {
+    const draft = await currentDraft(runDir, target);
+    if (draft.finished) return response(res, 409, { error: 'Already finished' });
+    if (body?.baseRevision !== frontRevision(draft.front)) return response(res, 409, { error: 'Front matter changed', frontmatter: await view(draft) });
+    let next;
+    try { next = patchFrontmatter(draft.front, { set: body.set, add: body.add, remove: body.remove }, { eolHint: /\r\n/.test(draft.state.markdown) ? '\r\n' : '\n' }); }
+    catch (error) { if (error instanceof FrontmatterError) return response(res, error.status, { error: error.message }); throw error; }
+    if (next !== draft.front) {
+      const files = await draftFiles(runDir, target.id, { create: true });
+      await writeDraftText(files, next, draft.state.markdown);
+    }
+    return response(res, 200, await view({ ...draft, front: next }));
+  });
 }
 
 // The list hides the runs of files that are gone or out of range (nothing is deleted); the answer also says what the range
@@ -535,6 +583,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     slug: slugOf(runDir),
     briefFor: target => judgmentBrief(ledgerDir, { draft: slugOf(runDir), medium: target.medium ?? null }).catch(() => ({ count: 0, text: '' })),
     examples: () => Boolean(dashboard && ledgerDir),
+    frontmatterSchema: () => frontmatterSchema(runDir),
     judgments: draftsRoot && ledgerDir && distill ? { draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), agent: distill, activity: activityLog } : null,
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
@@ -587,6 +636,16 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     return run;
   };
   let runsCache = { at: 0, runs: [] };
+  // What the workspace's articles put in their front matter, read from a sample of their heads and kept for a minute.
+  let schemaCache = { at: 0, key: '', value: null };
+  const frontmatterSchema = async (dir) => {
+    const key = plainRoot ?? dir;
+    if (schemaCache.key === key && Date.now() - schemaCache.at < 60000) return schemaCache.value;
+    const value = plainRoot ? await inferWorkspaceSchema(plainRoot, (await listScoped(plainRoot, scope)).files)
+      : await inferWorkspaceSchema(dir, [...(await loadTargets(dir)).values()].map(t => path.relative(dir, t.source)));
+    schemaCache = { at: Date.now(), key, value };
+    return value;
+  };
   const scannedRuns = async () => {
     if (Date.now() - runsCache.at > 3000) runsCache = { at: Date.now(), runs: await listEditorRuns(draftsRoot) };
     return runsCache.runs;

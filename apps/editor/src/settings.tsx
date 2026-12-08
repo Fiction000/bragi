@@ -2,11 +2,13 @@
 // page. The server decides what exists: server mode answers 404 for the agent, MCP and log parts, so those rows are not
 // drawn, nor are changing the range and opening another place; the workspace row and the language are always there.
 // No path of this machine and no key is ever drawn.
-import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import './dashboard.css';
 import './settings.css';
 import './connect.css';
 import { getLang, setLang, t, type Lang, type MessageKey } from './i18n';
+import { buildAgentInstructionsPrompt } from './agent-prompt';
+import { copyTextToClipboard } from './clipboard';
 import { getTheme, setTheme, THEME_MODES, type ThemeMode } from './theme';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { NAMES, reason as mcpReason, useMcpClients, type ClientId } from './connect';
@@ -136,9 +138,21 @@ function AgentRow() {
 
 function McpRow() {
   const { status, failure, unavailable, loading, busy, said, reload, recheck, register, unregister } = useMcpClients();
+  const [promptCopy, setPromptCopy] = useState<{ state: 'idle' | 'copied' | 'failed'; tick: number }>({ state: 'idle', tick: 0 });
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  const copyPrompt = async () => {
+    const ok = await copyTextToClipboard(buildAgentInstructionsPrompt(getLang()));
+    clearTimeout(copyTimer.current);
+    setPromptCopy(prev => ({ state: ok ? 'copied' : 'failed', tick: prev.tick + 1 }));
+    copyTimer.current = setTimeout(() => setPromptCopy(prev => ({ ...prev, state: 'idle' })), 2500);
+  };
   // Server mode has no such API, and until the first answer there is nothing to draw: no row, no error.
   if (unavailable || (!status && !failure)) return null;
   if (!status) return <Row id="mcp" title={t('settings.mcp.title')}><LoadError what={t('connect.what')} failure={failure!} retrying={loading} onRetry={reload} /></Row>;
+  const copyStatusText = promptCopy.state === 'idle'
+    ? ''
+    : t(promptCopy.state === 'copied' ? 'settings.mcp.promptCopied' : 'settings.mcp.promptFailed') + (promptCopy.tick % 2 === 0 ? '\u00A0' : '');
   return <Row id="mcp" title={t('settings.mcp.title')}>
     <p className="settings-sub settings-lead">{t('settings.mcp.lead')}</p>
     {status.blocked && <p className="settings-problem" role="alert">{t(`connect.blocked.${status.blocked}`)}</p>}
@@ -163,6 +177,16 @@ function McpRow() {
         {note && !note.ok && note.text !== mcpReason(c.code, '') && <p className="settings-problem" role="alert">{note.text}</p>}
       </li>;
     })}</ul>
+    <div className="settings-mcp-prompt">
+      <div className="settings-mcp-prompt-head">
+        <p className="settings-mcp-prompt-title">{t('settings.mcp.promptHeading')}</p>
+        <p className="settings-sub">{t('settings.mcp.promptNote')}</p>
+      </div>
+      <div className="settings-mcp-prompt-actions">
+        <button type="button" className="btn-secondary" data-testid="copy-agent-prompt" data-copied={promptCopy.state === 'copied' || undefined} data-failed={promptCopy.state === 'failed' || undefined} onClick={() => void copyPrompt()}>{t('settings.mcp.promptCopy')}</button>
+        {promptCopy.state !== 'idle' && <span className={`settings-copy-status${promptCopy.state === 'failed' ? ' is-failed' : ''}`} role="status" data-testid="copy-agent-prompt-status">{copyStatusText}</span>}
+      </div>
+    </div>
     {!status.blocked && <details className="connect-manual"><summary>{t('connect.manual')}</summary>
       <p>{t('connect.manual.note')}</p>
       <pre>{JSON.stringify({ mcpServers: { bragi: status.entry } }, null, 2)}</pre>

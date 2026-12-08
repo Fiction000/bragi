@@ -28,6 +28,11 @@ const ARTICLE = [
   '| :-- | --: |',
   '| 始発 | 4:30 |',
   '',
+  '| 項目 | 数値 | 説明 |',
+  '| :-- | --: | :-- |',
+  '| 保守作業 | 3 時間 10 分 | 終電の時刻は始発から順に積み上げて決めるのではなく保守の作業時間を確保してから決まります。 |',
+  '| 達成率 | 42% | https://example.com/articles/2026/12/very-long-slug-for-schedule-design-and-maintenance |',
+  '',
   '末尾の段落です。',
   '',
 ].join('\n');
@@ -200,6 +205,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
     const wideWrapper = page.locator('.ProseMirror .tableWrapper').first();
     const compactWrapper = page.locator('.ProseMirror .tableWrapper').nth(1);
+    const proseWrapper = page.locator('.ProseMirror .tableWrapper').nth(2);
     await wideWrapper.scrollIntoViewIfNeeded();
 
     // Document must never overflow horizontally.
@@ -292,5 +298,54 @@ for (const scheme of ['light', 'dark'] as const) {
       };
     });
     expect(compactState).toEqual({ scrollable: false, fadeStart: 0, fadeEnd: 0 });
+
+    // Mixed table with long Japanese prose and a long URL alongside numeric+unit cells:
+    // prose and URL cells must wrap across multiple lines without forcing horizontal scroll,
+    // while numeric+unit cells in the same table remain unbroken on one line.
+    await proseWrapper.scrollIntoViewIfNeeded();
+    const proseCheck = await proseWrapper.evaluate(wrapper => {
+      const measureLines = (cell: Element) => {
+        const p = cell.querySelector('p') ?? cell;
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+        const lines: number[] = [];
+        for (const r of rects) {
+          const mid = r.top + r.height / 2;
+          if (!lines.some(y => Math.abs(y - mid) < 4)) lines.push(mid);
+        }
+        const style = getComputedStyle(cell);
+        return {
+          lineCount: lines.length,
+          height: p.getBoundingClientRect().height,
+          lineHeight: parseFloat(style.lineHeight) || 25.5,
+          wordBreak: style.wordBreak,
+          overflowWrap: style.overflowWrap,
+        };
+      };
+      const cells = [...wrapper.querySelectorAll('td')];
+      const duration = cells.find(td => td.textContent?.trim() === '3 時間 10 分');
+      const percent = cells.find(td => td.textContent?.trim() === '42%');
+      const prose = cells.find(td => td.textContent?.includes('終電の時刻は始発から順に'));
+      const url = cells.find(td => td.textContent?.includes('https://example.com/articles/'));
+      return {
+        scrollable: wrapper.scrollWidth > wrapper.clientWidth,
+        docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+        duration: duration ? measureLines(duration) : null,
+        percent: percent ? measureLines(percent) : null,
+        prose: prose ? measureLines(prose) : null,
+        url: url ? measureLines(url) : null,
+      };
+    });
+    expect(proseCheck.docOverflow).toBeLessThanOrEqual(0);
+    expect(proseCheck.scrollable).toBe(false);
+    expect(proseCheck.duration?.lineCount).toBe(1);
+    expect(proseCheck.percent?.lineCount).toBe(1);
+    expect(proseCheck.prose?.wordBreak).toBe('normal');
+    expect(proseCheck.prose?.lineCount).toBeGreaterThanOrEqual(2);
+    expect(proseCheck.prose!.height).toBeGreaterThanOrEqual(proseCheck.prose!.lineHeight * 1.8);
+    expect(proseCheck.url?.wordBreak).toBe('normal');
+    expect(proseCheck.url?.lineCount).toBeGreaterThanOrEqual(2);
+    expect(proseCheck.url!.height).toBeGreaterThanOrEqual(proseCheck.url!.lineHeight * 1.8);
   });
 }

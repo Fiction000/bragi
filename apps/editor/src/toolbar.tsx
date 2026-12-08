@@ -67,6 +67,13 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
   };
   const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 759px) and (pointer: coarse)').matches);
   const showSelectionTools = !mobile && hasSelection && focused && !suspended;
+  const mobileRef = useRef(mobile);
+  mobileRef.current = mobile;
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  const suspendedRef = useRef(suspended);
+  suspendedRef.current = suspended;
+  const rafRef = useRef<number | null>(null);
 
   const measureToolbar = useCallback(() => {
     const el = selectionToolsRef.current;
@@ -84,25 +91,29 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     const coords = editor.view.coordsAtPos(empty ? from : Math.min(to, from + 1));
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
-    setPosition({ left: Math.max(8, Math.min((coords.left + coords.right) / 2, viewportWidth - 8)), top: coords.top });
+    const nextLeft = Math.max(8, Math.min((coords.left + coords.right) / 2, viewportWidth - 8));
+    const nextTop = coords.top;
+    setPosition(prev => (Math.abs(prev.left - nextLeft) <= 0.5 && Math.abs(prev.top - nextTop) <= 0.5
+      ? prev
+      : { left: nextLeft, top: nextTop }));
+
+    if (mobileRef.current || suspendedRef.current || empty || (!focusedRef.current && !editor.isFocused)) return;
 
     let anchorX = (coords.left + coords.right) / 2;
     let anchorTop = coords.top;
     let anchorStartBottom = coords.bottom;
     let anchorBottom = coords.bottom;
-    if (!empty) {
-      try {
-        const first = editor.view.coordsAtPos(from, 1);
-        const last = editor.view.coordsAtPos(to, -1);
-        anchorTop = Math.min(coords.top, first.top);
-        anchorStartBottom = Math.max(coords.bottom, first.bottom);
-        anchorBottom = Math.max(anchorStartBottom, last.bottom);
-        anchorX = Math.abs(first.top - last.top) < 4 && last.right > first.left
-          ? (first.left + last.right) / 2
-          : (first.left + first.right) / 2;
-      } catch {
-        // Keep fallback start coordinates when a non-text selection cannot resolve side offsets.
-      }
+    try {
+      const first = editor.view.coordsAtPos(from, 1);
+      const last = editor.view.coordsAtPos(to, -1);
+      anchorTop = Math.min(coords.top, first.top);
+      anchorStartBottom = Math.max(coords.bottom, first.bottom);
+      anchorBottom = Math.max(anchorStartBottom, last.bottom);
+      anchorX = Math.abs(first.top - last.top) < 4 && last.right > first.left
+        ? (first.left + last.right) / 2
+        : (first.left + first.right) / 2;
+    } catch {
+      // Keep fallback start coordinates when a non-text selection cannot resolve side offsets.
     }
 
     const topBar = document.querySelector<HTMLElement>('header.top');
@@ -126,23 +137,58 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       // Ignore transient DOM resolution errors during document swaps.
     }
 
-    setSelectionAnchor({ anchorX, anchorTop, anchorBottom, anchorStartBottom, safeTop, headingBottom, viewportWidth, viewportHeight });
+    setSelectionAnchor(prev => {
+      const sameHeading = prev.headingBottom === headingBottom
+        || (prev.headingBottom !== null && headingBottom !== null && Math.abs(prev.headingBottom - headingBottom) <= 0.5);
+      if (
+        Math.abs(prev.anchorX - anchorX) <= 0.5 &&
+        Math.abs(prev.anchorTop - anchorTop) <= 0.5 &&
+        Math.abs(prev.anchorBottom - anchorBottom) <= 0.5 &&
+        Math.abs(prev.anchorStartBottom - anchorStartBottom) <= 0.5 &&
+        Math.abs(prev.safeTop - safeTop) <= 0.5 &&
+        sameHeading &&
+        prev.viewportWidth === viewportWidth &&
+        prev.viewportHeight === viewportHeight
+      ) {
+        return prev;
+      }
+      return { anchorX, anchorTop, anchorBottom, anchorStartBottom, safeTop, headingBottom, viewportWidth, viewportHeight };
+    });
     measureToolbar();
   }, [editor, measureToolbar]);
 
+  const schedulePositionUpdate = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      updatePosition();
+    });
+  }, [updatePosition]);
+
+  useEffect(() => () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
   useLayoutEffect(() => {
     if (!showSelectionTools) return;
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
     updatePosition();
     const el = selectionToolsRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => updatePosition());
+    const observer = new ResizeObserver(() => schedulePositionUpdate());
     observer.observe(el);
     observer.observe(editor.view.dom);
     const shell = editor.view.dom.closest('.editor-shell');
     if (shell) observer.observe(shell);
     if (document.body) observer.observe(document.body);
     return () => observer.disconnect();
-  }, [editor, showSelectionTools, updatePosition]);
+  }, [editor, showSelectionTools, updatePosition, schedulePositionUpdate]);
 
   const selectionToolsPos = computeSelectionToolbarPosition({
     ...selectionAnchor,
@@ -152,7 +198,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
 
   useEffect(() => {
     let alive = true;
-    const update = () => { if (alive) updatePosition(); };
+    const update = () => { if (alive) schedulePositionUpdate(); };
     editor.on('selectionUpdate', update); editor.on('transaction', update);
     window.addEventListener('scroll', update, true);
     window.addEventListener('resize', update);
@@ -168,7 +214,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       window.visualViewport?.removeEventListener('scroll', update); window.visualViewport?.removeEventListener('resize', update);
       document.fonts?.removeEventListener?.('loadingdone', update);
     };
-  }, [editor, updatePosition]);
+  }, [editor, updatePosition, schedulePositionUpdate]);
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 759px) and (pointer: coarse)');
@@ -203,7 +249,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       const current = rangeRef.current;
       const selection = editor.state.selection;
       if (current && (selection.from < current.from || selection.to > current.to)) { rangeRef.current = null; setMenu(false); setLinkOpen(false); }
-      updatePosition();
+      schedulePositionUpdate();
     };
     const insideOverlay = (node: Node) => !!(menuRef.current?.contains(node) || popoverRef.current?.contains(node) || (node instanceof Element && node.closest('.writer-selection-tools, .writer-table-tools, .writer-empty-plus, .writer-mobile-toolbar, .writer-insert-menu, .writer-link-popover')));
     const onFocusIn = (event: FocusEvent) => {
@@ -255,7 +301,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       dom.removeEventListener('keydown', key); dom.removeEventListener('click', clickLink);
       editor.off('focus', focus); editor.off('blur', blur); editor.off('selectionUpdate', update); editor.off('transaction', update); editor.off('update', update);
     };
-  }, [editor, targetKey, updatePosition]);
+  }, [editor, targetKey, updatePosition, schedulePositionUpdate]);
 
   useEffect(() => { rangeRef.current = null; setMenu(false); setLinkOpen(false); }, [targetKey]);
 

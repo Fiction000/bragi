@@ -247,7 +247,7 @@ test('rename from dashboard and editor updates URL/file, flushes unsaved edits, 
   await expect(dashRenameDialog).toBeVisible();
   await dashRenameDialog.getByLabel('新しいファイル名').fill('other-renamed');
   const dashRenResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-  await dashRenameDialog.getByRole('button', { name: '名前を変える' }).click();
+  await dashRenameDialog.getByRole('button', { name: 'ファイル名を変える' }).click();
   expect((await dashRenResp).status()).toBe(200);
   await expect(dashRenameDialog).toHaveCount(0);
   expect((await readdir(path.join(vault, 'Blog'))).sort()).toEqual(['first-draft.md', 'other-renamed.md']);
@@ -270,7 +270,7 @@ test('rename from dashboard and editor updates URL/file, flushes unsaved edits, 
   await expect(editorRenameDialog).toBeVisible();
   await editorRenameDialog.getByLabel('新しいファイル名').fill('renamed-in-editor');
   const editorRenResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-  await editorRenameDialog.getByRole('button', { name: '名前を変える' }).click();
+  await editorRenameDialog.getByRole('button', { name: 'ファイル名を変える' }).click();
   expect((await editorRenResp).status()).toBe(200);
 
   // Seamless navigation to new URL and preserved text (freshly mounted editor loads the saved file as clean)
@@ -484,7 +484,7 @@ test('rename failure (409 conflict and 409 busy) preserves running review, Ask, 
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('新しいファイル名').fill('taken');
     const conflictResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-    await dialog.getByRole('button', { name: '名前を変える' }).click();
+    await dialog.getByRole('button', { name: 'ファイル名を変える' }).click();
     expect((await conflictResp).status()).toBe(409);
     await expect(dialog.locator('.draft-dialog-error')).toBeVisible();
     await page.keyboard.press('Escape');
@@ -532,7 +532,7 @@ test('rename failure (409 conflict and 409 busy) preserves running review, Ask, 
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('新しいファイル名').fill('taken');
     const conflictResp2 = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-    await dialog.getByRole('button', { name: '名前を変える' }).click();
+    await dialog.getByRole('button', { name: 'ファイル名を変える' }).click();
     expect((await conflictResp2).status()).toBe(409);
     await expect(dialog.locator('.draft-dialog-error')).toBeVisible();
     await dialog.getByRole('button', { name: 'やめる' }).click();
@@ -551,7 +551,7 @@ test('rename failure (409 conflict and 409 busy) preserves running review, Ask, 
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('新しいファイル名').fill('first-renamed');
     const busyRespPromise = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-    await dialog.getByRole('button', { name: '名前を変える' }).click();
+    await dialog.getByRole('button', { name: 'ファイル名を変える' }).click();
     const busyResp = await busyRespPromise;
     expect(busyResp.status()).toBe(409);
     const busyBody = await busyResp.json();
@@ -579,7 +579,7 @@ test('rename failure (409 conflict and 409 busy) preserves running review, Ask, 
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('新しいファイル名').fill('first-renamed');
     const okResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-    await dialog.getByRole('button', { name: '名前を変える' }).click();
+    await dialog.getByRole('button', { name: 'ファイル名を変える' }).click();
     expect((await okResp).status()).toBe(200);
 
     await expect(page).not.toHaveURL(beforeUrl);

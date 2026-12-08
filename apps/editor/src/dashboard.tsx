@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNo
 import './dashboard.css';
 import ActivityLog from './activity-log';
 import CandidateQueue from './candidates';
-import { t, getLang, localeTag, tLabel, type MessageKey } from './i18n';
+import { t, getLang, localeTag, type MessageKey } from './i18n';
+import { mediumLabel } from './display-names';
 import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
@@ -224,7 +225,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
     const state = scan.plain && (d.stage === 'finished' ? <span className="q-state q-state-finished">{t('dash.row.finished')}</span>
       : d.openDecisions != null && d.openDecisions > 0 ? <span className="q-state q-state-open">{t('dash.row.open', { n: d.openDecisions })}</span>
       : d.edited ? <span className="q-state q-state-editing">{t('dash.row.editing')}</span> : null);
-    const meta = scan.plain ? [] : [d.medium && tLabel('dash.medium', d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
+    const meta = scan.plain ? [] : [d.medium && mediumLabel(d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
     // A finished row in a plain folder already names its way back in (the resume link), which is its arrow.
     const resumable = scan.plain && d.stage === 'finished' && href;
     const menuOpen = openMenuSlug === d.slug;

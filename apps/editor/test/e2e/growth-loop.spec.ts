@@ -160,7 +160,7 @@ test('a rejected proposal with the writer\'s reason, and a taken one, reach the 
     expect(prompt).toMatch(/却下した提案（本文には入っていない。書き手が望んだ案ではない）\n {2}元の文: 決めるわけではないらしい。\n {2}却下された提案: 決めるわけではない。/);
     expect(prompt).toContain('書き手が見送った理由: 「らしい」は筆者の距離感。残したい。');
     expect(prompt).toMatch(/採った提案（本文に反映済み）\n {2}元の文: 何時に止まらなければならないかだ。\n {2}提案: 何時に止まるかだ。/);
-    await expect(page.getByTestId('judgments-review-summary')).toHaveText('節レビューの提案 1件を採り、1件を見送りました。見送った理由 1件も判断の材料にしています。');
+    await expect(page.getByTestId('judgments-review-summary')).toHaveText('節レビューの提案 1 件を採り、1 件を見送りました。見送った理由 1 件も判断の材料にしています。');
   } finally { await app.close(); }
 });
 

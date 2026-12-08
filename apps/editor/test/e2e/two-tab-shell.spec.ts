@@ -103,7 +103,7 @@ test('Drafts in a plain folder: two sections, one-phrase second lines with no mi
   await expect(page.getByText('エージェント・CI')).toHaveCount(0);
   await expect(page.locator('.q-row')).toHaveCount(2);
   // An untouched file says when it last changed and nothing else: no 書きかけです on every row.
-  for (const meta of await page.locator('.q-meta').allInnerTexts()) { expect(meta).not.toMatch(/[・·]/); expect(meta).not.toContain('書きかけ'); expect(meta.trim()).toMatch(/^(たった今|\d+分前)$/); }
+  for (const meta of await page.locator('.q-meta').allInnerTexts()) { expect(meta).not.toMatch(/[・·]/); expect(meta).not.toContain('書きかけ'); expect(meta.trim()).toMatch(/^(たった今|\d+ 分前)$/); }
   await expect(page.locator('.cand')).toHaveCount(0);
 
   // Finish one: it moves to 確定済み with a quiet 再開する on the right (wide screens only).

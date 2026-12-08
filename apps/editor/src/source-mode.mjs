@@ -51,8 +51,9 @@ export function validateRawFrontmatter(front) {
 /**
  * Snapshot taken when entering Source mode so unedited round-trips leave zero dirty state and zero byte drift.
  */
-export function createSourceSession(front, body) {
-  const entryFront = typeof front === 'string' ? front : '';
+export function createSourceSession(front, body, heldFront = null) {
+  const committedFront = typeof front === 'string' ? front : '';
+  const entryFront = heldFront ?? committedFront;
   const entryBody = typeof body === 'string' ? body : '';
   const entryFull = entryFront + entryBody;
   const entryDisplay = normalizeForTextarea(entryFull);
@@ -61,7 +62,8 @@ export function createSourceSession(front, body) {
     entryBody,
     entryDisplay,
     hadCrlf: hasCrlf(entryFull),
-    committedFront: entryFront,
+    committedFront,
+    heldFront,
     committedBody: entryBody,
     committedDisplay: entryDisplay,
     text: entryDisplay,
@@ -71,11 +73,12 @@ export function createSourceSession(front, body) {
 
 /**
  * Splits and validates an edited Source textarea value against the original front matter and body.
+ * - `originalFront` is what the server holds; `heldFront` is front matter not saved yet, and stays a change against it.
  * - Untouched front matter is preserved byte-for-byte (even if it had comments, CRLF, or pre-existing invalid YAML).
  * - Untouched body is preserved byte-for-byte.
  * - Edited or newly added front matter must parse as a valid YAML mapping with unique keys.
  */
-export function parseSourceEdit(text, { originalFront = '', originalBody = '', hadCrlf = false } = {}) {
+export function parseSourceEdit(text, { originalFront = '', originalBody = '', hadCrlf = false, heldFront = null } = {}) {
   const display = normalizeForTextarea(text);
   const origFrontDisplay = normalizeForTextarea(originalFront);
   const origBodyDisplay = normalizeForTextarea(originalBody);
@@ -85,11 +88,16 @@ export function parseSourceEdit(text, { originalFront = '', originalBody = '', h
     return { ok: true, front: originalFront, body: originalBody, frontChanged: false, bodyChanged: false, changed: false };
   }
 
-  // Front matter existed and its exact prefix is untouched -> preserve original front matter bytes verbatim.
-  if (originalFront !== '' && display.startsWith(origFrontDisplay)) {
-    const nextBodyDisplay = display.slice(origFrontDisplay.length);
+  // A known front matter block is an untouched prefix -> preserve its bytes verbatim (the longest one, if both match).
+  const kept = [originalFront, heldFront]
+    .filter(front => front && display.startsWith(normalizeForTextarea(front)))
+    .sort((a, b) => normalizeForTextarea(b).length - normalizeForTextarea(a).length)[0];
+  if (kept !== undefined) {
+    const nextBodyDisplay = display.slice(normalizeForTextarea(kept).length);
     const nextBody = nextBodyDisplay === origBodyDisplay ? originalBody : applyEol(nextBodyDisplay, hadCrlf);
-    return { ok: true, front: originalFront, body: nextBody, frontChanged: false, bodyChanged: nextBody !== originalBody, changed: nextBody !== originalBody };
+    const frontChanged = kept !== originalFront;
+    const bodyChanged = nextBody !== originalBody;
+    return { ok: true, front: kept, body: nextBody, frontChanged, bodyChanged, changed: frontChanged || bodyChanged };
   }
 
   // Complete front matter block followed by newline(s) and optional body.

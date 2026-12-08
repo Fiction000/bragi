@@ -65,6 +65,7 @@ const statusText = (save: Save) => { const key = STATUS_KEY[save]; return key ? 
 const searchQuote = (value: string) => value.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/(`+)(.+?)\1/g, '$2').replace(/(^|\s)([*_~])([^*_~]+)\2(?=$|\s)/g, '$1$3').replace(/^#{1,6}\s+|^>\s+/gm, '');
 const blocks = (s: string) => s.split(/\n\s*\n/).map(x => x.replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
 class StaleInline extends Error {}
+const parseSource = (text: string, session: SourceSession) => parseSourceEdit(text, { originalFront: session.committedFront, originalBody: session.committedBody, hadCrlf: session.hadCrlf, heldFront: session.heldFront });
 type InlineMulti = { from: number; to: number; paragraphs: number; spans: { from: number; to: number; markdown: string; text: string }[] };
 // `content` holds one replacement per span for a multi-paragraph answer; null removes that span. `texts` is the same answer as
 // the agent's Markdown, which the writer can edit in the card before taking it.
@@ -518,13 +519,19 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
           const committedFront = frontSnapshot ?? sourceSessionRef.current.committedFront;
           const committedBody = snapshot.markdown;
           const committedDisplay = normalizeForTextarea(committedFront + committedBody);
-          const nextSession = { ...sourceSessionRef.current, committedFront, committedBody, committedDisplay };
+          const nextSession = { ...sourceSessionRef.current, committedFront, heldFront: null, committedBody, committedDisplay };
           sourceSessionRef.current = nextSession;
           setSourceSession(nextSession);
           hadDirtyBeforeSourceRef.current = false;
+          if (!nextSession.error && !sourceComposing.current) {
+            const parsed = parseSource(nextSession.text, nextSession);
+            if (parsed.ok) pendingFrontRef.current = parsed.frontChanged ? parsed.front : null;
+          }
         }
+        const session = sourceSessionRef.current;
+        const unreadSource = Boolean(session && (session.error || sourceComposing.current && session.text !== session.committedDisplay));
         const latestSuggestions = JSON.stringify(suggestionsForSave(state.current.markdown));
-        if (JSON.stringify(state.current) === JSON.stringify(snapshot) && latestSuggestions === encodedSuggestions && pendingFrontRef.current === null) { localStorage.removeItem(storageKey(t.id)); dispatch({ type: 'reset' }); dispatch({ type: 'saved' }); return true; }
+        if (JSON.stringify(state.current) === JSON.stringify(snapshot) && latestSuggestions === encodedSuggestions && pendingFrontRef.current === null && !unreadSource) { localStorage.removeItem(storageKey(t.id)); dispatch({ type: 'reset' }); dispatch({ type: 'saved' }); return true; }
         dispatch({ type: 'edit' });
         planSave();
         return false;
@@ -1171,10 +1178,14 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const editSuggestionFromPanel = (id: string) => { if (proposalGate.canOpen() && openSuggestion(editor!, id)) editor!.view.focus(); };
   const updateNote = (id: string, body: string) => { readonlyReviewApplied.current = false; const notes = state.current.notes.map(n => n.id === id ? { ...n, body } : n).filter(n => n.body.trim()); setDraft(s => ({ ...s, notes })); dispatch({ type: 'edit' }); planSave(); };
   const addNote = (index: number) => { readonlyReviewApplied.current = false; const list = blocks(state.current.markdown); const note = { id: randomUUID(), anchor: { blockIndex: index, text: list[index] ?? '' }, body: '' }; setDraft(s => ({ ...s, notes: [...s.notes, note] })); dispatch({ type: 'edit' }); planSave(); setTimeout(() => document.querySelector<HTMLElement>(`[data-note="${note.id}"]`)?.focus(), 0); };
+  // The save state is read from the last render, so a save just awaited needs one more turn to show there.
+  const afterSave = async () => { if (saveInFlight.current) { await saveInFlight.current; await new Promise(resolve => setTimeout(resolve, 0)); } };
   const switchTo = async (id: string) => {
     sourceOpenGenRef.current += 1;
     cancelInlineRequest(); closeAsk(false);
-    if (saveInFlight.current) await saveInFlight.current;
+    await afterSave();
+    // Broken Source text cannot be saved: stay, with its error in sight.
+    if (sourceSessionRef.current?.error) { setSwitcher(false); return; }
     if (!reviewApplyBusy && ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !await save()) return;
     setSwitcher(false);
     await load(id);
@@ -1182,18 +1193,20 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const canLeave = useCallback(() => (!['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !sourceSessionRef.current?.error) || window.confirm(t('leave.confirm')), []);
   useEffect(() => { setConfirmLeave(canLeave); return () => setConfirmLeave(undefined); }, [canLeave]);
   const syncFront = useCallback((raw: string, revision: string) => {
-    if (pendingFrontRef.current !== null) {
-      if (!frontSyncedRef.current) {
-        frontRef.current = raw;
-        if (!frontRevRef.current) frontRevRef.current = revision;
-        frontSyncedRef.current = true;
-      }
-      return;
-    }
     frontRef.current = raw;
-    frontRevRef.current = revision;
+    if (pendingFrontRef.current === null || !frontRevRef.current) frontRevRef.current = revision;
     frontSyncedRef.current = true;
   }, []);
+  // Writes front matter still held here. Resolves to the server's front matter revision, or null while it cannot be written.
+  const settleFront = useCallback(async (): Promise<string | null> => {
+    for (let attempt = 0; attempt < 3 && pendingFrontRef.current !== null; attempt++) {
+      if (await save()) break;
+      // The next attempt reads the save state, which is current only after a render.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (['failed', 'conflict', 'backupFailed'].includes(status.current.save)) break;
+    }
+    return pendingFrontRef.current === null ? frontRevRef.current : null;
+  }, [save]);
   const openSource = async () => {
     const activeTarget = currentTarget.current;
     if (sourceOpeningRef.current || sourceSessionRef.current || !editor || editor.isDestroyed || !activeTarget || status.current.finish === 'finished' || composing.current || editor.view.composing || reviewApplyBusyRef.current) return;
@@ -1204,31 +1217,32 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     try {
       if (frontmatterFlush.current && !await frontmatterFlush.current()) return;
       if (!stillValid()) return;
-      if (!frontSyncedRef.current && pendingFrontRef.current === null) {
+      if (!frontSyncedRef.current) {
         try {
           const res = await fetch(`${apiBase}/api/drafts/${encodeURIComponent(activeTarget.id)}/frontmatter`);
           if (!stillValid()) return;
           if (res.ok) {
             const fm = await res.json();
             if (!stillValid()) return;
-            if (typeof fm.raw === 'string') {
-              frontRef.current = fm.raw;
-              frontRevRef.current = fm.revision ?? '';
-              frontSyncedRef.current = true;
-            }
+            if (typeof fm.raw === 'string') syncFront(fm.raw, fm.revision ?? '');
           }
         } catch { /* open with what we have */ }
       }
-      if (!stillValid()) return;
+      // Without the server's front matter, a held removal would read as no change at all.
+      if (!stillValid() || !frontSyncedRef.current && pendingFrontRef.current !== null) return;
       cancelInlineRequest(); closeAsk(false); headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); setSourceSchemaError(false);
       hadDirtyBeforeSourceRef.current = ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save);
-      const activeFront = pendingFrontRef.current ?? frontRef.current;
-      const session = createSourceSession(activeFront, state.current.markdown);
+      const session = createSourceSession(frontRef.current, state.current.markdown, pendingFrontRef.current);
       sourceSessionRef.current = session;
       setSourceSession(session);
     } finally {
       sourceOpeningRef.current = false;
     }
+  };
+  const settleSourceStatus = () => {
+    clearTimeout(timer.current);
+    if (hadDirtyBeforeSourceRef.current) planSave();
+    else if (status.current.save === 'dirty' && !saveInFlight.current) dispatch({ type: 'reset' });
   };
   const applySourceChange = (nextText: string, isComposingNow = false) => {
     const current = sourceSessionRef.current;
@@ -1239,14 +1253,16 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       sourceSessionRef.current = next;
       setSourceSession(next);
       clearTimeout(timer.current);
+      if (nextText !== current.committedDisplay) dispatch({ type: 'edit' });
       return;
     }
-    const parsed = parseSourceEdit(nextText, { originalFront: current.committedFront, originalBody: current.committedBody, hadCrlf: current.hadCrlf });
+    const parsed = parseSource(nextText, current);
     if (!parsed.ok) {
       clearTimeout(timer.current);
       const next = { ...current, text: nextText, error: parsed.error };
       sourceSessionRef.current = next;
       setSourceSession(next);
+      dispatch({ type: 'edit' });
       return;
     }
     const next = { ...current, text: nextText, error: null };
@@ -1258,8 +1274,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
         state.current = { ...state.current, markdown: current.committedBody };
         setDraft(state.current);
       }
-      clearTimeout(timer.current);
-      if (!hadDirtyBeforeSourceRef.current && status.current.save === 'dirty') dispatch({ type: 'reset' });
+      settleSourceStatus();
       return;
     }
     state.current = { ...state.current, markdown: parsed.body };
@@ -1272,8 +1287,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     const current = sourceSessionRef.current;
     if (!current || readonlyRef.current) return;
     setSourceSchemaError(false);
-    clearTimeout(timer.current);
-    pendingFrontRef.current = null;
+    pendingFrontRef.current = current.heldFront;
     if (state.current.markdown !== current.committedBody) {
       state.current = { ...state.current, markdown: current.committedBody };
       setDraft(state.current);
@@ -1281,7 +1295,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     const next = { ...current, text: current.committedDisplay, error: null };
     sourceSessionRef.current = next;
     setSourceSession(next);
-    if (!hadDirtyBeforeSourceRef.current && status.current.save === 'dirty') dispatch({ type: 'reset' });
+    settleSourceStatus();
   };
   const exitSource = (): boolean => {
     const current = sourceSessionRef.current;
@@ -1291,7 +1305,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false);
       return true;
     }
-    const parsed = parseSourceEdit(current.text, { originalFront: current.committedFront, originalBody: current.committedBody, hadCrlf: current.hadCrlf });
+    const parsed = parseSource(current.text, current);
     if (!parsed.ok) {
       const next = { ...current, error: parsed.error };
       sourceSessionRef.current = next;
@@ -1345,7 +1359,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     cancelInlineRequest(); closeAsk(false);
     const id = target!.id;
     const gen = draftGenRef.current;
+    await afterSave();
     if (['dirty', 'failed'].includes(status.current.save) && !await save()) return;
+    if (await settleFront() === null) return;
     // An article-info edit still settling is written before the finish reads the draft; one that cannot be written stops it.
     if (frontmatterFlush.current && !await frontmatterFlush.current()) return;
     // Another article or a fresh reload of this one may have opened while the save was on its way.
@@ -1747,7 +1763,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       {!sourceSession && suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status !== 'invalid').length })}</span><button type="button" disabled={!suggestions.some(item => item.status !== 'invalid')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id} data-suggestion-id={suggestion.id}><p>{suggestion.status === 'adopted' && <span className="suggestion-state">{t('suggestion.editing')}</span>}<del>{suggestion.quote}</del><ins>{suggestion.status === 'adopted' ? suggestion.current : suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.quoteChanged')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><div className="suggestion-actions"><button type="button" disabled={reviewApplyBusy || inlineBusy || suggestion.status === 'invalid' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || inlineBusy || readonly}>{t('action.reject')}</button>{suggestion.status === 'pending' && !suggestion.formatted && suggestion.replacement !== '' && <button type="button" disabled={reviewApplyBusy || readonly || inlineBusy} onClick={() => editSuggestionFromPanel(suggestion.id)}>{t('suggestion.edit')}</button>}{suggestion.status === 'adopted' && <button type="button" disabled={reviewApplyBusy || inlineBusy || readonly || !suggestion.touched} onClick={() => resetSuggestionFromPanel(suggestion.id)}>{t('suggestion.reset')}</button>}</div></article>)}</div>}
       {sourceSession && <SourceView
         value={sourceSession.text}
-        readonly={readonly}
+        readonly={readonly || reviewApplyBusy}
         error={sourceSession.error}
         schemaError={sourceSchemaError}
         canRevert={sourceSession.text !== sourceSession.committedDisplay}
@@ -1761,7 +1777,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
         onSaveNow={() => { clearTimeout(timer.current); void save(); }}
       />}
       <div hidden={Boolean(sourceSession)}>
-        <FrontmatterDrawer key={`fm-${target.id}`} apiBase={apiBase} targetId={target.id} readonly={readonly} flushRef={frontmatterFlush} onFrontSync={syncFront} refreshKey={frontRefresh} />
+        <FrontmatterDrawer key={`fm-${target.id}`} apiBase={apiBase} targetId={target.id} readonly={readonly} flushRef={frontmatterFlush} beforeWrite={settleFront} onFrontSync={syncFront} refreshKey={frontRefresh} />
         <EditorContent editor={editor} />
         {commitNote !== null && !readonly && <CommitNote key={`note-${target.id}-${draftGen}`} value={commitNote} onChange={setCommitNote} />}
         <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onAsk={askEnabled ? () => void openAsk('auto') : undefined} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
@@ -1805,7 +1821,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       {!sourceSession && <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>}
       {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div>}</section>
       </div>
-      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const cur = sourceSessionRef.current; if (cur.text === cur.committedDisplay && !cur.error) { const rebased = createSourceSession(pendingFrontRef.current ?? frontRef.current, markdown); sourceSessionRef.current = rebased; setSourceSession(rebased); } else { clearTimeout(timer.current); pendingFrontRef.current = null; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); } } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const rebased = createSourceSession(frontRef.current, markdown, pendingFrontRef.current); sourceSessionRef.current = rebased; setSourceSession(rebased); } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: tLabel('dash.medium', item.medium), version: item.version })}</small></button>)}</section></div>}

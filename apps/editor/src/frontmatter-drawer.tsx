@@ -21,7 +21,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const initial = (kind: Kind): Value => (kind === 'boolean' ? false : kind === 'list' ? [] : kind === 'date' ? today() : '');
 const SAVE_TEXT: Record<Save, MessageKey | null> = { idle: null, saving: 'save.saving', saved: 'save.saved', failed: 'save.failed', conflict: 'fm.conflict' };
 
-export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, onFrontSync, refreshKey = 0 }: { apiBase: string; targetId: string; readonly: boolean; flushRef?: MutableRefObject<(() => Promise<boolean>) | null>; onFrontSync?: (raw: string, revision: string) => void; refreshKey?: number }) {
+export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, beforeWrite, onFrontSync, refreshKey = 0 }: { apiBase: string; targetId: string; readonly: boolean; flushRef?: MutableRefObject<(() => Promise<boolean>) | null>; beforeWrite?: () => Promise<string | null>; onFrontSync?: (raw: string, revision: string) => void; refreshKey?: number }) {
   const [view, setView] = useState<FrontView | null>(null);
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, Value>>({});
@@ -41,20 +41,33 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, onFro
 
   const onFrontSyncRef = useRef(onFrontSync);
   onFrontSyncRef.current = onFrontSync;
-  // Replaces the fields and drops the drafts: the first read, and the reload after a conflict. A write that lands after the
-  // read started is newer than the read, so it wins.
-  const load = useCallback(async (withWorkspace = false) => {
+  const beforeWriteRef = useRef(beforeWrite);
+  beforeWriteRef.current = beforeWrite;
+  const reading = useRef<Promise<void>>(undefined);
+  // Reads the fields. Edits not yet written stay over what was read; only the reload after a conflict (`discard`) drops them.
+  // A write that lands after the read started is newer than the read, so it wins.
+  const load = useCallback(async (withWorkspace = false, discard = false) => {
     const mine = ++loads.current;
     try {
       const r = await fetch(withWorkspace ? `${url}?workspace=1` : url);
       if (!r.ok) return;
       const data = await r.json();
       if (mine !== loads.current) return;
-      viewRef.current = data; setView(data); replaceDrafts({}); addsRef.current = []; removesRef.current = []; setSave('idle');
+      const next = { ...data, workspace: data.workspace ?? viewRef.current?.workspace ?? null };
+      viewRef.current = next; setView(next);
+      if (discard) { addsRef.current = []; removesRef.current = []; }
+      replaceDrafts(discard ? {} : pending(next.fields));
+      if (!Object.keys(draftsRef.current).length && !addsRef.current.length && !removesRef.current.length) setSave('idle');
       if (typeof data.raw === 'string') onFrontSyncRef.current?.(data.raw, data.revision);
     } catch { /* the line stays as it was */ }
   }, [url, replaceDrafts]);
-  useEffect(() => { void load(); }, [load, refreshKey]);
+  const reread = useCallback(() => (reading.current = load()), [load]);
+  // The newest read supersedes the ones before it, so a caller that needs the fields waits for whichever is newest.
+  const latestRead = useCallback(async () => {
+    let waited;
+    do { waited = reading.current; await waited; } while (waited !== reading.current);
+  }, []);
+  useEffect(() => { void reread(); }, [reread, refreshKey]);
   // Closed, the drawer needs only the fields; what the other articles use is read once it is opened, and only that is taken
   // from the answer, so edits and writes made meanwhile stay. An empty field the writer has not touched takes the kind the
   // other articles give that key.
@@ -81,6 +94,14 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, onFro
   const flush = useCallback(async (): Promise<boolean> => {
     clearTimeout(timer.current);
     while (inflight.current) await inflight.current;
+    // The editor may still be writing this front matter: its write goes first, and ours starts from what it left.
+    const unwrittenHere = Object.keys(viewRef.current ? pending(viewRef.current.fields) : draftsRef.current).length || addsRef.current.length || removesRef.current.length;
+    if (unwrittenHere && beforeWriteRef.current) {
+      const revision = await beforeWriteRef.current();
+      if (revision === null) { setSave('failed'); reveal(); return false; }
+      if (revision && revision !== viewRef.current?.revision) { void reread(); await latestRead(); }
+      while (inflight.current) await inflight.current;
+    }
     const current = viewRef.current;
     const add = addsRef.current, remove = removesRef.current;
     // A field being removed is not also set, whatever was typed into it.
@@ -112,7 +133,7 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, onFro
     try { ok = await run; } finally { inflight.current = null; }
     if (!ok) reveal();
     return ok;
-  }, [url, replaceDrafts, reveal]);
+  }, [url, replaceDrafts, reveal, reread, latestRead]);
 
   useEffect(() => {
     if (!flushRef) return;
@@ -177,7 +198,7 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, onFro
             ? <AddField suggestions={suggestions} present={present} onAdd={addField} onCancel={() => setAdding(false)} />
             : <button type="button" className="fm-add" onClick={() => setAdding(true)}>{t('fm.addField')}</button>)}
           {locked && view.status !== 'none' && <span className="fm-locked">{t('fm.locked')}</span>}
-          <span className="fm-save" role="status">{saveKey && t(saveKey)}{save === 'conflict' && <button type="button" onClick={() => void load(true)}>{t('fm.reload')}</button>}{save === 'failed' && !view.finished && <button type="button" onClick={() => void flush()}>{t('action.retry')}</button>}</span>
+          <span className="fm-save" role="status">{saveKey && t(saveKey)}{save === 'conflict' && <button type="button" onClick={() => void load(true, true)}>{t('fm.reload')}</button>}{save === 'failed' && !view.finished && <button type="button" onClick={() => void flush()}>{t('action.retry')}</button>}</span>
         </div>
       </div>
     </div>

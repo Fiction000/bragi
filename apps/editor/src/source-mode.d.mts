@@ -13,6 +13,7 @@ export type SourceSession = {
   entryDisplay: string;
   hadCrlf: boolean;
   committedFront: string;
+  heldFront: string | null;
   committedBody: string;
   committedDisplay: string;
   text: string;
@@ -27,8 +28,8 @@ export function normalizeForTextarea(text: string): string;
 export function hasCrlf(text: string): boolean;
 export function applyEol(text: string, crlf: boolean): string;
 export function validateRawFrontmatter(front: string): { ok: true } | SourceValidationError;
-export function createSourceSession(front: string, body: string): SourceSession;
+export function createSourceSession(front: string, body: string, heldFront?: string | null): SourceSession;
 export function parseSourceEdit(
   text: string,
-  options?: { originalFront?: string; originalBody?: string; hadCrlf?: boolean },
+  options?: { originalFront?: string; originalBody?: string; hadCrlf?: boolean; heldFront?: string | null },
 ): SourceParseResult;

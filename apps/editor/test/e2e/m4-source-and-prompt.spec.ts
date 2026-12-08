@@ -504,7 +504,8 @@ test.describe('M4 whole-article Source mode', () => {
       await type(page);
       await expect.poll(() => leaveIsGuarded(page)).toBe(true);
 
-      await page.getByTestId('source-textarea').press(`${MOD}+KeyO`);
+      // The title opens the switcher; ⌘O itself is ignored while a conversion is open.
+      await page.locator('.doc-title').click();
       const reread = page.waitForResponse(r => r.url().endsWith('/api/drafts/text') && r.request().method() === 'GET', { timeout: 1500 }).then(() => true, () => false);
       await page.locator('.switcher button').first().click();
       expect(await reread).toBe(false);

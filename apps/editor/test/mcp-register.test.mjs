@@ -1,4 +1,5 @@
-// "Connect your agent": the desktop app writes its own MCP server into Claude Code's and Claude Desktop's settings.
+// "Connect your agent": the desktop app writes its own MCP server into supported clients' settings (Claude Code, Claude Desktop, Cursor)
+// and abstracts registration into jsonFile / ownCli modes.
 // Every test uses a temporary home and a hand-built environment, so the developer's real settings are never read or written.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,11 +9,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
 import { atomicWrite } from '../atomic.mjs';
-import { mcpConfigPath, mcpLaunch, mcpRegister, mcpStatus } from '../mcp-register.mjs';
+import { createMcpRegistrar, mcpClients, mcpConfigPath, mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from '../mcp-register.mjs';
 import { callMcp } from './fixtures/mcp-call.mjs';
 
 const launch = { command: '/apps/Bragi', args: ['/apps/server/mcp.mjs'], env: { BRAGI_CONFIG: '/data/bragi.config.json', ELECTRON_RUN_AS_NODE: '1' }, blocked: null };
-const CLIENTS = ['claude-code', 'claude-desktop'];
+const CLIENTS = ['claude-code', 'claude-desktop', 'cursor'];
 const sha = async file => createHash('sha256').update(await readFile(file)).digest('hex');
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
 
@@ -37,11 +38,14 @@ test('the settings paths on macOS, Windows and Linux', () => {
   assert.equal(at('claude-desktop', 'linux', '/nix/a'), '/nix/a/.config/Claude/claude_desktop_config.json');
   assert.equal(at('claude-desktop', 'linux', '/nix/a', { XDG_CONFIG_HOME: '/xdg' }), '/xdg/Claude/claude_desktop_config.json');
   assert.equal(at('claude-desktop', 'linux', '/nix/a', { XDG_CONFIG_HOME: 'relative' }), '/nix/a/.config/Claude/claude_desktop_config.json');
+  assert.equal(at('cursor', 'darwin', '/mac/a'), '/mac/a/.cursor/mcp.json');
+  assert.equal(at('cursor', 'linux', '/nix/a'), '/nix/a/.cursor/mcp.json');
+  assert.equal(at('cursor', 'win32', 'C:\\win\\a'), 'C:\\win\\a\\.cursor\\mcp.json');
 });
 
 test('a client outside the list is refused', async () => {
   await withHome(async ({ home, ctx }) => {
-    for (const client of ['cursor', '', '__proto__', 'constructor', undefined, ['claude-code']]) {
+    for (const client of ['windsurf', '', '__proto__', 'constructor', undefined, ['claude-code']]) {
       assert.throws(() => mcpConfigPath(client, ctx), { code: 'client' });
       await assert.rejects(mcpRegister(client, ctx), { code: 'client', status: 400 });
     }
@@ -51,8 +55,13 @@ test('a client outside the list is refused', async () => {
 
 test('looking at the state creates nothing', async () => {
   await withHome(async ({ home, ctx }) => {
+    assert.deepEqual(mcpClients(), [
+      { id: 'claude-code', name: 'Claude Code', mode: 'jsonFile' },
+      { id: 'claude-desktop', name: 'Claude Desktop', mode: 'jsonFile' },
+      { id: 'cursor', name: 'Cursor', mode: 'jsonFile' },
+    ]);
     const status = await mcpStatus(ctx);
-    assert.deepEqual(status.clients.map(c => [c.id, c.state]), CLIENTS.map(id => [id, 'absent']));
+    assert.deepEqual(status.clients.map(c => [c.id, c.mode, c.state]), CLIENTS.map(id => [id, 'jsonFile', 'absent']));
     assert.deepEqual(status.entry, { command: launch.command, args: launch.args, env: launch.env });
     assert.deepEqual(await readdir(home), []);
   });
@@ -230,11 +239,122 @@ test('how the server is started: the app executable as Node in the desktop app, 
 
 test('nothing is written while the app runs from a place that will disappear', async () => {
   await withHome(async ({ home, ctx }) => {
-    for (const blocked of ['temporary', 'noServer']) {
-      await assert.rejects(mcpRegister('claude-code', { ...ctx, launch: { ...launch, blocked } }), { code: blocked, status: 409 });
-      assert.equal((await mcpStatus({ ...ctx, launch: { ...launch, blocked } })).blocked, blocked);
+    for (const client of CLIENTS) {
+      for (const blocked of ['temporary', 'noServer']) {
+        await assert.rejects(mcpRegister(client, { ...ctx, launch: { ...launch, blocked } }), { code: blocked, status: 409 });
+        assert.equal((await mcpStatus({ ...ctx, launch: { ...launch, blocked } })).blocked, blocked);
+      }
     }
     assert.deepEqual(await readdir(home), []);
+  });
+});
+
+test('cursor: symlink, permissions, concurrent writes, unregister, and zero secrets in mcp.json', async () => {
+  await withHome(async ({ home, env, ctx }) => {
+    const file = mcpConfigPath('cursor', ctx);
+    // Unregistering when absent creates nothing.
+    assert.equal((await mcpUnregister('cursor', ctx)).state, 'absent');
+    assert.deepEqual(await readdir(home), []);
+
+    // Concurrent write retry succeeds and preserves other writer's changes; nonstop contention fails with 409 changed.
+    await put(file, JSON.stringify({ mcpServers: { other: { command: 'x' } }, count: 1 }));
+    let times = 0;
+    await mcpRegister('cursor', { ...ctx, beforeCommit: async () => { if (times++ === 0) await writeFile(file, JSON.stringify({ mcpServers: { other: { command: 'x' } }, count: 2 })); } });
+    const afterRetry = await json(file);
+    assert.equal(afterRetry.count, 2);
+    assert.deepEqual(afterRetry.mcpServers.other, { command: 'x' });
+    assert.equal(afterRetry.mcpServers.bragi.command, launch.command);
+
+    // Unregister removes only mcpServers.bragi and keeps everything else.
+    const removed = await mcpUnregister('cursor', ctx);
+    assert.equal(removed.state, 'absent');
+    assert.deepEqual(await json(file), { mcpServers: { other: { command: 'x' } }, count: 2 });
+
+    // Nonstop concurrent mutation aborts without clobbering.
+    let n = 0;
+    await put(file, '{"count":0}');
+    await assert.rejects(mcpRegister('cursor', { ...ctx, beforeCommit: () => writeFile(file, JSON.stringify({ count: ++n })) }), { code: 'changed', status: 409 });
+    assert.deepEqual(await json(file), { count: n });
+
+    // Canary secret in process env never reaches ~/.cursor/mcp.json.
+    const bundle = path.join(home, 'bundle');
+    await put(path.join(bundle, 'mcp.mjs'), '');
+    const canary = 'sk-ant-canary-cursor-secret-987654321';
+    const secretLaunch = mcpLaunch({ configFile: path.join(home, 'bragi.config.json'), here: bundle, env: { ...env, BRAGI_ANTHROPIC_API_KEY: canary, SECRET_TOKEN: canary }, execPath: '/apps/Bragi', electron: true, platform: 'darwin' });
+    await put(file, '{}');
+    await mcpRegister('cursor', { ...ctx, env: { ...env, BRAGI_ANTHROPIC_API_KEY: canary }, launch: secretLaunch });
+    const writtenText = await readFile(file, 'utf8');
+    assert.ok(!writtenText.includes(canary), 'API key canary must never appear in ~/.cursor/mcp.json');
+    assert.deepEqual(Object.keys((await json(file)).mcpServers.bragi.env).sort(), ['BRAGI_CONFIG', 'ELECTRON_RUN_AS_NODE']);
+  });
+});
+
+test('cursor: symlinked mcp.json and existing permissions are preserved', { skip: process.platform === 'win32' }, async () => {
+  await withHome(async ({ home, ctx }) => {
+    const real = path.join(home, 'dotfiles', 'cursor-mcp.json');
+    const link = mcpConfigPath('cursor', ctx);
+    await put(real, '{"mcpServers":{"other":{"command":"y"}}}');
+    await chmod(real, 0o640);
+    await mkdir(path.dirname(link), { recursive: true });
+    await symlink(real, link);
+    await mcpRegister('cursor', ctx);
+    assert.ok((await lstat(link)).isSymbolicLink());
+    assert.equal((await stat(real)).mode & 0o777, 0o640);
+    const saved = await json(real);
+    assert.deepEqual(saved.mcpServers.other, { command: 'y' });
+    assert.equal(saved.mcpServers.bragi.command, launch.command);
+    await rm(real);
+    assert.equal((await stateOf(ctx, 'cursor')).code, 'read');
+    await assert.rejects(mcpRegister('cursor', ctx), { code: 'read', status: 409 });
+    assert.ok((await lstat(link)).isSymbolicLink());
+  });
+});
+
+test('registration mode abstraction supports ownCli adapters alongside jsonFile', async () => {
+  await withHome(async ({ ctx }) => {
+    let installed = false;
+    let savedServer = null;
+    const calls = [];
+    const registrar = createMcpRegistrar({
+      codex: {
+        id: 'codex',
+        name: 'Codex',
+        mode: 'ownCli',
+        available: () => installed,
+        status: () => ({ state: savedServer ? 'current' : 'absent' }),
+        register: server => { calls.push(['register', server]); savedServer = server; },
+        unregister: () => { calls.push(['unregister']); savedServer = null; },
+      },
+      broken: {
+        id: 'broken',
+        name: 'Broken CLI',
+        mode: 'ownCli',
+        available: () => true,
+        status: () => { throw Object.assign(new Error('bad toml'), { code: 'parse' }); },
+        register: () => {},
+        unregister: () => {},
+      },
+    });
+
+    // Unavailable ownCli clients are hidden from status and refused on register/unregister.
+    assert.deepEqual((await registrar.status(ctx)).clients.map(c => [c.id, c.mode, c.state, c.code]), [['broken', 'ownCli', 'error', 'parse']]);
+    await assert.rejects(registrar.register('codex', ctx), { code: 'unavailable', status: 409 });
+    await assert.rejects(registrar.unregister('codex', ctx), { code: 'unavailable', status: 409 });
+    assert.throws(() => registrar.configPath('codex', ctx), { code: 'mode', status: 400 });
+
+    // Once available, ownCli participates in status, blocked launch checks, register, and unregister.
+    installed = true;
+    assert.deepEqual((await registrar.status(ctx)).clients[0], { id: 'codex', name: 'Codex', mode: 'ownCli', state: 'absent' });
+    await assert.rejects(registrar.register('codex', { ...ctx, launch: { ...launch, blocked: 'temporary' } }), { code: 'temporary', status: 409 });
+    assert.deepEqual(calls, []);
+
+    const registered = await registrar.register('codex', ctx);
+    assert.deepEqual(registered, { id: 'codex', name: 'Codex', mode: 'ownCli', state: 'current' });
+    assert.deepEqual(calls[0], ['register', { command: launch.command, args: launch.args, env: launch.env }]);
+
+    const removed = await registrar.unregister('codex', ctx);
+    assert.deepEqual(removed, { id: 'codex', name: 'Codex', mode: 'ownCli', state: 'absent' });
+    assert.deepEqual(calls[1], ['unregister']);
   });
 });
 
@@ -300,7 +420,7 @@ test('the API takes a client name and nothing else from the request', async () =
   await withHome(async ({ home, env }) => {
     const { configFile, options } = await workspace(home);
     await serve({ ...options, setup: { configFile, home, env } }, async ({ origin, post }) => {
-      for (const body of [{}, { client: 'cursor' }, { client: ['claude-code'] }, null]) assert.equal((await post(body)).status, 400);
+      for (const body of [{}, { client: 'windsurf' }, { client: ['claude-code'] }, null]) assert.equal((await post(body)).status, 400);
       const target = path.join(home, 'chosen-by-request.json');
       const done = await (await post({ client: 'claude-code', path: target, file: target, command: '/bin/sh', env: { X: '1' } })).json();
       assert.equal(done.path, path.join(home, '.claude.json'));

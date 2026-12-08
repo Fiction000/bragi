@@ -209,3 +209,153 @@ for (const scheme of ['light', 'dark'] as const) {
     });
   }
 }
+
+// Round 2: what the merge gate found in the drawer's async state. Each test fails on 0279e2d.
+const rowOf = (page: Page, key: string) => drawer(page).locator('.fm-row').filter({ has: page.locator('dt', { hasText: new RegExp(`^${key}$`) }) });
+const isWrite = (url: URL) => url.pathname.endsWith('/frontmatter');
+const failWrites = (page: Page, times?: number) => page.route(isWrite, route => (route.request().method() === 'POST' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' }) : route.fallback()), { times });
+const openDrawer = async (page: Page) => {
+  const toggle = drawer(page).locator('button.fm-toggle');
+  const workspace = page.waitForResponse(r => r.url().includes('workspace=1'));
+  await toggle.click();
+  await workspace;
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+};
+const frontOf = async (file: string) => (await readFile(natFinal(file), 'utf8')).split('\n---\n')[0];
+
+test('a front matter write that fails stops the finish, and the edit stays until it can be written', async ({ page }) => {
+  const finishes: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/finish')) finishes.push(r.url()); });
+  await page.goto(editorUrl('post.md'));
+  await openDrawer(page);
+  await failWrites(page);
+  await rowOf(page, 'title').locator('input').fill('まだ書けていない題');
+  await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await expect(drawer(page)).toHaveAttribute('data-fm-state', 'failed');
+  await page.waitForTimeout(800);
+  expect(finishes).toEqual([]);
+  await expect(page.getByRole('heading', { name: '直し終えました' })).toHaveCount(0);
+  await expect(rowOf(page, 'title').locator('input')).toHaveValue('まだ書けていない題');
+
+  await page.unroute(isWrite);
+  await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  expect(finishes).toHaveLength(1);
+  expect(await readFile(path.join(root, 'post.md'), 'utf8')).toContain('title: "まだ書けていない題"');
+});
+
+for (const how of ['blur', 'enter in the same task'] as const) {
+  test(`a tag added just before the finish is written (${how})`, async ({ page }) => {
+    await page.goto(editorUrl('post.md'));
+    await openDrawer(page);
+    // An earlier write leaves the drawer with a render behind it, so the next draft update is queued, not eager.
+    await saved(page, () => rowOf(page, 'published').getByRole('switch').click());
+    const input = rowOf(page, 'topics').locator('.fm-tag-input');
+    await input.fill('よる');
+    if (how === 'blur') await page.getByRole('button', { name: '直し終えた' }).first().click();
+    else await input.evaluate(el => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      [...document.querySelectorAll('button')].find(b => b.textContent === '直し終えた')!.click();
+    });
+    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+    expect(await readFile(path.join(root, 'post.md'), 'utf8')).toContain('topics: ["walk", "river", "よる"]');
+  });
+}
+
+test('a text field whose blur write failed is not sent a second time by its timer', async ({ page }) => {
+  const posts: number[] = [];
+  page.on('response', r => { if (r.request().method() === 'POST' && r.url().includes('/frontmatter')) posts.push(r.status()); });
+  await page.goto(editorUrl('post.md'));
+  await openDrawer(page);
+  await failWrites(page);
+  const title = rowOf(page, 'title').locator('input');
+  await title.fill('一度だけ送る題');
+  await title.blur();
+  await expect(drawer(page)).toHaveAttribute('data-fm-state', 'failed');
+  await page.waitForTimeout(1000);
+  expect(posts).toEqual([500]);
+});
+
+test('a field whose last write failed can still be removed', async ({ page }) => {
+  const posts: number[] = [];
+  page.on('response', r => { if (r.request().method() === 'POST' && r.url().includes('/frontmatter')) posts.push(r.status()); });
+  await page.goto(editorUrl('post.md'));
+  await openDrawer(page);
+  await failWrites(page);
+  await rowOf(page, 'date').locator('input[type=date]').fill('2026-12-25');
+  await expect(drawer(page)).toHaveAttribute('data-fm-state', 'failed');
+  const title = rowOf(page, 'title').locator('input');
+  await title.fill('消す前の題');
+  await title.blur();
+  await expect.poll(() => posts.length).toBeGreaterThanOrEqual(2);
+  await page.unroute(isWrite);
+
+  await saved(page, () => rowOf(page, 'date').getByRole('button', { name: 'date を外す' }).click());
+  await expect(rowOf(page, 'date')).toHaveCount(0);
+  // The title still waits to be written; the date it was sent with is gone, so only the title goes.
+  await saved(page, () => rowOf(page, 'title').getByRole('button', { name: 'title を外す' }).click());
+  await expect(rowOf(page, 'title')).toHaveCount(0);
+  expect(posts.filter(s => s !== 500)).toEqual([200, 200]);
+  const front = await frontOf('post.md');
+  expect(front).not.toContain('title:');
+  expect(front).not.toContain('date:');
+  expect(front).toContain('published: false # まだ出さない');
+});
+
+test('the workspace read that lands late keeps the edits made while it was on its way', async ({ page }) => {
+  await page.goto(editorUrl('post.md'));
+  const toggle = drawer(page).locator('.fm-toggle');
+  await expect(toggle).toContainText('記事の情報（6 項目）');
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url => url.searchParams.has('workspace'), async route => { const response = await route.fetch(); await gate; await route.fulfill({ response }); });
+  await toggle.click();
+  await saved(page, () => rowOf(page, 'published').getByRole('switch').click());
+  await rowOf(page, 'title').locator('input').fill('届く前に打った題');
+  const late = page.waitForResponse(r => r.url().includes('workspace=1'));
+  release();
+  await late;
+  await drawer(page).getByRole('button', { name: '項目を足す' }).click();
+  await expect(drawer(page).locator('.fm-suggest')).toContainText('description');
+  await expect(rowOf(page, 'published').getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+  await expect(rowOf(page, 'title').locator('input')).toHaveValue('届く前に打った題');
+  await saved(page, () => rowOf(page, 'title').locator('input').blur());
+  await saved(page, () => rowOf(page, 'published').getByRole('switch').click());
+  const front = await frontOf('post.md');
+  expect(front).toContain('title: "届く前に打った題"');
+  expect(front).toContain('published: false # まだ出さない');
+});
+
+test('__proto__ is not offered as a key', async ({ page }) => {
+  await page.goto(editorUrl('bare.md'));
+  const fm = drawer(page);
+  await openDrawer(page);
+  await fm.getByRole('button', { name: '項目を足す' }).click();
+  await fm.getByRole('textbox', { name: '項目名' }).fill('__proto__');
+  await expect(fm.getByRole('button', { name: '足す', exact: true })).toBeDisabled();
+});
+
+test('a tag field named like an Object method shows and takes tags', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto(editorUrl('bare.md'));
+  const fm = drawer(page);
+  await openDrawer(page);
+  await fm.getByRole('button', { name: '項目を足す' }).click();
+  await expect(fm.locator('.fm-suggest')).toContainText('topics');
+  await fm.getByRole('textbox', { name: '項目名' }).fill('constructor');
+  await fm.getByRole('combobox', { name: '種類' }).selectOption('list');
+  await saved(page, () => fm.getByRole('button', { name: '足す', exact: true }).click());
+  const input = rowOf(page, 'constructor').locator('.fm-tag-input');
+  await expect(input).toBeVisible();
+  await input.fill('toString');
+  await saved(page, () => input.press('Enter'));
+  expect(await frontOf('bare.md')).toContain('constructor: [toString]');
+  expect(errors).toEqual([]);
+});
+
+test('a date can be cleared, as the server allows', async ({ page }) => {
+  await page.goto(editorUrl('post.md'));
+  await openDrawer(page);
+  await saved(page, () => rowOf(page, 'date').locator('input[type=date]').fill(''));
+  expect(await frontOf('post.md')).toMatch(/\ndate: (""|''|)\n/);
+});

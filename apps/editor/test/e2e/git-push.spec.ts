@@ -1,0 +1,183 @@
+// A GitHub range, from 「直し終えた」 to the pull request link, against a bare repository on this disk (test/fixtures/github-remote.mjs).
+//   - finishing sends nothing, and neither does cancelling the dialog,
+//   - confirming sends the checked-out branch, and offers a pull request for a branch that is not the default one,
+//   - sending to main warns first,
+//   - no screen runs off the side, shows a path on this computer, or logs an error, at three widths in light and dark.
+// With BRAGI_EVIDENCE_DIR set it also saves those screens.
+import { test, expect, type Page } from '@playwright/test';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
+// @ts-expect-error a plain .mjs module without types
+import { createEditorServer } from '../../server.mjs';
+// @ts-expect-error a plain .mjs module without types
+import { slugFor } from '../../plain.mjs';
+// @ts-expect-error a plain .mjs module without types
+import { GIT_ISOLATION, git, githubClone } from '../fixtures/github-remote.mjs';
+import ja from '../../src/locales/ja.ts';
+
+const d = ja as Record<string, any>;
+const POST = 'content/posts/終電の設計.md';
+const BRANCH = 'edit/last-train-timetable-and-a-rather-long-branch-name';
+const EVIDENCE = process.env.BRAGI_EVIDENCE_DIR;
+const say = (key: string, params: Record<string, string | number> = {}) => Object.entries(params).reduce((text, [k, v]) => text.replace(`{${k}}`, String(v)), d[key] as string);
+
+let repo: any, server: any, origin: string, errors: string[];
+const saved: Record<string, string | undefined> = {};
+
+async function start(page: Page, branch: string) {
+  repo = await githubClone();
+  for (const [key, value] of Object.entries(GIT_ISOLATION(repo.tmp) as Record<string, string>)) { saved[key] = process.env[key]; process.env[key] = value; }
+  if (branch !== 'main') git(repo.root, repo.env, 'switch', '-qc', branch);
+  server = await createEditorServer({ draftsRoot: path.join(repo.root, '.bragi', 'runs'), ledgerDir: path.join(repo.root, '.bragi', 'ledger'), plainRoot: repo.root, scope: { kind: 'github', folders: ['content/posts'] }, git: { commit: true }, port: 0, desktopToken: null, webhookUrl: undefined, github: null, taskNotesDir: null, distill: null });
+  origin = `http://127.0.0.1:${server.address().port}`;
+  errors = [];
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('pageerror', error => errors.push(error.message));
+  await fetch(`${origin}/api/dashboard`);
+  await page.goto(`${origin}/r/${Buffer.from(`${slugFor(POST)}/v1`).toString('base64url')}/`);
+  await expect(page.locator('.ProseMirror')).toContainText('初稿。');
+}
+
+test.afterEach(async () => {
+  if (server) await new Promise(resolve => server.close(resolve)); server = null;
+  for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  if (repo) await rm(repo.tmp, { recursive: true, force: true }); repo = null;
+});
+
+async function edit(page: Page) {
+  await page.locator('.ProseMirror p').last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('一行足した。');
+}
+const finishButton = (page: Page) => page.locator('button.finish-primary');
+const sendButton = (page: Page) => page.getByRole('button', { name: d['push.button'], exact: true });
+const remoteHas = (branch: string) => repo.refs().includes(`refs/heads/${branch}`);
+
+test('finishing and cancelling send nothing; confirming sends the branch and offers a pull request', async ({ page }) => {
+  await start(page, BRANCH);
+  const pushes: string[] = [];
+  page.on('request', request => { if (request.url().includes('/api/git/push')) pushes.push(request.method()); });
+  const mainBefore = repo.sent('main');
+  await edit(page);
+  await finishButton(page).click();
+  await expect(page.getByText(say('push.unsent', { n: 1 }))).toBeVisible();
+  expect(git(repo.root, repo.env, 'rev-list', '--count', `${mainBefore}..HEAD`)).toBe('1');
+  expect(remoteHas(BRANCH), 'finishing did not push').toBe(false);
+
+  await sendButton(page).click();
+  const dialog = page.getByRole('dialog', { name: d['push.dialog.title'] });
+  await expect(dialog).toContainText(BRANCH);
+  await expect(dialog.locator('.finish-push-warning')).toHaveCount(0);
+  await dialog.getByRole('button', { name: d['confirm.cancel'] }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(pushes).toEqual([]);
+  expect(remoteHas(BRANCH), 'cancelling did not push').toBe(false);
+
+  await sendButton(page).click();
+  await dialog.getByRole('button', { name: d['push.dialog.confirm'], exact: true }).click();
+  await expect(page.getByText(say('push.sent', { branch: BRANCH }))).toBeVisible();
+  expect(pushes).toEqual(['POST']);
+  expect(repo.sent(BRANCH)).toBe(git(repo.root, repo.env, 'rev-parse', 'HEAD'));
+  expect(repo.sent('main'), 'main did not move').toBe(mainBefore);
+  const link = page.getByRole('link', { name: d['push.pr'] });
+  await expect(link).toHaveAttribute('href', `https://github.com/someone/blog/compare/${encodeURIComponent(BRANCH)}?expand=1`);
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(page.locator('.git-result'), 'the “nothing was pushed” line is gone once it is not true').toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('sending to main warns first, and an optional commit message goes into the commit', async ({ page }) => {
+  await start(page, 'main');
+  const before = repo.sent();
+  await edit(page);
+  await page.getByText(d['commit.note.summary']).click();
+  await page.getByRole('textbox', { name: d['commit.note.summary'] }).fill('終電の話に一行足す');
+  await finishButton(page).click();
+  await expect(sendButton(page)).toBeVisible();
+  expect(git(repo.root, repo.env, 'log', '-1', '--format=%s')).toBe('終電の話に一行足す');
+  await sendButton(page).click();
+  const dialog = page.getByRole('dialog', { name: d['push.dialog.title'] });
+  await expect(dialog.getByRole('alert')).toHaveText(say('push.dialog.warning', { branch: 'main' }));
+  const confirm = dialog.getByRole('button', { name: say('push.dialog.confirmDefault', { branch: 'main' }) });
+  await expect(confirm).toHaveClass(/btn-danger/);
+  await expect(dialog.getByRole('button', { name: d['confirm.cancel'] })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(repo.sent(), 'Escape did not push').toBe(before);
+  await sendButton(page).click();
+  await confirm.click();
+  await expect(page.getByText(say('push.sent', { branch: 'main' }))).toBeVisible();
+  expect(repo.sent()).toBe(git(repo.root, repo.env, 'rev-parse', 'HEAD'));
+  await expect(page.getByRole('link', { name: d['push.pr'] })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('a branch switched while the dialog is open is not sent, and a failed push keeps the finish', async ({ page }) => {
+  await start(page, 'main');
+  await edit(page);
+  await finishButton(page).click();
+  await sendButton(page).click();
+  const before = repo.sent();
+  git(repo.root, repo.env, 'switch', '-qc', 'switched-elsewhere');
+  const dialog = page.getByRole('dialog', { name: d['push.dialog.title'] });
+  await dialog.locator('.btn-danger').click();
+  await expect(page.getByText(d['push.fail.branchChanged'])).toBeVisible();
+  expect(repo.refs()).toEqual(['refs/heads/main']);
+  expect(repo.sent()).toBe(before);
+  // The row now names the branch that is checked out, and a failure to reach the remote says what is still safe.
+  await expect(page.locator('.finish-push code').first()).toHaveText('switched-elsewhere');
+  await repo.offline('git@github.com: Permission denied (publickey).');
+  await sendButton(page).click();
+  await dialog.getByRole('button', { name: d['push.dialog.confirm'], exact: true }).click();
+  await expect(page.getByText(d['push.fail.auth'])).toBeVisible();
+  await expect(page.getByText(d['push.fail.kept'])).toBeVisible();
+  await expect(page.locator('.finish-push-failed code')).toHaveText('git push -u origin HEAD');
+  // After a reload the finished screen still offers to send.
+  await page.reload();
+  await expect(sendButton(page)).toBeVisible();
+});
+
+async function inspect(page: Page, name: string) {
+  const wide = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.completion, .finish-push, .commit-note, .confirm-dialog, .confirm-box')]
+    .filter(el => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > window.innerWidth + 1).map(el => el.className || el.tagName));
+  expect(wide, `${name}: runs off the side`).toEqual([]);
+  const text = await page.evaluate(() => document.body.innerText);
+  expect(text.includes(repo.tmp) || /\/Users\/|\/private\/|\/var\/folders\//.test(text), `${name}: shows a path`).toBe(false);
+  expect(errors, `${name}: console errors`).toEqual([]);
+  if (EVIDENCE) await page.screenshot({ path: path.join(EVIDENCE, `${name}.png`), animations: 'disabled' });
+}
+
+for (const [width, height] of [[1440, 900], [820, 1180], [390, 844]]) {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`the push screens hold at ${width}x${height} in ${colorScheme}`, async ({ page }) => {
+      const tag = `${width}x${height}-${colorScheme}`;
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme });
+      await start(page, BRANCH);
+      await page.getByText(d['commit.note.summary']).click();
+      await page.locator('.commit-note').scrollIntoViewIfNeeded();
+      await inspect(page, `1-editor-note-${tag}`);
+      await edit(page);
+      await finishButton(page).click();
+      await expect(sendButton(page)).toBeVisible();
+      await inspect(page, `2-finish-${tag}`);
+      await sendButton(page).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await inspect(page, `3-confirm-branch-${tag}`);
+      await page.getByRole('dialog').getByRole('button', { name: d['push.dialog.confirm'], exact: true }).click();
+      await expect(page.getByRole('link', { name: d['push.pr'] })).toBeVisible();
+      await inspect(page, `4-sent-pr-${tag}`);
+      git(repo.root, repo.env, 'switch', '-q', 'main');
+      git(repo.root, repo.env, 'commit', '-q', '--allow-empty', '-m', 'on main');
+      await page.reload();
+      await sendButton(page).click();
+      await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+      await inspect(page, `5-confirm-main-${tag}`);
+      await repo.offline('ssh: Could not resolve hostname github.com');
+      await page.getByRole('dialog').locator('.btn-danger').click();
+      await expect(page.getByText(d['push.fail.network'])).toBeVisible();
+      await inspect(page, `6-failed-${tag}`);
+    });
+  }
+}

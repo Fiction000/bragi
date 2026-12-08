@@ -5,7 +5,7 @@
 //   - no screen runs off the side, shows a path on this computer, or logs an error, at three widths in light and dark.
 // With BRAGI_EVIDENCE_DIR set it also saves those screens.
 import { test, expect, type Page } from '@playwright/test';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 // @ts-expect-error a plain .mjs module without types
 import { createEditorServer } from '../../server.mjs';
@@ -206,6 +206,34 @@ test('a push that answers after another article was opened leaves that articleâ€
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(page.locator('.git-result')).toContainText('sha-b');
   await expect(page.locator('.finish-push code').first()).toHaveText('branch-b');
+});
+
+// The branch already has an unsent commit, so the send is still offered when this article's own commit fails.
+test('a commit that failed stays on screen after an earlier unsent commit is pushed', async ({ page }) => {
+  await start(page, BRANCH);
+  git(repo.root, repo.env, 'commit', '-q', '--allow-empty', '-m', 'earlier, not sent');
+  const earlier = git(repo.root, repo.env, 'rev-parse', 'HEAD');
+  await writeFile(path.join(repo.root, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  await edit(page);
+  await finishButton(page).click();
+  const failed = page.locator('.git-result[data-committed="false"]');
+  await expect(failed).toBeVisible();
+  expect(git(repo.root, repo.env, 'rev-parse', 'HEAD'), 'this article was not committed').toBe(earlier);
+  await sendButton(page).click();
+  await confirmDialog(page).getByRole('button', { name: d['push.dialog.confirm'], exact: true }).click();
+  await expect(page.getByText(say('push.sent', { branch: BRANCH }))).toBeVisible();
+  expect(repo.sent(BRANCH), 'only the earlier commit was sent').toBe(earlier);
+  await expect(failed).toBeVisible();
+});
+
+test('loading an article again folds the commit message away', async ({ page }) => {
+  await start(page, BRANCH);
+  const note = page.locator('.commit-note');
+  await note.locator('summary').click();
+  await expect(note).toHaveAttribute('open', '');
+  await page.locator('button.doc-title').click();
+  await switcherItem(page).click();
+  await expect(note).not.toHaveAttribute('open');
 });
 
 async function inspect(page: Page, name: string) {

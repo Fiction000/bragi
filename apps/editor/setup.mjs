@@ -316,8 +316,8 @@ export function applyAgentSettings(settings, env = process.env, { override = fal
 
 /** Judgment candidates come from the same agent the writer chose, unless BRAGI_DISTILL says otherwise. */
 export function distillForAgent(env = process.env) {
-  if (env.BRAGI_DISTILL === 'claude') return claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '' });
-  if (env.BRAGI_AGENT === 'claude') return claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '' });
+  if (env.BRAGI_DISTILL === 'claude') return claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '', env });
+  if (env.BRAGI_AGENT === 'claude') return claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '', env });
   if (env.BRAGI_AGENT === 'anthropic') {
     const apiKey = env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey();
     return apiKey ? anthropicComplete({ apiKey, model: env.BRAGI_DISTILL_MODEL || env.BRAGI_AGENT_MODEL || undefined, baseUrl: env.BRAGI_ANTHROPIC_BASE_URL || undefined }) : null;

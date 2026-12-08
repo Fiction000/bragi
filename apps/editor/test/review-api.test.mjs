@@ -165,7 +165,7 @@ test('talk starts one continued run and only a completed answer creates a dedupl
     assert.deepEqual(new Set(posts.slice(1).map(post => post.headers['idempotency-key'])), new Set([`bragi-review-${session.id}-a1-talk-0`, `bragi-review-${session.id}-a1-talk-1`]));
     failedRunId = posts[2].runId;
     const failedView = await (await api(`/api/reviews/${session.id}?target=review-sample`)).json();
-    assert.deepEqual(failedView.result, { state: 'failed', reason: 'Not logged in · Please run /login' }, 'the agent\'s reason is kept with the failure');
+    assert.deepEqual(failedView.result, { state: 'failed', errorCode: 'not_logged_in', provider: 'hermes-runs' }, 'the kind of failure is kept, the agent\'s own words are not');
     const retried = await api('/api/reviews/start?target=review-sample', { method: 'POST', body: json({ sectionId: section.section_id, baseRevision: draft.revision }) });
     assert.equal(retried.status, 202);
     assert.equal(posts.length, 4);

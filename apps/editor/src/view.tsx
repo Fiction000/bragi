@@ -871,16 +871,16 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision, quote: requestedRange.quote, occurrence: requestedRange.occurrence, context_before: requestedRange.context_before, context_after: requestedRange.context_after, request: requestText }), signal: controller.signal });
       if (generation !== inlineGeneration.current) return;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(agentErrorText((await started.json().catch(() => ({}))).error, t('inline.sendFailed')));
+      if (!started.ok) throw new Error(agentErrorText(await started.json().catch(() => ({})), t('inline.sendFailed')));
       const session = await started.json();
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
         const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(agentErrorText((await response.json().catch(() => ({}))).error, t('inline.resultFailed')));
+        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed')));
         const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result.error, t('inline.failed'), result.code));
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed')));
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
         if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
@@ -930,16 +930,16 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision, spans: requested.spans.map(span => span.markdown), request: requestText }), signal: controller.signal });
       if (generation !== inlineGeneration.current) return;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(agentErrorText((await started.json().catch(() => ({}))).error, t('inline.sendFailed')));
+      if (!started.ok) throw new Error(agentErrorText(await started.json().catch(() => ({})), t('inline.sendFailed')));
       const session = await started.json();
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
         const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(agentErrorText((await response.json().catch(() => ({}))).error, t('inline.resultFailed')));
+        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed')));
         const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result.error, t('inline.failed'), result.code));
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed')));
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
         if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
@@ -986,16 +986,16 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision: base.current, image, occurrence, context_before, context_after, request: requestText }), signal: controller.signal });
       if (generation !== inlineGeneration.current) return;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(agentErrorText((await started.json().catch(() => ({}))).error, t('inline.sendFailed')));
+      if (!started.ok) throw new Error(agentErrorText(await started.json().catch(() => ({})), t('inline.sendFailed')));
       const session = await started.json();
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
         const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(agentErrorText((await response.json().catch(() => ({}))).error, t('inline.resultFailed')));
+        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed')));
         const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result.error, t('inline.failed'), result.code));
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed')));
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
         if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
@@ -1522,7 +1522,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
           : (inlineRange || inlineMulti || inlineImage) && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
       </form>}
       {askCard}
-      {triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <Fragment key={`${kind}-${index}`}><button type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count figures">{reviewView!.count}</span>}</>}</button>
+      {triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <Fragment key={`${kind}-${index}`}><button type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count">{reviewView!.count}</span>}</>}</button>
         {kind === 'start' && askEnabled && <button type="button" className="section-ask-trigger" data-section-ask="" aria-label={t('ask.sectionAria', { heading: label })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused({ ordinal: index, top: entryTop(entry) })} onBlur={() => setTriggerFocused(null)} onClick={() => { void openAsk({ ordinal: entry.ordinal, heading: label, el: entry.el }); setTriggerFocused(null); setHoverHeading(null); }}>{t('ask.sectionTrigger')}</button>}</Fragment>; })}
       <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>
       <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>

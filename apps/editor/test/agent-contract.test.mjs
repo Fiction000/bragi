@@ -18,7 +18,7 @@ const fixture = path.join(here, 'fixtures/run');
 const json = value => JSON.stringify(value);
 const FAKE_KEY = 'test-only-fake-key';
 const QUOTE = '夕方、買い物の帰りに川沿いの道へ回りました。';
-const ENV_KEYS = ['BRAGI_AGENT', 'BRAGI_HERMES_API_URL', 'BRAGI_HERMES_API_KEY', 'BRAGI_CLAUDE_BIN', 'BRAGI_AGENT_MODEL', 'BRAGI_ANTHROPIC_API_KEY', 'BRAGI_ANTHROPIC_BASE_URL', 'FAKE_MODEL_LOG'];
+const ENV_KEYS = ['BRAGI_AGENT', 'BRAGI_HERMES_API_URL', 'BRAGI_HERMES_API_KEY', 'BRAGI_CLAUDE_BIN', 'BRAGI_AGENT_MODEL', 'BRAGI_ANTHROPIC_API_KEY', 'BRAGI_ANTHROPIC_BASE_URL'];
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 const body = async req => { const chunks = []; for await (const chunk of req) chunks.push(chunk); return Buffer.concat(chunks).toString(); };
 
@@ -65,11 +65,11 @@ async function fakeClaudeCli(prompts, tmp) {
   const log = path.join(tmp, 'claude-prompts.jsonl');
   const bin = path.join(tmp, process.platform === 'win32' ? 'fake-claude.cmd' : 'fake-claude');
   const script = path.join(tmp, 'fake-claude.mjs');
-  await writeFile(script, `import { appendFileSync } from 'node:fs';\nimport { fakeModel } from ${json(new URL('./fixtures/fake-model.mjs', import.meta.url).href)};\nlet input = '';\nprocess.stdin.on('data', d => { input += d; });\nprocess.stdin.on('end', () => { appendFileSync(process.env.FAKE_MODEL_LOG, JSON.stringify(input) + '\\n'); process.stdout.write(JSON.stringify({ result: fakeModel(input) })); });\n`);
+  await writeFile(script, `import { appendFileSync } from 'node:fs';\nimport { fakeModel } from ${json(new URL('./fixtures/fake-model.mjs', import.meta.url).href)};\nlet input = '';\nprocess.stdin.on('data', d => { input += d; });\nprocess.stdin.on('end', () => { appendFileSync(${json(log)}, JSON.stringify(input) + '\\n'); process.stdout.write(JSON.stringify({ result: fakeModel(input) })); });\n`);
   await writeFile(bin, process.platform === 'win32' ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
   await chmod(bin, 0o755);
   return {
-    env: { BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: bin, FAKE_MODEL_LOG: log },
+    env: { BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: bin },
     async sync() { prompts.splice(0, prompts.length, ...(await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))); },
     close: async () => {},
   };
@@ -170,7 +170,7 @@ test('one-shot runs: idempotent start, failure and restart are reported, old run
   assert.deepEqual(await agent.get(first.runId), { run_id: first.runId, status: 'completed', output: 'answer to a' });
   const failed = await agent.start({ input: 'boom', idempotencyKey: 'k2', conversationKey: 'c2' });
   await new Promise(r => setTimeout(r, 0));
-  assert.deepEqual(await agent.get(failed.runId), { run_id: failed.runId, status: 'failed', error: 'agent said no' });
+  assert.deepEqual(await agent.get(failed.runId), { run_id: failed.runId, status: 'failed', error: 'unknown', errorCode: 'unknown' }, 'what the agent said is not kept');
   assert.equal((await agent.get('unknown-run')).status, 'interrupted');
   clock = 31 * 60 * 1000;
   await agent.start({ input: 'later', idempotencyKey: 'k3', conversationKey: 'c3' });

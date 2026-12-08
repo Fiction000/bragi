@@ -9,6 +9,7 @@ import { createDecision, getContext, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
 import { collectReviewFeedback, writeReviewSession } from '../review.mjs';
 import { claudeArgs, claudeCliAgent, distillFromEnv, forWindowsShell, startDistill } from '../judgments.mjs';
+import { ProviderError } from '../providers/errors.mjs';
 
 const fixture = path.resolve('../../packages/core/test/fixtures/drafts');
 let last;
@@ -95,11 +96,11 @@ test('finish → judgments: one proposal per candidate, recurrence tied to the k
 
 test('finish → judgments: a failing agent leaves the finish done, the error visible, and a retry works', async () => {
   let fail = true;
-  const t = await setup({ distill: async () => { if (fail) throw new Error('agent unreachable'); return JSON.stringify({ candidates: [], recurrence: [] }); } });
+  const t = await setup({ distill: async () => { if (fail) throw new ProviderError('network', 'anthropic'); return JSON.stringify({ candidates: [], recurrence: [] }); } });
   try {
     assert.equal((await t.finish()).status, 200);
     const failed = await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'failed' && b; });
-    assert.match(failed.error, /agent unreachable/);
+    assert.deepEqual([failed.errorCode, failed.provider], ['network', 'anthropic']);
     assert.equal((await (await t.api(t.r('/api/drafts/editing-v1'))).json()).finished, true);
     fail = false;
     assert.equal((await t.api(t.r('/api/drafts/editing-v1/judgments'), { method: 'POST', body: '{}' })).status, 202);
@@ -138,8 +139,8 @@ test('the Claude Code CLI arguments survive cmd.exe: empty and spaced ones are q
 
 test('a CLI that exits before reading the prompt rejects instead of crashing the server', async () => {
   const agent = claudeCliAgent({ command: process.execPath, args: ['-e', 'process.exit(3)'] });
-  await assert.rejects(agent('x'.repeat(1 << 20)), /exited with 3/);
-  await assert.rejects(claudeCliAgent({ command: path.join(os.tmpdir(), 'no-such-agent-bin') })('x'), /could not start|exited with/);
+  await assert.rejects(agent('x'.repeat(1 << 20)), { name: 'ProviderError', kind: 'unknown', provider: 'claude-cli' });
+  await assert.rejects(claudeCliAgent({ command: path.join(os.tmpdir(), 'no-such-agent-bin') })('x'), { kind: 'not_installed' });
 });
 
 test('claudeCliAgent rejects refusal stop_reason and error_* subtypes even when is_error is false', async () => {
@@ -158,11 +159,11 @@ test('claudeCliAgent rejects refusal stop_reason and error_* subtypes even when 
   );
   await assert.rejects(
     emit({ is_error: false, subtype: 'error_max_turns', result: 'Reached max turns' })('x'),
-    /error_max_turns/,
+    { kind: 'truncated' },
   );
   await assert.rejects(
     emit({ is_error: false, subtype: 'error_during_execution' })('x'),
-    /error_during_execution/,
+    { kind: 'unknown' },
   );
   assert.equal(
     await emit({ is_error: false, subtype: 'success', stop_reason: 'end_turn', result: '{"ok":true}' })('x'),
@@ -199,6 +200,18 @@ test('a "working" left by a server that stopped mid-run reads as interrupted and
   } finally { await t.close(); }
 });
 
+test('a failure saved by an older version is read back by its kind only, never with the agent\'s words', async () => {
+  const t = await setup({ distill: async () => JSON.stringify({ candidates: [], recurrence: [] }) });
+  try {
+    assert.equal((await t.finish()).status, 200);
+    await until(async () => { const b = last = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json(); return b.status === 'done' && b; });
+    const file = path.join(t.drafts, 'editing-sample/editor-run/05_final/editor/editing-v1/judgments.json');
+    await writeFile(file, JSON.stringify({ status: 'failed', draft: 'editing-sample', startedAt: '2026-12-01T00:00:00.000Z', error: 'claude exited with 1: 1Password: applied 7 secrets sk-old-leak' }));
+    const old = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json();
+    assert.deepEqual(old, { status: 'failed', draft: 'editing-sample', startedAt: '2026-12-01T00:00:00.000Z', error: 'unknown', errorCode: 'unknown' });
+  } finally { await t.close(); }
+});
+
 test('a retry that lost the race to a finished run does not distill again', async () => {
   const t = await setup({ distill: async () => JSON.stringify({ candidates: [], recurrence: [] }) });
   try {
@@ -226,8 +239,9 @@ test('distillFromEnv reads the command from the env it is given, not only proces
   process.env.BRAGI_CLAUDE_BIN = path.join(os.tmpdir(), 'no-such-agent-from-process-env');
   try {
     assert.equal(distillFromEnv({}), null);
-    const agent = distillFromEnv({ BRAGI_DISTILL: 'claude', BRAGI_CLAUDE_BIN: path.join(os.tmpdir(), 'no-such-agent-from-given-env') });
-    await assert.rejects(agent('x'), /no-such-agent-from-given-env/);
+    // The given env names a program that exists (node, which rejects the CLI's flags); process.env names one that does not.
+    const agent = distillFromEnv({ BRAGI_DISTILL: 'claude', BRAGI_CLAUDE_BIN: process.execPath });
+    await assert.rejects(agent('x'), { kind: 'unknown' });
   } finally { if (before === undefined) delete process.env.BRAGI_CLAUDE_BIN; else process.env.BRAGI_CLAUDE_BIN = before; }
 });
 
@@ -237,7 +251,7 @@ test('a timed-out CLI started through cmd.exe is stopped with everything it star
     const pidFile = path.join(dir, 'pid'), script = path.join(dir, 'hang.mjs'), shim = path.join(dir, 'hang.cmd');
     await writeFile(script, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
     await writeFile(shim, `@"${process.execPath}" "${script}"\r\n`);
-    await assert.rejects(claudeCliAgent({ command: shim, args: [], timeoutMs: 5000 })('x'), /took too long/);
+    await assert.rejects(claudeCliAgent({ command: shim, args: [], timeoutMs: 5000 })('x'), { kind: 'timeout' });
     const pid = Number(await readFile(pidFile, 'utf8'));
     const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
     await until(async () => !alive(), 5000).catch(() => {});

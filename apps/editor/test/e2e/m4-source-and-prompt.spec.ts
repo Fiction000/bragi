@@ -305,8 +305,8 @@ test.describe('M4 whole-article Source mode', () => {
     expect(errors).toEqual([]);
   });
 
-  test('regression: openSource racing with ReviewPanel apply never overwrites the applied review text', async ({ page }) => {
-    const errors = watchErrors(page);
+  // A second server with the review agent on (a local fake) whose one finding rewrites the first body sentence.
+  async function withReviewServer(run: (review: { url: string; natFinal: string }) => Promise<void>) {
     const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
     const inputs: string[] = [];
     const hermes = http.createServer(async (req, res) => {
@@ -368,6 +368,31 @@ test.describe('M4 whole-article Source mode', () => {
     const reviewNatFinal = path.join(reviewRoot, '.bragi', 'runs', slugFor('post.md'), 'v1', '05_final', 'editor', 'text', 'nat-final.md');
 
     try {
+      await run({ url: reviewUrl, natFinal: reviewNatFinal });
+    } finally {
+      await new Promise(resolve => reviewServer.close(resolve));
+      await new Promise(resolve => hermes.close(resolve));
+      await rm(reviewTmp, { recursive: true, force: true });
+      if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+      if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+    }
+  }
+
+  async function openFindingCard(page: Page, url: string) {
+    await page.goto(url);
+    await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+    await expect(async () => {
+      await page.locator('.ProseMirror > h1').hover();
+      await page.getByRole('button', { name: '「川沿いの帰り道」の節を見てもらう' }).click({ timeout: 2000 });
+    }).toPass({ timeout: 15_000 });
+    const card = page.locator('.review-card[data-finding-id="f-race"]');
+    await expect(card).toBeVisible();
+    return card;
+  }
+
+  test('regression: openSource racing with ReviewPanel apply never overwrites the applied review text', async ({ page }) => {
+    const errors = watchErrors(page);
+    await withReviewServer(async ({ url, natFinal: natFinalPath }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
 
       // Hold GET /frontmatter and POST /apply independently so we can force the exact interleaving:
@@ -391,16 +416,7 @@ test.describe('M4 whole-article Source mode', () => {
         await route.continue();
       });
 
-      await page.goto(reviewUrl);
-      await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
-
-      // Start section review and wait for finding card.
-      await expect(async () => {
-        await page.locator('.ProseMirror > h1').hover();
-        await page.getByRole('button', { name: '「川沿いの帰り道」の節を見てもらう' }).click({ timeout: 2000 });
-      }).toPass({ timeout: 15_000 });
-      const card = page.locator('.review-card[data-finding-id="f-race"]');
-      await expect(card).toBeVisible();
+      const card = await openFindingCard(page, url);
 
       // Click Source toggle twice rapidly while /frontmatter is held.
       await page.getByTestId('source-toggle').click();
@@ -423,22 +439,165 @@ test.describe('M4 whole-article Source mode', () => {
       // Double-click must not have fired duplicate openSource /frontmatter fetches (1 drawer + at most 1 openSource).
       expect(fmCalls).toBeLessThanOrEqual(2);
 
-      // If Source opened (it shouldn't while reviewApplyBusy), exiting or typing must NEVER revert the applied review.
-      if (await page.getByTestId('source-textarea').count()) {
-        await expect(page.getByTestId('source-textarea')).toContainText('夕暮れの小道を歩く');
-        await page.getByRole('button', { name: '本文に戻る' }).click();
-      }
+      await expect(page.getByTestId('source-textarea')).toHaveCount(0);
       await expect(page.locator('.ProseMirror')).toContainText('夕暮れの小道を歩く');
       await page.waitForTimeout(900);
-      expect(await readFile(reviewNatFinal, 'utf8')).toContain('夕暮れの小道を歩く[^1]。');
+      expect(await readFile(natFinalPath, 'utf8')).toContain('夕暮れの小道を歩く[^1]。');
       expect(errors).toEqual([]);
-    } finally {
-      await new Promise(resolve => reviewServer.close(resolve));
-      await new Promise(resolve => hermes.close(resolve));
-      await rm(reviewTmp, { recursive: true, force: true });
-      if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
-      if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
-    }
+    });
+  });
+
+  const failPuts = (page: Page) => page.route('**/api/drafts/text', route => (route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue()));
+  // Holds every text PUT until released, so a test decides what happens while a save is on its way.
+  async function holdPuts(page: Page) {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const held = { count: 0, release };
+    await page.route('**/api/drafts/text', async route => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      held.count += 1;
+      await gate;
+      await route.continue();
+    });
+    return held;
+  }
+  const leaveIsGuarded = (page: Page) => page.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
+  const NEW_TITLE = RICH_ARTICLE.replace('title: "川沿いの帰り道"', 'title: "未保存の題"');
+  const BROKEN = RICH_ARTICLE.replace('topics: ["walk", "river"]', 'topics: ["walk",').replace('夕方の道を歩く[^1]。', '壊れた設定と一緒に打った本文[^1]。');
+
+  for (const [name, act, body] of [
+    ['a body-only edit', async (page: Page) => { await page.getByTestId('source-textarea').fill(NEW_TITLE.replace('夕方の道を歩く', '夜明けの道を歩く')); }, '夜明けの道を歩く'],
+    ['typing and undoing it', async (page: Page) => { const box = page.getByTestId('source-textarea'); await box.fill(`${NEW_TITLE}x`); await box.fill(NEW_TITLE); }, '夕方の道を歩く'],
+    ['Revert', async (page: Page) => { await page.getByTestId('source-textarea').fill(`${NEW_TITLE}x`); await page.locator('.source-revert').click(); await expect(page.getByTestId('source-textarea')).toHaveValue(NEW_TITLE); }, '夕方の道を歩く'],
+    ['leaving Source again', async (page: Page) => { await page.getByRole('button', { name: '本文に戻る' }).click(); await page.getByTestId('source-toggle').click(); }, '夕方の道を歩く'],
+  ] as const) {
+    test(`regression: front matter whose save failed survives ${name} in Source mode`, async ({ page }) => {
+      await page.goto(editorUrl('post.md'));
+      await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+      await failPuts(page);
+      await page.getByTestId('source-toggle').click();
+      await page.getByTestId('source-textarea').fill(NEW_TITLE);
+      await page.keyboard.press(`${MOD}+KeyS`);
+      await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'failed');
+      await page.getByRole('button', { name: '本文に戻る' }).click();
+      await page.getByTestId('source-toggle').click();
+      await expect(page.getByTestId('source-textarea')).toHaveValue(NEW_TITLE);
+
+      await act(page);
+      await page.unroute('**/api/drafts/text');
+      await page.getByTestId('source-textarea').press(`${MOD}+KeyS`);
+      await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
+      await expect.poll(() => readFile(natFinal('post.md'), 'utf8').catch(() => '')).toContain('title: "未保存の題"');
+      expect(await readFile(natFinal('post.md'), 'utf8')).toContain(body);
+    });
+  }
+
+  for (const [name, type] of [
+    ['broken YAML', async (page: Page) => { await page.getByTestId('source-textarea').fill(BROKEN); await expect(page.getByTestId('source-error')).toBeVisible(); }],
+    ['an unfinished IME conversion', async (page: Page) => { const box = page.getByTestId('source-textarea'); await box.evaluate(el => el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))); await box.fill(BROKEN); }],
+  ] as const) {
+    test(`regression: ${name} in Source mode is guarded against reload and draft switching`, async ({ page }) => {
+      await page.goto(editorUrl('post.md'));
+      await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+      await page.getByTestId('source-toggle').click();
+      expect(await leaveIsGuarded(page)).toBe(false);
+      await type(page);
+      await expect.poll(() => leaveIsGuarded(page)).toBe(true);
+
+      await page.getByTestId('source-textarea').press(`${MOD}+KeyO`);
+      const reread = page.waitForResponse(r => r.url().endsWith('/api/drafts/text') && r.request().method() === 'GET', { timeout: 1500 }).then(() => true, () => false);
+      await page.locator('.switcher button').first().click();
+      expect(await reread).toBe(false);
+      await expect(page.getByTestId('source-textarea')).toHaveValue(BROKEN);
+    });
+  }
+
+  test('regression: a save landing after YAML broke does not mark the Source text saved', async ({ page }) => {
+    await page.goto(editorUrl('post.md'));
+    await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+    const puts = await holdPuts(page);
+    await page.getByTestId('source-toggle').click();
+    await page.getByTestId('source-textarea').fill(NEW_TITLE);
+    await page.keyboard.press(`${MOD}+KeyS`);
+    await expect.poll(() => puts.count).toBe(1);
+    await page.getByTestId('source-textarea').fill(BROKEN);
+    const landed = page.waitForResponse(r => r.url().endsWith('/api/drafts/text') && r.request().method() === 'PUT');
+    puts.release();
+    await landed;
+    await page.waitForTimeout(200);
+    expect(await leaveIsGuarded(page)).toBe(true);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'dirty');
+  });
+
+  test('regression: a review accept cannot discard broken Source text', async ({ page }) => {
+    await withReviewServer(async ({ url }) => {
+      const applies: string[] = [];
+      page.on('request', r => { if (r.url().endsWith('/apply')) applies.push(r.url()); });
+      const card = await openFindingCard(page, url);
+      await page.getByTestId('source-toggle').click();
+      await page.getByTestId('source-textarea').fill(BROKEN);
+      // The card is drawn inside the hidden editor; press its button directly to exercise the apply path itself.
+      await expect(card).toBeHidden();
+      await card.locator('button', { hasText: /^採る$/ }).evaluate((el: HTMLButtonElement) => el.click());
+      await page.waitForTimeout(600);
+      await expect(page.getByTestId('source-textarea')).toHaveValue(BROKEN);
+      expect(applies).toEqual([]);
+    });
+  });
+
+  test('regression: Source takes no typing while a review accept is in flight, then shows the accepted text', async ({ page }) => {
+    await withReviewServer(async ({ url }) => {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      await page.route('**/api/reviews/*/apply', async route => { await gate; await route.continue(); });
+      const card = await openFindingCard(page, url);
+      await page.getByTestId('source-toggle').click();
+      await card.locator('button', { hasText: /^採る$/ }).evaluate((el: HTMLButtonElement) => el.click());
+      await expect(page.getByTestId('source-textarea')).not.toBeEditable();
+      release();
+      await expect(page.getByTestId('source-textarea')).toHaveValue(/夕暮れの小道を歩く/);
+      await expect(page.getByTestId('source-textarea')).toBeEditable();
+    });
+  });
+
+  for (const [name, wait] of [['before', 0], ['after', 1000]] as const) {
+    test(`regression: a drawer edit made while the Source front matter save is in flight survives (released ${name} the drawer writes)`, async ({ page }) => {
+      await page.goto(editorUrl('post.md'));
+      await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+      const puts = await holdPuts(page);
+      await page.getByTestId('source-toggle').click();
+      await page.getByTestId('source-textarea').fill(NEW_TITLE);
+      await page.getByRole('button', { name: '本文に戻る' }).click();
+      await expect.poll(() => puts.count).toBe(1);
+
+      await page.locator('.editor-shell .fm-toggle').click();
+      const title = page.locator('.editor-shell .fm-row').filter({ has: page.locator('dt', { hasText: /^title$/ }) }).locator('input');
+      await title.fill('ドロワーで入力中の題');
+      if (wait) await page.waitForTimeout(wait);
+      puts.release();
+      await page.waitForTimeout(1200);
+      await expect(title).toHaveValue('ドロワーで入力中の題');
+      await expect.poll(() => readFile(natFinal('post.md'), 'utf8')).toContain('ドロワーで入力中の題');
+      await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
+    });
+  }
+
+  test('regression: Finish from Source mode waits for the front matter save in flight', async ({ page }) => {
+    await page.goto(editorUrl('post.md'));
+    await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+    const puts = await holdPuts(page);
+    const finishes: string[] = [];
+    page.on('request', r => { if (r.url().endsWith('/finish')) finishes.push(r.url()); });
+    await page.getByTestId('source-toggle').click();
+    await page.getByTestId('source-textarea').fill(NEW_TITLE);
+    await page.keyboard.press(`${MOD}+KeyS`);
+    await expect.poll(() => puts.count).toBe(1);
+    await page.locator('.finish-primary').click();
+    await page.waitForTimeout(500);
+    expect(finishes).toEqual([]);
+    puts.release();
+    await expect(page.locator('.finished-mark')).toBeVisible();
+    expect(await readFile(natFinal('post.md'), 'utf8')).toContain('title: "未保存の題"');
   });
 
   test('visual evidence captures for Editor and Source (light/dark, 1440/390) have no overflow or console errors', async ({ page }) => {
@@ -552,8 +711,8 @@ test.describe('M4 Settings MCP agent instructions copy', () => {
         document.execCommand = (cmd: string) => { if (cmd === 'copy') { w.__fallbackCalled = true; return true; } return false; };
       });
       await copyBtn.click();
+      await expect.poll(() => page.evaluate(() => (window as any).__fallbackCalled)).toBe(true);
       await expect(page.getByTestId('copy-agent-prompt-status')).toContainText(d['settings.mcp.promptCopied']);
-      expect(await page.evaluate(() => (window as any).__fallbackCalled)).toBe(true);
       expect(errors).toEqual([]);
     });
   }

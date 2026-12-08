@@ -217,3 +217,18 @@ test('server PUT /api/drafts/:id saves valid raw front matter, rejects invalid Y
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('front matter held unsaved stays a change against the server front matter', () => {
+  const server = '---\ntitle: old\n---\n';
+  const held = '---\ntitle: new\n---\n';
+  const session = createSourceSession(server, 'body\n', held);
+  assert.equal(session.committedFront, server);
+  assert.equal(session.text, held + 'body\n');
+  const options = { originalFront: server, originalBody: 'body\n', heldFront: held };
+  for (const text of [session.text, held + 'edited\n']) {
+    const parsed = parseSourceEdit(text, options);
+    assert.equal(parsed.front, held);
+    assert.equal(parsed.frontChanged, true);
+  }
+  assert.equal(parseSourceEdit(server + 'body\n', options).frontChanged, false);
+});

@@ -294,6 +294,8 @@ const en: Record<keyof typeof ja, Message> = {
   "setup.err.keychain": "Could not save the key to Keychain.",
   "setup.err.noSecureStorage": "This system has no secure place to keep the key. Start Bragi with the key in the BRAGI_ANTHROPIC_API_KEY environment variable.",
   "setup.err.secretStore": "Could not save the key.",
+  "agent.key.name": "{name} key",
+  "agent.checking": "Checking the connection before saving…",
   "review.judgments": { one: "Following {n} decision", other: "Following {n} decisions" },
   "activity.open": "Activity log",
   "activity.note": "Step names, times and counts are kept in a file on this computer. Nothing is sent anywhere. It holds no titles or article text.",

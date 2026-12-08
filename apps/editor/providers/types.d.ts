@@ -31,7 +31,9 @@ export interface ProviderDescriptor {
   /** CLI: the program names to look for on PATH and in the install places a Finder-launched app does not have on PATH. */
   detect?: { names: string[]; windowsNames: string[]; extraDirs: (home: string) => string[] };
   /** API: where the key comes from. Never written to the settings file. */
-  key?: { keychainService: string; keychainAccount: string; envVar: string; prefixes: RegExp[] };
+  key?: { keychainService: string; keychainAccount: string; envVar: string; prefixes: string[] };
+  /** CLI: where the screens send a writer who does not have it yet. */
+  installUrl?: string;
   baseUrl?: string;
   defaultModel?: string;
   capabilities: ProviderCapabilities;
@@ -94,6 +96,8 @@ export type Role = 'agent' | 'distill';
 
 export interface ProviderRegistry {
   list(): ProviderDescriptor[];
+  /** A connection check of a choice not yet saved: the program found, or the key just entered. */
+  probe(choice: { id: ProviderId; bin?: string; apiKey?: string }, env?: NodeJS.ProcessEnv): Promise<ProbeResult>;
   detect(options?: { env?: NodeJS.ProcessEnv; home?: string; systemDirs?: string[] }): Promise<{ id: ProviderId; found: boolean; path?: string; keyConfigured?: boolean }[]>;
   /** The one factory: the runs for the chosen provider, or null when none is chosen. Throws (status 503) when one is chosen but cannot run. */
   resolve(settings: object | null, env: NodeJS.ProcessEnv, options?: { role?: Role; keychain?: () => string | null }): Runs | null;

@@ -18,6 +18,7 @@ import { registry, resolveAgent } from '../providers/registry.mjs';
 import { oneShotProvider } from '../providers/runs.mjs';
 import { anthropicComplete } from '../providers/adapters/anthropic-messages.mjs';
 import { fakeModel } from './fixtures/fake-model.mjs';
+import { createSecretStore, useSecrets } from '../secrets.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = path.join(here, 'fixtures/run');
@@ -260,11 +261,14 @@ test('one-shot runs: idempotent start, failure and restart are reported, old run
 
 test('follow-ups: Keychain read once, fenced JSON unwrapped, history trimmed by whole turns', async () => {
   let reads = 0;
-  const keychain = () => { reads++; return 'kc-key'; };
-  const a = resolveAgent({ BRAGI_AGENT: 'anthropic', BRAGI_ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' }, { keychain });
-  const b = resolveAgent({ BRAGI_AGENT: 'anthropic', BRAGI_ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' }, { keychain });
-  assert.equal(a, b);
-  assert.equal(reads, 1, 'the Keychain is not read on every poll');
+  // The Keychain as the store sees it: the store keeps what it has read, so the registry may ask it on every call.
+  useSecrets(createSecretStore({ backend: { canPersist: async () => true, get: async () => null, set: async () => {}, remove: async () => {}, peek: () => { reads++; return 'kc-key'; } } }));
+  try {
+    const a = resolveAgent({ BRAGI_AGENT: 'anthropic', BRAGI_ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' });
+    const b = resolveAgent({ BRAGI_AGENT: 'anthropic', BRAGI_ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' });
+    assert.equal(a, b);
+    assert.equal(reads, 1, 'the Keychain is not read on every poll');
+  } finally { useSecrets(null); }
 
   const fenced = anthropicComplete({ apiKey: 'k', fetchImpl: async () => ({ ok: true, json: async () => ({ content: [{ type: 'text', text: '```json\n{"a":1}\n```' }] }) }) });
   assert.equal(await fenced('x'), '{"a":1}');

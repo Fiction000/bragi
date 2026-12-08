@@ -291,6 +291,8 @@ export default {
   "setup.err.keychain": "キーをキーチェーンに保存できませんでした。",
   "setup.err.noSecureStorage": "この環境にはキーを安全に保存する場所がありません。環境変数 BRAGI_ANTHROPIC_API_KEY にキーを入れて起動してください。",
   "setup.err.secretStore": "キーを保存できませんでした。",
+  "agent.key.name": "{name} キー",
+  "agent.checking": "保存する前に、つながるか確かめています…",
   "review.judgments": "判断 {n} 件を踏まえています",
   "activity.open": "計測ログの場所を見る",
   "activity.note": "手順の名前、時刻、件数などをこの端末のファイルに残します。外へは送りません。記事の題名や本文は入りません。",

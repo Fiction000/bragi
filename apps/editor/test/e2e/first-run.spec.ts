@@ -13,6 +13,9 @@ const RULE = '機能の説明は、押すボタンの名前から書きはじめ
 const FAKE = `import { appendFileSync, existsSync } from 'node:fs';
 // Bragi starts the CLI with an allow-listed environment only, so the fake finds its files beside itself.
 const here = (name) => new URL('../' + name, import.meta.url).pathname.replace(/^\\/([A-Za-z]:)/, '$1');
+// The connection check Bragi makes before it saves the choice: installed, and signed in unless 'signed-out' says otherwise.
+if (process.argv.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+if (process.argv[2] === 'auth') { console.log(JSON.stringify({ loggedIn: !existsSync(here('signed-out')) })); process.exit(existsSync(here('signed-out')) ? 1 : 0); }
 let input = '';
 process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {
@@ -154,6 +157,49 @@ test('an overloaded agent reads as a usage limit, never as the agent\'s own word
   await expect(alert).toContainText('利用の上限に達しました。しばらく待ってから試してください。', { timeout: 15_000 });
   await expect(alert).not.toContainText('API Error');
   await expect(alert).not.toContainText('ログインしてから');
+});
+
+// A3-4: the agent step is drawn from the registry, and the choice is checked with the agent itself before it is saved.
+test('the one CLI found is chosen for the writer, and the check passes on to setup', async ({ page }) => {
+  await page.goto(origin);
+  await setUpFolder(page, notes);
+  await page.getByRole('button', { name: 'このフォルダで進む' }).click();
+  await expect(page.getByRole('radio', { name: 'Claude Code' })).toBeChecked();
+  await expect(page.getByRole('radio', { name: 'Anthropic API キー' })).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'Bragi を始める' })).toBeEnabled();
+});
+
+test('signed out of Claude Code: the check refuses before saving, says how to sign in, and the settings file is byte for byte as it was', async ({ page }) => {
+  await writeFile(path.join(tmp, 'signed-out'), '');
+  const configFile = path.join(tmp, 'home', 'Library', 'Bragi', 'bragi.config.json');
+  const before = await readFile(configFile);
+  await page.goto(origin);
+  await startWithFolder(page, notes);
+  await expect(page.getByRole('alert')).toContainText('ターミナルで claude を一度起動してログインしてから', { timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'どのエージェントと書きますか' })).toBeVisible();
+  expect(await readFile(configFile)).toEqual(before);
+  expect(await readdir(notes)).toEqual([]);
+  // Signed in now: the same press sets up.
+  await rm(path.join(tmp, 'signed-out'));
+  await page.getByRole('button', { name: 'Bragi を始める' }).click();
+  await expect(page.getByText('Bragi へようこそ').first()).toBeVisible({ timeout: 15_000 });
+  expect(JSON.parse(await readFile(configFile, 'utf8')).agent).toBe('claude');
+});
+
+test('a key of the wrong shape is refused on screen and nothing is written', async ({ page }) => {
+  const configFile = path.join(tmp, 'home', 'Library', 'Bragi', 'bragi.config.json');
+  const before = await readFile(configFile);
+  await page.goto(origin);
+  await setUpFolder(page, notes);
+  await page.getByRole('button', { name: 'このフォルダで進む' }).click();
+  await page.getByRole('radio', { name: 'Anthropic API キー' }).check();
+  const key = page.getByRole('textbox', { name: 'Anthropic API キー' }).or(page.locator('input.setup-key'));
+  await expect(key).toHaveAttribute('placeholder', 'sk-ant-…');
+  await key.fill('not-a-key');
+  await page.getByRole('button', { name: 'Bragi を始める' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Anthropic の API キーの形ではありません。');
+  expect(await readFile(configFile)).toEqual(before);
+  expect(await readdir(notes)).toEqual([]);
 });
 
 test('Enter while composing in the folder path input does not inspect or advance, while a plain Enter does', async ({ page }) => {

@@ -12,6 +12,7 @@ export const DESCRIPTORS = Object.freeze([
     name: 'claude',
     label: { ja: 'Claude Code', en: 'Claude Code' },
     detect: { names: ['claude'], windowsNames: ['claude.exe', 'claude.cmd'], extraDirs: home => [path.join(home, '.local', 'bin'), path.join(home, '.claude', 'local')] },
+    installUrl: 'https://docs.claude.com/en/docs/claude-code/setup',
     // The tools, settings, MCP servers and slash commands are all switched off (claudeArgs).
     capabilities: { text: true, structuredJson: 'prompt', vision: true, streaming: false, abort: true, toolIsolation: 'none', authType: 'cli' },
   },
@@ -20,7 +21,7 @@ export const DESCRIPTORS = Object.freeze([
     adapter: 'anthropic-messages',
     name: 'anthropic',
     label: { ja: 'Anthropic API', en: 'Anthropic API' },
-    key: { keychainService: 'bragi', keychainAccount: 'anthropic-api-key', envVar: 'BRAGI_ANTHROPIC_API_KEY', prefixes: [/^sk-ant-/] },
+    key: { keychainService: 'bragi', keychainAccount: 'anthropic-api-key', envVar: 'BRAGI_ANTHROPIC_API_KEY', prefixes: ['sk-ant-'] },
     baseUrl: 'https://api.anthropic.com',
     defaultModel: 'claude-opus-5-5',
     capabilities: { text: true, structuredJson: 'prompt', vision: true, streaming: false, abort: true, toolIsolation: 'none', authType: 'apiKey' },

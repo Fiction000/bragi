@@ -2,7 +2,7 @@
 // page. The server decides what exists: server mode answers 404 for the agent, MCP and log parts, so those rows are not
 // drawn, nor are changing the range and opening another place; the workspace row and the language are always there.
 // No path of this machine and no key is ever drawn.
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import './dashboard.css';
 import './settings.css';
 import './connect.css';
@@ -15,8 +15,10 @@ import { clientName, McpSnippets, reason as mcpReason, useMcpClients } from './c
 import type { Scope } from './setup';
 import { useSlidingIndicator } from './view-transition';
 import { GitBadge, useWorkspaces, WorkspaceRows, type GitState } from './workspaces';
+import { initialAgent, probeFailureText, SettingsAgentPicker, type AgentOption } from './agent-picker';
+import type { AgentFailure } from './agent-error';
 
-type Agent = { mode: 'claude' | 'anthropic' | null; claudeFound: boolean; keyConfigured: boolean };
+type AgentAnswer = { agent: { mode: string | null }; agents: AgentOption[] };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; git?: GitState | null };
 type Scan = { root: string; drafts: unknown[]; scope?: ScanScope };
 type Desktop = { revealActivityLog?: () => Promise<boolean>; revealWorkspace?: () => Promise<boolean> };
@@ -27,9 +29,11 @@ const LANG_STORAGE_KEY = 'bragi.lang';
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 // A server code the screen has words for is shown in the writer's language; anything else shows the server's own sentence.
 // It is kept as a message key (not as words) so a language change redraws the sentence that is already on screen.
-type Said = { ok: boolean; key: MessageKey } | { ok: boolean; text: string };
-const saidText = (said: Said) => ('key' in said ? t(said.key) : said.text);
-const agentReason = (body: { code?: string; error?: string }, status: number): Said => {
+// A failed connection check is kept as the server's answer, and read through its kind each time it is drawn.
+type Said = { ok: boolean; key: MessageKey } | { ok: boolean; text: string } | { ok: false; failure: AgentFailure };
+const saidText = (said: Said) => ('key' in said ? t(said.key) : 'failure' in said ? probeFailureText(said.failure) ?? '' : said.text);
+const agentReason = (body: AgentFailure, status: number): Said => {
+  if (probeFailureText(body)) return { ok: false, failure: body };
   const key = `setup.err.${body.code}` as MessageKey;
   return body.code && t(key) !== key ? { ok: false, key } : { ok: false, text: body.error || String(status) };
 };
@@ -75,63 +79,47 @@ function Workspace({ scan, onRescope, onRelocate }: { scan: Scan; onRescope?: (s
 }
 
 function AgentRow() {
-  const [agent, setAgent] = useState<Agent>();
+  const [agent, setAgent] = useState<AgentAnswer>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   // The card the writer points at. It differs from the saved mode only while a key is still to be entered.
-  const [choice, setChoice] = useState<'claude' | 'anthropic'>('claude');
+  const [choice, setChoice] = useState<string | null>(null);
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // The card of the agent in use, even one no longer found here (it is drawn off); with none in use, the first one usable.
+  const take = useCallback((b: AgentAnswer) => { setAgent(b); setChoice(b.agent.mode ?? initialAgent(b.agents, null, null)); }, []);
   useEffect(() => {
     let live = true;
-    getJson<{ agent: Agent }>('/api/settings', b => typeof b.agent === 'object').then(b => { if (live) { setAgent(b.agent); setChoice(b.agent.mode ?? 'claude'); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); });
+    getJson<AgentAnswer>('/api/settings', b => typeof b.agent === 'object' && Array.isArray(b.agents)).then(b => { if (live) { take(b); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); });
     return () => { live = false; };
-  }, [attempt]);
-  const send = useCallback(async (next: 'claude' | 'anthropic', apiKey?: string) => {
+  }, [attempt, take]);
+  const send = useCallback(async (next: string, apiKey?: string) => {
     setBusy(true); setSaid(null);
     try {
       const response = await fetch('/api/settings/agent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: next, ...(apiKey ? { apiKey } : {}) }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) { setSaid(agentReason(body, response.status)); return false; }
-      setAgent(body.agent); setChoice(body.agent.mode ?? next); setKey('');
+      setAgent(body); setChoice(body.agent.mode ?? next); setKey('');
       if (apiKey) setSaid({ ok: true, key: 'settings.key.saved' });
       return true;
     } catch (e) { setSaid({ ok: false, text: (e as Error).message }); return false; }
     finally { setBusy(false); }
   }, []);
   if (!agent) return <Row id="agent" title={t('settings.agent.title')}>{failure ? <LoadError what={t('settings.agent.title')} failure={failure} onRetry={() => { setFailure(null); setAttempt(n => n + 1); }} /> : <Loading />}</Row>;
-  const pick = (next: 'claude' | 'anthropic') => {
+  const pick = (next: string) => {
     if (busy || next === choice) return;
     setSaid(null);
-    // A key already kept switches at once; without one the form opens first, and the agent changes when the key is saved.
+    // A CLI, or a key already kept, switches at once (after its check); without a key the form opens first, and the agent
+    // changes when the key is saved.
     const before = choice;
     setChoice(next);
-    if (next === 'claude' || agent.keyConfigured) void send(next).then(ok => { if (!ok) setChoice(before); });
+    const option = agent.agents.find(o => o.agent === next);
+    if (option?.kind === 'cli' || option?.keyConfigured) void send(next).then(ok => { if (!ok) setChoice(before); });
   };
-  const submit = (e: FormEvent) => { e.preventDefault(); if (key && !busy) void send('anthropic', key); };
-  const cards: { id: 'claude' | 'anthropic'; name: string; note: string; off?: boolean }[] = [
-    { id: 'claude', name: 'Claude Code', note: t(agent.claudeFound ? 'settings.agent.claude.found' : 'settings.agent.claude.missing'), off: !agent.claudeFound },
-    { id: 'anthropic', name: t('settings.agent.api'), note: t(agent.keyConfigured ? 'settings.agent.api.set' : 'settings.agent.api.unset') },
-  ];
   return <Row id="agent" title={t('settings.agent.title')}>
-    <div className="settings-cards" role="radiogroup" aria-label={t('settings.agent.title')}>
-      {cards.map(card => <label key={card.id} className={`settings-card${choice === card.id ? ' on' : ''}${card.off ? ' off' : ''}`} data-agent={card.id}>
-        <input type="radio" name="agent" value={card.id} checked={choice === card.id} disabled={busy || card.off} onChange={() => pick(card.id)} />
-        <span className="settings-radio" aria-hidden="true" />
-        <span className="settings-card-text"><span className="settings-card-name">{card.name}</span><span className="settings-card-note">{card.note}</span></span>
-      </label>)}
-    </div>
-    {choice === 'anthropic'
-      ? <form className="settings-key" onSubmit={submit}>
-        <label htmlFor="settings-key-input">{t('settings.key.label')}</label>
-        <div className="settings-key-line">
-          <input id="settings-key-input" type="password" name="apiKey" autoComplete="off" spellCheck={false} value={key} onChange={e => setKey(e.target.value)} />
-          <button type="submit" className="btn-secondary" disabled={busy || !key}>{t(busy ? 'settings.key.saving' : 'settings.key.save')}</button>
-        </div>
-        <p className="settings-sub">{t(agent.keyConfigured ? 'settings.key.note.set' : 'settings.key.note.unset')}</p>
-      </form>
-      : <p className="settings-sub settings-hint">{t('settings.agent.hint')}</p>}
+    <SettingsAgentPicker options={agent.agents} choice={choice} onChoose={pick} busy={busy} checking={busy} title={t('settings.agent.title')}
+      apiKey={key} onApiKey={setKey} onSaveKey={() => void send(choice!, key)} />
     {said && <p className={said.ok ? 'settings-note' : 'settings-problem'} role={said.ok ? 'status' : 'alert'}>{saidText(said)}</p>}
   </Row>;
 }

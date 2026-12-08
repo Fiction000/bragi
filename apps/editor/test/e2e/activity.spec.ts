@@ -9,6 +9,9 @@ import path from 'node:path';
 import { createEditorServer } from '../../server.mjs';
 
 const FAKE = `let input = '';
+// The connection check Bragi makes before it saves the choice: installed, and signed in.
+if (process.argv.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+if (process.argv[2] === 'auth') { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }
 process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {
   const pair = input.match(/\\[(E\\d+)\\]/);

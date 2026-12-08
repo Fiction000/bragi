@@ -138,6 +138,76 @@ test('a branch switched while the dialog is open is not sent, and a failed push 
   await expect(sendButton(page)).toBeVisible();
 });
 
+const switcherItem = (page: Page) => page.getByRole('dialog', { name: d['switcher.title'] }).getByRole('button');
+const confirmDialog = (page: Page) => page.getByRole('dialog', { name: d['push.dialog.title'] });
+
+// Every article of a plain run has the id `text`, so opening “another” one can be a load of the same id.
+test('opening the same id again drops the old outcome and the open dialog, and shows what is unsent now', async ({ page }) => {
+  await start(page, BRANCH);
+  await edit(page);
+  await finishButton(page).click();
+  await repo.offline('git@github.com: Permission denied (publickey).');
+  await sendButton(page).click();
+  await confirmDialog(page).getByRole('button', { name: d['push.dialog.confirm'], exact: true }).click();
+  await expect(page.getByText(d['push.fail.auth'])).toBeVisible();
+
+  git(repo.root, repo.env, 'switch', '-qc', 'second-branch');
+  await page.locator('button.doc-title').click();
+  await switcherItem(page).click();
+  await expect(page.locator('.finish-push code').first()).toHaveText('second-branch');
+  await expect(page.locator('.finish-push-failed')).toHaveCount(0);
+
+  // The dialog is modal, so a person cannot reach the switcher behind it; the clicks are dispatched to force that load.
+  await sendButton(page).click();
+  await expect(confirmDialog(page)).toContainText('second-branch');
+  git(repo.root, repo.env, 'switch', '-qc', 'third-branch');
+  await page.route('**/api/drafts/text', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), 'x-editor-workspace': 'another-place' } });
+  });
+  await page.locator('button.doc-title').dispatchEvent('click');
+  await page.locator('.switcher button').dispatchEvent('click');
+  await expect(page.locator('.finish-push code').first()).toHaveText('third-branch');
+  await expect(confirmDialog(page)).toHaveCount(0);
+});
+
+// A run of two articles, answered here: the editor keeps one screen across them, so a late answer can reach the second one.
+test('a push that answers after another article was opened leaves that article’s commit line alone', async ({ page }) => {
+  let release!: () => void, answered!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const done = new Promise<void>(resolve => { answered = resolve; });
+  const item = (id: string) => ({ id, title: `記事 ${id}`, medium: 'blog', version: 1 });
+  await page.route('**/r/*/api/targets', route => route.fulfill({ json: ['a', 'b'].map(item) }));
+  await page.route('**/r/*/api/drafts/**', route => {
+    const [, id, action] = /drafts\/([^/?]+)(?:\/([^/?]+))?/.exec(route.request().url())!;
+    if (action === 'finish') return route.fulfill({ json: { changedBlocks: 1, writeBack: { written: true, git: { committed: true, sha: `sha-${id}`, branch: `branch-${id}`, ahead: 1, isDefaultBranch: false, canPush: true } } } });
+    if (action) return route.fulfill({ json: { status: 'off', decisions: [] } });
+    if (route.request().method() === 'PUT') return route.fulfill({ json: { revision: 'r2' } });
+    return route.fulfill({ json: { target: item(id), sourceMarkdown: '初稿。\n', state: { markdown: '初稿。\n', notes: [] }, revision: 'r1', finished: false, commitNote: true } });
+  });
+  await page.route('**/api/git/push', async route => {
+    await held;
+    await route.fulfill({ json: { pushed: true, branch: 'branch-a', compareUrl: null } });
+    answered();
+  });
+  await start(page, BRANCH);
+  await finishButton(page).click();
+  await sendButton(page).click();
+  await confirmDialog(page).getByRole('button', { name: d['push.dialog.confirm'], exact: true }).click();
+  await expect(confirmDialog(page)).toHaveAttribute('aria-busy', 'true');
+  await page.locator('button.doc-title').dispatchEvent('click');
+  await page.locator('.switcher button', { hasText: '記事 b' }).dispatchEvent('click');
+  await finishButton(page).click();
+  await expect(page.locator('.git-result')).toContainText('sha-b');
+  const response = page.waitForResponse('**/api/git/push');
+  release();
+  await done;
+  await (await response).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator('.git-result')).toContainText('sha-b');
+  await expect(page.locator('.finish-push code').first()).toHaveText('branch-b');
+});
+
 async function inspect(page: Page, name: string) {
   const wide = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.completion, .finish-push, .commit-note, .confirm-dialog, .confirm-box')]
     .filter(el => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > window.innerWidth + 1).map(el => el.className || el.tagName));

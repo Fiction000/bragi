@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
 import { slugFor } from '../plain.mjs';
-import { commitMessage, compareUrl, detectDefaultBranch, pushCurrentBranch, pushState } from '../git.mjs';
+import { commitMessage, compareUrl, detectDefaultBranch, pushCurrentBranch, pushRefusal, pushState } from '../git.mjs';
 import { GIT_ISOLATION, git, githubClone } from './fixtures/github-remote.mjs';
 
 const commit = (c, message) => git(c.root, c.env, 'commit', '-q', '--allow-empty', '-m', message);
@@ -68,6 +68,11 @@ test('a remote that is ahead refuses the push, and stays as it was', () => withC
   assert.deepEqual([result.pushed, result.code, result.hint], [false, 'rejected', 'git pull --rebase']);
   assert.equal(c.sent(), theirs);
 }));
+
+test('a hint never names a branch that is not there', () => {
+  assert.equal(pushRefusal('rejected', null, false).hint, 'git fetch origin');
+  assert.equal(pushRefusal('rejected', 'feat/x', false).hint, 'git pull --rebase origin feat/x');
+});
 
 test('a detached HEAD, a missing remote and another branch than the one confirmed are refused before anything is sent', () => withClone({}, async c => {
   commit(c, 'local');
@@ -155,11 +160,11 @@ test('a commit message is one clean line of at most 500 characters, or the usual
 const runKey = rel => Buffer.from(rel, 'utf8').toString('base64url');
 const POST = 'content/posts/終電の設計.md';
 
-async function serve({ kind = 'github', files } = {}) {
+async function serve({ kind = 'github', files, setupEnv } = {}) {
   const c = await githubClone({ files });
   const old = {};
   for (const [key, value] of Object.entries(GIT_ISOLATION(c.tmp))) { old[key] = process.env[key]; process.env[key] = value; }
-  const server = await createEditorServer({ draftsRoot: path.join(c.root, '.bragi', 'runs'), ledgerDir: path.join(c.root, '.bragi', 'ledger'), plainRoot: c.root, scope: { kind, folders: ['content/posts'] }, git: kind === 'github' ? { commit: true } : null, port: 0, github: null, taskNotesDir: null, distill: null });
+  const server = await createEditorServer({ draftsRoot: path.join(c.root, '.bragi', 'runs'), ledgerDir: path.join(c.root, '.bragi', 'ledger'), plainRoot: c.root, scope: { kind, folders: ['content/posts'] }, git: kind === 'github' ? { commit: true } : null, port: 0, github: null, taskNotesDir: null, distill: null, ...(setupEnv && { setup: { configFile: path.join(c.tmp, 'config.json'), env: { ...c.env, ...setupEnv } } }) });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
   const push = body => api('/api/git/push', { method: 'POST', body: JSON.stringify(body) });
@@ -187,6 +192,14 @@ test('finishing commits with the writer’s message, says what could be sent, an
     const again = await s.open();
     assert.deepEqual([again.finished, again.git.canPush, again.git.ahead, again.commitNote], [true, true, 1, undefined], 'a finished text still says what is unsent');
     assert.doesNotMatch(JSON.stringify([body, again]), new RegExp(path.basename(s.tmp)));
+  } finally { await s.close(); }
+});
+
+test('finishing runs git with the same environment a push does', async () => {
+  const s = await serve({ setupEnv: { GIT_AUTHOR_NAME: 'From setup' } });
+  try {
+    await s.finish();
+    assert.equal(git(s.root, s.env, 'log', '-1', '--format=%an'), 'From setup');
   } finally { await s.close(); }
 });
 

@@ -232,3 +232,35 @@ test('front matter held unsaved stays a change against the server front matter',
   }
   assert.equal(parseSourceEdit(server + 'body\n', options).frontChanged, false);
 });
+
+test('source-mode: emptying the front matter block removes it instead of calling it unclosed', () => {
+  for (const crlf of [false, true]) {
+    const eol = text => (crlf ? text.replace(/\n/g, '\r\n') : text);
+    const originalFront = eol('---\ntitle: A\n---\n\n');
+    const originalBody = eol('Body\n\n---\n\nAfter a rule\n');
+    for (const emptied of ['---\n---\n', '---\n---\n\n']) {
+      const parsed = parseSourceEdit(`${emptied}Body\n\n---\n\nAfter a rule\n`, { originalFront, originalBody, hadCrlf: crlf });
+      assert.deepEqual(parsed, { ok: true, front: '', body: originalBody, frontChanged: true, bodyChanged: false, changed: true });
+    }
+    assert.equal(parseSourceEdit('---\n---', { originalFront, originalBody: '', hadCrlf: crlf }).front, '');
+  }
+});
+
+test('source-mode: two rules at the top of an article without front matter stay in the text', () => {
+  const originalBody = '---\n---\n\nBody\n\n---\n';
+  const parsed = parseSourceEdit('---\n---\n\nBody changed\n\n---\n', { originalFront: '', originalBody, hadCrlf: false });
+  assert.deepEqual(parsed, { ok: true, front: '', body: '---\n---\n\nBody changed\n\n---\n', frontChanged: false, bodyChanged: true, changed: true });
+});
+
+test('source-mode: blank lines that open the text stay with the text when the front matter changes', () => {
+  // The server keeps this split (front matter ending in one newline, text opening with a blank line).
+  const session = { originalFront: '---\ntitle: A\n---\n', originalBody: '\nBody\n', hadCrlf: false };
+  const retitled = parseSourceEdit('---\ntitle: B\n---\n\nBody\n', session);
+  assert.deepEqual([retitled.front, retitled.body, retitled.bodyChanged], ['---\ntitle: B\n---\n', '\nBody\n', false]);
+  const added = parseSourceEdit('---\ntitle: B\n---\n\n\nBody\n', { originalFront: '---\ntitle: A\n---\n\n', originalBody: 'Body\n', hadCrlf: false });
+  assert.deepEqual([added.front, added.body], ['---\ntitle: B\n---\n\n', '\nBody\n']);
+  const first = parseSourceEdit('---\ntitle: B\n---\n\nBody\n', { originalFront: '', originalBody: '\nBody\n', hadCrlf: false });
+  assert.deepEqual([first.front, first.body], ['---\ntitle: B\n---\n', '\nBody\n']);
+  const plain = parseSourceEdit('---\ntitle: B\n---\n\nBody\n', { originalFront: '', originalBody: 'Body\n', hadCrlf: false });
+  assert.deepEqual([plain.front, plain.body], ['---\ntitle: B\n---\n\n', 'Body\n']);
+});

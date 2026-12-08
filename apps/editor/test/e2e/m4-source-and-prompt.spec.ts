@@ -1,5 +1,5 @@
 // M4: Whole-article raw Markdown (Source) toggle & Settings MCP agent instructions copy.
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Route } from '@playwright/test';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -599,6 +599,139 @@ test.describe('M4 whole-article Source mode', () => {
     puts.release();
     await expect(page.locator('.finished-mark')).toBeVisible();
     expect(await readFile(natFinal('post.md'), 'utf8')).toContain('title: "未保存の題"');
+  });
+
+  // Leaves a local backup behind (front matter and body), as an offline Source edit does.
+  async function leaveBackup(page: Page) {
+    await page.goto(editorUrl('post.md'));
+    await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+    await failPuts(page);
+    await page.getByTestId('source-toggle').click();
+    await page.getByTestId('source-textarea').fill(NEW_TITLE.replace('夕方の道を歩く', '控えに残った道を歩く'));
+    await page.keyboard.press(`${MOD}+KeyS`);
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'failed');
+    await page.unroute('**/api/drafts/text');
+  }
+  async function holdFrontReads(page: Page) {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const held = { count: 0, release };
+    await page.route('**/api/drafts/text/frontmatter*', async route => {
+      held.count += 1;
+      await gate;
+      await route.continue();
+    });
+    return held;
+  }
+  async function expectRestored(page: Page) {
+    await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 10_000 });
+    await expect(page.locator('.ProseMirror')).toContainText('控えに残った道を歩く');
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
+    const saved = await readFile(natFinal('post.md'), 'utf8');
+    expect(saved).toContain('title: "未保存の題"');
+    expect(saved).toContain('控えに残った道を歩く');
+  }
+
+  test('regression: nothing can be edited, opened as Source or finished until a local backup is restored', async ({ page }) => {
+    await leaveBackup(page);
+    const reads = await holdFrontReads(page);
+    await page.reload();
+    await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+    await expect.poll(() => reads.count).toBeGreaterThan(0);
+
+    await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
+    await expect(page.getByTestId('source-toggle')).toBeDisabled();
+    await expect(page.locator('.finish-primary')).toBeDisabled();
+    await page.keyboard.press(`${MOD}+Shift+KeyM`);
+    reads.release();
+    await expectRestored(page);
+    await expect(page.getByTestId('source-textarea')).toHaveCount(0);
+    await expect(page.getByTestId('source-toggle')).toBeEnabled();
+    await expect(page.locator('.finish-primary')).toBeEnabled();
+  });
+
+  test('regression: a reload that fails during a backup restore leaves the restore to finish', async ({ page }) => {
+    await leaveBackup(page);
+    const reads = await holdFrontReads(page);
+    await page.reload();
+    await expect.poll(() => reads.count).toBeGreaterThan(0);
+    await page.route('**/api/drafts/text', route => (route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '{}' }) : route.continue()));
+    await page.locator('.doc-title').click();
+    const failed = page.waitForResponse(r => r.url().endsWith('/api/drafts/text') && r.status() === 500);
+    await page.locator('.switcher button').first().click();
+    await failed;
+    reads.release();
+    await expectRestored(page);
+  });
+
+  for (const [name, fail] of [
+    ['an error answer', (route: Route) => route.fulfill({ status: 500, body: '{}' })],
+    ['no answer', (route: Route) => route.abort('internetdisconnected')],
+  ] as const) {
+    test(`regression: Source stays closed when the front matter read gets ${name}`, async ({ page }) => {
+      await page.route('**/api/drafts/text/frontmatter*', fail);
+      await page.goto(editorUrl('post.md'));
+      await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+      await page.getByTestId('source-toggle').click();
+      await expect(page.getByRole('alert').filter({ hasText: 'フロントマターを読み込めない' })).toBeVisible();
+      await expect(page.getByTestId('source-textarea')).toHaveCount(0);
+
+      await page.unroute('**/api/drafts/text/frontmatter*');
+      await page.getByTestId('source-toggle').click();
+      await expect(page.getByTestId('source-textarea')).toHaveValue(RICH_ARTICLE);
+      await expect(page.getByRole('alert').filter({ hasText: 'フロントマターを読み込めない' })).toHaveCount(0);
+    });
+  }
+
+  test('regression: reopening the same article reads its front matter into the drawer again', async ({ page }) => {
+    await page.goto(editorUrl('post.md'));
+    await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+    await page.locator('.editor-shell .fm-toggle').click();
+    const title = page.locator('.editor-shell .fm-row[data-key="title"] input');
+    await expect(title).toHaveValue('川沿いの帰り道');
+    // Changed elsewhere while this tab stays open.
+    const url = await page.evaluate(() => `${location.pathname.replace(/\/$/, '')}/api/drafts/text/frontmatter`);
+    const { revision } = await (await page.request.get(origin + url)).json();
+    const wrote = await page.request.post(origin + url, { headers: { origin }, data: { baseRevision: revision, set: { title: '外で直した題' } } });
+    expect(wrote.ok(), await wrote.text()).toBe(true);
+
+    await page.locator('.doc-title').click();
+    await page.locator('.switcher button').first().click();
+    await expect(title).toHaveValue('外で直した題');
+  });
+
+  // Ends an IME conversion and presses a button in the same task, before React has drawn the edit.
+  const composeThenPress = (page: Page, text: string, selector: string) => page.evaluate(([value, target]) => {
+    const box = document.querySelector<HTMLTextAreaElement>('[data-testid="source-textarea"]')!;
+    box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, value);
+    box.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    document.querySelector<HTMLButtonElement>(target)!.click();
+  }, [text, selector]);
+
+  for (const [name, selector] of [['going back to the text', '[data-testid="source-toggle"]'], ['Finish', '.finish-primary']] as const) {
+    test(`regression: ${name} right after an IME conversion ends still saves it`, async ({ page }) => {
+      await page.goto(editorUrl('post.md'));
+      await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+      await page.getByTestId('source-toggle').click();
+      await expect(page.getByTestId('source-textarea')).toBeVisible();
+      await composeThenPress(page, NEW_TITLE, selector);
+      await expect.poll(() => readFile(natFinal('post.md'), 'utf8').catch(() => ''), { timeout: 8000 }).toContain('title: "未保存の題"');
+      if (selector === '.finish-primary') await expect(page.locator('.finished-mark')).toBeVisible();
+      else await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
+    });
+  }
+
+  test('regression: asking about the article is off in the menu while in Source mode', async ({ page }) => {
+    await page.route('**/api/asks/enabled', route => route.fulfill({ json: { enabled: true } }));
+    await page.goto(editorUrl('post.md'));
+    await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+    const ask = page.getByRole('button', { name: 'この記事について尋ねる' });
+    await page.locator('.mobile-menu-trigger').click();
+    await expect(ask).toBeEnabled();
+    await page.getByRole('button', { name: /Markdown 原文で見る/ }).click();
+    await page.locator('.mobile-menu-trigger').click();
+    await expect(ask).toBeDisabled();
   });
 
   test('visual evidence captures for Editor and Source (light/dark, 1440/390) have no overflow or console errors', async ({ page }) => {

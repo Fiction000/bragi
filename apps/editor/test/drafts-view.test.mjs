@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setLang } from '../src/i18n.ts';
-import { EMPTY_QUERY, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusOf } from '../src/drafts-view.ts';
+import { EMPTY_QUERY, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusCounts, statusOf } from '../src/drafts-view.ts';
 
 const d = (slug, title, over = {}) => ({ slug, title, stage: 'writing', ...over });
 const titles = list => list.map(x => x.title);
@@ -24,10 +24,13 @@ test('search folds width and case and needs every word somewhere in title, folde
 
 test('folder and state filters, and statuses that only speak when they say something', () => {
   const a = d('a', 'A', { folder: 'Blog', edited: true }), b = d('b', 'B', { folder: '' }), c = d('c', 'C', { folder: 'Blog', stage: 'finished' });
-  assert.deepEqual([a, b, c].map(statusOf), ['editing', 'untouched', 'finished']);
+  assert.deepEqual([a, b, c].map(statusOf), ['writing', 'writing', 'finished']);
   assert.deepEqual(titles([a, b, c].filter(x => matches(x, { ...EMPTY_QUERY, folder: 'Blog' }))), ['A', 'C']);
   assert.deepEqual(titles([a, b, c].filter(x => matches(x, { ...EMPTY_QUERY, folder: '' }))), ['B']);
-  assert.deepEqual(titles([a, b, c].filter(x => matches(x, { ...EMPTY_QUERY, status: 'editing' }))), ['A']);
+  assert.deepEqual(titles([a, b, c].filter(x => matches(x, { ...EMPTY_QUERY, status: 'writing' }))), ['A', 'B']);
+  // One count behind the head, the pills and the headings: it follows search and folder, never the pill itself.
+  assert.deepEqual(statusCounts([a, b, c], EMPTY_QUERY), { writing: 2, finished: 1 });
+  assert.deepEqual(statusCounts([a, b, c], { ...EMPTY_QUERY, folder: 'Blog', status: 'finished' }), { writing: 1, finished: 1 });
   assert.deepEqual(folderCounts([a, b, c, d('p', 'P')]), [{ folder: '', n: 1 }, { folder: 'Blog', n: 2 }]);
 });
 
@@ -57,7 +60,7 @@ test('folder labels never show a raw path, and relative times read naturally in 
 test('a filter holds only while its control is on screen and its folder still exists', async () => {
   const { effectiveQuery } = await import('../src/drafts-view.ts');
   const folders = [{ folder: 'Blog', n: 3 }, { folder: 'Notes', n: 2 }];
-  const q = { ...EMPTY_QUERY, text: 'x', folder: 'Gone', status: 'editing' };
+  const q = { ...EMPTY_QUERY, text: 'x', folder: 'Gone', status: 'writing' };
   assert.deepEqual(effectiveQuery(q, { toolbar: true, folders, pills: true }), { ...q, folder: null });
   assert.equal(effectiveQuery({ ...q, folder: 'Blog' }, { toolbar: true, folders, pills: true }).folder, 'Blog');
   assert.equal(effectiveQuery({ ...q, folder: 'Blog' }, { toolbar: true, folders: [folders[0]], pills: true }).folder, null, 'one folder left: the select is gone');

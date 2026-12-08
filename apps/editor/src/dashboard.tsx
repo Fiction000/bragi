@@ -6,6 +6,7 @@ import { t, getLang, localeTag, tLabel, type MessageKey } from './i18n';
 import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
+import { GitBadge, useWorkspaces, WorkspaceBar, type GitState } from './workspaces';
 import { EMPTY_QUERY, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusOf, type ListQuery, type SortKey } from './drafts-view';
 
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
@@ -17,7 +18,7 @@ type Draft = {
   openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
   updatedAt?: string; edited?: boolean; folder?: string;
 };
-type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; limits: { files: boolean; deeper: boolean } };
+type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; limits: { files: boolean; deeper: boolean }; git?: GitState | null };
 // plain: a folder of the writer's own files. `signature` then names the state of those files when the list was read.
 type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; skippedFiles: string[]; warnings: string[]; scope?: ScanScope; plain?: boolean; signature?: string };
 const WATCH_MS = 1000;
@@ -47,7 +48,7 @@ const postArchived = async (slug: string, archived: boolean) => {
 };
 
 // The list is a queue: the author's turn on top, then what agents and CI hold, then anything else. Published and put-away work is folded.
-export default function Dashboard({ active = true, onOpen, onCount, onRescope, activityLog = false, candidates = false, onJudgmentsChanged }: { active?: boolean; onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean; candidates?: boolean; onJudgmentsChanged?: () => void }) {
+export default function Dashboard({ active = true, onOpen, onCount, onRescope, switchable = false, activityLog = false, candidates = false, onJudgmentsChanged }: { active?: boolean; onOpen?: (path: string) => void; onCount?: (n: number) => void; onRescope?: (scope: RescopeScope) => void; switchable?: boolean; activityLog?: boolean; candidates?: boolean; onJudgmentsChanged?: () => void }) {
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [loading, setLoading] = useState(true);
@@ -63,6 +64,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
   // How many rows each section shows; a new search or filter starts every section from its first page again.
   const [limits, setLimits] = useState<Record<string, number>>({});
   const findRef = useRef<HTMLInputElement>(null);
+  const places = useWorkspaces(switchable && active);
   const narrow = (patch: Partial<ListQuery>) => {
     setQuery(q => ({ ...q, ...patch }));
     if (patch.text !== undefined || patch.folder !== undefined || patch.status !== undefined) setLimits({});
@@ -255,6 +257,9 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
     {narrowed && <p className="dash-find-count" role="status">{t('dash.find.count', { n: found, total: shown.length })}</p>}
   </div>;
   const loaded = new Date(scan.scannedAt);
+  // With one place the list says where it is in its one quiet line below; with more, the places sit above the list.
+  const several = places.list.length >= 2;
+  const git = scan.scope?.kind === 'github' ? scan.scope.git : null;
   return <main className="dash">
     <div className="dash-head">
       <h1>{t('dash.title')}</h1>
@@ -265,6 +270,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
         <time className="dash-synced" dateTime={scan.scannedAt} title={t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) })}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>
       </p>
     </div>
+    {several && <WorkspaceBar places={places} git={git} />}
     {actionError && <p className="q-notice dash-error" role="alert">{actionError}</p>}
     {last && !actionError && <p className="q-notice" role="status">
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
@@ -283,7 +289,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
     </section>}
     {candidates && scan.drafts.length > 0 && <CandidateQueue variant="banner" active={active} titles={Object.fromEntries(scan.drafts.map(d => [d.slug, d.title]))} onChanged={onJudgmentsChanged} />}
     {toolbar}
-    {scan.drafts.length === 0 ? <p className="dash-empty">{t('dash.emptyRoot', { root: scan.root })}</p> : <>
+    {scan.drafts.length === 0 ? <p className="dash-empty">{t('dash.emptyRoot', { root: scan.plain ? scan.scope?.root ?? '' : scan.root })}</p> : <>
       {narrowed && found === 0 ? <div className="dash-nomatch" role="status">
         <p>{t('dash.find.none')}</p>
         <button type="button" onClick={clear}>{t('dash.find.clear')}</button>
@@ -307,7 +313,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, a
         {showArchived && <ul>{archivedList.map(row)}</ul>}
       </section>}
     </>}
-    {scan.scope?.kind && <ScopeLine scope={scan.scope} onRescope={onRescope} />}
+    {scan.scope?.kind && <ScopeLine scope={scan.scope} git={several ? null : git} onRescope={onRescope} />}
     {scan.scope?.limits && (scan.scope.limits.files || scan.scope.limits.deeper) && <ul className="dash-warnings" role="status">{scan.scope.limits.files && <li>{t('dash.scope.limitFiles')}</li>}{scan.scope.limits.deeper && <li>{t('dash.scope.limitDeep')}</li>}</ul>}
     {scan.warnings.length > 0 && <ul className="dash-warnings" role="status">{scan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
     {(scan.skippedFiles.length > 0 || activityLog) && <footer className="dash-foot">
@@ -323,7 +329,7 @@ const newTab = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKe
 const rescopeOf = (scope: ScanScope): RescopeScope => ({ kind: scope.kind!, folders: scope.folders ?? [], ...(scope.frontmatter ? { frontmatter: scope.frontmatter } : {}) });
 
 // What the list holds, in a line, with the way to change it. The range is the writer's own choice, so it is always said.
-function ScopeLine({ scope, onRescope }: { scope: ScanScope; onRescope?: (scope: RescopeScope) => void }) {
+function ScopeLine({ scope, git, onRescope }: { scope: ScanScope; git?: GitState | null; onRescope?: (scope: RescopeScope) => void }) {
   const raw = scope.folders ?? [];
   const tops = new Set(raw.map(f => f.split('/')[0]));
   const folderSub = scope.kind === 'folder' && raw.length > 0 && raw.every(f => f !== '') && tops.size === 1 ? (raw.length === 1 ? raw[0] : [...tops][0]) : null;
@@ -331,5 +337,5 @@ function ScopeLine({ scope, onRescope }: { scope: ScanScope; onRescope?: (scope:
   const folders = raw.map(f => (f === '' ? t('dash.scope.top') : f));
   const list = folderSub ?? (folders.length > 2 ? t('dash.scope.more', { first: folders[0], n: folders.length - 1 }) : folders.join(t('sep')));
   const where = (folderSub || (named && folders.length)) ? t('dash.scope.line', { root: scope.root, folders: list, n: scope.count }) : t('dash.scope.whole', { root: scope.root, n: scope.count });
-  return <p className="dash-scope">{where}{scope.frontmatter && t('dash.scope.fm', scope.frontmatter)}{onRescope && <button type="button" className="dash-scope-change" onClick={() => onRescope(rescopeOf(scope))}>{t('dash.scope.change')}</button>}</p>;
+  return <p className="dash-scope">{where}{scope.frontmatter && t('dash.scope.fm', scope.frontmatter)}{git && <> <GitBadge git={git} /></>}{onRescope && <button type="button" className="dash-scope-change" onClick={() => onRescope(rescopeOf(scope))}>{t('dash.scope.change')}</button>}</p>;
 }

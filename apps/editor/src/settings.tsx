@@ -12,9 +12,10 @@ import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load
 import { NAMES, reason as mcpReason, useMcpClients, type ClientId } from './connect';
 import type { Scope } from './setup';
 import { useSlidingIndicator } from './view-transition';
+import { GitBadge, useWorkspaces, WorkspaceRows, type GitState } from './workspaces';
 
 type Agent = { mode: 'claude' | 'anthropic' | null; claudeFound: boolean; keyConfigured: boolean };
-type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number };
+type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; git?: GitState | null };
 type Scan = { root: string; drafts: unknown[]; scope?: ScanScope };
 type Desktop = { revealActivityLog?: () => Promise<boolean>; revealWorkspace?: () => Promise<boolean> };
 const desktopApi = () => (window as unknown as { bragiDesktop?: Desktop }).bragiDesktop;
@@ -48,11 +49,14 @@ function Workspace({ scan, onRescope, onRelocate }: { scan: Scan; onRescope?: (s
   const sentence = raw.length === 0 || (raw.length === 1 && raw[0] === '') ? t('settings.where.all', { n }) : raw.length === 1 ? t('settings.where.one', { n }) : t('settings.where.many', { n, k: raw.length });
   const reveal = desktopApi()?.revealWorkspace;
   const [failed, setFailed] = useState(false);
+  // Recent places exist where another place can be opened: the desktop app.
+  const places = useWorkspaces(Boolean(onRelocate));
   return <>
     <div className="settings-line">
       <div className="settings-main">
         <p className="settings-name" data-testid="settings-workspace">{title}</p>
         <p className="settings-sub" data-testid="settings-count">{sentence}</p>
+        {kind === 'github' && scope?.git && <p className="settings-sub"><GitBadge git={scope.git} /></p>}
       </div>
       <div className="settings-actions">
         {onRescope && kind && <button type="button" className="btn-secondary" onClick={() => onRescope({ kind, folders: raw, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}) })}>{t('dash.scope.change')}</button>}
@@ -61,6 +65,10 @@ function Workspace({ scan, onRescope, onRelocate }: { scan: Scan; onRescope?: (s
       </div>
     </div>
     {failed && <p className="settings-problem" role="alert">{t('settings.reveal.failed')}</p>}
+    {places.list.length >= 2 && <div className="settings-places">
+      <h3 className="settings-sub">{t('workspace.recent')}</h3>
+      <WorkspaceRows places={places} removeAny />
+    </div>}
   </>;
 }
 

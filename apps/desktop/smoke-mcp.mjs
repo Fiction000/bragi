@@ -44,9 +44,10 @@ try {
     server.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
   });
   const before = await (await fetch(`${origin}/api/mcp`)).json();
-  for (const client of before.clients) assert.ok(client.path.startsWith(home + path.sep), `refusing to write outside the temporary home: ${client.path}`);
+  assert.deepEqual(before.clients.map(c => c.id), ['claude-code', 'claude-desktop', 'cursor']);
+  for (const client of before.clients) if (client.path !== undefined) assert.ok(client.path.startsWith(home + path.sep), `refusing to write outside the temporary home: ${client.path}`);
   const registered = [];
-  for (const client of ['claude-code', 'claude-desktop']) {
+  for (const client of ['claude-code', 'claude-desktop', 'cursor']) {
     const response = await fetch(`${origin}/api/mcp/register`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ client }) });
     const done = await response.json();
     assert.equal(response.status, 200, JSON.stringify(done));

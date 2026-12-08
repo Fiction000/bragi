@@ -9,7 +9,7 @@ import './connect.css';
 import { getLang, setLang, t, type Lang, type MessageKey } from './i18n';
 import { getTheme, setTheme, THEME_MODES, type ThemeMode } from './theme';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
-import { NAMES, reason as mcpReason, useMcpClients, type ClientId } from './connect';
+import { clientName, reason as mcpReason, useMcpClients } from './connect';
 import type { Scope } from './setup';
 import { useSlidingIndicator } from './view-transition';
 import { GitBadge, useWorkspaces, WorkspaceRows, type GitState } from './workspaces';
@@ -149,7 +149,7 @@ function McpRow() {
       const off = loading || busy !== null;
       return <li key={c.id} data-client={c.id} data-state={c.state}>
         <div className="settings-client-line">
-          <span className="settings-client-name">{NAMES[c.id as ClientId]}</span>
+          <span className="settings-client-name">{clientName(c)}</span>
           <span className="settings-client-actions">
             {c.state === 'current' && <><span className="settings-done" data-testid={`registered-${c.id}`}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>{t('settings.mcp.done')}</span>
               <button type="button" className="btn-quiet" disabled={off} onClick={() => void unregister(c.id)}>{t('settings.mcp.remove')}</button></>}

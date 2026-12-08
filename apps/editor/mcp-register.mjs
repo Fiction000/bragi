@@ -1,7 +1,10 @@
-// "Connect your agent" (desktop app only): writes Bragi's own MCP server into the settings of Claude Code and Claude Desktop.
-// Which files are written is decided here, from the client's name and this machine; a request never names a path.
-// The only thing Bragi owns in those files is mcpServers.bragi. Everything else is carried over, and a file that cannot be
-// read as a JSON object is left exactly as it is.
+// "Connect your agent" (desktop app only): registers Bragi's own MCP server with supported clients.
+// Registration uses two modes:
+// - jsonFile: edits the client's JSON settings file directly (Claude Code, Claude Desktop, Cursor).
+//   Which files are written is decided here, from the client's name and this machine; a request never names a path.
+//   The only thing Bragi owns in those files is mcpServers.bragi. Everything else is carried over, and a file that
+//   cannot be read as a JSON object is left exactly as it is.
+// - ownCli: delegates add/remove to the client's own CLI for TOML/YAML or opaque stores (adapters added in B-2).
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -12,14 +15,20 @@ const ATTEMPTS = 3;
 const fail = (code, message, status = 409) => Object.assign(new Error(message), { code, status });
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-// One row per client: where its user settings are, and the shape of an entry there.
+// One row per client: registration mode, display name, and mode-specific descriptor.
 const CLIENTS = {
   // `claude mcp add -s user` writes here; CLAUDE_CONFIG_DIR moves the file.
   'claude-code': {
+    id: 'claude-code',
+    name: 'Claude Code',
+    mode: 'jsonFile',
     file: ({ join, home, env }) => join(env.CLAUDE_CONFIG_DIR || home, '.claude.json'),
     entry: server => ({ type: 'stdio', ...server }),
   },
   'claude-desktop': {
+    id: 'claude-desktop',
+    name: 'Claude Desktop',
+    mode: 'jsonFile',
     file: ({ join, home, env, platform, isAbsolute }) => {
       if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
       const base = platform === 'win32'
@@ -30,16 +39,20 @@ const CLIENTS = {
     },
     entry: server => server,
   },
+  // Cursor reads global MCP servers from ~/.cursor/mcp.json on macOS, Linux, and Windows.
+  cursor: {
+    id: 'cursor',
+    name: 'Cursor',
+    mode: 'jsonFile',
+    file: ({ join, home }) => join(home, '.cursor', 'mcp.json'),
+    entry: server => server,
+  },
 };
 
-function clientOf(id) {
-  if (typeof id !== 'string' || !Object.hasOwn(CLIENTS, id)) throw fail('client', 'Unknown client', 400);
-  return CLIENTS[id];
-}
-
-export function mcpConfigPath(id, { home, env = process.env, platform = process.platform }) {
+function jsonFilePath(client, { home, env = process.env, platform = process.platform }) {
+  if (typeof client.file !== 'function') throw fail('mode', `${client.id} has no JSON settings file`, 400);
   const { join, isAbsolute } = platform === 'win32' ? path.win32 : path.posix;
-  return clientOf(id).file({ join, isAbsolute, home, env, platform });
+  return client.file({ join, isAbsolute, home, env, platform });
 }
 
 // macOS runs a quarantined app from a random read-only copy, and the disk image (mounted as Bragi, with or without the
@@ -90,23 +103,18 @@ function stateIn(data, wanted) {
   return same ? 'current' : 'outdated';
 }
 
-async function clientStatus(id, options) {
-  const file = mcpConfigPath(id, options);
-  const wanted = clientOf(id).entry(serverOf(options.launch));
-  try { return { id, path: file, state: stateIn((await readConfig(file)).data, wanted) }; }
-  catch (error) { if (!error.code) throw error; return { id, path: file, state: 'error', code: error.code }; }
-}
-
-/** Where each client stands. Reads only: no file or folder is created. */
-export async function mcpStatus(options) {
-  return { clients: await Promise.all(Object.keys(CLIENTS).map(id => clientStatus(id, options))), entry: serverOf(options.launch), blocked: options.launch.blocked };
+async function jsonFileStatus(client, options) {
+  const file = jsonFilePath(client, options);
+  const wanted = client.entry(serverOf(options.launch));
+  try { return { id: client.id, name: client.name, mode: 'jsonFile', path: file, state: stateIn((await readConfig(file)).data, wanted) }; }
+  catch (error) { if (!error.code) throw error; return { id: client.id, name: client.name, mode: 'jsonFile', path: file, state: 'error', code: error.code }; }
 }
 
 // Reads the file, lets `plan` say what it should become (null: nothing to change), and writes that. The settings can be
 // in use (Claude Code rewrites its own while it runs), so a file that changed between the read and the rename is read
 // again. `beforeCommit` is a test's way into that moment.
-async function change(id, { beforeCommit, ...options }, plan) {
-  const file = mcpConfigPath(id, options);
+async function change(client, { beforeCommit, ...options }, plan) {
+  const file = jsonFilePath(client, options);
   for (let attempt = 1; ; attempt++) {
     const { target, raw, mode, data } = await readConfig(file);
     const next = plan(data);
@@ -126,27 +134,95 @@ async function change(id, { beforeCommit, ...options }, plan) {
       throw fail('write', `Cannot write ${file}: ${error.message}`, 500);
     }
   }
-  return clientStatus(id, options);
+  return jsonFileStatus(client, options);
 }
 
-/** Adds or updates mcpServers.bragi for one client. Pressing again converges: an up-to-date file is not rewritten. */
-export async function mcpRegister(id, options) {
-  const client = clientOf(id);
-  const { launch } = options;
-  if (launch.blocked) throw fail(launch.blocked, launch.blocked === 'temporary' ? 'Move Bragi to the Applications folder first' : 'The MCP server is missing from this build');
-  const wanted = client.entry(serverOf(launch));
-  return change(id, options, data => (stateIn(data, wanted) === 'current' ? null : { ...data, mcpServers: { ...data.mcpServers, [NAME]: wanted } }));
+async function jsonFileRegister(client, options) {
+  const wanted = client.entry(serverOf(options.launch));
+  return change(client, options, data => (stateIn(data, wanted) === 'current' ? null : { ...data, mcpServers: { ...data.mcpServers, [NAME]: wanted } }));
 }
 
-/**
- * Takes mcpServers.bragi out of one client's settings and leaves every other entry as it was. A client that never had
- * Bragi, or has no file yet, is left alone: nothing is created. It works from a build whose server is missing too.
- */
-export async function mcpUnregister(id, options) {
-  clientOf(id);
-  return change(id, options, data => {
+async function jsonFileUnregister(client, options) {
+  return change(client, options, data => {
     if (data.mcpServers?.[NAME] === undefined) return null;
     const { [NAME]: _gone, ...rest } = data.mcpServers;
     return { ...data, mcpServers: rest };
   });
 }
+
+async function ownCliStatus(client, options) {
+  try {
+    const seen = await client.status(options);
+    return { ...seen, id: client.id, name: client.name, mode: 'ownCli' };
+  } catch (error) {
+    if (!error.code) throw error;
+    return { id: client.id, name: client.name, mode: 'ownCli', state: 'error', code: error.code };
+  }
+}
+
+const MODES = {
+  jsonFile: {
+    available: () => true,
+    status: jsonFileStatus,
+    register: jsonFileRegister,
+    unregister: jsonFileUnregister,
+  },
+  ownCli: {
+    available: async (client, options) => (typeof client.available === 'function' ? Boolean(await client.available(options)) : true),
+    status: ownCliStatus,
+    register: async (client, options) => {
+      await client.register(serverOf(options.launch), options);
+      return ownCliStatus(client, options);
+    },
+    unregister: async (client, options) => {
+      await client.unregister(options);
+      return ownCliStatus(client, options);
+    },
+  },
+};
+
+export function createMcpRegistrar(registry = CLIENTS) {
+  const clientOf = id => {
+    if (typeof id !== 'string' || !Object.hasOwn(registry, id)) throw fail('client', 'Unknown client', 400);
+    return registry[id];
+  };
+  const modeOf = client => {
+    if (!Object.hasOwn(MODES, client.mode)) throw new Error(`Unsupported MCP registration mode: ${client.mode}`);
+    return MODES[client.mode];
+  };
+  return {
+    clients: () => Object.values(registry).map(({ id, name, mode }) => ({ id, name, mode })),
+    configPath: (id, options) => jsonFilePath(clientOf(id), options),
+    /** Where each available client stands. Reads only: no file or folder is created. */
+    status: async options => {
+      const visible = (await Promise.all(Object.values(registry).map(async client => ((await modeOf(client).available(client, options)) ? client : null)))).filter(Boolean);
+      return { clients: await Promise.all(visible.map(client => modeOf(client).status(client, options))), entry: serverOf(options.launch), blocked: options.launch.blocked };
+    },
+    /** Adds or updates Bragi's MCP server for one client. Pressing again converges: an up-to-date file is not rewritten. */
+    register: async (id, options) => {
+      const client = clientOf(id);
+      const { launch } = options;
+      if (launch.blocked) throw fail(launch.blocked, launch.blocked === 'temporary' ? 'Move Bragi to the Applications folder first' : 'The MCP server is missing from this build');
+      const mode = modeOf(client);
+      if (!(await mode.available(client, options))) throw fail('unavailable', `${client.name} is not available`);
+      return mode.register(client, options);
+    },
+    /**
+     * Takes Bragi's MCP server out of one client's settings and leaves every other entry as it was. A client that never
+     * had Bragi, or has no file yet, is left alone: nothing is created. It works from a build whose server is missing too.
+     */
+    unregister: async (id, options) => {
+      const client = clientOf(id);
+      const mode = modeOf(client);
+      if (!(await mode.available(client, options))) throw fail('unavailable', `${client.name} is not available`);
+      return mode.unregister(client, options);
+    },
+  };
+}
+
+const defaultRegistrar = createMcpRegistrar(CLIENTS);
+export const mcpClients = () => defaultRegistrar.clients();
+export const mcpConfigPath = (id, options) => defaultRegistrar.configPath(id, options);
+export const mcpStatus = options => defaultRegistrar.status(options);
+export const mcpRegister = (id, options) => defaultRegistrar.register(id, options);
+export const mcpUnregister = (id, options) => defaultRegistrar.unregister(id, options);

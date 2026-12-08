@@ -81,6 +81,15 @@ for (const lang of ['ja', 'en'] as const) {
       await other.getByRole('button', { name: d['connect.register'] }).click();
       await expect(other.getByRole('status')).toHaveText(d['connect.done.claude-desktop']);
 
+      const cursor = page.locator('li[data-client="cursor"]');
+      await expect(cursor).toContainText('Cursor');
+      await cursor.getByRole('button', { name: d['connect.register'] }).click();
+      await expect(cursor).toHaveAttribute('data-state', 'current');
+      await expect(cursor.getByRole('status')).toHaveText(d['connect.done.cursor']);
+      const cursorSaved = JSON.parse(await readFile(path.join(home, '.cursor', 'mcp.json'), 'utf8'));
+      expect(cursorSaved.mcpServers.bragi.command).toBe(saved.mcpServers.bragi.command);
+      expect(cursorSaved.mcpServers.bragi.args).toEqual(saved.mcpServers.bragi.args);
+
       const { results: [listed] } = await callMcp(saved.mcpServers.bragi, [['tools/call', { name: 'list_drafts', arguments: {} }]], { baseEnv: env });
       const slug = /"slug": "([^"]+)"/.exec(listed.content[0].text)![1];
       const { results: [context] } = await callMcp(saved.mcpServers.bragi, [['tools/call', { name: 'get_context', arguments: { slug } }]], { baseEnv: env });
@@ -247,7 +256,7 @@ for (const lang of ['ja', 'en'] as const) {
       await desktop();
       await page.goto(`${origin}/?lang=${lang}`);
       await page.getByRole('link', { name: d['shell.tab.settings'] }).click();
-      await expect(page.locator('li[data-client]')).toHaveCount(2);
+      await expect(page.locator('li[data-client]')).toHaveCount(3);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       const boxes = (selector: string) => page.locator(selector).evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
       for (const box of [...await boxes('li[data-client] button'), ...await boxes('.shell-tabs a')]) {
@@ -260,6 +269,30 @@ for (const lang of ['ja', 'en'] as const) {
         const a = tabs[i], b = tabs[j];
         expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(true);
       }
+    });
+
+    test('renders and registers a client added by the server registry without UI changes', async ({ page }) => {
+      await desktop();
+      await page.route('**/api/mcp', async route => {
+        const response = await route.fetch(), body = await response.json();
+        body.clients.push({ id: 'codex', name: 'Codex', mode: 'ownCli', state: 'absent' });
+        await route.fulfill({ response, json: body });
+      });
+      await page.route('**/api/mcp/register', async route => {
+        const body = route.request().postDataJSON();
+        if (body?.client === 'codex') {
+          await route.fulfill({ status: 200, json: { id: 'codex', name: 'Codex', mode: 'ownCli', state: 'current' } });
+          return;
+        }
+        await route.continue();
+      });
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const codex = page.locator('li[data-client="codex"]');
+      await expect(codex).toContainText('Codex');
+      await expect(codex).toHaveAttribute('data-state', 'absent');
+      await codex.getByRole('button', { name: d['connect.register'] }).click();
+      await expect(codex).toHaveAttribute('data-state', 'current');
+      await expect(codex.getByRole('status')).toHaveText(d['connect.done.generic'].replace('{name}', 'Codex'));
     });
 
     test('server mode shows no entry point and refuses the API', async ({ page }) => {

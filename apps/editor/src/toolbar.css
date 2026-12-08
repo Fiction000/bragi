@@ -34,6 +34,7 @@
   padding: 0 var(--space-2);
   font: var(--text-sm) var(--font-sans);
   white-space: nowrap;
+  transition-property: none;
 }
 
 .writer-selection-tools button:disabled {

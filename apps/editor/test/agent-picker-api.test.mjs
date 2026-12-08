@@ -186,9 +186,10 @@ test('registry.probe checks the key entered against the API, and says only the k
   } finally { await new Promise(resolve => api.close(resolve)); }
 });
 
+// On Windows a missing .exe is started directly (a .cmd goes through cmd.exe, which claude-cli.mjs sorts by its exit code).
 test('registry.probe: a CLI that is not there is not_installed; a provider with no card is unsupported', async () => {
   await withHome(async home => {
-    await assert.rejects(registry.probe({ id: 'claude-cli', bin: path.join(home, 'none', 'claude') }, { PATH: '' }), error => error.kind === 'not_installed');
+    await assert.rejects(registry.probe({ id: 'claude-cli', bin: path.join(home, 'none', process.platform === 'win32' ? 'claude.exe' : 'claude') }, { PATH: '' }), error => error.kind === 'not_installed');
     await assert.rejects(registry.probe({ id: 'hermes-runs' }, {}), error => error.kind === 'unsupported');
   });
 });

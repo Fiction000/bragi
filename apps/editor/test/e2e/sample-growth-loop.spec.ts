@@ -12,6 +12,9 @@ import en from '../../src/locales/en.ts';
 const RULE = '機能の説明は、押すボタンの名前から書きはじめる。';
 
 const FAKE = `import { appendFileSync, existsSync } from 'node:fs';
+// The connection check Bragi makes before it saves the choice: installed, and signed in.
+if (process.argv.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+if (process.argv[2] === 'auth') { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }
 // Bragi starts the CLI with an allow-listed environment only, so the fake finds its files beside itself.
 const here = (name) => new URL('../' + name, import.meta.url).pathname.replace(/^\\/([A-Za-z]:)/, '$1');
 let input = '';

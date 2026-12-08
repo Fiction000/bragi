@@ -44,9 +44,7 @@ export async function agentOptions({ env = process.env, secrets = defaultSecrets
 
 /** `keychain`: a key entered here is kept across restarts (the Keychain, or safeStorage on Windows and Linux). */
 export async function setupFacts({ env = process.env, secrets = defaultSecrets(), lookup = {} } = {}) {
-  const agents = await agentOptions({ env, secrets, lookup, paths: true });
-  const claude = agents.find(a => a.id === 'claude-cli');
-  return { home: os.homedir(), claude: claude?.bin ?? null, keychain: await secrets.canPersist(), hasKey: await hasAnthropicKey(env, secrets), agents };
+  return { home: os.homedir(), keychain: await secrets.canPersist(), agents: await agentOptions({ env, secrets, lookup, paths: true }) };
 }
 
 const GONE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);

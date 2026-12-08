@@ -1,0 +1,9 @@
+/* The agent cards themselves keep each screen's own quiet card (setup.css, settings.css). This file holds only what the
+   picker adds: the line that says a choice is being checked with the agent before it is saved (probe), which can take a
+   few seconds for a CLI. No rule here draws a border or a band on a card. */
+.agent-picker-checking {
+  margin: var(--space-3) 0 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.6 var(--font-sans);
+  overflow-wrap: anywhere;
+}

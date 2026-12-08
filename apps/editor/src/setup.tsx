@@ -48,7 +48,9 @@ function Radio({ checked, disabled }: { checked: boolean; disabled?: boolean }) 
 
 // First launch: where you write, which part of it is an article, which agent. Nothing else is asked.
 // With `rescope` it is only the middle step, for the folder already chosen, and it saves the range back.
-export default function Setup({ onDone, rescope, onCancel }: { onDone: () => void; rescope?: Scope; onCancel?: () => void }) {
+// With `relocate` (Settings → open another place) it is the first two steps: the agent is not asked again, and nothing is written
+// until the last press. `onDone` is then told the name of the place left.
+export default function Setup({ onDone, rescope, relocate = false, onCancel }: { onDone: (left?: string) => void; rescope?: Scope; relocate?: boolean; onCancel?: () => void }) {
   const [facts, setFacts] = useState<Facts>();
   const [step, setStep] = useState<Step>(rescope ? 'scope' : 'where');
   const [kind, setKind] = useState<Kind>(rescope ? (rescope.kind === 'sample' ? 'folder' : rescope.kind) : 'obsidian');
@@ -102,11 +104,11 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     setSel(rescope && rescope.kind === k ? rescope.folders : k === 'github' ? found.suggested.github : []);
   }, [rescope]);
   const inspect = useCallback(async (path?: string): Promise<Inspect> => {
-    const r = await fetch(`/api/setup/inspect${path ? `?folder=${encodeURIComponent(path)}` : ''}`);
+    const r = await fetch(`/api/setup/inspect${path ? `?folder=${encodeURIComponent(path)}${relocate ? '&location=1' : ''}` : ''}`);
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(reason(body, r.status));
     return body;
-  }, []);
+  }, [relocate]);
   // Rescope: the folder is the one already chosen, so there is nothing to ask for.
   useEffect(() => {
     if (!rescope) return;
@@ -134,7 +136,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     if (scope.folders.length === 0) { setCounted({ key: previewKey, preview: { count: 0, titles: [], limits: { files: false, deeper: false } } }); return; }
     let live = true;
     const timer = setTimeout(() => {
-      post('/api/setup/preview', { folder: info!.root, scope })
+      post('/api/setup/preview', { folder: info!.root, scope, ...(relocate ? { location: true } : {}) })
         .then(p => { if (live) setCounted({ key: previewKey, preview: p }); })
         .catch(e => { if (live) setCounted({ key: previewKey, error: (e as Error).message }); });
     }, 120);
@@ -166,11 +168,11 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     } catch (e) { if (mine === turn.current) setError((e as Error).message); }
     finally { if (mine === turn.current) hold(false); }
   };
-  const goSample = () => { if (busyRef.current) return; setSample(true); setInfo(undefined); setError(''); setStep('agent'); };
+  const goSample = () => { if (busyRef.current) return; if (relocate) return void openPlace(true); setSample(true); setInfo(undefined); setError(''); setStep('agent'); };
   const back = () => {
     if (busyRef.current) return;
     setError('');
-    if (rescope) return onCancel?.();
+    if (rescope || (relocate && step === 'where')) return onCancel?.();
     setStep(step === 'agent' && !sample ? 'scope' : 'where');
   };
   const submit = async () => {
@@ -182,6 +184,15 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
         agent, apiKey: agent === 'anthropic' ? apiKey.trim() || undefined : undefined, lang: getLang(),
       });
       onDone();
+    } catch (e) { setError((e as Error).message); hold(false); }
+  };
+  // Opening another place: the one write of that flow. A refusal keeps the screen, and the place and settings as they were.
+  const openPlace = async (asSample: boolean) => {
+    if (busyRef.current) return;
+    hold(true); setError('');
+    try {
+      const done = await post('/api/setup/location', asSample ? { sample: true, lang: getLang() } : { folder: info!.root, ...(scope ? { scope } : {}), lang: getLang() });
+      onDone(done.previous);
     } catch (e) { setError((e as Error).message); hold(false); }
   };
   const saveScope = async () => {
@@ -214,7 +225,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
   let primary: { label: string; disabled: boolean; run: () => void };
   if (step === 'where') primary = { label: t('setup.next'), disabled: busy || !picked || (!canPick && folder.trim() === ''), run: () => void chooseAndInspect(kind) };
   else if (step === 'scope') {
-    primary = { label: rescope ? t('setup.rescope.save') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : (setError(''), setChosenCount(count), setStep('agent'))) };
+    primary = { label: rescope ? t('setup.rescope.save') : relocate ? t('setup.relocate.open') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : relocate ? void openPlace(false) : (setError(''), setChosenCount(count), setStep('agent'))) };
   } else {
     const needsKey = agent === 'anthropic' && !facts.hasKey;
     primary = { label: t('setup.start'), disabled: busy || (agent === 'claude' ? !facts.claude : needsKey && apiKey.trim() === ''), run: () => void submit() };
@@ -251,18 +262,18 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     <div className="setup-pane">
     <header className="setup-top">
       <BrandWordmark className="setup-brand" />
-      {!rescope && <span className="setup-stepof">{t('setup.stepOf', { n: stepIndex + 1 })}<strong>{t(`setup.step.${step}` as MessageKey)}</strong></span>}
-      {!rescope && <div className="setup-progress" aria-hidden="true">{STEPS.map((s, i) => <span key={s} className={i <= stepIndex ? 'on' : ''} />)}</div>}
-      {!rescope && <nav aria-label={t('setup.steps')} ref={steps}><ol>{STEPS.map((s, i) => <li key={s} aria-current={i === stepIndex ? 'step' : undefined} className={i === stepIndex ? 'now' : i < stepIndex ? 'done' : ''}>
+      {!rescope && !relocate && <span className="setup-stepof">{t('setup.stepOf', { n: stepIndex + 1 })}<strong>{t(`setup.step.${step}` as MessageKey)}</strong></span>}
+      {!rescope && !relocate && <div className="setup-progress" aria-hidden="true">{STEPS.map((s, i) => <span key={s} className={i <= stepIndex ? 'on' : ''} />)}</div>}
+      {!rescope && !relocate && <nav aria-label={t('setup.steps')} ref={steps}><ol>{STEPS.map((s, i) => <li key={s} aria-current={i === stepIndex ? 'step' : undefined} className={i === stepIndex ? 'now' : i < stepIndex ? 'done' : ''}>
         {i > 0 && <span className="setup-sep" aria-hidden="true">›</span>}<span className="setup-step" data-indicator-on={i === stepIndex || undefined}>{i < stepIndex ? '✓' : i + 1} {t(`setup.step.${s}` as MessageKey)}</span></li>)}</ol><span className="slide-indicator is-underline setup-step-indicator" aria-hidden="true" /></nav>}
     </header>
     <main className="setup-body">
       <div key={step} className={`setup-step-pane is-${moved.dir}`}>
       {step === 'where' && <>
         <BrandEmblem className="setup-body-emblem" size={64} tone="ink" />
-        <h1>{t('setup.where.title')}</h1>
-        <p className="setup-sub">{t('setup.where.sub')}</p>
-        {!rescope && (facts.missingFolder || facts.settingsReset) && <p className="setup-recovery" role="status">
+        <h1>{t(relocate ? 'setup.relocate.title' : 'setup.where.title')}</h1>
+        <p className="setup-sub">{t(relocate ? 'setup.relocate.sub' : 'setup.where.sub')}</p>
+        {!rescope && !relocate && (facts.missingFolder || facts.settingsReset) && <p className="setup-recovery" role="status">
           {facts.missingFolder ? t(`setup.missing.${facts.missingFolder.reason}` as MessageKey, { name: facts.missingFolder.name }) : t('setup.settingsReset')}
         </p>}
         <button type="button" className="setup-sample-card" onClick={goSample} disabled={busy}>
@@ -346,9 +357,9 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
       </div>
       {shownError && <div className="setup-error-row"><p role="alert" className="setup-error">{shownError}</p>{current?.error && !error && <button type="button" className="setup-link small" disabled={busy} onClick={retryPreview}>{t('action.retry')}</button>}</div>}
     </main>
-    {(step !== 'where' || rescope) && <footer className="setup-foot">
+    {(step !== 'where' || rescope || relocate) && <footer className="setup-foot">
       <button type="button" className="setup-back" onClick={back} disabled={busy}>‹ {t('setup.back')}</button>
-      <div className="setup-foot-body"><div className="setup-foot-note" aria-live="polite">{footNote()}</div><button type="button" className="setup-go" disabled={primary.disabled} onClick={primary.run}>{primary.label}</button></div>
+      <div className="setup-foot-body"><div className="setup-foot-note" aria-live="polite">{footNote()}</div>{step !== 'where' && <button type="button" className="setup-go" disabled={primary.disabled} onClick={primary.run}>{primary.label}</button>}</div>
     </footer>}
     </div>
   </div>;

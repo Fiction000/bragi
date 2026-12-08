@@ -1,12 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { agentFromEnv, hermesApiConfig, proxyRunsEvents } from './agent.mjs';
+import { resolveAgent } from './providers/registry.mjs';
 import { withJudgments } from './brief.mjs';
 import { withArticleTitle } from './src/provenance.mjs';
 import { runFailure } from './providers/errors.mjs';
-
-export { hermesApiConfig, proxyRunsEvents as proxyAgentEvents };
 
 /** The section prompt every agent receives: the instruction, then the fixed section identity and its text. */
 export const reviewInput = (instruction, section) => `${instruction}\n\n対象節 ${section.heading}\nsection_id=${section.section_id}\nsection_sha=${section.section_sha}\n\n${section.content}`;
@@ -226,7 +224,7 @@ export function sessionIdFor(runId, targetId, section) { return sha(`${runId}\0$
 
 export async function handleReviewApi({ req, res, apiPath, runDir, targets, currentDraft, saveDraft, readBody, send, slug, proposalOptions, activity = null, briefFor = async () => ({ count: 0, text: '' }) }) {
   if (!apiPath.startsWith('/api/reviews')) return false;
-  const agent = agentFromEnv();
+  const agent = resolveAgent();
   if (req.method === 'GET' && apiPath === '/api/reviews/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
   if (!agent) return send(res, 503, { error: 'Agent API is not configured' });
   const targetId = new URL(req.url, `http://${req.headers.host}`).searchParams.get('target') || '';
@@ -374,14 +372,18 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     let discarded = 0;
     const noteDiscarded = () => { for (let i = 0; i < discarded; i++) activity?.record('finding_discard'); };
     if (body.discardAll === true) {
+      let running = null;
       session = await updateReviewSession(runDir, targetId, id, latest => {
         discarded = 0;
+        // A review thrown away while the agent still works on it is stopped, not left to run out its time.
+        running = latest.runId && !latest.result && !['failed', 'cancelled', 'interrupted', 'discarded'].includes(latest.status) ? latest.runId : null;
         latest.status = 'discarded';
         const open = (latest.result?.findings ?? []).filter(item => !latest.decisions.some(decision => decision.findingId === item.finding_id));
         latest.decisions.push(...open.map(item => ({ findingId: item.finding_id, action: 'discarded', bulk: true, at: new Date().toISOString() })));
         discarded = open.length;
         return latest;
       });
+      if (running) await agent.cancel(running).catch(() => {});
       noteDiscarded();
       return send(res, 200, session);
     }

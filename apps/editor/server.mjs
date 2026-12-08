@@ -17,9 +17,10 @@ import { commitFile, gitStatusSummary, pushCurrentBranch, pushRefusal, pushState
 import { FrontmatterError, frontRevision, inferWorkspaceSchema, parseFrontmatter, patchFrontmatter, splitFrontmatter } from './frontmatter.mjs';
 import { listScoped } from './scope.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
-import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, applyWorkspace, distillForAgent, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
+import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, applyWorkspace, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
 import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
-import { distillFromEnv, hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
+import { resolveDistill } from './providers/registry.mjs';
+import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
@@ -579,9 +580,12 @@ function exampleRequest(body) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill = distillFromEnv(), plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
+  // distill: undefined -> the chosen agent, read at each finish so a change in Settings applies at once; null -> none.
+  const distiller = () => (distill === undefined ? resolveDistill(setup?.env ?? process.env) : distill);
+  const judgmentsOptions = (agent = draftsRoot && ledgerDir ? distiller() : null) => (agent ? { draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), agent, activity: activityLog } : null);
   if (webhookUrl) webhookUrl = validateWebhookUrl(webhookUrl);
   const webhookEnabled = Boolean(webhookUrl && typeof webhookSecret === 'string' && webhookSecret.trim());
   const runDir = runPath ? await fs.realpath(path.resolve(runPath)) : null;
@@ -605,7 +609,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     briefFor: target => judgmentBrief(ledgerDir, { draft: slugOf(runDir), medium: target.medium ?? null }).catch(() => ({ count: 0, text: '' })),
     examples: () => Boolean(dashboard && ledgerDir),
     frontmatterSchema: () => frontmatterSchema(runDir),
-    judgments: draftsRoot && ledgerDir && distill ? { draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), agent: distill, activity: activityLog } : null,
+    judgments: judgmentsOptions(),
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
   const keyed = new Map();
@@ -783,7 +787,6 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           draftsRoot = path.join(done.root, done.settings.drafts);
           ledgerDir = path.join(done.root, done.settings.ledger);
           proposalsDir = path.join(done.root, done.settings.proposals);
-          distill = distillForAgent();
           await syncWorkspace(plainRoot, scope);
           runsCache = { at: 0, runs: [] };
           dashboard = true;
@@ -827,7 +830,6 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           // The same queue as the range: both rewrite the one settings file.
           return await serializeScope(async () => {
             const done = await (setup.applyAgent ?? applyAgent)({ configFile: setup.configFile, agent: body?.agent, apiKey: body?.apiKey, store: setup.storeKey, ...agentOptions });
-            distill = distillForAgent(env);
             return response(res, 200, done);
           });
         } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
@@ -1046,7 +1048,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const unsupported = settings.provider && !chosen.agent ? [`provider ${JSON.stringify(settings.provider.id)} is not supported by this version, so no agent is chosen`] : [];
       for (const warning of [...settings.warnings, ...unsupported]) process.stdout.write(`settings: ${warning}\n`);
       applyAgentSettings(settings);
-      const common = { port, github: null, taskNotesDir: null, setup: { configFile }, distill: distillForAgent(), activityLog, settingsReset };
+      const common = { port, github: null, taskNotesDir: null, setup: { configFile }, activityLog, settingsReset };
       // A saved folder that is gone leaves the settings file as it is: a drive mounted again opens as before on the next start.
       const missingFolder = settings.vault ? await savedFolderProblem(settings.vault) : null;
       return settings.vault && !missingFolder

@@ -11,8 +11,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
-import { anthropicComplete, oneShotProvider } from '../agent.mjs';
-import { claudeCliAgent } from '../judgments.mjs';
+import { anthropicComplete, probeAnthropic } from '../providers/adapters/anthropic-messages.mjs';
+import { probeRunsServer } from '../providers/adapters/hermes-runs.mjs';
+import { oneShotProvider } from '../providers/runs.mjs';
+import { claudeCliAgent, probeClaudeCli } from '../providers/adapters/claude-cli.mjs';
 import { applyAgent } from '../setup.mjs';
 import { createActivityLog } from '../activity.mjs';
 
@@ -201,6 +203,16 @@ test('canary: no failure path leaks a key or an agent\'s own words into files, r
       const done = await until(() => agent.get(runId), run => run.status !== 'running', `${name} timeout`);
       bodies.push(json(done));
       codes.add(done.errorCode);
+    }
+
+    // The connection checks fail the same way: a ProviderError, with nothing the other side said.
+    services.state.anthropic = '401'; services.state.hermes = '401';
+    await cli.setMode('exit');
+    for (const probe of [() => probeAnthropic({ apiKey: CANARY, baseUrl: services.anthropicUrl }), () => probeRunsServer({ base: services.hermesUrl, key: CANARY }), () => probeClaudeCli({ command: cli.bin, env: { ...process.env, BRAGI_ANTHROPIC_API_KEY: CANARY } })]) {
+      const error = await probe().then(() => assert.fail('the probe should fail'), e => e);
+      assert.equal(error.name, 'ProviderError');
+      bodies.push(json({ message: error.message, stack: error.stack, ...error }));
+      codes.add(error.kind);
     }
   } finally {
     Object.assign(console, consoleSaved);

@@ -7,8 +7,9 @@ import path from 'node:path';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { checkScope, folderTree, hasObsidian, listScoped, MAX_FILES, obsidianFolders, suggestedFolders } from './scope.mjs';
 import { detectGit, excludeBragi } from './git.mjs';
-import { claudeCliAgent } from './judgments.mjs';
-import { anthropicComplete, keychainAnthropicKey, KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE } from './agent.mjs';
+import { keychainAnthropicKey, KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE } from './providers/adapters/anthropic-messages.mjs';
+import { descriptorFor } from './providers/descriptors.mjs';
+import { findCli } from './providers/registry.mjs';
 import { listMarkdown, STATE_DIR, titleFor } from './plain.mjs';
 import { publicWorkspace, recentWorkspaces, rememberWorkspace } from './workspaces.mjs';
 import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
@@ -16,17 +17,8 @@ import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings
 export const AGENTS = ['claude', 'anthropic'];
 const LAYOUT = { drafts: `${STATE_DIR}/runs`, ledger: `${STATE_DIR}/ledger`, proposals: `${STATE_DIR}/proposals` };
 
-// A Finder-launched app gets a bare PATH, so the usual install places are tried as well.
-const SYSTEM_DIRS = process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin'];
-export async function findClaude({ env = process.env, home = os.homedir(), systemDirs = SYSTEM_DIRS } = {}) {
-  const dirs = [...(env.PATH ?? '').split(path.delimiter).filter(Boolean), path.join(home, '.local', 'bin'), path.join(home, '.claude', 'local'), ...systemDirs];
-  const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
-  for (const dir of dirs) for (const name of names) {
-    const file = path.join(dir, name);
-    try { await fs.access(file, constants.X_OK); if ((await fs.stat(file)).isFile()) return file; } catch { /* next */ }
-  }
-  return null;
-}
+/** Claude Code on PATH or in the usual install places a Finder-launched app does not have on PATH, or null. */
+export const findClaude = options => findCli(descriptorFor('claude-cli'), options);
 
 export async function setupFacts({ env = process.env } = {}) {
   return { home: os.homedir(), claude: await findClaude({ env }), keychain: process.platform === 'darwin', hasKey: Boolean(env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey()) };
@@ -329,15 +321,4 @@ export function applyAgentSettings(settings, env = process.env, { override = fal
     env.BRAGI_AGENT_MODEL = saved.model;
     modelFromFile.set(env, saved.model);
   }
-}
-
-/** Judgment candidates come from the same agent the writer chose, unless BRAGI_DISTILL says otherwise. */
-export function distillForAgent(env = process.env) {
-  if (env.BRAGI_DISTILL === 'claude') return claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '', env });
-  if (env.BRAGI_AGENT === 'claude') return claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '', env });
-  if (env.BRAGI_AGENT === 'anthropic') {
-    const apiKey = env.BRAGI_ANTHROPIC_API_KEY || keychainAnthropicKey();
-    return apiKey ? anthropicComplete({ apiKey, model: env.BRAGI_DISTILL_MODEL || env.BRAGI_AGENT_MODEL || undefined, baseUrl: env.BRAGI_ANTHROPIC_BASE_URL || undefined }) : null;
-  }
-  return null;
 }

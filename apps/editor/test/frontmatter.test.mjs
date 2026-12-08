@@ -191,6 +191,25 @@ test('an empty value takes the kind the workspace uses for that key and is writt
   assert.equal(patchFrontmatter(front, { set: { tags: [], note: '' } }), front);
 });
 
+test('a key that is not a scalar stays read-only and never stands in for a key named "undefined"', () => {
+  for (const front of ['---\nundefined: c\n[1, 2]: a\n---\n', '---\n[1, 2]: a\nundefined: c\n---\n', '---\n{a: 1}: b\nundefined: c\n? [x]\n: d\n---\n']) {
+    const keys = parseFrontmatter(front).fields;
+    assert.deepEqual(keys.filter(f => f.editable).map(f => f.key), ['undefined']);
+    const edited = patchFrontmatter(front, { set: { undefined: 'y' } });
+    assert.equal(edited, front.replace('undefined: c', 'undefined: y'));
+    assert.equal(patchFrontmatter(front, { remove: ['undefined'] }), front.replace('undefined: c\n', ''));
+  }
+});
+
+test('a boolean keeps the line around it, alone, indented, commented and before a blank line', () => {
+  for (const [inner, out] of [
+    ['draft: true\n', 'draft: false\n'],
+    ['draft:\n  true\nx: 1\n', 'draft:\n  false\nx: 1\n'],
+    ['draft: true # c\n', 'draft: false # c\n'],
+    ['draft: True\n\n# c\n', 'draft: false\n\n# c\n'],
+  ]) assert.equal(patchFrontmatter(`---\n${inner}---\n`, { set: { draft: false } }), `---\n${out}---\n`);
+});
+
 test('workspace inference counts keys, their usual kind, and the list values used most', async () => {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-fm-infer-')));
   try {

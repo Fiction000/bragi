@@ -40,6 +40,7 @@ test.beforeEach(async () => {
   await writeFile(path.join(root, 'bare.md'), '# 素の記事\n\n本文だけ。\n');
   await writeFile(path.join(root, 'other.md'), '---\ntitle: 別の記事\ntopics: [river, city, evening]\npublished: true\ndraft: false\ndescription: 説明\n---\n\n本文\n');
   await writeFile(path.join(root, 'third.md'), '---\ntitle: 三つ目\ntopics: [river]\ndescription: もう一つ\n---\n\n本文\n');
+  await writeFile(path.join(root, 'empty.md'), '---\ntitle: 空の項目\ntopics:\ndraft:\n---\n\n本文\n');
   server = await createEditorServer({ port: 0, github: null, taskNotesDir: null, distill: null, draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root });
   origin = `http://127.0.0.1:${server.address().port}`;
 });
@@ -358,4 +359,86 @@ test('a date can be cleared, as the server allows', async ({ page }) => {
   await openDrawer(page);
   await saved(page, () => rowOf(page, 'date').locator('input[type=date]').fill(''));
   expect(await frontOf('post.md')).toMatch(/\ndate: (""|''|)\n/);
+});
+
+// Round 3: what the merge gate found on a198260. Each test fails on a198260.
+test('empty fields take the kind the other articles use once the drawer is opened, and are written as that kind', async ({ page }) => {
+  await page.goto(editorUrl('empty.md'));
+  await openDrawer(page);
+  const tags = rowOf(page, 'topics').locator('.fm-tag-input');
+  await expect(tags).toBeVisible();
+  await expect(rowOf(page, 'draft').getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+  await tags.fill('よる');
+  await saved(page, () => tags.press('Enter'));
+  await saved(page, () => rowOf(page, 'draft').getByRole('switch').click());
+  await expect(rowOf(page, 'topics').locator('.fm-tag')).toHaveText(['よる×']);
+  await expect(rowOf(page, 'draft').getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+  expect(await frontOf('empty.md')).toBe('---\ntitle: 空の項目\ntopics: [よる]\ndraft: true');
+});
+
+test('an add or a remove whose write failed stops the finish and is sent again by the retry and by the next finish', async ({ page }) => {
+  const finishes: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/finish')) finishes.push(r.url()); });
+  await page.goto(editorUrl('post.md'));
+  await openDrawer(page);
+  await failWrites(page);
+  const fm = drawer(page);
+  await fm.getByRole('button', { name: '項目を足す' }).click();
+  await fm.locator('.fm-suggest').getByRole('button', { name: 'description' }).click();
+  await expect(fm).toHaveAttribute('data-fm-state', 'failed');
+  await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await expect(fm).toHaveAttribute('data-fm-state', 'failed');
+  await page.waitForTimeout(800);
+  expect(finishes).toEqual([]);
+
+  await page.unroute(isWrite);
+  await saved(page, () => fm.getByRole('button', { name: '再試行' }).click());
+  await expect(rowOf(page, 'description').locator('input')).toHaveValue('');
+  expect(await frontOf('post.md')).toContain('description: ""');
+
+  await failWrites(page);
+  await rowOf(page, 'emoji').getByRole('button', { name: 'emoji を外す' }).click();
+  await expect(fm).toHaveAttribute('data-fm-state', 'failed');
+  await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await expect(fm).toHaveAttribute('data-fm-state', 'failed');
+  await page.waitForTimeout(800);
+  expect(finishes).toEqual([]);
+
+  await page.unroute(isWrite);
+  await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  expect(finishes).toHaveLength(1);
+  const written = await readFile(path.join(root, 'post.md'), 'utf8');
+  expect(written).not.toContain('emoji:');
+  expect(written).toContain('description: ""');
+});
+
+test('a write that fails after the drawer is closed shows its error, on the closed line and when the finish stops', async ({ page }) => {
+  const finishes: string[] = [];
+  page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/finish')) finishes.push(r.url()); });
+  await page.goto(editorUrl('post.md'));
+  await openDrawer(page);
+  await failWrites(page);
+  const fm = drawer(page);
+  const toggle = fm.locator('button.fm-toggle');
+  await rowOf(page, 'title').locator('input').fill('閉じる前の題');
+  await toggle.click();
+  await expect(fm).toHaveAttribute('data-fm-state', 'failed');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(fm.getByRole('button', { name: '再試行' })).toBeVisible();
+
+  // Closed again, the line itself says the write did not land.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(toggle).toContainText('保存できませんでした');
+
+  await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(fm.getByRole('button', { name: '再試行' })).toBeVisible();
+  await page.waitForTimeout(800);
+  expect(finishes).toEqual([]);
+
+  await page.unroute(isWrite);
+  await saved(page, () => fm.getByRole('button', { name: '再試行' }).click());
+  expect(await frontOf('post.md')).toContain('title: "閉じる前の題"');
 });

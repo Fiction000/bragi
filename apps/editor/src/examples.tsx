@@ -139,7 +139,7 @@ function ExampleCard({ e, titles, busy, onRetire, onRestore }: { e: Example; tit
     <footer className="example-meta">
       <span className="example-meta-scope">{scopeLabel(e, titles)}</span>
       {title && <span className="example-meta-source">{t('ledger.fromArticle', { title })}</span>}
-      <span className="example-meta-date">{e.status === 'retired' ? t('example.retiredOn', { date: e.retired_at ?? '' }) : e.decided_at}</span>
+      <span className="example-meta-date figures">{e.status === 'retired' ? t('example.retiredOn', { date: e.retired_at ?? '' }) : e.decided_at}</span>
       <span className="example-meta-actions">{e.status === 'retired'
         ? <button type="button" className="example-link" disabled={busy} onClick={onRestore}>{t('action.undo')}</button>
         : asking ? <span className="example-confirm" role="group" aria-label={t('example.retireAsk')}><span>{t('example.retireAsk')}</span>

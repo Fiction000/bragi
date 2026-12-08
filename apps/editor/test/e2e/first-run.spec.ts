@@ -11,13 +11,15 @@ import path from 'node:path';
 const RULE = '機能の説明は、押すボタンの名前から書きはじめる。';
 
 const FAKE = `import { appendFileSync, existsSync } from 'node:fs';
+// Bragi starts the CLI with an allow-listed environment only, so the fake finds its files beside itself.
+const here = (name) => new URL('../' + name, import.meta.url).pathname.replace(/^\\/([A-Za-z]:)/, '$1');
 let input = '';
 process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {
   // What the real CLI prints when it is installed but nobody has logged in.
-  if (existsSync(process.env.FAKE_LOGGED_OUT)) return void process.stdout.write(JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }));
-  if (existsSync(process.env.FAKE_OVERLOADED)) return void process.stdout.write(JSON.stringify({ is_error: true, result: 'API Error: 529 Overloaded. See /login docs elsewhere' }));
-  appendFileSync(process.env.FAKE_MODEL_LOG, JSON.stringify(input) + '\\n');
+  if (existsSync(here('logged-out'))) return void process.stdout.write(JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }));
+  if (existsSync(here('overloaded'))) return void process.stdout.write(JSON.stringify({ is_error: true, result: 'API Error: 529 Overloaded. See /login docs elsewhere' }));
+  appendFileSync(here('prompts.jsonl'), JSON.stringify(input) + '\\n');
   let result;
   const pair = input.match(/\\[(E\\d+)\\]/);
   if (pair) result = { candidates: [{ scope: 'global', kind: 'phrasing', rule: ${JSON.stringify(RULE)}, why: 'ボタン名を先に出していた。', evidence: [pair[1]] }], recurrence: [] };
@@ -44,7 +46,7 @@ test.beforeEach(async () => {
   await writeFile(path.join(bin, 'fake-claude.mjs'), FAKE);
   await writeFile(path.join(bin, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(bin, 'fake-claude.mjs')}" "$@"\n`);
   await chmod(path.join(bin, 'claude'), 0o755);
-  const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, TMPDIR: tmp, BRAGI_CONFIG: path.join(home, 'Library', 'Bragi', 'bragi.config.json'), FAKE_MODEL_LOG: log, FAKE_LOGGED_OUT: path.join(tmp, 'logged-out'), FAKE_OVERLOADED: path.join(tmp, 'overloaded') };
+  const env: NodeJS.ProcessEnv = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, HOME: home, TMPDIR: tmp, BRAGI_CONFIG: path.join(home, 'Library', 'Bragi', 'bragi.config.json') };
   server = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let errors = '';
   server.stderr!.on('data', d => { errors += d; });
@@ -139,14 +141,15 @@ test('Claude Code installed but not logged in: the review says to log in, not on
   await expect(page.getByRole('alert')).toContainText('ターミナルで claude を一度起動してログインしてから', { timeout: 15_000 });
 });
 
-test('any other failure shows the agent\'s own reason, even one that mentions /login', async ({ page }) => {
+test('an overloaded agent reads as a usage limit, never as the agent\'s own words, even ones that mention /login', async ({ page }) => {
   await writeFile(path.join(tmp, 'overloaded'), '');
   await page.goto(origin);
   await startWithFolder(page, notes);
   await page.getByText('Bragi へようこそ').first().click();
   await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.locator('.section-review-trigger').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
   const alert = page.getByRole('alert');
-  await expect(alert).toContainText('API Error: 529 Overloaded', { timeout: 15_000 });
+  await expect(alert).toContainText('利用の上限に達しました。しばらく待ってから試してください。', { timeout: 15_000 });
+  await expect(alert).not.toContainText('API Error');
   await expect(alert).not.toContainText('ログインしてから');
 });
 

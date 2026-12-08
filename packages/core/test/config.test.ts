@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -34,13 +34,12 @@ test('settings: relative names are resolved against BRAGI_VAULT; an absolute pat
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-test('settings: a broken or unknown-keyed config file is refused with its name in the message', async () => {
+test('settings: a broken config file is refused with its name in the message', async () => {
   const dir = await tmp();
   try {
     const bad = path.join(dir, 'bad.json'); await writeFile(bad, '{ nope');
-    const unknown = path.join(dir, 'unknown.json'); await writeFile(unknown, JSON.stringify({ vualt: '/x' }));
     const badLabel = path.join(dir, 'label.json'); await writeFile(badLabel, JSON.stringify({ stageLabels: { nonsense: 'x' } }));
-    for (const f of [bad, unknown, badLabel]) assert.throws(() => loadSettings({ BRAGI_CONFIG: f }), (e: Error) => e instanceof ConfigError && e.message.includes(f));
+    for (const f of [bad, badLabel]) assert.throws(() => loadSettings({ BRAGI_CONFIG: f }), (e: Error) => e instanceof ConfigError && e.message.includes(f));
     assert.throws(() => loadSettings({ BRAGI_CONFIG: path.join(dir, 'missing.json') }), ConfigError);
     assert.throws(() => loadSettings({ BRAGI_TASK_IDS: '(' }), ConfigError);
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -128,4 +127,63 @@ test('settings: the range chosen on the first-launch screen (scope, git) is read
     await writeFile(file, JSON.stringify({ scope: { kind: 'nonsense', folders: [] } }));
     assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+// A newer version may write keys this one has never heard of; the file must stay usable (and must not be rewritten).
+const withFile = async (content: unknown, check: (file: string) => void) => {
+  const dir = await tmp();
+  try {
+    const file = path.join(dir, 'bragi.json');
+    const bytes = JSON.stringify(content);
+    await writeFile(file, bytes);
+    check(file);
+    assert.equal(await readFile(file, 'utf8'), bytes, 'reading never rewrites the file');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+};
+
+test('settings: an unknown top-level key is ignored with a warning that names the key and not its value', async () => {
+  await withFile({ vault: '/v', author: 'Sam', futureFeature: { enabled: true, token: 'do-not-echo' }, vualt: '/x' }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual([s.vault, s.author], [path.resolve('/v'), 'Sam']);
+    assert.equal(s.warnings.length, 2);
+    assert.match(s.warnings.join('\n'), /"futureFeature"[\s\S]*"vualt"/);
+    assert.doesNotMatch(s.warnings.join('\n'), /do-not-echo/);
+  });
+  assert.deepEqual(loadSettings({}).warnings, []);
+});
+
+test('settings: the settings files of earlier versions read as before, with no provider and no warning', async () => {
+  const old = { layout: 'plain', vault: '/v' };
+  for (const [content, agent, claudeBin] of [
+    [old, null, null],
+    [{ ...old, agent: 'claude', claudeBin: '/bin/claude' }, 'claude', '/bin/claude'],
+    [{ ...old, agent: 'claude' }, 'claude', null],
+    [{ ...old, agent: 'anthropic' }, 'anthropic', null],
+    [{ ...old, agent: 'hermes' }, 'hermes', null],
+  ] as const) {
+    await withFile(content, (file) => {
+      const s = loadSettings({ BRAGI_CONFIG: file });
+      assert.deepEqual([s.agent, s.claudeBin, s.provider, s.distillProvider, s.warnings], [agent, claudeBin, null, null, []]);
+    });
+  }
+});
+
+test('settings: provider and distillProvider are read, an id this version does not know included', async () => {
+  const provider = { id: 'future-agent-v9', model: null, baseUrl: null, futureField: 1 };
+  const distillProvider = { id: 'codex-cli', bin: '/bin/codex', model: 'm', baseUrl: 'https://example.test/v1' };
+  await withFile({ provider, distillProvider }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual(s.provider, { id: 'future-agent-v9', model: null, baseUrl: null });
+    assert.deepEqual(s.distillProvider, distillProvider);
+  });
+});
+
+test('settings: a known key of the wrong type is still refused, unknown keys beside it or not', async () => {
+  for (const content of [
+    { vault: 5 }, { agent: 'codex' }, { recentWorkspaces: [], scope: { kind: 'folder', folders: 'all' } }, { futureFeature: 1, claudeBin: 7 },
+    { provider: 'claude-cli' }, { provider: {} }, { provider: { id: 7 } }, { provider: { id: 'anthropic', model: 7 } }, { provider: { id: 'claude-cli', bin: null } },
+    { distillProvider: { id: '' } }, [], 'x',
+  ]) {
+    await withFile(content, (file) => assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, JSON.stringify(content)));
+  }
 });

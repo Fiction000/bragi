@@ -288,7 +288,7 @@ test('readImageAsset never fetches a URL', async () => {
 
 // ---- The request round trip ---------------------------------------------------------------------------------------
 
-const ENV_KEYS = ['BRAGI_AGENT', 'BRAGI_HERMES_API_URL', 'BRAGI_HERMES_API_KEY', 'BRAGI_CLAUDE_BIN', 'BRAGI_AGENT_MODEL', 'BRAGI_ANTHROPIC_API_KEY', 'BRAGI_ANTHROPIC_BASE_URL', 'FAKE_MODEL_LOG'];
+const ENV_KEYS = ['BRAGI_AGENT', 'BRAGI_HERMES_API_URL', 'BRAGI_HERMES_API_KEY', 'BRAGI_CLAUDE_BIN', 'BRAGI_AGENT_MODEL', 'BRAGI_ANTHROPIC_API_KEY', 'BRAGI_ANTHROPIC_BASE_URL'];
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 const readAll = async req => { const chunks = []; for await (const chunk of req) chunks.push(chunk); return Buffer.concat(chunks).toString(); };
 const promptText = content => (typeof content === 'string' ? content : content.filter(part => part.type === 'text').map(part => part.text).join(''));
@@ -332,17 +332,17 @@ const stream = args[args.indexOf('--input-format') + 1] === 'stream-json';
 let input = '';
 process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {
-  if (!stream) { appendFileSync(process.env.FAKE_MODEL_LOG, JSON.stringify({ args, text: input, images: [] }) + '\\n'); process.stdout.write(JSON.stringify({ result: fakeModel(input) })); return; }
+  if (!stream) { appendFileSync(${json(log)}, JSON.stringify({ args, text: input, images: [] }) + '\\n'); process.stdout.write(JSON.stringify({ result: fakeModel(input) })); return; }
   const content = JSON.parse(input.trim()).message.content;
   const text = content.filter(part => part.type === 'text').map(part => part.text).join('');
-  appendFileSync(process.env.FAKE_MODEL_LOG, JSON.stringify({ args, text, images: content.filter(part => part.type === 'image') }) + '\\n');
+  appendFileSync(${json(log)}, JSON.stringify({ args, text, images: content.filter(part => part.type === 'image') }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init' }) + '\\n' + JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: fakeModel(text) }) + '\\n');
 });
 `);
   const bin = path.join(tmp, process.platform === 'win32' ? 'fake-claude.cmd' : 'fake-claude');
   await writeFile(bin, process.platform === 'win32' ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
   await chmod(bin, 0o755);
-  return { env: { BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: bin, FAKE_MODEL_LOG: log }, async sync() { calls.splice(0, calls.length, ...(await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))); }, close: async () => {} };
+  return { env: { BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: bin }, async sync() { calls.splice(0, calls.length, ...(await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))); }, close: async () => {} };
 }
 
 async function imageServer(makeAgent, markdown) {

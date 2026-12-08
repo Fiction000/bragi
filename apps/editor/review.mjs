@@ -4,6 +4,7 @@ import path from 'node:path';
 import { agentFromEnv, hermesApiConfig, proxyRunsEvents } from './agent.mjs';
 import { withJudgments } from './brief.mjs';
 import { withArticleTitle } from './src/provenance.mjs';
+import { runFailure } from './providers/errors.mjs';
 
 export { hermesApiConfig, proxyRunsEvents as proxyAgentEvents };
 
@@ -252,9 +253,8 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
       const checked = parseStructuredOutput(output, section);
       latest.result = checked.valid ? { state: 'valid', findings: checked.findings } : { state: 'invalid', reason: checked.reason };
     } else if (['failed', 'cancelled', 'interrupted'].includes(nextStatus)) {
-      // Keep why, so the writer sees it ("Not logged in") instead of only "failed".
-      const reason = typeof status.error === 'string' ? status.error.trim().slice(0, 300) : '';
-      latest.result = reason ? { state: 'failed', reason } : { state: 'failed' };
+      // Keep the kind of failure, so the writer reads "log in" instead of only "failed". The agent's own words are not kept.
+      latest.result = { state: 'failed', ...runFailure(status) };
     }
     return latest;
   };

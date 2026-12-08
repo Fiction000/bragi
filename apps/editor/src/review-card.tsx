@@ -46,7 +46,7 @@ export function ProposalCard({ nodeRef, finding, index, total, position, section
   useEffect(() => { if (ghost) onLink?.(null); }, [ghost, onLink]);
   const link = ghost ? {} : { onMouseEnter: () => onLink?.([index + 1]), onMouseLeave: () => onLink?.(null), onFocus: () => onLink?.([index + 1]), onBlur: () => onLink?.(null) };
   return <article className={ghost ? 'review-card-ghost' : `review-finding review-card${focused ? ' focused' : ''}${linked ? ' is-linked' : ''}`} data-finding-id={ghost ? undefined : finding.finding_id} aria-label={ghost ? undefined : t('review.cardAria', { n: position })} aria-hidden={ghost || undefined} inert={ghost} tabIndex={ghost ? undefined : -1} ref={ghost ? undefined : nodeRef} {...link}>
-    <header className="review-card-head"><span className="review-card-number" aria-hidden="true">{numberOf(index)}</span><span className="review-card-category">{t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</span><span className="review-card-counter">{t('review.counter', { n: position, total })}</span></header>
+    <header className="review-card-head"><span className="review-card-number" aria-hidden="true">{numberOf(index)}</span><span className="review-card-category">{t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</span><span className="review-card-counter figures">{t('review.counter', { n: position, total })}</span></header>
     <p className="review-card-reason">{finding.rationale}</p>
     <div className="review-diff" data-compare={compare ? 'paragraph' : 'sentence'}><Diff before={compare ? pair.before : finding.anchor.quote} after={compare ? pair.after : proposal} compact={compare} /></div>
     {edit !== null && <textarea className="review-edit-input" aria-label={t('review.editLabel')} autoFocus value={edit} maxLength={4000} disabled={busy} onChange={event => setEdit(event.target.value)} onKeyDown={event => { const action = cardEditKey(event.nativeEvent); if (!action) return; event.preventDefault(); if (action === 'close') setEdit(null); else if (!busy && !notice) adopt(); }} />}
@@ -74,7 +74,7 @@ export function DonePill({ index, action }: { index: number; action: string }) {
 
 export function WaitingCard({ seconds, judgments, busy, onCancel }: { seconds: number; judgments: number; busy: boolean; onCancel: () => void }) {
   return <section className="review-waiting" data-testid="review-waiting" role="status" aria-live="polite">
-    <header><ThreeStrings animated /><strong>{t('review.waitingTitle')}</strong><span className="review-elapsed" data-testid="review-elapsed">{t('review.seconds', { n: seconds })}</span></header>
+    <header><ThreeStrings animated /><strong>{t('review.waitingTitle')}</strong><span className="review-elapsed figures" data-testid="review-elapsed">{t('review.seconds', { n: seconds })}</span></header>
     <div className="review-progress-track" aria-hidden="true"><span className="review-progress-bar" /></div>
     {judgments > 0 && <p className="review-waiting-note">{t('review.passedJudgments', { n: judgments })}</p>}
     <button type="button" className="review-btn review-btn-quiet" disabled={busy} onClick={onCancel}>{t('review.cancel')}</button>

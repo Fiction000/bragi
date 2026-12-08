@@ -149,7 +149,7 @@ test('closed by default; boolean, date, tags and text edits keep every other byt
 test('opening and closing without an edit writes nothing; a stale tab gets a conflict, not an overwrite', async ({ page, browser }) => {
   const writes = watchWrites(page);
   await page.goto(editorUrl('post.md'));
-  const toggle = drawer(page).locator('.fm-toggle');
+  const toggle = drawer(page).locator('button.fm-toggle');
   for (let i = 0; i < 3; i++) { await toggle.click(); await expect(toggle).toHaveAttribute('aria-expanded', 'true'); await toggle.click(); await expect(toggle).toHaveAttribute('aria-expanded', 'false'); }
   await toggle.click();
   await drawer(page).locator('input[type=text]').first().focus();
@@ -160,7 +160,7 @@ test('opening and closing without an edit writes nothing; a stale tab gets a con
 
   const other = await browser.newPage();
   await other.goto(editorUrl('post.md'));
-  await other.locator('.editor-shell .fm-toggle').click();
+  await other.locator('.editor-shell button.fm-toggle').click();
   await saved(other, () => other.locator('.editor-shell .fm [role=switch]').click());
   await other.close();
   const conflict = page.waitForResponse(r => r.url().includes('/frontmatter') && r.request().method() === 'POST');
@@ -305,7 +305,7 @@ test('a field whose last write failed can still be removed', async ({ page }) =>
 
 test('the workspace read that lands late keeps the edits made while it was on its way', async ({ page }) => {
   await page.goto(editorUrl('post.md'));
-  const toggle = drawer(page).locator('.fm-toggle');
+  const toggle = drawer(page).locator('button.fm-toggle');
   await expect(toggle).toContainText('記事の情報（6 項目）');
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -464,5 +464,38 @@ test('a multiline field added from the drawer is a text area, and its lines stay
   await page.reload();
   await openDrawer(page);
   await expect(rowOf(page, 'summary').locator('textarea')).toHaveValue('一行目\n二行目');
+  expect(errors).toEqual([]);
+});
+
+test('Zenn frontmatter title without body H1 appears in the dashboard list and editor top bar instead of the filename slug', async ({ page }) => {
+  const errors = watchErrors(page);
+  const zennSlug = 'shuuden-no-sekkei';
+  const zennTitle = '終電の設計：フロントマター見出し';
+  await writeFile(
+    path.join(root, `${zennSlug}.md`),
+    [
+      '---',
+      `title: "${zennTitle}"`,
+      'emoji: "🚃"',
+      'type: "tech"',
+      'topics: ["zenn", "bragi"]',
+      'published: false',
+      '---',
+      '',
+      '本文に H1 は書かない。',
+      '',
+    ].join('\n'),
+  );
+
+  await page.goto(`${origin}/`);
+  const rowLink = page.locator('.q-title a.open', { hasText: zennTitle });
+  await expect(rowLink).toBeVisible();
+  await expect(page.locator('.q-title a.open', { hasText: zennSlug })).toHaveCount(0);
+
+  await rowLink.click();
+  const topTitle = page.locator('button.doc-title');
+  await expect(topTitle).toBeVisible();
+  await expect(topTitle).toContainText(zennTitle);
+  await expect(topTitle).not.toContainText(zennSlug);
   expect(errors).toEqual([]);
 });

@@ -15,7 +15,7 @@
 }
 
 .dash h1 {
-  font: 500 var(--text-xl)/1.4 var(--font-serif);
+  font: 500 var(--text-xl)/1.4 var(--font-display);
   margin: 0 0 var(--space-5);
   overflow-wrap: break-word;
   min-width: 0;
@@ -268,7 +268,6 @@
 .q-count {
   color: var(--ink-muted);
   font-weight: 400;
-  font-variant-numeric: tabular-nums;
 }
 
 .q-section ul {
@@ -349,7 +348,7 @@
 
 .q-title {
   margin: 0;
-  font: 400 var(--text-base)/1.5 var(--font-serif);
+  font: 400 var(--text-base)/1.5 var(--font-display);
   overflow-wrap: break-word;
   min-width: 0;
 }
@@ -868,13 +867,13 @@
 
 .confirm-dialog h2 {
   margin: 0;
-  font: 500 var(--text-lg)/1.5 var(--font-serif);
+  font: 500 var(--text-lg)/1.5 var(--font-display);
 }
 
 .confirm-dialog blockquote {
   margin: var(--space-4) 0 0;
-  padding: 0 0 0 var(--space-3);
-  border-left: 2px solid var(--border);
+  padding: var(--space-3) 0;
+  border-block: 1px solid var(--rule);
 }
 
 .confirm-dialog blockquote p {
@@ -1116,7 +1115,7 @@
 
 .load-error h2 {
   margin: 0 0 var(--space-1);
-  font: 500 var(--text-base)/1.5 var(--font-serif);
+  font: 500 var(--text-base)/1.5 var(--font-display);
   color: var(--ink);
 }
 
@@ -1172,8 +1171,8 @@
 
 .load-actions pre {
   margin: var(--space-2) 0 0;
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--border);
+  padding: var(--space-2) 0;
+  border-block: 1px solid var(--rule);
   font: var(--text-xs)/1.5 var(--font-mono);
   white-space: pre-wrap;
   word-break: break-all;
@@ -1293,19 +1292,15 @@
   align-items: center;
   gap: var(--space-4) var(--space-6);
   margin: 0 0 var(--space-5);
-  padding: var(--space-4) calc(var(--space-6) + var(--space-2)) var(--space-4) var(--space-5);
-  border: 1px solid var(--border);
-  border-left: 2px solid var(--accent-mark);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  padding: var(--space-4) calc(var(--space-6) + var(--space-2)) var(--space-4) 0;
+  border-block: 1px solid var(--rule);
   animation: rise-in 240ms var(--ease-out) backwards;
 }
 
-.dash-orient-kicker {
+.dash .dash-orient-title {
   margin: 0 0 var(--space-1);
-  color: var(--accent-text);
-  font: 500 var(--text-xs)/1.5 var(--font-sans);
-  letter-spacing: 0.04em;
+  color: var(--ink-strong);
+  font: 500 var(--text-lg)/1.5 var(--font-serif);
 }
 
 .dash-orient-note {
@@ -1632,7 +1627,6 @@
 
 .dash-status-n {
   opacity: 0.72;
-  font-variant-numeric: tabular-nums;
 }
 
 .dash-find-count {
@@ -1671,7 +1665,6 @@
 }
 
 .q-time {
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -1805,7 +1798,7 @@
 
   .dash-orient {
     grid-template-columns: minmax(0, 1fr);
-    padding: var(--space-4) var(--space-6) var(--space-4) var(--space-4);
+    padding: var(--space-4) var(--space-6) var(--space-4) 0;
   }
 
   .dash-orient-actions {

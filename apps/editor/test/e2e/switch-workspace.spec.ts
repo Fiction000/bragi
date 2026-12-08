@@ -167,10 +167,16 @@ test('the screens of opening another place at 1440 and 390, light and dark', asy
   await start();
   for (const theme of ['light', 'dark'] as const) for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
-    await page.addInitScript(mode => localStorage.setItem('bragi.theme', mode), theme);
+    await page.goto(`${origin}/`);
+    await page.evaluate(mode => localStorage.setItem('bragi.theme', mode), theme);
+    await page.goto('about:blank');
     await page.goto(`${origin}/#/settings`);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await expect(page.getByRole('button', { name: d['settings.where.open'] })).toBeVisible();
     const shot = async (name: string) => {
+      // The steps slide and fade in, and the panel's vignette loops: wait until the step's own motion has settled.
+      await page.waitForFunction(() => document.getAnimations().every(x => x.playState !== 'running' || (x.effect?.getComputedTiming().iterations ?? 1) === Infinity));
+      await page.waitForTimeout(150);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       expect(overflow, `${name} ${theme} ${width}`).toBeLessThanOrEqual(0);
       await page.screenshot({ path: path.join(evidence!, `${name}-${theme}-${width}.png`), fullPage: true });

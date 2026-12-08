@@ -6,25 +6,47 @@ import path from 'node:path';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { checkScope, folderTree, hasObsidian, listScoped, MAX_FILES, obsidianFolders, suggestedFolders } from './scope.mjs';
 import { detectGit, excludeBragi } from './git.mjs';
-import { ACCOUNTS, defaultSecrets, KEY_SHAPE } from './secrets.mjs';
-import { descriptorFor } from './providers/descriptors.mjs';
-import { findCli } from './providers/registry.mjs';
+import { defaultSecrets, KEY_SHAPE } from './secrets.mjs';
+import { DESCRIPTORS, descriptorFor } from './providers/descriptors.mjs';
+import { asProviderError, failureFields } from './providers/errors.mjs';
+import { findCli, registry } from './providers/registry.mjs';
 import { listMarkdown, STATE_DIR, titleFor } from './plain.mjs';
 import { publicWorkspace, recentWorkspaces, rememberWorkspace } from './workspaces.mjs';
 import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
 
-export const AGENTS = ['claude', 'anthropic'];
+// The providers the screens offer, in the registry's order: one found on this machine (a CLI) or one a key opens (an API).
+// The runs server is chosen through the environment only. The short name is what the settings file has always said (§4.7).
+const PICKABLE = DESCRIPTORS.filter(d => d.detect || d.key);
+export const AGENTS = PICKABLE.map(d => d.name);
+const pickable = agent => PICKABLE.find(d => d.name === agent) ?? null;
 const LAYOUT = { drafts: `${STATE_DIR}/runs`, ledger: `${STATE_DIR}/ledger`, proposals: `${STATE_DIR}/proposals` };
 
 /** Claude Code on PATH or in the usual install places a Finder-launched app does not have on PATH, or null. */
 export const findClaude = options => findCli(descriptorFor('claude-cli'), options);
 
-// Whether an Anthropic key is there: chosen in this process, in the environment, or in the store. Never what it is.
-const hasAnthropicKey = async (env, secrets) => Boolean(secrets.chosen(ACCOUNTS.anthropic) || env.BRAGI_ANTHROPIC_API_KEY || (await secrets.get(ACCOUNTS.anthropic)));
+// Whether a provider's key is there: chosen in this process, in the environment, or in the store. Never what it is.
+const hasKey = async (descriptor, env, secrets) => Boolean(secrets.chosen(descriptor.key.keychainAccount) || env[descriptor.key.envVar] || (await secrets.get(descriptor.key.keychainAccount)));
+const hasAnthropicKey = (env, secrets) => hasKey(descriptorFor('anthropic'), env, secrets);
+
+/**
+ * The cards both screens draw, in the registry's order. Facts only: whether a CLI was found (and, for the setup screen
+ * that shows it, where), whether a key is there and what keys look like. Never a key.
+ */
+export async function agentOptions({ env = process.env, secrets = defaultSecrets(), lookup = {}, paths = false } = {}) {
+  const found = await registry.detect({ env, ...lookup, keychain: () => null });
+  return Promise.all(PICKABLE.map(async d => {
+    const base = { id: d.id, agent: d.name, kind: d.detect ? 'cli' : 'apiKey', label: d.label };
+    if (d.key) return { ...base, detected: true, keyConfigured: await hasKey(d, env, secrets), keyPrefixes: [...d.key.prefixes] };
+    const at = found.find(f => f.id === d.id)?.path;
+    return { ...base, detected: Boolean(at), ...(paths && at ? { bin: at } : {}), ...(d.installUrl ? { installUrl: d.installUrl } : {}) };
+  }));
+}
 
 /** `keychain`: a key entered here is kept across restarts (the Keychain, or safeStorage on Windows and Linux). */
-export async function setupFacts({ env = process.env, secrets = defaultSecrets() } = {}) {
-  return { home: os.homedir(), claude: await findClaude({ env }), keychain: await secrets.canPersist(), hasKey: await hasAnthropicKey(env, secrets) };
+export async function setupFacts({ env = process.env, secrets = defaultSecrets(), lookup = {} } = {}) {
+  const agents = await agentOptions({ env, secrets, lookup, paths: true });
+  const claude = agents.find(a => a.id === 'claude-cli');
+  return { home: os.homedir(), claude: claude?.bin ?? null, keychain: await secrets.canPersist(), hasKey: await hasAnthropicKey(env, secrets), agents };
 }
 
 const GONE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
@@ -54,6 +76,32 @@ async function savedSettings(configFile) {
 const fail = (message, status = 400, code = undefined) => Object.assign(new Error(message), { status, code });
 
 const checkKey = key => { if (typeof key !== 'string' || !KEY_SHAPE.test(key)) throw fail('That does not look like an Anthropic API key', 400, 'badKey'); };
+
+/**
+ * The agent half of setup and settings, read only: which provider, its program on this machine or the key just entered,
+ * and (with `probe`) a connection check of exactly that, before anything is written. A key already kept is not checked
+ * again: nothing new was entered. A failed check is refused with its kind (§4.5); the answer never carries the key.
+ */
+async function checkAgent({ agent, apiKey, env, lookup, secrets, probe }) {
+  const descriptor = pickable(agent);
+  if (!descriptor) throw fail('Choose an agent', 400, 'agent');
+  let bin = null, key = null;
+  if (descriptor.detect) {
+    bin = await findCli(descriptor, { env, ...lookup });
+    if (!bin) throw fail('Claude Code was not found. Install it, or choose an API key.', 400, 'noClaude');
+  } else if (apiKey !== undefined && apiKey !== null && apiKey !== '') {
+    key = String(apiKey);
+    checkKey(key);
+  } else if (!(await hasKey(descriptor, env, secrets))) throw fail('Enter an API key', 400, 'noKey');
+  if (probe && (bin || key)) {
+    try { await probe({ id: descriptor.id, ...(bin ? { bin } : {}), ...(key ? { apiKey: key } : {}) }, env); }
+    catch (error) {
+      const { errorCode, provider, retryAfterMs } = failureFields(asProviderError(error, descriptor.id));
+      throw Object.assign(fail('The agent did not answer the connection check', 400, 'probe'), { failure: { errorCode, ...(provider ? { provider } : {}), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) } });
+    }
+  }
+  return { descriptor, bin, key };
+}
 
 // Two cohesive articles. The first teaches review, finishing and adopting a judgment; the second is an unfinished draft
 // written in the habit the first one teaches against, so the judgment adopted there has something to act on. The titles
@@ -164,19 +212,12 @@ async function preparePlace(checked, { sample: wantSample, lang, env, home, seed
 const placeSettings = ({ root, scope, git }) => ({ layout: 'plain', vault: root, ...LAYOUT, ...(scope ? { scope } : {}), ...(git ? { git } : {}) });
 
 /** Validates the choice, prepares the folder and writes the settings file. Returns what the server needs to switch to it. */
-export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja', scope: rawScope = null, sample: wantSample = false, env = process.env, lookup = {}, home = os.homedir(), secrets = defaultSecrets() }) {
+export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja', scope: rawScope = null, sample: wantSample = false, env = process.env, lookup = {}, home = os.homedir(), secrets = defaultSecrets(), probe = null }) {
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
   const checked = await checkPlace({ folder, scope: rawScope, sample: wantSample, env, home });
-  if (!AGENTS.includes(agent)) throw fail('Choose an agent', 400, 'agent');
-  let claudeBin = null;
-  if (agent === 'claude') {
-    claudeBin = await findClaude({ env, ...lookup });
-    if (!claudeBin) throw fail('Claude Code was not found. Install it, or choose an API key.', 400, 'noClaude');
-  } else if (apiKey) {
-    checkKey(String(apiKey));
-    // Kept by the store, and held in this process's memory so it is used at once, even over an older one in the environment.
-    await secrets.set(ACCOUNTS.anthropic, String(apiKey));
-  } else if (!(await hasAnthropicKey(env, secrets))) throw fail('Enter an API key', 400, 'noKey');
+  const { descriptor, bin: claudeBin, key } = await checkAgent({ agent, apiKey, env, lookup, secrets, probe });
+  // Kept by the store, and held in this process's memory so it is used at once, even over an older one in the environment.
+  if (key) await secrets.set(descriptor.key.keychainAccount, key);
   const placed = await preparePlace(checked, { sample: wantSample, lang, env, home });
   const previous = await savedSettings(configFile);
   const kept = Object.fromEntries(Object.entries(previous).filter(([key]) => !CHOSEN.includes(key)));
@@ -259,9 +300,9 @@ export async function removeWorkspace({ configFile, id }) {
 
 /** Which agent is in use and what is on this Mac. Says whether a key is set; never what it is. */
 export async function agentStatus({ env = process.env, secrets = defaultSecrets(), lookup = {} } = {}) {
-  const claudeBin = await findClaude({ env, ...lookup });
+  const agents = await agentOptions({ env, secrets, lookup });
   const mode = AGENTS.includes(env.BRAGI_AGENT) ? env.BRAGI_AGENT : null;
-  return { agent: { mode, claudeFound: Boolean(claudeBin), keyConfigured: await hasAnthropicKey(env, secrets) } };
+  return { agent: { mode, claudeFound: agents.some(a => a.id === 'claude-cli' && a.detected), keyConfigured: await hasAnthropicKey(env, secrets) }, agents };
 }
 
 /**
@@ -269,19 +310,12 @@ export async function agentStatus({ env = process.env, secrets = defaultSecrets(
  * written, so a refusal changes nothing. The key goes to the store (`secrets`), which also holds it in this process's
  * memory: never to the settings file or the environment, and no message made here carries it.
  */
-export async function applyAgent({ configFile, agent, apiKey, env = process.env, lookup = {}, secrets = defaultSecrets() }) {
+export async function applyAgent({ configFile, agent, apiKey, env = process.env, lookup = {}, secrets = defaultSecrets(), probe = null }) {
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
-  if (!AGENTS.includes(agent)) throw fail('Choose an agent', 400, 'agent');
-  let claudeBin = null;
-  if (agent === 'claude') {
-    claudeBin = await findClaude({ env, ...lookup });
-    if (!claudeBin) throw fail('Claude Code was not found. Install it, or choose an API key.', 400, 'noClaude');
-  } else if (apiKey !== undefined && apiKey !== null && apiKey !== '') {
-    checkKey(apiKey);
-  } else if (!(await hasAnthropicKey(env, secrets))) throw fail('Enter an API key', 400, 'noKey');
+  const { descriptor, bin: claudeBin, key } = await checkAgent({ agent, apiKey, env, lookup, secrets, probe });
   const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
   // Used at once, even over an older key in the environment.
-  if (agent === 'anthropic' && apiKey) await secrets.set(ACCOUNTS.anthropic, apiKey);
+  if (key) await secrets.set(descriptor.key.keychainAccount, key);
   // A saved `provider` would win over `agent` on the next start, so the choice made here removes it.
   const { claudeBin: _old, provider: _provider, ...rest } = saved;
   await atomicWrite(configFile, JSON.stringify({ ...rest, agent, ...(claudeBin ? { claudeBin } : {}) }, null, 2) + '\n');

@@ -19,7 +19,7 @@ import { listScoped } from './scope.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
 import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, applyWorkspace, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
 import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
-import { resolveDistill } from './providers/registry.mjs';
+import { registry, resolveDistill } from './providers/registry.mjs';
 import { ACCOUNTS, brokerBackend, createSecretStore, desktopChannel, useSecrets } from './secrets.mjs';
 import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
@@ -754,7 +754,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (req.method === 'GET') {
           let saved = null;
           try { saved = resolveProviderSettings(loadSettings(), {}).agent; } catch { /* the screen then asks with nothing chosen */ }
-          return response(res, 200, { needed: !dashboard, ...(await setupFacts({ secrets: setup.secrets })), ...(AGENTS.includes(saved) ? { agent: saved } : {}), ...(missingFolder ? { missingFolder } : {}), ...(settingsReset ? { settingsReset } : {}) });
+          return response(res, 200, { needed: !dashboard, ...(await setupFacts({ env: setup.env ?? process.env, secrets: setup.secrets, lookup: setup.lookup })), ...(AGENTS.includes(saved) ? { agent: saved } : {}), ...(missingFolder ? { missingFolder } : {}), ...(settingsReset ? { settingsReset } : {}) });
         }
         if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
         if (dashboard || settingUp) return response(res, 409, { error: 'Already set up' });
@@ -762,8 +762,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         try {
           const body = await readBody(req);
           let done;
-          try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, scope: body?.scope, sample: body?.sample === true, home: setup.home, agent: body?.agent, apiKey: body?.apiKey, lang: body?.lang, secrets: setup.secrets }); }
-          catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
+          try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, scope: body?.scope, sample: body?.sample === true, home: setup.home, agent: body?.agent, apiKey: body?.apiKey, lang: body?.lang, secrets: setup.secrets, probe: setup.probe, ...(setup.env ? { env: setup.env } : {}), ...(setup.lookup ? { lookup: setup.lookup } : {}) }); }
+          catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code, ...error.failure }); }
           plainRoot = done.root;
           scope = done.scope; git = done.git;
           draftsRoot = path.join(done.root, done.settings.drafts);
@@ -805,7 +805,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!setup || (rawPath !== '/api/settings' && rawPath !== '/api/settings/agent')) return response(res, 404, { error: 'Not found' });
         if (req.method !== (rawPath === '/api/settings' ? 'GET' : 'POST')) return response(res, 405, { error: 'Method not allowed' });
         const env = setup.env ?? process.env;
-        const agentOptions = { env, secrets: setup.secrets, lookup: setup.lookup };
+        const agentOptions = { env, secrets: setup.secrets, lookup: setup.lookup, probe: setup.probe };
         if (req.method === 'GET') return response(res, 200, await agentStatus(agentOptions));
         const body = await readBody(req);
         try {
@@ -814,7 +814,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             const done = await (setup.applyAgent ?? applyAgent)({ configFile: setup.configFile, agent: body?.agent, apiKey: body?.apiKey, ...agentOptions });
             return response(res, 200, done);
           });
-        } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
+        } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code, ...error.failure }); }
       }
       // "Connect your agent": the desktop app only. A server started with flags (server mode) has no such API.
       if (rawPath === '/api/mcp' || rawPath.startsWith('/api/mcp/')) {
@@ -1038,7 +1038,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         useSecrets(secrets);
         await secrets.get(ACCOUNTS.anthropic);
       }
-      const common = { port, github: null, taskNotesDir: null, setup: { configFile }, activityLog, settingsReset };
+      // A choice made on screen is checked with the provider itself (probe) before it is saved.
+      const common = { port, github: null, taskNotesDir: null, setup: { configFile, probe: registry.probe }, activityLog, settingsReset };
       // A saved folder that is gone leaves the settings file as it is: a drive mounted again opens as before on the next start.
       const missingFolder = settings.vault ? await savedFolderProblem(settings.vault) : null;
       return settings.vault && !missingFolder

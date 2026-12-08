@@ -52,7 +52,7 @@ test('settings report the agent in use and what is installed, and never a key', 
       const answer = await get('/api/settings');
       assert.equal(answer.status, 200);
       const text = await answer.text();
-      assert.deepEqual(JSON.parse(text), { agent: { mode: 'claude', claudeFound: true, keyConfigured: true } });
+      assert.deepEqual(JSON.parse(text).agent, { mode: 'claude', claudeFound: true, keyConfigured: true });
       assert.ok(!text.includes(STAND_IN) && !text.includes('SECRET'), text);
     });
   });
@@ -62,7 +62,7 @@ test('settings say when Claude Code is not found and no key is set', async () =>
   await withHome(async home => {
     const w = await workspace(home, { withClaude: false });
     await serve({ ...w.options, setup: { ...w.setup, lookup: { home, systemDirs: [] } } }, async ({ get }) => {
-      assert.deepEqual(await (await get('/api/settings')).json(), { agent: { mode: 'claude', claudeFound: false, keyConfigured: false } });
+      assert.deepEqual((await (await get('/api/settings')).json()).agent, { mode: 'claude', claudeFound: false, keyConfigured: false });
     });
   });
 });
@@ -74,7 +74,7 @@ test('choosing the API key stores the key, switches the agent, and echoes nothin
       const answer = await post('/api/settings/agent', { agent: 'anthropic', apiKey: STAND_IN });
       assert.equal(answer.status, 200);
       const text = await answer.text();
-      assert.deepEqual(JSON.parse(text), { agent: { mode: 'anthropic', claudeFound: true, keyConfigured: true } });
+      assert.deepEqual(JSON.parse(text).agent, { mode: 'anthropic', claudeFound: true, keyConfigured: true });
       assert.ok(!text.includes('SECRET'), text);
       assert.deepEqual(w.stored, [STAND_IN]);
       assert.equal(w.env.BRAGI_AGENT, 'anthropic');

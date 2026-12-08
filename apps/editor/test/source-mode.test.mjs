@@ -264,3 +264,18 @@ test('source-mode: blank lines that open the text stay with the text when the fr
   const plain = parseSourceEdit('---\ntitle: B\n---\n\nBody\n', { originalFront: '', originalBody: 'Body\n', hadCrlf: false });
   assert.deepEqual([plain.front, plain.body], ['---\ntitle: B\n---\n\n', 'Body\n']);
 });
+
+test('source-mode: editing a CRLF article keeps every line ending CRLF, whichever part changed', () => {
+  const originalFront = '---\r\ntitle: A\r\n---\r\n\r\n';
+  const originalBody = 'One\r\nTwo\r\n';
+  const session = { originalFront, originalBody, hadCrlf: true };
+  for (const [text, front, body] of [
+    ['---\ntitle: B\n---\n\nOne\nThree\n', '---\r\ntitle: B\r\n---\r\n\r\n', 'One\r\nThree\r\n'],
+    ['---\ntitle: B\nx: 1\n---\n\nOne\nTwo\n', '---\r\ntitle: B\r\nx: 1\r\n---\r\n\r\n', originalBody],
+    ['---\ntitle: A\n---\n\nOne\nTwo\nThree\n', originalFront, 'One\r\nTwo\r\nThree\r\n'],
+  ]) {
+    const parsed = parseSourceEdit(text, session);
+    assert.deepEqual([parsed.front, parsed.body], [front, body]);
+    assert.doesNotMatch(parsed.front + parsed.body, /(^|[^\r])\n/);
+  }
+});

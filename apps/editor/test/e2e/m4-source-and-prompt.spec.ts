@@ -642,6 +642,9 @@ test.describe('M4 whole-article Source mode', () => {
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
     await expect(page.getByTestId('source-toggle')).toBeDisabled();
     await expect(page.locator('.finish-primary')).toBeDisabled();
+    await page.locator('.mobile-menu-trigger').click();
+    await expect(page.getByRole('button', { name: /Markdown 原文で見る/ })).toBeDisabled();
+    await page.keyboard.press('Escape');
     await page.keyboard.press(`${MOD}+Shift+KeyM`);
     reads.release();
     await expectRestored(page);
@@ -734,6 +737,25 @@ test.describe('M4 whole-article Source mode', () => {
     await expect(ask).toBeDisabled();
   });
 
+  test('regression: Source cannot be opened while a finish is on its way', async ({ page }) => {
+    await page.goto(editorUrl('post.md'));
+    await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/drafts/text/finish', async route => { await gate; await route.continue(); });
+    const asked = page.waitForRequest('**/api/drafts/text/finish');
+    await page.locator('.finish-primary').click();
+    await asked;
+    await expect(page.getByTestId('source-toggle')).toBeDisabled();
+    await page.keyboard.press(`${MOD}+Shift+KeyM`);
+    await page.locator('.mobile-menu-trigger').click();
+    await expect(page.getByRole('button', { name: /Markdown 原文で見る/ })).toBeDisabled();
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId('source-textarea')).toHaveCount(0);
+    release();
+    await expect(page.locator('.finished-mark')).toBeVisible();
+  });
+
   test('visual evidence captures for Editor and Source (light/dark, 1440/390) have no overflow or console errors', async ({ page }) => {
     const errors = watchErrors(page);
     await mkdir(EVIDENCE, { recursive: true });
@@ -760,6 +782,92 @@ test.describe('M4 whole-article Source mode', () => {
       await page.screenshot({ path: path.join(EVIDENCE, `source-${tag}.png`) });
     }
     expect(errors).toEqual([]);
+  });
+});
+
+test.describe('M4 Source mode across two articles of one run', () => {
+  let tmp: string, server: any, origin: string;
+  const article = (title: string) => `---\ntitle: "${title}"\n---\n\n${title}の本文です。\n`;
+
+  test.beforeEach(async () => {
+    tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-m4-two-')));
+    await mkdir(path.join(tmp, '05_final'));
+    const targets = [['first', '一つ目'], ['second', '二つ目']].map(([id, title]) => ({ id, title, medium: 'エッセイ', version: '第1稿', source: `05_final/${id}.md` }));
+    await writeFile(path.join(tmp, 'editor-targets.json'), JSON.stringify({ targets }));
+    for (const { id, title } of targets) await writeFile(path.join(tmp, '05_final', `${id}.md`), article(title));
+    server = await createEditorServer({ run: tmp, port: 0, github: null, taskNotesDir: null, distill: null });
+    origin = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  test.afterEach(async () => {
+    if (server) await new Promise(r => server.close(r));
+    server = null;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  const choose = async (page: Page, title: string) => {
+    await page.locator('.doc-title').click();
+    await page.locator('.switcher button', { hasText: title }).click();
+  };
+
+  for (const [name, held] of [['the restore', 1], ['the restore and the article info', 9]] as const) {
+    test(`regression: front matter read late by ${name} of the article left behind stays out of the next one`, async ({ page }) => {
+      await page.goto(origin);
+      await expect(page.locator('.ProseMirror')).toContainText('一つ目の本文');
+      await page.route('**/api/drafts/first', route => (route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue()));
+      await page.getByTestId('source-toggle').click();
+      await page.getByTestId('source-textarea').fill(article('一つ目の控え'));
+      await page.keyboard.press(`${MOD}+KeyS`);
+      await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'failed');
+      await page.unroute('**/api/drafts/first');
+
+      // The answer arrives, but its body is read only when released: the first `held` reads of the first article.
+      await page.addInitScript(count => {
+        const w = window as any;
+        const gate = new Promise<void>(resolve => { w.releaseFront = resolve; });
+        const real = window.fetch;
+        w.heldFront = 0;
+        window.fetch = async (...args) => {
+          const holds = String(args[0]).includes('/api/drafts/first/frontmatter') && w.heldFront < count;
+          if (holds) w.heldFront += 1;
+          const response = await real(...args);
+          if (holds) { const json = response.json.bind(response); response.json = async () => { await gate; return json(); }; }
+          return response;
+        };
+      }, held);
+      await page.reload();
+      await expect.poll(() => page.evaluate(() => (window as any).heldFront)).toBeGreaterThan(0);
+
+      const synced = page.waitForResponse(r => r.url().endsWith('/api/drafts/second/frontmatter'));
+      await choose(page, '二つ目');
+      await expect(page.locator('.ProseMirror')).toContainText('二つ目の本文');
+      await synced;
+      await page.waitForTimeout(200);
+      await page.evaluate(() => (window as any).releaseFront());
+      await page.waitForTimeout(300);
+      await page.getByTestId('source-toggle').click();
+      await expect(page.getByTestId('source-textarea')).toHaveValue(article('二つ目'));
+    });
+  }
+
+  test('regression: a draft answer that arrives after a later one was asked for is dropped', async ({ page }) => {
+    await page.goto(origin);
+    await expect(page.locator('.ProseMirror')).toContainText('一つ目の本文');
+    await choose(page, '二つ目');
+    await expect(page.locator('.ProseMirror')).toContainText('二つ目の本文');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/drafts/first', async route => { await gate; await route.continue(); });
+    await choose(page, '一つ目');
+    const again = page.waitForResponse(r => r.url().endsWith('/api/drafts/second'));
+    await choose(page, '二つ目');
+    await again;
+    const late = page.waitForResponse(r => r.url().endsWith('/api/drafts/first'));
+    release();
+    await late;
+    await page.waitForTimeout(300);
+    await expect(page.locator('.ProseMirror')).toContainText('二つ目の本文');
+    await expect(page.locator('.doc-title')).toContainText('二つ目');
   });
 });
 

@@ -183,6 +183,39 @@ test('cancelling an in-flight request frees the dialog for another request and i
   } finally { await app.close(); }
 });
 
+test('cancelling while the request is still being started stops that run on the server, and the next request keeps its own', async ({ page }) => {
+  const app = await setup();
+  const deletes: string[] = [];
+  page.on('request', request => { if (request.method() === 'DELETE' && /\/api\/edits\//.test(request.url())) deletes.push(request.url()); });
+  // The server starts the first run, but its answer (the id to cancel) is held until the writer has moved on.
+  let firstId = '', release = () => {};
+  await page.route(/\/api\/edits$/, async route => {
+    if (route.request().method() !== 'POST' || firstId) return route.continue();
+    const response = await route.fetch();
+    firstId = (await response.json()).id;
+    await new Promise<void>(resolve => { release = resolve; });
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await page.goto(`${app.origin}/`);
+    await sendRequest(page);
+    await expect.poll(() => firstId).not.toBe('');
+    await page.keyboard.press('Meta+k');
+    await page.keyboard.press('Escape');
+    const second = page.waitForResponse(response => /\/api\/edits$/.test(response.url()) && response.request().method() === 'POST');
+    await sendRequest(page);
+    const secondId = (await (await second).json()).id;
+    release();
+    await expect.poll(() => deletes.some(url => url.includes(firstId)), 'the run started before the cancel is stopped').toBe(true);
+    const first = await (await page.request.get(`${app.origin}/api/edits/${firstId}?target=inline-sample`)).json();
+    expect(first.errorCode).toBe('cancelled');
+    // The late answer did not take the newer request's place: cancelling now stops the newer one.
+    await page.keyboard.press('Meta+k');
+    await page.keyboard.press('Escape');
+    await expect.poll(() => deletes.some(url => url.includes(secondId)), 'the newer request is the one cancelled').toBe(true);
+  } finally { release(); await page.unrouteAll({ behavior: 'ignoreErrors' }); await app.close(); }
+});
+
 test('reject removes the proposal without changing markdown', async ({ page }) => {
   const app = await setup();
   try {

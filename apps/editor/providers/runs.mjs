@@ -90,6 +90,7 @@ export function runError(run, fallbackProvider) {
 }
 
 const pause = (ms, signal) => new Promise(resolve => {
+  if (signal?.aborted) return resolve();
   const timer = setTimeout(done, ms);
   function done() { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); }
   signal?.addEventListener('abort', done, { once: true });
@@ -100,6 +101,8 @@ const pause = (ms, signal) => new Promise(resolve => {
  * run is cancelled too, so nothing keeps working for an answer no one will read.
  */
 export async function runToEnd(runs, request, { signal, timeoutMs = 310_000, now = () => Date.now() } = {}) {
+  // Already given up on: start nothing.
+  if (signal?.aborted) throw new ProviderError('cancelled', runs.provider);
   const { runId } = await runs.start(request);
   const deadline = now() + timeoutMs;
   const stop = async kind => { await runs.cancel(runId).catch(() => {}); throw new ProviderError(kind, runs.provider); };

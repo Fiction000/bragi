@@ -1,5 +1,6 @@
 // A /v1/runs agent server on loopback (the original setup), chosen through the environment only. It is already the runs
 // shape the features call, so it needs no one-shot wrapper: it keeps each conversation itself, under the session key.
+import { randomUUID } from 'node:crypto';
 import { ProviderError, fetchFailure, failureFields, httpFailure, kindFromText } from '../errors.mjs';
 import { descriptorFor } from '../descriptors.mjs';
 import { runToEnd } from '../runs.mjs';
@@ -105,12 +106,11 @@ export async function probeRunsServer(config, { timeoutMs = PROBE_TIMEOUT } = {}
 /** @returns {import('../types.d.ts').AgentProvider} */
 export function hermesAgentProvider(config) {
   const runs = hermesProvider(config);
-  let calls = 0;
   return {
     descriptor: DESCRIPTOR,
     // One call, one run of its own: a fresh session key, so no earlier turn is in it.
     async complete({ prompt, signal }) {
-      const key = `bragi-call-${process.pid}-${Date.now()}-${++calls}`;
+      const key = `bragi-call-${randomUUID()}`;
       return { text: await runToEnd(runs, { input: prompt, idempotencyKey: key, conversationKey: key }, { signal }) };
     },
     probe: () => probeRunsServer(config),

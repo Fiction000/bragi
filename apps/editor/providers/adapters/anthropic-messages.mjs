@@ -40,6 +40,8 @@ export function anthropicComplete({ apiKey, model = ANTHROPIC_DEFAULT_MODEL, bas
       response = await fetchImpl(`${base(baseUrl)}/v1/messages`, {
         method: 'POST',
         headers: headers(apiKey),
+        // A redirect would carry the key to another host (BRAGI_ANTHROPIC_BASE_URL may point anywhere): refuse it.
+        redirect: 'error',
         body: JSON.stringify({ model, max_tokens: maxTokens, system: 'Return only the JSON the user asks for.', messages: [{ role: 'user', content }] }),
         signal: limited(timeoutMs, signal),
       });

@@ -158,7 +158,17 @@ test('a signal stops a run polled to its end, and the run is cancelled with it',
     // Past its time limit, the same.
     await assert.rejects(runToEnd(hermesProvider(runs.config), { input: 'y', idempotencyKey: 'r2', conversationKey: 'r2' }, { timeoutMs: 50 }), { kind: 'timeout' });
     assert.deepEqual(runs.state.stops, ['run-1', 'run-2']);
+    // Given up on before it began: nothing is started at all.
+    await assert.rejects(runToEnd(hermesProvider(runs.config), { input: 'z', idempotencyKey: 'r3', conversationKey: 'r3' }, { signal: AbortSignal.abort() }), { kind: 'cancelled', provider: 'hermes-runs' });
+    assert.equal(runs.state.started, 2);
   } finally { await runs.close(); }
+});
+
+test('the Anthropic call refuses a redirect, so the key never follows one to another host', async () => {
+  let init;
+  const complete = anthropicComplete({ apiKey: KEY, baseUrl: 'http://127.0.0.1:9', fetchImpl: async (_url, options) => { init = options; return new Response(json({ content: [{ type: 'text', text: '{}' }], stop_reason: 'end_turn' }), { status: 200 }); } });
+  await complete('x');
+  assert.equal(init.redirect, 'error');
 });
 
 test('discarding a review that is still running ends the CLI process', { timeout: 30_000 }, async () => {

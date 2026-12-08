@@ -432,6 +432,44 @@ test('race: closing while the answer is on its way drops it; focus returns to th
   } finally { await app.close(); }
 });
 
+test('race: closing while the question is still being started stops that run on the server, and the next question keeps its own', async ({ page }) => {
+  const app = await setup();
+  const deletes: string[] = [];
+  page.on('request', request => { if (request.method() === 'DELETE' && /\/api\/asks\//.test(request.url())) deletes.push(request.url()); });
+  // The server starts the first question, but its answer (the id to cancel) is held until the writer has moved on.
+  let firstId = '', release = () => {};
+  await page.route(/\/api\/asks$/, async route => {
+    if (route.request().method() !== 'POST' || firstId) return route.continue();
+    const response = await route.fetch();
+    firstId = (await response.json()).id;
+    await new Promise<void>(resolve => { release = resolve; });
+    await route.fulfill({ response }).catch(() => {});
+  });
+  try {
+    await open(page, app);
+    await selectText(page, '水面に空が残っていました');
+    await page.keyboard.press('Meta+Shift+k');
+    await askDialog(page).locator('.ask-input input').fill('伝わる？');
+    await askDialog(page).locator('.ask-input input').press('Enter');
+    await expect.poll(() => firstId).not.toBe('');
+    await askDialog(page).getByRole('button', { name: '閉じる' }).first().click();
+    await expect(askDialog(page)).toHaveCount(0);
+    await selectText(page, '水面に空が残っていました');
+    await page.keyboard.press('Meta+Shift+k');
+    const second = page.waitForResponse(response => /\/api\/asks$/.test(response.url()) && response.request().method() === 'POST');
+    await askAndWait(page, 'もう一度');
+    const secondId = (await (await second).json()).id;
+    release();
+    await expect.poll(() => deletes.some(url => url.includes(firstId)), 'the question started before the close is stopped').toBe(true);
+    const first = await (await fetch(`${app.origin}/api/asks/${firstId}?target=ask-sample`)).json();
+    expect(first.errorCode).toBe('cancelled');
+    // The late answer did not take the newer question's place: closing now stops the newer one.
+    await expect(askDialog(page).getByRole('status').filter({ hasText: '考えています…' })).toBeVisible();
+    await askDialog(page).getByRole('button', { name: '閉じる' }).first().click();
+    await expect.poll(() => deletes.some(url => url.includes(secondId)), 'the newer question is the one cancelled').toBe(true);
+  } finally { release(); await page.unrouteAll({ behavior: 'ignoreErrors' }); await app.close(); }
+});
+
 test('race: switching drafts while waiting closes the card and the late answer never shows in the new draft', async ({ page }) => {
   const app = await setup({ second: true });
   try {

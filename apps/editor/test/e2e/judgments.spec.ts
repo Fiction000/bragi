@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDecision, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../../server.mjs';
+import { ProviderError } from '../../providers/errors.mjs';
 
 const SOURCE = '## TL;DR\n\n昭和の時刻表を三冊選んで読む。\n\n辞典の説明では、340路線を収めた時刻表とされています。\n\n時刻表は編んだ人の目的で中身が変わる。\n\n単一の完成年に絞ることはできません。\n';
 const answer = {
@@ -25,7 +26,7 @@ test.beforeEach(async () => {
   led = path.join(tmp, 'ledger');
   await createDecision(led, { id: 'D-2026-11-16-pages-q01', scope: 'global', kind: 'phrasing', status: 'active', decided_by: '著者', decided_at: '2026-11-16', source: 'synthetic', body: 'ページ番号を本文に書かない。' });
   await proposeDecision(path.join(tmp, 'proposals'), led, { slug: 'no-negation-tail', proposed_by: 'Bragi', scope: 'medium', medium: 'エッセイ', kind: 'phrasing', source: 'synthetic', body: '打ち消しの一文を足さない。' }, '2026-11-15');
-  server = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), port: 0, github: null, taskNotesDir: null, ledgerDir: led, distill: async () => { await new Promise(r => setTimeout(r, 300)); if (fail) throw new Error('agent unreachable'); return JSON.stringify(answer); } });
+  server = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), port: 0, github: null, taskNotesDir: null, ledgerDir: led, distill: async () => { await new Promise(r => setTimeout(r, 300)); if (fail) throw new ProviderError('network', 'anthropic'); return JSON.stringify(answer); } });
   origin = `http://127.0.0.1:${server.address().port}`;
 });
 test.afterEach(async () => { await new Promise(r => server.close(r)); await rm(tmp, { recursive: true, force: true }); });
@@ -64,7 +65,7 @@ test('the completion screen lists the judgments; 採る with 全体 writes a glo
 test('a failing agent shows the error and 再試行 brings the judgments', async ({ page }) => {
   fail = true;
   await editAndFinish(page);
-  await expect(page.getByRole('alert')).toContainText('agent unreachable');
+  await expect(page.getByRole('alert')).toContainText('Anthropic API に届きませんでした。接続を確かめてください。');
   await expect(page.getByText('確定は済んでいます。')).toBeVisible();
   fail = false;
   await page.getByRole('button', { name: '再試行' }).click();

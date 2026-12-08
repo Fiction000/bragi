@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { agentFromEnv, unfence } from './agent.mjs';
-import { agentUnreachable } from './src/agent-unreachable.mjs';
+import { runFailure } from './providers/errors.mjs';
 import { reviewInput } from './review.mjs';
 import { withJudgments } from './brief.mjs';
 import { countOccurrences, renderImageMarkdown } from './src/image-markdown.mjs';
@@ -177,7 +177,7 @@ export async function handleEditsApi({ req, res, apiPath, runDir, targets, curre
     const run = await agent.get(session.runId);
     session.status = run.status ?? session.status;
     if (['failed', 'cancelled', 'interrupted', 'discarded'].includes(session.status)) {
-      session.result = { status: 'failed', error: '依頼に失敗しました', ...(agentUnreachable(run.error) ? { code: 'agent_unreachable' } : {}) };
+      session.result = { status: 'failed', error: '依頼に失敗しました', ...runFailure(run) };
       return send(res, 200, session.result);
     }
     if (!['completed', 'succeeded'].includes(session.status)) return send(res, 200, { status: session.status });

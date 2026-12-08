@@ -19,6 +19,7 @@ import { listScoped } from './scope.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
 import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, applyWorkspace, distillForAgent, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
 import { distillFromEnv, hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
+import { ProviderError, failureFields } from './providers/errors.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -985,7 +986,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       response(res, 404, { error: 'Not found' });
     } catch (error) {
       if (await leftForSetup(res)) return;
-      response(res, error.status ?? 500, { error: error.message });
+      response(res, error.status ?? 500, error instanceof ProviderError ? failureFields(error) : { error: error.message });
     }
   });
   if (webhookEnabled) {

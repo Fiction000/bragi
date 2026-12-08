@@ -3,6 +3,7 @@
 // person picks; rejecting marks the proposal. Nothing reaches the ledger without a click here or on the proposals page.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { t, tLabel } from './i18n';
+import { agentErrorText, type AgentFailure } from './agent-error';
 import { T } from './i18n-react';
 import { Fold } from './fold';
 import { useSlidingIndicator } from './view-transition';
@@ -14,7 +15,7 @@ type Candidate = { proposalId: string; scope: 'medium' | 'global'; medium: strin
 type Recurrence = { id: string; body: string; known: 'active' | 'pending'; evidence: Pair[] };
 type Result =
   | { status: 'off' } | { status: 'none' } | { status: 'working' }
-  | { status: 'failed'; error: string }
+  | ({ status: 'failed'; error: string } & AgentFailure)
   | { status: 'unreadable'; error: string }
   | { status: 'done'; draft: string; candidates: Candidate[]; recurrence: Recurrence[]; reviewFeedback?: ReviewFeedback };
 type Scope = 'draft' | 'medium' | 'global';
@@ -146,7 +147,7 @@ export function FinishJudgments({ apiBase, targetId, medium, edited = true }: { 
   if (result.status === 'unreadable') return <section className="judgments">{heading()}
     <p className="judgments-status judgments-failed" role="alert">{result.error}<button type="button" className="btn-secondary" onClick={() => void load()}>{t('judge.reload')}</button></p></section>;
   if (result.status === 'failed') return <section className="judgments">{heading()}
-    <p className="judgments-status judgments-failed" role="alert">{t('judge.failed', { error: result.error })}<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>{t('action.retry')}</button></p>
+    <p className="judgments-status judgments-failed" role="alert">{t('judge.failed', { error: agentErrorText(result, t('judge.startFailed')) })}<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>{t('action.retry')}</button></p>
     <p className="judgments-status">{t('judge.finished')}</p></section>;
   const n = result.candidates.length + result.recurrence.length;
   // Only when the writer decided on review proposals: what the agent was told about them. Results saved before this carry none.

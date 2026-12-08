@@ -9,7 +9,7 @@
   margin: var(--space-5) 0 0;
   padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--border-strong);
-  font: 500 var(--text-2xl)/1.4 var(--font-display);
+  font: 500 var(--text-2xl)/1.4 var(--font-serif);
 }
 
 .settings-row {

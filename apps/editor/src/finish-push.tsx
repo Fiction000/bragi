@@ -1,6 +1,6 @@
 // The finish screen of a GitHub range: what has not been sent yet, and the one way to send it. Nothing is sent until the writer
 // presses the confirm button of the dialog, which names the branch the server will check the checkout against.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ConfirmDialog from './confirm-dialog';
 import { t, type MessageKey } from './i18n';
@@ -22,6 +22,9 @@ export function FinishPush({ initial, workspace, onSent }: { initial: PushState;
   const [asking, setAsking] = useState<PushState | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  // A push can take a minute; by then the writer may be on another screen.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const send = async (branch: string) => {
     setBusy(true);
@@ -32,6 +35,7 @@ export function FinishPush({ initial, workspace, onSent }: { initial: PushState;
       if (result.pushed) next = { status: 'sent', branch: result.branch, compareUrl: result.compareUrl };
       else { next = { status: 'failed', code: result.code ?? 'failed', hint: result.hint }; if (result.state) setState(result.state); }
     } catch { next = { status: 'failed', code: 'failed' }; }
+    if (!mounted.current) return;
     setBusy(false); setAsking(null); setOutcome(next);
     if (next.status === 'sent') onSent();
   };
@@ -61,6 +65,6 @@ export function FinishPush({ initial, workspace, onSent }: { initial: PushState;
       note={t('push.dialog.note')}
       confirm={asking.isDefaultBranch ? t('push.dialog.confirmDefault', { branch: asking.branch }) : t('push.dialog.confirm')}
       danger={asking.isDefaultBranch}
-      onCancel={() => setAsking(null)} onConfirm={() => void send(asking.branch!)} />, document.body)}
+      onCancel={() => { if (!busy) setAsking(null); }} onConfirm={() => void send(asking.branch!)} />, document.body)}
   </section>;
 }

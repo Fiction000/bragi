@@ -373,7 +373,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     const plainDraft = reviewOptions.plainRoot && target.origin ? { slug: slugFor(target.origin), origin: target.origin, filename: path.posix.basename(target.origin), folder: path.posix.dirname(target.origin) === '.' ? '' : path.posix.dirname(target.origin) } : null;
     // In a GitHub range: an unfinished text may be given a commit message, and a finished one says what has not been sent.
     const github = reviewOptions.github && Boolean(target.origin);
-    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }), ...(github && (draft.finished ? { git: await pushState(reviewOptions.plainRoot) } : { commitNote: true })) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
+    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }), ...(github && (draft.finished ? { git: await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }) } : { commitNote: true })) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
   }
   if (req.method === 'PUT' && !match[2]) {
     const body = await readBody(req);
@@ -434,9 +434,9 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, src.front + draft.state.markdown).catch(error => ({ written: false, reason: error.message })) : null;
       // A GitHub clone also gets one commit of that file. It can fail for reasons outside Bragi; the finish stands either way.
       if (writeBackResult?.written && reviewOptions.git?.commit) {
-        writeBackResult.git = await commitFile(reviewOptions.plainRoot, writeBackResult.path, { message: body.commitMessage }).catch(() => ({ committed: false, reason: 'failed', message: 'git failed' }));
+        writeBackResult.git = await commitFile(reviewOptions.plainRoot, writeBackResult.path, { env: reviewOptions.gitEnv, message: body.commitMessage }).catch(() => ({ committed: false, reason: 'failed', message: 'git failed' }));
         // What could be sent, read from this disk. Finishing never sends anything.
-        if (reviewOptions.github) Object.assign(writeBackResult.git, await pushState(reviewOptions.plainRoot));
+        if (reviewOptions.github) Object.assign(writeBackResult.git, await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }));
       }
       const jo = reviewOptions.judgments;
       // The finish is already saved; distilling is extra and must never turn it into an error.
@@ -527,6 +527,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const reviewOptions = (runDir) => ({
     plainRoot, draftsRoot, git, activity: activityLog,
     github: githubMode(),
+    gitEnv: setup?.env ?? process.env,
     invalidateRuns: () => { runsCache = { at: 0, runs: [] }; },
     currentDraft, readBody, send: response,
     readImage: (target, src) => readImageAsset(runDir, target, src),

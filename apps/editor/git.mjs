@@ -141,7 +141,7 @@ const PUSH_MESSAGES = {
 function pushHint(code, branch, hasUpstream) {
   if (code === 'detached') return 'git switch <branch>';
   if (code === 'noRemote') return `git remote add ${REMOTE} <url>`;
-  if (code === 'rejected') return hasUpstream ? 'git pull --rebase' : /^[\w][\w./-]*$/.test(branch) ? `git pull --rebase ${REMOTE} ${branch}` : `git fetch ${REMOTE}`;
+  if (code === 'rejected') return hasUpstream ? 'git pull --rebase' : Boolean(branch) && /^[\w][\w./-]*$/.test(branch) ? `git pull --rebase ${REMOTE} ${branch}` : `git fetch ${REMOTE}`;
   return `git push -u ${REMOTE} HEAD`;
 }
 

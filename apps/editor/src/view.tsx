@@ -290,6 +290,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const targetIdRef = useRef<string | undefined>(undefined);
   const [imageStatus, setImageStatus] = useState('');
   const draftGenRef = useRef(0);
+  // The load on screen, as state so that a new one remounts what belongs to the last.
+  const [draftGen, setDraftGen] = useState(0);
   const uploadsRef = useRef(0);
   const imageErrorRef = useRef(false);
   const addImages = (e: Editor, files: File[], pos: number) => {
@@ -485,7 +487,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     readonlyReviewApplied.current = false;
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
-    targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus(''); setGitResult(null);
+    targetIdRef.current = data.target.id; draftGenRef.current += 1; setDraftGen(draftGenRef.current); setImageStatus(''); setGitResult(null);
     setCommitNote(data.commitNote ? '' : null); setPushable(data.git ?? null); setPushed(false);
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
     if (data.finished) dispatch({ type: 'finished' });
@@ -1460,7 +1462,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
         {askCard}
         <header className="completion-head"><h1>{t('completion.title')}</h1><p>{t('completion.written')}</p>
           {/* In the header, which spans both columns of a wide finish screen. */}
-          {pushable && <FinishPush key={`push-${target.id}`} initial={pushable} workspace={workspace.current} onSent={() => setPushed(true)} />}</header>
+          {pushable && <FinishPush key={`push-${target.id}-${draftGen}-${workspace.current}`} initial={pushable} workspace={workspace.current} onSent={() => { if (targetIdRef.current === target.id && draftGenRef.current === draftGen) setPushed(true); }} />}</header>
         <FinishDiff key={`diff-${target.id}`} before={source} after={draft.markdown} examples={activeBrief.draft ? { draft: activeBrief.draft, medium: target.medium || null, mediumLabel: tLabel('dash.medium', target.medium), title: target.title } : null} />
         <FinishJudgments key={`judgments-${target.id}`} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} />
         <div className="completion-actions">

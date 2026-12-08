@@ -12,7 +12,7 @@ type FrontView = {
   workspace: { keys: { key: string; kind: Kind; count: number }[]; values: Record<string, string[]> } | null;
 };
 type Save = 'idle' | 'saving' | 'saved' | 'failed' | 'conflict';
-type Changes = { add?: { key: string; kind: Kind; value: Value }[]; remove?: string[] };
+type Addition = { key: string; kind: Kind; value: Value };
 
 const KINDS: Exclude<Kind, 'complex'>[] = ['string', 'list', 'boolean', 'date', 'multiline'];
 const KEY = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
@@ -29,6 +29,8 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
   const [adding, setAdding] = useState(false);
   // The refs are what the async writes read; they change in the same tick as the state, never inside a deferred updater.
   const viewRef = useRef(view), draftsRef = useRef(drafts), inflight = useRef<Promise<boolean> | null>(null), loads = useRef(0);
+  // Adds and removes wait here like the drafts, until a write that carried them lands.
+  const addsRef = useRef<Addition[]>([]), removesRef = useRef<string[]>([]);
   viewRef.current = view;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const panelId = useId();
@@ -46,12 +48,13 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
       if (!r.ok) return;
       const data = await r.json();
       if (mine !== loads.current) return;
-      viewRef.current = data; setView(data); replaceDrafts({}); setSave('idle');
+      viewRef.current = data; setView(data); replaceDrafts({}); addsRef.current = []; removesRef.current = []; setSave('idle');
     } catch { /* the line stays as it was */ }
   }, [url, replaceDrafts]);
   useEffect(() => { void load(); }, [load]);
   // Closed, the drawer needs only the fields; what the other articles use is read once it is opened, and only that is taken
-  // from the answer, so edits and writes made meanwhile stay.
+  // from the answer, so edits and writes made meanwhile stay. An empty field the writer has not touched takes the kind the
+  // other articles give that key.
   const workspaceAsked = useRef(false);
   const loadWorkspace = useCallback(async () => {
     if (workspaceAsked.current) return;
@@ -59,29 +62,36 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
     try {
       const r = await fetch(`${url}?workspace=1`);
       const data = r.ok ? await r.json() : null;
-      if (data?.workspace) setView(v => (v && !v.workspace ? { ...v, workspace: data.workspace } : v));
-      else workspaceAsked.current = false;
+      if (!data?.workspace) { workspaceAsked.current = false; return; }
+      const v = viewRef.current;
+      if (!v || v.workspace) return;
+      const typed = new Map((data.fields as Field[]).map(f => [f.key, f]));
+      const fields = v.fields.map(f => { const t = typed.get(f.key); return f.empty && t?.empty && !Object.hasOwn(draftsRef.current, f.key) ? t : f; });
+      viewRef.current = { ...v, workspace: data.workspace, fields }; setView(viewRef.current);
     } catch { workspaceAsked.current = false; }
   }, [url]);
 
-  // One write at a time; each sends every value that differs from what the server last said, plus any add or remove.
-  // True when nothing is left unwritten.
-  const flush = useCallback(async (changes: Changes = {}): Promise<boolean> => {
+  // A write that did not land opens the drawer, so its error and its retry are in sight wherever the write came from.
+  const reveal = useCallback(() => { setOpen(true); if (!viewRef.current?.workspace) void loadWorkspace(); }, [loadWorkspace]);
+  // One write at a time; each sends every value that differs from what the server last said, plus every add and remove
+  // still waiting. True when nothing is left unwritten.
+  const flush = useCallback(async (): Promise<boolean> => {
     clearTimeout(timer.current);
     while (inflight.current) await inflight.current;
     const current = viewRef.current;
-    const remove = changes.remove ?? [];
+    const add = addsRef.current, remove = removesRef.current;
     // A field being removed is not also set, whatever was typed into it.
-    if (remove.length) replaceDrafts(Object.fromEntries(Object.entries(draftsRef.current).filter(([key]) => !remove.includes(key))));
-    const set = current ? pending(current.fields) : draftsRef.current;
-    if (!Object.keys(set).length && !changes.add?.length && !remove.length) return true;
-    if (!current || current.finished) return false;
+    const set = Object.fromEntries(Object.entries(current ? pending(current.fields) : draftsRef.current).filter(([key]) => !remove.includes(key)));
+    if (!Object.keys(set).length && !add.length && !remove.length) return true;
+    if (!current || current.finished) { reveal(); return false; }
     const run = (async () => {
       setSave('saving');
       try {
-        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: current.revision, set, ...changes }) });
+        const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: current.revision, set, add, remove }) });
         const body = await r.json().catch(() => null);
         if (r.ok) {
+          addsRef.current = addsRef.current.filter(item => !add.includes(item));
+          removesRef.current = removesRef.current.filter(key => !remove.includes(key));
           loads.current++;
           viewRef.current = body; setView(body);
           replaceDrafts(pending((body as FrontView).fields));
@@ -94,8 +104,11 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
       return false;
     })();
     inflight.current = run;
-    try { return await run; } finally { inflight.current = null; }
-  }, [url, replaceDrafts]);
+    let ok = false;
+    try { ok = await run; } finally { inflight.current = null; }
+    if (!ok) reveal();
+    return ok;
+  }, [url, replaceDrafts, reveal]);
 
   useEffect(() => {
     if (!flushRef) return;
@@ -115,20 +128,32 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
   if (!view) return <section className="fm is-loading" aria-hidden="true"><span className="fm-toggle" /></section>;
   const locked = readonly || view.finished;
   if (view.status === 'none' && locked) return null;
-  const valueOf = (field: Field) => (field.key in drafts ? drafts[field.key] : field.value);
+  const valueOf = (field: Field) => (Object.hasOwn(drafts, field.key) ? drafts[field.key] : field.value);
   const chips = summaryChips(view.fields, valueOf);
   const present = new Set(view.fields.map(f => f.key));
   const suggestions = (view.workspace?.keys ?? []).filter(k => !present.has(k.key)).slice(0, 8);
-  const addField = (key: string, kind: Kind) => { setAdding(false); void flush({ add: [{ key, kind, value: initial(kind) }] }); };
+  const addField = (key: string, kind: Kind) => {
+    setAdding(false);
+    addsRef.current = [...addsRef.current.filter(item => item.key !== key), { key, kind, value: initial(kind) }];
+    void flush();
+  };
+  const removeField = (key: string) => {
+    removesRef.current = [...removesRef.current.filter(k => k !== key), key];
+    addsRef.current = addsRef.current.filter(item => item.key !== key);
+    if (Object.hasOwn(draftsRef.current, key)) replaceDrafts(Object.fromEntries(Object.entries(draftsRef.current).filter(([k]) => k !== key)));
+    void flush();
+  };
+  const unwritten = save === 'failed' || save === 'conflict';
   const saveKey = SAVE_TEXT[save];
   const values = view.workspace?.values;
   const valuesOf = (key: string) => (values && Object.hasOwn(values, key) && Array.isArray(values[key]) ? values[key] : []);
 
   return <section className={`fm${open ? ' is-open' : ''}`} aria-label={t('fm.aria')} data-fm-state={save}>
-    <button type="button" className="fm-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { if (open) void flush(); else if (!view.workspace) void loadWorkspace(); setOpen(o => !o); setAdding(false); }}>
+    <button type="button" className="fm-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { if (open) { if (!unwritten) void flush(); } else if (!view.workspace) void loadWorkspace(); setOpen(o => !o); setAdding(false); }}>
       <span className="fm-chevron" aria-hidden="true" />
       <span className="fm-title">{view.fields.length ? t('fm.summary', { n: view.fields.length }) : t(view.status === 'invalid' ? 'fm.summaryInvalid' : 'fm.add')}</span>
       {!open && chips.map(chip => <span key={chip} className="fm-chip">{chip}</span>)}
+      {!open && unwritten && saveKey && <span className="fm-alert">{t(saveKey)}</span>}
     </button>
     <div className={`disclose fm-disclose${open ? ' is-open' : ''}`} inert={!open || undefined}>
       <div id={panelId} className="fm-panel">
@@ -139,7 +164,7 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
             <dt><label htmlFor={`${panelId}-${field.key}`}>{field.key}</label></dt>
             <dd>
               <FieldControl id={`${panelId}-${field.key}`} field={field} value={valueOf(field)} locked={locked} suggestions={valuesOf(field.key)} onChange={edit} onCommit={() => void flush()} />
-              {field.editable && !locked && <button type="button" className="fm-remove" aria-label={t('fm.remove', { key: field.key })} onClick={() => void flush({ remove: [field.key] })}>×</button>}
+              {field.editable && !locked && <button type="button" className="fm-remove" aria-label={t('fm.remove', { key: field.key })} onClick={() => removeField(field.key)}>×</button>}
             </dd>
           </div>)}
         </dl>}

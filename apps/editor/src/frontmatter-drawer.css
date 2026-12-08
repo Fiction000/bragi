@@ -463,3 +463,13 @@ textarea.fm-text {
     min-height: 32px;
   }
 }
+
+/* A write that did not land, said on the closed line too. */
+.fm-alert {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

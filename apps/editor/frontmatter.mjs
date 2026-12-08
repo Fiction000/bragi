@@ -195,7 +195,7 @@ function replacement(text, pair, field, value, eol) {
   const [start, end] = node.range;
   const endsLine = text.slice(start, end).endsWith('\n');
   const tail = endsLine ? eol : '';
-  if (field.kind === 'boolean') return { start, end, text: String(value) };
+  if (field.kind === 'boolean') return { start, end, text: String(value) + tail };
   if (field.kind === 'string' || field.kind === 'date') return { start, end, text: scalarText(value, { style: node.type, numeric: typeof node.value === 'number' && !Number.isNaN(Number(value)) }) + tail };
   if (field.kind === 'multiline') {
     const header = text.slice(start, text.indexOf('\n', start)).replace(/\r$/, '');
@@ -279,7 +279,8 @@ export function patchFrontmatter(originalFront, changes = {}, { eolHint = '\n' }
   if (!a) a = { eol: eolHint, open: `---${eolHint}`, inner: '', close: `${eolHint}---${eolHint}${eolHint}`, text: '' };
   let text = a.text;
   const doc = text ? parseInner(text).doc : null;
-  const pairs = new Map((doc?.contents?.items ?? []).map(pair => [String(pair.key.value), pair]));
+  // Only a scalar key can be named by a change; a collection key would stringify to a name it does not have.
+  const pairs = new Map((doc?.contents?.items ?? []).filter(pair => isScalar(pair.key)).map(pair => [String(pair.key.value), pair]));
   const spans = [
     ...edits.map(({ key, field, value }) => replacement(text, pairs.get(key), field, value, a.eol)),
     ...removals.map(key => ({ ...pairSpan(text, pairs.get(key)), text: '' })),

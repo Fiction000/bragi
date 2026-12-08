@@ -350,6 +350,7 @@ test('a tag field named like an Object method shows and takes tags', async ({ pa
   await expect(input).toBeVisible();
   await input.fill('toString');
   await saved(page, () => input.press('Enter'));
+  await expect(rowOf(page, 'constructor').locator('.fm-tag')).toHaveText(['toString×']);
   expect(await frontOf('bare.md')).toContain('constructor: [toString]');
   expect(errors).toEqual([]);
 });

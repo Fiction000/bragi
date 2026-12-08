@@ -157,7 +157,7 @@ test.describe('M4 whole-article Source mode', () => {
 
     // FrontmatterDrawer reflects the front matter edit made in Source mode.
     await page.locator('.editor-shell .fm-toggle').click();
-    const titleRow = page.locator('.editor-shell .fm-row').filter({ has: page.locator('dt', { hasText: /^title$/ }) });
+    const titleRow = page.locator('.editor-shell .fm-row[data-key="title"]');
     await expect(titleRow.locator('input')).toHaveValue('川沿いの帰り道（改稿）');
     await page.locator('.editor-shell .fm-toggle').click();
 
@@ -265,7 +265,7 @@ test.describe('M4 whole-article Source mode', () => {
 
     // Front matter drawer and disk both have the recovered front matter.
     await page.locator('.editor-shell .fm-toggle').click();
-    const titleRow = page.locator('.editor-shell .fm-row').filter({ has: page.locator('dt', { hasText: /^title$/ }) });
+    const titleRow = page.locator('.editor-shell .fm-row[data-key="title"]');
     await expect(titleRow.locator('input')).toHaveValue('オフライン復旧テスト');
     const savedOnDisk = await readFile(natFinal('post.md'), 'utf8');
     expect(savedOnDisk).toContain('title: "オフライン復旧テスト"');
@@ -572,7 +572,7 @@ test.describe('M4 whole-article Source mode', () => {
       await expect.poll(() => puts.count).toBe(1);
 
       await page.locator('.editor-shell .fm-toggle').click();
-      const title = page.locator('.editor-shell .fm-row').filter({ has: page.locator('dt', { hasText: /^title$/ }) }).locator('input');
+      const title = page.locator('.editor-shell .fm-row[data-key="title"]').locator('input');
       await title.fill('ドロワーで入力中の題');
       if (wait) await page.waitForTimeout(wait);
       puts.release();

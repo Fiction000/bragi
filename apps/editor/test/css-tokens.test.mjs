@@ -308,3 +308,27 @@ test('style.css is formatted for human readability (not minified on one line)', 
   const longest = Math.max(...lines.map(l => l.length));
   assert.ok(longest <= 300, `Expected style.css max line length <= 300, got ${longest}`);
 });
+
+test('no stylesheet draws a left accent bar (Brand Book Floor)', () => {
+  // The two checkmark glyphs are drawn from a left and a bottom border; they are icons, not bands.
+  const CHECKMARKS = new Set(['dashboard.css::.q-state-finished::before', 'shell.css::.top .finished-check']);
+  const violations = [];
+  for (const file of listCssFiles()) {
+    for (const { selector, body } of extractRuleBlocks(readCss(file))) {
+      if (CHECKMARKS.has(`${file}::${selector}`)) continue;
+      for (const [decl, value] of body.matchAll(/(?:border-left|border-inline-start)(?:-width)?\s*:\s*([^;}]+)/g)) {
+        if (!/^(?:0|none)\b/.test(value.trim())) violations.push(`${file}: ${selector} { ${decl} }`);
+      }
+      for (const [decl] of body.matchAll(/box-shadow\s*:[^;}]*\binset\s+-?(?!0(?![.\d]))[\d.]+[^;}]*/g)) violations.push(`${file}: ${selector} { ${decl} }`);
+    }
+  }
+  assert.deepEqual(violations, [], `Found left bars:\n${violations.join('\n')}`);
+});
+
+test('the first-step card, the recovery notice and the confirm quote are set off by rules above and below', () => {
+  for (const [file, target] of [['dashboard.css', '.dash-orient'], ['setup.css', '.setup-recovery'], ['dashboard.css', '.confirm-dialog blockquote']]) {
+    const bodies = extractRuleBlocks(readCss(file)).filter(b => b.selector === target).map(b => b.body).join(';');
+    assert.match(bodies, /border-block\s*:\s*1px solid var\(--rule\)/, `${file}: ${target}`);
+    assert.doesNotMatch(bodies, /(?:^|;)\s*border\s*:/, `${file}: ${target} must not be a box`);
+  }
+});

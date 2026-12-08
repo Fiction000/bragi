@@ -30,7 +30,8 @@ test('setup writes the settings, the .bragi folders and one sample in an empty f
     const first = await applySetup({ configFile, folder: empty, agent: 'claude', lang: 'en', env });
     assert.equal(first.sample, 'Welcome to Bragi.md');
     assert.equal(first.samples.length, 2);
-    const settings = JSON.parse(await readFile(configFile, 'utf8'));
+    const { recentWorkspaces, ...settings } = JSON.parse(await readFile(configFile, 'utf8'));
+    assert.deepEqual(recentWorkspaces.map(w => w.vault), [empty]);
     assert.deepEqual(settings, { layout: 'plain', vault: empty, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', agent: 'claude', claudeBin: path.join(tmp, 'bin', CLAUDE), lang: 'en' });
     assert.deepEqual((await readdir(path.join(empty, '.bragi'))).sort(), ['ledger', 'proposals', 'runs']);
     const second = await applySetup({ configFile, folder: full, agent: 'claude', env });
@@ -247,7 +248,9 @@ test('changing the range later rewrites only the scope in the settings', async (
     const before = JSON.parse(await readFile(configFile, 'utf8'));
     const { scope } = await applyScope({ configFile, root: vault, scope: { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'], frontmatter: { key: 'status', value: 'draft' } }, env });
     const after = JSON.parse(await readFile(configFile, 'utf8'));
-    assert.deepEqual(after, { ...before, scope });
+    const { recentWorkspaces: had, ...kept } = before, { recentWorkspaces: has, ...rest } = after;
+    assert.deepEqual(rest, { ...kept, scope });
+    assert.deepEqual(has.map(w => [w.id, w.scope]), [[had[0].id, scope]], 'the remembered place takes the new range');
     assert.deepEqual(scope.frontmatter, { key: 'status', value: 'draft' });
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
@@ -278,7 +281,7 @@ test('first launch through the API: inspect, preview, set up with a range, and t
     assert.equal(done.status, 200);
     const list = await (await s.api('/api/dashboard')).json();
     assert.equal(list.drafts.length, 5);
-    assert.deepEqual(list.scope, { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'], root: 'vault', count: 5, limits: { files: false, deeper: false } });
+    assert.deepEqual(list.scope, { kind: 'obsidian', folders: ['Drafts', 'Notes/Books'], root: 'vault', count: 5, limits: { files: false, deeper: false }, git: null });
     assert.equal((await (await s.api('/api/mode')).json()).rescope, true);
     // after setup, the range can be changed, and only for the folder already chosen
     const other = path.join(s.home, 'other');

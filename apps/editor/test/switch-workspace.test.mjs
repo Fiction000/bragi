@@ -52,7 +52,7 @@ async function twoPlaces(home) {
 }
 
 // Every saved key that is not about where the writer writes. They must come through any switch unchanged.
-const LOCATION = ['layout', 'vault', 'drafts', 'ledger', 'proposals', 'taskNotes', 'scope', 'git'];
+const LOCATION = ['layout', 'vault', 'drafts', 'ledger', 'proposals', 'taskNotes', 'scope', 'git', 'recentWorkspaces'];
 const unrelated = settings => Object.fromEntries(Object.entries(settings).filter(([key]) => !LOCATION.includes(key)));
 const EXTRA = { author: 'Sam', lang: 'en', labels: { draft: '下書き' }, model: 'claude-opus-5-5', theme: 'dark' };
 

@@ -13,7 +13,7 @@ import Dashboard from './dashboard';
 import Ledger from './ledger';
 import Settings from './settings';
 import Setup, { type Scope } from './setup';
-import { fileUnplacedBackups } from './local-backup.mjs';
+import { startOverInNewPlace } from './workspaces';
 import Shell, { tabOf, type Counts } from './shell';
 import { confirmLeave, updateApiBase } from './base';
 import { applyTheme, getTheme } from './theme';
@@ -151,12 +151,7 @@ function Root() {
   updateApiBase(pathname);
   if (dashboard === undefined && !editorRoute) return <main />;
   if (rescope && !editorRoute) return <Setup rescope={rescope} onCancel={() => setRescope(null)} onDone={() => { setRescope(null); setRefresh(n => n + 1); }} />;
-  // Another place is open: the page starts over from it, so nothing this page holds (lists, an article, its undo history, a
-  // review, an ask) can outlive the place it came from. Unsaved copies kept in this browser are filed under the place left first.
-  if (relocating && !editorRoute) return <Setup relocate onCancel={() => setRelocating(false)} onDone={left => {
-    try { if (left) fileUnplacedBackups(localStorage, left); } catch { /* storage can be blocked; there is then nothing kept to file */ }
-    location.replace('/');
-  }} />;
+  if (relocating && !editorRoute) return <Setup relocate onCancel={() => setRelocating(false)} onDone={startOverInNewPlace} />;
   // The workspace's mode is read before the welcome screen gives way, so the transition lands on the list and not on a blank page.
   if (setup && !editorRoute) return <Setup onDone={() => readMode().then(m => runViewTransition(() => applyMode(m), 'forward'))} />;
   if (dashboard === false && !editorRoute) return <App />;
@@ -168,7 +163,7 @@ function Root() {
   if (dashboard && !editorRoute && (page === '#/settings' || page === '#/connect')) return <>{shell}<Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onRelocate={canRescope ? () => setRelocating(true) : undefined} onLang={() => setLangTick(n => n + 1)} /></>;
   return <>
     {shell}
-    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} active={!editorRoute} onOpen={navigateWith} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} candidates={ledger} onJudgmentsChanged={refreshCounts} /></div>}
+    {dashboard && dashboardOpened && <div style={editorRoute ? { display: 'none' } : undefined}><Dashboard key={refresh} active={!editorRoute} onOpen={navigateWith} onCount={onDraftCount} onRescope={canRescope ? setRescope : undefined} switchable={canRescope} activityLog={activityLog} candidates={ledger} onJudgmentsChanged={refreshCounts} /></div>}
     {editorRoute && <App key={pathname} onBack={backToList} onOpen={navigateWith} onLedger={ledgerTabs ? () => go('#/ledger') : undefined} onExamples={ledgerTabs ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} />}
   </>;
 }

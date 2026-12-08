@@ -13,9 +13,9 @@ import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
 import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
-import { commitFile } from './git.mjs';
+import { commitFile, gitStatusSummary } from './git.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
-import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, savedFolderProblem, setupFacts } from './setup.mjs';
+import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, applyWorkspace, distillForAgent, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
 import { distillFromEnv, hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
@@ -455,9 +455,12 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
 
 // The list hides the runs of files that are gone or out of range (nothing is deleted); the answer also says what the range
 // holds and whether a limit cut it, so the screen never shows a short list without saying so.
-async function withScope(scan, scope, listing, root) {
+async function withScope(scan, scope, listing, root, env) {
   const slugs = new Set(listing.files.map(slugFor));
-  return { ...scan, drafts: await placeDrafts(root, plainDrafts(scan.drafts.filter(d => slugs.has(d.slug))), listing.files), plain: true, scope: { kind: scope?.kind ?? null, folders: scope?.folders ?? null, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}), root: path.basename(root), count: listing.files.length, limits: listing.limits } };
+  const status = await gitStatusSummary(root, { env });
+  // The remote's name is not part of the list: nothing on the page needs it.
+  const git = status && { branch: status.branch, detached: status.detached, ahead: status.ahead, hasUpstream: status.hasUpstream };
+  return { ...scan, drafts: await placeDrafts(root, plainDrafts(scan.drafts.filter(d => slugs.has(d.slug))), listing.files), plain: true, scope: { kind: scope?.kind ?? null, folders: scope?.folders ?? null, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}), root: path.basename(root), count: listing.files.length, limits: listing.limits, git } };
 }
 
 async function serveStatic(res, pathname) {
@@ -598,6 +601,16 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     response(res, 409, { error: 'Setup needed', code: 'missingFolder', missingFolder });
     return true;
   };
+  // The one way the server moves to another place, whether it was chosen anew or picked from the recent ones.
+  // From here on every read is of the new place: the lists, the ledger, the examples and each article.
+  const moveTo = done => {
+    plainRoot = done.root; scope = done.scope; git = done.git;
+    draftsRoot = path.join(done.root, done.settings.drafts);
+    ledgerDir = path.join(done.root, done.settings.ledger);
+    proposalsDir = path.join(done.root, done.settings.proposals);
+    runsCache = { at: 0, runs: [] }; keyed.clear();
+    missingFolder = null;
+  };
   const server = http.createServer(async (req, res) => {
     // After close(), each answer ends its connection: a list asking every second would otherwise keep the server open.
     if (!server.listening) res.shouldKeepAlive = false;
@@ -648,13 +661,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
               configFile: setup.configFile, folder: body?.folder, scope: body?.scope, sample: body?.sample === true, lang: body?.lang, home: setup.home, env: setup.env ?? process.env,
               beforeSave: placed => syncWorkspace(placed.root, placed.scope),
             });
-            // From here on every read is of the new place: the lists, the ledger, the examples and each article.
-            plainRoot = done.root; scope = done.scope; git = done.git;
-            draftsRoot = path.join(done.root, done.settings.drafts);
-            ledgerDir = path.join(done.root, done.settings.ledger);
-            proposalsDir = path.join(done.root, done.settings.proposals);
-            runsCache = { at: 0, runs: [] }; keyed.clear();
-            missingFolder = null;
+            moveTo(done);
             return response(res, 200, { scope, sample: done.sample, previous });
           });
           return await serializeScope(async () => {
@@ -696,6 +703,28 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         } finally { settingUp = false; }
       }
       if (setup && !dashboard && (rawPath.startsWith('/api/') || /^\/r\/[^/]+\/api\//.test(rawPath))) return response(res, 409, { error: 'Setup needed' });
+      // Recent places (desktop app only, with a plain place open). A place is named by id: no request or answer carries a path.
+      if (rawPath === '/api/workspaces' || rawPath.startsWith('/api/workspaces/')) {
+        const post = rawPath === '/api/workspaces/switch' || rawPath === '/api/workspaces/remove';
+        if (!setup || !plainRoot || (rawPath !== '/api/workspaces' && !post)) return response(res, 404, { error: 'Not found' });
+        if (req.method !== (post ? 'POST' : 'GET')) return response(res, 405, { error: 'Method not allowed' });
+        const { configFile, home } = setup;
+        const body = post ? await readBody(req) : null;
+        try {
+          return await serializeScope(async () => {
+            if (rawPath === '/api/workspaces/remove') await removeWorkspace({ configFile, id: body?.id });
+            if (rawPath !== '/api/workspaces/switch') return response(res, 200, { workspaces: await listWorkspaces({ configFile }) });
+            const previous = workspaceTag();
+            const done = await applyWorkspace({ configFile, id: body?.id, home, env: setup.env ?? process.env, beforeSave: placed => syncWorkspace(placed.root, placed.scope) });
+            if (done) moveTo(done);
+            return response(res, 200, { previous });
+          });
+        } catch (error) {
+          // A file system error names the folder it failed on, so only this module's own refusals are passed on.
+          if (error.code && error.status) return response(res, error.status, { error: error.message, code: error.code });
+          return response(res, 500, { error: 'Could not do that', code: 'failed' });
+        }
+      }
       // Settings (desktop app only): which agent runs, and the key behind it. The key is only ever received, never sent.
       if (rawPath === '/api/settings' || rawPath.startsWith('/api/settings/')) {
         if (!setup || (rawPath !== '/api/settings' && rawPath !== '/api/settings/agent')) return response(res, 404, { error: 'Not found' });
@@ -732,7 +761,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (plainRoot) { listing = await syncWorkspace(plainRoot, scope); runsCache = { at: 0, runs: [] }; keyed.clear(); }
         try {
           const scan = await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex });
-          return response(res, 200, listing ? { ...(await withScope(scan, scope, listing, plainRoot)), signature } : scan);
+          return response(res, 200, listing ? { ...(await withScope(scan, scope, listing, plainRoot, setup?.env ?? process.env)), signature } : scan);
         } catch (error) { if (await leftForSetup(res)) return; return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
       }
       // What an open plain list asks every second: has any file been added, removed or written since it was read?

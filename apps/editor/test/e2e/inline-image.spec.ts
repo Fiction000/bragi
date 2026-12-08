@@ -203,6 +203,7 @@ for (const plain of [false, true]) {
           await expect.poll(() => dialog.locator('.inline-image-target img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
           await ask(dialog);
           await check(page, app, action);
+          if (action === 'update') await expect(page.getByRole('toolbar', { name: '書式' })).toHaveCount(0);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         } finally { await context.close(); await app.close(); }
       });
@@ -435,4 +436,28 @@ for (const [width, mobile] of [[1440, false], [390, true]] as const) {
       } finally { await context.close(); await app.close(); }
     });
   }
+}
+
+for (const [width, height] of [[1440, 900], [390, 844]]) for (const scheme of ['light', 'dark'] as const) {
+  test(`⌘K on an image puts the image's popover away and frames the picture with square corners, ${width} ${scheme}`, async ({ page }) => {
+    const app = await setup();
+    try {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height });
+      await page.goto(app.url);
+      await loaded(page);
+      await images(page).first().click();
+      await expect(page.getByRole('toolbar', { name: '書式' })).toBeVisible();
+      await expect(images(page).first()).toHaveCSS('border-top-left-radius', '0px');
+      await page.keyboard.press('Meta+k');
+      await expect(dialogOf(page).getByTestId('inline-image-target')).toBeVisible();
+      await expect(page.getByRole('toolbar', { name: '書式' })).toHaveCount(0);
+      await expect(images(page).first()).toHaveCSS('border-top-left-radius', '0px');
+      // The popover stays away even if focus returns to the picture while the request is still open.
+      await images(page).first().click();
+      await expect(dialogOf(page)).toBeVisible();
+      await expect(page.getByRole('toolbar', { name: '書式' })).toHaveCount(0);
+      if (process.env.BRAGI_EVIDENCE_DIR) await page.screenshot({ animations: 'disabled', path: path.join(process.env.BRAGI_EVIDENCE_DIR, `cmdk-image-${width}-${scheme}.png`) });
+    } finally { await app.close(); }
+  });
 }

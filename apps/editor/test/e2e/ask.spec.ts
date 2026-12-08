@@ -181,7 +181,7 @@ const flatCard = async (page: Page) => askDialog(page).evaluate(element => {
 
 test.beforeEach(async ({ context }) => { await context.grantPermissions(['clipboard-read', 'clipboard-write']); });
 
-test('selection → answer → follow-up → copy → close: Markdown answer, flat card, and nothing about the draft changes', async ({ page }) => {
+test('selection → answer → follow-up → copy → close: Markdown answer, floating card, and nothing about the draft changes', async ({ page }) => {
   const app = await setup();
   const seen = watch(page);
   try {
@@ -209,13 +209,16 @@ test('selection → answer → follow-up → copy → close: Markdown answer, fl
     await expect(dialog.getByTestId('ask-quote')).toHaveText('水面に空が残っていました');
     await expect(mainEditor(page).locator('.ask-target')).toHaveText('水面に空が残っていました');
     await expect.poll(() => focusOwner(page)).toBe('ask-input');
-    expect(await flatCard(page)).toEqual({ shadow: 'none', radius: '2px', top: '1px', left: '1px', topColor: expect.any(String), leftColor: expect.any(String), before: 'none', after: 'none' });
+    const shadow = await page.evaluate(() => { const probe = document.body.appendChild(document.createElement('div')); probe.style.boxShadow = 'var(--shadow-md)'; const value = getComputedStyle(probe).boxShadow; probe.remove(); return value; });
+    expect(shadow).not.toBe('none');
+    expect(await flatCard(page)).toEqual({ shadow, radius: '2px', top: '1px', left: '1px', topColor: expect.any(String), leftColor: expect.any(String), before: 'none', after: 'none' });
     const flat = await flatCard(page);
     expect(flat.topColor).toBe(flat.leftColor);
-    // Anchored under the selection, on the text column, at most 560 wide.
+    // Anchored under the selection, as wide as the text column.
     const box = (await dialog.boundingBox())!, target = (await mainEditor(page).locator('.ask-target').boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(target.y + target.height);
-    expect(box.width).toBeLessThanOrEqual(560);
+    expect(Math.abs(box.width - (await mainEditor(page).boundingBox())!.width)).toBeLessThanOrEqual(0.5);
+    await expect(dialog.locator('.ask-close svg')).toHaveCount(1);
 
     await askAndWait(page, 'この段落の主張は伝わる？');
     await expect(dialog.getByTestId('ask-elapsed')).toHaveText(/^\d+秒$/);
@@ -282,6 +285,7 @@ for (const kind of ['read-only', 'finished'] as const) {
         await page.getByRole('button', { name: 'この記事について尋ねる' }).click();
         await expect(askDialog(page).getByTestId('ask-scope')).toHaveText('記事全体');
         await expect(page.locator('.completion-column .ask-card.is-static')).toBeVisible();
+        await expect(page.locator('.completion-column .ask-card.is-static')).toHaveCSS('box-shadow', 'none');
       }
       await askAndWait(page, 'この文の事実は確かめられる？');
       await app.answer(json({ answer: '本文だけでは確かめられません。' }));
@@ -733,6 +737,7 @@ for (const phone of [false, true]) {
         if (phone) {
           const box = (await dialog.boundingBox())!;
           expect(Math.round(box.width)).toBe(390);
+          await expect(dialog).not.toHaveCSS('box-shadow', 'none');
           expect(box.y + box.height).toBeLessThanOrEqual(844 + 0.5);
         }
         await mkdir(evidence, { recursive: true });

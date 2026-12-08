@@ -332,6 +332,49 @@ test('an article with no front matter gets one added at the top; its text is kep
   assert.equal(await read(path.join(root, 'bare.md')), '---\r\ntitle: Bare\r\n---\r\n\r\n# Bare\r\n\r\nText.\r\n');
 }));
 
+for (const [name, eol] of [['LF', '\n'], ['CRLF', '\r\n']]) {
+  test(`a text that starts with a blank line (${name}): adding front matter, editing it, saving and finishing never turn into a conflict`, () => {
+    const text = `${eol}# Title${eol}${eol}body${eol}`;
+    return plain({ 'lead.md': text }, async ({ root, get, post, put }) => {
+      const base = baseOf('lead.md');
+      const opened = await get(`${base}/api/drafts/text`);
+      const fm = await get(`${base}/api/drafts/text/frontmatter`);
+      const added = await post(`${base}/api/drafts/text/frontmatter`, { baseRevision: fm.revision, add: [{ key: 'title', kind: 'string', value: 'A' }] });
+      assert.equal(added.status, 200);
+      const first = await added.json();
+      const edited = await post(`${base}/api/drafts/text/frontmatter`, { baseRevision: first.revision, set: { title: 'B' } });
+      assert.equal(edited.status, 200, 'the second edit, on the revision the first answered, is not a conflict');
+      const second = await edited.json();
+      assert.equal((await get(`${base}/api/drafts/text/frontmatter`)).revision, second.revision);
+      const draft = await get(`${base}/api/drafts/text`);
+      assert.equal(draft.state.markdown, text, 'the text keeps its leading blank line');
+      assert.equal(draft.revision, opened.revision);
+      const saved = await put(`${base}/api/drafts/text`, draft.state.markdown.replace('body', 'body two'), draft.revision);
+      assert.equal(saved.status, 200);
+      const savedRevision = (await saved.json()).revision;
+      assert.equal((await get(`${base}/api/drafts/text`)).revision, savedRevision);
+      assert.equal((await get(`${base}/api/drafts/text/frontmatter`)).revision, second.revision, 'a save keeps the front matter as the drawer knows it');
+      assert.equal((await post(`${base}/api/drafts/text/frontmatter`, { baseRevision: second.revision, set: { title: 'C' } })).status, 200);
+      assert.equal((await post(`${base}/api/drafts/text/finish`, { baseRevision: savedRevision })).status, 200);
+      assert.equal(await read(path.join(root, 'lead.md')), `---${eol}title: C${eol}---${eol}${eol}` + text.replace('body', 'body two'));
+    });
+  });
+}
+
+test('saving a text that starts with a blank line under front matter leaves the drawer\'s revision good', () => plain({ 'post.md': ARTICLE }, async ({ root, get, post, put }) => {
+  const base = baseOf('post.md');
+  const fm = await get(`${base}/api/drafts/text/frontmatter`);
+  const draft = await get(`${base}/api/drafts/text`);
+  const saved = await put(`${base}/api/drafts/text`, '\n' + draft.state.markdown, draft.revision);
+  assert.equal(saved.status, 200);
+  const savedRevision = (await saved.json()).revision;
+  assert.equal((await get(`${base}/api/drafts/text`)).state.markdown, '\n' + draft.state.markdown);
+  assert.equal((await post(`${base}/api/drafts/text/frontmatter`, { baseRevision: fm.revision, set: { published: true } })).status, 200);
+  assert.equal((await get(`${base}/api/drafts/text`)).revision, savedRevision);
+  assert.equal((await post(`${base}/api/drafts/text/finish`, { baseRevision: savedRevision })).status, 200);
+  assert.equal(await read(path.join(root, 'post.md')), ARTICLE.replace('published: false', 'published: true').replace('---\n\n#', '---\n\n\n#'));
+}));
+
 test('opening and reading front matter writes nothing; stale, read-only and invalid changes write nothing', () => plain({ 'post.md': ARTICLE, 'broken.md': '---\ntitle: [\n---\n\nBody.\n' }, async ({ root, get, post, draftDir }) => {
   const base = baseOf('post.md');
   const fm = await get(`${base}/api/drafts/text/frontmatter`);

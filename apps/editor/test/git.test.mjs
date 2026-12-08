@@ -1,8 +1,9 @@
-// GitHub plan A: no login. The writer picks a local clone; finishing an article commits that one file, and nothing is ever pushed.
+// GitHub plan A: no login. The writer picks a local clone; finishing an article commits that one file and pushes nothing.
+// Sending the branch, which the writer asks for separately, is covered in git-push.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { access, chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdtemp, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
@@ -90,6 +91,35 @@ test('commitFile takes a name literally: brackets and spaces are not a pattern, 
     assert.deepEqual(git(root, env, '-c', 'core.quotepath=off', 'show', '--name-only', '--format=', 'HEAD').split('\n'), ['content/posts/[draft] 下書き.md']);
     assert.equal(git(root, env, '-c', 'core.quotepath=off', 'diff', '--name-only'), 'content/posts/d 下書き.md', 'the neighbour is still only edited');
     assert.equal(git(root, env, 'diff', '--cached', '--name-only'), '', 'and was not staged');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('commitFile uses the writer’s message when there is one, and the usual one otherwise', async () => {
+  const { tmp, env, root } = await repo();
+  try {
+    const file = 'content/posts/終電の設計.md';
+    const committed = async (text, message) => {
+      await writeFile(path.join(root, file), `# 終電の設計\n\n${text}\n`);
+      assert.equal((await commitFile(root, file, { env, message })).committed, true);
+      return git(root, env, 'log', '-1', '--format=%B');
+    };
+    assert.equal(await committed('一', '--amend は文字のまま'), '--amend は文字のまま');
+    assert.equal(await committed('二', ' \u0000 '), `Edit ${file} (Bragi)`);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('commitFile reports a failure without naming a folder on this computer', async () => {
+  const { tmp, env, root: made } = await repo();
+  const root = path.join(tmp, 'My Writing', 'blog');
+  try {
+    await mkdir(path.dirname(root));
+    await rename(made, root);
+    await writeFile(path.join(root, '.git', 'index.lock'), '');
+    await writeFile(path.join(root, 'content', 'posts', '終電の設計.md'), '# 終電の設計\n\n直した。\n');
+    const result = await commitFile(root, 'content/posts/終電の設計.md', { env });
+    assert.equal(result.committed, false);
+    assert.match(result.message, /index\.lock|File exists/);
+    assert.doesNotMatch(result.message, new RegExp(`${path.basename(tmp)}|My Writing|Writing/`), result.message);
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
 

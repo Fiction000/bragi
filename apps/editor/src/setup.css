@@ -734,11 +734,8 @@
 
 .setup-recovery {
   margin: 0 0 var(--space-5);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-left: 2px solid var(--accent-mark);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  padding: var(--space-3) 0;
+  border-block: 1px solid var(--rule);
   color: var(--ink);
   font: var(--text-sm)/1.7 var(--font-sans);
   text-wrap: pretty;

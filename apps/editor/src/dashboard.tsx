@@ -320,9 +320,9 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
     {last && !actionError && <p className="q-notice" role="status">
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
     </p>}
-    {orient && <section className="dash-orient" aria-labelledby="dash-orient-kicker">
+    {orient && <section className="dash-orient" aria-labelledby="dash-orient-title">
       <div className="dash-orient-text">
-        <p className="dash-orient-kicker" id="dash-orient-kicker">{t('dash.hint.kicker')}</p>
+        <h2 className="dash-orient-title" id="dash-orient-title">{t('dash.hint.heading')}</h2>
         <p className="dash-orient-note">{t('dash.hint.note')}</p>
       </div>
       <div className="dash-orient-actions">

@@ -1457,7 +1457,6 @@ a.masthead-brand:focus-visible {
   color: var(--ink);
   outline: var(--focus-ring);
   outline-offset: -2px;
-  box-shadow: inset 2px 0 0 var(--ink);
 }
 
 .heading-jump-text {

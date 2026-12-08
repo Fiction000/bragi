@@ -165,6 +165,23 @@ test('previewing a range counts what the list would hold, with the front matter 
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
 
+test('setup inspection and range preview use frontmatter title instead of filename slug when H1 is absent', async () => {
+  const { tmp, home: h, vault } = await home();
+  try {
+    await makeVault(vault, {
+      files: {
+        'articles/shuuden-no-sekkei.md': '---\ntitle: "終電の設計"\nemoji: "🚃"\npublished: false\n---\n\n本文に H1 は書かない。\n',
+        'articles/kawa-note.md': '---\ntitle: 川沿いのノート\n---\n\n# 別の見出し\n',
+      },
+    });
+    const preview = await previewScope(vault, { kind: 'github', folders: ['articles'] }, { home: h });
+    assert.deepEqual(preview.titles, ['川沿いのノート', '終電の設計']);
+    const found = await inspectFolder(vault, { home: h });
+    const zenn = found.preview.find(item => item.path === 'articles/shuuden-no-sekkei.md');
+    assert.deepEqual(zenn, { path: 'articles/shuuden-no-sekkei.md', title: '終電の設計' });
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
 test('setup with a scope keeps it in the settings and adds no sample file to the folder', async () => {
   const { tmp, env, home: h, vault, configFile } = await home();
   try {

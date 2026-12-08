@@ -3,9 +3,9 @@
 // snapshot of the file (source.md) so the rest of the editor works on its usual run layout unchanged.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { atomicWrite, atomicWriteOnce, syncDir } from './atomic.mjs';
-import { listScoped, TREE_CAP } from './scope.mjs';
+import { frontMatches, listScoped, TREE_CAP } from './scope.mjs';
 import { encodeRunKey } from '@wle/core';
 import { filenameFromTitle, normalizeFilenameKey, stemOfFilename, validateExplicitFilename } from './src/draft-filename.mjs';
 
@@ -249,13 +249,18 @@ async function assertNoSymlinkSegments(root, relSegments, expectLastDir) {
   return real;
 }
 
-async function resolveSafeFolder(root, folderInput, scope) {
+async function resolveSafeFolder(root, folderInput, scope, { allowSubfolders = false } = {}) {
+  const scopedFolders = scope == null || scope.folders == null ? null : scope.folders;
   const folder = folderInput === undefined || folderInput === null
-    ? (scope?.folders?.length ? scope.folders[0] : '')
+    ? (Array.isArray(scopedFolders) && scopedFolders.length ? scopedFolders[0] : '')
     : folderInput;
   if (!isSafeFolderText(folder)) throw fail('Invalid folder path', 'invalidFolder', 400);
-  if (scope !== null && (!Array.isArray(scope.folders) || !scope.folders.includes(folder))) {
-    throw fail('Folder is outside the configured scope', 'invalidFolder', 400);
+  if (scopedFolders !== null) {
+    if (!Array.isArray(scopedFolders)) throw fail('Folder is outside the configured scope', 'invalidFolder', 400);
+    const allowed = allowSubfolders
+      ? scopedFolders.some(f => typeof f === 'string' && (f === '' || folder === f || folder.startsWith(`${f}/`)))
+      : scopedFolders.includes(folder);
+    if (!allowed) throw fail('Folder is outside the configured scope', 'invalidFolder', 400);
   }
   const segments = folder === '' ? [] : folder.split('/');
   const realDir = await assertNoSymlinkSegments(root, segments, true);
@@ -294,7 +299,7 @@ async function resolveArticleBySlug(root, slug, scope) {
   const originFile = await resolveSafeOriginNoSymlink(root, target.origin);
   const dirName = path.posix.dirname(target.origin);
   const folder = dirName === '.' ? '' : dirName;
-  const { realDir } = await resolveSafeFolder(root, folder, scope);
+  const { realDir } = await resolveSafeFolder(root, folder, scope, { allowSubfolders: true });
   return { articleDir: realArticle, verList, latest, latestRunDir, target, originFile, folder, realDir };
 }
 
@@ -386,7 +391,10 @@ async function createDraftNow(rootInput, input, scope) {
   const relPath = folder === '' ? chosenName : `${folder}/${chosenName}`;
   await syncNow(root, scope);
   const slug = slugFor(relPath);
-  const latest = (await versions(path.join(root, RUNS_DIR, slug))).at(-1) ?? 1;
+  const latest = (await versions(path.join(root, RUNS_DIR, slug))).at(-1);
+  if (latest === undefined) {
+    throw fail('Created draft could not be indexed within the current workspace scope or limits', 'notIndexed', 422);
+  }
   const key = encodeRunKey(`${slug}/v${latest}`);
   return { slug, origin: relPath, filename: chosenName, folder, title: rawTitle, key, url: `/r/${key}/` };
 }
@@ -416,11 +424,48 @@ async function duplicateDraftNow(rootInput, slug, scope) {
   }
   if (!copyName) throw fail('Could not allocate a copy file name', 'exists', 409);
   const newRel = info.folder === '' ? copyName : `${info.folder}/${copyName}`;
-  await syncNow(root, scope);
+  const listing = await syncNow(root, scope);
   const newSlug = slugFor(newRel);
-  const latest = (await versions(path.join(root, RUNS_DIR, newSlug))).at(-1) ?? 1;
+  const scopedFolders = scope == null || scope.folders == null ? null : scope.folders;
+  const inNestedScopeFolder = Array.isArray(scopedFolders) && !scopedFolders.includes(info.folder);
+  if (inNestedScopeFolder && !listing.limits.files) {
+    const head = copyBytes.subarray(0, 16 * 1024).toString('utf8');
+    if (!scope.frontmatter || frontMatches(head, scope.frontmatter)) {
+      await syncFile(root, newRel);
+    }
+  }
+  const latest = (await versions(path.join(root, RUNS_DIR, newSlug))).at(-1);
+  if (latest === undefined) {
+    throw fail('Duplicated draft could not be indexed within the current workspace scope or limits', 'notIndexed', 422);
+  }
   const key = encodeRunKey(`${newSlug}/v${latest}`);
   return { slug: newSlug, sourceSlug: slug, origin: newRel, filename: copyName, folder: info.folder, title: titleFor(newRel, copyBytes.toString('utf8')), key, url: `/r/${key}/` };
+}
+
+// Moves a file without overwriting a destination created concurrently by another process.
+// Case-only renames use fs.rename so macOS/Windows case-insensitive filesystems stay compatible.
+async function moveFileSafely(src, dst) {
+  if (normalizeFilenameKey(path.basename(src)) === normalizeFilenameKey(path.basename(dst))) {
+    await fs.rename(src, dst);
+    return;
+  }
+  try {
+    await fs.link(src, dst);
+  } catch (error) {
+    if (error.code === 'EEXIST') throw fail('A file with that name already exists', 'exists', 409);
+    if (['EXDEV', 'EPERM', 'ENOTSUP', 'ENOSYS', 'EACCES'].includes(error.code)) {
+      if (await exists(dst)) throw fail('A file with that name already exists', 'exists', 409);
+      await fs.rename(src, dst);
+      return;
+    }
+    throw error;
+  }
+  try {
+    await fs.unlink(src);
+  } catch (error) {
+    await fs.unlink(dst).catch(() => {});
+    throw error;
+  }
 }
 
 /** Renames a plain draft inside the same folder and migrates its .bragi/runs/<slug> history and origin references. */
@@ -441,40 +486,77 @@ async function renameDraftNow(rootInput, slug, newName, scope) {
   const newFile = path.join(info.realDir, checked.filename);
   const runsRoot = await fs.realpath(path.join(root, RUNS_DIR));
   const newArticleDir = path.join(runsRoot, newSlug);
-  if (newArticleDir !== info.articleDir && await exists(newArticleDir)) {
-    const orphanDir = path.join(root, STATE_DIR, 'backups', 'orphaned-runs');
-    await fs.mkdir(orphanDir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    await fs.rename(newArticleDir, path.join(orphanDir, `${newSlug}-${stamp}`));
-  }
-  await fs.rename(info.originFile, newFile);
-  await syncDir(info.realDir);
+
+  let originMoved = false;
+  let orphanBackupPath = null;
+  let runDirMoved = false;
+  const updatedTargets = [];
+
   try {
-    if (newArticleDir !== info.articleDir) {
-      await fs.rename(info.articleDir, newArticleDir);
+    await moveFileSafely(info.originFile, newFile);
+    originMoved = true;
+    await syncDir(info.realDir);
+
+    if (newArticleDir !== info.articleDir && await exists(newArticleDir)) {
+      const orphanDir = path.join(root, STATE_DIR, 'backups', 'orphaned-runs');
+      await fs.mkdir(orphanDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const candidate = path.join(orphanDir, `${newSlug}-${stamp}-${randomUUID().slice(0, 8)}`);
+      await fs.rename(newArticleDir, candidate);
+      orphanBackupPath = candidate;
       await syncDir(runsRoot);
     }
+
+    if (newArticleDir !== info.articleDir) {
+      await fs.rename(info.articleDir, newArticleDir);
+      runDirMoved = true;
+      await syncDir(runsRoot);
+    }
+
+    let latestTitle = info.target.title;
+    for (const n of info.verList) {
+      const runDir = path.join(newArticleDir, `v${n}`);
+      const targetsFile = path.join(runDir, 'editor-targets.json');
+      let origBytes;
+      try {
+        origBytes = await fs.readFile(targetsFile);
+      } catch (error) {
+        if (error.code === 'ENOENT') continue;
+        throw error;
+      }
+      const listing = JSON.parse(origBytes.toString('utf8'));
+      if (!Array.isArray(listing.targets)) continue;
+      const sourceText = await fs.readFile(path.join(runDir, 'source.md'), 'utf8').catch(() => '');
+      for (const item of listing.targets) {
+        if (item && typeof item.origin === 'string') {
+          item.origin = newRel;
+          item.title = titleFor(newRel, sourceText);
+          if (n === info.latest) latestTitle = item.title;
+        }
+      }
+      await atomicWrite(targetsFile, JSON.stringify(listing, null, 2) + '\n');
+      updatedTargets.push({ file: targetsFile, origBytes });
+    }
+
+    const key = encodeRunKey(`${newSlug}/v${info.latest}`);
+    return { slug: newSlug, oldSlug: slug, origin: newRel, oldOrigin: info.target.origin, filename: checked.filename, folder: info.folder, title: latestTitle, key, url: `/r/${key}/` };
   } catch (error) {
-    await fs.rename(newFile, info.originFile).catch(() => {});
+    for (let i = updatedTargets.length - 1; i >= 0; i--) {
+      const { file, origBytes } = updatedTargets[i];
+      await atomicWrite(file, origBytes).catch(() => {});
+    }
+    if (runDirMoved) {
+      await fs.rename(newArticleDir, info.articleDir).catch(() => {});
+      await syncDir(runsRoot).catch(() => {});
+    }
+    if (orphanBackupPath) {
+      await fs.rename(orphanBackupPath, newArticleDir).catch(() => {});
+      await syncDir(runsRoot).catch(() => {});
+    }
+    if (originMoved) {
+      await fs.rename(newFile, info.originFile).catch(() => {});
+      await syncDir(info.realDir).catch(() => {});
+    }
     throw error;
   }
-  let latestTitle = info.target.title;
-  for (const n of info.verList) {
-    const runDir = path.join(newArticleDir, `v${n}`);
-    const targetsFile = path.join(runDir, 'editor-targets.json');
-    let listing;
-    try { listing = JSON.parse(await fs.readFile(targetsFile, 'utf8')); } catch { continue; }
-    if (!Array.isArray(listing.targets)) continue;
-    const sourceText = await fs.readFile(path.join(runDir, 'source.md'), 'utf8').catch(() => '');
-    for (const item of listing.targets) {
-      if (item && typeof item.origin === 'string') {
-        item.origin = newRel;
-        item.title = titleFor(newRel, sourceText);
-        if (n === info.latest) latestTitle = item.title;
-      }
-    }
-    await atomicWrite(targetsFile, JSON.stringify(listing, null, 2) + '\n');
-  }
-  const key = encodeRunKey(`${newSlug}/v${info.latest}`);
-  return { slug: newSlug, oldSlug: slug, origin: newRel, oldOrigin: info.target.origin, filename: checked.filename, folder: info.folder, title: latestTitle, key, url: `/r/${key}/` };
 }

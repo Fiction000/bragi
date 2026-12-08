@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, realpath, chmod, access } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
-import { slugFor, syncWorkspace } from '../plain.mjs';
+import { createDraft, duplicateDraft, renameDraft, slugFor, syncWorkspace } from '../plain.mjs';
 import { filenameFromTitle, validateExplicitFilename } from '../src/draft-filename.mjs';
 
 const FRONT = '---\ntags: [essay]\nsecret_note: DO_NOT_COPY\n---\n\n';
@@ -436,4 +436,216 @@ test('concurrency: parallel creates with the same title serialize cleanly into u
     const names = items.map(i => i.filename).sort();
     assert.deepEqual(names, ['同時作成テスト-2.md', '同時作成テスト-3.md', '同時作成テスト-4.md', '同時作成テスト.md']);
   } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('regression(blocker-1): scope undefined and whole-root scope { kind: "folder", folders: null } allow create, duplicate, and rename', async () => {
+  // 1. Direct plain.mjs calls with scope === undefined (must not throw TypeError)
+  const w1 = await workspace({ 'Blog/seed.md': '# Seed\n\nBody.\n' });
+  try {
+    await syncWorkspace(w1.root, undefined);
+    const created = await createDraft(w1.root, { title: 'Unscoped Create', folder: 'Blog' }, undefined);
+    assert.equal(created.origin, 'Blog/Unscoped Create.md');
+
+    const dup = await duplicateDraft(w1.root, created.slug, undefined);
+    assert.equal(dup.origin, 'Blog/Unscoped Create-copy.md');
+
+    const ren = await renameDraft(w1.root, dup.slug, 'unscoped-renamed', undefined);
+    assert.equal(ren.origin, 'Blog/unscoped-renamed.md');
+    assert.equal(await readFile(path.join(w1.root, 'Blog', 'unscoped-renamed.md'), 'utf8'), '# Unscoped Create\n\n');
+  } finally { await rm(w1.tmp, { recursive: true, force: true }); }
+
+  // 2. HTTP API with whole-root scope { kind: 'folder', folders: null }
+  const w2 = await workspace({ 'Blog/init.md': '# Init\n\nText.\n' });
+  const { api, close } = await servePlain(w2.root, { scope: { kind: 'folder', folders: null } });
+  try {
+    const rCreate = await api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Whole Root New', folder: 'Blog' }),
+    });
+    assert.equal(rCreate.status, 201);
+    const created = await rCreate.json();
+    assert.equal(created.origin, 'Blog/Whole Root New.md');
+    assert.equal((await api(`${created.url.replace(/\/$/, '')}/api/drafts/text`)).status, 200);
+
+    const rDup = await api('/api/drafts/duplicate', {
+      method: 'POST',
+      body: JSON.stringify({ slug: created.slug }),
+    });
+    assert.equal(rDup.status, 200);
+    const dup = await rDup.json();
+    assert.equal(dup.origin, 'Blog/Whole Root New-copy.md');
+    assert.equal((await api(`${dup.url.replace(/\/$/, '')}/api/drafts/text`)).status, 200);
+
+    const rRen = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: dup.slug, newName: 'whole-root-renamed' }),
+    });
+    assert.equal(rRen.status, 200);
+    const ren = await rRen.json();
+    assert.equal(ren.origin, 'Blog/whole-root-renamed.md');
+    assert.equal((await api(`${ren.url.replace(/\/$/, '')}/api/drafts/text`)).status, 200);
+  } finally { await close(); await rm(w2.tmp, { recursive: true, force: true }); }
+
+  // 3. Scope object with folders: undefined also behaves as unscoped
+  const w3 = await workspace({ 'Blog/init.md': '# Init\n' });
+  try {
+    await syncWorkspace(w3.root, { kind: 'folder', folders: undefined });
+    const created = await createDraft(w3.root, { title: 'Undefined Folders', folder: 'Blog' }, { kind: 'folder', folders: undefined });
+    assert.equal(created.origin, 'Blog/Undefined Folders.md');
+  } finally { await rm(w3.tmp, { recursive: true, force: true }); }
+});
+
+test('regression(blocker-2): duplicate and rename succeed for existing drafts inside subfolders of scope.folders', async () => {
+  const { tmp, root } = await workspace({
+    'Blog/top.md': '# Top\n',
+    'Blog/2026/post.md': '# Subfolder Post\n\nNested content.\n',
+    'Outside/other.md': '# Outside\n',
+  });
+  // Sync all existing runs before applying scoped view (e.g., after rescoping or pre-existing nested runs)
+  await syncWorkspace(root, null);
+  const scope = { kind: 'obsidian', folders: ['Blog'] };
+  const { api, close } = await servePlain(root, { scope });
+  try {
+    const nestedSlug = slugFor('Blog/2026/post.md');
+
+    // Duplicate of nested draft inside Blog/2026 must succeed and be openable
+    const rDup = await api('/api/drafts/duplicate', {
+      method: 'POST',
+      body: JSON.stringify({ slug: nestedSlug }),
+    });
+    assert.equal(rDup.status, 200);
+    const dup = await rDup.json();
+    assert.equal(dup.origin, 'Blog/2026/post-copy.md');
+    assert.equal(await readFile(path.join(root, 'Blog', '2026', 'post-copy.md'), 'utf8'), '# Subfolder Post\n\nNested content.\n');
+    assert.equal((await api(`${dup.url.replace(/\/$/, '')}/api/drafts/text`)).status, 200);
+
+    // Rename of nested draft inside Blog/2026 must succeed and migrate its run cleanly
+    const rRen = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: nestedSlug, newName: 'post-renamed' }),
+    });
+    assert.equal(rRen.status, 200);
+    const ren = await rRen.json();
+    assert.equal(ren.origin, 'Blog/2026/post-renamed.md');
+    assert.equal(await readFile(path.join(root, 'Blog', '2026', 'post-renamed.md'), 'utf8'), '# Subfolder Post\n\nNested content.\n');
+    assert.equal((await api(`${ren.url.replace(/\/$/, '')}/api/drafts/text`)).status, 200);
+
+    // Create remains aligned with UI createFolders (exact scope.folders membership, not nested subfolders)
+    assert.equal((await api('/api/drafts/create', { method: 'POST', body: JSON.stringify({ title: 'Nested Create', folder: 'Blog/2026' }) })).status, 400);
+
+    // Draft completely outside scope.folders must still be rejected
+    const outsideSlug = slugFor('Outside/other.md');
+    assert.equal((await api('/api/drafts/duplicate', { method: 'POST', body: JSON.stringify({ slug: outsideSlug }) })).status, 400);
+    assert.equal((await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: outsideSlug, newName: 'nope' }) })).status, 400);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('regression(blocker-3a): rename rolls back real file, run dir, editor-targets.json, and orphaned run on readFile failure (cross-OS)', async () => {
+  const existsPath = p => access(p).then(() => true, () => false);
+  const w1 = await workspace({ 'Blog/alpha.md': '# Alpha\n\nBody.\n' });
+  try {
+    await syncWorkspace(w1.root, null);
+    const oldSlug = slugFor('Blog/alpha.md');
+    const newSlug = slugFor('Blog/beta.md');
+    const runsRoot = path.join(w1.root, '.bragi', 'runs');
+    const oldArticleDir = path.join(runsRoot, oldSlug);
+    const v1TargetsPath = path.join(oldArticleDir, 'v1', 'editor-targets.json');
+    const v1OrigBytes = await readFile(v1TargetsPath);
+
+    // Create v2 with editor-targets.json as a directory (triggers EISDIR across macOS/Linux/Windows)
+    await mkdir(path.join(oldArticleDir, 'v2', 'editor-targets.json'), { recursive: true });
+    // Create valid v3 as latest so resolveArticleBySlug succeeds
+    await mkdir(path.join(oldArticleDir, 'v3'), { recursive: true });
+    await writeFile(path.join(oldArticleDir, 'v3', 'source.md'), '# Alpha\n\nBody.\n');
+    const v3TargetsOrig = JSON.stringify({
+      targets: [{ id: 'text', title: 'Alpha', medium: 'article', version: 'v3', source: 'source.md', origin: 'Blog/alpha.md', originSha256: 'abc' }],
+    }, null, 2) + '\n';
+    await writeFile(path.join(oldArticleDir, 'v3', 'editor-targets.json'), v3TargetsOrig);
+
+    // Seed an orphaned run at newSlug that would be backed up before moving
+    const orphanDir = path.join(runsRoot, newSlug);
+    await mkdir(path.join(orphanDir, 'v1'), { recursive: true });
+    await writeFile(path.join(orphanDir, 'v1', 'marker.txt'), 'orphan-keep');
+
+    await assert.rejects(() => renameDraft(w1.root, oldSlug, 'beta.md', null));
+
+    // Everything must be fully rolled back
+    assert.equal(await existsPath(path.join(w1.root, 'Blog', 'alpha.md')), true, 'original file restored');
+    assert.equal(await existsPath(path.join(w1.root, 'Blog', 'beta.md')), false, 'new file not left behind');
+    assert.equal(await existsPath(oldArticleDir), true, 'old run dir restored');
+    assert.deepEqual(await readFile(v1TargetsPath), v1OrigBytes, 'v1 editor-targets.json restored byte-for-byte');
+    assert.equal(await readFile(path.join(oldArticleDir, 'v3', 'editor-targets.json'), 'utf8'), v3TargetsOrig, 'v3 editor-targets.json intact');
+    assert.equal(await readFile(path.join(orphanDir, 'v1', 'marker.txt'), 'utf8'), 'orphan-keep', 'orphaned run restored to original location');
+  } finally { await rm(w1.tmp, { recursive: true, force: true }); }
+});
+
+test('regression(blocker-3b): rename rolls back real file, run dir, editor-targets.json, and orphaned run on atomicWrite failure (POSIX)', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const existsPath = p => access(p).then(() => true, () => false);
+  const w2 = await workspace({ 'Blog/alpha.md': '# Alpha\n\nBody.\n' });
+  const oldSlug = slugFor('Blog/alpha.md');
+  const newSlug = slugFor('Blog/beta.md');
+  const runsRoot = path.join(w2.root, '.bragi', 'runs');
+  const oldArticleDir = path.join(runsRoot, oldSlug);
+  const v2Dir = path.join(oldArticleDir, 'v2');
+  try {
+    await syncWorkspace(w2.root, null);
+    const v1TargetsPath = path.join(oldArticleDir, 'v1', 'editor-targets.json');
+    const v1OrigBytes = await readFile(v1TargetsPath);
+
+    await mkdir(v2Dir, { recursive: true });
+    await writeFile(path.join(v2Dir, 'source.md'), '# Alpha\n\nBody.\n');
+    const v2TargetsOrig = JSON.stringify({
+      targets: [{ id: 'text', title: 'Alpha', medium: 'article', version: 'v2', source: 'source.md', origin: 'Blog/alpha.md', originSha256: 'abc' }],
+    }, null, 2) + '\n';
+    await writeFile(path.join(v2Dir, 'editor-targets.json'), v2TargetsOrig);
+
+    const orphanDir = path.join(runsRoot, newSlug);
+    await mkdir(path.join(orphanDir, 'v1'), { recursive: true });
+    await writeFile(path.join(orphanDir, 'v1', 'marker.txt'), 'orphan-keep-2');
+
+    // Make v2 read-only so reading succeeds (resolveArticleBySlug passes), v1 writes, then v2 atomicWrite fails!
+    await chmod(v2Dir, 0o555);
+    await assert.rejects(() => renameDraft(w2.root, oldSlug, 'beta.md', null));
+    await chmod(v2Dir, 0o755).catch(() => {});
+
+    assert.equal(await existsPath(path.join(w2.root, 'Blog', 'alpha.md')), true, 'original file restored after atomicWrite failure');
+    assert.equal(await existsPath(path.join(w2.root, 'Blog', 'beta.md')), false, 'new file not left behind after atomicWrite failure');
+    assert.equal(await existsPath(oldArticleDir), true, 'old run dir restored after atomicWrite failure');
+    assert.deepEqual(await readFile(v1TargetsPath), v1OrigBytes, 'v1 editor-targets.json rolled back byte-for-byte');
+    assert.equal(await readFile(path.join(v2Dir, 'editor-targets.json'), 'utf8'), v2TargetsOrig, 'v2 editor-targets.json unchanged');
+    assert.equal(await readFile(path.join(orphanDir, 'v1', 'marker.txt'), 'utf8'), 'orphan-keep-2', 'orphaned run restored');
+  } finally {
+    await chmod(v2Dir, 0o755).catch(() => {});
+    await chmod(path.join(runsRoot, newSlug, 'v2'), 0o755).catch(() => {});
+    await rm(w2.tmp, { recursive: true, force: true });
+  }
+});
+
+test('create and duplicate return an explicit error instead of a 404 URL when syncNow cannot index the new file', async () => {
+  // 1. Create: unscoped walkAll stops at MAX_DEPTH (3), so a/b/c/d is written outside indexed depth
+  const w1 = await workspace({ 'a/b/c/d/seed.md': '# Deep Seed\n' });
+  const s1 = await servePlain(w1.root, { scope: null });
+  try {
+    const res = await s1.api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Too Deep', folder: 'a/b/c/d' }),
+    });
+    assert.equal(res.status, 422);
+    const body = await res.json();
+    assert.equal(body.code, 'notIndexed');
+  } finally { await s1.close(); await rm(w1.tmp, { recursive: true, force: true }); }
+
+  // 2. Duplicate: pre-existing run whose file does not match scope.frontmatter cannot be indexed by syncNow
+  const w2 = await workspace({ 'Blog/unmatched.md': '---\nstatus: published\n---\n\n# Unmatched\n' });
+  await syncWorkspace(w2.root, null);
+  const s2 = await servePlain(w2.root, { scope: { kind: 'obsidian', folders: ['Blog'], frontmatter: { key: 'status', value: 'draft' } } });
+  try {
+    const res = await s2.api('/api/drafts/duplicate', {
+      method: 'POST',
+      body: JSON.stringify({ slug: slugFor('Blog/unmatched.md') }),
+    });
+    assert.equal(res.status, 422);
+    const body = await res.json();
+    assert.equal(body.code, 'notIndexed');
+  } finally { await s2.close(); await rm(w2.tmp, { recursive: true, force: true }); }
 });

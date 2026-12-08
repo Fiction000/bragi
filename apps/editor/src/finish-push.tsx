@@ -26,16 +26,24 @@ export function FinishPush({ initial, workspace, onSent }: { initial: PushState;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
+  // `busy` only reaches the buttons with the next render; this stops a second send in the same tick.
+  const busyRef = useRef(false);
+
   const send = async (branch: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     let next: Outcome;
+    let latest: PushState | undefined;
     try {
       const r = await fetch('/api/git/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirmBranch: branch, ...(workspace && { workspace }) }) });
       const result = await r.json();
       if (result.pushed) next = { status: 'sent', branch: result.branch, compareUrl: result.compareUrl };
-      else { next = { status: 'failed', code: result.code ?? 'failed', hint: result.hint }; if (result.state) setState(result.state); }
+      else { next = { status: 'failed', code: result.code ?? 'failed', hint: result.hint }; latest = result.state; }
     } catch { next = { status: 'failed', code: 'failed' }; }
     if (!mounted.current) return;
+    busyRef.current = false;
+    if (latest) setState(latest);
     setBusy(false); setAsking(null); setOutcome(next);
     if (next.status === 'sent') onSent();
   };

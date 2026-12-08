@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getLang, t, type MessageKey } from './i18n';
-import { BrandEmblem, BrandMicroMark, ThreeStrings } from './brand-mark';
+import { BrandEmblem, BrandWordmark, ThreeStrings } from './brand-mark';
 import { useSlidingIndicator } from './view-transition';
 import './setup.css';
 
@@ -235,12 +235,11 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     return null;
   };
 
-  // Wide screens: an obsidian panel with the mark on the left and the steps on the paper at the right. Narrow screens drop the panel
-  // for a compact obsidian bar (the micro-mark, the name and "1 / 3").
+  // Wide screens: an obsidian panel with the wordmark on the left and the steps on the paper at the right. Narrow screens drop the panel
+  // for a compact obsidian bar (the wordmark and "1 / 3").
   return <div className="setup">
     <aside className="setup-panel" aria-label="Bragi">
-      <BrandEmblem className="setup-panel-emblem" size={176} tone="paper" />
-      <p className="setup-panel-word">Bragi</p>
+      <BrandWordmark className="setup-panel-word" />
       <p className="setup-panel-tagline">{t('setup.brand.tagline')}</p>
       {/* The product in one glance: a line of prose is revised, and the revision leaves a judgment behind. */}
       <figure className="setup-vignette" aria-hidden="true">
@@ -251,7 +250,7 @@ export default function Setup({ onDone, rescope, onCancel }: { onDone: () => voi
     </aside>
     <div className="setup-pane">
     <header className="setup-top">
-      <span className="setup-brand"><BrandMicroMark size={24} onDark />Bragi</span>
+      <BrandWordmark className="setup-brand" />
       {!rescope && <span className="setup-stepof">{t('setup.stepOf', { n: stepIndex + 1 })}<strong>{t(`setup.step.${step}` as MessageKey)}</strong></span>}
       {!rescope && <div className="setup-progress" aria-hidden="true">{STEPS.map((s, i) => <span key={s} className={i <= stepIndex ? 'on' : ''} />)}</div>}
       {!rescope && <nav aria-label={t('setup.steps')} ref={steps}><ol>{STEPS.map((s, i) => <li key={s} aria-current={i === stepIndex ? 'step' : undefined} className={i === stepIndex ? 'now' : i < stepIndex ? 'done' : ''}>

@@ -21,9 +21,8 @@
 }
 
 .setup-brand {
-  font: 600 var(--text-base)/1.5 var(--font-serif);
+  --wordmark-cap: 14px;
   width: 140px;
-  flex: none;
 }
 
 .setup-top nav ol {
@@ -781,14 +780,10 @@
   }
 
   .setup-brand {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
+    --wordmark-cap: 16px;
     width: auto;
     margin-right: var(--space-3);
     color: var(--on-masthead);
-    font: 500 20px/1 var(--font-display);
-    letter-spacing: 0.01em;
   }
 
   .setup-top nav {
@@ -901,9 +896,7 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   }
 
   .setup-panel-word {
-    margin: var(--space-5) 0 0;
-    font: 500 48px/1.1 var(--font-display);
-    letter-spacing: 0.02em;
+    --wordmark-cap: 52px;
   }
 
   .setup-panel-tagline {

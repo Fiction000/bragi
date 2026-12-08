@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { BADGE_BOX, BADGE_PATH, EMBLEM_BOX, GLYPH_PATH, MICRO_GLYPH_PATH, SLITS } from './brand-mark-paths.mjs';
+import { EMBLEM_BOX, GLYPH_PATH, RAGI_PATH, SLITS, WORDMARK_BOX, WORDMARK_SLITS } from './brand-mark-paths.mjs';
 
 // The 4C mark: a Didone B with three letterpress slits in its stem. `tone` names the colour of the letters:
 // "paper" is the paper-coloured B for obsidian surfaces, "ink" is the obsidian B for paper.
@@ -21,24 +21,26 @@ export function BrandEmblem({ size = 24, tone = 'ink', className }: { size?: num
   </svg>;
 }
 
-// 24px and below: the slit-free B in a rounded obsidian badge (apps/desktop/build/icon-small.svg).
-// `onDark` draws a visible edge so the badge still reads against an obsidian bar.
-export function BrandMicroMark({ size = 20, onDark = false, className }: { size?: number; onDark?: boolean; className?: string }) {
-  const { x, y, width, height } = BADGE_BOX;
-  return <svg className={className} xmlns="http://www.w3.org/2000/svg" viewBox={`${x} ${y} ${width} ${height}`} width={size} height={size} aria-hidden="true" focusable="false">
-    <path style={{ fill: onDark ? 'var(--masthead)' : 'var(--accent)' }} d={BADGE_PATH} />
-    <path style={{ fill: onDark ? 'var(--on-masthead)' : 'var(--ink-inverse)' }} fillRule="evenodd" d={MICRO_GLYPH_PATH} />
-    {onDark && <path style={{ fill: 'none', stroke: 'var(--on-masthead)' }} strokeOpacity="0.3" strokeWidth="20" d={BADGE_PATH} />}
-  </svg>;
-}
-
-// Emblem + "Bragi" in Bodoni Moda Medium. The emblem stands on the wordmark's baseline at cap height; the gap is the width of the three slits.
-// `compact` (and phones, by CSS) swap the emblem for the micro-mark.
-export function BrandLockup({ tone = 'ink', compact = false, className }: { tone?: Tone; compact?: boolean; className?: string }) {
-  return <span className={`brand-lockup tone-${tone}${compact ? ' is-compact' : ''}${className ? ` ${className}` : ''}`}>
-    {!compact && <BrandEmblem className="brand-lockup-emblem" size={20} tone={tone} />}
-    <BrandMicroMark className="brand-lockup-micro" size={20} onDark={tone === 'paper'} />
-    <span className="brand-lockup-word">Bragi</span>
+// The horizontal wordmark: the slit-cut B and "ragi" drawn as one Black Didone word, so the B is read once. It takes currentColor,
+// and its size is the cap height in --wordmark-cap. The drawing is hidden from assistive technology; the name beside it is real text,
+// so links, screen readers and text searches still find "Bragi".
+export function BrandWordmark({ className }: { className?: string }) {
+  const mask = `brand-wordmark-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  const { x, y, width, height } = WORDMARK_BOX;
+  return <span className={`brand-wordmark${className ? ` ${className}` : ''}`}>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox={`${x} ${y} ${width} ${height}`} width={width} height={height} aria-hidden="true" focusable="false">
+      <defs>
+        <mask id={mask} maskUnits="userSpaceOnUse" x={EMBLEM_BOX.x} y={EMBLEM_BOX.y} width={EMBLEM_BOX.width} height={EMBLEM_BOX.height}>
+          <rect {...EMBLEM_BOX} fill="#fff" />
+          {WORDMARK_SLITS.map(slit => <rect key={slit.x} {...slit} fill="#000" />)}
+        </mask>
+      </defs>
+      <g fill="currentColor">
+        <path mask={`url(#${mask})`} fillRule="evenodd" d={GLYPH_PATH} />
+        <path d={RAGI_PATH} />
+      </g>
+    </svg>
+    <span className="brand-wordmark-name">Bragi</span>
   </span>;
 }
 

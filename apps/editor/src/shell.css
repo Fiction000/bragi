@@ -120,6 +120,11 @@ html[data-desktop-platform] .top :is(.mobile-editor-menu, .judgments-pop, .diff-
   margin-right: var(--space-5);
 }
 
+.masthead-brand-emblem {
+  display: none;
+  flex: none;
+}
+
 a.masthead-brand:focus-visible,
 .shell-tabs a:focus-visible,
 .top .doc-title:focus-visible,
@@ -185,8 +190,9 @@ a.masthead-brand:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* Editor masthead: [B] Bragi (back to the list), a hairline, the title and medium on the left; the kept-blocks note in the
-   middle; save state, menu and the primary on the right. The two outer groups are equal so the note stays centred. */
+/* Editor masthead: the [B]ragi wordmark (back to the list; the emblem alone on narrow screens), a hairline, the title and medium
+   on the left; the kept-blocks note in the middle; save state, menu and the primary on the right. The two outer groups are equal
+   so the note stays centred. */
 .top {
   justify-content: space-between;
   gap: var(--space-4);
@@ -736,8 +742,12 @@ a.masthead-brand:focus-visible {
   }
 
   .top .masthead-divider,
-  .top .brand-lockup-word {
+  .top .brand-wordmark svg {
     display: none;
+  }
+
+  .top .masthead-brand-emblem {
+    display: block;
   }
 
   .top .doc-title {

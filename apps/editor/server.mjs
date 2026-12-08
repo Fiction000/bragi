@@ -440,7 +440,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult, reopenable: true } : record);
     });
   }
-  if (match[2] === 'frontmatter') return handleFrontmatter({ req, res, runDir, target, reviewOptions });
+  if (match[2] === 'frontmatter') return handleFrontmatter({ req, res, url, runDir, target, reviewOptions });
   if (req.method === 'POST' && match[2] === 'reopen') {
     if (!reviewOptions.plainRoot || !target.origin) return response(res, 404, { error: 'Not found' });
     await readBody(req);
@@ -452,15 +452,16 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
   return false;
 }
 
-// Front matter without a schema file: GET reads it with what the workspace's other articles use; POST changes only the
-// fields it names, in the same queue as saving, and leaves the text and every other byte of the block as they were.
-async function handleFrontmatter({ req, res, runDir, target, reviewOptions }) {
-  const view = async (draft) => {
-    const schema = await reviewOptions.frontmatterSchema().catch(() => ({ sampled: 0, keys: [], values: {} }));
-    const hints = Object.fromEntries(schema.keys.map(entry => [entry.key, entry.kind]));
+// Front matter without a schema file: GET reads it (with ?workspace=1, also what the workspace's other articles use, which
+// costs a read of their heads and is only asked for once the drawer is opened); POST changes only the fields it names, in
+// the same queue as saving, and leaves the text and every other byte of the block as they were.
+async function handleFrontmatter({ req, res, url, runDir, target, reviewOptions }) {
+  const view = async (draft, withWorkspace = true) => {
+    const schema = withWorkspace ? await reviewOptions.frontmatterSchema().catch(() => ({ sampled: 0, keys: [], values: {} })) : null;
+    const hints = Object.fromEntries((schema?.keys ?? []).map(entry => [entry.key, entry.kind]));
     return { ...parseFrontmatter(draft.front, { hints }), finished: draft.finished, workspace: schema };
   };
-  if (req.method === 'GET') return response(res, 200, await view(await currentDraft(runDir, target)));
+  if (req.method === 'GET') return response(res, 200, await view(await currentDraft(runDir, target), url.searchParams.get('workspace') === '1'));
   if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
   const body = await readBody(req);
   return serialized(async () => {

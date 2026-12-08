@@ -237,7 +237,8 @@ const ARTICLE = '---\n# 公開設定\ntitle: "川沿い"\ntags: [walk, river]\np
 test('front matter edit, then a body edit, then finish: both reach the writer\'s file; the old front matter never comes back', () => plain({ 'post.md': ARTICLE, 'other.md': '---\ntags: [river, city]\npublished: true\ndate: 2026-01-01\n---\nx\n' }, async ({ root, get, post, put, draftDir }) => {
   const base = baseOf('post.md');
   const opened = await get(`${base}/api/drafts/text`);
-  const fm = await get(`${base}/api/drafts/text/frontmatter`);
+  assert.equal((await get(`${base}/api/drafts/text/frontmatter`)).workspace, null, 'closed: no workspace read');
+  const fm = await get(`${base}/api/drafts/text/frontmatter?workspace=1`);
   assert.equal(fm.status, 'ok');
   assert.equal(fm.finished, false);
   assert.deepEqual(fm.fields.map(f => [f.key, f.kind, f.editable]), [['title', 'string', true], ['tags', 'list', true], ['published', 'boolean', true], ['author', 'complex', false]]);

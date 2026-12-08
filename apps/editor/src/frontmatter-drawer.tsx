@@ -9,7 +9,7 @@ type Value = boolean | string | string[];
 type Field = { key: string; kind: Kind; value?: Value; editable: boolean; empty?: boolean; preview?: string; reason?: string };
 type FrontView = {
   status: 'none' | 'ok' | 'invalid'; fields: Field[]; revision: string; finished: boolean; preview?: string;
-  workspace: { keys: { key: string; kind: Kind; count: number }[]; values: Record<string, string[]> };
+  workspace: { keys: { key: string; kind: Kind; count: number }[]; values: Record<string, string[]> } | null;
 };
 type Save = 'idle' | 'saving' | 'saved' | 'failed' | 'conflict';
 type Changes = { add?: { key: string; kind: Kind; value: Value }[]; remove?: string[] };
@@ -32,8 +32,9 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
   const panelId = useId();
   const url = `${apiBase}/api/drafts/${encodeURIComponent(targetId)}/frontmatter`;
 
-  const load = useCallback(async () => {
-    const r = await fetch(url);
+  // Closed, the drawer needs only the fields; what the other articles use is read once it is opened.
+  const load = useCallback(async (withWorkspace = false) => {
+    const r = await fetch(withWorkspace ? `${url}?workspace=1` : url);
     if (!r.ok) return;
     setView(await r.json()); setDrafts({}); setSave('idle');
   }, [url]);
@@ -90,12 +91,12 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
   const valueOf = (field: Field) => (field.key in drafts ? drafts[field.key] : field.value);
   const chips = summaryChips(view.fields, valueOf);
   const present = new Set(view.fields.map(f => f.key));
-  const suggestions = view.workspace.keys.filter(k => !present.has(k.key)).slice(0, 8);
+  const suggestions = (view.workspace?.keys ?? []).filter(k => !present.has(k.key)).slice(0, 8);
   const addField = (key: string, kind: Kind) => { setAdding(false); void flush({ add: [{ key, kind, value: initial(kind) }] }); };
   const saveKey = SAVE_TEXT[save];
 
   return <section className={`fm${open ? ' is-open' : ''}`} aria-label={t('fm.aria')} data-fm-state={save}>
-    <button type="button" className="fm-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { if (open) void flush(); setOpen(o => !o); setAdding(false); }}>
+    <button type="button" className="fm-toggle" aria-expanded={open} aria-controls={panelId} onClick={() => { if (open) void flush(); else if (!view.workspace) void load(true); setOpen(o => !o); setAdding(false); }}>
       <span className="fm-chevron" aria-hidden="true" />
       <span className="fm-title">{view.fields.length ? t('fm.summary', { n: view.fields.length }) : t(view.status === 'invalid' ? 'fm.summaryInvalid' : 'fm.add')}</span>
       {!open && chips.map(chip => <span key={chip} className="fm-chip">{chip}</span>)}
@@ -108,7 +109,7 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
           {view.fields.map(field => <div key={field.key} className="fm-row" data-kind={field.editable ? field.kind : 'complex'}>
             <dt><label htmlFor={`${panelId}-${field.key}`}>{field.key}</label></dt>
             <dd>
-              <FieldControl id={`${panelId}-${field.key}`} field={field} value={valueOf(field)} locked={locked} suggestions={view.workspace.values[field.key] ?? []} onChange={edit} onCommit={() => void flush()} />
+              <FieldControl id={`${panelId}-${field.key}`} field={field} value={valueOf(field)} locked={locked} suggestions={view.workspace?.values[field.key] ?? []} onChange={edit} onCommit={() => void flush()} />
               {field.editable && !locked && <button type="button" className="fm-remove" aria-label={t('fm.remove', { key: field.key })} onClick={() => void flush({ remove: [field.key] })}>×</button>}
             </dd>
           </div>)}
@@ -118,7 +119,7 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
             ? <AddField suggestions={suggestions} present={present} onAdd={addField} onCancel={() => setAdding(false)} />
             : <button type="button" className="fm-add" onClick={() => setAdding(true)}>{t('fm.addField')}</button>)}
           {locked && view.status !== 'none' && <span className="fm-locked">{t('fm.locked')}</span>}
-          <span className="fm-save" role="status">{saveKey && t(saveKey)}{save === 'conflict' && <button type="button" onClick={() => void load()}>{t('fm.reload')}</button>}{save === 'failed' && !view.finished && <button type="button" onClick={() => void flush()}>{t('action.retry')}</button>}</span>
+          <span className="fm-save" role="status">{saveKey && t(saveKey)}{save === 'conflict' && <button type="button" onClick={() => void load(true)}>{t('fm.reload')}</button>}{save === 'failed' && !view.finished && <button type="button" onClick={() => void flush()}>{t('action.retry')}</button>}</span>
         </div>
       </div>
     </div>

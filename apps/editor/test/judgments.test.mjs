@@ -8,7 +8,10 @@ import path from 'node:path';
 import { createDecision, getContext, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
 import { collectReviewFeedback, writeReviewSession } from '../review.mjs';
-import { claudeArgs, claudeCliAgent, distillFromEnv, forWindowsShell, startDistill } from '../judgments.mjs';
+import { startDistill } from '../judgments.mjs';
+import { claudeArgs, claudeCliAgent, forWindowsShell } from '../providers/adapters/claude-cli.mjs';
+import { resolveDistill } from '../providers/registry.mjs';
+import { runToEnd } from '../providers/runs.mjs';
 import { ProviderError } from '../providers/errors.mjs';
 
 const fixture = path.resolve('../../packages/core/test/fixtures/drafts');
@@ -234,14 +237,14 @@ test('a retry that lost the race to a finished run does not distill again', asyn
   } finally { await t.close(); }
 });
 
-test('distillFromEnv reads the command from the env it is given, not only process.env', async () => {
+test('the distiller reads the command from the env it is given, not only process.env', async () => {
   const before = process.env.BRAGI_CLAUDE_BIN;
   process.env.BRAGI_CLAUDE_BIN = path.join(os.tmpdir(), 'no-such-agent-from-process-env');
   try {
-    assert.equal(distillFromEnv({}), null);
+    assert.equal(resolveDistill({}), null);
     // The given env names a program that exists (node, which rejects the CLI's flags); process.env names one that does not.
-    const agent = distillFromEnv({ BRAGI_DISTILL: 'claude', BRAGI_CLAUDE_BIN: process.execPath });
-    await assert.rejects(agent('x'), { kind: 'unknown' });
+    const agent = resolveDistill({ BRAGI_DISTILL: 'claude', BRAGI_CLAUDE_BIN: process.execPath });
+    await assert.rejects(runToEnd(agent, { input: 'x', idempotencyKey: 'env-x', conversationKey: 'env-x' }), { kind: 'unknown' });
   } finally { if (before === undefined) delete process.env.BRAGI_CLAUDE_BIN; else process.env.BRAGI_CLAUDE_BIN = before; }
 });
 

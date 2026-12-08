@@ -13,6 +13,7 @@ import { agentFailureText, type AgentFailure } from './agent-error';
 import type { RequestImage } from './inline-request.mjs';
 import { ThreeStrings } from './brand-mark';
 import { t, type MessageKey } from './i18n';
+import { cancelAgentRun, startAgentRun } from './agent-run';
 import './ask.css';
 
 export type AskScope =
@@ -72,14 +73,22 @@ class AskFailure extends Error {}
 
 /**
  * One card at a time. Every request carries the generation it started in: closing, a new card, a draft switch or
- * unmounting moves the generation on and aborts the fetch, so a late answer finds nothing to write into.
+ * unmounting moves the generation on and aborts the fetch, so a late answer finds nothing to write into. The question
+ * the agent is still working on is cancelled on the server too, so the agent stops instead of running out its time.
  */
 export function useAsk(apiBase: string) {
   const [session, setSession] = useState<AskSession | null>(null);
   const generation = useRef(0);
   const abort = useRef<AbortController | undefined>(undefined);
   const live = useRef(session); live.current = session;
-  const stopWaiting = () => { generation.current++; abort.current?.abort(); abort.current = undefined; };
+  const pending = useRef<{ id: string; draftId: string } | null>(null);
+  const askUrl = (id: string, draftId: string) => `${apiBase}/api/asks/${id}?target=${encodeURIComponent(draftId)}`;
+  const stopWaiting = () => {
+    generation.current++; abort.current?.abort(); abort.current = undefined;
+    const asked = pending.current;
+    pending.current = null;
+    if (asked) cancelAgentRun(askUrl(asked.id, asked.draftId));
+  };
   useEffect(() => () => stopWaiting(), []);
   const open = (draftId: string, target: AskTarget) => { stopWaiting(); setSession({ draftId, target, turns: [], input: '' }); };
   const close = () => { stopWaiting(); setSession(null); };
@@ -99,17 +108,17 @@ export function useAsk(apiBase: string) {
     const waitingSession: AskSession = { ...current, input: '', turns: [...current.turns, { question: question.trim(), status: 'waiting', startedAt: Date.now() }] };
     live.current = waitingSession; setSession(waitingSession);
     try {
-      const started = await fetch(`${apiBase}/api/asks`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: draftId, revision, scope: target.scope, question: question.trim(), ...(thread ? { thread } : {}) }), signal: controller.signal });
-      if (generation.current !== mine) return;
-      const opened = await started.json().catch(() => ({}));
-      if (generation.current !== mine) return;
+      const begun = await startAgentRun(`${apiBase}/api/asks`, { target: draftId, revision, scope: target.scope, question: question.trim(), ...(thread ? { thread } : {}) }, () => generation.current === mine, id => askUrl(id, draftId));
+      if (!begun) return;
+      const { response: started, opened } = begun;
       if (started.status === 409) throw new AskFailure(t('ask.sectionMissing'));
       if (!started.ok) throw new AskFailure(agentFailureText(opened) ?? t('ask.sendFailed'));
       update({}, { thread: opened.thread });
+      pending.current = { id: opened.id, draftId };
       for (let attempt = 0; attempt < MAX_POLLS; attempt++) {
         await new Promise(resolve => setTimeout(resolve, POLL_MS));
         if (generation.current !== mine) return;
-        const response = await fetch(`${apiBase}/api/asks/${opened.id}?target=${encodeURIComponent(draftId)}`, { signal: controller.signal });
+        const response = await fetch(askUrl(opened.id, draftId), { signal: controller.signal });
         if (generation.current !== mine) return;
         const result = await response.json().catch(() => ({}));
         if (generation.current !== mine) return;
@@ -123,7 +132,7 @@ export function useAsk(apiBase: string) {
       if (generation.current !== mine || (error instanceof DOMException && error.name === 'AbortError')) return;
       update({ status: 'failed', error: error instanceof AskFailure ? error.message : t('ask.failed') });
     } finally {
-      if (generation.current === mine) abort.current = undefined;
+      if (generation.current === mine) { abort.current = undefined; pending.current = null; }
     }
   };
   // Stop: the question goes back into the box, and the answer on its way is dropped.

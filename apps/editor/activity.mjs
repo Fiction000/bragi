@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { KINDS, SCOPES } from '@wle/core';
+import { DESCRIPTORS } from './providers/descriptors.mjs';
 
 const flag = value => typeof value === 'boolean';
 const count = value => Number.isSafeInteger(value) && value >= 0;
@@ -14,7 +15,7 @@ const decision = { scope: oneOf(...SCOPES), kind: oneOf(...KINDS), from: oneOf('
 
 export const EVENTS = Object.freeze({
   app_start: { first_run: flag },
-  setup_done: { kind: oneOf('obsidian', 'github', 'folder', 'sample'), agent: oneOf('claude', 'anthropic', 'hermes'), sample: flag },
+  setup_done: { kind: oneOf('obsidian', 'github', 'folder', 'sample'), agent: oneOf(...DESCRIPTORS.map(d => d.name)), sample: flag },
   review_start: {},
   review_ready: { findings: count },
   inline_start: { kind: oneOf('image') },

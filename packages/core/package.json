@@ -7,7 +7,8 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
-    }
+    },
+    "./contracts/*.schema.json": "./contracts/*.schema.json"
   },
   "scripts": {
     "test": "node --test test/*.test.ts",

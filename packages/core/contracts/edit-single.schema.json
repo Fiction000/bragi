@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bragi.local/contracts/edit-single.schema.json",
+  "title": "edit-single",
+  "description": "⌘K, one paragraph: the quoted text rewritten. Checked by parseEditResult (apps/editor/edits.mjs).",
+  "type": "object",
+  "properties": {
+    "quote": {
+      "type": "string"
+    },
+    "replacement": {
+      "type": "string",
+      "description": "Plain text: no * _ ` [ ] # or newlines. \"\" removes the quote; the quote unchanged keeps it."
+    },
+    "rationale": {
+      "type": "string",
+      "maxLength": 2000
+    }
+  },
+  "required": [
+    "quote",
+    "replacement",
+    "rationale"
+  ],
+  "additionalProperties": false
+}

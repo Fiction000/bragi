@@ -1,11 +1,12 @@
 // Which agent the settings file and the environment name. A file is only ever read here, never rewritten: a file from an
 // earlier version (`agent`, `claudeBin`) and one with `provider` come out in the same shape.
+import { DESCRIPTORS } from './descriptors.mjs';
 
 const PROVIDER_IDS = ['claude-cli', 'codex-cli', 'agy-cli', 'hermes-runs', 'hermes-cli', 'anthropic', 'openai', 'gemini', 'xai', 'openai-compatible'];
 // The short names BRAGI_AGENT and the old `agent` key use.
 const ALIASES = { claude: 'claude-cli', codex: 'codex-cli', agy: 'agy-cli', hermes: 'hermes-runs' };
-// The providers this version can run, by the name agent.mjs knows each one by.
-const AGENT_NAMES = { 'claude-cli': 'claude', anthropic: 'anthropic', 'hermes-runs': 'hermes' };
+// The providers this version can run, by their short name.
+const AGENT_NAMES = Object.fromEntries(DESCRIPTORS.map(d => [d.id, d.name]));
 const CLI_IDS = ['claude-cli', 'codex-cli', 'agy-cli', 'hermes-cli'];
 
 const own = (table, key) => (Object.hasOwn(table, key) ? table[key] : null);
@@ -48,7 +49,7 @@ export function resolveProviderSettings(saved = {}, env = process.env) {
   return { id, agent: own(AGENT_NAMES, id), bin: bin || null, model: env.BRAGI_AGENT_MODEL || entry?.model || null, baseUrl: baseUrlFor(id, env, entry), source, unknownId };
 }
 
-/** agent.mjs knows the old names only, so a new id in BRAGI_AGENT is put back to the one it means. Any other value stays. */
+/** The screens know the old names only, so a new id in BRAGI_AGENT is put back to the one it means. Any other value stays. */
 export function normalizeAgentEnv(env = process.env) {
   const name = lower(env.BRAGI_AGENT), agent = own(AGENT_NAMES, name);
   if (agent && agent !== name) env.BRAGI_AGENT = agent;

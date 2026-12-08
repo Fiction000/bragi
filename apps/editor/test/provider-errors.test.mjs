@@ -6,8 +6,9 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { anthropicComplete, hermesProvider } from '../agent.mjs';
-import { claudeCliAgent } from '../judgments.mjs';
+import { anthropicComplete } from '../providers/adapters/anthropic-messages.mjs';
+import { hermesProvider, probeRunsServer } from '../providers/adapters/hermes-runs.mjs';
+import { claudeCliAgent } from '../providers/adapters/claude-cli.mjs';
 import { ERROR_KINDS, ProviderError, failureFrom, retryAfterMs } from '../providers/errors.mjs';
 import { agentErrorText, agentFailureText } from '../src/agent-error.ts';
 import { setLang } from '../src/i18n.ts';
@@ -63,6 +64,10 @@ test('runs server: a failed start is a ProviderError with its HTTP status; a fai
     try { assert.deepEqual(await hermesProvider({ base: fake.url, key: 'k' }).get('r'), { run_id: 'r', status: 'failed', error: `hermes-runs: ${kind}`, errorCode: kind, provider: 'hermes-runs' }); }
     finally { await fake.close(); }
   }
+  // A time limit that runs out while the body arrives is a timeout, not an answer that failed to parse.
+  const stalled = await httpFake((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{"data":['); });
+  try { await assert.rejects(probeRunsServer({ base: stalled.url, key: 'k' }, { timeoutMs: 200 }), { kind: 'timeout', provider: 'hermes-runs' }); }
+  finally { await stalled.close(); }
   // A completed run is passed on exactly as the server sent it.
   const ok = { run_id: 'r', status: 'completed', output: '{"findings":[]}', extra: 1 };
   const fake = await httpFake(reply(200, ok));
@@ -88,6 +93,9 @@ test('Claude Code CLI: missing, logged out, limited, failing, unreadable, refuse
       ['garbage', `process.stdout.write(${JSON.stringify(SAID)});`, 'parse'],
       ['refusal', `process.stdout.write(${say({ stop_reason: 'refusal', result: SAID })});`, 'refused'],
       ['max-tokens', `process.stdout.write(${say({ stop_reason: 'max_tokens', result: SAID })});`, 'truncated'],
+      // Why the answer stopped is told before the generic error flag that comes with it.
+      ['refused-error', `process.stdout.write(${say({ is_error: true, stop_reason: 'refusal', result: SAID })});`, 'refused'],
+      ['truncated-error', `process.stdout.write(${say({ is_error: true, stop_reason: 'max_tokens', result: SAID })});`, 'truncated'],
       ['hang', `setInterval(() => {}, 1000);`, 'timeout'],
     ];
     for (const [name, body, kind] of cases) assert.deepEqual(await kindOf(claudeCliAgent({ command: await cli(name, body), timeoutMs: 1500 })('x')), [kind, 'claude-cli', undefined], name);

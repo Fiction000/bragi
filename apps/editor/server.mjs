@@ -12,7 +12,7 @@ import { handleAskApi } from './ask.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
-import { checkOrigin, isLatestVersion, originPath, placeDrafts, plainDrafts, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
+import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
 import { commitFile } from './git.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
 import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyScope, applySetup, distillForAgent, inspectFolder, previewScope, savedFolderProblem, setupFacts } from './setup.mjs';
@@ -370,7 +370,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, webho
   if (req.method === 'GET' && !match[2]) {
     const draft = await currentDraft(runDir, target);
     const reopenable = draft.finished && Boolean(reviewOptions.plainRoot && target.origin) && await isLatestVersion(runDir);
-    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }) }, { 'x-editor-run-id': runId });
+    const plainDraft = reviewOptions.plainRoot && target.origin ? { slug: slugFor(target.origin), origin: target.origin, filename: path.posix.basename(target.origin), folder: path.posix.dirname(target.origin) === '.' ? '' : path.posix.dirname(target.origin) } : null;
+    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }) }, { 'x-editor-run-id': runId });
   }
   if (req.method === 'PUT' && !match[2]) {
     const body = await readBody(req);
@@ -688,6 +689,25 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (typeof body?.slug !== 'string' || typeof body?.archived !== 'boolean') return response(res, 400, { error: 'Expected { slug, archived }' });
         await setArchived(draftsRoot, body.slug, body.archived, { indexFile: draftsIndex });
         return response(res, 200, { slug: body.slug, archived: body.archived });
+      }
+      // Draft lifecycle (plain workspaces only): create, duplicate and rename without ever deleting files.
+      if ((dashboard || req.method !== 'GET') && (rawPath === '/api/drafts/create' || rawPath === '/api/drafts/duplicate' || rawPath === '/api/drafts/rename')) {
+        if (!dashboard || !plainRoot) return response(res, 404, { error: 'Not found' });
+        if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+        const body = await readBody(req);
+        try {
+          const result = rawPath === '/api/drafts/create'
+            ? await createDraft(plainRoot, body, scope)
+            : rawPath === '/api/drafts/duplicate'
+              ? await duplicateDraft(plainRoot, body?.slug, scope)
+              : await renameDraft(plainRoot, body?.slug, body?.newName, scope);
+          runsCache = { at: 0, runs: [] };
+          keyed.clear();
+          return response(res, rawPath === '/api/drafts/create' ? 201 : 200, result);
+        } catch (error) {
+          if (error.status && error.code) return response(res, error.status, { error: error.message, code: error.code });
+          throw error;
+        }
       }
       if (rawPath === '/api/ledger' || rawPath === '/api/ledger/retire') {
         if (!dashboard || !ledgerDir) return response(res, 404, { error: 'No ledger folder is configured' });

@@ -1,0 +1,439 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, symlink, rm, realpath } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createEditorServer } from '../server.mjs';
+import { slugFor, syncWorkspace } from '../plain.mjs';
+import { filenameFromTitle, validateExplicitFilename } from '../src/draft-filename.mjs';
+
+const FRONT = '---\ntags: [essay]\nsecret_note: DO_NOT_COPY\n---\n\n';
+
+async function workspace(files = {}) {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-lifecycle-')));
+  const root = path.join(tmp, 'notes');
+  await mkdir(root, { recursive: true });
+  for (const [name, text] of Object.entries(files)) {
+    const full = path.join(root, name);
+    await mkdir(path.dirname(full), { recursive: true });
+    await writeFile(full, text);
+  }
+  return { tmp, root };
+}
+
+async function servePlain(root, { scope = null } = {}) {
+  const server = await createEditorServer({
+    draftsRoot: path.join(root, '.bragi', 'runs'),
+    ledgerDir: path.join(root, '.bragi', 'ledger'),
+    plainRoot: root,
+    scope,
+    port: 0,
+    github: null,
+    taskNotesDir: null,
+    distill: null,
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, {
+    ...init,
+    headers: {
+      ...(init.method && init.method !== 'GET' ? { 'content-type': 'application/json', origin } : {}),
+      ...init.headers,
+    },
+  });
+  return { server, origin, api, close: () => new Promise(resolve => server.close(resolve)) };
+}
+
+async function serveCms(root) {
+  const server = await createEditorServer({
+    draftsRoot: root,
+    ledgerDir: path.join(root, '.ledger'),
+    plainRoot: null,
+    port: 0,
+    github: null,
+    taskNotesDir: null,
+    distill: null,
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, {
+    ...init,
+    headers: {
+      ...(init.method && init.method !== 'GET' ? { 'content-type': 'application/json', origin } : {}),
+      ...init.headers,
+    },
+  });
+  return { server, origin, api, close: () => new Promise(resolve => server.close(resolve)) };
+}
+
+async function trySymlink(target, link) {
+  try { await symlink(target, link); return true; }
+  catch (e) { if (process.platform === 'win32' && e.code === 'EPERM') return false; throw e; }
+}
+
+test('pure filename helpers sanitize Japanese titles, strip forbidden chars, and reject unsafe explicit names', () => {
+  assert.equal(filenameFromTitle('朝のメモ'), '朝のメモ.md');
+  assert.equal(filenameFromTitle('設計: 案/A?*"<>|'), '設計 案 A.md');
+  assert.equal(filenameFromTitle('   :::   '), 'untitled.md');
+  assert.equal(filenameFromTitle('...'), 'untitled.md');
+  assert.equal(filenameFromTitle('CON'), 'CON-draft.md');
+  assert.equal(filenameFromTitle('memo.md'), 'memo.md');
+
+  assert.deepEqual(validateExplicitFilename('新しい名前'), { ok: true, stem: '新しい名前', filename: '新しい名前.md' });
+  assert.deepEqual(validateExplicitFilename('renamed.md'), { ok: true, stem: 'renamed', filename: 'renamed.md' });
+  for (const bad of ['', '   ', '../a', 'a/b', 'a\\b', '.hidden', '.md', 'a..b', 'a:b', 'a*b', 'a?b', 'a"b', 'a<b', 'a>b', 'a|b', 'a\0b', 'CON', 'nul.md', 'trailing.']) {
+    assert.equal(validateExplicitFilename(bad).ok, false, `should reject ${JSON.stringify(bad)}`);
+  }
+});
+
+test('create: Japanese title, multi-folder scope, collision numbering, explicit filename 409, and template frontmatter keys', async () => {
+  const { tmp, root } = await workspace({
+    'Blog/first.md': '---\ntags: [tech]\nstatus: published\nsecret: keep-out\n---\n\n# First\n\nSecret body.\n',
+    'Blog/second.md': '---\ntags: [life]\nstatus: draft\nextra: only-second\n---\n\n# Second\n\nOther body.\n',
+    'Inbox/note.md': '# Inbox Note\n',
+    'Outside/hidden.md': '# Outside\n',
+  });
+  const scope = { kind: 'obsidian', folders: ['Blog', 'Inbox'] };
+  const { api, close } = await servePlain(root, { scope });
+  try {
+    // 1. Japanese title in Blog with template frontmatter (only common keys with empty values, never secret values/body)
+    const r1 = await api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: '朝のメモ：初稿', folder: 'Blog', useTemplate: true }),
+    });
+    assert.equal(r1.status, 201);
+    const d1 = await r1.json();
+    assert.equal(d1.folder, 'Blog');
+    assert.equal(d1.filename, '朝のメモ：初稿.md');
+    assert.equal(d1.origin, 'Blog/朝のメモ：初稿.md');
+    assert.equal(d1.slug, slugFor('Blog/朝のメモ：初稿.md'));
+    assert.match(d1.url, /^\/r\/[A-Za-z0-9_-]+\/$/);
+    const createdText = await readFile(path.join(root, 'Blog', '朝のメモ：初稿.md'), 'utf8');
+    assert.equal(createdText, '---\ntags:\nstatus:\n---\n\n# 朝のメモ：初稿\n\n');
+    assert.doesNotMatch(createdText, /keep-out|Secret body|extra/);
+
+    // Immediately openable via returned URL with plainDraft metadata
+    const opened = await api(`${d1.url.replace(/\/$/, '')}/api/drafts/text`);
+    assert.equal(opened.status, 200);
+    const openedJson = await opened.json();
+    assert.equal(openedJson.plainDraft.slug, d1.slug);
+    assert.equal(openedJson.plainDraft.origin, d1.origin);
+    assert.equal(openedJson.state.markdown, '# 朝のメモ：初稿\n\n');
+
+    // 2. Same title auto-numbers (-2, -3) without overwriting
+    const r2 = await api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: '朝のメモ：初稿', folder: 'Blog' }),
+    });
+    assert.equal(r2.status, 201);
+    const d2 = await r2.json();
+    assert.equal(d2.filename, '朝のメモ：初稿-2.md');
+    assert.equal(await readFile(path.join(root, 'Blog', '朝のメモ：初稿-2.md'), 'utf8'), '# 朝のメモ：初稿\n\n');
+
+    const r3 = await api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: '朝のメモ：初稿', folder: 'Blog' }),
+    });
+    assert.equal(r3.status, 201);
+    assert.equal((await r3.json()).filename, '朝のメモ：初稿-3.md');
+
+    // 3. Omitting folder defaults to scope.folders[0] ('Blog'), explicit filename works, collision returns 409
+    const r4 = await api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Explicit', filename: 'custom-slug' }),
+    });
+    assert.equal(r4.status, 201);
+    const d4 = await r4.json();
+    assert.equal(d4.origin, 'Blog/custom-slug.md');
+
+    const r4Dup = await api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Overwrite attempt', folder: 'Blog', filename: 'CUSTOM-SLUG.md' }),
+    });
+    assert.equal(r4Dup.status, 409);
+    assert.equal(await readFile(path.join(root, 'Blog', 'custom-slug.md'), 'utf8'), '# Explicit\n\n');
+
+    // 4. Folder outside scope is rejected with 400
+    const rOut = await api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Out of scope', folder: 'Outside' }),
+    });
+    assert.equal(rOut.status, 400);
+
+    // 5. Fallback filename when title has only forbidden chars
+    const rFallback = await api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: ':::///***', folder: 'Inbox' }),
+    });
+    assert.equal(rFallback.status, 201);
+    assert.equal((await rFallback.json()).origin, 'Inbox/untitled.md');
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('create: respects scope.frontmatter so the newly created draft appears in the scoped list', async () => {
+  const { tmp, root } = await workspace({
+    'Posts/existing.md': '---\nstatus: draft\n---\n\n# Existing\n',
+  });
+  const scope = { kind: 'obsidian', folders: ['Posts'], frontmatter: { key: 'status', value: 'draft' } };
+  const { api, close } = await servePlain(root, { scope });
+  try {
+    const res = await api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'New Scoped', folder: 'Posts' }),
+    });
+    assert.equal(res.status, 201);
+    const created = await res.json();
+    const raw = await readFile(path.join(root, created.origin), 'utf8');
+    assert.match(raw, /^---\nstatus: draft\n---\n\n# New Scoped\n\n$/);
+    const dash = await (await api('/api/dashboard')).json();
+    assert.ok(dash.drafts.some(d => d.slug === created.slug));
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('duplicate: copies content into <stem>-copy.md sequence without modifying original file, run, or ledger', async () => {
+  const originalContent = `${FRONT}# Original\n\nOriginal paragraph.\n`;
+  const { tmp, root } = await workspace({ 'Blog/post.md': originalContent });
+  await mkdir(path.join(root, '.bragi', 'ledger'), { recursive: true });
+  await writeFile(path.join(root, '.bragi', 'ledger', 'D-2026-12-08-rule.md'), '---\nid: D-2026-12-08-rule\n---\nRule\n');
+  const { api, close } = await servePlain(root);
+  try {
+    const dash1 = await (await api('/api/dashboard')).json();
+    const orig = dash1.drafts.find(d => d.slug === slugFor('Blog/post.md'));
+    assert.ok(orig);
+    const origRunBase = `/r/${orig.editorRuns[0].key}`;
+    const origDraft = await (await api(`${origRunBase}/api/drafts/text`)).json();
+
+    // Save an unfinished edit in Bragi (original .md stays untouched)
+    const put = await api(`${origRunBase}/api/drafts/text`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        state: { markdown: '# Original\n\nSaved draft edit.\n', notes: [] },
+        baseRevision: origDraft.revision,
+      }),
+    });
+    assert.equal(put.status, 200);
+
+    const origTargetsBefore = await readFile(path.join(root, '.bragi', 'runs', orig.slug, 'v1', 'editor-targets.json'), 'utf8');
+    const origLedgerBefore = await readFile(path.join(root, '.bragi', 'ledger', 'D-2026-12-08-rule.md'), 'utf8');
+
+    // First duplicate
+    const dup1Res = await api('/api/drafts/duplicate', {
+      method: 'POST',
+      body: JSON.stringify({ slug: orig.slug }),
+    });
+    assert.equal(dup1Res.status, 200);
+    const dup1 = await dup1Res.json();
+    assert.equal(dup1.origin, 'Blog/post-copy.md');
+    assert.equal(dup1.slug, slugFor('Blog/post-copy.md'));
+    assert.notEqual(dup1.slug, orig.slug);
+
+    // Copy carries frontmatter + latest saved body; original disk file, run, and ledger are untouched
+    assert.equal(await readFile(path.join(root, 'Blog', 'post-copy.md'), 'utf8'), `${FRONT}# Original\n\nSaved draft edit.\n`);
+    assert.equal(await readFile(path.join(root, 'Blog', 'post.md'), 'utf8'), originalContent);
+    assert.equal(await readFile(path.join(root, '.bragi', 'runs', orig.slug, 'v1', 'editor-targets.json'), 'utf8'), origTargetsBefore);
+    assert.equal(await readFile(path.join(root, '.bragi', 'ledger', 'D-2026-12-08-rule.md'), 'utf8'), origLedgerBefore);
+
+    // Second duplicate gets -copy-2.md
+    const dup2Res = await api('/api/drafts/duplicate', {
+      method: 'POST',
+      body: JSON.stringify({ slug: orig.slug }),
+    });
+    assert.equal(dup2Res.status, 200);
+    assert.equal((await dup2Res.json()).origin, 'Blog/post-copy-2.md');
+
+    // Editing and finishing the copy never affects the original
+    const copyBase = dup1.url.replace(/\/$/, '');
+    const copyDraft = await (await api(`${copyBase}/api/drafts/text`)).json();
+    const copyPut = await api(`${copyBase}/api/drafts/text`, {
+      method: 'PUT',
+      body: JSON.stringify({ state: { markdown: '# Copy Edited\n\nIndependent.\n', notes: [] }, baseRevision: copyDraft.revision }),
+    });
+    assert.equal(copyPut.status, 200);
+    const copyFinish = await api(`${copyBase}/api/drafts/text/finish`, {
+      method: 'POST',
+      body: JSON.stringify({ baseRevision: (await copyPut.json()).revision }),
+    });
+    assert.equal(copyFinish.status, 200);
+    assert.equal(await readFile(path.join(root, 'Blog', 'post.md'), 'utf8'), originalContent);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('rename: migrates file, .bragi/runs/<slug>, nat-final.md, status.override.json, and editor-targets.json origins cleanly', async () => {
+  const { tmp, root } = await workspace({
+    'Blog/old-name.md': `${FRONT}# Keep Heading\n\nFirst text.\n`,
+  });
+  const { api, close } = await servePlain(root);
+  try {
+    const dash1 = await (await api('/api/dashboard')).json();
+    const oldSlug = slugFor('Blog/old-name.md');
+    const oldRun = dash1.drafts.find(d => d.slug === oldSlug).editorRuns[0];
+    const oldBase = `/r/${oldRun.key}`;
+
+    // Save an unfinished edit + archive override to verify both migrate intact
+    const loaded = await (await api(`${oldBase}/api/drafts/text`)).json();
+    const put = await api(`${oldBase}/api/drafts/text`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        state: {
+          markdown: '# Keep Heading\n\nUnfinished valuable edit.\n',
+          notes: [{ id: 'n1', anchor: { blockIndex: 1, text: 'Unfinished valuable edit.' }, body: 'remember this' }],
+        },
+        baseRevision: loaded.revision,
+      }),
+    });
+    assert.equal(put.status, 200);
+    const arch = await api('/api/drafts/archive', { method: 'POST', body: JSON.stringify({ slug: oldSlug, archived: true }) });
+    assert.equal(arch.status, 200);
+
+    // Rename without .md extension (auto-appended) to Japanese filename
+    const ren = await api('/api/drafts/rename', {
+      method: 'POST',
+      body: JSON.stringify({ slug: oldSlug, newName: '改名後の記事' }),
+    });
+    assert.equal(ren.status, 200);
+    const renamed = await ren.json();
+    const newSlug = slugFor('Blog/改名後の記事.md');
+    assert.equal(renamed.slug, newSlug);
+    assert.equal(renamed.oldSlug, oldSlug);
+    assert.equal(renamed.origin, 'Blog/改名後の記事.md');
+    assert.equal(renamed.filename, '改名後の記事.md');
+
+    // Old file and old run folder are gone; new file and migrated run exist
+    const blogFiles = await readdir(path.join(root, 'Blog'));
+    assert.deepEqual(blogFiles, ['改名後の記事.md']);
+    const runDirs = await readdir(path.join(root, '.bragi', 'runs'));
+    assert.deepEqual(runDirs, [newSlug]);
+
+    // editor-targets.json origin updated & status.override.json preserved
+    const targetsJson = JSON.parse(await readFile(path.join(root, '.bragi', 'runs', newSlug, 'v1', 'editor-targets.json'), 'utf8'));
+    assert.equal(targetsJson.targets[0].origin, 'Blog/改名後の記事.md');
+    const overrideJson = JSON.parse(await readFile(path.join(root, '.bragi', 'runs', newSlug, 'status.override.json'), 'utf8'));
+    assert.equal(overrideJson.archived, true);
+
+    // Old run URL is now 404; new run URL preserves nat-final.md and notes
+    assert.equal((await api(`${oldBase}/api/drafts/text`)).status, 404);
+    const newBase = renamed.url.replace(/\/$/, '');
+    const afterRename = await (await api(`${newBase}/api/drafts/text`)).json();
+    assert.equal(afterRename.state.markdown, '# Keep Heading\n\nUnfinished valuable edit.\n');
+    assert.equal(afterRename.state.notes.length, 1);
+    assert.equal(afterRename.plainDraft.slug, newSlug);
+    assert.equal(afterRename.plainDraft.filename, '改名後の記事.md');
+
+    // Finish after rename writes back cleanly to the renamed file with original frontmatter
+    const finish = await api(`${newBase}/api/drafts/text/finish`, {
+      method: 'POST',
+      body: JSON.stringify({ baseRevision: afterRename.revision }),
+    });
+    assert.equal(finish.status, 200);
+    assert.deepEqual((await finish.json()).writeBack, { written: true, path: 'Blog/改名後の記事.md' });
+    assert.equal(await readFile(path.join(root, 'Blog', '改名後の記事.md'), 'utf8'), `${FRONT}# Keep Heading\n\nUnfinished valuable edit.\n`);
+
+    // Subsequent sync keeps v1 without creating duplicate versions
+    await syncWorkspace(root);
+    assert.deepEqual(await readdir(path.join(root, '.bragi', 'runs', newSlug)), ['status.override.json', 'v1']);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('security: rejects traversal, absolute paths, dot folders, symlink escapes, case collisions, and overwrites', async () => {
+  const { tmp, root } = await workspace({
+    'Blog/Alpha.md': '# Alpha\n\nkeep alpha\n',
+    'Blog/Beta.md': '# Beta\n\nkeep beta\n',
+    '.git/HEAD': 'ref: refs/heads/main\n',
+    '.obsidian/app.json': '{}\n',
+  });
+  const outside = path.join(tmp, 'outside');
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, 'secret.md'), '# Secret\n');
+  const linkedDir = await trySymlink(outside, path.join(root, 'escape-dir'));
+  const linkedNested = await trySymlink(outside, path.join(root, 'Blog', 'escape-sub'));
+  const linkedInternal = await trySymlink(path.join(root, 'Blog'), path.join(root, 'blog-alias'));
+
+  const { api, close } = await servePlain(root);
+  try {
+    // 1. Unsafe folders on create -> 400
+    for (const folder of ['..', '../outside', 'Blog/..', '/tmp', 'C:\\evil', 'Blog\\sub', '.git', '.bragi', '.obsidian', 'Blog/.hidden', 'Blog\0x', 'nonexistent']) {
+      const res = await api('/api/drafts/create', { method: 'POST', body: JSON.stringify({ title: 'Bad', folder }) });
+      assert.equal(res.status, 400, `folder ${JSON.stringify(folder)} must be rejected with 400`);
+    }
+    if (linkedDir) {
+      const res = await api('/api/drafts/create', { method: 'POST', body: JSON.stringify({ title: 'Escape', folder: 'escape-dir' }) });
+      assert.equal(res.status, 400, 'symlink folder must be rejected with 400');
+      assert.deepEqual(await readdir(outside), ['secret.md'], 'nothing written outside workspace');
+    }
+    if (linkedNested) {
+      const res = await api('/api/drafts/create', { method: 'POST', body: JSON.stringify({ title: 'Escape2', folder: 'Blog/escape-sub' }) });
+      assert.equal(res.status, 400, 'nested symlink folder must be rejected with 400');
+      assert.deepEqual(await readdir(outside), ['secret.md'], 'nothing written outside workspace');
+    }
+    if (linkedInternal) {
+      const res = await api('/api/drafts/create', { method: 'POST', body: JSON.stringify({ title: 'InternalLink', folder: 'blog-alias' }) });
+      assert.equal(res.status, 400, 'in-workspace symlink folder must also be rejected with 400');
+    }
+
+    // 2. Unsafe explicit filenames on create -> 400
+    for (const filename of ['../evil.md', 'sub/evil.md', 'sub\\evil.md', '.secret.md', 'a..b.md', 'bad:name.md', 'CON.md', 'a\0b.md']) {
+      const res = await api('/api/drafts/create', { method: 'POST', body: JSON.stringify({ title: 'BadFile', folder: 'Blog', filename }) });
+      assert.equal(res.status, 400, `filename ${JSON.stringify(filename)} must be rejected with 400`);
+    }
+
+    // 3. Unsafe newName & collision on rename -> 400 / 409
+    const alphaSlug = slugFor('Blog/Alpha.md');
+    for (const newName of ['', '../x', 'a/b', 'a\\b', '.dot', 'x..y', 'bad:name', 'a*b', 'a?b', 'a|b', 'CON', 'a\0b']) {
+      const res = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: alphaSlug, newName }) });
+      assert.equal(res.status, 400, `rename newName ${JSON.stringify(newName)} must be 400`);
+    }
+
+    // Exact collision and case-insensitive collision -> 409 (files intact)
+    const exactCol = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: alphaSlug, newName: 'Beta.md' }) });
+    assert.equal(exactCol.status, 409);
+    const caseCol = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: alphaSlug, newName: 'beta' }) });
+    assert.equal(caseCol.status, 409);
+    const selfCaseCol = await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: alphaSlug, newName: 'alpha' }) });
+    assert.equal(selfCaseCol.status, 409);
+    assert.equal(await readFile(path.join(root, 'Blog', 'Alpha.md'), 'utf8'), '# Alpha\n\nkeep alpha\n');
+    assert.equal(await readFile(path.join(root, 'Blog', 'Beta.md'), 'utf8'), '# Beta\n\nkeep beta\n');
+
+    // Invalid slugs -> 400, missing slugs -> 404
+    for (const badSlug of ['../other', '.bragi', 'a/b', '']) {
+      assert.equal((await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: badSlug, newName: 'ok' }) })).status, 400);
+      assert.equal((await api('/api/drafts/duplicate', { method: 'POST', body: JSON.stringify({ slug: badSlug }) })).status, 400);
+    }
+    assert.equal((await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: 'missing-00000000', newName: 'ok' }) })).status, 404);
+    assert.equal((await api('/api/drafts/duplicate', { method: 'POST', body: JSON.stringify({ slug: 'missing-00000000' }) })).status, 404);
+
+    // Wrong HTTP methods -> 405, and no delete endpoint -> 404
+    assert.equal((await api('/api/drafts/create')).status, 405);
+    assert.equal((await api('/api/drafts/duplicate')).status, 405);
+    assert.equal((await api('/api/drafts/rename')).status, 405);
+    assert.equal((await api('/api/drafts/delete', { method: 'POST', body: JSON.stringify({ slug: alphaSlug }) })).status, 404);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('security: CMS pipeline mode (plainRoot == null) rejects create, duplicate, and rename with 404', async () => {
+  const { tmp, root } = await workspace({
+    'sample-article/editor-run-v1/source.md': '# CMS Article\n',
+    'sample-article/editor-run-v1/editor-targets.json': JSON.stringify({
+      targets: [{ id: 'text', title: 'CMS Article', medium: 'article', version: 'v1', source: 'source.md' }],
+    }),
+  });
+  const { api, close } = await serveCms(root);
+  try {
+    assert.equal((await api('/api/drafts/create', { method: 'POST', body: JSON.stringify({ title: 'Blocked' }) })).status, 404);
+    assert.equal((await api('/api/drafts/duplicate', { method: 'POST', body: JSON.stringify({ slug: 'sample-article' }) })).status, 404);
+    assert.equal((await api('/api/drafts/rename', { method: 'POST', body: JSON.stringify({ slug: 'sample-article', newName: 'x' }) })).status, 404);
+    assert.deepEqual(await readdir(root), ['sample-article']);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('concurrency: parallel creates with the same title serialize cleanly into unique files', async () => {
+  const { tmp, root } = await workspace({ 'init.md': '# Init\n' });
+  const { api, close } = await servePlain(root);
+  try {
+    const responses = await Promise.all([1, 2, 3, 4].map(() => api('/api/drafts/create', {
+      method: 'POST',
+      body: JSON.stringify({ title: '同時作成テスト', folder: '' }),
+    })));
+    for (const r of responses) assert.equal(r.status, 201);
+    const items = await Promise.all(responses.map(r => r.json()));
+    const names = items.map(i => i.filename).sort();
+    assert.deepEqual(names, ['同時作成テスト-2.md', '同時作成テスト-3.md', '同時作成テスト-4.md', '同時作成テスト.md']);
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});

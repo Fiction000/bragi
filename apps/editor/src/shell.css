@@ -288,6 +288,37 @@ a.masthead-brand:focus-visible {
   background: var(--accent-hover);
 }
 
+.top .source-toggle {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--on-accent-muted);
+  font: var(--text-xs) var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.top .source-toggle:hover:not(:disabled) {
+  color: var(--ink-inverse);
+  background: var(--accent-hover);
+}
+
+.top .source-toggle[aria-pressed="true"] {
+  border-color: var(--on-accent-muted);
+  background: var(--accent-hover);
+  color: var(--ink-inverse);
+}
+
+.top .source-toggle:focus-visible {
+  outline: var(--focus-ring-inverse);
+  outline-offset: var(--focus-offset);
+}
+
 /* Menu (Figma D-5): 340 wide, version on top, a rule, then 40px rows (44 on touch). */
 .top .mobile-editor-menu {
   position: absolute;
@@ -755,7 +786,8 @@ a.masthead-brand:focus-visible {
     font-size: var(--text-sm);
   }
 
-  .top .doc-medium {
+  .top .doc-medium,
+  .top .source-toggle {
     display: none;
   }
 

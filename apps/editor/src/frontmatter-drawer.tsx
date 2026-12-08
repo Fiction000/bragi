@@ -8,7 +8,7 @@ type Kind = 'boolean' | 'date' | 'list' | 'string' | 'multiline' | 'complex';
 type Value = boolean | string | string[];
 type Field = { key: string; kind: Kind; value?: Value; editable: boolean; empty?: boolean; preview?: string; reason?: string };
 type FrontView = {
-  status: 'none' | 'ok' | 'invalid'; fields: Field[]; revision: string; finished: boolean; preview?: string;
+  status: 'none' | 'ok' | 'invalid'; fields: Field[]; revision: string; raw?: string; finished: boolean; preview?: string;
   workspace: { keys: { key: string; kind: Kind; count: number }[]; values: Record<string, string[]> } | null;
 };
 type Save = 'idle' | 'saving' | 'saved' | 'failed' | 'conflict';
@@ -21,7 +21,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const initial = (kind: Kind): Value => (kind === 'boolean' ? false : kind === 'list' ? [] : kind === 'date' ? today() : '');
 const SAVE_TEXT: Record<Save, MessageKey | null> = { idle: null, saving: 'save.saving', saved: 'save.saved', failed: 'save.failed', conflict: 'fm.conflict' };
 
-export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { apiBase: string; targetId: string; readonly: boolean; flushRef?: MutableRefObject<(() => Promise<boolean>) | null> }) {
+export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, onFrontSync, refreshKey = 0 }: { apiBase: string; targetId: string; readonly: boolean; flushRef?: MutableRefObject<(() => Promise<boolean>) | null>; onFrontSync?: (raw: string, revision: string) => void; refreshKey?: number }) {
   const [view, setView] = useState<FrontView | null>(null);
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, Value>>({});
@@ -39,6 +39,8 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
   // Drafts the server now holds, or whose field is gone, are done.
   const pending = (fields: Field[]) => Object.fromEntries(Object.entries(draftsRef.current).filter(([key, value]) => { const field = fields.find(f => f.key === key); return field && !same(value, field.value); }));
 
+  const onFrontSyncRef = useRef(onFrontSync);
+  onFrontSyncRef.current = onFrontSync;
   // Replaces the fields and drops the drafts: the first read, and the reload after a conflict. A write that lands after the
   // read started is newer than the read, so it wins.
   const load = useCallback(async (withWorkspace = false) => {
@@ -49,9 +51,10 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
       const data = await r.json();
       if (mine !== loads.current) return;
       viewRef.current = data; setView(data); replaceDrafts({}); addsRef.current = []; removesRef.current = []; setSave('idle');
+      if (typeof data.raw === 'string') onFrontSyncRef.current?.(data.raw, data.revision);
     } catch { /* the line stays as it was */ }
   }, [url, replaceDrafts]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, refreshKey]);
   // Closed, the drawer needs only the fields; what the other articles use is read once it is opened, and only that is taken
   // from the answer, so edits and writes made meanwhile stay. An empty field the writer has not touched takes the kind the
   // other articles give that key.
@@ -94,6 +97,7 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
           removesRef.current = removesRef.current.filter(key => !remove.includes(key));
           loads.current++;
           viewRef.current = body; setView(body);
+          if (typeof body.raw === 'string') onFrontSyncRef.current?.(body.raw, body.revision);
           replaceDrafts(pending((body as FrontView).fields));
           setSave('saved');
           return true;

@@ -179,19 +179,35 @@ async function writeState(files, state, front = '', suggestions = []) {
 }
 
 // Saving and finishing share one queue, so a save never lands under a finish record that names other text.
-export async function saveDraftIfCurrent(runDir, target, state, baseRevision, suggestions) {
-  return serialized(() => saveNow(runDir, target, state, baseRevision, suggestions));
+export async function saveDraftIfCurrent(runDir, target, state, baseRevision, suggestions, frontUpdate) {
+  return serialized(() => saveNow(runDir, target, state, baseRevision, suggestions, frontUpdate));
 }
 
-async function saveNow(runDir, target, state, baseRevision, suggestions) {
+async function saveNow(runDir, target, state, baseRevision, suggestions, frontUpdate) {
   const current = await currentDraft(runDir, target);
   if (current.finished) throw Object.assign(new Error('Already finished'), { status: 409 });
-  if (baseRevision !== current.revision) return { saved: false, revision: current.revision };
+  if (baseRevision !== current.revision) return frontUpdate ? { saved: false, revision: current.revision, frontRevision: frontRevision(current.front) } : { saved: false, revision: current.revision };
   const nextSuggestions = suggestions ?? current.suggestions;
   if (!validateSuggestions(nextSuggestions)) throw Object.assign(new Error('Invalid suggestions'), { status: 400 });
+  let nextFront = current.front;
+  if (frontUpdate && frontUpdate.front !== undefined) {
+    if (typeof frontUpdate.front !== 'string' || Buffer.byteLength(frontUpdate.front, 'utf8') > MAX_BODY) {
+      throw Object.assign(new Error('Invalid front matter'), { status: 400 });
+    }
+    if (frontUpdate.front !== current.front) {
+      if (frontUpdate.baseFrontRevision !== undefined && frontUpdate.baseFrontRevision !== frontRevision(current.front)) {
+        return { saved: false, revision: current.revision, frontRevision: frontRevision(current.front) };
+      }
+      if (frontUpdate.front !== '' && (splitFrontmatter(frontUpdate.front + 'x').front !== frontUpdate.front || parseFrontmatter(frontUpdate.front).status !== 'ok')) {
+        throw new FrontmatterError('Invalid front matter', 422);
+      }
+      nextFront = frontUpdate.front;
+    }
+  }
   const files = await draftFiles(runDir, target.id, { create: true });
-  await writeState(files, state, current.front, nextSuggestions);
-  return { saved: true, revision: revisionFor(state, nextSuggestions) };
+  await writeState(files, state, nextFront, nextSuggestions);
+  const revision = revisionFor(state, nextSuggestions);
+  return frontUpdate ? { saved: true, revision, frontRevision: frontRevision(nextFront) } : { saved: true, revision };
 }
 
 function response(res, status, value, headers = {}) {
@@ -397,10 +413,13 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
   }
   if (req.method === 'PUT' && !match[2]) {
     const body = await readBody(req);
-    if (!await validateState(body.state) || typeof body.baseRevision !== 'string' || (body.suggestions !== undefined && !validateSuggestions(body.suggestions))) return response(res, 400, { error: 'Invalid state' });
-    const saved = await saveDraftIfCurrent(runDir, target, body.state, body.baseRevision, body.suggestions);
-    if (!saved.saved) return response(res, 409, { revision: saved.revision });
-    return response(res, 200, { revision: saved.revision });
+    if (!await validateState(body.state) || typeof body.baseRevision !== 'string' || (body.suggestions !== undefined && !validateSuggestions(body.suggestions)) || (body.front !== undefined && typeof body.front !== 'string') || (body.baseFrontRevision !== undefined && typeof body.baseFrontRevision !== 'string')) return response(res, 400, { error: 'Invalid state' });
+    const frontUpdate = body.front !== undefined ? { front: body.front, baseFrontRevision: body.baseFrontRevision } : undefined;
+    let saved;
+    try { saved = await saveDraftIfCurrent(runDir, target, body.state, body.baseRevision, body.suggestions, frontUpdate); }
+    catch (error) { if (error instanceof FrontmatterError) return response(res, error.status, { error: error.message, code: 'invalid_frontmatter' }); throw error; }
+    if (!saved.saved) return response(res, 409, { revision: saved.revision, ...(saved.frontRevision !== undefined && { frontRevision: saved.frontRevision }) });
+    return response(res, 200, { revision: saved.revision, ...(saved.frontRevision !== undefined && { frontRevision: saved.frontRevision }) });
   }
   if (req.method === 'POST' && match[2] === 'fork') {
     const body = await readBody(req);
@@ -487,7 +506,7 @@ async function handleFrontmatter({ req, res, url, runDir, target, reviewOptions 
   const view = async (draft, withWorkspace = true) => {
     const schema = withWorkspace ? await reviewOptions.frontmatterSchema().catch(() => ({ sampled: 0, keys: [], values: {} })) : null;
     const hints = Object.fromEntries((schema?.keys ?? []).map(entry => [entry.key, entry.kind]));
-    return { ...parseFrontmatter(draft.front, { hints }), finished: draft.finished, workspace: schema };
+    return { ...parseFrontmatter(draft.front, { hints }), raw: draft.front, finished: draft.finished, workspace: schema };
   };
   if (req.method === 'GET') return response(res, 200, await view(await currentDraft(runDir, target), url.searchParams.get('workspace') === '1'));
   if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });

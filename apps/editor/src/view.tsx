@@ -38,6 +38,8 @@ import HeadingJump, { collectHeadings, currentHeadingIndex, type HeadingItem, ty
 import './suggestions.css';
 import './review-cards.css';
 import { FrontmatterDrawer } from './frontmatter-drawer';
+import SourceView from './source-view';
+import { createSourceSession, normalizeForTextarea, parseSourceEdit, type SourceSession } from './source-mode.mjs';
 import { acceptSuggestion, addSuggestion, adoptedAtSelection, createSuggestionPlugin, isViewOnly, locateQuote, openSuggestion, ProposalAdopted, ProposalQuote, proposalFreeDoc, rejectSuggestion, resetSuggestion, restoreSuggestions, serializeSuggestions, stripProposalMarks, suggestionKey, suggestionsFor } from './suggestions.mjs';
 import { backupKey, takeBackup } from './local-backup.mjs';
 
@@ -289,6 +291,17 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const [model, dispatch] = useReducer(reducer, { save: 'clean', finish: 'idle' });
   const shellRef = useRef<HTMLElement | null>(null);
   const frontmatterFlush = useRef<(() => Promise<boolean>) | null>(null);
+  const frontRef = useRef('');
+  const frontRevRef = useRef('');
+  const frontSyncedRef = useRef(false);
+  const pendingFrontRef = useRef<string | null>(null);
+  const [frontRefresh, setFrontRefresh] = useState(0);
+  const [sourceSession, setSourceSession] = useState<SourceSession | null>(null);
+  const sourceSessionRef = useRef<SourceSession | null>(null);
+  sourceSessionRef.current = sourceSession;
+  const sourceComposing = useRef(false);
+  const [sourceSchemaError, setSourceSchemaError] = useState(false);
+  const hadDirtyBeforeSourceRef = useRef(false);
   const targetIdRef = useRef<string | undefined>(undefined);
   const [imageStatus, setImageStatus] = useState('');
   const draftGenRef = useRef(0);
@@ -455,20 +468,39 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       const t = currentTarget.current;
       if (readonlyRef.current && readonlyReviewApplied.current && status.current.save === 'dirty') { dispatch({ type: 'reset' }); return true; }
       if (!t || !editor || readonlyRef.current || !['dirty', 'failed', 'conflict'].includes(status.current.save)) return status.current.save === 'saved' || status.current.save === 'clean';
-      if (composing.current || editor.view.composing) return false;
+      if (composing.current || sourceComposing.current || editor.view.composing) return false;
+      if (sourceSessionRef.current?.error) return false;
       const snapshot = structuredClone(state.current);
+      const frontSnapshot = pendingFrontRef.current;
+      const baseFrontRev = frontRevRef.current;
       const suggestionsSnapshot = serializeSuggestions(editor.state);
       const encodedSuggestions = JSON.stringify(suggestionsSnapshot);
-      try { localStorage.setItem(storageKey(t.id), JSON.stringify({ state: snapshot, suggestions: suggestionsSnapshot, baseRevision: base.current, savedAt: new Date().toISOString() })); }
+      try { localStorage.setItem(storageKey(t.id), JSON.stringify({ state: snapshot, ...(frontSnapshot !== null ? { front: frontSnapshot } : {}), suggestions: suggestionsSnapshot, baseRevision: base.current, savedAt: new Date().toISOString() })); }
       catch { dispatch({ type: 'backupFailed' }); return false; }
       dispatch({ type: 'saving' });
       try {
-        const r = await fetch(`${apiBase}/api/drafts/${t.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: snapshot, suggestions: suggestionsSnapshot, baseRevision: base.current }) });
+        const payload = { state: snapshot, suggestions: suggestionsSnapshot, baseRevision: base.current, ...(frontSnapshot !== null ? { front: frontSnapshot, baseFrontRevision: baseFrontRev } : {}) };
+        const r = await fetch(`${apiBase}/api/drafts/${t.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
         if (r.status === 409) { dispatch({ type: 'conflict' }); return false; }
         if (!r.ok) throw new Error();
         const result = await r.json(); base.current = result.revision;
+        if (frontSnapshot !== null) {
+          frontRef.current = frontSnapshot;
+          if (typeof result.frontRevision === 'string') frontRevRef.current = result.frontRevision;
+          if (pendingFrontRef.current === frontSnapshot) pendingFrontRef.current = null;
+          setFrontRefresh(n => n + 1);
+        }
+        if (sourceSessionRef.current) {
+          const committedFront = frontSnapshot ?? sourceSessionRef.current.committedFront;
+          const committedBody = snapshot.markdown;
+          const committedDisplay = normalizeForTextarea(committedFront + committedBody);
+          const nextSession = { ...sourceSessionRef.current, committedFront, committedBody, committedDisplay };
+          sourceSessionRef.current = nextSession;
+          setSourceSession(nextSession);
+          hadDirtyBeforeSourceRef.current = false;
+        }
         const latestSuggestions = JSON.stringify(serializeSuggestions(editor.state));
-        if (JSON.stringify(state.current) === JSON.stringify(snapshot) && latestSuggestions === encodedSuggestions) { localStorage.removeItem(storageKey(t.id)); dispatch({ type: 'reset' }); dispatch({ type: 'saved' }); return true; }
+        if (JSON.stringify(state.current) === JSON.stringify(snapshot) && latestSuggestions === encodedSuggestions && pendingFrontRef.current === null) { localStorage.removeItem(storageKey(t.id)); dispatch({ type: 'reset' }); dispatch({ type: 'saved' }); return true; }
         dispatch({ type: 'edit' });
         planSave();
         return false;
@@ -478,7 +510,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     try { return await operation; }
     finally { if (saveInFlight.current === operation) saveInFlight.current = null; }
   }, [apiBase, editor]);
-  const planSave = useCallback(() => { clearTimeout(timer.current); timer.current = setTimeout(() => { if (!composing.current && !editor?.view.composing) void save(); }, 800); }, [editor, save]);
+  const planSave = useCallback(() => { clearTimeout(timer.current); timer.current = setTimeout(() => { if (!composing.current && !sourceComposing.current && !editor?.view.composing && !sourceSessionRef.current?.error) void save(); }, 800); }, [editor, save]);
 
   const load = useCallback(async (id: string, preserve = false) => {
     readonlyReviewApplied.current = false;
@@ -487,7 +519,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     if (!r.ok) return;
     const data = await r.json();
     readonlyReviewApplied.current = false;
-    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
+    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
     targetIdRef.current = data.target.id; draftGenRef.current += 1; setDraftGen(draftGenRef.current); setImageStatus(''); setGitResult(null);
     setCommitNote(data.commitNote ? '' : null); setPushable(data.git ?? null); setPushed(false);
@@ -506,7 +538,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     try {
       // A local backup is unsaved editing; a finished text takes none, so it stays where it is.
       const raw = data.finished ? null : takeBackup(localStorage, workspace.current, runId.current, id);
-      if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions)) { if (preserve) localStorage.setItem(backupKey, raw); setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { resetHistory(editor); markChanged(editor, data.sourceMarkdown); setSuggestions(restoreSuggestions(editor, backupSuggestions)); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
+      if (raw) { const backup = JSON.parse(raw); const backupSuggestions = backup.suggestions ?? data.suggestions; const backupFrontChanged = typeof backup.front === 'string' && backup.front !== frontRef.current; if (JSON.stringify(backup.state) !== JSON.stringify(data.state) || JSON.stringify(backupSuggestions) !== JSON.stringify(data.suggestions) || backupFrontChanged) { if (preserve) localStorage.setItem(backupKey, raw); if (backupFrontChanged) pendingFrontRef.current = backup.front; setDraft(backup.state); base.current = backup.baseRevision; editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' }); if (editor) { resetHistory(editor); markChanged(editor, data.sourceMarkdown); setSuggestions(restoreSuggestions(editor, backupSuggestions)); } dispatch({ type: 'edit' }); if (!unsupported) setTimeout(() => void save(), 0); } }
     } catch {}
     loading.current = false;
   }, [apiBase, editor, save]);
@@ -531,19 +563,27 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   }, []);
   useEffect(() => { if (!editor) return; const dom = editor.view.dom; const start = () => { composing.current = true; clearTimeout(timer.current); if (!readonlyRef.current) dispatch({ type: 'edit' }); }; const end = () => { composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; if (markdown !== state.current.markdown && !readonlyRef.current) { setDraft(s => ({ ...s, markdown })); dispatch({ type: 'edit' }); } if (!readonlyRef.current) planSave(); }; dom.addEventListener('compositionstart', start); dom.addEventListener('compositionend', end); return () => { dom.removeEventListener('compositionstart', start); dom.removeEventListener('compositionend', end); }; }, [editor, planSave]);
   useEffect(() => { const fn = (e: BeforeUnloadEvent) => { if (['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(model.save)) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', fn); return () => window.removeEventListener('beforeunload', fn); }, [model.save]);
+  const toggleSourceRef = useRef<() => void>(() => {});
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented || renameOpen) return;
+      if (e.isComposing || e.keyCode === 229 || sourceComposing.current || e.defaultPrevented || renameOpen) return;
       const target = e.target as HTMLElement | null;
       const inField = target?.matches('input, textarea, [contenteditable="true"]') && !target.closest('.ProseMirror');
+      const inSource = Boolean(target?.closest('.source-textarea'));
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm') {
+        if (inField && !inSource) return;
+        e.preventDefault();
+        toggleSourceRef.current();
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'o') {
         e.preventDefault();
-        if (e.shiftKey) { openHeadings(); return; }
+        if (e.shiftKey) { if (!sourceSessionRef.current) openHeadings(); return; }
         headingOriginRef.current = null; cancelInlineRequest(); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); return;
       }
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'h') {
         e.preventDefault();
-        if (!readonlyRef.current && currentTarget.current && status.current.finish !== 'finished') {
+        if (!sourceSessionRef.current && !readonlyRef.current && currentTarget.current && status.current.finish !== 'finished') {
           headingOriginRef.current = null; cancelInlineRequest(); setDiffLegendOpen(false);
           setSwitcher(false); setSheet('search'); setExpanded(true);
         }
@@ -1073,8 +1113,145 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     setSwitcher(false);
     await load(id);
   };
-  const canLeave = useCallback(() => !['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) || window.confirm(t('leave.confirm')), []);
+  const canLeave = useCallback(() => (!['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !sourceSessionRef.current?.error) || window.confirm(t('leave.confirm')), []);
   useEffect(() => { setConfirmLeave(canLeave); return () => setConfirmLeave(undefined); }, [canLeave]);
+  const syncFront = useCallback((raw: string, revision: string) => {
+    if (pendingFrontRef.current !== null) return;
+    frontRef.current = raw;
+    frontRevRef.current = revision;
+    frontSyncedRef.current = true;
+  }, []);
+  const openSource = async () => {
+    const activeTarget = currentTarget.current;
+    if (!editor || editor.isDestroyed || !activeTarget || status.current.finish === 'finished' || composing.current || editor.view.composing || reviewApplyBusyRef.current) return;
+    if (frontmatterFlush.current && !await frontmatterFlush.current()) return;
+    const gen = draftGenRef.current;
+    if (!frontSyncedRef.current && pendingFrontRef.current === null) {
+      try {
+        const res = await fetch(`${apiBase}/api/drafts/${encodeURIComponent(activeTarget.id)}/frontmatter`);
+        if (draftGenRef.current !== gen || currentTarget.current?.id !== activeTarget.id) return;
+        if (res.ok) {
+          const fm = await res.json();
+          if (typeof fm.raw === 'string') {
+            frontRef.current = fm.raw;
+            frontRevRef.current = fm.revision ?? '';
+            frontSyncedRef.current = true;
+          }
+        }
+      } catch { /* open with what we have */ }
+    }
+    if (draftGenRef.current !== gen || currentTarget.current?.id !== activeTarget.id) return;
+    cancelInlineRequest(); closeAsk(false); headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); setSourceSchemaError(false);
+    hadDirtyBeforeSourceRef.current = ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save);
+    const activeFront = pendingFrontRef.current ?? frontRef.current;
+    const session = createSourceSession(activeFront, state.current.markdown);
+    sourceSessionRef.current = session;
+    setSourceSession(session);
+  };
+  const applySourceChange = (nextText: string, isComposingNow = false) => {
+    const current = sourceSessionRef.current;
+    if (!current || readonlyRef.current) return;
+    setSourceSchemaError(false);
+    if (isComposingNow || sourceComposing.current) {
+      const next = { ...current, text: nextText };
+      sourceSessionRef.current = next;
+      setSourceSession(next);
+      clearTimeout(timer.current);
+      return;
+    }
+    const parsed = parseSourceEdit(nextText, { originalFront: current.committedFront, originalBody: current.committedBody, hadCrlf: current.hadCrlf });
+    if (!parsed.ok) {
+      clearTimeout(timer.current);
+      const next = { ...current, text: nextText, error: parsed.error };
+      sourceSessionRef.current = next;
+      setSourceSession(next);
+      return;
+    }
+    const next = { ...current, text: nextText, error: null };
+    sourceSessionRef.current = next;
+    setSourceSession(next);
+    if (!parsed.changed) {
+      pendingFrontRef.current = null;
+      if (state.current.markdown !== current.committedBody) {
+        state.current = { ...state.current, markdown: current.committedBody };
+        setDraft(state.current);
+      }
+      clearTimeout(timer.current);
+      if (!hadDirtyBeforeSourceRef.current && status.current.save === 'dirty') dispatch({ type: 'reset' });
+      return;
+    }
+    state.current = { ...state.current, markdown: parsed.body };
+    setDraft(state.current);
+    pendingFrontRef.current = parsed.frontChanged ? parsed.front : null;
+    dispatch({ type: 'edit' });
+    planSave();
+  };
+  const revertSource = () => {
+    const current = sourceSessionRef.current;
+    if (!current || readonlyRef.current) return;
+    setSourceSchemaError(false);
+    clearTimeout(timer.current);
+    pendingFrontRef.current = null;
+    if (state.current.markdown !== current.committedBody) {
+      state.current = { ...state.current, markdown: current.committedBody };
+      setDraft(state.current);
+    }
+    const next = { ...current, text: current.committedDisplay, error: null };
+    sourceSessionRef.current = next;
+    setSourceSession(next);
+    if (!hadDirtyBeforeSourceRef.current && status.current.save === 'dirty') dispatch({ type: 'reset' });
+  };
+  const exitSource = (): boolean => {
+    const current = sourceSessionRef.current;
+    if (!current) return true;
+    if (sourceComposing.current) return false;
+    if (readonlyRef.current || !editor || editor.isDestroyed) {
+      sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false);
+      return true;
+    }
+    const parsed = parseSourceEdit(current.text, { originalFront: current.committedFront, originalBody: current.committedBody, hadCrlf: current.hadCrlf });
+    if (!parsed.ok) {
+      const next = { ...current, error: parsed.error };
+      sourceSessionRef.current = next;
+      setSourceSession(next);
+      return false;
+    }
+    const nextBody = parsed.body;
+    const bodyDiffersFromEditor = nextBody !== current.entryBody;
+    if (bodyDiffersFromEditor) {
+      try {
+        const doc = editor.schema.nodeFromJSON(editor.markdown!.parse(nextBody));
+        doc.check();
+      } catch {
+        setSourceSchemaError(true);
+        return false;
+      }
+      const proposals = serializeSuggestions(editor.state);
+      savedStyle.current = fileStyle(nextBody);
+      editor.view.dispatch(closeHistory(editor.state.tr));
+      editor.commands.setContent(nextBody, { contentType: 'markdown', emitUpdate: false });
+      editor.view.dispatch(closeHistory(editor.state.tr));
+      restoreSuggestions(editor, proposals, { keep: true });
+      markChanged(editor, source);
+      state.current = { ...state.current, markdown: nextBody };
+      setDraft(state.current);
+    }
+    if (parsed.changed) {
+      pendingFrontRef.current = parsed.frontChanged ? parsed.front : null;
+      dispatch({ type: 'edit' });
+      if (parsed.frontChanged) { clearTimeout(timer.current); void save(); }
+      else planSave();
+    }
+    sourceSessionRef.current = null;
+    setSourceSession(null);
+    setSourceSchemaError(false);
+    requestAnimationFrame(() => { if (!editor.isDestroyed && editor.isEditable) editor.view.focus(); });
+    return true;
+  };
+  toggleSourceRef.current = () => {
+    if (sourceSessionRef.current) exitSource();
+    else void openSource();
+  };
   const goBack = () => {
     if (!canLeave()) return;
     cancelInlineRequest(); closeAsk(false);
@@ -1082,6 +1259,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   };
   const finish = async () => {
     if (inlineBusyRef.current) return;
+    if (sourceSessionRef.current && !exitSource()) return;
     cancelInlineRequest(); closeAsk(false);
     const id = target!.id;
     const gen = draftGenRef.current;
@@ -1425,7 +1603,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   if (sectionTrigger && sectionTrigger.ordinal !== reviewEntryIndex && entries[sectionTrigger.ordinal]) triggers.push({ index: sectionTrigger.ordinal, kind: 'start' });
   // One rule for every finish button: the masthead and the ⋯ menu (the end-of-text duplicate is gone).
   // A draft that is not safely saved cannot be finished (spec D-15): retry or resolve the conflict first.
-  const finishBlocked = readonly || inlineBusy || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
+  const finishBlocked = readonly || inlineBusy || Boolean(sourceSession?.error) || model.finish === 'finishing' || model.finish === 'finished' || ['failed', 'conflict', 'backupFailed'].includes(model.save);
   const settleAccepted = (finding: { finding_id: string; proposal: string }) => {
     const doc = editor.state.doc;
     const anchor = reviewAnchorsRef.current.find(item => item.findingId === finding.finding_id);
@@ -1440,8 +1618,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   };
   const finishedChanges = (state.current as State & { changedBlocks?: number }).changedBlocks ?? count;
   return <main className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back /><span className="masthead-divider" aria-hidden="true" /><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right">{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span><button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back /><span className="masthead-divider" aria-hidden="true" /><button className="doc-title" aria-label={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: tLabel('dash.medium', target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}>{target.title}</button><span className="doc-medium">{tLabel('dash.medium', target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right">{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}<span role="status" data-save-state={model.save} className={`save-state ${model.save}`}>{statusText(model.save)}</span>{model.finish !== 'finished' && <button type="button" className="source-toggle" data-testid="source-toggle" aria-pressed={Boolean(sourceSession)} title={t(sourceSession ? 'source.back' : 'source.open')} onClick={() => { if (sourceSession) exitSource(); else void openSource(); }}>{t(sourceSession ? 'source.backShort' : 'source.openShort')}</button>}<button type="button" className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" disabled={finishBlocked} onClick={() => void finish()}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: tLabel('dash.medium', target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)} finishBlocked={finishBlocked}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
+      onToggleSource={() => { setSheet('none'); setExpanded(false); if (sourceSession) exitSource(); else void openSource(); }}
       onHeadings={() => { openHeadings(); }}
       onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
       onReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); startReviewAtCaret(); }}
@@ -1481,13 +1660,30 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
             {reopenable && <button type="button" className="reopen-draft" disabled={reopening === 'busy'} onClick={() => void reopen()}>{t('completion.reopen')}</button>}</div></div>
         {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
       </div></section> : <>
-      <div className={`review-layout${reviewView?.hostKey ? ' is-reviewing' : ''}${activeJudgments.length > 0 || activeBrief.examples.length > 0 ? ' has-rail' : ''}`}><div className="review-editor"><section className="editor-shell" ref={shellRef}>
-      <JudgmentsRail items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />
-      {suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status !== 'invalid').length })}</span><button type="button" disabled={!suggestions.some(item => item.status !== 'invalid')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id} data-suggestion-id={suggestion.id}><p>{suggestion.status === 'adopted' && <span className="suggestion-state">{t('suggestion.editing')}</span>}<del>{suggestion.quote}</del><ins>{suggestion.status === 'adopted' ? suggestion.current : suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.quoteChanged')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><div className="suggestion-actions"><button type="button" disabled={reviewApplyBusy || inlineBusy || suggestion.status === 'invalid' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || inlineBusy || readonly}>{t('action.reject')}</button>{suggestion.status === 'pending' && !suggestion.formatted && suggestion.replacement !== '' && <button type="button" disabled={reviewApplyBusy || readonly || inlineBusy} onClick={() => editSuggestionFromPanel(suggestion.id)}>{t('suggestion.edit')}</button>}{suggestion.status === 'adopted' && <button type="button" disabled={reviewApplyBusy || inlineBusy || readonly || !suggestion.touched} onClick={() => resetSuggestionFromPanel(suggestion.id)}>{t('suggestion.reset')}</button>}</div></article>)}</div>}
-      <FrontmatterDrawer key={`fm-${target.id}`} apiBase={apiBase} targetId={target.id} readonly={readonly} flushRef={frontmatterFlush} />
-      <EditorContent editor={editor} />
-      {commitNote !== null && !readonly && <CommitNote key={`note-${target.id}-${draftGen}`} value={commitNote} onChange={setCommitNote} />}
-      <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onAsk={askEnabled ? () => void openAsk('auto') : undefined} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
+      <div className={`review-layout${!sourceSession && reviewView?.hostKey ? ' is-reviewing' : ''}${!sourceSession && (activeJudgments.length > 0 || activeBrief.examples.length > 0) ? ' has-rail' : ''}`}><div className="review-editor"><section className="editor-shell" ref={shellRef}>
+      {!sourceSession && <JudgmentsRail items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}
+      {!sourceSession && suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status !== 'invalid').length })}</span><button type="button" disabled={!suggestions.some(item => item.status !== 'invalid')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id} data-suggestion-id={suggestion.id}><p>{suggestion.status === 'adopted' && <span className="suggestion-state">{t('suggestion.editing')}</span>}<del>{suggestion.quote}</del><ins>{suggestion.status === 'adopted' ? suggestion.current : suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.quoteChanged')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><div className="suggestion-actions"><button type="button" disabled={reviewApplyBusy || inlineBusy || suggestion.status === 'invalid' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || inlineBusy || readonly}>{t('action.reject')}</button>{suggestion.status === 'pending' && !suggestion.formatted && suggestion.replacement !== '' && <button type="button" disabled={reviewApplyBusy || readonly || inlineBusy} onClick={() => editSuggestionFromPanel(suggestion.id)}>{t('suggestion.edit')}</button>}{suggestion.status === 'adopted' && <button type="button" disabled={reviewApplyBusy || inlineBusy || readonly || !suggestion.touched} onClick={() => resetSuggestionFromPanel(suggestion.id)}>{t('suggestion.reset')}</button>}</div></article>)}</div>}
+      {sourceSession && <SourceView
+        value={sourceSession.text}
+        readonly={readonly}
+        error={sourceSession.error}
+        schemaError={sourceSchemaError}
+        canRevert={sourceSession.text !== sourceSession.committedDisplay}
+        onChange={applySourceChange}
+        onCompositionChange={(isComp, val) => {
+          sourceComposing.current = isComp;
+          if (!isComp) applySourceChange(val, false);
+        }}
+        onBack={() => { exitSource(); }}
+        onRevert={revertSource}
+        onSaveNow={() => { clearTimeout(timer.current); void save(); }}
+      />}
+      <div hidden={Boolean(sourceSession)}>
+        <FrontmatterDrawer key={`fm-${target.id}`} apiBase={apiBase} targetId={target.id} readonly={readonly} flushRef={frontmatterFlush} onFrontSync={syncFront} refreshKey={frontRefresh} />
+        <EditorContent editor={editor} />
+        {commitNote !== null && !readonly && <CommitNote key={`note-${target.id}-${draftGen}`} value={commitNote} onChange={setCommitNote} />}
+        <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onAsk={askEnabled ? () => void openAsk('auto') : undefined} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
+      </div>
       {(inlineRange || inlineMulti || inlineImage || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult || imageResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} data-image={inlineImage ? 'true' : undefined} data-image-action={imageResult?.action} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !imageResult && !inlineComposing.current) void sendInlineRequest(); }}>
         <header><kbd className="inline-keycap">{t('inline.keycap')}</kbd>{inlineResult || imageResult ? <strong className="inline-asked">{(inlineResult ?? imageResult)!.request}</strong> : <strong>{t(inlineImage ? 'inline.imageHeading' : 'inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" aria-label={t('action.close')} onClick={cancelInlineRequest}>×</button></header>
         {inlineRange && inlineResult?.kind !== 'delete' && <p className="inline-quote"><q>{inlineRange.quote}</q></p>}
@@ -1522,10 +1718,10 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
           : (inlineRange || inlineMulti || inlineImage) && <button type="submit" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
       </form>}
       {askCard}
-      {triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <Fragment key={`${kind}-${index}`}><button type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count">{reviewView!.count}</span>}</>}</button>
+      {!sourceSession && triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <Fragment key={`${kind}-${index}`}><button type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count">{reviewView!.count}</span>}</>}</button>
         {kind === 'start' && askEnabled && <button type="button" className="section-ask-trigger" data-section-ask="" aria-label={t('ask.sectionAria', { heading: label })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused({ ordinal: index, top: entryTop(entry) })} onBlur={() => setTriggerFocused(null)} onClick={() => { void openAsk({ ordinal: entry.ordinal, heading: label, el: entry.el }); setTriggerFocused(null); setHoverHeading(null); }}>{t('ask.sectionTrigger')}</button>}</Fragment>; })}
-      <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>
-      <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div></section>
+      {!sourceSession && <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>}
+      {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <label className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim()) updateNote(note.id, ''); }} /></label>)}</div>}</section>
       </div>
       <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) cancelInlineRequest(); reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); setDraft(s => ({ ...s, markdown })); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>

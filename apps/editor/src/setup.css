@@ -72,7 +72,7 @@
 }
 
 .setup h1 {
-  font: 500 var(--text-xl)/1.45 var(--font-serif);
+  font: 500 var(--text-xl)/1.45 var(--font-display);
   margin: 0 0 var(--space-6);
   overflow-wrap: break-word;
   min-width: 0;
@@ -173,7 +173,7 @@
 }
 
 .setup-card strong {
-  font: 500 var(--text-lg)/1.5 var(--font-serif);
+  font: 500 var(--text-lg)/1.5 var(--font-display);
 }
 
 .setup-icon {
@@ -1158,7 +1158,7 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
 }
 
 .setup-sources .setup-card-kind strong {
-  font: 500 var(--text-base)/1.45 var(--font-serif);
+  font: 500 var(--text-base)/1.45 var(--font-display);
   white-space: nowrap;
 }
 

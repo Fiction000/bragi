@@ -223,7 +223,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
       <h3 className="q-title">{href ? <a className="open" href={href} onClick={open(href)}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</h3>
       <p className="q-meta">
         {d.folder ? <span className="q-folder">{folderLabel(d.folder)}</span> : null}
-        {d.updatedAt && <time className="q-time" dateTime={d.updatedAt} title={t('dash.updatedTitle', { date: new Date(d.updatedAt).toLocaleString(localeTag()) })}>{relativeTime(d.updatedAt, now)}</time>}
+        {d.updatedAt && <time className="q-time figures" dateTime={d.updatedAt} title={t('dash.updatedTitle', { date: new Date(d.updatedAt).toLocaleString(localeTag()) })}>{relativeTime(d.updatedAt, now)}</time>}
         {state}
         {meta.length > 0 && <span className="q-meta-text" title={[d.reasons.join('\n'), d.dueFrom && t('dash.dueFrom', { source: d.dueFrom })].filter(Boolean).join('\n') || undefined}>{meta.join(t('sep'))}</span>}
         {!scan.plain && d.openDecisions != null && d.openDecisions > 0 && <span className="badge" title={d.placeholders.length ? t('dash.placeholders', { items: d.placeholders.join(' / ') }) : undefined}>{t('dash.open', { n: d.openDecisions })}</span>}
@@ -263,7 +263,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
     </>;
   };
   const section = (id: string, label: string, items: Draft[], empty?: string) => narrowed && !items.length ? null : <section className={`q-section q-${id}`} aria-labelledby={`q-${id}`} data-section={id}>
-    <h2 id={`q-${id}`}>{label}<span className="q-count">{items.length}</span></h2>
+    <h2 id={`q-${id}`}>{label}<span className="q-count figures">{items.length}</span></h2>
     {items.length ? page(id, items, true) : empty && <p className="q-empty">{empty}</p>}
   </section>;
   const clear = () => { narrow({ text: '', folder: null, status: 'all' }); findRef.current?.focus(); };
@@ -289,7 +289,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
     </div>
     {states && pills && <div className="dash-status" role="group" aria-label={t('dash.status.label')}>
       {(['all', 'editing', 'finished'] as const).map(k => <button type="button" key={k} aria-pressed={q.status === k} onClick={() => narrow({ status: k })}>
-        {t(`dash.status.${k}`)}{k !== 'all' && <span className="dash-status-n">{states[k]}</span>}
+        {t(`dash.status.${k}`)}{k !== 'all' && <span className="dash-status-n figures">{states[k]}</span>}
       </button>)}
     </div>}
     {narrowed && <p className="dash-find-count" role="status">{t('dash.find.count', { n: found, total: shown.length })}</p>}

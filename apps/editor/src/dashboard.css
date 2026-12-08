@@ -15,7 +15,7 @@
 }
 
 .dash h1 {
-  font: 500 var(--text-xl)/1.4 var(--font-serif);
+  font: 500 var(--text-xl)/1.4 var(--font-display);
   margin: 0 0 var(--space-5);
   overflow-wrap: break-word;
   min-width: 0;
@@ -268,7 +268,6 @@
 .q-count {
   color: var(--ink-muted);
   font-weight: 400;
-  font-variant-numeric: tabular-nums;
 }
 
 .q-section ul {
@@ -349,7 +348,7 @@
 
 .q-title {
   margin: 0;
-  font: 400 var(--text-base)/1.5 var(--font-serif);
+  font: 400 var(--text-base)/1.5 var(--font-display);
   overflow-wrap: break-word;
   min-width: 0;
 }
@@ -868,7 +867,7 @@
 
 .confirm-dialog h2 {
   margin: 0;
-  font: 500 var(--text-lg)/1.5 var(--font-serif);
+  font: 500 var(--text-lg)/1.5 var(--font-display);
 }
 
 .confirm-dialog blockquote {
@@ -1116,7 +1115,7 @@
 
 .load-error h2 {
   margin: 0 0 var(--space-1);
-  font: 500 var(--text-base)/1.5 var(--font-serif);
+  font: 500 var(--text-base)/1.5 var(--font-display);
   color: var(--ink);
 }
 
@@ -1632,7 +1631,6 @@
 
 .dash-status-n {
   opacity: 0.72;
-  font-variant-numeric: tabular-nums;
 }
 
 .dash-find-count {
@@ -1671,7 +1669,6 @@
 }
 
 .q-time {
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

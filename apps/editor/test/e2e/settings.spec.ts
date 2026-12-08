@@ -11,13 +11,15 @@ import { createEditorServer } from '../../server.mjs';
 import { testSecrets } from '../fixtures/secret-store.mjs';
 // @ts-expect-error a plain .mjs module without types
 import { createActivityLog } from '../../activity.mjs';
+// @ts-expect-error a plain .mjs module without types
+import { ProviderError } from '../../providers/errors.mjs';
 import ja from '../../src/locales/ja.ts';
 import en from '../../src/locales/en.ts';
 
 const STAND_IN = 'stand-in-key-E2ESECRETE2ESECRETE2ESECRET';
 let tmp: string, vault: string, configFile: string, env: Record<string, string | undefined>, stored: string[], server: any, origin: string;
 
-async function start({ desktop = true, claude = true, keyed = false } = {}) {
+async function start({ desktop = true, claude = true, keyed = false, probe = undefined as undefined | ((choice: { id: string }) => Promise<unknown>) } = {}) {
   tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-settings-')));
   vault = path.join(tmp, 'ノート');
   for (const [dir, file] of [['記事', '一.md'], ['記事', '二.md'], ['下書き', '三.md'], ['日記', '四.md']]) {
@@ -34,7 +36,7 @@ async function start({ desktop = true, claude = true, keyed = false } = {}) {
   await writeFile(configFile, JSON.stringify({ layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', agent: 'claude', scope }));
   env = { PATH: bin, APPDATA: path.join(tmp, 'AppData'), BRAGI_AGENT: 'claude', ...(keyed ? { BRAGI_ANTHROPIC_API_KEY: STAND_IN } : {}) };
   stored = [];
-  const setup = { configFile, home: tmp, env, secrets: testSecrets({ stored }), lookup: { home: tmp, systemDirs: [] } };
+  const setup = { configFile, home: tmp, env, secrets: testSecrets({ stored }), lookup: { home: tmp, systemDirs: [] }, ...(probe ? { probe } : {}) };
   server = await createEditorServer({
     port: 0, desktopToken: null, webhookUrl: undefined, github: null, taskNotesDir: null, distill: null,
     draftsRoot: path.join(vault, '.bragi', 'runs'), ledgerDir: path.join(vault, '.bragi', 'ledger'), proposalsDir: path.join(vault, '.bragi', 'proposals'),
@@ -151,6 +153,37 @@ for (const lang of ['ja', 'en'] as const) {
       await page.getByRole('radio', { name: d['settings.agent.api'] }).check();
       await expect.poll(async () => JSON.parse(await readFile(configFile, 'utf8')).agent).toBe('anthropic');
       expect(stored).toEqual([STAND_IN]);
+    });
+
+    test('a key the agent refuses is not saved: the sentence says why, and the settings file is byte for byte as it was', async ({ page }) => {
+      await start({ probe: async () => { throw new ProviderError('auth', 'anthropic'); } });
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const before = await readFile(configFile);
+      await page.getByRole('radio', { name: d['settings.agent.api'] }).check();
+      await page.locator('#settings-key-input').fill(STAND_IN);
+      await page.getByRole('button', { name: d['settings.key.save'] }).click();
+      const alert = page.locator('[data-section="agent"]').getByRole('alert');
+      await expect(alert).toHaveText(d['agent.error.auth']);
+      expect(await readFile(configFile)).toEqual(before);
+      expect(stored).toEqual([]);
+      // The key stays in the writer's own field to be corrected, and nowhere else on the page.
+      await expect(page.locator('#settings-key-input')).toHaveValue(STAND_IN);
+      expect(await page.locator('[data-section="agent"]').innerText()).not.toContain('E2ESECRET');
+      await expect(page.locator('[data-agent="anthropic"]')).toContainText(d['settings.agent.api.unset']);
+    });
+
+    test('Claude Code that does not answer its check is not switched to', async ({ page }) => {
+      await start({ keyed: true, probe: async (choice: { id: string }) => { if (choice.id === 'claude-cli') throw new ProviderError('not_logged_in', 'claude-cli'); return { ok: true }; } });
+      await writeFile(configFile, JSON.stringify({ ...JSON.parse(await readFile(configFile, 'utf8')), agent: 'anthropic' }));
+      env.BRAGI_AGENT = 'anthropic';
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await expect(page.getByRole('radio', { name: d['settings.agent.api'] })).toBeChecked();
+      const before = await readFile(configFile);
+      // The card goes back once the check fails, so this is a click, not check().
+      await page.getByRole('radio', { name: /Claude Code/ }).click();
+      await expect(page.locator('[data-section="agent"]').getByRole('alert')).toHaveText(d['agent.error.not_logged_in'].replace('{cmd}', 'claude'));
+      await expect(page.getByRole('radio', { name: d['settings.agent.api'] })).toBeChecked();
+      expect(await readFile(configFile)).toEqual(before);
     });
 
     test('without Claude Code on this Mac its card says so and cannot be chosen', async ({ page }) => {

@@ -68,7 +68,9 @@ export function brokerBackend(channel, { timeoutMs = 10_000 } = {}) {
     const id = randomUUID();
     const timer = setTimeout(() => { waiting.delete(id); reject(fail('The app did not answer about the key', 500, 'secretStore')); }, timeoutMs);
     waiting.set(id, { resolve, timer });
-    channel.send({ type: REQUEST, id, op, ...(account === undefined ? {} : { account }), ...(value === undefined ? {} : { value }) });
+    // A closed channel throws here: fail now, not when the timer runs out.
+    try { channel.send({ type: REQUEST, id, op, ...(account === undefined ? {} : { account }), ...(value === undefined ? {} : { value }) }); }
+    catch { clearTimeout(timer); waiting.delete(id); reject(fail('The app did not answer about the key', 500, 'secretStore')); }
   }).then(reply => {
     if (reply.ok) return reply.value ?? null;
     if (reply.code === 'noSecureStorage') throw fail(NO_SECURE_STORAGE, 400, 'noSecureStorage');
@@ -91,14 +93,15 @@ export const environmentBackend = Object.freeze({
 });
 
 /**
- * The parent port of a desktop server: Electron's utility-process port, or Node's IPC channel when a test forks the
- * server the same way. null when nothing is on the other end.
+ * The parent port of a desktop server: Electron's utility-process port, or Node's IPC channel when the server was forked
+ * the way the app starts it (with BRAGI_DESKTOP_TOKEN, apps/desktop/server-process.cjs). Any other parent on an IPC
+ * channel has no broker, and asking it would only wait for the time limit. null when nobody on the other end keeps keys.
  */
-export function desktopChannel(proc = process) {
+export function desktopChannel(proc = process, env = process.env) {
   // @ts-ignore: parentPort exists only inside an Electron utility process.
   const port = proc.parentPort;
   if (port) return { send: message => port.postMessage(message), listen: fn => port.on('message', event => fn(event.data)) };
-  if (typeof proc.send === 'function') return { send: message => proc.send(message), listen: fn => proc.on('message', fn) };
+  if (typeof proc.send === 'function' && env.BRAGI_DESKTOP_TOKEN) return { send: message => proc.send(message), listen: fn => proc.on('message', fn) };
   return null;
 }
 
@@ -108,13 +111,18 @@ export function desktopChannel(proc = process) {
  */
 export function createSecretStore({ backend }) {
   const memory = new Map();
+  // Bumped by every set and remove, so a read that was already waiting on the backend cannot put back what they replaced.
+  const changes = new Map();
+  const changed = account => changes.set(account, (changes.get(account) ?? 0) + 1);
   return {
     canPersist: () => backend.canPersist(),
     async get(account) {
       checkAccount(account);
       if (memory.has(account)) return memory.get(account).value;
+      const seen = changes.get(account);
       let value = null;
       try { value = await backend.get(account); } catch { /* unreadable counts as none */ }
+      if (changes.get(account) !== seen) return memory.get(account)?.value ?? null;
       if (value) memory.set(account, { value, chosen: false });
       return value || null;
     },
@@ -123,11 +131,13 @@ export function createSecretStore({ backend }) {
       if (typeof value !== 'string' || !KEY_SHAPE.test(value)) throw fail('That does not look like an API key', 400, 'badKey');
       await backend.set(account, value);
       memory.set(account, { value, chosen: true });
+      changed(account);
     },
     async remove(account) {
       checkAccount(account);
       await backend.remove(account);
       memory.delete(account);
+      changed(account);
     },
     peek(account) {
       checkAccount(account);

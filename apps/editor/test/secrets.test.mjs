@@ -20,6 +20,8 @@ import { brokerSecrets } from './fixtures/secret-store.mjs';
 const { createSecretBroker, attachSecretBroker } = createRequire(import.meta.url)('../../desktop/secret-broker.cjs');
 const CANARY = 'bragi-canary-5ecret5tore0123456789';
 const NEXT = 'bragi-canary-n3xtk3y0123456789abcd';
+// The desktop app starts its server with a token (server-process.cjs); only then is the IPC parent its key broker.
+const TOKEN = 'desktop';
 const tick = () => new Promise(resolve => setTimeout(resolve, 10));
 
 /** `security` as execFile sees it: argv, what went to stdin, and the items it holds. */
@@ -260,9 +262,10 @@ test('desktop server: a key saved on screen survives a restart, with ciphertext 
     const dir = path.join(root, 'data', 'secrets');
     const storage = fakeSafeStorage();
     const seen = new Set();
-    const api = http.createServer((req, res) => { seen.add(req.headers['x-api-key']); req.resume(); res.writeHead(500); res.end('{}'); });
+    // The key's connection check (GET /v1/models) passes; every message fails, which is enough to see the key arrive.
+    const api = http.createServer((req, res) => { seen.add(req.headers['x-api-key']); req.resume(); const models = req.method === 'GET' && req.url === '/v1/models'; res.writeHead(models ? 200 : 500); res.end(models ? '{"data":[]}' : '{}'); });
     await new Promise(resolve => api.listen(0, '127.0.0.1', resolve));
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('BRAGI_') && !/API_KEY/i.test(name))), HOME: root, USERPROFILE: root, BRAGI_CONFIG: configFile, BRAGI_ANTHROPIC_BASE_URL: `http://127.0.0.1:${api.address().port}` };
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('BRAGI_') && !/API_KEY/i.test(name))), HOME: root, USERPROFILE: root, BRAGI_CONFIG: configFile, BRAGI_DESKTOP_TOKEN: TOKEN, BRAGI_ANTHROPIC_BASE_URL: `http://127.0.0.1:${api.address().port}` };
     const start = async () => {
       const child = spawn(process.execPath, [path.resolve(import.meta.dirname, '../server.mjs'), '--desktop', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
       attachSecretBroker({ on: (event, fn) => child.on(event, fn), postMessage: message => child.send(message) }, createSecretBroker({ safeStorage: storage, dir }));
@@ -273,7 +276,8 @@ test('desktop server: a key saved on screen survives a restart, with ciphertext 
         child.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
       });
       const send = async (method, url, body) => {
-        const response = await fetch(origin + url, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) }) });
+        const cookie = `bragi_desktop=${TOKEN}`;
+        const response = await fetch(origin + url, { method, headers: { cookie, ...(body === undefined ? {} : { 'content-type': 'application/json', origin }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
         return { status: response.status, text: await response.text() };
       };
       const stop = () => new Promise(resolve => { if (child.exitCode !== null) return resolve(); child.once('exit', resolve); child.kill(); });

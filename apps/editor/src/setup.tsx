@@ -3,13 +3,14 @@ import { getLang, t, type MessageKey } from './i18n';
 import { isImeComposing } from './ime.mjs';
 import { BrandEmblem, BrandWordmark, ThreeStrings } from './brand-mark';
 import { useSlidingIndicator } from './view-transition';
+import { initialAgent, probeFailureText, SetupAgentPicker, type AgentOption } from './agent-picker';
 import './setup.css';
 
 type Kind = 'obsidian' | 'github' | 'folder';
 type Step = 'where' | 'scope' | 'agent';
 export type Scope = { kind: Kind | 'sample'; folders: string[]; frontmatter?: { key: string; value: string } };
 type Missing = { name: string; reason: 'not_found' | 'not_directory' | 'unreadable' };
-type Facts = { needed: boolean; home: string; claude: string | null; keychain: boolean; hasKey: boolean; agent?: 'claude' | 'anthropic'; missingFolder?: Missing; settingsReset?: boolean };
+type Facts = { needed: boolean; home: string; keychain: boolean; agents: AgentOption[]; agent?: string; missingFolder?: Missing; settingsReset?: boolean };
 type Row = { path: string; count: number; tag: 'template' | 'daily' | null };
 type Inspect = {
   root: string; name: string; obsidian: boolean; total: number; over: boolean; deeper?: boolean; folders: Row[]; top: { path: string; sub: number }[];
@@ -34,9 +35,9 @@ const CARD_ICONS: Record<Kind, ReactNode> = {
 
 const bump = (id: string) => { try { localStorage.setItem(`bragi.soon.${id}`, String(Number(localStorage.getItem(`bragi.soon.${id}`) ?? 0) + 1)); } catch { /* the count is only a note to ourselves */ } };
 // A server code the screen has words for is shown in the writer's language; anything else shows the server's own sentence.
-const reason = (body: { code?: string; error?: string }, status: number) => {
+const reason = (body: { code?: string; error?: string; errorCode?: string; provider?: string }, status: number) => {
   const key = `setup.err.${body.code}` as MessageKey;
-  return body.code && t(key) !== key ? t(key) : body.error || String(status);
+  return probeFailureText(body) ?? (body.code && t(key) !== key ? t(key) : body.error || String(status));
 };
 const post = async (url: string, body: unknown) => {
   const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -45,7 +46,6 @@ const post = async (url: string, body: unknown) => {
   return data;
 };
 
-function Radio({ checked, disabled }: { checked: boolean; disabled?: boolean }) { return <span className={`setup-radio${checked ? ' on' : ''}${disabled ? ' off' : ''}`} aria-hidden="true" />; }
 
 // First launch: where you write, which part of it is an article, which agent. Nothing else is asked.
 // With `rescope` it is only the middle step, for the folder already chosen, and it saves the range back.
@@ -68,7 +68,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   const retriedKeyRef = useRef('');
   // The count the writer saw on the range step; the preview itself is dropped once that step is left.
   const [chosenCount, setChosenCount] = useState(0);
-  const [agent, setAgent] = useState<'claude' | 'anthropic'>('claude');
+  const [agent, setAgent] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [said, setSaid] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,8 +87,8 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
       const r = await fetch('/api/setup');
       if (!r.ok) throw new Error(String(r.status));
       const f: Facts = await r.json();
-      // The agent chosen before is chosen again, as long as it is still on this machine.
-      setFacts(f); setAgent(a => (!f.claude ? 'anthropic' : f.agent ?? a));
+      // The agent chosen before is chosen again, as long as it is still on this machine; a lone CLI found is chosen for the writer.
+      setFacts(f); setAgent(a => initialAgent(f.agents, f.agent, a));
     } catch { setError(t('setup.loadFailed')); }
     finally { lookingRef.current = false; setLooking(false); }
   }, []);
@@ -182,7 +182,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
     try {
       await post('/api/setup', {
         ...(sample ? { sample: true } : { folder: info!.root, ...(scope ? { scope } : {}) }),
-        agent, apiKey: agent === 'anthropic' ? apiKey.trim() || undefined : undefined, lang: getLang(),
+        agent, apiKey: facts?.agents.find(o => o.agent === agent)?.kind === 'apiKey' ? apiKey.trim() || undefined : undefined, lang: getLang(),
       });
       onDone();
     } catch (e) { setError((e as Error).message); hold(false); }
@@ -211,6 +211,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   const steps = useSlidingIndicator<HTMLElement>(`${stepIndex}:${Boolean(facts)}`);
 
   if (!facts) return <main className="setup">{error && <p role="alert" className="setup-error">{error}</p>}</main>;
+  const chosen = facts.agents.find(o => o.agent === agent);
   const kindName = t(`setup.kind.${kind}.name` as MessageKey);
   const rootLabel = (path: string) => (path === '' ? t(`setup.root.${kind}` as MessageKey) : path);
   // A folder with no .md of its own (only subfolders) has nothing to pick, so it is left out; ones already picked stay.
@@ -229,8 +230,8 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   else if (step === 'scope') {
     primary = { label: rescope ? t('setup.rescope.save') : relocate ? t('setup.relocate.open') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : relocate ? void openPlace(false) : (setError(''), setChosenCount(count), setStep('agent'))) };
   } else {
-    const needsKey = agent === 'anthropic' && !facts.hasKey;
-    primary = { label: t('setup.start'), disabled: busy || (agent === 'claude' ? !facts.claude : needsKey && apiKey.trim() === ''), run: () => void submit() };
+    const ready = chosen && (chosen.kind === 'cli' ? chosen.detected : chosen.keyConfigured || apiKey.trim() !== '');
+    primary = { label: t('setup.start'), disabled: busy || !ready, run: () => void submit() };
   }
 
   const previewLine = () => {
@@ -336,33 +337,8 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
       </>}
       {step === 'agent' && <>
         <h1>{t('setup.agent.title')}</h1>
-        <div className="setup-cards two" role="radiogroup" aria-label={t('setup.agent.title')}>
-          <label className={`setup-card${agent === 'claude' ? ' on' : ''}${facts.claude ? '' : ' unavailable'}`}>
-            <input type="radio" name="agent" className="setup-card-input" checked={agent === 'claude'} onChange={() => setAgent('claude')} disabled={busy || !facts.claude} aria-label={t('setup.claude.name')} />
-            <Radio checked={agent === 'claude'} disabled={!facts.claude} />
-            <span className="setup-card-head"><strong>{t('setup.claude.name')}</strong></span>
-            {facts.claude ? <>
-              <span className="setup-opens" title={facts.claude}>{t('setup.claude.found')}</span>
-              <span className="setup-who setup-claude-detail" title={facts.claude}>
-                <details className="setup-path-details" onClick={e => e.stopPropagation()}>
-                  <summary>{t('setup.claude.details')}</summary>
-                  <code className="setup-path-code">{facts.claude}</code>
-                </details>
-              </span>
-            </>
-              : <><span className="setup-opens">{t('setup.claude.missing')}</span><span className="setup-who setup-acts">
-                <a href="https://docs.claude.com/en/docs/claude-code/setup" target="_blank" rel="noreferrer">{t('setup.claude.install')} ›</a>
-                <button type="button" className="setup-link small" disabled={looking} onClick={e => { e.preventDefault(); if (lookingRef.current) return; setError(''); void loadFacts(); }}>{t('setup.claude.retry')}</button></span></>}
-          </label>
-          <label className={`setup-card${agent === 'anthropic' ? ' on' : ''}`}>
-            <input type="radio" name="agent" className="setup-card-input" checked={agent === 'anthropic'} onChange={() => setAgent('anthropic')} disabled={busy} aria-label={t('setup.apiKey')} />
-            <Radio checked={agent === 'anthropic'} />
-            <span className="setup-card-head"><strong>{t('setup.apiKey')}</strong></span>
-            <span className="setup-opens">{t('setup.agent.use')}</span>
-            <span className="setup-who">{facts.hasKey ? t('setup.key.saved') : t(facts.keychain ? 'setup.key.keychain' : 'setup.key.session')}</span>
-            {agent === 'anthropic' && !facts.hasKey && <input type="password" className="setup-key" autoComplete="off" aria-label={t('setup.apiKey')} placeholder="sk-ant-…" value={apiKey} onChange={e => setApiKey(e.target.value)} disabled={busy} />}
-          </label>
-        </div>
+        <SetupAgentPicker options={facts.agents} choice={agent} onChoose={setAgent} busy={busy} checking={busy} title={t('setup.agent.title')} keychain={facts.keychain}
+          apiKey={apiKey} onApiKey={setApiKey} looking={looking} onLookAgain={() => { if (lookingRef.current) return; setError(''); void loadFacts(); }} />
       </>}
       </div>
       {shownError && <div className="setup-error-row"><p role="alert" className="setup-error">{shownError}</p>{current?.error && !error && <button type="button" className="setup-link small" disabled={busy} onClick={retryPreview}>{t('action.retry')}</button>}</div>}

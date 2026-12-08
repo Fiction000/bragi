@@ -10,6 +10,7 @@ import { claudeCliAgent, claudeCliProvider } from './adapters/claude-cli.mjs';
 import { anthropicComplete, anthropicProvider } from './adapters/anthropic-messages.mjs';
 import { hermesAgentProvider, hermesApiConfig, hermesProvider } from './adapters/hermes-runs.mjs';
 import { ACCOUNTS, defaultSecrets } from '../secrets.mjs';
+import { ProviderError } from './errors.mjs';
 
 const fail = (message, status) => Object.assign(new Error(message), { status });
 
@@ -34,22 +35,17 @@ const ADAPTERS = {
 };
 
 const cache = new Map();
-let keychainMemo;
 const cached = (key, make) => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key); };
 
 /** What the store holds for Anthropic: memory, else the Keychain on macOS (a synchronous child process). */
 const storedAnthropicKey = () => defaultSecrets().peek(ACCOUNTS.anthropic);
 
 /**
- * The Anthropic key: one chosen in this process (settings screen), else the environment's, else the stored one, read once
- * per process.
+ * The Anthropic key: one chosen in this process (settings screen), else the environment's, else the stored one. The store
+ * keeps what it has read in memory, so asking it each time costs nothing and follows a removed key or a replaced store.
  */
 function anthropicKey(env, keychain) {
-  const chosen = defaultSecrets().chosen(ACCOUNTS.anthropic);
-  if (chosen) return chosen;
-  if (env.BRAGI_ANTHROPIC_API_KEY) return env.BRAGI_ANTHROPIC_API_KEY;
-  if (keychainMemo === undefined || keychainMemo.fn !== keychain || !keychainMemo.key) keychainMemo = { fn: keychain, key: keychain() };
-  return keychainMemo.key;
+  return defaultSecrets().chosen(ACCOUNTS.anthropic) || env.BRAGI_ANTHROPIC_API_KEY || keychain();
 }
 
 /**
@@ -105,6 +101,19 @@ export const registry = {
   provider(settings, env = process.env, options = {}) {
     const config = configure(settings, env, options);
     return config ? ADAPTERS[config.descriptor.adapter].provider(config) : null;
+  },
+
+  /**
+   * A connection check of a choice not yet saved: the program found on this machine, or the key just entered. Fails only
+   * with a ProviderError; a provider the screens do not offer is `unsupported`.
+   */
+  async probe({ id, bin, apiKey }, env = process.env) {
+    const descriptor = descriptorFor(id);
+    if (!descriptor || !(descriptor.detect || descriptor.key)) throw new ProviderError('unsupported', descriptor?.id);
+    // The address and the like come from the environment as they would for a run; the program and key are the candidate's.
+    const chosen = resolveProviderSettings({}, { ...env, BRAGI_AGENT: id });
+    const config = { descriptor, bin: bin || chosen.bin || descriptor.detect?.names[0], env, model: '', apiKey, baseUrl: chosen.baseUrl || descriptor.baseUrl };
+    return ADAPTERS[descriptor.adapter].provider(config).probe();
   },
 
   /** Which CLIs are on this machine and whether a key is set. Says whether a key is there; never what it is. */

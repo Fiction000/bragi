@@ -13,7 +13,13 @@ import { makeVault } from '../fixtures/vault.mjs';
 // @ts-expect-error a plain .mjs fixture shared with the unit tests
 import { stopServer } from '../fixtures/stop-server.mjs';
 
+// /api/setup as it reads on a machine without any CLI: every CLI card not found, and no path.
+const notFound = (facts: { agents: { kind: string }[] }) => ({ ...facts, agents: facts.agents.map(a => (a.kind === 'cli' ? { ...a, detected: false, bin: undefined } : a)) });
+
 const FAKE = `import { appendFileSync } from 'node:fs';
+// The connection check Bragi makes before it saves the choice: installed, and signed in.
+if (process.argv.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+if (process.argv[2] === 'auth') { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }
 // Bragi starts the CLI with an allow-listed environment only, so the fake finds its files beside itself.
 const here = (name) => new URL('../' + name, import.meta.url).pathname.replace(/^\\/([A-Za-z]:)/, '$1');
 let input = '';
@@ -481,7 +487,7 @@ for (const lang of ['ja', 'en'] as const) {
         if (route.request().method() !== 'GET') return route.continue();
         const n = calls++;
         const real = await route.fetch();
-        if (n === 0) return route.fulfill({ response: real, json: { ...(await real.json()), claude: null } });
+        if (n === 0) return route.fulfill({ response: real, json: notFound(await real.json()) });
         arrive(); await gate;
         return route.fulfill({ response: real });
       });
@@ -506,7 +512,7 @@ for (const lang of ['ja', 'en'] as const) {
       let calls = 0;
       await page.route('**/api/setup', async route => {
         if (route.request().method() !== 'GET') return route.continue();
-        if (calls++ === 0) { const real = await route.fetch(); return route.fulfill({ response: real, json: { ...(await real.json()), claude: null } }); }
+        if (calls++ === 0) { const real = await route.fetch(); return route.fulfill({ response: real, json: notFound(await real.json()) }); }
         return route.abort();
       });
       await page.goto(`${origin}/?lang=${lang}`);

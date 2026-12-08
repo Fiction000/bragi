@@ -18,6 +18,8 @@ import { apiBase as routeApiBase, setConfirmLeave } from './base';
 import { FinishJudgments } from './finish-judgments';
 import { BrandHome } from './shell';
 import { FinishDiff } from './finish-diff';
+import { FinishPush, type PushState } from './finish-push';
+import { CommitNote } from './finish-note';
 import { pickNextDraft } from './finish-summary.mjs';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
 import { buildImageTransaction, buildMultiTransaction, deleteInlineRange, imageRequestTarget, inlineAnswer, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, liveImageAt, locateInlineQuote, parseReplacementContent, requestTarget, type InlineAnswer, type RequestImage, type RequestTarget } from './inline-request.mjs';
@@ -266,6 +268,10 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const [targets, setTargets] = useState<Target[]>([]);
   // The git side of a finish in a GitHub range: the article is confirmed either way, and this says whether it was committed.
   const [gitResult, setGitResult] = useState<{ committed: boolean; sha?: string | null; reason?: string; message?: string } | null>(null);
+  // A GitHub range only: the commit message being typed (null elsewhere), and what the finish screen can send.
+  const [commitNote, setCommitNote] = useState<string | null>(null);
+  const [pushable, setPushable] = useState<PushState | null>(null);
+  const [pushed, setPushed] = useState(false);
   // The server says when a finished text can be opened for editing again: a plain folder's latest version.
   const [reopenable, setReopenable] = useState(false);
   const [reopening, setReopening] = useState<'idle' | 'busy' | 'failed'>('idle');
@@ -286,6 +292,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const targetIdRef = useRef<string | undefined>(undefined);
   const [imageStatus, setImageStatus] = useState('');
   const draftGenRef = useRef(0);
+  // The load on screen, as state so that a new one remounts what belongs to the last.
+  const [draftGen, setDraftGen] = useState(0);
   const uploadsRef = useRef(0);
   const imageErrorRef = useRef(false);
   const addImages = (e: Editor, files: File[], pos: number) => {
@@ -481,7 +489,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     readonlyReviewApplied.current = false;
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
-    targetIdRef.current = data.target.id; draftGenRef.current += 1; setImageStatus(''); setGitResult(null);
+    targetIdRef.current = data.target.id; draftGenRef.current += 1; setDraftGen(draftGenRef.current); setImageStatus(''); setGitResult(null);
+    setCommitNote(data.commitNote ? '' : null); setPushable(data.git ?? null); setPushed(false);
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
     if (data.finished) dispatch({ type: 'finished' });
     setReopenable(Boolean(data.reopenable)); setReopening('idle');
@@ -1082,9 +1091,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     // Another article or a fresh reload of this one may have opened while the save was on its way.
     if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
     // The previous article's commit result is not this one's; and an answer is only read by the article it was asked for.
-    setGitResult(null); dispatch({ type: 'finish' });
+    setGitResult(null); setPushable(null); setPushed(false); dispatch({ type: 'finish' });
     try {
-      const r = await fetch(`${apiBase}/api/drafts/${id}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current }) });
+      const r = await fetch(`${apiBase}/api/drafts/${id}/finish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current, ...(commitNote?.trim() && { commitMessage: commitNote }) }) });
       if (!r.ok) throw new Error();
       const result = await r.json();
       setTargets(xs => xs.map(x => x.id === id ? { ...x, finished: true } : x));
@@ -1093,7 +1102,8 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
         // The transition draws a frame later; another article may have opened in between.
         if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
         (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks;
-        setGitResult(result.writeBack?.git ?? null); setReopenable(Boolean(result.reopenable)); setReopening('idle'); dispatch({ type: 'finished' }); }, 'forward');
+        const git = result.writeBack?.git; setPushable(git && 'canPush' in git ? git : null);
+        setGitResult(git ?? null); setReopenable(Boolean(result.reopenable)); setReopening('idle'); dispatch({ type: 'finished' }); }, 'forward');
     } catch { if (targetIdRef.current === id && draftGenRef.current === gen) dispatch({ type: 'finishFailed' }); }
   };
   const reopen = async () => {
@@ -1448,13 +1458,15 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     </header>
     {protectedCount > 0 && <p className="protected-strip" role="status"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</p>}
     {readonly && <p className="unsupported">{t('doc.unsupported')}</p>}
-    {model.finish === 'finished' && gitResult && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
+    {model.finish === 'finished' && gitResult && (!pushed || !gitResult.committed) && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
     {model.finish === 'finishFailed' && <aside className="error"><strong>{t('finish.failed')}</strong><button onClick={() => void finish()}>{t('action.retry')}</button></aside>}
     {draftActionError && <aside className="editor-draft-notice" role="alert"><span>{draftActionError}</span><button type="button" aria-label={t('action.close')} onClick={() => setDraftActionError('')}>×</button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-column">
         {askCard}
-        <header className="completion-head"><h1>{t('completion.title')}</h1><p>{t('completion.written')}</p></header>
+        <header className="completion-head"><h1>{t('completion.title')}</h1><p>{t('completion.written')}</p>
+          {/* In the header, which spans both columns of a wide finish screen. */}
+          {pushable && <FinishPush key={`push-${target.id}-${draftGen}-${workspace.current}`} initial={pushable} workspace={workspace.current} onSent={() => { if (targetIdRef.current === target.id && draftGenRef.current === draftGen) setPushed(true); }} />}</header>
         <FrontmatterDrawer key={`fm-done-${target.id}`} apiBase={apiBase} targetId={target.id} readonly />
         <FinishDiff key={`diff-${target.id}`} before={source} after={draft.markdown} examples={activeBrief.draft ? { draft: activeBrief.draft, medium: target.medium || null, mediumLabel: tLabel('dash.medium', target.medium), title: target.title } : null} />
         <FinishJudgments key={`judgments-${target.id}`} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} />
@@ -1474,6 +1486,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       {suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status !== 'invalid').length })}</span><button type="button" disabled={!suggestions.some(item => item.status !== 'invalid')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id} data-suggestion-id={suggestion.id}><p>{suggestion.status === 'adopted' && <span className="suggestion-state">{t('suggestion.editing')}</span>}<del>{suggestion.quote}</del><ins>{suggestion.status === 'adopted' ? suggestion.current : suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.quoteChanged')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><div className="suggestion-actions"><button type="button" disabled={reviewApplyBusy || inlineBusy || suggestion.status === 'invalid' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || inlineBusy || readonly}>{t('action.reject')}</button>{suggestion.status === 'pending' && !suggestion.formatted && suggestion.replacement !== '' && <button type="button" disabled={reviewApplyBusy || readonly || inlineBusy} onClick={() => editSuggestionFromPanel(suggestion.id)}>{t('suggestion.edit')}</button>}{suggestion.status === 'adopted' && <button type="button" disabled={reviewApplyBusy || inlineBusy || readonly || !suggestion.touched} onClick={() => resetSuggestionFromPanel(suggestion.id)}>{t('suggestion.reset')}</button>}</div></article>)}</div>}
       <FrontmatterDrawer key={`fm-${target.id}`} apiBase={apiBase} targetId={target.id} readonly={readonly} flushRef={frontmatterFlush} />
       <EditorContent editor={editor} />
+      {commitNote !== null && !readonly && <CommitNote key={`note-${target.id}-${draftGen}`} value={commitNote} onChange={setCommitNote} />}
       <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy} onInlineRequest={openInlineRequest} onAsk={askEnabled ? () => void openAsk('auto') : undefined} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}>×</button></p>}
       {(inlineRange || inlineMulti || inlineImage || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult || imageResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} data-image={inlineImage ? 'true' : undefined} data-image-action={imageResult?.action} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !imageResult && !inlineComposing.current) void sendInlineRequest(); }}>
         <header><kbd className="inline-keycap">{t('inline.keycap')}</kbd>{inlineResult || imageResult ? <strong className="inline-asked">{(inlineResult ?? imageResult)!.request}</strong> : <strong>{t(inlineImage ? 'inline.imageHeading' : 'inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" aria-label={t('action.close')} onClick={cancelInlineRequest}>×</button></header>

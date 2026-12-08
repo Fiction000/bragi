@@ -365,7 +365,9 @@ The packages are named `@wle/*` after the project's first name, "writing local e
 
 `apps/desktop` wraps the editor server in an Electron window, so it can be installed from a dmg and started without a terminal. The server runs in its own process (`utilityProcess`) on `127.0.0.1:43170`, or on a free port when that one is taken. The shell passes it `BRAGI_CONFIG=<userData>/bragi.config.json` and a random `BRAGI_DESKTOP_TOKEN`; the server then answers only requests that carry the matching cookie, which only the app's window has. If the server stops, the window says so and offers a restart.
 
-The app remembers the last five places you wrote in (`recentWorkspaces` in `bragi.config.json`). With two or more, the drafts list and Settings switch between them in one press; taking one off the list leaves its folder untouched. In a GitHub clone both also show the branch and how many commits have not been pushed, as the clone last saw its upstream: Bragi never fetches or pushes.
+The app remembers the last five places you wrote in (`recentWorkspaces` in `bragi.config.json`). With two or more, the drafts list and Settings switch between them in one press; taking one off the list leaves its folder untouched. In a GitHub clone both also show the branch and how many commits have not been pushed, as the clone last saw its upstream. Bragi never fetches.
+
+In a GitHub clone, confirming an article commits that one file (an optional commit message can be typed under the text) and sends nothing. The finish screen then offers "Send to GitHub". It pushes only after you confirm it in a dialog, which warns when the branch is the default one. Only the checked-out branch goes, to the branch of the same name on `origin`, never with force. For any other branch the screen then links to GitHub's page for opening a pull request.
 
 ```sh
 npm run build                  # at the repo root: the page the server serves

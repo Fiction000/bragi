@@ -13,7 +13,7 @@ import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
 import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
-import { commitFile, gitStatusSummary } from './git.mjs';
+import { commitFile, gitStatusSummary, pushCurrentBranch, pushRefusal, pushState } from './git.mjs';
 import { FrontmatterError, frontRevision, inferWorkspaceSchema, parseFrontmatter, patchFrontmatter, splitFrontmatter } from './frontmatter.mjs';
 import { listScoped } from './scope.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
@@ -391,7 +391,9 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     const draft = await currentDraft(runDir, target);
     const reopenable = draft.finished && Boolean(reviewOptions.plainRoot && target.origin) && await isLatestVersion(runDir);
     const plainDraft = reviewOptions.plainRoot && target.origin ? { slug: slugFor(target.origin), origin: target.origin, filename: path.posix.basename(target.origin), folder: path.posix.dirname(target.origin) === '.' ? '' : path.posix.dirname(target.origin) } : null;
-    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
+    // In a GitHub range: an unfinished text may be given a commit message, and a finished one says what has not been sent.
+    const github = reviewOptions.github && Boolean(target.origin);
+    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }), ...(github && (draft.finished ? { git: await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }) } : { commitNote: true })) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
   }
   if (req.method === 'PUT' && !match[2]) {
     const body = await readBody(req);
@@ -451,7 +453,11 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
       const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, draft.front + draft.state.markdown).catch(error => ({ written: false, reason: error.message })) : null;
       // A GitHub clone also gets one commit of that file. It can fail for reasons outside Bragi; the finish stands either way.
-      if (writeBackResult?.written && reviewOptions.git?.commit) writeBackResult.git = await commitFile(reviewOptions.plainRoot, writeBackResult.path).catch(error => ({ committed: false, reason: 'failed', message: error.message }));
+      if (writeBackResult?.written && reviewOptions.git?.commit) {
+        writeBackResult.git = await commitFile(reviewOptions.plainRoot, writeBackResult.path, { env: reviewOptions.gitEnv, message: body.commitMessage }).catch(() => ({ committed: false, reason: 'failed', message: 'git failed' }));
+        // What could be sent, read from this disk. Finishing never sends anything.
+        if (reviewOptions.github) Object.assign(writeBackResult.git, await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }));
+      }
       const jo = reviewOptions.judgments;
       // The finish is already saved; distilling is extra and must never turn it into an error.
       if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
@@ -568,6 +574,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const slugOf = runDir => path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article';
   const reviewOptions = (runDir) => ({
     plainRoot, draftsRoot, git, activity: activityLog,
+    github: githubMode(),
+    gitEnv: setup?.env ?? process.env,
     invalidateRuns: () => { runsCache = { at: 0, runs: [] }; },
     currentDraft, readBody, send: response,
     readImage: (target, src) => readImageAsset(runDir, target, src),
@@ -580,6 +588,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
   const keyed = new Map();
+  // Only a GitHub range may be pushed from: not a vault, a plain folder, the sample, nor the server mode.
+  const githubMode = () => Boolean(plainRoot && git?.commit && scope?.kind === 'github');
   const activeRunOps = new Map();
   const renamingArticles = new Set();
   const isRenaming = dir => {
@@ -811,6 +821,20 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         const body = await readBody(req);
         try { return response(res, 200, await post(body?.client, options)); }
         catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
+      }
+      // The only request that sends anything off this machine, made by the confirm button of the finish screen.
+      if (rawPath === '/api/git/push') {
+        if (!githubMode()) return response(res, 404, { error: 'Not found' });
+        if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+        const body = await readBody(req);
+        if (typeof body?.confirmBranch !== 'string' || !body.confirmBranch) return response(res, 400, { error: 'Expected { confirmBranch }' });
+        const env = setup?.env ?? process.env, root = plainRoot;
+        // The page also names the place it was showing: another tab may have opened another clone with a branch of the same name.
+        const moved = body.workspace !== undefined && body.workspace !== workspaceTag();
+        const result = moved ? pushRefusal('branchChanged') : await pushCurrentBranch(root, { env, confirmed: body.confirmBranch });
+        // A push that was tried and failed is an answer, like a commit that failed; one refused before trying is a 409.
+        const refused = ['branchChanged', 'detached', 'noRemote'].includes(result.code);
+        return response(res, refused ? 409 : 200, { ...result, ...(result.code === 'branchChanged' && !moved && { state: await pushState(root, { env }) }) });
       }
       if (req.method === 'GET' && rawPath === '/api/dashboard') {
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });

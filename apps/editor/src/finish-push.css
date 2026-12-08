@@ -1,0 +1,117 @@
+/* Sending to GitHub from the finish screen, and the optional commit message above it. Flat paper, one-pixel rules. */
+.completion .finish-push {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+/* The extra class outranks the completion header's own paragraph style. */
+.completion .completion-head .finish-push p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-muted);
+  font: var(--text-sm)/1.6 var(--font-sans);
+}
+
+.finish-push code,
+.finish-push-branch {
+  min-width: 0;
+  color: var(--ink);
+  font: var(--text-sm) var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.completion .finish-push button,
+.completion .finish-push-pr {
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font: 500 var(--text-sm) var(--font-sans);
+}
+
+.completion .finish-push-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  text-decoration: none;
+}
+
+.completion .finish-push :is(button, a):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.completion .finish-push-failed {
+  flex-basis: 100%;
+}
+
+.completion .completion-head .finish-push-failed p:first-child {
+  color: var(--danger);
+}
+
+.confirm-dialog .finish-push-warning {
+  margin-top: var(--space-2);
+  color: var(--danger);
+}
+
+/* A long branch name wraps inside the button instead of pushing it out of the dialog. */
+.confirm-dialog:has(.finish-push-branch) :is(.btn-danger, .btn-ink) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.commit-note {
+  margin: var(--space-5) 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.commit-note summary {
+  width: fit-content;
+  padding: var(--space-2) 0;
+  cursor: pointer;
+}
+
+.commit-note input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--text-sm) var(--font-sans);
+}
+
+.commit-note :is(summary, input):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+@media (max-width: 560px) {
+  .completion .finish-push button,
+  .completion .finish-push-pr {
+    justify-content: center;
+    width: 100%;
+    min-height: 44px;
+  }
+
+  /* 16px keeps iOS from zooming into the field. */
+  .commit-note input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}

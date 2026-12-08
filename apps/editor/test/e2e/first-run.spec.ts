@@ -149,3 +149,26 @@ test('any other failure shows the agent\'s own reason, even one that mentions /l
   await expect(alert).toContainText('API Error: 529 Overloaded', { timeout: 15_000 });
   await expect(alert).not.toContainText('ログインしてから');
 });
+
+test('Enter while composing in the folder path input does not inspect or advance, while a plain Enter does', async ({ page }) => {
+  const inspectRequests: string[] = [];
+  page.on('request', req => { if (req.url().includes('/api/setup/inspect')) inspectRequests.push(req.url()); });
+  await page.goto(origin);
+  await page.getByRole('radio', { name: 'フォルダ' }).check();
+  const pathInput = page.getByRole('textbox', { name: 'フォルダのパス' });
+  await pathInput.fill(notes);
+
+  for (const ime of [{ isComposing: true, keyCode: 13 }, { isComposing: false, keyCode: 229 }]) {
+    await pathInput.evaluate((element, { isComposing, keyCode }) => {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, isComposing });
+      Object.defineProperty(event, 'keyCode', { get: () => keyCode });
+      element.dispatchEvent(event);
+    }, ime);
+    await expect(pathInput, `IME Enter (${JSON.stringify(ime)}) keeps the folder path step open`).toBeVisible();
+    expect(inspectRequests, `IME Enter (${JSON.stringify(ime)}) must not call /api/setup/inspect`).toHaveLength(0);
+  }
+
+  await pathInput.press('Enter');
+  await expect(page.getByRole('button', { name: 'このフォルダで進む' })).toBeVisible();
+  expect(inspectRequests).toHaveLength(1);
+});

@@ -904,6 +904,7 @@ export default {
   "source.err.unclosed_frontmatter": "フロントマターの閉じ区切り「---」が見つかりません。修正してから保存または本文に戻ってください。",
   "source.err.not_mapping": "フロントマターはキーと値の形式で書いてください。修正してから保存または本文に戻ってください。",
   "source.err.schema": "この Markdown は本文エディタで開けませんでした。原文を確認してください。",
+  "source.err.front_unavailable": "フロントマターを読み込めないため、Markdown 原文を開けません。接続を確認して、もう一度試してください。",
   "settings.mcp.promptHeading": "エージェント用の案内",
   "settings.mcp.promptNote": "Claude Code や Codex、Cursor にそのまま貼ると、Bragi MCP の使い方をすぐ伝えられます。パスや秘密情報は含みません。",
   "settings.mcp.promptCopy": "エージェント用の案内をコピー",

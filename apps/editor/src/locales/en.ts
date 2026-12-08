@@ -907,6 +907,7 @@ const en: Record<keyof typeof ja, Message> = {
   "source.err.unclosed_frontmatter": "Front matter is missing its closing “---” fence. Fix it before saving or returning to the editor.",
   "source.err.not_mapping": "Front matter must be a key-value mapping. Fix it before saving or returning to the editor.",
   "source.err.schema": "This Markdown could not be opened in the editor. Check the raw text.",
+  "source.err.front_unavailable": "The front matter could not be read, so the Markdown source was not opened. Check the connection and try again.",
   "settings.mcp.promptHeading": "Agent instructions",
   "settings.mcp.promptNote": "Paste into Claude Code, Codex, or Cursor so your agent can start using Bragi MCP right away. Contains no paths or secrets.",
   "settings.mcp.promptCopy": "Copy agent instructions",

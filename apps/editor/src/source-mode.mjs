@@ -5,6 +5,10 @@ import { isMap, parseDocument } from 'yaml';
 
 const FRONT = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n)+/;
 const FRONT_EOF = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*$/;
+// A block with nothing in it, matched on normalized (LF) text.
+const EMPTY_BLOCK = /^---\n---[ \t]*(?:\n|$)/;
+const CLOSED_BLOCK = /^---\n[\s\S]*?\n---[ \t]*\n/;
+const leadingNewlines = text => /^\n*/.exec(text)[0].length;
 
 export const normalizeForTextarea = text => String(text ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
@@ -100,10 +104,29 @@ export function parseSourceEdit(text, { originalFront = '', originalBody = '', h
     return { ok: true, front: kept, body: nextBody, frontChanged, bodyChanged, changed: frontChanged || bodyChanged };
   }
 
+  // The server counts the blank lines after a block as front matter, but may also hold some as the start of the text.
+  // The block keeps as many as it had; one that is new takes only those that are not already the text's.
+  const known = normalizeForTextarea(heldFront || originalFront);
+  const endOfFront = block => {
+    const gap = leadingNewlines(display.slice(block.length));
+    return block.length + (known ? Math.min(gap, /\n*$/.exec(known)[0].length - 1) : Math.max(0, gap - leadingNewlines(origBodyDisplay)));
+  };
+
+  // A block emptied of its keys is front matter taken out (the server reads no front matter in `---\n---`).
+  // With none to take out, the two lines are rules in the text.
+  const emptied = EMPTY_BLOCK.exec(display);
+  if (emptied) {
+    const nextBodyDisplay = known ? display.slice(endOfFront(emptied[0])) : display;
+    const nextBody = nextBodyDisplay === origBodyDisplay ? originalBody : applyEol(nextBodyDisplay, hadCrlf);
+    const frontChanged = originalFront !== '';
+    const bodyChanged = nextBody !== originalBody;
+    return { ok: true, front: '', body: nextBody, frontChanged, bodyChanged, changed: frontChanged || bodyChanged };
+  }
+
   // Complete front matter block followed by newline(s) and optional body.
-  const fullMatch = FRONT.exec(display);
-  if (fullMatch) {
-    const nextFrontDisplay = fullMatch[0];
+  const closed = CLOSED_BLOCK.exec(display);
+  if (closed) {
+    const nextFrontDisplay = display.slice(0, endOfFront(closed[0]));
     const nextBodyDisplay = display.slice(nextFrontDisplay.length);
     if (nextFrontDisplay === origFrontDisplay) {
       const nextBody = nextBodyDisplay === origBodyDisplay ? originalBody : applyEol(nextBodyDisplay, hadCrlf);

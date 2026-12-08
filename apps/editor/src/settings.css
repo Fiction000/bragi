@@ -282,6 +282,15 @@
   font: var(--text-sm) var(--font-sans);
 }
 
+.settings-client-missing,
+.settings-clients li[data-state="unavailable"] .settings-client-name {
+  color: var(--ink-muted);
+}
+
+.settings-client-missing {
+  font: var(--text-sm) var(--font-sans);
+}
+
 /* Language and appearance: flat segments in a 1px frame; the chosen one is the primary (accent fill, inverse text). */
 .settings-segments {
   position: relative;

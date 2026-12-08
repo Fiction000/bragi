@@ -8,11 +8,11 @@ import { getJson, failureOf, type LoadFailure } from './load-state';
 // Desktop app only: one button per client from the server registry registers Bragi's MCP server (mcp-register.mjs).
 export type ClientId = string;
 export type RegistrationMode = 'jsonFile' | 'ownCli';
-export type State = 'absent' | 'current' | 'outdated' | 'error';
-export type Client = { id: ClientId; name?: string; mode?: RegistrationMode; path?: string; state: State; code?: string };
+export type State = 'absent' | 'current' | 'outdated' | 'error' | 'unavailable';
+export type Client = { id: ClientId; name?: string; mode?: RegistrationMode; available?: boolean; path?: string; state: State; code?: string };
 export type Status = { clients: Client[]; entry: { command: string; args: string[]; env: Record<string, string> }; blocked: 'temporary' | 'noServer' | null };
 
-export const NAMES: Record<string, string> = { 'claude-code': 'Claude Code', 'claude-desktop': 'Claude Desktop', cursor: 'Cursor' };
+export const NAMES: Record<string, string> = { 'claude-code': 'Claude Code', 'claude-desktop': 'Claude Desktop', cursor: 'Cursor', codex: 'Codex', antigravity: 'Antigravity' };
 export const clientName = (client: Pick<Client, 'id' | 'name'>) => client.name || NAMES[client.id] || client.id;
 export const doneMessage = (client: Pick<Client, 'id' | 'name'>) => {
   const key = `connect.done.${client.id}` as MessageKey;
@@ -60,7 +60,7 @@ export function useMcpClients() {
         setStatus(s => s && { ...s, clients: s.clients.map(c => (c.id === id ? { ...c, ...updated } : c)) });
         if (action === 'register') setSaid(s => ({ ...s, [id]: { ok: true, text: doneMessage(merged) } }));
       } else {
-        setSaid(s => ({ ...s, [id]: { ok: false, text: reason(body.code, body.error || String(response.status)) } }));
+        setSaid(s => ({ ...s, [id]: { ok: false, text: reason(body.code, t('connect.err.cli')) } }));
         reload();
       }
     } catch (e) { generation.current++; setSaid(s => ({ ...s, [id]: { ok: false, text: (e as Error).message } })); }

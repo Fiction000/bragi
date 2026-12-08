@@ -21,7 +21,7 @@ const { createSecretBroker, attachSecretBroker } = createRequire(import.meta.url
 const CANARY = 'bragi-canary-5ecret5tore0123456789';
 const NEXT = 'bragi-canary-n3xtk3y0123456789abcd';
 // The desktop app starts its server with a token (server-process.cjs); only then is the IPC parent its key broker.
-const TOKEN = 'desktop-token-for-this-test';
+const TOKEN = 'desktop';
 const tick = () => new Promise(resolve => setTimeout(resolve, 10));
 
 /** `security` as execFile sees it: argv, what went to stdin, and the items it holds. */

@@ -76,7 +76,7 @@ test('only the desktop app\'s server takes its IPC channel as the key broker', (
   const forked = { send: () => true, on: () => {} };
   assert.equal(desktopChannel(forked, {}), null, 'a process forked with IPC by anything else asks nobody');
   assert.equal(desktopChannel(forked, { BRAGI_DESKTOP_TOKEN: '' }), null);
-  assert.ok(desktopChannel(forked, { BRAGI_DESKTOP_TOKEN: 'from-the-app' }), 'the app starts its server with the token');
+  assert.ok(desktopChannel(forked, { BRAGI_DESKTOP_TOKEN: 'app' }), 'the app starts its server with the token');
   assert.ok(desktopChannel({ parentPort: { postMessage: () => {}, on: () => {} } }, {}), 'an Electron utility process has only the app on its port');
   assert.equal(desktopChannel({}, { BRAGI_DESKTOP_TOKEN: 'x' }), null, 'no channel at all');
 });

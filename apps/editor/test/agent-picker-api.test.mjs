@@ -14,6 +14,7 @@ import { registry } from '../providers/registry.mjs';
 import { testSecrets } from './fixtures/secret-store.mjs';
 
 const CLAUDE = process.platform === 'win32' ? 'claude.cmd' : 'claude';
+const ENV_KEY = ['stand-in-key', 'ENVENVENVENVENVENV'].join('-');
 const CANARY = 'bragi-canary-pr0bek3y0123456789abcd';
 const put = async (file, text) => { await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, text); };
 
@@ -99,7 +100,7 @@ test('settings: Claude Code whose probe fails is not chosen; one that answers is
     const app = await desktop(home, { probe: async () => { if (fails) throw new ProviderError('not_logged_in', 'claude-cli'); return { ok: true }; } });
     try {
       await writeFile(app.configFile, JSON.stringify({ ...JSON.parse(await readFile(app.configFile, 'utf8')), agent: 'anthropic' }));
-      app.env.BRAGI_ANTHROPIC_API_KEY = 'stand-in-key-ENVENVENVENVENVENV';
+      app.env.BRAGI_ANTHROPIC_API_KEY = ENV_KEY;
       const before = await readFile(app.configFile);
       const refused = await app.post('/api/settings/agent', { agent: 'claude' });
       assert.equal(refused.status, 400);
@@ -132,7 +133,7 @@ test('a key already kept is switched to without a probe: nothing new was entered
   await withHome(async home => {
     const app = await desktop(home, { probe: async () => { throw new ProviderError('network', 'anthropic'); } });
     try {
-      app.env.BRAGI_ANTHROPIC_API_KEY = 'stand-in-key-ENVENVENVENVENVENV';
+      app.env.BRAGI_ANTHROPIC_API_KEY = ENV_KEY;
       assert.equal((await app.post('/api/settings/agent', { agent: 'anthropic' })).status, 200);
       assert.deepEqual(app.probed, []);
     } finally { await app.close(); }

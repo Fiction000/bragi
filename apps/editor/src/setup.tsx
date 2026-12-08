@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getLang, t, type MessageKey } from './i18n';
+import { isImeComposing } from './ime.mjs';
 import { BrandEmblem, BrandWordmark, ThreeStrings } from './brand-mark';
 import { useSlidingIndicator } from './view-transition';
 import './setup.css';
@@ -293,7 +294,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
         {/* The folder is asked for only once a source is chosen; until then the field is closed and out of the tab order. */}
         <div className={`disclose setup-reveal-wrap${picked ? ' is-open' : ''}`} inert={!picked || undefined}>
           <div><div className="setup-reveal">
-            {!canPick && <input className="setup-path-input" aria-label={t('setup.folderPath')} placeholder="~/Documents/notes" value={folder} onChange={e => setFolder(e.target.value)} disabled={busy} onKeyDown={e => { if (e.key === 'Enter' && folder.trim()) void chooseAndInspect(kind); }} />}
+            {!canPick && <input className="setup-path-input" aria-label={t('setup.folderPath')} placeholder="~/Documents/notes" value={folder} onChange={e => setFolder(e.target.value)} disabled={busy} onKeyDown={e => { if (isImeComposing(e)) return; if (e.key === 'Enter' && folder.trim()) void chooseAndInspect(kind); }} />}
             <button type="button" className="setup-reveal-go" disabled={primary.disabled} onClick={primary.run}>{primary.label}<span className="setup-reveal-arrow" aria-hidden="true">→</span></button>
           </div></div>
         </div>

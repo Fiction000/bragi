@@ -333,3 +333,77 @@ test('mobile focused toolbar, target sizes, insert sheet and blur behavior', asy
   await expect(toolbar).toHaveCount(0);
   await context.close();
 });
+
+test('Enter while composing in the link URL input does not apply or close, while a plain Enter applies the link', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  const page = await context.newPage();
+  await open(page);
+  await selectParagraph(page, 1);
+  const toolbar = page.getByRole('toolbar', { name: '書式' });
+  await toolbar.getByRole('button', { name: 'リンク', exact: true }).click();
+  const popover = page.getByRole('dialog', { name: 'リンク' });
+  const urlInput = popover.getByLabel('URL');
+  await urlInput.fill('https://example.com/ime-link');
+
+  for (const ime of [{ isComposing: true, keyCode: 13 }, { isComposing: false, keyCode: 229 }]) {
+    await urlInput.evaluate((element, { isComposing, keyCode }) => {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, isComposing });
+      Object.defineProperty(event, 'keyCode', { get: () => keyCode });
+      element.dispatchEvent(event);
+    }, ime);
+    await expect(popover, `IME Enter (${JSON.stringify(ime)}) keeps the link popover open`).toBeVisible();
+    await expect(page.locator('.ProseMirror a')).toHaveCount(0);
+  }
+
+  for (const ime of [{ isComposing: true, keyCode: 27 }, { isComposing: false, keyCode: 229 }]) {
+    await urlInput.evaluate((element, { isComposing, keyCode }) => {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true, isComposing });
+      Object.defineProperty(event, 'keyCode', { get: () => keyCode });
+      element.dispatchEvent(event);
+    }, ime);
+    await expect(popover, `IME Escape (${JSON.stringify(ime)}) keeps the link popover open`).toBeVisible();
+  }
+
+  await urlInput.press('Enter');
+  await expect(popover).toHaveCount(0);
+  await expect(page.locator('.ProseMirror a').first()).toHaveAttribute('href', 'https://example.com/ime-link');
+  await context.close();
+});
+
+test('Enter while composing in the code block language input keeps the picker open, while a plain Enter closes it', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  const page = await context.newPage();
+  await open(page);
+  await page.locator('.ProseMirror p').last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('/');
+  const menu = page.getByRole('menu', { name: '挿入' });
+  await menu.getByRole('menuitem', { name: 'コード' }).click();
+  const code = page.locator('.ProseMirror pre');
+  await code.getByRole('button', { name: /コード言語/ }).click();
+  const langInput = code.getByLabel('コード言語を入力');
+  await langInput.fill('typescript');
+
+  for (const ime of [{ isComposing: true, keyCode: 13 }, { isComposing: false, keyCode: 229 }]) {
+    await langInput.evaluate((element, { isComposing, keyCode }) => {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, isComposing });
+      Object.defineProperty(event, 'keyCode', { get: () => keyCode });
+      element.dispatchEvent(event);
+    }, ime);
+    await expect(langInput, `IME Enter (${JSON.stringify(ime)}) keeps the language input open`).toBeVisible();
+  }
+
+  for (const ime of [{ isComposing: true, keyCode: 27 }, { isComposing: false, keyCode: 229 }]) {
+    await langInput.evaluate((element, { isComposing, keyCode }) => {
+      const event = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true, isComposing });
+      Object.defineProperty(event, 'keyCode', { get: () => keyCode });
+      element.dispatchEvent(event);
+    }, ime);
+    await expect(langInput, `IME Escape (${JSON.stringify(ime)}) keeps the language input open`).toBeVisible();
+  }
+
+  await langInput.press('Enter');
+  await expect(langInput).toHaveCount(0);
+  await expect(code.getByRole('button', { name: /コード言語/ })).toHaveText('typescript');
+  await context.close();
+});

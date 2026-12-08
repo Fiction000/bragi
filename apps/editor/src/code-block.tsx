@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from '@tiptap/react';
 import CodeBlock from '@tiptap/extension-code-block';
 import { canMutateAt } from './mutation-guard.mjs';
+import { isImeComposing } from './ime.mjs';
 import { t } from './i18n';
 
 const languages = ['text', 'javascript', 'typescript', 'python', 'bash', 'json', 'html', 'css', 'sql', 'yaml', 'markdown', 'rust', 'go'];
@@ -23,7 +24,7 @@ function LanguageCodeBlock({ node, updateAttributes, editor, getPos }: ReactNode
         {languages.map(item => <option key={item} value={item}>{item}</option>)}
         <option value="__custom">{t('code.other')}</option>
       </select>
-      <input aria-label={t('code.langInput')} disabled={!canChangeLanguage} value={language} onChange={event => setLanguage(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' || event.key === 'Escape') setEditing(false); }} placeholder={t('code.langPlaceholder')} />
+      <input aria-label={t('code.langInput')} disabled={!canChangeLanguage} value={language} onChange={event => setLanguage(event.target.value)} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter' || event.key === 'Escape') setEditing(false); }} placeholder={t('code.langPlaceholder')} />
       <button type="button" disabled={!canChangeLanguage} onClick={() => setEditing(false)}>{t('code.done')}</button>
     </span>}
     <NodeViewContent<'code'> as="code" />

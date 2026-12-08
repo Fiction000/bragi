@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { validateLinkUrl } from './link-url.mjs';
 import { canMutateAt } from './mutation-guard.mjs';
+import { isImeComposing } from './ime.mjs';
 import { t, type MessageKey } from './i18n';
 import './toolbar.css';
 
@@ -260,7 +261,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       {tableItems.map(({ command, label }) => <button type="button" key={command} data-table-action={command} disabled={!canFormat || !editor.can()[command]()} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus()[command]().run())}>{t(label)}</button>)}
     </div>}
     {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label={t('toolbar.link')} style={mobile ? undefined : { left: position.left, top: position.top + 8 }}>
-      <label>URL<input autoFocus value={url} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') { event.preventDefault(); setLinkOpen(false); rangeRef.current = null; if (editor.isEditable) editor.commands.focus(); } }} /></label>
+      <label>URL<input autoFocus value={url} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') { event.preventDefault(); setLinkOpen(false); rangeRef.current = null; if (editor.isEditable) editor.commands.focus(); } }} /></label>
       {badUrl && <p role="alert">{t('toolbar.badUrl')}</p>}
       <button type="button" onClick={() => { if (validateLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer'); else setBadUrl(true); }}>{t('action.open')}</button>
       <button type="button" disabled={!hasLink || !rangeCanMutate(rangeRef.current)} onClick={() => {

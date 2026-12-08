@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { CloseIcon } from './close-icon';
 import './dashboard.css';
 import ActivityLog from './activity-log';
 import CandidateQueue from './candidates';
@@ -330,7 +331,7 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
         <a className="dash-orient-target" href={`/r/${openRun(orient).key}/`} onClick={open(`/r/${openRun(orient).key}/`)}>{t('dash.hint.target', { title: orient.title })}</a>
         {onRescope && scan.scope && live.length >= PAGE && <button type="button" className="dash-orient-narrow" onClick={() => onRescope(rescopeOf(scan.scope!))}>{t('dash.hint.narrow')}</button>}
       </div>
-      <button type="button" className="dash-orient-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}>×</button>
+      <button type="button" className="dash-orient-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}><CloseIcon /></button>
     </section>}
     {candidates && scan.drafts.length > 0 && <CandidateQueue variant="banner" active={active} titles={Object.fromEntries(scan.drafts.map(d => [d.slug, d.title]))} onChanged={onJudgmentsChanged} />}
     {toolbar}

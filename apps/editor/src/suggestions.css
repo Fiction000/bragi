@@ -62,6 +62,13 @@
   gap: var(--space-2);
 }
 
+/* The list stands above the text, so its buttons stay compact; phones keep 44px from style.css. */
+@media (min-width: 761px) {
+  .suggestion-list .suggestion-actions button {
+    min-height: 32px;
+  }
+}
+
 @media (max-width: 760px) {
   .suggestion-list .suggestion-item {
     grid-template-columns: minmax(0, 1fr);
@@ -190,6 +197,11 @@
   background: var(--surface);
   color: var(--ink);
   font: inherit;
+}
+
+/* Below the box, clear of its focus ring. */
+.inline-request button[type="submit"] {
+  margin-top: var(--space-2);
 }
 
 .inline-diff {

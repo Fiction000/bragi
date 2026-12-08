@@ -1,6 +1,7 @@
 // Ask: a question about the selection, an image, a section or the whole article, answered in Markdown in a card.
 // Nothing here can change the article. The target is marked by a decoration that only meta transactions set (no step,
 // never in the undo history, never saved), and the card holds no action that edits text.
+import { CloseIcon } from './close-icon';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Extension } from '@tiptap/core';
@@ -202,7 +203,7 @@ export function AskCard({ session, apiBase, layout, style, targetChanged, canReq
     <header className="ask-head">
       <strong>{t('ask.heading')}</strong>
       <span className="ask-scope" data-testid="ask-scope">{pill}</span>
-      <button type="button" className="ask-close" aria-label={t('action.close')} onClick={onClose}>×</button>
+      <button type="button" className="ask-close" aria-label={t('action.close')} onClick={onClose}><CloseIcon /></button>
     </header>
     <p className="ask-no-edit" data-testid="ask-no-edit">{t('ask.noEdit')}</p>
     {image ? <div className="ask-image" data-testid="ask-image-target">

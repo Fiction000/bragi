@@ -9,7 +9,7 @@ import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { GitBadge, useWorkspaces, WorkspaceBar, type GitState } from './workspaces';
-import { EMPTY_QUERY, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusOf, type ListQuery, type SortKey } from './drafts-view';
+import { EMPTY_QUERY, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusCounts, statusOf, type ListQuery, type SortKey } from './drafts-view';
 import { CreateDraftDialog, RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
 import { useSlidingIndicator } from './view-transition';
 
@@ -43,11 +43,13 @@ const PR_STATE: Record<Pr['state'], MessageKey> = { open: 'dash.pr.open', merged
 const byTitle = (a: Draft, b: Draft) => a.title.localeCompare(b.title, getLang());
 // Inside the agents and CI section, CI comes first (closest to done), then the agent.
 const AGENT_ORDER = { ci: 0, agent: 1, author: 2, none: 3 } as const;
-function StatusSegments({ status, states, onSelect }: { status: ListQuery['status']; states: { editing: number; finished: number }; onSelect: (next: ListQuery['status']) => void }) {
-  const ref = useSlidingIndicator<HTMLDivElement>(`${status}:${states.editing}:${states.finished}:${getLang()}`);
+// A pill and the heading over the rows it keeps use the same word.
+const STATUS_LABEL = { all: 'dash.status.all', writing: 'dash.sectionWriting', finished: 'dash.sectionFinished' } as const;
+function StatusSegments({ status, states, onSelect }: { status: ListQuery['status']; states: { writing: number; finished: number }; onSelect: (next: ListQuery['status']) => void }) {
+  const ref = useSlidingIndicator<HTMLDivElement>(`${status}:${states.writing}:${states.finished}:${getLang()}`);
   return <div className="dash-status" role="group" aria-label={t('dash.status.label')} ref={ref}>
-    {(['all', 'editing', 'finished'] as const).map(k => <button type="button" key={k} aria-pressed={status === k} data-indicator-on={status === k || undefined} onClick={() => onSelect(k)}>
-      {t(`dash.status.${k}`)}{k !== 'all' && <span className="dash-status-n figures">{states[k]}</span>}
+    {(['all', 'writing', 'finished'] as const).map(k => <button type="button" key={k} aria-pressed={status === k} data-indicator-on={status === k || undefined} onClick={() => onSelect(k)}>
+      {t(STATUS_LABEL[k])}{k !== 'all' && <span className="dash-status-n figures">{states[k]}</span>}
     </button>)}
     <span className="slide-indicator dash-status-thumb" aria-hidden="true" />
   </div>;
@@ -198,10 +200,11 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
   const live = shown.filter(d => d.stage !== 'published');
   const tools = shown.length >= TOOLBAR_MIN;
   const folders = folderCounts(shown);
-  const states = scan.plain ? { editing: live.filter(d => statusOf(d) === 'editing').length, finished: live.filter(d => statusOf(d) === 'finished').length } : null;
-  const pills = Boolean(states && (states.editing > 0 || states.finished > 0));
+  // Pills appear once the writer has started on something.
+  const pills = Boolean(scan.plain && live.some(d => d.edited || statusOf(d) === 'finished'));
   const q: ListQuery = effectiveQuery(query, { toolbar: tools, folders, pills });
   const narrowed = isNarrowed(q);
+  const states = scan.plain ? statusCounts(live, q) : null;
   const pick = (items: Draft[]) => sortDrafts(items.filter(d => matches(d, q)), q.sort);
   const published = pick(shown.filter(d => d.stage === 'published'));
   const mine = pick(live.filter(d => d.waitingOn === 'author'));
@@ -260,7 +263,8 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
           <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); void duplicateRow(d); }}>{t('draft.duplicate.action')}</button>
         </div>}
       </div>}
-      {href && !resumable && <span className="q-go" aria-hidden="true">→</span>}
+      {/* A finished row keeps the empty arrow column, so every row's ⋯ stands on one line. */}
+      {href && <span className="q-go" aria-hidden="true">{resumable ? '' : '→'}</span>}
     </li>;
   };
   // A long section opens on its first page; the rest is one press away, and a search always looks through all of it.
@@ -316,7 +320,8 @@ export default function Dashboard({ active = true, onOpen, onCount, onRescope, s
       {/* A quiet live summary and, in plain workspaces, the button to start a new draft. */}
       <div className="dash-head-right">
         <p className="dash-summary">
-          {live.length > 0 && <span className="dash-pill">{t('dash.summary.live', { n: live.length })}</span>}
+          {states ? states.writing > 0 && <span className="dash-pill">{t('dash.sectionWriting')} {states.writing}</span>
+            : live.length > 0 && <span className="dash-pill">{t('dash.summary.live', { n: live.length })}</span>}
           {published.length > 0 && <span className="dash-pill">{t('dash.summary.published', { n: published.length })}</span>}
           <time className="dash-synced" dateTime={scan.scannedAt} title={t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) })}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>
         </p>

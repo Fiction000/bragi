@@ -240,7 +240,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    right: calc(100% + 64px);
+    right: calc(100% + var(--space-6));
     display: block;
     width: 216px;
     pointer-events: none;
@@ -255,11 +255,6 @@
     max-height: calc(100vh - 112px);
     overflow-y: auto;
     pointer-events: auto;
-  }
-
-  /* With the margin in use the text sits where the Figma frame puts it: room for the column on the left, the card on the right. */
-  .review-layout.has-rail.is-reviewing .editor-shell {
-    margin-left: max(280px, calc(100% - 1084px));
   }
 
   /* The start trigger would land on the column; it goes just above the heading, as it does on narrower screens. */

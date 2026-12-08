@@ -21,6 +21,8 @@
   --ink: #2B2723;
   --ink-strong: #1C1916;
   --ink-muted: #655F55;
+  /* A control that cannot be pressed yet. An alias: the Brand Book has no third ink, and faded text stops being readable. */
+  --ink-faint: var(--ink-muted);
   --ink-inverse: #F6F3EC;
 
   /* Borders and rules */

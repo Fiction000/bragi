@@ -1,7 +1,7 @@
 // The article's front matter above the text: one quiet line when closed, a form typed by what each field already holds
 // when open. Nothing is written until a value really changes; the server rewrites only the bytes of that field.
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type MutableRefObject } from 'react';
-import { t, type MessageKey } from './i18n';
+import { t, tLabel, type MessageKey } from './i18n';
 import './frontmatter-drawer.css';
 
 type Kind = 'boolean' | 'date' | 'list' | 'string' | 'multiline' | 'complex';
@@ -19,6 +19,8 @@ const KEY = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
 const same = (a: Value | undefined, b: Value | undefined) => (Array.isArray(a) || Array.isArray(b) ? JSON.stringify(a) === JSON.stringify(b) : a === b);
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const initial = (kind: Kind): Value => (kind === 'boolean' ? false : kind === 'list' ? [] : kind === 'date' ? today() : '');
+// Keys we know read by name; a writer's own key shows as written.
+const keyLabel = (key: string) => tLabel('fm.key', key);
 const SAVE_TEXT: Record<Save, MessageKey | null> = { idle: null, saving: 'save.saving', saved: 'save.saved', failed: 'save.failed', conflict: 'fm.conflict' };
 
 export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { apiBase: string; targetId: string; readonly: boolean; flushRef?: MutableRefObject<(() => Promise<boolean>) | null> }) {
@@ -160,11 +162,11 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef }: { a
         {view.status === 'invalid' && <p className="fm-note">{t('fm.invalid')}</p>}
         {view.status === 'invalid' && view.preview && <pre className="fm-raw">{view.preview}</pre>}
         {view.fields.length > 0 && <dl className="fm-fields">
-          {view.fields.map(field => <div key={field.key} className="fm-row" data-kind={field.editable ? field.kind : 'complex'}>
-            <dt><label htmlFor={`${panelId}-${field.key}`}>{field.key}</label></dt>
+          {view.fields.map(field => <div key={field.key} className="fm-row" data-key={field.key} data-kind={field.editable ? field.kind : 'complex'}>
+            <dt><label htmlFor={`${panelId}-${field.key}`} title={field.key}>{keyLabel(field.key)}</label></dt>
             <dd>
               <FieldControl id={`${panelId}-${field.key}`} field={field} value={valueOf(field)} locked={locked} suggestions={valuesOf(field.key)} onChange={edit} onCommit={() => void flush()} />
-              {field.editable && !locked && <button type="button" className="fm-remove" aria-label={t('fm.remove', { key: field.key })} onClick={() => removeField(field.key)}>×</button>}
+              {field.editable && !locked && <button type="button" className="fm-remove" aria-label={t('fm.remove', { key: keyLabel(field.key) })} onClick={() => removeField(field.key)}>×</button>}
             </dd>
           </div>)}
         </dl>}
@@ -186,7 +188,7 @@ function summaryChips(fields: Field[], valueOf: (field: Field) => Value | undefi
   if (draft) chips.push(t(valueOf(draft) ? 'fm.chip.draft' : 'fm.chip.published'));
   else if (published) chips.push(t(valueOf(published) ? 'fm.chip.published' : 'fm.chip.draft'));
   const list = fields.find(f => f.kind === 'list' && Array.isArray(valueOf(f)) && (valueOf(f) as string[]).length > 0);
-  if (list) chips.push(t('fm.chip.count', { key: list.key, n: (valueOf(list) as string[]).length }));
+  if (list) chips.push(t('fm.chip.count', { key: keyLabel(list.key), n: (valueOf(list) as string[]).length }));
   return chips;
 }
 
@@ -223,7 +225,7 @@ function TagList({ id, field, tags, locked, suggestions, onChange }: { id: strin
   };
   return <span className="fm-tags">
     {tags.map(tag => <span key={tag} className="fm-tag">{tag}{!locked && <button type="button" aria-label={t('fm.tagRemove', { tag })} onClick={() => onChange(tags.filter(x => x !== tag))}>×</button>}</span>)}
-    {!locked && <input id={id} className="fm-tag-input" type="text" value={text} list={listId} placeholder={t('fm.tagAdd')} aria-label={t('fm.tagAddAria', { key: field.key })} onChange={e => setText(e.target.value)} onKeyDown={onKeyDown} onBlur={commit} />}
+    {!locked && <input id={id} className="fm-tag-input" type="text" value={text} list={listId} placeholder={t('fm.tagAdd')} aria-label={t('fm.tagAddAria', { key: keyLabel(field.key) })} onChange={e => setText(e.target.value)} onKeyDown={onKeyDown} onBlur={commit} />}
     {!locked && <datalist id={listId}>{suggestions.filter(s => !tags.includes(s)).map(s => <option key={s} value={s} />)}</datalist>}
   </span>;
 }
@@ -234,7 +236,7 @@ function AddField({ suggestions, present, onAdd, onCancel }: { suggestions: { ke
   const keyOk = KEY.test(key) && key !== '__proto__';
   const valid = keyOk && !present.has(key);
   return <div className="fm-adder">
-    {suggestions.length > 0 && <p className="fm-suggest"><span>{t('fm.suggested')}</span>{suggestions.map(s => <button key={s.key} type="button" onClick={() => onAdd(s.key, s.kind)}>{s.key}</button>)}</p>}
+    {suggestions.length > 0 && <p className="fm-suggest"><span>{t('fm.suggested')}</span>{suggestions.map(s => <button key={s.key} type="button" title={s.key} onClick={() => onAdd(s.key, s.kind)}>{keyLabel(s.key)}</button>)}</p>}
     <form className="fm-custom" onSubmit={e => { e.preventDefault(); if (valid) onAdd(key, kind); }}>
       <input type="text" value={key} aria-label={t('fm.customKey')} placeholder={t('fm.customKey')} aria-invalid={key !== '' && !valid} onChange={e => setKey(e.target.value.trim())} />
       <select value={kind} aria-label={t('fm.customKind')} onChange={e => setKind(e.target.value as Exclude<Kind, 'complex'>)}>{KINDS.map(k => <option key={k} value={k}>{t(`fm.kind.${k}` as MessageKey)}</option>)}</select>

@@ -223,8 +223,9 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   const wholeFolder = kind === 'folder' && Boolean(info) && !info?.over && !(rescope && info?.total === 0);
   const hasArticles = wholeFolder || (scope !== null && count > 0);
 
+  const nextReady = step === 'where' && picked && (canPick || folder.trim() !== '');
   let primary: { label: string; disabled: boolean; run: () => void };
-  if (step === 'where') primary = { label: t('setup.next'), disabled: busy || !picked || (!canPick && folder.trim() === ''), run: () => void chooseAndInspect(kind) };
+  if (step === 'where') primary = { label: t('setup.next'), disabled: busy || !nextReady, run: () => void chooseAndInspect(kind) };
   else if (step === 'scope') {
     primary = { label: rescope ? t('setup.rescope.save') : relocate ? t('setup.relocate.open') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : relocate ? void openPlace(false) : (setError(''), setChosenCount(count), setStep('agent'))) };
   } else {
@@ -277,7 +278,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
         {!rescope && !relocate && (facts.missingFolder || facts.settingsReset) && <p className="setup-recovery" role="status">
           {facts.missingFolder ? t(`setup.missing.${facts.missingFolder.reason}` as MessageKey, { name: facts.missingFolder.name }) : t('setup.settingsReset')}
         </p>}
-        <button type="button" className="setup-sample-card" onClick={goSample} disabled={busy}>
+        <button type="button" className={`setup-sample-card${nextReady ? ' is-secondary' : ''}`} onClick={goSample} disabled={busy}>
           <ThreeStrings className="setup-sample-strings" height={36} />
           <span className="setup-sample-text"><strong>{t('setup.sample.link')}</strong><span>{t('setup.sample.note')}</span></span>
           <span className="setup-sample-go" aria-hidden="true">→</span>
@@ -340,7 +341,15 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
             <input type="radio" name="agent" className="setup-card-input" checked={agent === 'claude'} onChange={() => setAgent('claude')} disabled={busy || !facts.claude} aria-label={t('setup.claude.name')} />
             <Radio checked={agent === 'claude'} disabled={!facts.claude} />
             <span className="setup-card-head"><strong>{t('setup.claude.name')}</strong></span>
-            {facts.claude ? <><span className="setup-opens">{t('setup.claude.found')}</span><span className="setup-who mono">{facts.claude}</span></>
+            {facts.claude ? <>
+              <span className="setup-opens" title={facts.claude}>{t('setup.claude.found')}</span>
+              <span className="setup-who setup-claude-detail" title={facts.claude}>
+                <details className="setup-path-details" onClick={e => e.stopPropagation()}>
+                  <summary>{t('setup.claude.details')}</summary>
+                  <code className="setup-path-code">{facts.claude}</code>
+                </details>
+              </span>
+            </>
               : <><span className="setup-opens">{t('setup.claude.missing')}</span><span className="setup-who setup-acts">
                 <a href="https://docs.claude.com/en/docs/claude-code/setup" target="_blank" rel="noreferrer">{t('setup.claude.install')} ›</a>
                 <button type="button" className="setup-link small" disabled={looking} onClick={e => { e.preventDefault(); if (lookingRef.current) return; setError(''); void loadFacts(); }}>{t('setup.claude.retry')}</button></span></>}

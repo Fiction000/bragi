@@ -4,12 +4,12 @@
 // the finish screen or the proposals page. The result is kept in 05_final/editor/<target>/judgments.json so a reload
 // shows the same thing and a failure can be retried. The finish itself never waits for or depends on this.
 import { promises as fs } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { collectReviewFeedback } from './review.mjs';
 import { storedTitle, withArticleTitle } from './src/provenance.mjs';
-import { cliEnv } from './providers/child-env.mjs';
-import { ProviderError, failureFields, isErrorKind, kindFromText } from './providers/errors.mjs';
+import { ProviderError, failureFields, isErrorKind } from './providers/errors.mjs';
+import { asRuns, runToEnd } from './providers/runs.mjs';
 import { buildDistillPrompt, createExample, editPairs, examplesDirFor, loadLedger, loadProposals, parseDistillOutput, proposeDecision, proposalsDirFor, today } from '@wle/core';
 
 const FILE = 'judgments.json';
@@ -72,7 +72,9 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
     if (!pairs.length && !reviews.length) return await done(0, [], []);
     const known = await knownFor(ledgerDir, proposalsDir, target.medium, draft);
     const prompt = buildDistillPrompt({ pairs, known, slug: draft, medium: target.medium, notes: notes.map(n => (typeof n === 'string' ? n : n?.text ?? n?.body ?? '')).filter(Boolean), reviews });
-    const said = await agent(prompt);
+    // Through the same runs as every other call, so any provider distils and a stopped one stops here too.
+    const key = `bragi-distill-${randomUUID()}`;
+    const said = await runToEnd(agent, { input: prompt, idempotencyKey: key, conversationKey: key });
     let out;
     try { out = parseDistillOutput(said, { pairIds: [...pairs.map(p => p.id), ...reviews.map(r => r.id)], knownIds: known.map(k => k.id) }); }
     catch { throw new ProviderError('parse', agent.provider); }
@@ -116,7 +118,7 @@ export async function startDistill({ unlessDone = false, ...options }) {
     if (unlessDone && (await readJson(file))?.status === 'done') { running.delete(file); return 'done'; }
     await writeJson(file, { status: 'working', draft: options.draft, startedAt: new Date().toISOString() });
   } catch (e) { running.delete(file); throw e; }
-  running.set(file, distill({ ...options, file })
+  running.set(file, distill({ ...options, agent: asRuns(options.agent, 'distill'), file })
     .catch(error => console.error('judgments: could not save the result', error))
     .finally(() => running.delete(file)));
   return 'started';
@@ -125,8 +127,10 @@ export async function startDistill({ unlessDone = false, ...options }) {
 /** The saved result with each candidate's current proposal status (pending / adopted / rejected). */
 export async function readJudgments(runDir, targetId, proposalsDir) {
   const file = fileFor(runDir, targetId);
-  const saved = await readJson(file);
+  let saved = await readJson(file);
   if (!saved) return null;
+  // A run can end between that read and this check: read again before calling it interrupted.
+  if (saved.status === 'working' && !running.has(file)) saved = (await readJson(file)) ?? saved;
   // "working" with no job in this process: the server stopped mid-run (only this process runs jobs for its drafts).
   if (saved.status === 'working' && !running.has(file)) return { status: 'failed', draft: saved.draft, startedAt: saved.startedAt, error: 'interrupted: the editor stopped while the agent was working', errorCode: 'cancelled' };
   // A failure saved by an older version kept the agent's own words: read back only its kind, never that text.
@@ -183,77 +187,3 @@ export async function keepAdoptedEvidence({ draftsRoot, ledgerDir, proposal, dec
 }
 
 export const judgmentsProposalsDir = (ledgerDir, proposalsDir) => proposalsDir ?? proposalsDirFor(ledgerDir);
-
-/**
- * The Claude Code CLI as the agent: one isolated call (no settings, MCP, skills or tools), prompt on stdin.
- * BRAGI_DISTILL=claude turns it on; BRAGI_DISTILL_MODEL picks the model (default: the CLI's own).
- */
-export const claudeArgs = model => ['-p', ...(model ? ['--model', model] : []), '--output-format', 'json', '--max-turns', '1', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands', '--system-prompt', 'Return only the JSON the user asks for.'];
-
-/** cmd.exe joins arguments with spaces and drops empty ones: quote anything that is not a plain word. */
-export const forWindowsShell = args => args.map(a => (/^[\w\-.:/\\=]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`));
-
-// With pictures the prompt goes in as one stream-json user message, which carries image blocks; the tools stay off.
-const streamArgs = argv => [...argv.flatMap((arg, i) => (argv[i - 1] === '--output-format' ? ['stream-json'] : [arg])), '--verbose', '--input-format', 'stream-json'];
-function lastResult(stdout) {
-  const result = stdout.trim().split('\n').map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(event => event?.type === 'result').at(-1);
-  if (!result) throw new Error('no result event');
-  return result;
-}
-
-const CLAUDE = 'claude-cli';
-// cmd.exe answers 9009, and says so, when the command it was asked to start does not exist.
-const NOT_FOUND_ON_WINDOWS = /is not recognized as an internal or external command/i;
-
-/**
- * Failures are ProviderErrors of a fixed message: the CLI's stdout and stderr are read only to tell its kind
- * (not logged in, rate limited, …). Its environment is the allow-list in providers/child-env.mjs, never Bragi's keys.
- */
-export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs = 300_000, env = process.env } = {}) {
-  const plainArgv = args ?? claudeArgs(model);
-  // On Windows the CLI is usually a .cmd shim, which Node only starts through cmd.exe; a real .exe is started directly.
-  const shell = process.platform === 'win32' && !/\.exe$/i.test(command);
-  // cmd.exe would still read these inside quotes; the command and model come from settings, so refuse rather than escape.
-  if (shell && [command, ...plainArgv].some(a => /["%&|<>^!]/.test(a))) throw new Error('BRAGI_CLAUDE_BIN and BRAGI_DISTILL_MODEL may not contain " % & | < > ^ ! on Windows');
-  const complete = (prompt, { images = [] } = {}) => new Promise((resolve, reject) => {
-    // Read at each call, not once: the environment it comes from may change while the editor runs.
-    const childEnv = cliEnv(env, ['CLAUDE_CONFIG_DIR']);
-    const argv = images.length ? streamArgs(plainArgv) : plainArgv;
-    let settled = false;
-    const done = (fn, v) => { if (!settled) { settled = true; clearTimeout(timer); fn(v); } };
-    const failed = kind => done(reject, new ProviderError(kind, CLAUDE));
-    const child = shell
-      ? spawn(forWindowsShell([command])[0], forWindowsShell(argv), { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, env: childEnv, shell: true })
-      : spawn(command, argv, { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, env: childEnv });
-    let stdout = '', stderr = '';
-    // Through cmd.exe, child.kill() would stop only cmd.exe and leave the CLI running: end the whole tree.
-    const stop = () => (shell && child.pid ? spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill()) : child.kill());
-    const timer = setTimeout(() => { stop(); failed('timeout'); }, timeoutMs);
-    child.stdout.on('data', d => { stdout += d; });
-    child.stderr.on('data', d => { stderr += d; });
-    // A CLI that exits before reading the prompt breaks the pipe; the exit code below says why.
-    child.stdin.on('error', () => {});
-    child.on('error', e => failed(e.code === 'ENOENT' ? 'not_installed' : 'unknown'));
-    child.on('close', code => {
-      if (code !== 0) {
-        // Read for its kind only: a logged-out CLI says so on stdout and exits 1.
-        if (shell && (code === 9009 || NOT_FOUND_ON_WINDOWS.test(stderr))) return failed('not_installed');
-        return failed(kindFromText(`${stdout}\n${stderr}`));
-      }
-      let data;
-      try { data = images.length ? lastResult(stdout) : JSON.parse(stdout); } catch { return failed('parse'); }
-      if (data?.is_error) return failed(kindFromText(String(data.result ?? '')));
-      if (data?.stop_reason === 'refusal') return failed('refused');
-      if (data?.stop_reason === 'max_tokens') return failed('truncated');
-      if (typeof data?.subtype === 'string' && data.subtype.startsWith('error')) return failed(data.subtype === 'error_max_turns' ? 'truncated' : 'unknown');
-      done(resolve, String(data?.result ?? ''));
-    });
-    child.stdin.end(images.length ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: [...images.map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), { type: 'text', text: prompt }] } })}\n` : prompt);
-  });
-  complete.provider = CLAUDE;
-  return complete;
-}
-
-export function distillFromEnv(env = process.env) {
-  return env.BRAGI_DISTILL === 'claude' ? claudeCliAgent({ command: env.BRAGI_CLAUDE_BIN || 'claude', model: env.BRAGI_DISTILL_MODEL || '', env }) : null;
-}

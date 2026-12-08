@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bragi.local/contracts/edit-image.schema.json",
+  "title": "edit-image",
+  "description": "⌘K on an image: a new description or title, removing it, keeping it, or a brief for whoever redraws it. Checked by parseImageEditResult (apps/editor/edits.mjs).",
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "update",
+        "remove",
+        "keep",
+        "brief"
+      ]
+    },
+    "alt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The new description, for update."
+    },
+    "title": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The new title, for update; null for none."
+    },
+    "brief": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Markdown instructions, for brief."
+    },
+    "rationale": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "action",
+    "alt",
+    "title",
+    "brief",
+    "rationale"
+  ],
+  "additionalProperties": false
+}

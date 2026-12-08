@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { agentFromEnv, unfence } from './agent.mjs';
+import { resolveAgent } from './providers/registry.mjs';
+import { unfence } from './unfence.mjs';
 import { runFailure } from './providers/errors.mjs';
 import { reviewInput } from './review.mjs';
 import { withJudgments } from './brief.mjs';
@@ -142,7 +143,7 @@ function parseEdit(output, quote) {
 
 export async function handleEditsApi({ req, res, apiPath, runDir, targets, currentDraft, readBody, send, activity = null, briefFor = async () => ({ count: 0, text: '' }), readImage = async () => null }) {
   if (!apiPath.startsWith('/api/edits')) return false;
-  const agent = agentFromEnv();
+  const agent = resolveAgent();
   if (req.method === 'GET' && apiPath === '/api/edits/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
   if (!agent) return send(res, 503, { error: 'Agent API is not configured' });
   if (req.method === 'POST' && apiPath === '/api/edits') {
@@ -168,11 +169,18 @@ export async function handleEditsApi({ req, res, apiPath, runDir, targets, curre
     return send(res, 202, { id: sessionId, status: launched.status, judgments: brief.count });
   }
   const match = apiPath.match(/^\/api\/edits\/([a-f0-9]{32})$/);
+  const session = match ? requests.get(match[1]) : null;
+  if (match && (!session || session.runDir !== runDir || new URL(req.url, 'http://localhost').searchParams.get('target') !== session.targetId)) return send(res, 404, { error: 'Edit request not found' });
+  // The request was cancelled in the editor: the agent stops working on it.
+  if (req.method === 'DELETE' && match) {
+    if (!session.result) {
+      session.status = 'cancelled';
+      session.result = { status: 'failed', error: '依頼に失敗しました', errorCode: 'cancelled' };
+      await agent.cancel(session.runId).catch(() => {});
+    }
+    return send(res, 200, { status: session.status });
+  }
   if (req.method === 'GET' && match) {
-    const session = requests.get(match[1]);
-    if (!session || session.runDir !== runDir) return send(res, 404, { error: 'Edit request not found' });
-    const targetId = new URL(req.url, 'http://localhost').searchParams.get('target');
-    if (targetId !== session.targetId) return send(res, 404, { error: 'Edit request not found' });
     if (session.result) return send(res, 200, session.result);
     const run = await agent.get(session.runId);
     session.status = run.status ?? session.status;

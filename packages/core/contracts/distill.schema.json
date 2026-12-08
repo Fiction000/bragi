@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bragi.local/contracts/distill.schema.json",
+  "title": "distill",
+  "description": "Finish-time distillation: at most 3 judgment candidates and the known judgments the edits repeat. Checked by parseDistillOutput (packages/core/src/judgments.ts).",
+  "type": "object",
+  "properties": {
+    "candidates": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "global",
+              "medium"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "phrasing",
+              "structure",
+              "fact-policy",
+              "tag-policy"
+            ]
+          },
+          "rule": {
+            "type": "string",
+            "minLength": 1
+          },
+          "why": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "scope",
+          "kind",
+          "rule",
+          "why",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "recurrence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "id",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "candidates",
+    "recurrence"
+  ],
+  "additionalProperties": false
+}

@@ -12,6 +12,16 @@ export function fakeModel(prompt) {
     const followUp = prompt.includes('<turn 1>');
     return JSON.stringify({ answer: `## 答え\n\n${followUp ? '前の答えに続けて: ' : ''}「${question}」について、本文の「夕方」が手がかりです。\n\n- 確かめられること\n- 確かめられないこと` });
   }
+  // ⌘K over several paragraphs: each span kept, the first one shortened.
+  if (latest.startsWith('Rewrite each Markdown span')) {
+    const spans = [...latest.matchAll(/^Span \d+: (.*)$/gm)].map(m => JSON.parse(m[1]));
+    return JSON.stringify({ spans: spans.map((span, i) => (i === 0 ? '夕方、川沿いを歩きました。' : span)), rationale: '最初の段落を短くしました。' });
+  }
+  // The finish-time distillation: one candidate, citing the first edit pair.
+  if (latest.startsWith('あなたは書き手の編集エージェントです')) {
+    const pair = latest.match(/^\[(E\d+)\]$/m)[1];
+    return JSON.stringify({ candidates: [{ scope: 'global', kind: 'phrasing', rule: '寄り道の説明は一文で済ませる。', why: '書き手が寄り道の説明を短くしていた。', evidence: [pair] }], recurrence: [] });
+  }
   if (latest.startsWith('Edit only the exact quoted text')) {
     const quote = latest.match(/^Quoted text: (.*)$/m)[1];
     return JSON.stringify({ quote, replacement: '夕方、川沿いを歩きました。', rationale: '短くしました。' });

@@ -42,6 +42,7 @@ import './review-cards.css';
 import { FrontmatterDrawer } from './frontmatter-drawer';
 import { acceptSuggestion, addSuggestion, adoptedAtSelection, createSuggestionPlugin, isViewOnly, locateQuote, openSuggestion, ProposalAdopted, ProposalQuote, proposalFreeDoc, rejectSuggestion, resetSuggestion, restoreSuggestions, serializeSuggestions, stripProposalMarks, suggestionKey, suggestionsFor } from './suggestions.mjs';
 import { backupKey, takeBackup } from './local-backup.mjs';
+import { cancelAgentRun, startAgentRun } from './agent-run';
 
 type Note = { id: string; anchor: { blockIndex: number; text: string }; body: string };
 type State = { markdown: string; notes: Note[] };
@@ -358,6 +359,16 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const [inlineBusy, setInlineBusy] = useState(false);
   const inlineBusyRef = useRef(false);
   const inlineAbort = useRef<AbortController | undefined>(undefined);
+  // The ⌘K request the agent is working on, so a cancel stops it on the server as well.
+  const inlinePending = useRef<{ id: string; target: string } | null>(null);
+  const editUrl = (id: string, target: string) => `${apiBase}/api/edits/${id}?target=${encodeURIComponent(target)}`;
+  const stopInlineRun = () => {
+    inlineGeneration.current++;
+    inlineAbort.current?.abort();
+    const pending = inlinePending.current;
+    inlinePending.current = null;
+    if (pending) cancelAgentRun(editUrl(pending.id, pending.target));
+  };
   const inlineGeneration = useRef(0);
   const asker = useAsk(apiBase);
   const askRef = useRef(asker); askRef.current = asker;
@@ -447,7 +458,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   });
   useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, wideReview, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, wideReview, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
-  useEffect(() => () => { inlineGeneration.current++; inlineAbort.current?.abort(); }, []);
+  useEffect(() => () => stopInlineRun(), []);
   // The card follows the page width, and an image that finishes loading (it grows from 0px) pushes the card under it.
   useEffect(() => { if (!inlineRange && !inlineMulti && !inlineImage && !inlineError) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); document.addEventListener('load', bump, true); return () => { window.removeEventListener('resize', bump); document.removeEventListener('load', bump, true); }; }, [inlineRange, inlineMulti, inlineImage, inlineError]);
   const saveInFlight = useRef<Promise<boolean> | null>(null);
@@ -648,8 +659,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   function serializeSpan(content: JSONContent[]) { return serializeMarkdown(editor!.markdown!, { type: 'doc', content: [{ type: 'paragraph', content: stripProposalMarks(content) }] }).trim(); }
   const liveSpans = () => { const mapped = editor ? inlineTargetSpans(editor.state) : null; return inlineMulti && mapped && mapped.length === inlineMulti.spans.length ? inlineMulti.spans.map((span, index) => ({ ...span, from: mapped[index].from, to: mapped[index].to })) : null; };
   const cancelInlineRequest = () => {
-    inlineGeneration.current++;
-    inlineAbort.current?.abort();
+    stopInlineRun();
     inlineAbort.current = undefined;
     inlineBusyRef.current = false;
     setInlineBusy(false);
@@ -870,15 +880,16 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     setInlineBusy(true);
     setInlineError('');
     try {
-      const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision, quote: requestedRange.quote, occurrence: requestedRange.occurrence, context_before: requestedRange.context_before, context_after: requestedRange.context_after, request: requestText }), signal: controller.signal });
-      if (generation !== inlineGeneration.current) return;
+      const begun = await startAgentRun(`${apiBase}/api/edits`, { target: requestTarget, revision, quote: requestedRange.quote, occurrence: requestedRange.occurrence, context_before: requestedRange.context_before, context_after: requestedRange.context_after, request: requestText }, () => generation === inlineGeneration.current, id => editUrl(id, requestTarget));
+      if (!begun) return;
+      const { response: started, opened: session } = begun;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(agentErrorText(await started.json().catch(() => ({})), t('inline.sendFailed')));
-      const session = await started.json();
+      if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed')));
+      inlinePending.current = { id: session.id, target: requestTarget };
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
-        const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
+        const response = await fetch(editUrl(session.id, requestTarget), { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
         if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed')));
         const result = await response.json();
@@ -911,6 +922,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     } finally {
       if (generation === inlineGeneration.current) {
         inlineAbort.current = undefined;
+        inlinePending.current = null;
         inlineBusyRef.current = false;
         setInlineBusy(false);
       }
@@ -929,15 +941,16 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     setInlineBusy(true);
     setInlineError('');
     try {
-      const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision, spans: requested.spans.map(span => span.markdown), request: requestText }), signal: controller.signal });
-      if (generation !== inlineGeneration.current) return;
+      const begun = await startAgentRun(`${apiBase}/api/edits`, { target: requestTarget, revision, spans: requested.spans.map(span => span.markdown), request: requestText }, () => generation === inlineGeneration.current, id => editUrl(id, requestTarget));
+      if (!begun) return;
+      const { response: started, opened: session } = begun;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(agentErrorText(await started.json().catch(() => ({})), t('inline.sendFailed')));
-      const session = await started.json();
+      if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed')));
+      inlinePending.current = { id: session.id, target: requestTarget };
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
-        const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
+        const response = await fetch(editUrl(session.id, requestTarget), { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
         if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed')));
         const result = await response.json();
@@ -962,6 +975,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     } finally {
       if (generation === inlineGeneration.current) {
         inlineAbort.current = undefined;
+        inlinePending.current = null;
         inlineBusyRef.current = false;
         setInlineBusy(false);
       }
@@ -985,15 +999,16 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       if (['dirty', 'failed'].includes(status.current.save)) await save();
       if (generation !== inlineGeneration.current) return;
       const { image, occurrence, context_before, context_after } = requested;
-      const started = await fetch(`${apiBase}/api/edits`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: requestTarget, revision: base.current, image, occurrence, context_before, context_after, request: requestText }), signal: controller.signal });
-      if (generation !== inlineGeneration.current) return;
+      const begun = await startAgentRun(`${apiBase}/api/edits`, { target: requestTarget, revision: base.current, image, occurrence, context_before, context_after, request: requestText }, () => generation === inlineGeneration.current, id => editUrl(id, requestTarget));
+      if (!begun) return;
+      const { response: started, opened: session } = begun;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(agentErrorText(await started.json().catch(() => ({})), t('inline.sendFailed')));
-      const session = await started.json();
+      if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed')));
+      inlinePending.current = { id: session.id, target: requestTarget };
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
-        const response = await fetch(`${apiBase}/api/edits/${session.id}?target=${encodeURIComponent(requestTarget)}`, { signal: controller.signal });
+        const response = await fetch(editUrl(session.id, requestTarget), { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
         if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed')));
         const result = await response.json();
@@ -1013,6 +1028,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     } finally {
       if (generation === inlineGeneration.current) {
         inlineAbort.current = undefined;
+        inlinePending.current = null;
         inlineBusyRef.current = false;
         setInlineBusy(false);
       }

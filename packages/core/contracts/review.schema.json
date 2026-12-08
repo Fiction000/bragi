@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bragi.local/contracts/review.schema.json",
+  "title": "review",
+  "description": "Section review: findings anchored to one exact quote of the section. Checked by validateReviewResult (apps/editor/review.mjs).",
+  "type": "object",
+  "properties": {
+    "findings": {
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,80}$"
+          },
+          "section_id": {
+            "type": "string"
+          },
+          "base_revision": {
+            "type": "string"
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "quote": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "occurrence": {
+                "type": "integer",
+                "const": 1
+              }
+            },
+            "required": [
+              "quote",
+              "occurrence"
+            ],
+            "additionalProperties": false
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "decision"
+            ]
+          },
+          "rationale": {
+            "type": "string",
+            "minLength": 1
+          },
+          "proposal": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decision_required": {
+            "type": "boolean"
+          },
+          "source_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            }
+          }
+        },
+        "required": [
+          "finding_id",
+          "section_id",
+          "base_revision",
+          "anchor",
+          "category",
+          "rationale",
+          "proposal",
+          "decision_required",
+          "source_refs"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "findings"
+  ],
+  "additionalProperties": false
+}

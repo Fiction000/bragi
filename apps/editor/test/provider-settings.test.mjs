@@ -6,8 +6,8 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import os from 'node:os';
 import path from 'node:path';
 import { normalizeAgentEnv, resolveProviderSettings } from '../providers/settings.mjs';
-import { applyAgent, applyAgentSettings, applySetup, distillForAgent } from '../setup.mjs';
-import { agentFromEnv } from '../agent.mjs';
+import { applyAgent, applyAgentSettings, applySetup } from '../setup.mjs';
+import { resolveAgent, resolveDistill } from '../providers/registry.mjs';
 
 const NOTHING = { id: null, agent: null, bin: null, model: null, baseUrl: null, source: null, unknownId: null };
 const claude = { id: 'claude-cli', agent: 'claude' };
@@ -73,7 +73,7 @@ test('the runs server variables choose it only when nothing runnable is chosen',
   resolved({}, { BRAGI_HERMES_API_URL: 'http://127.0.0.1:1' }, {});
 });
 
-// What the running app does with it: the variables agent.mjs and the distiller read.
+// What the running app does with it: the variables the registry reads for the agent and the distiller.
 const started = (settings, env = {}) => { applyAgentSettings(settings, env); return env; };
 
 test('startup puts the saved choice in the variables the agents read, and the environment still wins', () => {
@@ -92,8 +92,8 @@ test('startup with a provider this version cannot run chooses nothing', () => {
   for (const id of ['future-agent-v9', 'codex-cli']) {
     const env = started({ agent: 'anthropic', provider: { id, model: 'm' } });
     assert.deepEqual(env, {});
-    assert.equal(agentFromEnv(env), null);
-    assert.equal(distillForAgent(env), null);
+    assert.equal(resolveAgent(env), null);
+    assert.equal(resolveDistill(env), null);
   }
 });
 
@@ -102,21 +102,22 @@ test('a new id in BRAGI_AGENT runs the same agent as the old name; one not built
     const env = { BRAGI_AGENT: id, ...HERMES_ENV };
     normalizeAgentEnv(env);
     assert.equal(env.BRAGI_AGENT, name);
-    assert.equal(agentFromEnv(env).name, name);
+    assert.equal(resolveAgent(env).name, name);
   }
   for (const value of ['codex', 'gpt', 'constructor', 'Claude']) {
     const env = { BRAGI_AGENT: value };
     normalizeAgentEnv(env);
     assert.equal(env.BRAGI_AGENT, value);
   }
-  assert.throws(() => agentFromEnv(started({ agent: 'claude' }, { BRAGI_AGENT: 'codex' })), { status: 503 });
+  assert.throws(() => resolveAgent(started({ agent: 'claude' }, { BRAGI_AGENT: 'codex' })), { status: 503 });
 });
 
-test('the distiller keeps its order: BRAGI_DISTILL, then the chosen agent', () => {
-  assert.equal(typeof distillForAgent(started({ agent: 'claude' })), 'function');
-  assert.equal(typeof distillForAgent(started({}, { BRAGI_AGENT: 'claude-cli' })), 'function');
-  assert.equal(typeof distillForAgent(started({ provider: { id: 'codex-cli' } }, { BRAGI_DISTILL: 'claude' })), 'function');
-  assert.equal(distillForAgent(started({ agent: 'hermes' })), null);
+test('the distiller keeps its order: BRAGI_DISTILL, then the chosen agent, which may be the runs server', () => {
+  assert.equal(resolveDistill(started({ agent: 'claude' })).provider, 'claude-cli');
+  assert.equal(resolveDistill(started({}, { BRAGI_AGENT: 'claude-cli' })).provider, 'claude-cli');
+  assert.equal(resolveDistill(started({ provider: { id: 'codex-cli' } }, { BRAGI_DISTILL: 'claude' })).provider, 'claude-cli');
+  assert.equal(resolveDistill(started({ agent: 'hermes' })), null, 'the runs server without its address and key cannot run');
+  assert.equal(resolveDistill(started({ agent: 'hermes' }, HERMES_ENV)).provider, 'hermes-runs');
 });
 
 const CLAUDE = process.platform === 'win32' ? 'claude.cmd' : 'claude';

@@ -31,6 +31,7 @@ import { ThreeStrings } from './brand-mark';
 import { reviewHost } from './review-slot';
 import { JudgmentsChip, JudgmentsRail, NO_RAIL_STATE, useActiveJudgments, type RailState } from './judgments-rail';
 import EditorMenu from './editor-menu';
+import { RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
 import HeadingJump, { collectHeadings, currentHeadingIndex, type HeadingItem, type JumpOrigin } from './heading-jump';
 import './suggestions.css';
 import './review-cards.css';
@@ -257,7 +258,7 @@ const resetHistory = (editor: Editor) => {
 };
 
 
-export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { onBack?: () => void; onOpen?: (path: string, direction?: Direction) => void; onLedger?: () => void; onExamples?: () => void; onHome?: (hash: string) => void } = {}) {
+export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { onBack?: () => void; onOpen?: (path: string, direction?: Direction, replace?: boolean) => void; onLedger?: () => void; onExamples?: () => void; onHome?: (hash: string) => void } = {}) {
   // Fixed for this editor's lifetime: work still in flight after leaving must reach the run it started in.
   const [apiBase] = useState(routeApiBase);
   const [targets, setTargets] = useState<Target[]>([]);
@@ -267,6 +268,11 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
   const [reopenable, setReopenable] = useState(false);
   const [reopening, setReopening] = useState<'idle' | 'busy' | 'failed'>('idle');
   const reopeningRef = useRef(false);
+  const [plainDraft, setPlainDraft] = useState<{ slug: string; origin: string; filename: string; folder: string } | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [draftActionBusy, setDraftActionBusy] = useState(false);
+  const [draftActionError, setDraftActionError] = useState('');
+  const draftActionBusyRef = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [target, setTarget] = useState<Target>();
@@ -474,6 +480,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     setTarget({ ...data.target, finished: data.finished }); setSource(data.sourceMarkdown); setDraft(data.state); dispatch({ type: 'reset' });
     if (data.finished) dispatch({ type: 'finished' });
     setReopenable(Boolean(data.reopenable)); setReopening('idle');
+    setPlainDraft(data.plainDraft ?? null); setRenameOpen(false); setDraftActionError('');
     const unsupported = !!editor?.markdown && !isEditableMarkdown(editor.markdown, editor.schema, data.sourceMarkdown); setReadonly(unsupported);
     editor?.setEditable(!unsupported); editor?.commands.setContent(data.state.markdown, { contentType: 'markdown' });
     if (editor) {
@@ -1097,6 +1104,39 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     } catch { if (stillHere()) setReopening('failed'); }
     finally { reopeningRef.current = false; }
   };
+  const flushBeforeDraftAction = async () => {
+    if (composing.current || editor?.view.composing) return false;
+    if (saveInFlight.current) await saveInFlight.current;
+    if (['conflict', 'backupFailed'].includes(status.current.save)) return false;
+    if (['dirty', 'failed'].includes(status.current.save)) {
+      clearTimeout(timer.current);
+      return await save();
+    }
+    return true;
+  };
+  const duplicateDraftInEditor = async () => {
+    if (!plainDraft || draftActionBusyRef.current) return;
+    draftActionBusyRef.current = true;
+    setDraftActionBusy(true);
+    setDraftActionError('');
+    const id = target?.id, gen = draftGenRef.current;
+    const stillHere = () => mounted.current && targetIdRef.current === id && draftGenRef.current === gen;
+    try {
+      const ready = await flushBeforeDraftAction();
+      if (!ready) {
+        if (stillHere()) setDraftActionError(t('draft.err.saveFirst'));
+        return;
+      }
+      const created = await postDuplicateDraft(plainDraft.slug);
+      if (!stillHere()) return;
+      if (onOpen) onOpen(created.url, 'forward'); else location.assign(created.url);
+    } catch (err) {
+      if (stillHere()) setDraftActionError(localizedDraftError(err, 'draft.err.duplicate'));
+    } finally {
+      draftActionBusyRef.current = false;
+      if (mounted.current) setDraftActionBusy(false);
+    }
+  };
   const openServerVersion = async (saveBackup: boolean) => { cancelInlineRequest(); closeAsk(false); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} await load(target!.id); };
 
   // Align each note to the real top of its anchored block; stack downward so notes never overlap.
@@ -1388,6 +1428,9 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       onReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); startReviewAtCaret(); }}
       onSuggestions={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('suggestions'); setExpanded(false); }}
       onAsk={askEnabled ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void openAsk('article'); } : undefined}
+      onRename={plainDraft ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setDraftActionError(''); setRenameOpen(true); } : undefined}
+      onDuplicate={plainDraft ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void duplicateDraftInEditor(); } : undefined}
+      draftActionBusy={draftActionBusy}
       onList={() => { setSheet('none'); goBack(); }}
       onFinish={() => { setSheet('none'); setExpanded(false); void finish(); }} />}
     {model.save === 'failed' && <aside className="error save-notice" aria-label={t('save.failed')}><strong>{t('save.failed')}</strong><p>{t('save.keptHere')}</p><button onClick={() => void save()}>{t('action.retry')}</button></aside>}
@@ -1398,6 +1441,7 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
     {readonly && <p className="unsupported">{t('doc.unsupported')}</p>}
     {model.finish === 'finished' && gitResult && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
     {model.finish === 'finishFailed' && <aside className="error"><strong>{t('finish.failed')}</strong><button onClick={() => void finish()}>{t('action.retry')}</button></aside>}
+    {draftActionError && <aside className="editor-draft-notice" role="alert"><span>{draftActionError}</span><button type="button" aria-label={t('action.close')} onClick={() => setDraftActionError('')}>×</button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-column">
         {askCard}
@@ -1463,6 +1507,18 @@ export default function App({ onBack, onOpen, onLedger, onExamples, onHome }: { 
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><section className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } if (e.key === 'Enter') void switchTo(item.id); }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: tLabel('dash.medium', item.medium), version: item.version })}</small></button>)}</section></div>}
+    {renameOpen && plainDraft && <RenameDraftDialog
+      slug={plainDraft.slug}
+      currentFilename={plainDraft.filename}
+      folder={plainDraft.folder}
+      beforeRename={flushBeforeDraftAction}
+      onCancel={() => setRenameOpen(false)}
+      onRenamed={renamed => {
+        setRenameOpen(false);
+        setDraftActionError('');
+        if (onOpen) onOpen(renamed.url, 'fade', true); else location.replace(renamed.url);
+      }}
+    />}
     {sheet === 'headings' && model.finish !== 'finished' && (() => {
       const items = collectHeadings(editor.state.doc);
       let originPos = editor.state.selection.from;

@@ -115,14 +115,18 @@ function Root() {
   useEffect(() => {
     if (dashboard && !editorRoute) setDashboardOpened(true);
   }, [dashboard, editorRoute]);
-  const pushPath = (path: string) => {
-    shown.current = position() + 1;
-    history.pushState({ bragi: shown.current }, '', path);
+  const pushPath = (path: string, replace = false) => {
+    if (replace) {
+      history.replaceState({ bragi: shown.current }, '', path);
+    } else {
+      shown.current = position() + 1;
+      history.pushState({ bragi: shown.current }, '', path);
+    }
     updateApiBase(path);
   };
   // The address changes at the press; only the drawing of the new page waits for the transition.
-  const navigateWith = (path: string, direction: Direction = 'forward') => {
-    pushPath(path);
+  const navigateWith = (path: string, direction: Direction = 'forward', replace = false) => {
+    pushPath(path, replace);
     runViewTransition(() => setPathname(location.pathname), direction);
   };
   // From a tab: the editor asks before leaving unsaved changes; the list pages just change the hash.

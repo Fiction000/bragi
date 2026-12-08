@@ -1,0 +1,188 @@
+/* Lightweight modal dialogs for creating and renaming plain-workspace drafts. */
+.draft-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+}
+
+.draft-dialog::backdrop {
+  background: var(--scrim);
+}
+
+.draft-dialog-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.draft-dialog h2 {
+  margin: 0;
+  color: var(--ink-strong);
+  font: 500 var(--text-lg)/1.4 var(--font-serif);
+}
+
+.draft-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--ink);
+  font: 500 var(--text-xs)/1.5 var(--font-sans);
+}
+
+.draft-dialog-field input,
+.draft-dialog-field select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--ink-strong);
+  font: 400 var(--text-sm)/1.4 var(--font-sans);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.draft-dialog-field input:hover,
+.draft-dialog-field select:hover {
+  border-color: var(--rule);
+}
+
+.draft-dialog-field input:focus-visible,
+.draft-dialog-field select:focus-visible {
+  border-color: var(--accent-mark);
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+.draft-dialog-preview {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.draft-dialog-hint {
+  margin: 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.draft-dialog-error {
+  margin: 0;
+  color: var(--danger);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.draft-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.draft-dialog-cancel,
+.draft-dialog-submit {
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+
+.draft-dialog-cancel {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink);
+}
+
+.draft-dialog-cancel:hover:not(:disabled) {
+  border-color: var(--rule);
+  background: var(--sunken);
+}
+
+.draft-dialog-submit {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--ink-inverse);
+}
+
+.draft-dialog-submit:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.draft-dialog-cancel:focus-visible,
+.draft-dialog-submit:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.draft-dialog-cancel:disabled,
+.draft-dialog-submit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Editor-level transient status/error bar when a draft action fails outside a dialog. */
+.editor-draft-notice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: var(--space-2) var(--frame-pad) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--danger);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.editor-draft-notice button {
+  flex: none;
+  min-width: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: var(--text-base)/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.editor-draft-notice button:hover {
+  color: var(--ink);
+  background: var(--sunken);
+}
+
+.editor-draft-notice button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+@media (max-width: 760px) {
+  .draft-dialog-box {
+    padding: var(--space-4);
+  }
+
+  .draft-dialog-cancel,
+  .draft-dialog-submit {
+    min-height: 44px;
+  }
+}

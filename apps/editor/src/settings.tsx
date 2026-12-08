@@ -1,6 +1,7 @@
 // Settings (Figma A-3): where you write, the agent and its key, the MCP clients, the language and the local log, on one
 // page. The server decides what exists: server mode answers 404 for the agent, MCP and log parts, so those rows are not
-// drawn, nor are changing the range and opening another place; the workspace row and the language are always there. No path of this machine and no key is ever drawn.
+// drawn, nor are changing the range and opening another place; the workspace row and the language are always there.
+// No path of this machine and no key is ever drawn.
 import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import './dashboard.css';
 import './settings.css';

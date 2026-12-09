@@ -81,16 +81,16 @@ test.describe('appearance (外観)', () => {
     await page.goto(`${app.origin}/#/settings`);
     await expect(page.locator('main.settings')).toBeVisible();
     expect(await token(page, '--paper')).toBe(DARK.paper);
-    expect(await bg(page, '.shell-tabs')).toBe(rgb(DARK.masthead));
+    expect(await bg(page, '.shell-masthead')).toBe(rgb(DARK.masthead));
     await group(page).getByRole('radio', { name: 'ライト' }).click();
     expect(await theme(page)).toBe('light');
     expect(await token(page, '--paper')).toBe(LIGHT.paper);
-    expect(await bg(page, '.shell-tabs')).toBe(rgb(LIGHT.masthead));
+    expect(await bg(page, '.shell-masthead')).toBe(rgb(LIGHT.masthead));
     await page.emulateMedia({ colorScheme: 'light' });
     await group(page).getByRole('radio', { name: 'ダーク' }).click();
     expect(await theme(page)).toBe('dark');
     expect(await token(page, '--paper')).toBe(DARK.paper);
-    expect(await bg(page, '.shell-tabs')).toBe(rgb(DARK.masthead));
+    expect(await bg(page, '.shell-masthead')).toBe(rgb(DARK.masthead));
     await group(page).getByRole('radio', { name: 'システム' }).click();
     expect(await theme(page)).toBeNull();
     expect(await token(page, '--paper')).toBe(LIGHT.paper);
@@ -140,7 +140,7 @@ test.describe('appearance (外観)', () => {
       expect(await token(page, '--paper')).toBe(expected.paper);
       expect(await token(page, '--ink-strong')).toBe(expected.ink);
       expect(await bg(page, 'body')).toBe(rgb(expected.paper));
-      expect(await bg(page, '.shell-tabs')).toBe(rgb(expected.masthead));
+      expect(await bg(page, '.shell-masthead')).toBe(rgb(expected.masthead));
       const colours = await page.evaluate(() => { const heading = document.querySelector('main.settings h1, main.settings h2')!; const row = document.querySelector('.settings-row')!; return { text: getComputedStyle(heading).color, rule: getComputedStyle(row).borderBottomColor }; });
       expect(colours.text).toBe(rgb(expected.text));
       expect(colours.rule).toBe(rgb(expected.border));
@@ -220,35 +220,31 @@ test.describe('drafts and Judgments in both themes', () => {
   test.beforeEach(async () => { app = await startList(); });
   test.afterEach(async () => { await app.close(); });
 
-  test('1440: a flat candidate band with the three strings, and a masthead that stays obsidian in both themes', async ({ page }) => {
+  test('1440: the 採否待ち view is flat with the three strings, and the masthead stays obsidian in both themes', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
-      await page.goto(app.origin);
-      await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
-      const band = page.locator('.cand-banner');
-      await expect(band).toBeVisible();
-      await expect(band.locator('.three-strings')).toBeVisible();
-      const style = await band.evaluate(el => { const s = getComputedStyle(el); return { border: s.borderTopWidth, radius: s.borderTopLeftRadius, shadow: s.boxShadow, bg: s.backgroundColor }; });
-      expect(style).toMatchObject({ border: '1px', radius: '2px', shadow: 'none' });
-      // Polish PR 1: the band is a warm brass-wash slip rather than a white card.
-      expect(style.bg).toBe(rgb(scheme === 'dark' ? '#2a2419' : '#f2ead9'));
-      expect(await bg(page, '.shell-tabs')).toBe(rgb(scheme === 'dark' ? DARK.masthead : LIGHT.masthead));
-      await expect(band.getByText('台帳に入るのは、あなたが採ったものだけです')).toBeVisible();
-      await noOverflow(page, `drafts ${scheme}`);
-      await shot(page, `drafts-${scheme}-1440`);
+      await page.goto(`${app.origin}/#/proposals`);
+      const view = page.locator('.cand-view');
+      await expect(view.locator('li.cand-row').first()).toBeVisible();
+      await expect(view.locator('.cand-title .three-strings')).toBeVisible();
+      const style = await view.locator('li.cand-row').first().evaluate(el => getComputedStyle(el).boxShadow);
+      expect(style).toBe('none');
+      expect(await bg(page, '.shell-masthead')).toBe(rgb(scheme === 'dark' ? DARK.masthead : LIGHT.masthead));
+      await expect(view.getByText(/台帳に入るのは、あなたが採ったものだけです/)).toBeVisible();
+      await noOverflow(page, `proposals ${scheme}`);
+      await shot(page, `proposals-${scheme}-1440`);
     }
   });
 
-  test('390: the compact candidate card keeps 確かめる in the brass text colour', async ({ page }) => {
+  test('390: the header names what waits, and the link reads on the obsidian bar', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(app.origin);
-      const card = page.locator('.cand-compact');
-      await expect(card).toBeVisible();
-      const color = await card.locator('.cand-review').evaluate(el => getComputedStyle(el).color);
-      expect(color).toBe(scheme === 'dark' ? rgb('#e0bc72') : rgb('#7a5a24'));
+      const link = page.locator('.mhead-pending');
+      await expect(link).toBeVisible();
+      expect(await bg(page, '.mhead')).toBe(rgb(scheme === 'dark' ? DARK.masthead : LIGHT.masthead));
       await noOverflow(page, `drafts 390 ${scheme}`);
       await shot(page, `drafts-${scheme}-390`);
     }
@@ -264,6 +260,7 @@ test.describe('drafts and Judgments in both themes', () => {
     await page.emulateMedia({ colorScheme: 'light' });
     await shot(page, 'ledger-light-1440');
     await page.emulateMedia({ colorScheme: 'dark' });
+    await page.locator('nav.side a[data-view="proposals"]').click();
     await page.locator('.cand-adopt').first().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();

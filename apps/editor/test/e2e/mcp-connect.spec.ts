@@ -274,16 +274,19 @@ for (const lang of ['ja', 'en'] as const) {
       await page.setViewportSize({ width: 375, height: 740 });
       await desktop();
       await page.goto(`${origin}/?lang=${lang}`);
-      await page.getByRole('link', { name: d['shell.tab.settings'] }).click();
+      // A phone reaches Settings through the drawer behind the menu button.
+      await page.locator('.mhead-menu').click();
+      await page.getByRole('dialog').locator('a[data-view="settings"]').click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(page.locator('li[data-client]')).toHaveCount(4);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       const boxes = (selector: string) => page.locator(selector).evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
-      for (const box of [...await boxes('li[data-client] button'), ...await boxes('.shell-tabs a')]) {
+      for (const box of [...await boxes('li[data-client] button'), ...await boxes('.mhead a, .mhead button')]) {
         expect(box.left).toBeGreaterThanOrEqual(0);
         expect(box.right).toBeLessThanOrEqual(375);
       }
-      // The tabs and the gear link sit in two rows: none of them overlaps another.
-      const tabs = await boxes('.shell-tabs a');
+      // The header's menu button, view name and pending link: none of them overlaps another.
+      const tabs = await boxes('.mhead-menu, .mhead-title, .mhead-pending');
       for (let i = 0; i < tabs.length; i++) for (let j = i + 1; j < tabs.length; j++) {
         const a = tabs[i], b = tabs[j];
         expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(true);
@@ -513,7 +516,7 @@ process.exit(1);
     test('server mode shows no entry point and refuses the API', async ({ page }) => {
       await start(['--drafts-root', path.join(home, 'notes', '.bragi', 'runs'), '--ledger', path.join(home, 'notes', '.bragi', 'ledger')]);
       await page.goto(`${origin}/?lang=${lang}`);
-      await expect(page.getByRole('link', { name: d['shell.tab.ledger'] })).toBeVisible();
+      await expect(page.locator('nav.side a[data-view="ledger"]')).toBeVisible();
       // The old address opens Settings, which in server mode has no agent connection part.
       await page.goto(`${origin}/?lang=${lang}#/connect`);
       await expect(page.getByTestId('settings')).toBeVisible();

@@ -68,13 +68,17 @@ test.describe('the wordmark in the mastheads', () => {
       await page.setViewportSize(size);
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(app.origin);
-      const nav = page.getByRole('navigation', { name: 'Bragi' });
-      await expect(nav.getByRole('link', { name: 'Bragi', exact: true })).toBeVisible();
-      await oneWord(page.locator('.shell-tabs .masthead-brand'), size.width <= 640 ? 16 : 18.5);
+      // Wide screens carry the name in the obsidian masthead; narrow ones in the drawer behind the menu button.
+      const wide = size.width > 1024;
+      if (!wide) await page.getByRole('button', { name: 'メニューを開く' }).click();
+      const brand = page.locator(wide ? '.shell-masthead .masthead-brand' : '.drawer-head .masthead-brand');
+      await expect(brand).toBeVisible();
+      await oneWord(brand, size.width <= 640 ? 16 : 18.5);
       // The wordmark starts clear of the traffic lights.
-      if (size.width > 760) expect((await page.locator('.shell-tabs .brand-wordmark svg').boundingBox())!.x).toBeGreaterThanOrEqual(84);
+      if (wide) expect((await brand.locator('.brand-wordmark svg').boundingBox())!.x).toBeGreaterThanOrEqual(84);
       await noOverflow(page);
       await shot(page, `list-${size.width}-${scheme}`);
+      if (!wide) await page.keyboard.press('Escape');
 
       await page.locator('.q-row').first().click();
       await expect(page.locator('.ProseMirror')).toBeVisible();

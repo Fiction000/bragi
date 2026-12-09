@@ -158,9 +158,9 @@ async function visibleAccentElements(page: Page) {
 
     const hits: { selector: string; text: string; bg: string }[] = [];
     for (const el of document.querySelectorAll('body *')) {
-      // Direction B's obsidian masthead (nav.shell-tabs and header.top bar) uses --masthead/--on-masthead
+      // Direction B's obsidian mastheads (the list's masthead, the narrow header and the editor's bar) use --masthead/--on-masthead
       // (which share hex values with --accent in light or dark mode), and the 16px circular radio dot uses --border-strong.
-      if (el.closest('nav.shell-tabs') || el.matches('header.top, .settings-radio')) continue;
+      if (el.closest('header.shell-masthead, header.mhead') || el.matches('header.top, .settings-radio')) continue;
       const style = getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
       if (isClippedHidden(el)) continue;
@@ -227,30 +227,31 @@ test.afterEach(async () => { if (app) await app.close(); });
 
 for (const scheme of ['light', 'dark'] as const) {
   test.describe(`single-black invariant (${scheme})`, () => {
-    test('dashboard (P1-8 & P2-8): <= 1 black element, 2px status segment, candidate keeps --accent-wash', async ({ page }) => {
+    test('dashboard and 採否待ち (P1-8 & P2-8): <= 1 black element on the list, none on the 採否待ち view', async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
         await page.setViewportSize(vp);
         await page.goto(`${app.origin}/?lang=ja`);
 
-        const statusGroup = page.locator('.dash-status');
-        await expect(statusGroup).toBeVisible();
-        const activeStatus = statusGroup.locator('button[aria-pressed="true"]');
-        await expect(activeStatus).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
         await settled(page);
 
         const { hits } = await visibleAccentElements(page);
         expect(hits.length, `Dashboard (${scheme} ${vp.width}) visible --accent elements: ${JSON.stringify(hits)}`).toBeLessThanOrEqual(1);
         if (hits.length === 1) expect(hits[0].selector).toContain('dash-orient-open');
-        expect(await activeStatus.evaluate(el => parseFloat(getComputedStyle(el).borderRadius))).toBeLessThanOrEqual(2);
-        await assertFramedSegment(page, '.dash-status-thumb', '.dash-status button[aria-pressed="true"]');
         await noOverflow(page, `dashboard ${scheme} ${vp.width}`);
-
-        // P2-8: Dashboard candidate band intentionally retains --accent-wash.
-        const dashCand = page.locator('.cand').first();
-        await expect(dashCand).toBeVisible();
-        expect(await dashCand.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(await resolveTokenBg(page, '--accent-wash'));
+        // The list carries no candidates band any more.
+        await expect(page.locator('.cand-row')).toHaveCount(0);
         await maybeShot(page, `dashboard-${scheme}-${vp.width}`);
+
+        // P2-8: the 採否待ち view keeps 採る secondary and 見送る quiet: nothing black.
+        await page.goto(`${app.origin}/?lang=ja#/proposals`);
+        await expect(page.locator('.cand-view li.cand-row').first()).toBeVisible();
+        await settled(page);
+        const pending = await visibleAccentElements(page);
+        expect(pending.hits, `採否待ち (${scheme} ${vp.width}) visible --accent elements`).toHaveLength(0);
+        await noOverflow(page, `proposals ${scheme} ${vp.width}`);
+        await maybeShot(page, `proposals-${scheme}-${vp.width}`);
       }
     });
 
@@ -290,14 +291,13 @@ for (const scheme of ['light', 'dark'] as const) {
       await assertFramedSegment(page, '.completion .example-scope-thumb', '.completion .example-scope button.is-on');
     });
 
-    test('ledger add-example form (P1-31 & P2-8): <= 1 black element (keep CTA only) and ledger candidate keeps --surface', async ({ page }) => {
+    test('ledger add-example form (P1-31 & P2-8): <= 1 black element (keep CTA only), and no candidates on the ledger', async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width: 1440, height: 900 });
 
       await page.goto(`${app.origin}/?lang=ja#/ledger`);
-      const ledgerCand = page.locator('.cand-section').first();
-      await expect(ledgerCand).toBeVisible();
-      expect(await ledgerCand.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(await resolveTokenBg(page, '--surface'));
+      await expect(page.getByRole('heading', { level: 1, name: '判断台帳' })).toBeVisible();
+      await expect(page.locator('.cand-row')).toHaveCount(0);
 
       await page.goto(`${app.origin}/?lang=ja#/ledger/examples`);
       await page.locator('.example-add-trigger').first().click();

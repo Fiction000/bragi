@@ -92,10 +92,10 @@ test.afterEach(async () => {
 test('JA surfaces hide raw article/text/synthetic/Before/After, match rename title/submit, and space units', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  // 1. Dashboard candidate banner + rename dialog
-  await page.goto(`${origin}/?lang=ja`);
-  const banner = page.locator('.cand-banner');
-  await expect(banner).toBeVisible();
+  // 1. The 採否待ち view + rename dialog
+  await page.goto(`${origin}/?lang=ja#/proposals`);
+  const banner = page.locator('.cand-view');
+  await expect(banner.locator('li.cand-row').first()).toBeVisible();
   const bannerText = await banner.innerText();
   expect(bannerText).toContain('本文の直しから');
   expect(bannerText).toContain('サンプルから');
@@ -103,6 +103,7 @@ test('JA surfaces hide raw article/text/synthetic/Before/After, match rename tit
   expect(bannerText).not.toContain('synthetic');
   expect(bannerText).not.toMatch(/\barticle\b/i);
 
+  await page.goto(`${origin}/?lang=ja#/all`);
   await page.getByRole('button', { name: '終電の設計の操作' }).click();
   await page.locator('.q-row .row-menu-list').getByRole('menuitem', { name: '名前を変える' }).click();
   const renameDialog = page.locator('dialog.draft-dialog[open]');
@@ -110,15 +111,12 @@ test('JA surfaces hide raw article/text/synthetic/Before/After, match rename tit
   await expect(renameDialog.locator('button[type="submit"]')).toHaveText('ファイル名を変える');
   await page.keyboard.press('Escape');
 
-  // 2. Decision ledger + candidates section
+  // 2. Decision ledger
   await page.goto(`${origin}/#/ledger`);
-  await expect(page.locator('.cand-section')).toBeVisible();
   await expect(page.locator('.decision-table')).toBeVisible();
   const ledgerText = await page.locator('main.ledger').innerText();
   expect(ledgerText).toContain('有効 1 件');
   expect(ledgerText).toContain('媒体：記事');
-  expect(ledgerText).toContain('本文の直しから');
-  expect(ledgerText).toContain('サンプル');
   expect(ledgerText).not.toContain('textから');
   expect(ledgerText).not.toContain('synthetic');
   expect(ledgerText).not.toMatch(/\barticle\b/i);
@@ -137,7 +135,7 @@ test('JA surfaces hide raw article/text/synthetic/Before/After, match rename tit
   expect(examplesText).not.toMatch(/\b(Before|After|article)\b/);
 
   // 4. Finish screen scope segments & unit spacing
-  await page.goto(`${origin}/?lang=ja`);
+  await page.goto(`${origin}/?lang=ja#/all`);
   await page.locator('.q-row a.open', { hasText: '終電の設計' }).click();
   const prose = page.locator('.ProseMirror');
   await expect(prose).toBeVisible();
@@ -159,15 +157,16 @@ test('JA surfaces hide raw article/text/synthetic/Before/After, match rename tit
 
 test('EN surfaces hide From text / synthetic / raw article, and match rename title/submit', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`${origin}/?lang=en`);
-  const banner = page.locator('.cand-banner');
-  await expect(banner).toBeVisible();
+  await page.goto(`${origin}/?lang=en#/proposals`);
+  const banner = page.locator('.cand-view');
+  await expect(banner.locator('li.cand-row').first()).toBeVisible();
   const bannerText = await banner.innerText();
   expect(bannerText).toContain('Source: Draft edits');
   expect(bannerText).toContain('Source: Sample');
   expect(bannerText).not.toContain('From text');
   expect(bannerText).not.toMatch(/\bsynthetic\b/i);
 
+  await page.goto(`${origin}/?lang=en#/all`);
   await page.getByRole('button', { name: 'Actions for 終電の設計' }).click();
   await page.locator('.q-row .row-menu-list').getByRole('menuitem', { name: 'Rename' }).click();
   const renameDialog = page.locator('dialog.draft-dialog[open]');

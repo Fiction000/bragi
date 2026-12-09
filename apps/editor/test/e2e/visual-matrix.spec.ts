@@ -27,7 +27,7 @@ const FINDINGS = [
 const FILESYSTEM_PATH = /(\/Users\/|\/var\/folders\/|\/private\/var\/|\/tmp\/)/;
 const RAW_DECISION_ID = /\bD-\d{4}-\d{2}-\d{2}-/;
 const MIDDOT = /[\u00B7\u30FB]/;
-const METADATA = '.top, .shell-tabs, .protected-head, .review-card-head, .judgments-list, .finish-diff-head, .judgment-meta, .doc-medium';
+const METADATA = '.top, .shell-masthead, .mhead, .protected-head, .review-card-head, .judgments-list, .finish-diff-head, .judgment-meta, .doc-medium';
 const rgb = (hex: string) => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
 
 // The seven screens never share a failure: each test collects its own errors and reports them with the state that raised them.
@@ -185,7 +185,8 @@ for (const viewport of WIDTHS) {
       try {
         await page.goto(app.origin);
         await expect(page.getByRole('heading', { name: '下書き' })).toBeVisible();
-        await expect(page.getByText(/判断の候補が 1 件|打ち消しの一文を足さない/).first()).toBeVisible();
+        // The waiting candidates show as the sidebar's brass badge, or as the narrow header's 採否待ち link.
+        await expect(page.locator('nav.side:not(.is-drawer) a[data-view="proposals"] .side-badge:visible, .mhead-pending:visible').first()).toBeVisible();
         await proveState(page, errors, 'a1-drafts-list', viewport);
       } finally { await app.close(); }
     });
@@ -331,7 +332,7 @@ test.describe('dark', () => {
           await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
           await expect(page.locator('article.judgment').first()).toBeVisible();
         }
-        const look = await page.evaluate(() => ({ paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim().toLowerCase(), body: getComputedStyle(document.body).backgroundColor, masthead: getComputedStyle(document.querySelector('header.top, .shell-tabs')!).backgroundColor }));
+        const look = await page.evaluate(() => ({ paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim().toLowerCase(), body: getComputedStyle(document.body).backgroundColor, masthead: getComputedStyle(document.querySelector('header.top, .shell-masthead')!).backgroundColor }));
         expect(look.paper).toBe('#1b1815');
         expect(look.body).toBe(DARK.paper);
         expect(look.masthead).toBe(DARK.masthead);

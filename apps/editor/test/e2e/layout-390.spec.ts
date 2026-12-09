@@ -144,7 +144,7 @@ test('390px first-step card stacks its words over its one way in, with the close
   await page.goto(origin);
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
   await page.getByRole('button', { name: 'Bragi を始める' }).click();
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   const card = page.locator('.dash-orient');
@@ -238,7 +238,7 @@ test('keyboard focus uses the unified ink ring on light surfaces and high-contra
   await page.goto(origin);
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
   await page.getByRole('button', { name: 'Bragi を始める' }).click();
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
 
   await page.getByRole('link', { name: '設定' }).click();
   const summary = page.locator('.connect-manual summary');
@@ -255,7 +255,7 @@ test('keyboard focus uses the unified ink ring on light surfaces and high-contra
   expect(summaryFocus.outlineStyle).toBe('solid');
   expect(summaryFocus.outlineColor).toBe('rgb(43, 39, 35)');
 
-  await page.getByRole('link', { name: /下書き/ }).click();
+  await page.locator('nav.side a[data-view="all"]').click();
   await page.getByText('Bragi へようこそ').first().click();
   const p = page.locator('.ProseMirror p').first();
   await expect(p).toBeVisible();

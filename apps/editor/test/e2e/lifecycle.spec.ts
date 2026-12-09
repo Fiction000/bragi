@@ -65,10 +65,12 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     await page.screenshot({ path: path.join(EVIDENCE, `lifecycle-finished-${lang}.png`), fullPage: true });
 
     await toList(page, d['completion.toDrafts']);
+    await page.locator('nav.side a[data-view="all"]').click();
     const sections = () => page.locator('[data-section]').evaluateAll(items => items.map(item => item.getAttribute('data-section')));
     await expect(page.locator('[data-section="finished"] h2')).toContainText(d['dash.sectionFinished']);
-    await expect(page.locator('[data-section="writing"] h2')).toContainText(d['dash.sectionWriting']);
-    expect(await sections()).toEqual(['writing', 'finished']);
+    // すべて draws only the piles that hold something; the sidebar names the plain folder's two piles and nothing of agents.
+    expect(await sections()).toEqual(['finished']);
+    await expect(page.locator('nav.side a.side-item .side-label').first()).toHaveText(d['dash.sectionWriting']);
     const everything = () => page.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll('[title]')].map(el => el.getAttribute('title'))].join('\n'));
     for (const banned of [d['dash.sectionAgents'], d['dash.stage.pr-unknown'], 'PR不明', 'エージェント・CI']) expect(await everything()).not.toContain(banned);
     await page.screenshot({ path: path.join(EVIDENCE, `lifecycle-list-${lang}.png`), fullPage: true });
@@ -135,15 +137,15 @@ test('the list is read again on return from the editor, and an idle folder is no
 
 test('focus and visibility changes read the server-mode list once, and server mode does not poll', async ({ page }) => {
   await serverMode();
-  await page.goto(origin);
-  await expect(page.locator('.q-row')).toHaveCount(8);
+  await page.goto(`${origin}/#/all`);
+  await expect(page.locator('.q-row')).toHaveCount(9);
   const calls: string[] = [];
   page.on('request', r => { if (new URL(r.url()).pathname.startsWith('/api/dashboard')) calls.push(new URL(r.url()).pathname); });
   await page.waitForTimeout(2200);
   expect(calls).toEqual([]);
   await cp(path.join(tmp, 'drafts', 'writing-sample'), path.join(tmp, 'drafts', 'writing-copy'), { recursive: true });
   await page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
-  await expect(page.locator('.q-row')).toHaveCount(9, { timeout: 2000 });
+  await expect(page.locator('.q-row')).toHaveCount(10, { timeout: 2000 });
   await page.waitForTimeout(500);
   expect(calls).toEqual(['/api/dashboard']);
   await expect(page.locator('[data-section="agents"] h2')).toContainText(ja['dash.sectionAgents']);
@@ -152,8 +154,8 @@ test('focus and visibility changes read the server-mode list once, and server mo
 
 test('a list read that started before a put-away does not bring the article back', async ({ page }) => {
   await serverMode();
-  await page.goto(origin);
-  await expect(page.locator('.q-row')).toHaveCount(8);
+  await page.goto(`${origin}/#/all`);
+  await expect(page.locator('.q-row')).toHaveCount(9);
   let release!: () => void, arrived!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   const stale = new Promise<void>(resolve => { arrived = resolve; });

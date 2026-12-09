@@ -66,7 +66,7 @@ test('the sample takes the writer from the notice to the list, keeping language 
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
   await expect(page.getByRole('radio', { name: 'Claude Code' })).toBeChecked();
   await page.getByRole('button', { name: 'Bragi を始める' }).click();
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Bragi へようこそ' })).toBeVisible();
   const saved = JSON.parse(await readFile(config, 'utf8'));
   expect(saved.vault).toBe(path.join(home, 'Documents', 'Bragi'));
@@ -87,7 +87,7 @@ test('another folder takes the writer from the notice to the list', async ({ pag
   await page.getByRole('button', { name: '次へ' }).click();
   await page.getByRole('button', { name: 'このフォルダで進む' }).click();
   await page.getByRole('button', { name: 'Bragi を始める' }).click();
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: '別の記事' })).toBeVisible();
   const saved = JSON.parse(await readFile(config, 'utf8'));
   expect(saved.vault).toBe(other);

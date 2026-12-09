@@ -119,7 +119,7 @@ test('dashboard create -> editor input -> finish -> reflected in list and on dis
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
 
   await page.getByRole('button', { name: '新しく書く' }).click();
   const dialog = page.locator('dialog.draft-dialog[open]');
@@ -155,7 +155,8 @@ test('dashboard create -> editor input -> finish -> reflected in list and on dis
   expect(diskText).toContain('新しく書いた本文の段落です。');
 
   await page.getByRole('link', { name: '一覧へ' }).or(page.getByRole('link', { name: '下書き一覧へ戻る' })).first().click();
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+  await page.locator('nav.side a[data-view="finished"]').click();
   await expect(page.locator('[data-section="finished"]')).toContainText('朝の新規記事');
   expect(errors).toEqual([]);
 });
@@ -323,7 +324,7 @@ test('responsive layout and themes: zero overflow and zero console errors across
     for (const vp of viewports) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto(origin);
-      await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
       await expect(page.getByRole('button', { name: '新しく書く' })).toBeVisible();
       await expectNoHorizontalOverflow(page, vp.width, '.dash');
       await capture(page, `dash-${scheme}-${vp.name}.png`);

@@ -132,7 +132,7 @@ test('opening another place starts over on it: its list, judgments and article, 
   expect(await page.evaluate(([key, tag]) => [localStorage.getItem(`wle:${key}`), Boolean(localStorage.getItem(`wle@${tag}:${key}`))], [`${sameA.key}:${sameA.id}`, sameA.workspace])).toEqual([null, true]);
 
   // Judgments: only the new place's.
-  await page.getByRole('link', { name: new RegExp(d['shell.tab.ledger']) }).first().click();
+  await page.locator('nav.side a[data-view="ledger"]').click();
   await expect(page.getByText('B-DECISION').first()).toBeVisible();
   await expect(page.getByText('A-DECISION')).toHaveCount(0);
 

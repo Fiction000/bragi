@@ -23,17 +23,17 @@ const firstFamily = (target: Locator) => target.evaluate(el => getComputedStyle(
 for (const lang of ['ja', 'en'] as const) {
   test(`${lang}: headings and figures are set in Bodoni Moda 500, and the face is actually loaded`, async ({ page }) => {
     await page.goto(`${origin}/?lang=${lang}`);
-    await expect(page.locator('.q-count').first()).toBeVisible();
+    await expect(page.locator('.dash-view-count').first()).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.fonts.check('500 1em "Bodoni Moda"'))).toBe(true);
     expect(await page.evaluate(() => [...document.fonts].some(f => f.family.replace(/["']/g, '') === 'Bodoni Moda' && f.weight === '500' && f.status === 'loaded'))).toBe(true);
 
     await expect.poll(() => firstFamily(page.getByRole('heading', { level: 1 }))).toBe('Bodoni Moda');
-    await expect.poll(() => firstFamily(page.locator('.q-count').first())).toBe('Bodoni Moda');
-    expect(await page.locator('.q-count').first().evaluate(el => getComputedStyle(el).fontVariantNumeric)).toBe('tabular-nums');
+    await expect.poll(() => firstFamily(page.locator('.dash-view-count').first())).toBe('Bodoni Moda');
+    expect(await page.locator('.dash-view-count').first().evaluate(el => getComputedStyle(el).fontVariantNumeric)).toBe('tabular-nums');
     await expect.poll(() => firstFamily(page.locator('.q-title').first())).toBe('Bodoni Moda');
 
-    await page.getByRole('link', { name: lang === 'ja' ? /^判断/ : /^Decisions/ }).click();
+    await page.locator('nav.side a[data-view="ledger"]').click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(lang === 'ja' ? '判断台帳' : 'Decision ledger');
     await expect.poll(() => firstFamily(page.getByRole('heading', { level: 1 }))).toBe('Bodoni Moda');
     await expect.poll(() => firstFamily(page.locator('.cell-date .figures').first())).toBe('Bodoni Moda');

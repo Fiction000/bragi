@@ -83,20 +83,19 @@ export function WorkspaceRows({ places, removeAny = false }: { places: Places; r
   </>;
 }
 
-/** Above the drafts list: the open place by name, its branch, and the other places one press away. */
-export function WorkspaceBar({ places, git }: { places: Places; git?: GitState | null }) {
+/** At the head of the sidebar: the open place by name and kind, and with two or more places the others one press away. */
+export function WorkspaceBar({ places }: { places: Places }) {
   const [open, setOpen] = useState(false);
   const current = places.list.find(w => w.current);
   if (!current) return null;
+  const place = <><span className="ws-name">{current.name}</span><span className="ws-kind">{kindName(current.kind)}</span></>;
+  if (places.list.length < 2) return <div className="ws-bar is-single" data-testid="workspace-bar"><p className="ws-here">{place}</p></div>;
   return <div className="ws-bar" data-testid="workspace-bar" onKeyDown={e => { if (e.key === 'Escape' && open) { setOpen(false); (e.currentTarget.querySelector('.ws-toggle') as HTMLElement | null)?.focus(); } }}>
-    <div className="ws-line">
-      <button type="button" className="ws-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-        <span className="sr-only">{t('workspace.switch')} </span>
-        <span className="ws-name">{current.name}</span><span className="ws-kind">{kindName(current.kind)}</span>
-        <span className="ws-chevron" aria-hidden="true" />
-      </button>
-      {git && <GitBadge git={git} />}
-    </div>
+    <button type="button" className="ws-toggle" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+      <span className="sr-only">{t('workspace.switch')} </span>
+      {place}
+      <span className="ws-chevron" aria-hidden="true" />
+    </button>
     {open && <WorkspaceRows places={places} />}
   </div>;
 }

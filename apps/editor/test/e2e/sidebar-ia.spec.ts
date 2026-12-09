@@ -305,3 +305,50 @@ for (const [width, height] of [[390, 844], [820, 1180]] as const) {
     }
   });
 }
+
+test('採否待ち opened once reads the counts once: no second /api/ledger and /api/proposals until a decision changes them', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const gets = { ledger: 0, proposals: 0 };
+  page.on('request', r => { if (r.method() !== 'GET') return; const p = new URL(r.url()).pathname; if (p === '/api/ledger') gets.ledger++; if (p === '/api/proposals') gets.proposals++; });
+  await page.goto(`${origin}/#/proposals`);
+  await expect(page.locator('.cand-row')).toHaveCount(7);
+  await expect(item(page, /^採否待ち\s*7$/)).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  // The shell reads both once; the queue reads its own proposals once. Its first count is the same 7, so nothing more.
+  expect(gets).toEqual({ ledger: 1, proposals: 2 });
+  await page.locator('.cand-row').first().getByRole('button', { name: '見送る' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '見送る' }).click();
+  await expect(item(page, /^採否待ち\s*6$/)).toBeVisible();
+  await expect.poll(() => gets.ledger, 'a decision brings the numbers up to date').toBe(2);
+});
+
+test('← the view is a real link: its address is the view it goes back to, so a new tab opens that view', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const [hash, label] of [['#/all', 'すべて'], ['#/', null]] as const) {
+    await page.goto(`${origin}/${hash}`);
+    await page.getByRole('main').locator('.q-row a.open').first().click();
+    await expect(page.locator('.ProseMirror')).toBeVisible();
+    const back = page.locator('a.masthead-back');
+    await expect(back).toHaveAttribute('href', `/${hash}`);
+    if (!label) continue;
+    const tab = await context.newPage();
+    await tab.goto(origin + (await back.getAttribute('href')));
+    await expect(tab.getByRole('heading', { level: 1 })).toHaveText(new RegExp(`^${label}`));
+    await tab.close();
+  }
+});
+
+for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+  test(`English at ${width}: Agents & CI and every other sidebar label fit in the sidebar without clipping`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${origin}/?lang=en`);
+    await expect(page.getByRole('heading', { level: 1 })).toBeAttached();
+    if (width < 1024) await page.locator('.mhead-menu').click();
+    const nav = page.locator(width < 1024 ? '#side-drawer nav.side' : '.shell-frame > nav.side');
+    await expect(nav.getByRole('link', { name: /Agents & CI/ })).toBeVisible();
+    const clipped = await nav.evaluate(root => [...root.querySelectorAll<HTMLElement>('.side-item, .side-label, .side-group')]
+      .filter(e => e.scrollWidth > e.clientWidth + 0.5 || e.getBoundingClientRect().right > root.getBoundingClientRect().right + 0.5).map(e => e.textContent));
+    expect(clipped).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  });
+}

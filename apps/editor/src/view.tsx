@@ -268,7 +268,7 @@ const resetHistory = (editor: Editor) => {
 };
 
 
-export default function App({ onBack, backLabel, onOpen, onLedger, onExamples, onHome }: { onBack?: () => void; backLabel?: string; onOpen?: (path: string, direction?: Direction, replace?: boolean) => void; onLedger?: () => void; onExamples?: () => void; onHome?: (hash: string) => void } = {}) {
+export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedger, onExamples, onHome }: { onBack?: () => void; backLabel?: string; backHref?: string; onOpen?: (path: string, direction?: Direction, replace?: boolean) => void; onLedger?: () => void; onExamples?: () => void; onHome?: (hash: string) => void } = {}) {
   // Fixed for this editor's lifetime: work still in flight after leaving must reach the run it started in.
   const [apiBase] = useState(routeApiBase);
   const [targets, setTargets] = useState<Target[]>([]);
@@ -1596,7 +1596,7 @@ export default function App({ onBack, backLabel, onOpen, onLedger, onExamples, o
   }, [model.finish, nextTarget, apiBase]);
   // Loading, failed and empty editors still show the masthead, so the way back to the list never disappears.
   // The one-press way back to the view the article was opened from (an arrow and that view's name), which keeps that view's search, order and scroll.
-  const backLink = backLabel && <a className="masthead-back" href="/" aria-label={t('editor.backTo', { view: backLabel })} onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}><span aria-hidden="true">←</span> <span className="masthead-back-label">{backLabel}</span></a>;
+  const backLink = backLabel && <a className="masthead-back" href={backHref} aria-label={t('editor.backTo', { view: backLabel })} onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}><span aria-hidden="true">←</span> <span className="masthead-back-label">{backLabel}</span></a>;
   const bareMasthead = <header className="top"><div className="masthead-left"><BrandHome go={onHome} back />{backLink}</div></header>;
   if (targets.length === 0) return <>{bareMasthead}<main className="empty"><header>{t('app.title')}</header><p>{t('app.noTargets')}</p></main></>;
   if (!target || !editor) return <>{bareMasthead}<main /></>;

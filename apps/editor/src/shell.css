@@ -1151,23 +1151,26 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 
   /* A phone: no room for the hairline, and every control grows to 36px for the thumb. */
   .top .save-state {
-    margin-right: var(--space-1);
+    margin-right: 0;
     padding-right: 0;
     border-right: 0;
   }
 
-  .top :is(.diff-legend-trigger, .judgments-chip, .mobile-menu-trigger, .finish-primary) {
+  .top :is(.diff-legend-trigger, .judgments-chip, .finish-primary) {
     height: 36px;
     min-height: 36px;
   }
 
   .top .diff-legend-trigger {
     gap: var(--space-1);
-    padding: 0 var(--space-2);
+    padding: 0 6px;
   }
 
+  /* The menu keeps a 44px touch target; it has no surface at rest, so the larger box does not show. */
   .top .mobile-menu-trigger {
-    width: 32px;
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
   }
 
   .top .finish-primary {

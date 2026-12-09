@@ -52,7 +52,7 @@ async function browserDashboard(browserFixture) {
   contexts.push(context);
   page = await context.newPage();
   await page.goto(`http://127.0.0.1:${port}`);
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
 }
 async function stop() {
   for (const item of contexts.splice(0)) await item.close();
@@ -518,7 +518,7 @@ test('29 editor back navigation does not reload the document', async ({ browser:
   page.on('request', request => { if (request.isNavigationRequest()) documents.push(request.url()); });
   await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   expect(documents).toHaveLength(0);
 });
 
@@ -538,7 +538,7 @@ test('30 editor back keeps the current unsaved-change confirmation', async ({ br
   page.once('dialog', dialog => dialog.accept());
   await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
 });
 
 test('28 a replacement the editor keeps verbatim is its own undo step', async ({ browser: browserFixture }) => {

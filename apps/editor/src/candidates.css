@@ -1,60 +1,41 @@
-/* Judgment candidates queue (Figma A-1a banner, A-1b one-line card, and the full review on the Judgments tab). */
-/* P2-8 (intentional surface distinction): on the Dashboard the candidate slip keeps the warm brass wash
-   (--accent-wash) so pending items separate softly from the draft rows; on the Judgments tab (.cand-section)
-   it rests on paper (--surface) above the ledger. */
-.cand-fold {
-  margin: 0 0 var(--space-5);
+/* 採否待ち (Figma IA-2, IA-4): the candidates waiting for a yes or no, as a view of their own on paper. A three-string mark and the
+   count head it, one sentence says what they are, a 1px strong rule opens the list, and each row ends in 採る and 見送る. */
+
+.dash .cand-head {
+  display: block;
+  margin: 0;
+  padding: 0 0 var(--space-3);
+  border-bottom: 1px solid var(--border-strong);
 }
 
-.cand {
-  padding: var(--space-3) var(--space-5);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--accent-wash);
-  color: var(--ink);
+.cand-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
 }
 
-.cand-section {
-  background: var(--surface);
+.dash h1.cand-title {
+  margin: 0;
 }
 
-.cand .cand-strings {
-  color: var(--accent-text);
+.cand-title .cand-strings {
+  flex: none;
+  color: var(--accent-mark);
 }
 
-.cand .cand-strings i {
+.cand-title .cand-strings i {
   opacity: 1;
 }
 
-.dash .cand-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin: 0 0 var(--space-1);
-  padding: 0;
-  border: 0;
-}
-
-.cand-head h2 {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  font: 500 var(--text-sm)/1.6 var(--font-sans);
-  min-width: 0;
-}
-
-.cand-head h2:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
+.cand-count {
+  font: 400 var(--text-lg)/1 var(--font-display);
+  color: var(--ink);
 }
 
 .cand-note {
-  margin: 0;
+  margin: var(--space-2) 0 0;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
-  text-align: right;
+  font: var(--text-sm)/1.6 var(--font-sans);
 }
 
 .cand-list {
@@ -66,14 +47,14 @@
 .cand-row {
   display: grid;
   grid-template-rows: 1fr;
-  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   transition: grid-template-rows 220ms var(--ease-out), opacity 220ms var(--ease-out), border-color 220ms var(--ease-out);
 }
 
 .cand-row.is-folding {
   grid-template-rows: 0fr;
   opacity: 0;
-  border-top-color: transparent;
+  border-bottom-color: transparent;
 }
 
 /* The grid child has no padding, so the row folds to exactly 0px; the padded row sits inside it. */
@@ -86,12 +67,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-2) 0;
-}
-
-.cand-row:first-child {
-  border-top: 0;
+  gap: var(--space-6);
+  padding: var(--space-3) 0;
 }
 
 .cand-text {
@@ -100,8 +77,10 @@
 }
 
 .cand-statement {
-  font: 400 var(--text-base)/1.6 var(--font-serif);
+  color: var(--ink-strong);
+  font: 400 15px/1.8 var(--font-serif);
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .cand-statement p {
@@ -129,9 +108,6 @@
 
 .cand-scope {
   margin-left: var(--space-3);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
 }
 
 .cand-actions {
@@ -141,42 +117,44 @@
   gap: var(--space-3);
 }
 
-.cand button.cand-adopt,
-.cand button.cand-skip {
-  min-height: 40px;
-  padding: 0 18px;
+.cand-view button.cand-adopt,
+.cand-view button.cand-skip {
+  min-height: 36px;
+  padding: 0 var(--space-5);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
-  font: var(--text-sm) var(--font-sans);
+  background: transparent;
+  color: var(--ink-strong);
+  font: 500 var(--text-sm) var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
-.cand button.cand-skip {
+.cand-view button.cand-skip {
+  padding: 0 var(--space-3);
   border-color: transparent;
-  background: none;
   color: var(--ink-muted);
+  font-weight: 400;
 }
 
-.cand button.cand-adopt:hover:not(:disabled) {
-  background: var(--sunken);
+.cand-view button.cand-adopt:hover:not(:disabled) {
+  background: var(--accent-wash);
 }
 
-.cand button.cand-skip:hover:not(:disabled) {
+.cand-view button.cand-skip:hover:not(:disabled) {
   color: var(--ink);
   text-decoration: underline;
 }
 
-.cand button:disabled {
+.cand-view button:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.cand button.cand-adopt:focus-visible,
-.cand button.cand-skip:focus-visible,
-.cand a.cand-review:focus-visible {
+.cand-view button.cand-adopt:focus-visible,
+.cand-view button.cand-skip:focus-visible,
+.cand-empty a:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
@@ -204,67 +182,28 @@
   }
 }
 
-/* On the Judgments tab the queue is the first thing, above the ledger it feeds. */
-.cand-fold:has(> .cand-section) {
-  margin: var(--space-4) 0 var(--space-5);
+/* Nothing waiting: say so, and point at the ledger the decisions went to. */
+.cand-empty {
+  padding: var(--space-6) 0;
+  color: var(--ink-muted);
+  font: var(--text-sm)/1.6 var(--font-sans);
 }
 
-/* A phone: the banner folds to one card (title and where it came from, then one link). */
-.cand-compact {
-  margin: 0 0 var(--space-5);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+.cand-empty p {
+  margin: 0 0 var(--space-2);
 }
 
-.cand-compact-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.cand-compact-title {
-  margin: 0;
-  font: 500 var(--text-sm)/1.6 var(--font-sans);
-}
-
-.cand .cand-review {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--accent-text);
-  font: var(--text-sm) var(--font-sans);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.cand .cand-review span {
-  margin-left: var(--space-1);
-}
-
-.cand .cand-review:hover {
+.cand-empty a {
+  color: var(--ink);
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 @media (max-width: 640px) {
-  .cand {
-    padding: var(--space-3) var(--space-4);
-  }
-
-  .dash .cand-head {
-    flex-direction: column;
-    gap: var(--space-1);
-  }
-
-  .cand-note {
-    text-align: left;
-  }
-
   .cand-row-inner {
     flex-direction: column;
     align-items: stretch;
+    gap: var(--space-2);
   }
 
   .cand-actions {

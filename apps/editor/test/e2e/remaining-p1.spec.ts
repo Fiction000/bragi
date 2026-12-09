@@ -55,25 +55,21 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(await done.locator('.fm-toggle').evaluate(widths)).toEqual(['0px', '0px', '0px', '0px']);
       await shot('finish');
 
-      // P1-9: head, pills and headings say the same words and numbers, also while searching.
+      // P1-9: the view head and the sidebar say the same words and numbers; a search says how many of them match.
       await page.goto(origin);
-      const head = page.locator('.dash-summary .dash-pill').first();
-      const heading = (id: string) => page.locator(`[data-section="${id}"] h2`);
-      const pill = (name: string) => page.getByRole('group', { name: '状態' }).getByRole('button', { name: new RegExp(`^${name}`) });
-      const squash = async (text: Promise<string>) => (await text).replace(/\s/g, '');
-      const agree = async (writing: number, finished: number) => {
-        await expect(head).toHaveText(`書いている ${writing}`);
-        expect(await squash(heading('writing').innerText())).toBe(`書いている${writing}`);
-        expect(await squash(pill('書いている').innerText())).toBe(`書いている${writing}`);
-        expect(await squash(pill('確定済み').innerText())).toBe(`確定済み${finished}`);
-        if (finished) expect(await squash(heading('finished').innerText())).toBe(`確定済み${finished}`);
-      };
-      await agree(8, 1);
+      const count = (view: string) => page.locator(`nav.side a[data-view="${view}"] .side-count`).first().evaluate(el => el.textContent);
+      await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
+      await expect(page.locator('.dash-view-count')).toHaveText('8');
+      expect(await count('mine')).toBe('8');
+      expect(await count('finished')).toBe('1');
       await page.getByRole('searchbox').fill('下書き');
-      await agree(7, 0);
+      await expect(page.locator('.q-row')).toHaveCount(7);
+      await expect(page.locator('.dash-find-count')).toHaveText('8 件中 7 件');
       await page.getByRole('searchbox').fill('');
 
       // P1-11: every row's ⋯ stands in one column, finished or not.
+      await page.goto(`${origin}/#/all`);
+      await expect(page.locator('.q-row')).toHaveCount(9);
       const menus = await page.locator('.q-row-menu-trigger').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().x)));
       expect(menus).toHaveLength(9);
       expect(new Set(menus).size).toBe(1);

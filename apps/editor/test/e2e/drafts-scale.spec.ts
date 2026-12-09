@@ -56,9 +56,9 @@ const titles = (page: Page) => page.locator('[data-section="writing"] .q-title')
 test('120 drafts: newest first, a first page with the rest one press away, and quiet rows', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   const writing = page.locator('[data-section="writing"]');
-  await expect(writing.locator('h2')).toContainText('120');
+  await expect(page.locator('.dash-view-count')).toHaveText('120');
   await expect(writing.locator('.q-row')).toHaveCount(40);
   expect((await titles(page))[0]).toBe(NEWEST);
   await expect(writing.locator('.q-row').first().locator('.q-folder')).toHaveText('Blog');
@@ -111,7 +111,7 @@ test('search, folder and order narrow the whole list, not only the page on scree
   const folder = page.getByRole('combobox', { name: 'フォルダ' });
   await expect(folder.locator('option')).toHaveText(['すべてのフォルダ（120）', '直下（30）', 'Agent / Notes（29）', 'Blog（31）', 'Inbox（30）']);
   await folder.selectOption({ label: 'Inbox（30）' });
-  await expect(writing.locator('h2')).toContainText('30');
+  await expect(writing.locator('.q-row')).toHaveCount(30);
   for (const f of await writing.locator('.q-folder').allInnerTexts()) expect(f).toBe('Inbox');
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('.dash-find-count')).toHaveText('120 件中 30 件');
@@ -137,7 +137,7 @@ test('search, folder and order narrow the whole list, not only the page on scree
   expect((await titles(page))[0]).toBe(NEWEST);
 });
 
-test('work started in Bragi says so, the first-step card steps aside, and state pills appear', async ({ page }) => {
+test('work started in Bragi says so, the first-step card steps aside, and 確定済み is its own view', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const dash = await (await page.request.get(`${origin}/api/dashboard`)).json();
   const target = dash.drafts.find((d: any) => d.title === BURIED);
@@ -150,9 +150,9 @@ test('work started in Bragi says so, the first-step card steps aside, and state 
   await expect(writing.locator('.q-title').first()).toHaveText(BURIED);
   await expect(writing.locator('.q-row').first().locator('.q-state')).toHaveText('直しています');
   await expect(page.locator('.dash-orient')).toHaveCount(0);
-  const states = page.getByRole('group', { name: '状態' });
-  await states.getByRole('button', { name: /確定済み/ }).click();
-  await expect(writing).toHaveCount(0);
+  await page.locator('nav.side a[data-view="finished"]').click();
+  await expect(page).toHaveURL(/#\/finished$/);
+  await expect(writing).toBeHidden();
 });
 
 test('the masthead owns the top edge: nothing else paints in its top 8px, at rest or scrolled, in the desktop frame', async ({ page }) => {
@@ -163,7 +163,7 @@ test('the masthead owns the top edge: nothing else paints in its top 8px, at res
     const hits: string[] = [];
     for (let y = 0; y <= 8; y += 2) for (let x = 2; x < innerWidth; x += 37) {
       const el = document.elementFromPoint(x, y);
-      if (!el?.closest('nav.shell-tabs')) hits.push(`${x},${y}:${el?.tagName}.${(el as HTMLElement | null)?.className ?? ''}`);
+      if (!el?.closest('header.shell-masthead')) hits.push(`${x},${y}:${el?.tagName}.${(el as HTMLElement | null)?.className ?? ''}`);
     }
     return hits;
   });
@@ -173,7 +173,7 @@ test('the masthead owns the top edge: nothing else paints in its top 8px, at res
   await page.mouse.wheel(0, 2000);
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
   expect(await topStrip()).toEqual([]);
-  expect(await page.locator('nav.shell-tabs').evaluate(el => el.getBoundingClientRect().top)).toBe(0);
+  expect(await page.locator('header.shell-masthead').evaluate(el => el.getBoundingClientRect().top)).toBe(0);
 });
 
 for (const [width, height] of [[1440, 900], [1180, 780], [820, 1180], [390, 844]] as const) {

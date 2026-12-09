@@ -1,10 +1,27 @@
 /* Motion language (Polish PR 1). Paper and type move briefly and settle. Every duration and curve is a token from tokens.css,
    and the reduced-motion rule there collapses all of it to an instant change. */
 
-/* View transitions: the obsidian masthead stays still; the sheet under it slides 6px and crossfades. */
-.shell-tabs,
+/* View transitions: the obsidian masthead and the sidebar stay still; the sheet beside them slides 6px and crossfades. */
+.shell-masthead,
+.mhead,
 .top {
   view-transition-name: bragi-masthead;
+}
+
+.shell-frame > .side {
+  view-transition-name: bragi-side;
+}
+
+::view-transition-group(bragi-side) {
+  animation-duration: 0s;
+}
+
+::view-transition-old(bragi-side) {
+  display: none;
+}
+
+::view-transition-new(bragi-side) {
+  animation: none;
 }
 
 ::view-transition {

@@ -1,5 +1,6 @@
 // How the drafts list narrows, orders and dates its rows. Pure, so a 500-file folder and a two-file sample read the same way.
 import { t, localeTag, getLang } from './i18n.ts';
+import type { QueueCounts, QueueId } from './routes.ts';
 
 export type SortKey = 'updated' | 'name';
 /** all: every row. writing: not finalized yet. finished: finalized. The same two groups the list's headings name. */
@@ -10,6 +11,15 @@ export const EMPTY_QUERY: ListQuery = { text: '', folder: null, sort: 'updated',
 export type Listed = { slug: string; title: string; stage: string; folder?: string; updatedAt?: string; edited?: boolean };
 
 export const PAGE = 40;
+
+export type Queued = Listed & { waitingOn: 'agent' | 'author' | 'ci' | 'none'; archived?: boolean };
+/** The one queue an article stands in: put away, published, the author's turn, nobody's (or finished), or an agent's and CI's. */
+export const queueOf = (d: Queued): QueueId => (d.archived ? 'archived' : d.stage === 'published' ? 'published' : d.waitingOn === 'author' ? 'author' : d.waitingOn === 'none' ? 'rest' : 'agents');
+export function queueCounts(drafts: readonly Queued[]): QueueCounts {
+  const counts: QueueCounts = { author: 0, agents: 0, rest: 0, published: 0, archived: 0 };
+  for (const d of drafts) counts[queueOf(d)]++;
+  return counts;
+}
 
 const collator = () => new Intl.Collator(getLang(), { numeric: true, sensitivity: 'base' });
 const updatedMs = (d: Listed) => (d.updatedAt ? Date.parse(d.updatedAt) || 0 : 0);

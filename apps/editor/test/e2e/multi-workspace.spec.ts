@@ -101,7 +101,7 @@ const typeAtEnd = async (page: Page, text: string) => {
   await expect(page.getByRole('status').filter({ hasText: d['save.saved'] })).toBeVisible();
 };
 const toList = async (page: Page) => {
-  await page.locator('a.masthead-brand').click();
+  await page.locator('a.masthead-brand:visible').first().click();
   await expect(page.locator('.q-row').first()).toBeVisible();
 };
 
@@ -143,7 +143,7 @@ test('two places, one press apart: nothing of one reaches the other, and the clo
   await page.getByRole('button', { name: d['finish.button'] }).first().click();
   await expect(page.getByRole('status').filter({ hasText: d['finish.git.done'].split('{sha}')[0] })).toBeVisible({ timeout: 15_000 });
   expect(git(remote, 'rev-parse', 'main'), 'nothing was pushed').toBe(remoteBefore);
-  await page.locator('a.masthead-brand').click();
+  await page.locator('a.masthead-brand:visible').first().click();
   await expect(gitState.locator('.git-ahead')).toHaveText(d['git.unpushed'].replace('{n}', '1'));
 
   // Settings shows the same, with the places as rows; back to the vault from there.

@@ -161,27 +161,32 @@ test('a vault with forty folders: the range step starts empty, ticks all and non
   await expect(page.getByRole('button', { name: '選択を解除' })).toBeDisabled();
 });
 
-// The list views are one frame with equal gutters on both sides; the masthead shares those gutters.
-test('drafts, ledger and settings keep equal side gutters at desktop sizes', async ({ page }) => {
+// The views start a fixed gutter from the sidebar (Figma IA-1, IA-3) and never run into the window's right edge.
+test('drafts, ledger and settings keep their gutter from the sidebar and room on the right at desktop sizes', async ({ page }) => {
   await start();
   await page.setViewportSize({ width: 1180, height: 780 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(origin);
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
   await page.getByRole('button', { name: 'Bragi を始める' }).click();
-  await expect(page.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   await noSidewaysScroll(page);
   await shot(page, 'drafts-1180x780-dark');
-  for (const [hash, heading] of [['', '下書き'], ['#/ledger', '判断台帳'], ['#/settings', '設定']] as const) {
+  for (const [hash, heading] of [['', /^書いている/], ['#/ledger', /^判断台帳$/], ['#/settings', /^設定$/]] as const) {
     await page.goto(`${origin}/${hash}`);
-    await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
     for (const viewport of DESKTOP) {
       await page.setViewportSize(viewport);
       const g = await page.evaluate(() => {
-        const boxes = [...document.querySelectorAll('main *')].map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
-        return { left: Math.min(...boxes.map(r => r.left)), right: window.innerWidth - Math.max(...boxes.map(r => r.right)) };
+        const frame = document.querySelector('.shell-main')!.getBoundingClientRect();
+        const boxes = [...document.querySelectorAll('.shell-main main *')].map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+        return { left: Math.min(...boxes.map(r => r.left)) - frame.left, right: frame.right - Math.max(...boxes.map(r => r.right)) };
       });
-      expect(Math.abs(g.left - g.right), `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeLessThanOrEqual(12);
+      expect(g.left, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeGreaterThanOrEqual(24);
+      // Settings is one centred column; the drafts and the ledger hang from the sidebar.
+      if (hash === '#/settings') expect(Math.abs(g.left - g.right), `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeLessThanOrEqual(12);
+      else expect(g.left, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeLessThanOrEqual(60);
+      expect(g.right, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeGreaterThanOrEqual(24);
       await noSidewaysScroll(page);
     }
   }

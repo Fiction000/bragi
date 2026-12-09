@@ -23,24 +23,22 @@ test.afterEach(async () => { await new Promise(r => server.close(r)); await rm(t
 test('?lang=en: list, ledger, proposals and editor show English chrome', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${origin}/?lang=en`);
-  await expect(page.getByRole('heading', { name: 'Drafts' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^Author's turn/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
-  await expect(page.getByRole('link', { name: /^Decisions/ })).toBeVisible();
-  await expect(page.getByRole('link', { name: /^Proposed decisions/ })).toHaveCount(0);
-  // The proposed-decisions band sits on the list itself, in English too.
-  await expect(page.locator('.cand-banner').getByRole('heading')).toHaveText('1 decision from this revision is waiting for you to accept or pass');
-  await expect(page.locator('.cand-banner').getByRole('button', { name: 'Accept' })).toBeVisible();
-  await expect(page.locator('.cand-banner').getByRole('button', { name: 'Pass' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Published \d+/ })).toBeVisible();
+  const side = page.locator('nav.side');
+  await expect(side.locator('a.side-item .side-label')).toHaveText(["Author's turn", 'Agents & CI', 'Published', 'All', 'To decide', 'Decision ledger', 'Put away', 'Settings']);
+  await expect(side.locator('a[data-view="proposals"] .side-badge')).toHaveText('1');
+  // The list carries no proposals band; they wait in their own view.
+  await expect(page.locator('.cand-row')).toHaveCount(0);
 
-  // The remembered choice carries across the in-page tabs, which do not reload.
-  await page.getByRole('link', { name: /^Decisions/ }).click();
+  // The remembered choice carries across the in-page views, which do not reload.
+  await side.locator('a[data-view="ledger"]').click();
   await expect(page.getByRole('heading', { name: 'Decision ledger' })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Scope' })).toBeVisible();
   await expect(page.getByText('Active: 1')).toBeVisible();
   await expect(page.getByText('Do not print page numbers in the text.')).toBeVisible();
-  // The same queue, in full, above the ledger.
-  await expect(page.locator('.cand-section').getByRole('heading')).toHaveText('1 decision from this revision is waiting for you to accept or pass');
+  await side.locator('a[data-view="proposals"]').click();
+  await expect(page.locator('.cand-view').getByRole('heading', { level: 1 })).toHaveText(/To decide\s*1/);
   await expect(page.getByRole('button', { name: 'Accept' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pass' })).toBeVisible();
   await page.getByRole('button', { name: 'Pass' }).click();
@@ -59,15 +57,15 @@ test('a browser in an unsupported language gets English; ?lang=ja still gives Ja
   const french = await browser.newContext({ locale: 'fr-FR' });
   const frPage = await french.newPage();
   await frPage.goto(origin);
-  await expect(frPage.getByRole('heading', { name: 'Drafts' })).toBeVisible();
+  await expect(frPage.getByRole('heading', { level: 1, name: /^Author's turn/ })).toBeVisible();
   await frPage.goto(`${origin}/?lang=ja`);
-  await expect(frPage.getByRole('heading', { name: '下書き', exact: true })).toBeVisible();
+  await expect(frPage.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   await french.close();
 });
 
 test('?lang=en: stage names, the author and the medium on the list carry no Japanese from the server defaults', async ({ page }) => {
   await page.goto(`${origin}/?lang=en`);
-  await expect(page.getByRole('heading', { name: 'Drafts' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^Author's turn/ })).toBeVisible();
   const row = (slug: string) => page.locator(`.q-row[data-slug="${slug}"] .q-meta`);
   await expect(row('editing-sample')).toContainText('Waiting for Author to confirm');
   await expect(row('deciding-sample')).toContainText('Waiting for Author to decide');

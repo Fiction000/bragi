@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ConfirmDialog from './confirm-dialog';
-import CandidateQueue from './candidates';
 import './dashboard.css';
 import { t, tLabel } from './i18n';
 import { formatLedgerSource, formatScope } from './display-names';
@@ -56,7 +55,7 @@ function RowMenu({ onRetire }: { onRetire: () => void }) {
 
 export type LedgerView = 'rules' | 'examples';
 
-// The two views of the Judgments tab, one sliding underline between them: the rules (with the candidates), and the golden examples.
+// The two views of the judgments ledger, one sliding underline between them: the rules and the golden examples.
 function ViewSwitch({ view, rules, examples, onView }: { view: LedgerView; rules: number; examples: number | undefined; onView: (v: LedgerView) => void }) {
   const ref = useSlidingIndicator<HTMLDivElement>(view);
   const tabs: [LedgerView, string, number | undefined][] = [['rules', t('ledger.view.rules'), rules], ['examples', t('ledger.view.examples'), examples]];
@@ -67,7 +66,7 @@ function ViewSwitch({ view, rules, examples, onView }: { view: LedgerView; rules
   </div>;
 }
 
-export default function LedgerPage({ onChanged, focusCandidates = false, view: asked = 'rules', onView }: { onChanged?: () => void; focusCandidates?: boolean; view?: LedgerView; onView?: (v: LedgerView) => void } = {}) {
+export default function LedgerPage({ onChanged, view: asked = 'rules', onView }: { onChanged?: () => void; view?: LedgerView; onView?: (v: LedgerView) => void } = {}) {
   // The address owns the view when there is one (main.tsx); without it the page keeps its own.
   const [ownView, setOwnView] = useState<LedgerView>(asked);
   useEffect(() => setOwnView(asked), [asked]);
@@ -105,7 +104,7 @@ export default function LedgerPage({ onChanged, focusCandidates = false, view: a
       .finally(() => { if (seq === loadSeq.current) setLoading(false); });
   }, []);
   useEffect(() => { load(); }, [load]);
-  // Candidates are named by their article's title; the list knows the titles. If it cannot be read, the queue falls back to the file's name.
+  // Sources are named by their article's title; the list knows the titles. If it cannot be read, a source falls back to the file's name.
   const [titles, setTitles] = useState<Record<string, string>>();
   // The examples form picks an article or a medium from the list.
   const [drafts, setDrafts] = useState<{ slug: string; title: string; medium: string | null }[]>([]);
@@ -149,7 +148,6 @@ export default function LedgerPage({ onChanged, focusCandidates = false, view: a
     <div key={view} id="ledger-view-panel" role="tabpanel" aria-labelledby={`ledger-view-${view}`} className="ledger-view">
     {view === 'examples' ? (examples ? <ExamplesView examples={examples} showRetired={showRetired} titles={titles} drafts={drafts} media={media} reload={loadExamples} onChange={putExample} />
       : examplesFailure ? <LoadError what={t('example.what')} failure={examplesFailure} retrying={examplesLoading} onRetry={() => void loadExamples()} /> : <Loading />) : <>
-    <CandidateQueue variant="section" titles={titles} onChanged={() => { void load(); void loadExamples(); onChanged?.(); }} focusOnLoad={focusCandidates} />
     {error && <p role="alert" className="dash-error">{error}</p>}
     {failure && <LoadError what={t('ledger.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} />}
     {shown.length > 0 ? (

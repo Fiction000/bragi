@@ -80,13 +80,14 @@ for (const lang of ['ja', 'en'] as const) {
       await start();
       await withShell(page);
       await page.goto(`${origin}/?lang=${lang}`);
-      await page.getByRole('link', { name: d['shell.tab.settings'] }).click();
+      const side = page.locator('nav.side');
+      await side.locator('a[data-view="settings"]').click();
       await expect(page).toHaveURL(/#\/settings$/);
       await expect(page.getByRole('heading', { level: 1, name: d['settings.title'] })).toBeVisible();
-      await expect(page.getByRole('link', { name: d['shell.tab.settings'] })).toHaveAttribute('aria-current', 'page');
-      // The two tabs are still there; the old Proposals and Connect tabs are not (their pages live in Judgments and Settings).
-      for (const key of ['shell.tab.drafts', 'shell.tab.ledger']) await expect(page.getByRole('link', { name: new RegExp(d[key]) }).first()).toBeVisible();
-      await expect(page.locator('.shell-tabs a')).toHaveCount(4);
+      await expect(side.locator('a[data-view="settings"]')).toHaveAttribute('aria-current', 'page');
+      await expect(side.locator('a[data-view="settings"]')).toHaveText(d['shell.tab.settings']);
+      // The rest of the sidebar stays: the drafts views, the judgments and what was put away.
+      for (const view of ['mine', 'all', 'proposals', 'ledger', 'archived']) await expect(side.locator(`a[data-view="${view}"]`)).toBeVisible();
       await expect(page.getByTestId('settings-workspace')).toHaveText(d['settings.where.obsidian'].replace('{name}', 'ノート'));
       await expect(page.getByTestId('settings-count')).toHaveText((lang === 'ja' ? '2 つのフォルダから 3 本' : '3 articles from 2 folders'));
       // No raw path, and no middle dot used to join meta, anywhere on the page.
@@ -98,8 +99,8 @@ for (const lang of ['ja', 'en'] as const) {
       await page.getByTestId('settings-workspace').locator('xpath=ancestor::section').getByRole('button', { name: d['settings.reveal'] }).click();
       await page.getByRole('region', { name: d['settings.activity.title'] }).getByRole('button', { name: d['settings.reveal'] }).click();
       expect(await page.evaluate(() => (window as any).revealed)).toEqual(['workspace', 'log']);
-      // Back to the list from the top bar.
-      await page.getByRole('link', { name: new RegExp(d['shell.tab.drafts']) }).click();
+      // Back to the list from the sidebar.
+      await side.locator('a[data-view="mine"]').click();
       await expect(page).not.toHaveURL(/settings/);
     });
 
@@ -280,7 +281,8 @@ for (const lang of ['ja', 'en'] as const) {
       await group.getByRole('radio', { name: other }).click();
       await expect(page.getByRole('heading', { level: 1, name: otherDict['settings.title'] })).toBeVisible();
       await expect(page).toHaveURL(/#\/settings$/);
-      await expect(page.getByRole('link', { name: otherDict['shell.tab.settings'] })).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('nav.side a[data-view="settings"]')).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('nav.side a[data-view="settings"]')).toHaveText(otherDict['shell.tab.settings']);
       await expect(page.locator('html')).toHaveAttribute('lang', lang === 'ja' ? 'en' : 'ja');
       // Remembered: a new load without ?lang= opens in the chosen language.
       await page.goto(`${origin}/#/settings`);
@@ -309,10 +311,10 @@ test.describe('layout', () => {
       const rows = page.locator('.settings-row');
       expect(await rows.count()).toBe(6);
       if (width === 1440) {
-        // 800px column, centred, with the label 180px wide on the left.
+        // 800px column, centred in the room right of the 232px sidebar, with the label 180px wide on the left.
         const column = await page.locator('main.settings').evaluate(e => { const s = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); });
         expect(Math.round(column)).toBe(800);
-        expect(Math.abs((h1!.x + h1!.width / 2) - 720)).toBeLessThan(2);
+        expect(Math.abs((h1!.x + h1!.width / 2) - (232 + (1440 - 232) / 2))).toBeLessThan(2);
         const cols = await rows.first().evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ')[0]);
         expect(cols).toBe('180px');
       } else {

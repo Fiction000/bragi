@@ -45,11 +45,12 @@
   outline-offset: var(--focus-offset);
 }
 
-/* The obsidian masthead: one 60px bar for the list, the Judgments tab, Settings and the editor.
+/* The obsidian masthead: one 60px bar over the sidebar frame and the editor (a 56px header under 1024px).
    Paper-on-obsidian in both themes: --masthead is obsidian by day and a deeper obsidian by night, --masthead-rule is the 1px line to the
    sheet. Inside the bar the "inverse" tokens mean "on the masthead" (at night --ink-inverse is the dark ink of the paper-coloured primary,
    which would vanish here), muted text is --on-accent-muted and the current place is --ink-inverse with a 2px underline. */
-.shell-tabs,
+.shell-masthead,
+.mhead,
 .top {
   --ink-inverse: var(--on-masthead);
   --accent-border: var(--masthead-rule);
@@ -65,47 +66,25 @@
 
 /* The macOS desktop app hides its title bar: the masthead is the title bar, and the traffic lights sit at its left.
    The bar drags the window; everything you can press does not. */
-html[data-desktop-platform="darwin"] .shell-tabs,
+html[data-desktop-platform="darwin"] .shell-masthead,
 html[data-desktop-platform="darwin"] .top {
   padding-left: max(var(--frame-pad), 84px);
 }
 
-html[data-desktop-platform="darwin"] .shell-tabs,
+html[data-desktop-platform="darwin"] .mhead {
+  padding-left: 84px;
+}
+
+html[data-desktop-platform="darwin"] .shell-masthead,
+html[data-desktop-platform="darwin"] .mhead,
 html[data-desktop-platform="darwin"] .top {
   -webkit-app-region: drag;
 }
 
-/* In the app the bar is the window's top edge, so it stays put like the editor's: a scrolled list passes under it and never
-   reaches the traffic lights or the window edge above the bar. */
-html[data-desktop-platform] .shell-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 8;
-}
-
-html[data-desktop-platform] .shell-tabs :is(a, button, input, select, textarea, [role="button"]),
+html[data-desktop-platform] :is(.shell-masthead, .mhead) :is(a, button, input, select, textarea, [role="button"]),
 html[data-desktop-platform] .top :is(a, button, input, select, textarea, [role="button"]),
 html[data-desktop-platform] .top :is(.mobile-editor-menu, .judgments-pop, .diff-legend-popover, .save-notice, [role="menu"], [role="dialog"]) {
   -webkit-app-region: no-drag;
-}
-
-.shell-tabs {
-  position: relative;
-  align-items: stretch;
-  gap: var(--space-6);
-}
-
-/* The current tab's underline glides from tab to tab once it has been measured; until then the tab draws its own. */
-.shell-indicator {
-  background: var(--ink-inverse);
-}
-
-.shell-tabs.has-indicator a[aria-current="page"] {
-  box-shadow: none;
-}
-
-.shell-tabs a {
-  transition: color var(--dur-fast) var(--ease-out);
 }
 
 .masthead-brand {
@@ -116,17 +95,14 @@ html[data-desktop-platform] .top :is(.mobile-editor-menu, .judgments-pop, .diff-
   text-decoration: none;
 }
 
-.shell-tabs .masthead-brand {
-  margin-right: var(--space-5);
-}
-
 .masthead-brand-emblem {
   display: none;
   flex: none;
 }
 
 a.masthead-brand:focus-visible,
-.shell-tabs a:focus-visible,
+.mhead a:focus-visible,
+.mhead button:focus-visible,
 .top .doc-title:focus-visible,
 .top .mobile-menu-trigger:focus-visible {
   outline: var(--focus-ring-inverse);
@@ -148,52 +124,377 @@ a.masthead-brand:focus-visible {
   outline-offset: var(--focus-offset);
 }
 
-.shell-tabs a {
+/* The sidebar frame (Figma IA-1 to IA-4): the masthead stays at the top of the window, and under it a 232px sunken sidebar with a
+   1px rule (never a shadow) sits beside the paper pane that holds the one view it picked. */
+.shell-masthead {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  justify-content: space-between;
+  gap: var(--space-4);
+  /* The wordmark lines up with the sidebar's items and the load time with the window's right edge, not the old centred frame. */
+  padding: 0 var(--space-5);
+}
+
+html[data-desktop-platform="darwin"] header.shell-masthead {
+  padding-left: 84px;
+}
+
+.shell-synced {
+  color: var(--on-accent-muted);
+  font: var(--text-xs)/1 var(--font-sans);
+  white-space: nowrap;
+}
+
+.shell-frame {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  align-items: start;
+  min-height: calc(100dvh - 60px);
+}
+
+.side {
+  position: sticky;
+  top: 60px;
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 60px);
+  padding: var(--space-5) var(--space-3) var(--space-3);
+  overflow-y: auto;
+  background: var(--sunken);
+  border-right: 1px solid var(--border);
+  font: var(--text-sm)/1.4 var(--font-sans);
+  color: var(--ink);
+}
+
+.side ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.side-group {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.side-groups ul + .side-group {
+  margin-top: var(--space-5);
+}
+
+.side-item {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  color: var(--on-accent-muted);
+  min-height: 36px;
+  margin: 2px 0;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
   text-decoration: none;
-  font: var(--text-sm) var(--font-sans);
-  white-space: nowrap;
-  box-shadow: inset 0 -2px 0 transparent;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-.shell-tabs a.masthead-brand {
-  color: var(--ink-inverse);
-  box-shadow: none;
+.side-item:hover {
+  background: var(--accent-wash);
 }
 
-.shell-tabs a:hover {
-  color: var(--ink-inverse);
-}
-
-.shell-tabs a[aria-current="page"] {
-  color: var(--ink-inverse);
+.side-item[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--ink-strong);
   font-weight: 500;
-  box-shadow: inset 0 -2px 0 var(--ink-inverse);
 }
 
-/* Settings: the gear link sits at the right end. */
-.shell-tabs a.shell-settings {
-  margin-left: auto;
+.side-item:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.side-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-count {
+  flex: none;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+/* The selected item's count reads in --ink: --ink-muted on --accent-soft falls short at night (APCA -59.1). */
+.side-item[aria-current="page"] .side-count {
+  color: var(--ink);
+}
+
+.side-badge {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-wash);
+  color: var(--accent-text);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+}
+
+.side-item.is-quiet {
+  color: var(--ink-muted);
+}
+
+.side-item.is-quiet[aria-current="page"] {
+  color: var(--ink-strong);
 }
 
 .shell-gear {
   flex: none;
 }
 
-.shell-count {
-  color: var(--on-accent-muted);
-  font-size: var(--text-xs);
-  font-weight: 400;
+.side-foot {
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
 }
 
-/* A tab and its Bodoni count share one baseline, and the row stays centred in the masthead. */
-.shell-tabs a:has(> .shell-count) {
-  flex-wrap: wrap;
-  align-content: center;
-  align-items: baseline;
+.side-find {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3) 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.side-find kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font: var(--text-xs)/1 var(--font-mono);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .side-find {
+    display: none;
+  }
+}
+
+.shell-main {
+  min-width: 0;
+  background: var(--paper);
+}
+
+/* Under 1024px (820 and 390 alike, Figma IA-6 and IA-7): a 56px obsidian header with the menu, the view and its count, and the
+   candidates waiting; the sidebar opens from the menu as a drawer. */
+.mhead {
+  display: none;
+}
+
+.drawer,
+.drawer-scrim {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .shell-masthead,
+  .shell-frame > .side {
+    display: none;
+  }
+
+  .shell-frame {
+    display: block;
+    min-height: calc(100dvh - 56px);
+  }
+
+  .mhead {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+    display: flex;
+    height: 56px;
+    padding: 0 var(--space-4) 0 var(--space-2);
+    gap: var(--space-2);
+  }
+
+  .mhead-menu {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink-inverse);
+    cursor: pointer;
+  }
+
+  .mhead-title {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    color: var(--ink-inverse);
+    font: 500 var(--text-base)/1.3 var(--font-sans);
+  }
+
+  .mhead-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mhead-count {
+    flex: none;
+    color: var(--on-accent-muted);
+    font-size: var(--text-base);
+    font-weight: 400;
+  }
+
+  .mhead-pending {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex: none;
+    min-height: 44px;
+    color: var(--on-accent-muted);
+    font: var(--text-xs)/1 var(--font-sans);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .mhead-pending:hover {
+    color: var(--ink-inverse);
+  }
+
+  .mhead-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-mark);
+  }
+
+  .drawer-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: var(--scrim);
+    animation: drawer-fade var(--dur-fast) var(--ease-out);
+  }
+
+  .drawer {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 41;
+    display: flex;
+    flex-direction: column;
+    width: min(304px, calc(100vw - 56px));
+    background: var(--surface);
+    box-shadow: var(--shadow-md);
+    animation: drawer-in var(--dur-mid) var(--ease-out);
+  }
+
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 56px;
+    padding: 0 var(--space-2) 0 var(--space-5);
+    color: var(--ink-strong);
+  }
+
+  .drawer-head .masthead-brand {
+    min-height: 44px;
+    color: var(--ink-strong);
+  }
+
+  .drawer-close {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+  }
+
+  .drawer-close:focus-visible,
+  .drawer a.masthead-brand:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: -4px;
+  }
+
+  .side.is-drawer {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    padding-top: var(--space-4);
+    background: var(--surface);
+    border-right: 0;
+  }
+
+  .side.is-drawer .side-item {
+    min-height: 44px;
+  }
+
+  html[data-desktop-platform="darwin"] .drawer-head {
+    padding-top: 28px;
+    height: 84px;
+  }
+}
+
+@keyframes drawer-in {
+  from { translate: -24px 0; opacity: 0; }
+}
+
+@keyframes drawer-fade {
+  from { opacity: 0; }
+}
+
+/* The editor's way back to the view it was opened from: quiet paper-on-obsidian text beside the wordmark. */
+.top .masthead-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  min-height: 44px;
+  color: var(--on-accent-muted);
+  font: var(--text-sm)/1 var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.top .masthead-back:hover {
+  color: var(--ink-inverse);
+}
+
+.top .masthead-back:focus-visible {
+  outline: var(--focus-ring-inverse);
+  outline-offset: -4px;
+}
+
+@media (max-width: 760px) {
+  .top .masthead-back-label {
+    display: none;
+  }
 }
 
 /* Editor masthead: the [B]ragi wordmark (back to the list; the emblem alone on narrow screens), a hairline, the title and medium
@@ -701,62 +1002,6 @@ a.masthead-brand:focus-visible {
 @media (min-width: 761px) {
   .actions {
     display: none;
-  }
-}
-
-/* Phones (Figma A-1b): the name and Settings on row one, the two tabs equally wide on row two. No fixed bar covers the page. */
-@media (max-width: 640px) {
-  .shell-tabs {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: 48px 48px;
-    gap: 0;
-    height: auto;
-    padding: 0 var(--space-4);
-  }
-
-  .shell-tabs .masthead-brand {
-    grid-column: 1;
-    grid-row: 1;
-    margin-right: 0;
-    align-self: center;
-  }
-
-  .shell-tabs a.shell-settings {
-    grid-column: 2;
-    grid-row: 1;
-    justify-self: end;
-    align-self: center;
-    margin-left: 0;
-    min-height: 44px;
-    box-shadow: none;
-  }
-
-  .shell-tabs a.shell-settings[aria-current="page"] {
-    box-shadow: none;
-  }
-
-  .shell-tabs:has(.shell-settings[aria-current="page"]) > .shell-indicator {
-    opacity: 0;
-  }
-
-  .shell-tabs a.shell-tab-drafts,
-  .shell-tabs a.shell-tab-ledger {
-    grid-row: 2;
-    justify-content: center;
-  }
-
-  .shell-tabs a.shell-tab-drafts {
-    grid-column: 1;
-  }
-
-  .shell-tabs a.shell-tab-ledger {
-    grid-column: 2;
-  }
-
-  /* Without the Judgments tab the list tab takes the whole row. */
-  .shell-tabs a.shell-tab-drafts:has(+ .shell-settings) {
-    grid-column: 1 / -1;
   }
 }
 

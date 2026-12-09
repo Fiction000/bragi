@@ -46,7 +46,7 @@ test('a search left on when the last live draft is archived keeps its box and it
   origin = `http://127.0.0.1:${server.address().port}`;
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(origin);
+  await page.goto(`${origin}/#/all`);
   const find = page.getByRole('searchbox', { name: '記事を探す' });
   await find.fill('live-one');
   await expect(page.locator('.q-row')).toHaveCount(1);
@@ -55,7 +55,6 @@ test('a search left on when the last live draft is archived keeps its box and it
   await expect(find).toHaveValue('live-one');
   await page.getByRole('button', { name: '絞り込みを戻す' }).click();
   await expect(find).toHaveValue('');
-  await page.getByRole('button', { name: /公開済み/ }).first().click();
   await expect(page.locator('[data-section="published"] .q-row')).toHaveCount(9);
 });
 

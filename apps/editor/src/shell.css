@@ -103,12 +103,13 @@ html[data-desktop-platform] .top :is(.mobile-editor-menu, .judgments-pop, .diff-
 a.masthead-brand:focus-visible,
 .mhead a:focus-visible,
 .mhead button:focus-visible,
-.top .doc-title:focus-visible,
-.top .mobile-menu-trigger:focus-visible {
+.top .doc-title:focus-visible {
   outline: var(--focus-ring-inverse);
   outline-offset: -4px;
 }
 
+.top .source-toggle:focus-visible,
+.top .mobile-menu-trigger:focus-visible,
 .top .diff-legend-trigger:focus-visible,
 .top .judgments-chip:focus-visible {
   outline: var(--focus-ring-inverse);
@@ -583,6 +584,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 
 .top .masthead-right {
   justify-content: flex-end;
+  gap: var(--space-1);
   min-width: max-content;
 }
 
@@ -614,79 +616,113 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   white-space: nowrap;
 }
 
+/* The bar reads in three tiers, so it never looks like a row of equal boxes.
+   1. The save status is quiet text with no surface, set apart from the controls by a hairline.
+   2. Secondary controls (変更 N か所, the judgments chip, 原文, ⋯) share one shape: 32px, --radius-md, 12px/500, a faint paper tint
+      and no outline. Hover lifts the tint and lights the top edge; on (原文 open, a menu open) is a deeper tint, never a border.
+   3. 直し終えた is the one paper surface, with a hairline top light, so the eye lands there. */
 .top .save-state {
-  margin-left: 0;
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
   flex: none;
-  color: var(--on-accent-muted);
+  margin: 0 var(--space-2) 0 0;
+  padding-right: var(--space-4);
+  border-right: 1px solid var(--masthead-rule);
+  min-height: 16px;
+  color: var(--bar-quiet);
+  font: 400 var(--text-xs)/1 var(--font-sans);
+  letter-spacing: 0.02em;
   white-space: nowrap;
-  font-size: var(--text-xs);
 }
 
-.top .mobile-menu-trigger {
+.top :is(.diff-legend-trigger, .judgments-chip, .source-toggle, .mobile-menu-trigger) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-2);
   flex: none;
-  width: 44px;
-  height: 44px;
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 var(--space-3);
   border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-inverse);
-  font: var(--text-lg)/1 var(--font-sans);
+  border-radius: var(--radius-md);
+  background: var(--bar-tint);
+  box-shadow: none;
+  color: var(--bar-text);
+  font: 500 var(--text-xs)/1 var(--font-sans);
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
 
-.top .mobile-menu-trigger:hover {
-  background: var(--accent-hover);
+.top .mobile-menu-trigger {
+  width: 32px;
+  padding: 0;
+  background: transparent;
+  font: 500 var(--text-base)/1 var(--font-sans);
+  letter-spacing: 0.08em;
 }
 
-/* The primary on obsidian is paper: the one light button in the bar. */
+.top :is(.diff-legend-trigger, .judgments-chip, .source-toggle, .mobile-menu-trigger):hover:not(:disabled, [aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--bar-tint-hover);
+  box-shadow: inset 0 1px 0 var(--bar-edge);
+  color: var(--on-masthead);
+}
+
+.top :is(.diff-legend-trigger, .judgments-chip, .source-toggle, .mobile-menu-trigger):is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--bar-tint-on);
+  box-shadow: inset 0 1px 0 var(--bar-edge);
+  color: var(--on-masthead);
+}
+
+.top :is(.diff-legend-trigger, .judgments-chip, .source-toggle, .mobile-menu-trigger):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The count carries the brass of the margin mark it explains. */
+.top .diff-legend-trigger::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--bar-brass);
+}
+
+/* The primary on obsidian is paper: the one light surface in the bar. */
 .top .finish-primary {
   flex: none;
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
+  margin-left: var(--space-3);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
   background: var(--ink-inverse);
-  border-color: var(--ink-inverse);
+  box-shadow: var(--bar-primary-lift);
   color: var(--masthead);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+  letter-spacing: 0.04em;
+  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
 }
 
 .top .finish-primary:hover:not(:disabled) {
-  background: var(--on-accent-muted);
-  border-color: var(--on-accent-muted);
+  background: var(--bar-primary-hover);
 }
 
-.top .mobile-menu-trigger[aria-expanded="true"] {
-  background: var(--accent-hover);
+.top .finish-primary:active:not(:disabled) {
+  box-shadow: none;
 }
 
-.top .source-toggle {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  min-height: 30px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--accent-border);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--on-accent-muted);
-  font: var(--text-xs) var(--font-sans);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.top .source-toggle:hover:not(:disabled) {
-  color: var(--ink-inverse);
-  background: var(--accent-hover);
-}
-
-.top .source-toggle[aria-pressed="true"] {
-  border-color: var(--on-accent-muted);
-  background: var(--accent-hover);
-  color: var(--ink-inverse);
-}
-
-.top .source-toggle:focus-visible {
-  outline: var(--focus-ring-inverse);
-  outline-offset: var(--focus-offset);
+.top .finish-primary:disabled {
+  box-shadow: none;
 }
 
 /* Menu (Figma D-5): 340 wide, version on top, a rule, then 40px rows (44 on touch). */
@@ -1113,13 +1149,32 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     display: none;
   }
 
+  /* A phone: no room for the hairline, and every control grows to 36px for the thumb. */
   .top .save-state {
-    margin-left: 0;
-    font-size: var(--text-xs);
+    margin-right: 0;
+    padding-right: 0;
+    border-right: 0;
+  }
+
+  .top :is(.diff-legend-trigger, .judgments-chip, .finish-primary) {
+    height: 36px;
+    min-height: 36px;
+  }
+
+  .top .diff-legend-trigger {
+    gap: var(--space-1);
+    padding: 0 6px;
+  }
+
+  /* The menu keeps a 44px touch target; it has no surface at rest, so the larger box does not show. */
+  .top .mobile-menu-trigger {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
   }
 
   .top .finish-primary {
-    min-height: 36px;
+    margin-left: 0;
     padding: 0 var(--space-3);
   }
 
@@ -1641,26 +1696,6 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   align-items: center;
 }
 
-.top .diff-legend-trigger {
-  flex: none;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--accent-border);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--on-accent-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.top .diff-legend-trigger:hover,
-.top .diff-legend-trigger[aria-expanded="true"] {
-  color: var(--ink-inverse);
-  border-color: var(--on-accent-muted);
-  background: var(--accent-hover);
-}
-
 .top .diff-legend-popover {
   position: absolute;
   z-index: 10;
@@ -1843,11 +1878,6 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 @media (max-width: 760px) {
-  .top .diff-legend-trigger {
-    padding: var(--space-1) var(--space-2);
-    font-size: var(--text-xs);
-  }
-
   .top .diff-legend-popover {
     left: var(--space-3);
     right: var(--space-3);

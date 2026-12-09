@@ -205,3 +205,47 @@ test('片付けたもの: eight put away and two out still get the search and th
   await expect(page.getByRole('heading', { level: 1, name: /書いている\s*2/ })).toBeVisible();
   await expect(page.locator('.dash-tools')).toHaveCount(0);
 });
+
+test('a new-draft dialog left by the back button does not open again on its own when the list comes back', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const dialog = page.locator('dialog.draft-dialog[open]');
+  await page.goto(`${origin}/#/settings`);
+  await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
+  await side(page).locator('.side-item[data-view="mine"]').click();
+  await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
+  await side(page).getByRole('button', { name: '新しく書く' }).click();
+  await expect(dialog).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await page.goForward();
+  await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
+  await page.waitForTimeout(400);
+  await expect(dialog, 'the press before leaving is over').toHaveCount(0);
+});
+
+test('新しく書く waits for the list: off while it cannot be read, and a press then does not open the dialog after a retry', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const dialog = page.locator('dialog.draft-dialog[open]');
+  const { drafts } = await (await fetch(`${origin}/api/dashboard`)).json();
+  let failing = false;
+  await page.route('**/api/dashboard', route => (failing ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' }) : route.continue()));
+  // An article opened by its address: the shell reads the list's summary, then the list itself is read on the way back.
+  await page.goto(`${origin}/r/${drafts[0].editorRuns[0].key}/`);
+  await expect(page.locator('a.masthead-back')).toHaveText(/書いている/);
+  failing = true;
+  await page.locator('a.masthead-back').click();
+  await expect(page.locator('.shell-main .load-error')).toBeVisible();
+  const create = side(page).getByRole('button', { name: '新しく書く' });
+  await expect(create).toBeVisible();
+  await expect(create).toBeDisabled();
+  await create.evaluate(b => (b as HTMLButtonElement).click());
+  failing = false;
+  await page.locator('.shell-main .load-error').getByRole('button', { name: 'もう一度読む' }).click();
+  await expect(page.locator('.q-row').first()).toBeVisible();
+  await page.waitForTimeout(400);
+  await expect(dialog, 'nothing was pressed while the list was missing').toHaveCount(0);
+  await expect(create).toBeEnabled();
+  await create.click();
+  await expect(dialog).toBeVisible();
+});

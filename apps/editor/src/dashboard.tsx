@@ -61,7 +61,7 @@ const SECTION: Record<QueueId, { cms: string; plain: string }> = {
 // put away) or all of the live ones under small headings. It stays mounted while another view or an article is on screen, so each
 // view keeps its own search, its pages and (in main.tsx) its scroll; `view` is null while it is hidden behind another view.
 // `creating`: the sidebar's New draft was pressed; the new-draft dialog opens over this list, and `onCreateClose` hears it close.
-export default function Dashboard({ view, editor = false, onOpen, onSummary, onFindAll, onRescope, activityLog = false, creating = false, onCreateClose }: { view: ListView | null; editor?: boolean; onOpen?: (path: string) => void; onSummary?: (summary: DraftsSummary) => void; onFindAll?: () => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean; creating?: boolean; onCreateClose?: () => void }) {
+export default function Dashboard({ view, editor = false, onOpen, onSummary, onFindAll, onRescope, activityLog = false, creating = false, onCreateClose, onCreatable }: { view: ListView | null; editor?: boolean; onOpen?: (path: string) => void; onSummary?: (summary: DraftsSummary) => void; onFindAll?: () => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean; creating?: boolean; onCreateClose?: () => void; onCreatable?: (ready: boolean) => void }) {
   const active = view !== null && !editor;
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
@@ -177,6 +177,9 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKey); };
   }, [openMenuSlug]);
   useEffect(() => { if (scan) onSummary?.({ plain: Boolean(scan.plain), author: authorOf(scan.author), counts: queueCounts(scan.drafts), scannedAt: scan.scannedAt, git: scan.scope?.kind === 'github' ? scan.scope.git ?? null : null }); }, [scan, onSummary]);
+  // New draft can be pressed once the list has been read and nothing is in flight; a list that goes away takes that back.
+  useEffect(() => { onCreatable?.(Boolean(scan) && !busy); }, [scan, busy, onCreatable]);
+  useEffect(() => () => onCreatable?.(false), [onCreatable]);
   // A press of New draft clears the last notice, as the dialog's own button did.
   useEffect(() => { if (creating) { setActionError(''); setLifecycleNotice(''); } }, [creating]);
   const heading = viewLabel(shownView, scan && { plain: Boolean(scan.plain), author: authorOf(scan.author) });

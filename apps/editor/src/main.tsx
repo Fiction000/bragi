@@ -172,9 +172,15 @@ function Root() {
   }, []);
   const findAll = useCallback(() => go(hashOf('all')), [go]);
   // New draft opens the new-draft dialog over the list, so from another view it first goes to the writing view.
+  // The list says whether it can take a new draft now (read, and not busy); until then the button is off.
   const [creating, setCreating] = useState(false);
+  const [canCreate, setCanCreate] = useState(false);
   const newDraft = useCallback(() => { if (!isListView(here.current.view)) go(hashOf('mine')); setCreating(true); }, [go]);
   const createClosed = useCallback(() => setCreating(false), []);
+  // A press ends when the list goes away under its dialog (another view, an article) or can no longer take it, so it never
+  // opens again by itself later.
+  const listOnScreen = isListView(view) && !editorRoute;
+  useEffect(() => { if (!listOnScreen || !canCreate) setCreating(false); }, [listOnScreen, canCreate]);
   const onSummary = useCallback((s: DraftsSummary) => setDrafts(s), []);
   const backToList = () => navigateWith(`/${hashOf(backView)}`, 'back');
   updateApiBase(pathname);
@@ -187,7 +193,7 @@ function Root() {
   const list = isListView(view) ? view : null;
   const other = !editorRoute && dashboard;
   const content = <>
-    {dashboard && dashboardOpened && <div className="shell-list" style={list && !editorRoute ? undefined : { display: 'none' }}><Dashboard key={refresh} view={list} editor={editorRoute} onOpen={navigateWith} onSummary={onSummary} onFindAll={findAll} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} creating={creating} onCreateClose={createClosed} /></div>}
+    {dashboard && dashboardOpened && <div className="shell-list" style={list && !editorRoute ? undefined : { display: 'none' }}><Dashboard key={refresh} view={list} editor={editorRoute} onOpen={navigateWith} onSummary={onSummary} onFindAll={findAll} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} creating={creating} onCreateClose={createClosed} onCreatable={setCanCreate} /></div>}
     {other && view === 'proposals' && <CandidateQueue onPending={onPending} onLedger={() => go(hashOf('ledger'))} />}
     {/* #/ledger/examples is the same view opened on its examples; switching there only rewrites the address. */}
     {other && (view === 'ledger' || view === 'examples') && <Ledger onChanged={refreshCounts} view={view === 'examples' ? 'examples' : 'rules'} onView={v => { const hash = hashOf(v === 'examples' ? 'examples' : 'ledger'); history.replaceState(history.state, '', hash); setPage(hash); }} />}
@@ -195,7 +201,7 @@ function Root() {
     {other && view === 'settings' && <Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onRelocate={canRescope ? () => setRelocating(true) : undefined} onLang={() => setLangTick(n => n + 1)} />}
   </>;
   return <>
-    {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} go={go} onNew={newDraft} switchable={canRescope} hidden={editorRoute}>{content}</Shell> : content}
+    {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} go={go} onNew={newDraft} canNew={canCreate} switchable={canRescope} hidden={editorRoute}>{content}</Shell> : content}
     {editorRoute && <App key={pathname} onBack={backToList} backLabel={showShell ? viewLabel(backView, drafts) : undefined} backHref={`/${hashOf(backView)}`} onOpen={navigateWith} onLedger={ledgerOn ? () => go('#/ledger') : undefined} onExamples={ledgerOn ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} />}
   </>;
 }

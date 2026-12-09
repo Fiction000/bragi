@@ -204,13 +204,18 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
 }
 
-.side-new:hover {
+.side-new:hover:not(:disabled) {
   border-color: var(--accent-hover);
   background: var(--accent-hover);
 }
 
-.side-new:active {
+.side-new:active:not(:disabled) {
   scale: 0.98;
+}
+
+.side-new:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .side-new:focus-visible {
@@ -225,7 +230,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   color: var(--ink-strong);
 }
 
-.shell:has(.shell-main :is(.dash-orient-open, .btn-primary, dialog[open])) .side-new:hover {
+.shell:has(.shell-main :is(.dash-orient-open, .btn-primary, dialog[open])) .side-new:hover:not(:disabled) {
   background: var(--accent-wash);
 }
 

@@ -130,43 +130,6 @@
   min-width: 0;
 }
 
-.dash button.dash-new-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  min-height: 36px;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--ink-strong);
-  font: 500 var(--text-sm)/1 var(--font-sans);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
-}
-
-.dash button.dash-new-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--ink-inverse);
-}
-
-.dash button.dash-new-btn:active:not(:disabled) {
-  scale: 0.98;
-}
-
-.dash button.dash-new-btn:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
-
-.dash button.dash-new-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 .dash .dash-head h1 {
   margin: 0;
 }
@@ -1683,10 +1646,6 @@
   .dash-head-right {
     width: 100%;
     justify-content: space-between;
-  }
-
-  .dash button.dash-new-btn {
-    min-height: 40px;
   }
 
   .q-row {

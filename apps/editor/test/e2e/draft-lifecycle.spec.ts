@@ -325,7 +325,15 @@ test('responsive layout and themes: zero overflow and zero console errors across
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto(origin);
       await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
-      await expect(page.getByRole('button', { name: '新しく書く' })).toBeVisible();
+      // 新しく書く heads the sidebar; under 1024px the sidebar is the drawer behind the menu button.
+      const newButton = async () => {
+        if (vp.width < 1024) await page.locator('.mhead-menu').click();
+        return page.getByRole('button', { name: '新しく書く' });
+      };
+      await expect(await newButton()).toBeVisible();
+      await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
+      await expectNoHorizontalOverflow(page, vp.width, vp.width < 1024 ? '#side-drawer' : '.shell-frame > nav.side');
+      if (vp.width < 1024) await page.keyboard.press('Escape');
       await expectNoHorizontalOverflow(page, vp.width, '.dash');
       await capture(page, `dash-${scheme}-${vp.name}.png`);
 
@@ -339,7 +347,7 @@ test('responsive layout and themes: zero overflow and zero console errors across
       await page.keyboard.press('Escape');
 
       // Open Create dialog and verify no overflow
-      await page.getByRole('button', { name: '新しく書く' }).click();
+      await (await newButton()).click();
       await expect(page.locator('dialog.draft-dialog[open]')).toBeVisible();
       await expectNoHorizontalOverflow(page, vp.width, 'dialog.draft-dialog[open]');
       if (vp.name === '1440x900' || vp.name === '390x844') {

@@ -1,6 +1,7 @@
 // The views the sidebar switches between, the address each one owns, and which queues of the drafts list each one draws.
 // One table, so the sidebar, the hash router, the list and the editor's way back all read the same names.
 import { t, type MessageKey } from './i18n';
+import type { GitState } from './workspaces';
 
 /** A queue is where an article stands; every article is in exactly one. */
 export type QueueId = 'author' | 'agents' | 'rest' | 'published' | 'archived';
@@ -8,8 +9,8 @@ export type QueueId = 'author' | 'agents' | 'rest' | 'published' | 'archived';
 export type ListView = 'mine' | 'agents' | 'others' | 'finished' | 'published' | 'all' | 'archived';
 export type View = ListView | 'proposals' | 'ledger' | 'examples' | 'settings';
 export type QueueCounts = Record<QueueId, number>;
-/** What the sidebar needs to know about the drafts list: its kind, its counts, and when it was read. */
-export type DraftsSummary = { plain: boolean; author: string; counts: QueueCounts; scannedAt?: string };
+/** What the sidebar needs to know about the drafts list: its kind, its counts, when it was read, and a clone's branch. */
+export type DraftsSummary = { plain: boolean; author: string; counts: QueueCounts; scannedAt?: string; git?: GitState | null };
 
 const HASH: Record<View, string> = {
   mine: '#/', agents: '#/agents', others: '#/others', finished: '#/finished', published: '#/published', all: '#/all', archived: '#/archived',

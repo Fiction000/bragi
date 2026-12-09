@@ -1,6 +1,6 @@
 // Recent places in the desktop app: an Obsidian vault and a git clone with a (local, bare) remote, one press apart. The server
 // runs in this process with a temporary home and a stand-in `claude`; nothing here reads or writes the real settings.
-//   - with one place the list keeps its one quiet line; with two, the places sit above the list and in Settings,
+//   - the place heads the sidebar (under 1024px, the drawer): one place by its name, two or more as a switch, and in Settings,
 //   - switching starts the page over: the article at the same address is the new place's, and undo has nothing of the old one,
 //   - the clone shows its branch, and a count only once finishing has made a commit that was not sent,
 //   - no screen shows where a folder is, and a place that is gone can be taken off the list.
@@ -80,8 +80,11 @@ function consoleErrors(page: Page) {
   return errors;
 }
 
+// The place heads the sidebar, or under 1024px the drawer; only the one on screen is meant.
+const placeBar = (page: Page) => page.locator('[data-testid="workspace-bar"]:visible');
+
 async function switchTo(page: Page, name: string) {
-  const bar = page.getByTestId('workspace-bar');
+  const bar = placeBar(page);
   await bar.locator('.ws-toggle').click();
   await page.evaluate(() => { (window as any).beforeSwitch = true; });
   await bar.locator(`li[data-workspace="${name}"] .ws-open`).click();
@@ -110,15 +113,16 @@ test('two places, one press apart: nothing of one reaches the other, and the clo
   await start();
   const errors = consoleErrors(page);
 
-  // One place: no switcher, the one line as before.
+  // One place: its name and kind at the head of the sidebar, no switch, and the one line below the list as before.
   await page.goto(`${origin}/`);
   await expect(page.locator('.dash-scope')).toBeVisible();
-  await expect(page.getByTestId('workspace-bar')).toHaveCount(0);
+  await expect(placeBar(page).locator('.ws-here .ws-name')).toHaveText('ノート');
+  await expect(placeBar(page).locator('.ws-toggle')).toHaveCount(0);
   await expect(page.getByTestId('git-state')).toHaveCount(0);
 
   await rememberBoth();
   await page.reload();
-  await expect(page.getByTestId('workspace-bar').locator('.ws-toggle .ws-name')).toHaveText('ノート');
+  await expect(placeBar(page).locator('.ws-toggle .ws-name')).toHaveText('ノート');
   await expect(page.getByTestId('git-state'), 'a vault says nothing about git').toHaveCount(0);
 
   // An edit in the vault, then over to the clone.
@@ -153,7 +157,7 @@ test('two places, one press apart: nothing of one reaches the other, and the clo
   await expect(where.locator('li[data-current]')).toHaveAttribute('data-workspace', 'blog');
   await where.locator('li[data-workspace="ノート"] .ws-open').click();
   await expect(page).toHaveURL(`${origin}/`);
-  await expect(page.getByTestId('workspace-bar').locator('.ws-toggle .ws-name')).toHaveText('ノート');
+  await expect(placeBar(page).locator('.ws-toggle .ws-name')).toHaveText('ノート');
   const back = await openArticle(page, 'ノートの記事');
   await expect(back).toContainText('ノートで足した。');
   await back.click();
@@ -163,22 +167,25 @@ test('two places, one press apart: nothing of one reaches the other, and the clo
   expect(errors).toEqual([]);
 });
 
-test('a clone as the only place: no switcher, and the branch sits in the one line below the list', async ({ page }) => {
+test('a clone as the only place: no switch, and its branch heads the sidebar instead of the line below the list', async ({ page }) => {
   await start();
   expect((await api('/api/setup/location', { folder: blog, scope: { kind: 'github', folders: ['posts'] } })).status).toBe(200);
   const { workspaces } = await (await fetch(`${origin}/api/workspaces`)).json();
   expect((await api('/api/workspaces/remove', { id: workspaces[1].id })).status).toBe(200);
   await page.goto(`${origin}/`);
-  await expect(page.locator('.dash-scope .git-branch')).toContainText('main');
-  await expect(page.locator('.dash-scope .git-ahead')).toHaveCount(0);
-  await expect(page.getByTestId('workspace-bar')).toHaveCount(0);
+  await expect(page.locator('nav.side .git-branch').first()).toContainText('main');
+  await expect(page.locator('nav.side .git-ahead')).toHaveCount(0);
+  await expect(page.locator('.dash-scope')).toBeVisible();
+  await expect(page.locator('.dash-scope .git-state')).toHaveCount(0);
+  await expect(placeBar(page).locator('.ws-here .ws-name')).toHaveText('blog');
+  await expect(placeBar(page).locator('.ws-toggle')).toHaveCount(0);
 });
 
 test('a place that went away says so, is not opened, and can be taken off the list', async ({ page }) => {
   await start();
   await rememberBoth();
   await page.goto(`${origin}/`);
-  const bar = page.getByTestId('workspace-bar');
+  const bar = placeBar(page);
   await bar.locator('.ws-toggle').click();
   // Gone between the list being read and the press: the reason is said, and the row turns into a missing one.
   await rename(blog, `${blog}-moved`);
@@ -189,7 +196,8 @@ test('a place that went away says so, is not opened, and can be taken off the li
   await expect(row).toContainText(d['workspace.missing']);
   await expect(row.locator('.ws-open')).toHaveCount(0);
   await row.getByRole('button', { name: d['workspace.removeAria'].replace('{name}', 'blog') }).click();
-  await expect(bar).toHaveCount(0);
+  await expect(bar.locator('.ws-toggle'), 'one place left: its name, no switch').toHaveCount(0);
+  await expect(bar.locator('.ws-here .ws-name')).toHaveText('ノート');
   expect(await readFile(path.join(`${blog}-moved`, 'posts', 'same.md'), 'utf8')).toContain('ブログの本文です。');
 });
 
@@ -232,8 +240,9 @@ test('the places at 1440, 820 and 390, light and dark: nothing overflows, no pat
     await page.goto('about:blank');
     await page.goto(`${origin}/`);
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    const bar = page.getByTestId('workspace-bar');
-    await expect(bar.locator('.git-ahead')).toHaveText(d['git.unpushed'].replace('{n}', '2'));
+    if (width < 1024) await page.locator('.mhead-menu').click();
+    const bar = placeBar(page);
+    await expect(page.locator('[data-testid="git-state"]:visible .git-ahead')).toHaveText(d['git.unpushed'].replace('{n}', '2'));
     await check(`1-list-${theme}-${width}`);
     await bar.locator('.ws-toggle').click();
     await expect(bar.locator('li')).toHaveCount(3);
@@ -244,8 +253,9 @@ test('the places at 1440, 820 and 390, light and dark: nothing overflows, no pat
   }
   // English wording of the same screen.
   await page.goto(`${origin}/?lang=en`);
-  await expect(page.getByTestId('workspace-bar').locator('.git-ahead')).toHaveText('2 unpushed');
-  await page.getByTestId('workspace-bar').locator('.ws-toggle').click();
+  await page.locator('.mhead-menu').click();
+  await expect(page.locator('[data-testid="git-state"]:visible .git-ahead')).toHaveText('2 unpushed');
+  await placeBar(page).locator('.ws-toggle').click();
   await check('4-list-open-en-390');
   expect(errors).toEqual([]);
 });

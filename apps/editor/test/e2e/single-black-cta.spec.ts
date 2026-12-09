@@ -1,6 +1,6 @@
 // Brand Book 1 & 4 + Design Polish PR 5 (P1-8, P1-27, P1-31, P1-32, P2-8):
 // Obsidian black (`background: var(--accent)`) is reserved for at most ONE primary action per screen
-// (and ZERO on Settings, which has no primary CTA). Segmented controls across Dashboard, Finish,
+// (Settings has no primary CTA of its own; in a plain folder the one black is the sidebar's 新しく書く). Segmented controls across Dashboard, Finish,
 // Ledger (add example), and Settings share the 2px-radius flat track with a 1px ink-bordered
 // selected tile instead of black fills or 999px pills.
 import { test, expect, type Page } from '@playwright/test';
@@ -238,18 +238,21 @@ for (const scheme of ['light', 'dark'] as const) {
 
         const { hits } = await visibleAccentElements(page);
         expect(hits.length, `Dashboard (${scheme} ${vp.width}) visible --accent elements: ${JSON.stringify(hits)}`).toBeLessThanOrEqual(1);
-        if (hits.length === 1) expect(hits[0].selector).toContain('dash-orient-open');
+        // The one black is the first-step card's button while it is open, and otherwise the plain sidebar's 新しく書く.
+        const orientShown = await page.locator('.dash-orient-open').isVisible();
+        if (hits.length === 1) expect(hits[0].selector).toContain(orientShown ? 'dash-orient-open' : 'side-new');
         await noOverflow(page, `dashboard ${scheme} ${vp.width}`);
         // The list carries no candidates band any more.
         await expect(page.locator('.cand-row')).toHaveCount(0);
         await maybeShot(page, `dashboard-${scheme}-${vp.width}`);
 
-        // P2-8: the 採否待ち view keeps 採る secondary and 見送る quiet: nothing black.
+        // P2-8: the 採否待ち view keeps 採る secondary and 見送る quiet: nothing black but the plain sidebar's 新しく書く.
         await page.goto(`${app.origin}/?lang=ja#/proposals`);
         await expect(page.locator('.cand-view li.cand-row').first()).toBeVisible();
         await settled(page);
         const pending = await visibleAccentElements(page);
-        expect(pending.hits, `採否待ち (${scheme} ${vp.width}) visible --accent elements`).toHaveLength(0);
+        expect(pending.hits.filter(h => !h.selector.includes('side-new')), `採否待ち (${scheme} ${vp.width}) visible --accent elements`).toHaveLength(0);
+        expect(pending.hits.length).toBeLessThanOrEqual(1);
         await noOverflow(page, `proposals ${scheme} ${vp.width}`);
         await maybeShot(page, `proposals-${scheme}-${vp.width}`);
       }
@@ -318,7 +321,7 @@ for (const scheme of ['light', 'dark'] as const) {
       }
     });
 
-    test('settings (P1-32): 0 black elements across language and theme segments', async ({ page }) => {
+    test('settings (P1-32): no black of its own across language and theme segments', async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
         await page.setViewportSize(vp);
@@ -327,8 +330,9 @@ for (const scheme of ['light', 'dark'] as const) {
         await expect(page.locator('.settings-segments')).toHaveCount(2);
         await settled(page);
 
+        // Settings has no primary of its own; the one black is the plain sidebar's 新しく書く (hidden in the drawer at 390).
         const { hits } = await visibleAccentElements(page);
-        expect(hits, `Settings (${scheme} ${vp.width}) visible --accent elements`).toHaveLength(0);
+        expect(hits.map(h => h.selector), `Settings (${scheme} ${vp.width}) visible --accent elements`).toEqual(vp.width < 1024 ? [] : ['button.side-new']);
         await assertFramedSegment(page, '[data-section="language"] .settings-thumb', '[data-section="language"] .settings-segments button.on');
         await assertFramedSegment(page, '[data-section="theme"] .settings-thumb', '[data-section="theme"] .settings-segments button.on');
         await noOverflow(page, `settings ${scheme} ${vp.width}`);

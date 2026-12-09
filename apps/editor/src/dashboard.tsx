@@ -7,7 +7,7 @@ import { mediumLabel } from './display-names';
 import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
-import { GitBadge, useWorkspaces, WorkspaceBar, type GitState } from './workspaces';
+import { GitBadge, type GitState } from './workspaces';
 import { EMPTY_QUERY, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, queueCounts, queueOf, relativeTime, sortDrafts, type ListQuery, type SortKey } from './drafts-view';
 import { QUEUES, viewCount, viewLabel, type DraftsSummary, type ListView, type QueueId } from './routes';
 import { CreateDraftDialog, RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
@@ -60,7 +60,8 @@ const SECTION: Record<QueueId, { cms: string; plain: string }> = {
 // The list draws one view at a time, the one the sidebar picked: a queue (the author's turn, agents and CI, the rest, published,
 // put away) or all of the live ones under small headings. It stays mounted while another view or an article is on screen, so each
 // view keeps its own search, its pages and (in main.tsx) its scroll; `view` is null while it is hidden behind another view.
-export default function Dashboard({ view, editor = false, onOpen, onSummary, onFindAll, onRescope, switchable = false, activityLog = false }: { view: ListView | null; editor?: boolean; onOpen?: (path: string) => void; onSummary?: (summary: DraftsSummary) => void; onFindAll?: () => void; onRescope?: (scope: RescopeScope) => void; switchable?: boolean; activityLog?: boolean }) {
+// `creating`: the sidebar's New draft was pressed; the new-draft dialog opens over this list, and `onCreateClose` hears it close.
+export default function Dashboard({ view, editor = false, onOpen, onSummary, onFindAll, onRescope, activityLog = false, creating = false, onCreateClose, onCreatable }: { view: ListView | null; editor?: boolean; onOpen?: (path: string) => void; onSummary?: (summary: DraftsSummary) => void; onFindAll?: () => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean; creating?: boolean; onCreateClose?: () => void; onCreatable?: (ready: boolean) => void }) {
   const active = view !== null && !editor;
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
@@ -70,7 +71,6 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const [last, setLast] = useState<{ slugs: string[]; archived: boolean; label: string } | null>(null);
   const [lifecycleNotice, setLifecycleNotice] = useState('');
   const [actionError, setActionError] = useState('');
-  const [createOpen, setCreateOpen] = useState(false);
   const [renaming, setRenaming] = useState<Draft | null>(null);
   const [openMenuSlug, setOpenMenuSlug] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -81,7 +81,6 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   // How many rows each section of each view shows; a new search or folder starts that view from its first page again.
   const [limits, setLimits] = useState<Record<string, number>>({});
   const findRef = useRef<HTMLInputElement>(null);
-  const places = useWorkspaces(switchable && active);
   const shownView = view ?? 'mine';
   const text = texts[shownView] ?? '';
   const narrow = (patch: Partial<ListQuery>) => {
@@ -177,7 +176,12 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKey); };
   }, [openMenuSlug]);
-  useEffect(() => { if (scan) onSummary?.({ plain: Boolean(scan.plain), author: authorOf(scan.author), counts: queueCounts(scan.drafts), scannedAt: scan.scannedAt }); }, [scan, onSummary]);
+  useEffect(() => { if (scan) onSummary?.({ plain: Boolean(scan.plain), author: authorOf(scan.author), counts: queueCounts(scan.drafts), scannedAt: scan.scannedAt, git: scan.scope?.kind === 'github' ? scan.scope.git ?? null : null }); }, [scan, onSummary]);
+  // New draft can be pressed once the list has been read and nothing is in flight; a list that goes away takes that back.
+  useEffect(() => { onCreatable?.(Boolean(scan) && !busy); }, [scan, busy, onCreatable]);
+  useEffect(() => () => onCreatable?.(false), [onCreatable]);
+  // A press of New draft clears the last notice, as the dialog's own button did.
+  useEffect(() => { if (creating) { setActionError(''); setLifecycleNotice(''); } }, [creating]);
   const heading = viewLabel(shownView, scan && { plain: Boolean(scan.plain), author: authorOf(scan.author) });
   if (!scan && failure) return <main className="dash"><h1 className="dash-view-title">{heading}</h1><LoadError what={t('dash.what')} failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /></main>;
   if (!scan) return <main className="dash" aria-busy="true"><h1 className="dash-view-title">{heading}</h1><Loading /></main>;
@@ -208,8 +212,10 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   };
   const shown = scan.drafts.filter(d => !d.archived);
   const live = shown.filter(d => d.stage !== 'published');
-  const tools = shown.length >= TOOLBAR_MIN;
-  const folders = folderCounts(shown);
+  // The tools follow the drafts the view draws from: what was put away has its own search once there are enough of them.
+  const pool = shownView === 'archived' ? scan.drafts.filter(d => d.archived) : shown;
+  const tools = pool.length >= TOOLBAR_MIN;
+  const folders = folderCounts(pool);
   // The sidebar is the one switch between states now, so the list itself narrows only by words and folder.
   const q: ListQuery = effectiveQuery({ ...query, text }, { toolbar: tools, folders, pills: false });
   const narrowed = isNarrowed(q);
@@ -316,7 +322,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     {folders.length >= 2 && <label className="dash-folder">
       <span className="sr-only">{t('dash.find.folder')}</span>
       <select value={q.folder === null ? '*' : `f:${q.folder}`} onChange={e => narrow({ folder: e.target.value === '*' ? null : e.target.value.slice(2) })}>
-        <option value="*">{t('dash.find.allFolders', { n: shown.length })}</option>
+        <option value="*">{t('dash.find.allFolders', { n: pool.length })}</option>
         {folders.map(f => <option key={f.folder} value={`f:${f.folder}`}>{t('dash.find.folderOption', { folder: folderLabel(f.folder), n: f.n })}</option>)}
       </select>
     </label>}
@@ -327,9 +333,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const createFolders = scan.scope?.folders && scan.scope.folders.length > 0
     ? scan.scope.folders
     : [...new Set(['', ...scan.drafts.map(d => d.folder ?? '')])].sort((a, b) => a.localeCompare(b));
-  // With one place the list says where it is in its one quiet line below; with more, the places sit above the list.
-  const several = places.list.length >= 2;
-  const git = scan.scope?.kind === 'github' ? scan.scope.git : null;
+  // A plain folder's branch heads the sidebar; a CMS has no sidebar head, so its branch stays in the line below the list.
+  const git = !scan.plain && scan.scope?.kind === 'github' ? scan.scope.git : null;
   const liveView = shownView === 'mine' || shownView === 'all';
   return <main className="dash" data-view={shownView}>
     <div className="dash-head">
@@ -337,18 +342,15 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       <div className="dash-head-right">
         {shownView === 'published' && published.length > 0 && <button type="button" className="q-archive q-bulk" disabled={busy} onClick={() => void setArchived(published.map(d => d.slug), true, t('dash.published', { n: published.length }))}>{t('dash.archivePublished')}</button>}
         {toolbar}
-        {/* In a plain folder, the button to start a new draft (it moves to the sidebar in the next step). */}
-        {scan.plain && <button type="button" className="dash-new-btn" disabled={busy} onClick={() => { setActionError(''); setLifecycleNotice(''); setCreateOpen(true); }}>{t('draft.new.button')}</button>}
       </div>
     </div>
     {narrowed && <p className="dash-find-count" role="status">{t('dash.find.count', { n: found, total })}</p>}
-    {several && <WorkspaceBar places={places} git={git} />}
     {actionError && <p className="q-notice dash-error" role="alert">{actionError}</p>}
     {lifecycleNotice && !actionError && !last && <p className="q-notice" role="status">{lifecycleNotice}</p>}
     {last && !actionError && <p className="q-notice" role="status">
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
     </p>}
-    {orient && liveView && <section className="dash-orient" aria-labelledby="dash-orient-title">
+    {orient && liveView && active && <section className="dash-orient" aria-labelledby="dash-orient-title">
       <div className="dash-orient-text">
         <h2 className="dash-orient-title" id="dash-orient-title">{t('dash.hint.heading')}</h2>
         <p className="dash-orient-note">{t('dash.hint.note')}</p>
@@ -368,19 +370,19 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       : liveView && live.length === 0 && !(shownView === 'all' && published.length) ? <p className="dash-empty">{t(scan.drafts.some(d => d.archived) ? 'dash.emptyLive' : 'dash.emptyAll')}</p>
       : !single && found === 0 ? <p className="q-empty">{t('dash.sectionEmpty')}</p>
       : sections.map(queue)}
-    {scan.scope?.kind && <ScopeLine scope={scan.scope} git={several ? null : git} onRescope={onRescope} />}
+    {scan.scope?.kind && <ScopeLine scope={scan.scope} git={git} onRescope={onRescope} />}
     {scan.scope?.limits && (scan.scope.limits.files || scan.scope.limits.deeper) && <ul className="dash-warnings" role="status">{scan.scope.limits.files && <li>{t('dash.scope.limitFiles')}</li>}{scan.scope.limits.deeper && <li>{t('dash.scope.limitDeep')}</li>}</ul>}
     {scan.warnings.length > 0 && <ul className="dash-warnings" role="status">{scan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
     {(scan.skippedFiles.length > 0 || activityLog) && <footer className="dash-foot">
       {scan.skippedFiles.length > 0 && <p>{t('dash.skipped', { n: scan.skippedFiles.length })}</p>}
       {activityLog && <ActivityLog />}
     </footer>}
-    {createOpen && <CreateDraftDialog
+    {creating && active && <CreateDraftDialog
       folders={createFolders}
       initialFolder={q.folder ?? createFolders[0] ?? ''}
-      onCancel={() => setCreateOpen(false)}
+      onCancel={() => onCreateClose?.()}
       onCreated={created => {
-        setCreateOpen(false);
+        onCreateClose?.();
         changes.current++;
         void refresh();
         if (onOpen) onOpen(created.url); else location.assign(created.url);

@@ -3,6 +3,7 @@ import { t, localeTag } from './i18n';
 import { BrandEmblem, BrandWordmark } from './brand-mark';
 import { CloseIcon } from './close-icon';
 import { hashOf, isListView, viewCount, viewLabel, type DraftsSummary, type View } from './routes';
+import { GitBadge, useWorkspaces, WorkspaceBar } from './workspaces';
 
 /** The numbers the judgments group shows; each stays at its last good read. */
 export type JudgmentCounts = { proposals?: number; ledger?: number };
@@ -36,7 +37,19 @@ function groups(drafts: DraftsSummary | undefined, ledger: boolean, counts: Judg
   return { draftItems, judgments, foot };
 }
 
-function SideItems({ view, drafts, ledger, counts, pick, drawer = false }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; pick: (hash: string) => void; drawer?: boolean }) {
+type Places = ReturnType<typeof useWorkspaces>;
+
+// A plain folder's head of the sidebar (Figma IA-5): where the writer is writing, the branch and what was not sent, and New draft.
+// The button is the screen's one black; shell.css steps it down to an outline while the view shows a black of its own.
+function SideHead({ places, drafts, onNew, canNew }: { places: Places; drafts: DraftsSummary; onNew: () => void; canNew: boolean }) {
+  return <div className="side-head">
+    <WorkspaceBar places={places} />
+    {drafts.git && <p className="side-git"><GitBadge git={drafts.git} /></p>}
+    <button type="button" className="side-new" disabled={!canNew} onClick={onNew}>{t('draft.new.button')}</button>
+  </div>;
+}
+
+function SideItems({ view, drafts, ledger, counts, pick, places, onNew, canNew, drawer = false }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; pick: (hash: string) => void; places: Places; onNew: () => void; canNew: boolean; drawer?: boolean }) {
   const { draftItems, judgments, foot } = groups(drafts, ledger, counts);
   const current = view === 'examples' ? 'ledger' : view;
   const link = (item: Item) => <li key={item.view}><a className={`side-item${item.quiet ? ' is-quiet' : ''}`} href={`/${hashOf(item.view)}`} aria-current={item.view === current ? 'page' : undefined} data-view={item.view}
@@ -45,6 +58,7 @@ function SideItems({ view, drafts, ledger, counts, pick, drawer = false }: { vie
     {item.count !== undefined && <span className={`${item.badge ? 'side-badge' : 'side-count'} figures`}>{item.count}</span>}
   </a></li>;
   return <>
+    {drafts?.plain && <SideHead places={places} drafts={drafts} onNew={onNew} canNew={canNew} />}
     <div className="side-groups">
       <p className="side-group" id={drawer ? 'drawer-group-drafts' : 'side-group-drafts'}>{t('side.group.drafts')}</p>
       <ul aria-labelledby={drawer ? 'drawer-group-drafts' : 'side-group-drafts'}>{draftItems.map(link)}</ul>
@@ -94,11 +108,14 @@ const WIDE = '(min-width: 1024px)';
 // Under 1024px the masthead and the sidebar give way to a 56px header (menu, the view and its count, and the waiting candidates)
 // whose menu opens the same items in a drawer. While an article is open the whole frame stays mounted but hidden, so the list
 // keeps its place. (The editor has its own masthead in view.tsx; it uses BrandHome and the same bar styles.)
-export default function Shell({ view, drafts, ledger, counts, go, hidden, children }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; go: (hash: string) => void; hidden: boolean; children: ReactNode }) {
+// A plain folder heads the sidebar with its place, its branch and New draft (`onNew`, off until `canNew`); `switchable` reads the recent places.
+export default function Shell({ view, drafts, ledger, counts, go, onNew, canNew = false, switchable = false, hidden, children }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; go: (hash: string) => void; onNew: () => void; canNew?: boolean; switchable?: boolean; hidden: boolean; children: ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
+  const places = useWorkspaces(switchable && Boolean(drafts?.plain) && !hidden);
   const close = useCallback(() => { setDrawer(false); menu.current?.focus(); }, []);
   const pickFromDrawer = useCallback((hash: string) => { close(); go(hash); }, [close, go]);
+  const newFromDrawer = useCallback(() => { close(); onNew(); }, [close, onNew]);
   // Widening the window past 1024px puts the sidebar back, so an open drawer has nothing left to do.
   useEffect(() => {
     if (!drawer || typeof matchMedia !== 'function') return;
@@ -124,12 +141,12 @@ export default function Shell({ view, drafts, ledger, counts, go, hidden, childr
       </a>}
     </header>
     <div className="shell-frame">
-      <nav className="side" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={go} /></nav>
+      <nav className="side" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={go} places={places} onNew={onNew} canNew={canNew} /></nav>
       <div className="shell-main">{children}</div>
     </div>
     {drawer && <Drawer onClose={close}>
       <div className="drawer-head"><BrandHome go={pickFromDrawer} /><button type="button" className="drawer-close" aria-label={t('action.close')} onClick={close}><CloseIcon /></button></div>
-      <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={pickFromDrawer} drawer /></nav>
+      <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={pickFromDrawer} places={places} onNew={newFromDrawer} canNew={canNew} drawer /></nav>
     </Drawer>}
   </div>;
 }

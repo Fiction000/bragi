@@ -567,3 +567,30 @@ for (const width of [1200, 1440, 1920]) {
     } finally { await app.agent.close(); }
   });
 }
+
+test('a question asked while a review is open stays under the text at 1440, out of the review cards\' margin', async ({ page }) => {
+  const app = await startApp({ hold: true });
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.origin);
+    await startReview(page);
+    await expect(page.getByTestId('review-waiting')).toBeVisible();
+    await page.evaluate(text => {
+      const root = document.querySelector('.ProseMirror') as HTMLElement;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        const at = node.textContent!.indexOf(text);
+        if (at < 0) continue;
+        root.focus();
+        const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + text.length);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); return;
+      }
+    }, '欄干にもたれて');
+    await page.keyboard.press('Meta+Shift+k');
+    const dialog = page.getByRole('dialog', { name: '尋ねる' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveClass(/is-anchored/);
+    const box = (await dialog.boundingBox())!, column = (await page.locator('.ProseMirror').boundingBox())!;
+    expect(box.x).toBeLessThan(column.x + column.width);
+  } finally { await app.agent.close(); }
+});

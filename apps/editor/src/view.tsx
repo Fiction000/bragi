@@ -1686,7 +1686,9 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const askMark = askTargetMark(editor.state);
   const askScope = asker.session?.target.scope.kind;
   // Beside the text where the margin has room and no review card is using it; under what was asked about everywhere else.
-  const askBeside = askWide && !askSheet && !reviewView?.hostKey;
+  // Room is measured, not assumed from the window width: a window that leaves the margin under 280px keeps the card under the text.
+  const askRoom = asker.session && editor ? document.documentElement.clientWidth - editor.view.dom.getBoundingClientRect().right - 40 - 24 : 0;
+  const askBeside = askWide && !askSheet && !reviewView?.hostKey && askRoom >= 280;
   const askLayout = model.finish === 'finished' ? 'static' : askSheet ? 'sheet' : askBeside ? 'side' : 'anchored';
   const askStyle = (() => {
     if (!asker.session || (askLayout !== 'anchored' && askLayout !== 'side') || !shellRef.current) return undefined;
@@ -1695,7 +1697,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const sideLeft = column.right - shell.left + 40;
     // The side card is level with the top of what was asked about; the anchored card hangs 10px under the bottom of it.
     const place = (edge: { top: number; bottom: number }) => beside
-      ? { left: sideLeft, top: edge.top - shell.top, width: Math.min(336, window.innerWidth - column.right - 40 - 24) }
+      ? { left: sideLeft, top: edge.top - shell.top, width: Math.min(336, askRoom) }
       : { left: column.left - shell.left, top: edge.bottom - shell.top + 10, width: column.width };
     const fallback = askTop + shell.top - 10;
     if (!askMark || askScope === 'article') return place(beside ? { top: askTop + shell.top, bottom: fallback } : { top: fallback, bottom: fallback });

@@ -110,7 +110,6 @@ for (const item of cases) {
       await askAbout(page, app, phone);
       const geometry = await rects(page);
       if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `${item.name}.png`) }); }
-      console.log(json(await dialog(page).evaluate(e => ({ st: e.scrollTop, head: e.querySelector('.ask-head')!.getBoundingClientRect().toJSON(), card: e.getBoundingClientRect().toJSON(), next: e.querySelector('.ask-no-edit')!.getBoundingClientRect().toJSON() }))));
       const card = geometry.card!;
       // Nothing leaves the window sideways, whichever layout the card is in.
       expect(geometry.scrollW).toBeLessThanOrEqual(geometry.vw);
@@ -149,3 +148,39 @@ for (const item of cases) {
     } finally { await context.close(); await app.close(); }
   });
 }
+
+test('1440x900: asking again from the pinned state about another paragraph puts the card where that paragraph is, not where the last one left it', async ({ browser }) => {
+  const app = await setup();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ja-JP' });
+  const page = await context.newPage();
+  try {
+    await askAbout(page, app, false);
+    await page.evaluate(() => { document.body.style.minHeight = '3000px'; window.scrollTo(0, 400); });
+    // Pinned: the text went by, the card stayed in the window (so it carries a transform).
+    await expect.poll(() => dialog(page).evaluate(element => element.style.transform)).toMatch(/translateY/);
+    // Ask about a different paragraph while the card is open and pinned: the card stays mounted, only its place changes.
+    await page.evaluate(text => {
+      const root = document.querySelector('.ProseMirror:not(.ask-answer-doc)') as HTMLElement;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        const at = node.textContent!.indexOf(text);
+        if (at < 0) continue;
+        root.focus();
+        const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + text.length);
+        const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); return;
+      }
+    }, '最後に');
+    await dialog(page).evaluate(element => { (element as HTMLElement & { __same?: boolean }).__same = true; });
+    await page.keyboard.press('Meta+Shift+k');
+    await expect(dialog(page).getByTestId('ask-quote')).toHaveText('最後に');
+    expect(await dialog(page).evaluate(element => (element as HTMLElement & { __same?: boolean }).__same === true), 'same card element').toBe(true);
+    await expect(dialog(page)).toHaveClass(/is-side/);
+    await expect.poll(async () => {
+      const card = (await dialog(page).boundingBox())!, target = (await page.locator('.ProseMirror .ask-target').boundingBox())!;
+      const header = await page.evaluate(() => document.querySelector('.top')!.getBoundingClientRect().bottom);
+      // Level with the new paragraph, or held just under the masthead if that is lower than the paragraph.
+      return Math.abs(card.y - Math.max(target.y, header + 16)) <= 1;
+    }).toBe(true);
+  } finally { await context.close(); await app.close(); }
+});

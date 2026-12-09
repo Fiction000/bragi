@@ -1687,7 +1687,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const askScope = asker.session?.target.scope.kind;
   // Beside the text where the margin has room and no review card is using it; under what was asked about everywhere else.
   // Room is measured, not assumed from the window width: a window that leaves the margin under 280px keeps the card under the text.
-  const askRoom = asker.session && editor ? document.documentElement.clientWidth - editor.view.dom.getBoundingClientRect().right - 40 - 24 : 0;
+  const askRoom = asker.session && editor && !editor.isDestroyed && shellRef.current ? document.documentElement.clientWidth - editor.view.dom.getBoundingClientRect().right - 40 - 24 : 0;
   const askBeside = askWide && !askSheet && !reviewView?.hostKey && askRoom >= 280;
   const askLayout = model.finish === 'finished' ? 'static' : askSheet ? 'sheet' : askBeside ? 'side' : 'anchored';
   const askStyle = (() => {

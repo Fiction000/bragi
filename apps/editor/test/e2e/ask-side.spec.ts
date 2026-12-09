@@ -184,3 +184,25 @@ test('1440x900: asking again from the pinned state about another paragraph puts 
     }).toBe(true);
   } finally { await context.close(); await app.close(); }
 });
+
+test('1440x900 shrunk to 1210 and then 1100 with the card open: it follows the window, never leaves it, never covers the text', async ({ browser }) => {
+  const app = await setup();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ja-JP' });
+  const page = await context.newPage();
+  try {
+    await askAbout(page, app, false);
+    await expect(dialog(page)).toHaveClass(/is-side/);
+    for (const width of [1210, 1100]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(async () => {
+        const g = await rects(page);
+        const card = g.card!;
+        const inside = g.scrollW <= width && card.right <= width + 0.5 && card.left >= -0.5;
+        // Beside the text (clear of every paragraph) or, where the margin is too narrow, under it.
+        const clear = g.cardLayout.includes('is-side') ? g.paragraphs.every(p => card.left >= p!.right) : card.top >= g.target!.bottom;
+        return inside && clear;
+      }, { message: `${width}px` }).toBe(true);
+    }
+    await expect(dialog(page)).not.toHaveClass(/is-side/);
+  } finally { await context.close(); await app.close(); }
+});

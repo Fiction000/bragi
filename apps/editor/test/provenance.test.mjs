@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDecision, proposeDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
+import { isHostAbsolutePath, normalizeSourceForApi, resolveDraftSource } from '../provenance.mjs';
 import { articleTitleFor, sourceDraft, storedTitle, withArticleTitle } from '../src/provenance.mjs';
 import { formatLedgerSource, formatProvenance } from '../src/display-names.ts';
 
@@ -235,3 +236,47 @@ test('proposals and ledger APIs normalize symlink-relative drafts/ sources insid
   }
 });
 
+test('resolveDraftSource and normalizeSourceForApi enforce strict containment, nested symlink rejection, and fail-closed defaults', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-prov-unit-'));
+  try {
+    const draftsRoot = path.join(tmp, 'drafts');
+    const outside = path.join(tmp, 'outside');
+    await mkdir(path.join(draftsRoot, 'essay', 'sub'), { recursive: true });
+    await mkdir(outside, { recursive: true });
+    await writeFile(path.join(outside, 'secret.md'), 'secret');
+
+    const hasNestedLink = await trySymlink(outside, path.join(draftsRoot, 'essay', 'sub', 'out-link'), 'dir');
+
+    assert.deepEqual(await resolveDraftSource('drafts/essay/editor-run/e#E00', draftsRoot), {
+      source: 'drafts/essay/editor-run/e#E00',
+      draft: 'essay',
+      relativePath: 'essay/editor-run/e',
+    });
+    assert.deepEqual(await resolveDraftSource('drafts/a/../essay/./sub/file (2).md#Q01', draftsRoot), {
+      source: 'drafts/essay/sub/file (2).md#Q01',
+      draft: 'essay',
+      relativePath: 'essay/sub/file (2).md',
+    });
+
+    for (const bad of ['drafts/..', 'drafts/.', 'drafts/essay/..', 'drafts/essay', 'drafts//etc/passwd', 'drafts/essay\\v1\\e', 'drafts/essay/v1\0/e', 'drafts/D:/temp/file.ini']) {
+      assert.equal(await resolveDraftSource(bad, draftsRoot), null, `expected null for ${JSON.stringify(bad)}`);
+    }
+    assert.equal(await resolveDraftSource('drafts/essay/v1/e', path.join(tmp, 'no-such-drafts')), null);
+    assert.equal(await resolveDraftSource('drafts/essay/v1/e', null), null);
+
+    if (hasNestedLink) {
+      assert.equal(await resolveDraftSource('drafts/essay/sub/out-link/secret.md', draftsRoot), null);
+      assert.equal(await resolveDraftSource('drafts/essay/sub/out-link/missing/file.md', draftsRoot), null);
+    }
+
+    assert.equal(isHostAbsolutePath('/opt/writer/secret.md'), true);
+    assert.equal(isHostAbsolutePath('D:\\writer\\secret.md'), true);
+    assert.equal(isHostAbsolutePath('\\\\server\\share\\file.md'), true);
+    assert.equal(isHostAbsolutePath('Research/Notes/file.md'), false);
+    assert.equal(await normalizeSourceForApi('Research/../../etc/passwd', draftsRoot), '');
+    assert.equal(await normalizeSourceForApi('/opt/writer/secret.md (title: 偽)', draftsRoot), '');
+    assert.equal(await normalizeSourceForApi('synthetic#Q02', draftsRoot), 'synthetic#Q02');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

@@ -22,6 +22,7 @@ import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings
 import { registry, resolveDistill } from './providers/registry.mjs';
 import { ACCOUNTS, brokerBackend, createSecretStore, desktopChannel, useSecrets } from './secrets.mjs';
 import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
+import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
 
@@ -920,15 +921,15 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       }
       if (rawPath === '/api/ledger' || rawPath === '/api/ledger/retire') {
         if (!dashboard || !ledgerDir) return response(res, 404, { error: 'No ledger folder is configured' });
+        const ledgerOut = async ({ file, ...d }) => ({ ...d, meta: { ...d.meta, source: await normalizeSourceForApi(d.meta.source, draftsRoot) }, file: path.basename(file) });
         if (req.method === 'GET' && rawPath === '/api/ledger') {
           const { decisions, problems } = await loadLedger(ledgerDir);
-          return response(res, 200, { dir: ledgerDir, decisions: decisions.map(({ file, ...d }) => ({ ...d, file: path.basename(file) })), problems });
+          return response(res, 200, { dir: ledgerDir, decisions: await Promise.all(decisions.map(ledgerOut)), problems });
         }
         if (req.method === 'POST' && rawPath === '/api/ledger/retire') {
           const body = await readBody(req);
           const decision = await retireDecision(ledgerDir, String(body?.id ?? ''), localDate());
-          const { file, ...rest } = decision;
-          return response(res, 200, { ...rest, file: path.basename(file) });
+          return response(res, 200, await ledgerOut(decision));
         }
         return response(res, 404, { error: 'Not found' });
       }
@@ -936,10 +937,10 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       if (rawPath === '/api/proposals' || rawPath === '/api/proposals/adopt' || rawPath === '/api/proposals/reject') {
         if (!dashboard || !ledgerDir) return response(res, 404, { error: 'No ledger folder is configured' });
         const pdir = proposalsDir ?? proposalsDirFor(ledgerDir);
-        const out = ({ file, ...p }) => ({ ...p, file: path.basename(file) });
+        const out = async ({ file, ...p }) => ({ ...p, meta: { ...p.meta, source: await normalizeSourceForApi(p.meta.source, draftsRoot) }, file: path.basename(file) });
         if (req.method === 'GET' && rawPath === '/api/proposals') {
           const { proposals, problems } = await loadProposals(pdir);
-          return response(res, 200, { dir: pdir, proposals: proposals.map(out), problems });
+          return response(res, 200, { dir: pdir, proposals: await Promise.all(proposals.map(out)), problems });
         }
         if (req.method === 'POST' && rawPath !== '/api/proposals') {
           const body = await readBody(req);
@@ -949,7 +950,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           if (rawPath === '/api/proposals/reject') {
             const rejected = await rejectProposal(pdir, id, localDate());
             activityLog?.record('candidate_reject', { scope: rejected.meta.scope, kind: rejected.meta.kind, from });
-            return response(res, 200, { proposal: out(rejected) });
+            return response(res, 200, { proposal: await out(rejected) });
           }
           let override;
           if (body?.scope !== undefined) {
@@ -962,7 +963,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           const { proposal, decision } = adopted;
           activityLog?.record('candidate_adopt', { scope: decision.meta.scope, kind: decision.meta.kind, from });
           const examples = await keepAdoptedEvidence({ draftsRoot, ledgerDir, proposal, decision });
-          return response(res, 200, { proposal: out(proposal), decision: out(decision), examples: examples.map(exampleOut) });
+          return response(res, 200, { proposal: await out(proposal), decision: await out(decision), examples: examples.map(exampleOut) });
         }
         return response(res, 404, { error: 'Not found' });
       }

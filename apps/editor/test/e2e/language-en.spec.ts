@@ -23,7 +23,7 @@ test.afterEach(async () => { await new Promise(r => server.close(r)); await rm(t
 test('?lang=en: list, ledger, proposals and editor show English chrome', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${origin}/?lang=en`);
-  await expect(page.getByRole('heading', { name: 'Drafts' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^Author's turn/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
   const side = page.locator('nav.side');
   await expect(side.locator('a.side-item .side-label')).toHaveText(["Author's turn", 'Agents & CI', 'Published', 'All', 'To decide', 'Decision ledger', 'Put away', 'Settings']);
@@ -57,7 +57,7 @@ test('a browser in an unsupported language gets English; ?lang=ja still gives Ja
   const french = await browser.newContext({ locale: 'fr-FR' });
   const frPage = await french.newPage();
   await frPage.goto(origin);
-  await expect(frPage.getByRole('heading', { name: 'Drafts' })).toBeVisible();
+  await expect(frPage.getByRole('heading', { level: 1, name: /^Author's turn/ })).toBeVisible();
   await frPage.goto(`${origin}/?lang=ja`);
   await expect(frPage.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   await french.close();
@@ -65,7 +65,7 @@ test('a browser in an unsupported language gets English; ?lang=ja still gives Ja
 
 test('?lang=en: stage names, the author and the medium on the list carry no Japanese from the server defaults', async ({ page }) => {
   await page.goto(`${origin}/?lang=en`);
-  await expect(page.getByRole('heading', { name: 'Drafts' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^Author's turn/ })).toBeVisible();
   const row = (slug: string) => page.locator(`.q-row[data-slug="${slug}"] .q-meta`);
   await expect(row('editing-sample')).toContainText('Waiting for Author to confirm');
   await expect(row('deciding-sample')).toContainText('Waiting for Author to decide');

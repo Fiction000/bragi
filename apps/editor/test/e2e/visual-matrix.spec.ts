@@ -184,7 +184,7 @@ for (const viewport of WIDTHS) {
       const errors = watch(page); const app = await startApp();
       try {
         await page.goto(app.origin);
-        await expect(page.getByRole('heading', { name: '下書き' })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
         // The waiting candidates show as the sidebar's brass badge, or as the narrow header's 採否待ち link.
         await expect(page.locator('nav.side:not(.is-drawer) a[data-view="proposals"] .side-badge:visible, .mhead-pending:visible').first()).toBeVisible();
         await proveState(page, errors, 'a1-drafts-list', viewport);
@@ -310,7 +310,7 @@ test.describe('dark', () => {
       const app = settings ? null : await startApp();
       try {
         if (settings) { await page.goto(`${settings.origin}/#/settings`); await expect(page.locator('main.settings')).toBeVisible(); }
-        else if (state.screen === 'drafts') { await page.goto(app!.origin); await expect(page.getByRole('heading', { name: '下書き' })).toBeVisible(); }
+        else if (state.screen === 'drafts') { await page.goto(app!.origin); await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible(); }
         else if (state.screen === 'editor') {
           await page.goto(app!.editor);
           await expectDoubleRule(page, 'dark');

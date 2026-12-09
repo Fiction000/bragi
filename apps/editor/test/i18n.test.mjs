@@ -49,12 +49,12 @@ test('resolveLang: unsupported values fall through; unknown browser languages ge
 
 test('t(): ja is the default outside a browser, interpolates, and picks plural forms in en', () => {
   assert.equal(getLang(), 'ja');
-  assert.equal(t('shell.tab.drafts'), ja['shell.tab.drafts']);
+  assert.equal(t('side.group.drafts'), ja['side.group.drafts']);
   setLang('en');
   try {
     assert.equal(getLang(), 'en');
     assert.equal(localeTag(), 'en-US');
-    assert.equal(t('shell.tab.drafts'), en['shell.tab.drafts']);
+    assert.equal(t('side.group.drafts'), en['side.group.drafts']);
     assert.equal(t('suggestion.count', { n: 1 }), en['suggestion.count'].one.replace('{n}', '1'));
     assert.equal(t('suggestion.count', { n: 3 }), en['suggestion.count'].other.replace('{n}', '3'));
     assert.equal(t('no.such.key'), 'no.such.key');

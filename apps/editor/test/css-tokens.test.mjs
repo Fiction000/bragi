@@ -141,12 +141,12 @@ test('every var() in the stylesheets and components refers to a defined token', 
 
 test('the shell is an obsidian masthead with a paper-on-obsidian primary and macOS-only drag regions', () => {
   const css = stripComments(readCss('shell.css'));
-  assert.match(css, /\.shell-tabs,\s*\.top\s*\{[^}]*height:\s*60px[^}]*border-bottom:\s*1px solid var\(--masthead-rule\)[^}]*background:\s*var\(--masthead\)[^}]*color:\s*var\(--on-masthead\)/);
+  assert.match(css, /\.shell-masthead,\s*\.mhead,\s*\.top\s*\{[^}]*height:\s*60px[^}]*border-bottom:\s*1px solid var\(--masthead-rule\)[^}]*background:\s*var\(--masthead\)[^}]*color:\s*var\(--on-masthead\)/);
   assert.match(css, /\.top \.finish-primary\s*\{[^}]*background:\s*var\(--ink-inverse\)[^}]*color:\s*var\(--masthead\)/);
-  assert.match(css, /html\[data-desktop-platform="darwin"\] \.shell-tabs,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*padding-left:\s*max\(var\(--frame-pad\),\s*84px\)/);
+  assert.match(css, /html\[data-desktop-platform="darwin"\] \.shell-masthead,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*padding-left:\s*max\(var\(--frame-pad\),\s*84px\)/);
   // Only the macOS hidden title bar needs a drag region; Windows and Linux keep their own frame.
-  assert.match(css, /html\[data-desktop-platform="darwin"\] \.shell-tabs,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*-webkit-app-region:\s*drag/);
-  assert.doesNotMatch(css, /html\[data-desktop-platform\]\s+\.(?:shell-tabs|top)\s*\{[^}]*-webkit-app-region:\s*drag/);
+  assert.match(css, /html\[data-desktop-platform="darwin"\] \.shell-masthead,\s*html\[data-desktop-platform="darwin"\] \.mhead,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*-webkit-app-region:\s*drag/);
+  assert.doesNotMatch(css, /html\[data-desktop-platform\]\s+\.(?:shell-masthead|mhead|top)\s*\{[^}]*-webkit-app-region:\s*drag/);
   // Floating layers mounted inside the drag region must opt out, or scrolling them would drag the window.
   const noDrag = [...css.matchAll(/([^{}]+)\{[^{}]*-webkit-app-region:\s*no-drag/g)].map(m => m[1]).join(',');
   for (const overlay of ['.mobile-editor-menu', '.judgments-pop', '.diff-legend-popover', '.save-notice', '[role="menu"]', '[role="dialog"]']) {
@@ -276,7 +276,8 @@ test('dark-surface controls use --focus-ring-inverse on :focus-visible', () => {
     ['toolbar.css', '.writer-selection-tools button:focus-visible'],
     ['toolbar.css', '.writer-selection-tools select:focus-visible'],
     ['toolbar.css', '.writer-image-status button:focus-visible'],
-    ['shell.css', '.shell-tabs a:focus-visible'],
+    ['shell.css', '.mhead a:focus-visible'],
+    ['shell.css', '.mhead button:focus-visible'],
     ['shell.css', '.top .finish-primary:focus-visible'],
   ];
   const missing = [];

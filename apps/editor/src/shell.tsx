@@ -1,43 +1,135 @@
-import { t, type MessageKey } from './i18n';
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { t, localeTag } from './i18n';
 import { BrandEmblem, BrandWordmark } from './brand-mark';
-import { useSlidingIndicator } from './view-transition';
+import { CloseIcon } from './close-icon';
+import { hashOf, isListView, viewCount, viewLabel, type DraftsSummary, type View } from './routes';
 
-export type Tab = 'drafts' | 'ledger' | 'settings';
-// `proposals` is not a tab: it is the number of judgment candidates waiting, which the list and the Judgments tab show.
-export type Counts = Partial<Record<Tab | 'proposals', number>>;
+/** The numbers the judgments group shows; each stays at its last good read. */
+export type JudgmentCounts = { proposals?: number; ledger?: number };
 
-const TABS: { id: Tab; label: MessageKey; hash: string }[] = [
-  { id: 'drafts', label: 'shell.tab.drafts', hash: '#/' },
-  { id: 'ledger', label: 'shell.tab.ledger', hash: '#/ledger' },
-];
-const SETTINGS = { id: 'settings', label: 'shell.tab.settings', hash: '#/settings' } as const;
-
-// The old pages keep working as addresses: the candidates queue now lives at the top of the Judgments tab,
-// and the agent connection lives in Settings.
-export const tabOf = (hash: string): Tab => (hash === '#/ledger' || hash === '#/ledger/examples' || hash === '#/proposals' ? 'ledger' : hash === '#/settings' || hash === '#/connect' ? 'settings' : 'drafts');
+type Item = { view: View; count?: number; badge?: boolean; quiet?: boolean; gear?: boolean };
 
 const Gear = () => <svg className="shell-gear" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" d="M6.7 1.5h2.6l.4 1.7 1.2.7 1.7-.5 1.3 2.2-1.3 1.2v1.4l1.3 1.2-1.3 2.2-1.7-.5-1.2.7-.4 1.7H6.7l-.4-1.7-1.2-.7-1.7.5-1.3-2.2 1.3-1.2V6.8L2.1 5.6l1.3-2.2 1.7.5 1.2-.7z" /><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>;
+const SidebarIcon = () => <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M7.5 3.5v13" stroke="currentColor" strokeWidth="1.4" /></svg>;
 
-// The wordmark in a masthead: a link home (the drafts list) when there is one, a plain mark otherwise.
+// Cmd/Ctrl/Shift/Alt or a non-primary click keeps the browser's own link behavior (new tab, new window).
+const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
+// The wordmark in a masthead: a link home (the first view of the list) when there is one, a plain mark otherwise.
 // `go` lets the editor route ask before leaving unsaved changes; plain hash links do the rest.
 // The emblem is the narrow editor's stand-in for the wordmark; shell.css shows one of the two.
 export function BrandHome({ go, back = false }: { go?: (hash: string) => void; back?: boolean }) {
   const lockup = <><BrandWordmark /><BrandEmblem className="masthead-brand-emblem" size={20} tone="paper" /></>;
   if (!go) return <span className="masthead-brand">{lockup}</span>;
-  return <a className="masthead-brand" href="/#/" aria-label={back ? t('shell.brandHome') : undefined} onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); go('#/'); }}>{lockup}</a>;
+  return <a className="masthead-brand" href="/#/" aria-label={back ? t('shell.brandHome') : undefined} onClick={e => { if (!plainClick(e)) return; e.preventDefault(); go('#/'); }}>{lockup}</a>;
 }
 
-// One frame for the list, the Judgments tab and Settings, set in the 60px obsidian masthead: the lockup, two tabs and a settings
-// link. Wide screens put all of it in one bar; phones put the name and Settings on the first row and the two tabs, equally wide, on the second.
-// (The editor has its own single masthead in view.tsx; it uses BrandHome and the same bar styles.)
-export default function Shell({ current, counts, ledger, go }: { current: Tab | null; counts: Counts; ledger: boolean; go: (hash: string) => void }) {
-  const tabs = [...(ledger ? TABS : TABS.slice(0, 1)), SETTINGS];
-  const indicated = useSlidingIndicator<HTMLElement>(`${current}:${tabs.length}`);
-  return <nav className="shell-tabs" aria-label="Bragi" ref={indicated}>
-    <BrandHome go={go} />
-    {tabs.map(tab => <a key={tab.id} className={`shell-tab-${tab.id}${tab.id === 'settings' ? ' shell-settings' : ''}`} href={`/${tab.hash}`} aria-current={current === tab.id ? 'page' : undefined} data-indicator-on={current === tab.id || undefined} onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); go(tab.hash); }}>
-      {tab.id === 'settings' ? <><Gear /><span className="shell-label">{t(tab.label)}</span></> : t(tab.label)}{counts[tab.id] !== undefined && <span className="shell-count figures">{counts[tab.id]}</span>}
-    </a>)}
-    <span className="slide-indicator is-underline shell-indicator" aria-hidden="true" />
-  </nav>;
+// The items, in the sidebar's order: the drafts queues (a plain folder has three), the judgments while there is a ledger,
+// and at the foot what was put away and Settings. The rest-of-the-queue item appears only while it holds something.
+function groups(drafts: DraftsSummary | undefined, ledger: boolean, counts: JudgmentCounts) {
+  const c = drafts?.counts;
+  const draftItems: Item[] = !c ? [] : drafts.plain
+    ? (['mine', 'finished', 'all'] as const).map(view => ({ view, count: viewCount(view, c) }))
+    : (['mine', 'agents', 'others', 'published', 'all'] as const).filter(view => view !== 'others' || c.rest > 0).map(view => ({ view, count: viewCount(view, c) }));
+  const judgments: Item[] | null = ledger ? [{ view: 'proposals', count: counts.proposals || undefined, badge: true }, { view: 'ledger', count: counts.ledger }] : null;
+  const foot: Item[] = [{ view: 'archived', count: c?.archived, quiet: true }, { view: 'settings', gear: true }];
+  return { draftItems, judgments, foot };
+}
+
+function SideItems({ view, drafts, ledger, counts, pick, drawer = false }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; pick: (hash: string) => void; drawer?: boolean }) {
+  const { draftItems, judgments, foot } = groups(drafts, ledger, counts);
+  const current = view === 'examples' ? 'ledger' : view;
+  const link = (item: Item) => <li key={item.view}><a className={`side-item${item.quiet ? ' is-quiet' : ''}`} href={`/${hashOf(item.view)}`} aria-current={item.view === current ? 'page' : undefined} data-view={item.view}
+    onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hashOf(item.view)); }}>
+    {item.gear && <Gear />}<span className="side-label">{viewLabel(item.view, drafts)}</span>
+    {item.count !== undefined && <span className={`${item.badge ? 'side-badge' : 'side-count'} figures`}>{item.count}</span>}
+  </a></li>;
+  return <>
+    <div className="side-groups">
+      <p className="side-group" id={drawer ? 'drawer-group-drafts' : 'side-group-drafts'}>{t('side.group.drafts')}</p>
+      <ul aria-labelledby={drawer ? 'drawer-group-drafts' : 'side-group-drafts'}>{draftItems.map(link)}</ul>
+      {judgments && <>
+        <p className="side-group" id={drawer ? 'drawer-group-judgments' : 'side-group-judgments'}>{t('side.group.judgments')}</p>
+        <ul aria-labelledby={drawer ? 'drawer-group-judgments' : 'side-group-judgments'}>{judgments.map(link)}</ul>
+      </>}
+    </div>
+    <div className="side-foot">
+      <ul>{foot.map(link)}</ul>
+      {!drawer && <p className="side-find"><kbd aria-hidden="true">/</kbd>{t('side.findHint')}</p>}
+    </div>
+  </>;
+}
+
+// The slide-over sidebar under 1024px: a modal dialog over a scrim that keeps focus inside, closes on Esc, on the scrim and on ×,
+// and hands focus back to the button that opened it.
+function Drawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = document.documentElement;
+    const overflow = root.style.overflow;
+    root.style.overflow = 'hidden';
+    ref.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); return; }
+      if (e.key !== 'Tab' || !ref.current) return;
+      const stops = [...ref.current.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)')];
+      const first = stops[0], last = stops.at(-1)!;
+      const at = document.activeElement;
+      if (!ref.current.contains(at)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && at === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => { document.removeEventListener('keydown', onKey, true); root.style.overflow = overflow; };
+  }, [onClose]);
+  return <>
+    <div className="drawer-scrim" aria-hidden="true" onClick={onClose} />
+    <div className="drawer" role="dialog" aria-modal="true" aria-label={t('side.drawer')} id="side-drawer" ref={ref}>{children}</div>
+  </>;
+}
+
+const WIDE = '(min-width: 1024px)';
+
+// The frame for every page but the editor: the 60px obsidian masthead, and under it a 232px sidebar beside the one view it picked.
+// Under 1024px the masthead and the sidebar give way to a 56px header (menu, the view and its count, and the waiting candidates)
+// whose menu opens the same items in a drawer. While an article is open the whole frame stays mounted but hidden, so the list
+// keeps its place. (The editor has its own masthead in view.tsx; it uses BrandHome and the same bar styles.)
+export default function Shell({ view, drafts, ledger, counts, go, hidden, children }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; go: (hash: string) => void; hidden: boolean; children: ReactNode }) {
+  const [drawer, setDrawer] = useState(false);
+  const menu = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => { setDrawer(false); menu.current?.focus(); }, []);
+  const pickFromDrawer = useCallback((hash: string) => { close(); go(hash); }, [close, go]);
+  // Widening the window past 1024px puts the sidebar back, so an open drawer has nothing left to do.
+  useEffect(() => {
+    if (!drawer || typeof matchMedia !== 'function') return;
+    const m = matchMedia(WIDE), on = () => { if (m.matches) setDrawer(false); };
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, [drawer]);
+  useEffect(() => { if (hidden) setDrawer(false); }, [hidden]);
+  const label = viewLabel(view, drafts);
+  const count = isListView(view) ? (drafts && viewCount(view, drafts.counts)) : view === 'proposals' ? counts.proposals : undefined;
+  const pending = ledger ? counts.proposals ?? 0 : 0;
+  const loaded = drafts?.scannedAt ? new Date(drafts.scannedAt) : null;
+  return <div className="shell" style={hidden ? { display: 'none' } : undefined}>
+    <header className="shell-masthead">
+      <BrandHome go={go} />
+      {loaded && <time className="shell-synced" dateTime={drafts!.scannedAt} title={t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) })}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>}
+    </header>
+    <header className="mhead">
+      <button type="button" className="mhead-menu" ref={menu} aria-label={t('side.open')} aria-expanded={drawer} aria-controls={drawer ? 'side-drawer' : undefined} onClick={() => setDrawer(true)}><SidebarIcon /></button>
+      <p className="mhead-title"><span className="mhead-label">{label}</span>{count !== undefined && count > 0 && <span className="mhead-count figures">{count}</span>}</p>
+      {pending > 0 && view !== 'proposals' && <a className="mhead-pending" href={`/${hashOf('proposals')}`} onClick={e => { if (!plainClick(e)) return; e.preventDefault(); go(hashOf('proposals')); }}>
+        <span className="mhead-dot" aria-hidden="true" />{t('side.pendingLink', { n: pending })}
+      </a>}
+    </header>
+    <div className="shell-frame">
+      <nav className="side" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={go} /></nav>
+      <div className="shell-main">{children}</div>
+    </div>
+    {drawer && <Drawer onClose={close}>
+      <div className="drawer-head"><BrandHome go={pickFromDrawer} /><button type="button" className="drawer-close" aria-label={t('action.close')} onClick={close}><CloseIcon /></button></div>
+      <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={pickFromDrawer} drawer /></nav>
+    </Drawer>}
+  </div>;
 }

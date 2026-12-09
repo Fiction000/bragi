@@ -16,9 +16,30 @@
   font: var(--text-sm)/1.6 var(--font-sans);
 }
 
-.ask-card.is-anchored {
+.ask-card.is-anchored,
+.ask-card.is-side {
   position: absolute;
   box-shadow: var(--shadow-md);
+}
+
+/* Beside the text, in the right margin: as tall as the window allows, the answer scrolling inside it with the header kept. */
+.ask-card.is-side {
+  max-height: calc(100dvh - 7rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ask-card.is-side > * {
+  flex: none;
+}
+
+.ask-card.is-side .ask-head {
+  position: sticky;
+  z-index: 1;
+  top: calc(-1 * var(--space-4));
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
+  padding: var(--space-4) var(--space-4) var(--space-2);
+  background: var(--surface);
 }
 
 /* Phones: a sheet along the bottom, full width, above the bottom bar and the home indicator. */

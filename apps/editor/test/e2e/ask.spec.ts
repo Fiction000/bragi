@@ -214,10 +214,10 @@ test('selection → answer → follow-up → copy → close: Markdown answer, fl
     expect(await flatCard(page)).toEqual({ shadow, radius: '2px', top: '1px', left: '1px', topColor: expect.any(String), leftColor: expect.any(String), before: 'none', after: 'none' });
     const flat = await flatCard(page);
     expect(flat.topColor).toBe(flat.leftColor);
-    // Anchored under the selection, as wide as the text column.
-    const box = (await dialog.boundingBox())!, target = (await mainEditor(page).locator('.ask-target').boundingBox())!;
-    expect(box.y).toBeGreaterThanOrEqual(target.y + target.height);
-    expect(Math.abs(box.width - (await mainEditor(page).boundingBox())!.width)).toBeLessThanOrEqual(0.5);
+    // Beside the text, in the right margin, level with the selection (ask-side.spec.ts measures it).
+    const box = (await dialog.boundingBox())!, column = (await mainEditor(page).boundingBox())!;
+    await expect(dialog).toHaveClass(/is-side/);
+    expect(box.x).toBeGreaterThanOrEqual(column.x + column.width);
     await expect(dialog.locator('.ask-close svg')).toHaveCount(1);
 
     await askAndWait(page, 'この段落の主張は伝わる？');
@@ -326,7 +326,8 @@ test('ways in: an image from the toolbar, ⌘⇧K on a selection and on a bare c
     await expect(dialog.getByTestId('ask-scope')).toHaveText('画像');
     await expect(dialog.getByTestId('ask-image-target').locator('img')).toBeVisible();
     const pictureBox = (await picture.boundingBox())!;
-    expect((await dialog.boundingBox())!.y).toBeGreaterThanOrEqual(pictureBox.y + pictureBox.height);
+    await expect(dialog).toHaveClass(/is-side/);
+    expect((await dialog.boundingBox())!.x).toBeGreaterThanOrEqual(pictureBox.x + pictureBox.width);
     await askAndWait(page, 'この写真は本文に合っている？');
     await expect.poll(() => app.asks().length).toBe(1);
     expect(app.asks()[0][1].input).toContain('Image file: images/a.png');
@@ -351,7 +352,8 @@ test('ways in: an image from the toolbar, ⌘⇧K on a selection and on a bare c
     await page.getByRole('button', { name: '節「橋の下」について尋ねる' }).click();
     await expect(dialog.getByTestId('ask-scope')).toHaveText('節: 橋の下');
     const heading = (await mainEditor(page).locator('h2').boundingBox())!;
-    expect((await dialog.boundingBox())!.y).toBeGreaterThanOrEqual(heading.y + heading.height);
+    await expect(dialog).toHaveClass(/is-side/);
+    expect((await dialog.boundingBox())!.x).toBeGreaterThanOrEqual(heading.x + heading.width);
     await askAndWait(page, 'この節の役割は？');
     await expect.poll(() => app.asks().length).toBe(2);
     expect(app.asks().at(-1)![1].input).toMatch(/The question is about the section "(## )?橋の下"\./);
@@ -771,7 +773,7 @@ for (const phone of [false, true]) {
         }
         const dialog = askDialog(page);
         await expect(dialog).toBeVisible();
-        await expect(dialog).toHaveClass(phone ? /is-sheet/ : /is-anchored/);
+        await expect(dialog).toHaveClass(phone ? /is-sheet/ : /is-side/);
         await askAndWait(page, 'この段落の主張は伝わる？');
         await app.answer(json({ answer: `${ANSWER}\n\n| 観点 | 評価 |\n| --- | --- |\n| 情景 | よい |\n\n\`\`\`\n${'とても長いコードの行'.repeat(20)}\n\`\`\`` }));
         await expect(dialog.getByTestId('ask-answer').locator('h2')).toHaveText('読みどころ');

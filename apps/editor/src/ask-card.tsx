@@ -2,7 +2,7 @@
 // Nothing here can change the article. The target is marked by a decoration that only meta transactions set (no step,
 // never in the undo history, never saved), and the card holds no action that edits text.
 import { CloseIcon } from './close-icon';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
@@ -170,7 +170,7 @@ function Elapsed({ since }: { since: number }) {
 export type AskCardProps = {
   session: AskSession;
   apiBase: string;
-  layout: 'anchored' | 'sheet' | 'static';
+  layout: 'anchored' | 'side' | 'sheet' | 'static';
   style?: CSSProperties;
   targetChanged: boolean;
   canRequest: boolean;
@@ -182,6 +182,31 @@ export type AskCardProps = {
   onToRequest: () => void;
 };
 
+// The side card scrolls with the text it was opened beside, then stays in the window: held under the masthead as the text
+// goes by, and lifted when it would run off the bottom. Written straight to the element, so scrolling never re-renders the editor.
+function useSidePin(ref: RefObject<HTMLElement | null>, active: boolean, place: string) {
+  useLayoutEffect(() => {
+    const card = ref.current;
+    if (!active || !card) return;
+    let frame = 0;
+    const pin = () => {
+      frame = 0;
+      card.style.transform = '';
+      const box = card.getBoundingClientRect(), header = document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0;
+      const least = Math.max(header, 0) + 16, most = Math.max(least, window.innerHeight - box.height - 16);
+      const top = Math.min(Math.max(box.top, least), most);
+      if (top !== box.top) card.style.transform = `translateY(${top - box.top}px)`;
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(pin); };
+    pin();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(card);
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); window.removeEventListener('scroll', schedule); window.removeEventListener('resize', schedule); card.style.transform = ''; };
+  }, [ref, active, place]);
+}
+
 export function AskCard({ session, apiBase, layout, style, targetChanged, canRequest, onSend, onInput, onStop, onRetry, onClose, onToRequest }: AskCardProps) {
   const { target, turns } = session;
   const last = turns.at(-1);
@@ -190,6 +215,7 @@ export function AskCard({ session, apiBase, layout, style, targetChanged, canReq
   const rootRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const composing = useRef(false);
+  useSidePin(rootRef, layout === 'side', `${session.draftId}|${style?.left}|${style?.top}|${style?.width}`);
   const [copy, setCopy] = useState<'' | 'copied' | 'failed'>('');
   const scope = target.scope;
   const pill = scope.kind === 'section' ? t('ask.scope.section', { heading: target.heading }) : t(`ask.scope.${scope.kind}` as MessageKey);

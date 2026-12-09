@@ -578,10 +578,10 @@ test('24 判断の候補: the list shows the pending candidates as a band, 採�
     await expect(row('P-2026-11-21-adopt-me').locator('.cand-from')).toContainText(/^「.+」の直しから/);
     await expect(row('P-2026-11-21-reject-me').locator('.cand-from')).toContainText('サンプルから');
     await expect(view).not.toContainText('Q01');
-    // On paper: no wash, no shadow, a 1px strong rule under the head.
+    // On paper: no wash, no shadow, a 1px strong rule under the head. The button's layout height, not its box mid-entrance.
     expect(await view.evaluate(e => getComputedStyle(e).boxShadow)).toBe('none');
     expect(await view.locator('.cand-head').evaluate(e => getComputedStyle(e).borderBottomWidth)).toBe('1px');
-    expect(await row('P-2026-11-21-adopt-me').getByRole('button', { name: '採る' }).evaluate(e => e.getBoundingClientRect().height)).toBeGreaterThanOrEqual(36);
+    expect(await row('P-2026-11-21-adopt-me').getByRole('button', { name: '採る' }).evaluate(e => (e as HTMLElement).offsetHeight)).toBeGreaterThanOrEqual(36);
     // D-12: no red on the page; 見送る is plain text (no border, no fill).
     expect(await row('P-2026-11-21-reject-me').getByRole('button', { name: '見送る' }).evaluate(e => [getComputedStyle(e).borderTopColor, getComputedStyle(e).backgroundColor])).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)']);
     await mkdir(EVIDENCE, { recursive: true });

@@ -400,6 +400,9 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const [askTop, setAskTop] = useState(0);
   const [askSheet, setAskSheet] = useState(() => window.matchMedia('(max-width: 760px)').matches);
   useEffect(() => { const query = window.matchMedia('(max-width: 760px)'); const change = () => setAskSheet(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
+  // From 1200px the right margin is a fixed column (the review cards use it); the Ask card stands there instead of over the text.
+  const [askWide, setAskWide] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
+  useEffect(() => { const query = window.matchMedia('(min-width: 1200px)'); const change = () => setAskWide(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
   const [focusedSuggestion, setFocusedSuggestion] = useState('');
   const [readonly, setReadonly] = useState(false);
   const [protectedCount, setProtectedCount] = useState(0);
@@ -1682,27 +1685,41 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   // The Ask card stands 10px under what it is about (a picture's bottom edge, a section's first block), as wide as the text column.
   const askMark = askTargetMark(editor.state);
   const askScope = asker.session?.target.scope.kind;
-  const askLayout = model.finish === 'finished' ? 'static' : askSheet ? 'sheet' : 'anchored';
+  // Beside the text where the margin has room and no review card is using it; under what was asked about everywhere else.
+  const askBeside = askWide && !askSheet && !reviewView?.hostKey;
+  const askLayout = model.finish === 'finished' ? 'static' : askSheet ? 'sheet' : askBeside ? 'side' : 'anchored';
   const askStyle = (() => {
-    if (!asker.session || askLayout !== 'anchored' || !shellRef.current) return undefined;
+    if (!asker.session || (askLayout !== 'anchored' && askLayout !== 'side') || !shellRef.current) return undefined;
     const shell = shellRef.current.getBoundingClientRect(), column = editor.view.dom.getBoundingClientRect();
-    const place = (bottom: number) => ({ left: column.left - shell.left, top: bottom - shell.top + 10, width: column.width });
-    if (!askMark || askScope === 'article') return place(askTop + shell.top - 10);
+    const beside = askLayout === 'side';
+    const sideLeft = column.right - shell.left + 40;
+    // The side card is level with the top of what was asked about; the anchored card hangs 10px under the bottom of it.
+    const place = (edge: { top: number; bottom: number }) => beside
+      ? { left: sideLeft, top: edge.top - shell.top, width: Math.min(336, window.innerWidth - column.right - 40 - 24) }
+      : { left: column.left - shell.left, top: edge.bottom - shell.top + 10, width: column.width };
+    const fallback = askTop + shell.top - 10;
+    if (!askMark || askScope === 'article') return place(beside ? { top: askTop + shell.top, bottom: fallback } : { top: fallback, bottom: fallback });
     const size = editor.state.doc.content.size, at = Math.min(size, Math.max(0, askMark.spans.at(-1)?.to ?? askMark.anchor));
     try {
       if (askScope === 'section') {
         let block: Node | null = editor.view.domAtPos(at).node;
         while (block && block.parentNode !== editor.view.dom) block = block.parentNode;
-        return block instanceof HTMLElement ? place(block.getBoundingClientRect().bottom) : place(askTop + shell.top - 10);
+        if (!(block instanceof HTMLElement)) return place({ top: askTop + shell.top, bottom: fallback });
+        const box = block.getBoundingClientRect();
+        return place({ top: box.top, bottom: box.bottom });
       }
-      let bottom = editor.view.coordsAtPos(at, -1).bottom;
-      editor.state.doc.nodesBetween(Math.min(at, askMark.spans[0]?.from ?? at), at, (node, pos) => {
+      const first = askMark.spans[0]?.from ?? at;
+      const caret = editor.view.coordsAtPos(at, -1);
+      let bottom = caret.bottom, top = beside ? editor.view.coordsAtPos(Math.min(first, size), 1).top : caret.top;
+      editor.state.doc.nodesBetween(Math.min(at, first), at, (node, pos) => {
         if (node.type.name !== 'image') return;
         const view = editor.view.nodeDOM(pos), picture = view instanceof HTMLElement ? view.firstElementChild ?? view : null;
-        if (picture) bottom = Math.max(bottom, picture.getBoundingClientRect().bottom);
+        if (!picture) return;
+        const box = picture.getBoundingClientRect();
+        bottom = Math.max(bottom, box.bottom); top = Math.min(top, box.top);
       });
-      return place(bottom);
-    } catch { return place(askTop + shell.top - 10); }
+      return place({ top, bottom });
+    } catch { return place({ top: askTop + shell.top, bottom: fallback }); }
   })();
   const askCard = asker.session && <AskCard session={asker.session} apiBase={apiBase} layout={askLayout} style={askStyle}
     targetChanged={(askScope === 'selection' || askScope === 'image') && Boolean(askMark?.gone)}

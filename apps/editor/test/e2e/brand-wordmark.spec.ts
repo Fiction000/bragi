@@ -68,6 +68,8 @@ test.describe('the wordmark in the mastheads', () => {
       await page.setViewportSize(size);
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(app.origin);
+      // An init script runs before <html> is parsed and its attribute is lost, so the frame is marked once the page is there.
+      await page.evaluate(() => { document.documentElement.dataset.desktopPlatform = 'darwin'; });
       // Wide screens carry the name in the obsidian masthead; narrow ones in the drawer behind the menu button.
       const wide = size.width > 1024;
       if (!wide) await page.getByRole('button', { name: 'メニューを開く' }).click();

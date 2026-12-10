@@ -140,7 +140,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await mobilePage.keyboard.press('Escape');
     // The ⋯ menu still starts a review of the section the caret is in.
     await mobilePage.getByRole('button', { name: '編集メニュー' }).click();
-    await expect(mobilePage.getByRole('menuitem', { name: 'この範囲をレビュー' })).toBeVisible();
+    await expect(mobilePage.getByRole('menuitem', { name: 'この節を見てもらう' })).toBeVisible();
     await mobileContext.close();
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.locator('.ProseMirror > p').first().click();

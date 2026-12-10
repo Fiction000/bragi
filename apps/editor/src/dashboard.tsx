@@ -190,7 +190,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       const target = e.target as HTMLElement | null;
       if (!target?.closest('.q-row-menu')) setOpenMenuSlug(null);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpenMenuSlug(null); menuTrigger.current?.focus(); } };
+    // An Escape meant for a dialog over the menu (help, a confirm) closes only that dialog.
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) { setOpenMenuSlug(null); menuTrigger.current?.focus(); } };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKey); };

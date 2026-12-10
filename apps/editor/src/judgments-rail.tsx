@@ -7,6 +7,7 @@ import { numberOf } from './review-card';
 import { ThreeStrings } from './brand-mark';
 import { CloseIcon } from './close-icon';
 import { plainExcerpt, railStatus, type RailProposal } from './judgment-rail.mjs';
+import { useMoreBelow } from './more-below';
 import './judgments-rail.css';
 
 export type ActiveJudgment = { id: string; scope: string; statement: string };
@@ -73,25 +74,6 @@ function useCollapsed() {
     return !value;
   }), []);
   return [collapsed, toggle] as const;
-}
-
-/** A fade at the rail's foot while more of it lies below. `shape` names what decides the rail's element and its direct
-    children; the observer is set up again only when that changes. */
-function useMoreBelow(shape: readonly unknown[]) {
-  const ref = useRef<HTMLElement | null>(null);
-  const [more, setMore] = useState(false);
-  const measure = useCallback(() => { const el = ref.current; setMore(Boolean(el && el.scrollHeight - el.scrollTop - el.clientHeight > 4)); }, []);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    measure();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-    observer?.observe(el);
-    for (const child of el.children) observer?.observe(child);
-    return () => observer?.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [measure, ...shape]);
-  return { ref, more, measure };
 }
 
 function LedgerLink({ onLedger }: { onLedger?: () => void }) {
@@ -166,8 +148,10 @@ export function JudgmentsChip({ items, examples = [], state, onLedger, onExample
   if (!any) return null;
   // The chip counts decisions as before; an article with examples but no decisions names the examples instead.
   const label = items.length ? t('rail.chip', { n: items.length }) : t('rail.chipExamples', { n: examples.length });
+  // A phone has room for one short word beside the count.
+  const short = items.length ? t('rail.chipShort', { n: items.length }) : t('rail.chipExamplesShort', { n: examples.length });
   return <span className="judgments-chip-box" ref={box}>
-    <button type="button" ref={chip} className="judgments-chip" data-testid="judgments-chip" data-count={items.length || examples.length} aria-expanded={open} aria-label={items.length ? t('rail.chipAria', { n: items.length }) : label} onClick={() => setOpen(value => !value)}><ThreeStrings height={12} /><span className="judgments-chip-label">{label}</span></button>
+    <button type="button" ref={chip} className="judgments-chip" data-testid="judgments-chip" data-count={items.length || examples.length} data-short={short} aria-expanded={open} aria-label={items.length ? t('rail.chipAria', { n: items.length }) : label} onClick={() => setOpen(value => !value)}><ThreeStrings height={12} /><span className="judgments-chip-label">{label}</span></button>
     {open && <section className={`judgments-pop${more ? ' has-more' : ''}`} data-testid="judgments-pop" aria-label={t('rail.aria')} ref={pop} onScroll={measure}>
       <button type="button" className="judgments-pop-close" aria-label={t('action.close')} onClick={close}><CloseIcon /></button>
       {items.length > 0 && <>

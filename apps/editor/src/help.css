@@ -1,8 +1,8 @@
 /* Help and shortcuts: one sheet of paper over a scrim. The flow and its three words on the left, the keys on the right;
    flat 1px rules between the parts, no cards. */
 .help-dialog {
-  width: min(840px, calc(100vw - 32px));
-  max-height: min(88vh, 760px);
+  width: min(900px, calc(100vw - 32px));
+  max-height: min(90vh, 800px);
   padding: 0;
   border: 0;
   border-radius: var(--radius-md);
@@ -61,15 +61,40 @@
 
 .help-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  /* The key column is the wider one, so every description stays one line and the sheet fits a 1440×900 screen. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
   grid-template-rows: auto 1fr;
-  column-gap: var(--space-6);
+  column-gap: var(--space-5);
   overflow-y: auto;
   padding: var(--space-4) var(--space-5) var(--space-5);
 }
 
 .help-flow {
+  grid-column: 1;
   grid-row: 1 / span 2;
+}
+
+/* The keys share the right column: the editor's eleven, then the list's five. */
+.help-editor {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.help-list {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+/* More below the fold of a short window: the foot fades into the opaque sheet, never through it. */
+.help-body.has-more::after {
+  content: '';
+  grid-column: 1 / -1;
+  position: sticky;
+  bottom: calc(-1 * var(--space-5));
+  height: 40px;
+  margin: -40px calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  background: linear-gradient(to bottom, transparent, var(--surface));
+  pointer-events: none;
 }
 
 .help-section h3 {
@@ -133,10 +158,10 @@
 
 .help-key-list > div {
   display: grid;
-  grid-template-columns: 144px minmax(0, 1fr);
+  grid-template-columns: 140px minmax(0, 1fr);
   align-items: baseline;
   gap: var(--space-3);
-  padding: 6px 0;
+  padding: 5px 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -192,8 +217,15 @@
     padding: var(--space-3) var(--space-4) var(--space-5);
   }
 
-  .help-flow {
+  .help-flow,
+  .help-list,
+  .help-editor {
+    grid-column: 1;
     grid-row: auto;
+  }
+
+  .help-body.has-more::after {
+    margin: -40px calc(-1 * var(--space-4)) calc(-1 * var(--space-5));
   }
 
   .help-close {

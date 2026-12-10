@@ -5,6 +5,8 @@ import { t } from './i18n';
 // in it, the agent). Finish is never here: the masthead's primary is its one place on every width.
 export type EditorMenuProps = {
   version: string;
+  // One version only: there is no other to open, so the row is shown but off.
+  switchable?: boolean;
   readonly: boolean;
   // After finishing the text is gone, so the tools that act on it are off.
   finished?: boolean;
@@ -60,7 +62,7 @@ export default function EditorMenu(p: EditorMenuProps) {
   };
   const groups: { key: string; label: string; entries: Entry[] }[] = [
     { key: 'document', label: t('menu.group.document'), entries: [
-      { key: 'switch', label: t('menu.switch'), kbd: '⌘O', onSelect: p.onSwitch },
+      { key: 'switch', label: t('menu.switch'), kbd: '⌘O', disabled: p.switchable === false, onSelect: p.onSwitch },
       ...(p.onRename ? [{ key: 'rename', label: t('draft.rename.action'), disabled: p.draftActionBusy, onSelect: p.onRename }] : []),
       ...(p.onDuplicate ? [{ key: 'duplicate', label: t('draft.duplicate.action'), disabled: p.draftActionBusy, onSelect: p.onDuplicate }] : []),
       ...(p.showList ? [{ key: 'list', label: t('nav.toList'), href: '/', onSelect: p.onList }] : []),

@@ -582,12 +582,10 @@ span.doc-title {
   overflow-wrap: anywhere;
 }
 
-/* The medium and version sit under the title and wrap like it: a long version name never pushes past the row. */
+/* The medium and version sit under the title and wrap like it: a long version name never pushes past the row, and it starts
+   right after the 表示中 mark instead of dropping under it. */
 .switcher small {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2);
+  display: block;
   min-width: 0;
   max-width: 100%;
   font: var(--text-xs) var(--font-sans);
@@ -602,7 +600,8 @@ span.doc-title {
 }
 
 .switcher-current {
-  flex: none;
+  display: inline-block;
+  margin-inline-end: var(--space-2);
   padding: 1px 6px;
   border: 1px solid var(--accent-border);
   border-radius: var(--radius-sm);

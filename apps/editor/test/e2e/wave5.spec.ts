@@ -88,12 +88,13 @@ test.describe('the version switcher', () => {
       await expect(current.locator('.switcher-current')).toHaveText('表示中');
       await expect(current.locator('small')).toContainText(LONG_VERSION);
       if (size.width > 640) await expect(switcher.locator('kbd.switcher-kbd')).toHaveText('⌘O');
+      await shot(page, `switcher-${size.width}x${size.height}-${scheme}-top.png`);
       // The last version can be reached: the list scrolls inside the dialog and the header stays.
       const last = rows.nth(5);
       await last.scrollIntoViewIfNeeded();
       await expect(last).toBeInViewport({ ratio: 1 });
       await expect(switcher.locator('.switcher-close')).toBeInViewport({ ratio: 1 });
-      await shot(page, `switcher-${size.width}x${size.height}-${scheme}.png`);
+      await shot(page, `switcher-${size.width}x${size.height}-${scheme}-end.png`);
     });
   }
 
@@ -132,6 +133,7 @@ test.describe('the margin pen', () => {
       await page.keyboard.insertText('追記');
       const pen = page.locator('.add-note.visible').first();
       await expect(pen).toBeVisible();
+      await pen.scrollIntoViewIfNeeded();
       await pen.hover();
       await settled(page);
       const view = await page.evaluate(() => ({ w: innerWidth, body: document.body.scrollWidth, doc: document.documentElement.scrollWidth }));

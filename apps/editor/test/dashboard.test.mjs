@@ -6,7 +6,7 @@ import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/pro
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { encodeRunKey } from '@wle/core';
+import { createStaleWhileRevalidate, encodeRunKey } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
 
 const fixture = path.resolve('../../packages/core/test/fixtures/drafts');
@@ -97,6 +97,29 @@ test('a GitHub call that throws still returns the whole list, with the PRs as st
     const d = body.drafts.find(d => d.slug === 'pr-sample');
     assert.deepEqual([d.stage, d.prs.map(p => p.state)], ['gate-ci', ['unknown', 'unknown']]);
     assert.match(body.warnings.join(), /gh failed/);
+  } finally { await t.close(); }
+});
+
+test('the list never waits for GitHub: a cold lookup answers 200 at once, writes nothing, and the next list has the PRs', { timeout: 5000 }, async () => {
+  let calls = 0, finish;
+  const slow = createStaleWhileRevalidate(() => { calls++; return new Promise(resolve => { finish = resolve; }); }, 60_000, { cold: 'background' });
+  const t = await setup({ github: slow });
+  try {
+    const before = await snapshot(t.drafts);
+    const first = await t.api('/api/dashboard');
+    assert.equal(first.status, 200);
+    const body = await first.json();
+    assert.equal(body.github, 'pending');
+    assert.equal(body.drafts.length, 9);
+    assert.ok(body.drafts.find(d => d.slug === 'pr-sample').prs.every(p => p.state === 'unknown'));
+    assert.equal((await (await t.api('/api/dashboard')).json()).github, 'pending');
+    assert.equal(calls, 1, 'one GitHub request for both lists');
+    finish(await fakeGithub());
+    await new Promise(resolve => setImmediate(resolve));
+    const next = await (await t.api('/api/dashboard')).json();
+    assert.equal(next.github, 'ok');
+    assert.deepEqual(next.drafts.find(d => d.slug === 'pr-sample').prs.map(p => p.state), ['open', 'merged']);
+    assert.deepEqual(await snapshot(t.drafts), before, 'reading the list writes nothing');
   } finally { await t.close(); }
 });
 

@@ -19,3 +19,4 @@ export * from './proposal-service.ts';
 export * from './review-service.ts';
 export * from './outbox.ts';
 export * from './github-remote.ts';
+export * from './apple-notes/index.ts';

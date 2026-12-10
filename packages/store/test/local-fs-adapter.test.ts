@@ -58,6 +58,24 @@ test('local-fs: list pages through 1,200 files until the cursor is null', async 
   assert.deepEqual(small.paths, paths);
 });
 
+test('local-fs: paging one by one over NFD and NFC Japanese names loses and repeats nothing', async () => {
+  const names = ['が.md'.normalize('NFD'), 'か日記.md', 'きょう.md'.normalize('NFD'), 'か.md'];
+  const root = await vault(Object.fromEntries([...names.map(n => [n, n]), ...names.map(n => [`${n.replace('.md', '')}/x.md`, 'x'])]));
+  const { paths } = await listAll(adapterFor(root, { maxBatchSize: 1 }));
+  const nfc = names.map(n => n.normalize('NFC'));
+  const expected = [...nfc, ...nfc.map(n => `${n.replace('.md', '')}/x.md`)].sort((a, b) => {
+    const x = a.split('/'), y = b.split('/');
+    for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+    return x.length - y.length;
+  });
+  assert.deepEqual(paths, expected);
+});
+
+test('local-fs: maxBatchSize below 1 is refused', async () => {
+  const root = await vault();
+  for (const n of [0, -1, 1.5, Number.NaN]) assert.throws(() => adapterFor(root, { maxBatchSize: n }), RangeError, String(n));
+});
+
 test('local-fs: list skips dot entries, node_modules, symlinks, other extensions and the attachment folder', async (t: TestContext) => {
   const root = await vault({ 'a.md': 'a', 'b.mdx': 'b', 'c.txt': 'c', '.hidden.md': 'x', '.obsidian/app.json': '{}', 'node_modules/p/readme.md': 'x',
     'files/img.md': 'x', 'notes/n.md': 'n', 'notes/.trash/t.md': 't' });
@@ -65,6 +83,8 @@ test('local-fs: list skips dot entries, node_modules, symlinks, other extensions
   catch (e) { if ((e as NodeJS.ErrnoException).code === 'EPERM') return t.skip('symlinks need privileges'); throw e; }
   assert.deepEqual((await listAll(adapterFor(root))).paths, ['a.md', 'b.mdx', 'files/img.md', 'notes/n.md']);
   assert.deepEqual((await listAll(adapterFor(root, { dialectProfile: 'obsidian', attachmentFolderPath: 'files' }))).paths, ['a.md', 'notes/n.md']);
+  assert.deepEqual((await listAll(adapterFor(root, { dialectProfile: 'obsidian', attachmentFolderPath: 'Files/', caseInsensitivePaths: true }))).paths, ['a.md', 'notes/n.md']);
+  assert.deepEqual((await listAll(adapterFor(root, { dialectProfile: 'obsidian', attachmentFolderPath: 'Files', caseInsensitivePaths: false }))).paths, ['a.md', 'files/img.md', 'notes/n.md']);
   assert.deepEqual((await listAll(adapterFor(root, { scope: { folders: ['notes'] } }))).paths, ['notes/n.md']);
   assert.deepEqual((await listAll(adapterFor(root), undefined, { folders: ['files'] })).paths, ['files/img.md']);
 });
@@ -158,6 +178,15 @@ test('local-fs: a change landing just before rename is STALE_BASE_HASH and the s
   await assert.rejects(racing.write_atomic('new.md', u8('mine'), null), isCode('EXISTS'));
   assert.equal(await readFile(path.join(root, 'new.md'), 'utf8'), 'theirs');
   assert.deepEqual(await tempLeftovers(root), []);
+});
+
+test('local-fs: a write refused just before rename leaves no backup behind', async () => {
+  const root = await vault({ 'a.md': 'base\n' });
+  const backupDir = await tmpdir();
+  const a = adapterFor(root, { backupDir, onBeforeRename: () => writeFileSync(path.join(root, 'a.md'), 'theirs\n') });
+  await assert.rejects(a.write_atomic('a.md', u8('mine\n'), sha256Hex('base\n'), { backup: true, actor: 'author' }), isCode('STALE_BASE_HASH'));
+  assert.deepEqual(await readdir(backupDir), []);
+  assert.equal(await readFile(path.join(root, 'a.md'), 'utf8'), 'theirs\n');
 });
 
 test('local-fs: backup keeps the replaced bytes outside the source', async () => {

@@ -95,10 +95,12 @@ export function createLocalFsAdapter(options: LocalFsAdapterOptions): SourceAdap
   const root = realpathSync(options.rootPath);
   const profile = options.dialectProfile;
   const maxBatch = options.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE;
+  if (!Number.isInteger(maxBatch) || maxBatch < 1) throw new RangeError('maxBatchSize must be a positive integer');
   const maxBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const caseInsensitive = options.caseInsensitivePaths ?? (process.platform === 'darwin' || process.platform === 'win32');
   const scopeFolders = options.scope?.folders;
-  const attachments = options.attachmentFolderPath?.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || null;
+  const fold = (s: string) => (caseInsensitive ? s.normalize('NFC').toLowerCase().normalize('NFC') : s.normalize('NFC'));
+  const attachments = options.attachmentFolderPath ? fold(options.attachmentFolderPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')) || null : null;
   const source_id = sourceIdFor(pathToFileURL(root).href);
   const extensions = profile === 'plain' ? ['.md', '.mdx'] : ['.md'];
 
@@ -111,7 +113,7 @@ export function createLocalFsAdapter(options: LocalFsAdapterOptions): SourceAdap
     const segments = segmentsOf(rel);
     if (segments.some(s => s === '' || s.startsWith('.') || s === 'node_modules')) return false;
     if (!extensions.includes(path.extname(rel).toLowerCase())) return false;
-    if (profile === 'obsidian' && attachments && (rel === attachments || rel.startsWith(`${attachments}/`))) return false;
+    if (profile === 'obsidian' && attachments && fold(rel).startsWith(`${attachments}/`)) return false;
     if (profile === 'thymer' && filterFolders === undefined && scopeFolders === undefined
       && !(segments.length > 1 && (THYMER_FOLDERS as readonly string[]).includes(segments[0]))) return false;
     return inside(rel, scopeFolders) && inside(rel, filterFolders);
@@ -124,10 +126,12 @@ export function createLocalFsAdapter(options: LocalFsAdapterOptions): SourceAdap
       let entries;
       try { entries = await readdir(dir, { withFileTypes: true }); }
       catch (e) { if (errno(e) === 'ENOENT') return; throw ioError(prefix || '.', e); }
-      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-      for (const entry of entries) {
-        if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.isSymbolicLink()) continue;
-        const rel = (prefix ? `${prefix}/${entry.name}` : entry.name).normalize('NFC');
+      // Sorted by the NFC name, the same key list() compares cursors with; readdir may return NFD (APFS keeps it).
+      const named = entries.map(entry => ({ entry, name: entry.name.normalize('NFC') }))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      for (const { entry, name } of named) {
+        if (name.startsWith('.') || name === 'node_modules' || entry.isSymbolicLink()) continue;
+        const rel = prefix ? `${prefix}/${name}` : name;
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) await visit(full, rel);
         else if (entry.isFile() && isListed(rel, filterFolders)) out.push({ rel, full });
@@ -183,13 +187,14 @@ export function createLocalFsAdapter(options: LocalFsAdapterOptions): SourceAdap
     try { fsyncSync(fd); } finally { closeSync(fd); }
   }
 
-  /** Keeps the replaced bytes under backupDir/<ulid>/<relative path>, written the same atomic way. */
-  function backup(backupDir: string, rel: string, bytes: Uint8Array): string {
-    const target = path.join(path.resolve(backupDir), ulid(), ...segmentsOf(rel));
+  /** Keeps the replaced bytes under backupDir/<ulid>/<relative path>, written the same atomic way. Returns the file and its <ulid> folder. */
+  function backup(backupDir: string, rel: string, bytes: Uint8Array): { ref: string; generation: string } {
+    const generation = path.join(path.resolve(backupDir), ulid());
+    const target = path.join(generation, ...segmentsOf(rel));
     mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
     const temp = writeTemp(target, bytes);
-    try { renameSync(temp, target); } catch (e) { rmSync(temp, { force: true }); throw e; }
-    return target;
+    try { renameSync(temp, target); } catch (e) { rmSync(generation, { recursive: true, force: true }); throw e; }
+    return { ref: target, generation };
   }
 
   return {
@@ -251,7 +256,10 @@ export function createLocalFsAdapter(options: LocalFsAdapterOptions): SourceAdap
       if (!lstatSync(path.dirname(target), { throwIfNoEntry: false })?.isDirectory()) throw notFound(rel, 'has no folder');
 
       let temp: string | null = writeTemp(target, content);
+      let saved: { ref: string; generation: string } | null = null;
       try {
+        // Taken from the bytes the check below must still find, so nothing slow runs between that check and the rename.
+        if (opts?.backup && options.backupDir && current) saved = backup(options.backupDir, rel, current.bytes);
         options.onBeforeRename?.();
         await assertNoSymlinkSegments(root, rel);
         // Nothing awaits from here to the rename, so no other write in this process can come in between.
@@ -260,14 +268,17 @@ export function createLocalFsAdapter(options: LocalFsAdapterOptions): SourceAdap
           throw new SourceError('STALE_BASE_HASH', `${rel} changed while it was being written`, { relative_path: rel, current_hash: now ? sha256Hex(now.bytes) : null });
         }
         if (expectedHash === null && now) throw new SourceError('EXISTS', `${rel} appeared while it was being written`, { relative_path: rel, current_hash: sha256Hex(now.bytes) });
-        const backup_ref = opts?.backup && options.backupDir && now ? backup(options.backupDir, rel, now.bytes) : null;
         renameSync(temp, target);
         temp = null;
         if (process.platform !== 'win32') chmodSync(target, now ? now.mode & 0o7777 : 0o644);
         fsyncDir(path.dirname(target));
-        return { content_hash: sha256Hex(content), byte_size: content.byteLength, mtime_ns: lstatSync(target, { bigint: true }).mtimeNs, backup_ref };
+        return { content_hash: sha256Hex(content), byte_size: content.byteLength, mtime_ns: lstatSync(target, { bigint: true }).mtimeNs, backup_ref: saved?.ref ?? null };
       } finally {
-        if (temp) rmSync(temp, { force: true });
+        if (temp) {
+          rmSync(temp, { force: true });
+          // The write did not happen, so the copy of the untouched file backs up nothing.
+          if (saved) rmSync(saved.generation, { recursive: true, force: true });
+        }
       }
     },
 
@@ -308,7 +319,11 @@ export function createLocalFsAdapter(options: LocalFsAdapterOptions): SourceAdap
         pending.set(rel, change);
         schedule();
       };
-      const lost = () => { overflow = true; schedule(); };
+      const lost = () => {
+        if (closed) return;
+        overflow = true;
+        schedule();
+      };
 
       let watcher: FSWatcher | null = null;
       let poller: NodeJS.Timeout | null = null;

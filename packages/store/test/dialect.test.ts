@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { SourceError, detectDialectProfile, extractExternalId, isBlockProtected, validateFilenameForDialect, validateWriteForDialect, type DialectProfile, type SourceErrorCode } from '../src/index.ts';
+import { SourceError, countPipeTables, detectDialectProfile, frontmatterLines, extractExternalId, isBlockProtected, validateFilenameForDialect, validateWriteForDialect, type DialectProfile, type SourceErrorCode } from '../src/index.ts';
 import { tmpdir } from './helpers.ts';
 
 const isCode = (code: SourceErrorCode) => (e: unknown) => e instanceof SourceError && e.code === code;
@@ -114,4 +114,22 @@ test('dialect: thymer refuses a new pipe table, keeps existing ones', async () =
   write(before, `${before}\n\`\`\`\n${table}\`\`\`\n`, 'thymer');
   write(before, before.replace('| `old.call()` | `new.call()` |', '| `old.call()` | `newer.call()` |'), 'thymer');
   write(null, `${table}`, 'plain');
+});
+
+test('dialect: pipe tables without edge pipes count, fences close only on a bare fence line', () => {
+  assert.equal(countPipeTables('a | b\n--- | ---\n1 | 2'), 1);
+  assert.equal(countPipeTables('a | b\r\n:--- | ---:\r\n'), 1);
+  assert.equal(countPipeTables('---\n\n| a |'), 0);
+  assert.equal(countPipeTables('```\r\n| a | b |\r\n|---|---|\r\n```\r\n'), 0);
+  assert.equal(countPipeTables('```\n```js\n| a | b |\n|---|---|\n```\n'), 0, 'a fence with an info string does not close');
+  assert.equal(isBlockProtected('a | b\n--- | ---', 'thymer'), 'dialect');
+  assert.throws(() => write('---\nguid: X\n---\n本文\n', '---\nguid: X\n---\n本文\n\n列 | 値\n--- | ---\na | 1\n', 'thymer'), isCode('DIALECT_VIOLATION'));
+});
+
+test('dialect: frontmatter lines never include the closing delimiter', () => {
+  for (const text of ['---\na: 1\nguid: X\n---\nbody', '---\na: 1\nguid: X\n---', '---\r\na: 1\r\nguid: X\r\n---\r\n']) {
+    const lines = frontmatterLines(u8(text))!;
+    assert.deepEqual(lines.map(l => l.replace(/\r$/, '')), ['a: 1', 'guid: X'], JSON.stringify(text));
+  }
+  assert.equal(frontmatterLines(u8('no frontmatter')), null);
 });

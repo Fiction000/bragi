@@ -27,27 +27,29 @@ export function splitSections(markdown: string): Section[] {
   let fence: { character: string; length: number } | null = null;
   const flush = () => {
     if (!current) return;
-    const content = current.lines.join('\n').replace(/\n+$/, '');
+    const content = current.lines.join('\n').replace(/[\r\n]+$/, '');
     sections.push({ index: current.index, heading: current.heading, section_id: sectionId(current.index, current.heading), section_sha: sha(content), content, start: current.start, end: current.start + content.length });
   };
   const keep = (line: string) => {
     if (current) current.lines.push(line);
     else if (line.trim()) current = { index: 0, heading: '本文', lines: [line], start: offset };
   };
-  for (const line of markdown.split('\n')) {
+  for (const raw of markdown.split('\n')) {
+    // Rules see the line without its CR; content and offsets keep it.
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence) {
       const closing = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
       if (closing && closing[1][0] === fence.character && closing[1].length >= fence.length) fence = null;
-      keep(line);
+      keep(raw);
     } else if (marker && !(marker[1][0] === '`' && marker[2].includes('`'))) {
       fence = { character: marker[1][0], length: marker[1].length };
-      keep(line);
+      keep(raw);
     } else if (/^ {0,3}(#{1,6})(?:[ \t]+|$)(.*?)[ \t]*#*[ \t]*$/.test(line)) {
       flush();
-      current = { index: sections.length, heading: line.trim() || '本文', lines: [line], start: offset };
-    } else keep(line);
-    offset += line.length + 1;
+      current = { index: sections.length, heading: line.trim() || '本文', lines: [raw], start: offset };
+    } else keep(raw);
+    offset += raw.length + 1;
   }
   flush();
   if (!sections.length) sections.push({ index: 0, heading: '本文', section_id: sectionId(0, '本文'), section_sha: sha(markdown), content: markdown, start: 0, end: markdown.length });

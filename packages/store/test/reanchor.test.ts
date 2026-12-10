@@ -19,6 +19,26 @@ test('reanchor: sections carry the review.mjs section_id and section_sha', () =>
   assert.deepEqual(splitSections('').map(s => [s.heading, s.content]), [['本文', '']]);
 });
 
+test('reanchor: CRLF fences and headings split the same way as LF, with offsets into the original text', () => {
+  const md = '# 一章\r\n本文A\r\n\r\n```\r\n# fence comment\r\n```\r\n\r\n## 二章\r\nここを直す😀\r\n';
+  const sections = splitSections(md);
+  assert.deepEqual(sections.map(s => s.heading), ['# 一章', '## 二章']);
+  for (const s of sections) {
+    assert.equal(md.slice(s.start, s.end), s.content);
+    assert.equal(s.section_sha, sha(s.content));
+  }
+  assert.equal(sections[0].content, '# 一章\r\n本文A\r\n\r\n```\r\n# fence comment\r\n```');
+  assert.equal(sections[1].section_id, `s-${sha('1\0## 二章').slice(0, 16)}`);
+  const bytes = withBom(md);
+  const r = reanchorProposal({ bytes, expectedBefore: 'ここを直す😀', sectionId: sections[1].section_id, dialectProfile: 'plain' });
+  assert.equal(r.status, 'anchored');
+  if (r.status !== 'anchored') return;
+  assert.equal(r.section_id, sections[1].section_id);
+  assert.equal(r.utf16_start, 1 + md.indexOf('ここを直す😀'));
+  assert.equal(r.utf8_start, 3 + Buffer.byteLength(md.slice(0, md.indexOf('ここを直す😀'))));
+  assert.equal(Buffer.from(bytes.subarray(r.utf8_start, r.utf8_end)).toString('utf8'), 'ここを直す😀');
+});
+
 test('reanchor: a unique quote under BOM, frontmatter, Japanese and emoji gets exact byte and UTF-16 offsets', () => {
   const front = '---\ntitle: "見出し😀"\n---\n';
   const body = '# 章\n\n絵文字😀の前置き。ここを直す🍣です。\n\n## 次\n終わり\n';

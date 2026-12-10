@@ -25,11 +25,15 @@ function headOf(file: string, max = 4096): Uint8Array {
   } finally { closeSync(fd); }
 }
 
-const frontLines = (bytes: Uint8Array): string[] | null => {
+/** The frontmatter's lines between the two `---` delimiters. Lines keep their `\r`, so comparing them compares bytes. */
+export function frontmatterLines(bytes: Uint8Array): string[] | null {
   const { frontmatter } = splitFrontmatterBytes(bytes);
-  // Lines keep their `\r`, so comparing them compares bytes.
-  return frontmatter ? lenientText(frontmatter).split('\n').slice(1, -1) : null;
-};
+  if (!frontmatter) return null;
+  const lines = lenientText(frontmatter).split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  return lines.slice(1, -1);
+}
+const frontLines = frontmatterLines;
 
 /** A suggestion for a new source; the author confirms it on the setup screen. */
 export function detectDialectProfile(rootRealpath: string): DialectProfile {
@@ -74,9 +78,12 @@ export function extractExternalId(bytes: Uint8Array, profile: DialectProfile): s
   return null;
 }
 
-const TABLE_ROW = /^ {0,3}\|.*\|[ \t]*\r?$/;
-const TABLE_RULE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*\r?$/;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+// GFM: the outer pipes are optional; the rule line needs at least one inner pipe or an outer one.
+const TABLE_ROW = /^ {0,3}\S.*\|/;
+const TABLE_RULE = /^ {0,3}(?:\|[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?|:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?)[ \t]*\r?$/;
+// The same fence rules as splitSections(): a backtick fence's info string has no backticks, a closing fence has no info string.
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*?)\r?$/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
 
 /** Markdown pipe tables (a `|...|` row followed by a `|---|` rule), not counting fenced code when `skipFences`. */
 export function countPipeTables(text: string, { skipFences = true } = {}): number {
@@ -84,9 +91,13 @@ export function countPipeTables(text: string, { skipFences = true } = {}): numbe
   let fence: string | null = null;
   let tables = 0;
   for (let i = 0; i < lines.length; i++) {
-    const marker = skipFences ? FENCE.exec(lines[i]) : null;
-    if (fence) { if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = null; continue; }
-    if (marker) { fence = marker[1]; continue; }
+    if (fence) {
+      const closing = FENCE_CLOSE.exec(lines[i]);
+      if (closing && closing[1][0] === fence[0] && closing[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const marker = skipFences ? FENCE_OPEN.exec(lines[i]) : null;
+    if (marker && !(marker[1][0] === '`' && marker[2].includes('`'))) { fence = marker[1]; continue; }
     if (TABLE_ROW.test(lines[i]) && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1])) { tables++; i++; }
   }
   return tables;

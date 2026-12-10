@@ -7,6 +7,8 @@ export function roving<T>(values: readonly T[], current: T, choose: (value: T) =
   return {
     tabIndex: (value: T) => (value === current || (at < 0 && value === values[0]) ? 0 : -1),
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+      // ⌥, ⌃ and ⌘ with an arrow belong to the browser and the system (word jumps, history), not to the choice.
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
       const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
       if ((!step && e.key !== 'Home' && e.key !== 'End') || disabled || !values.length) return;
       e.preventDefault();

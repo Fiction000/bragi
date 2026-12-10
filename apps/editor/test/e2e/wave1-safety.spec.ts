@@ -166,6 +166,24 @@ test('F2 with pending proposals: the preflight counts them', async ({ browser })
   await expect(page.getByRole('dialog').locator('[data-risk="pending"]')).toContainText('決めていない提案が 1 件あります');
 });
 
+test('F3 while the draft read is on its way the page says it is loading, with the masthead on top', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  contexts.push(context);
+  const page = await context.newPage();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/drafts/walk', async route => { if (route.request().method() === 'GET') await gate; await route.continue(); });
+  await page.goto(`http://127.0.0.1:${port}/`);
+  const busy = page.locator('main[aria-busy="true"]');
+  await expect(busy).toBeVisible();
+  await expect(busy.getByRole('status')).toHaveText('読み込み中…');
+  await expect(page.locator('header.top')).toBeVisible();
+  await expect(page.locator('.ProseMirror')).toHaveCount(0);
+  release();
+  await expect(page.locator('.ProseMirror')).toBeVisible();
+  await expect(busy).toHaveCount(0);
+});
+
 test('F3 the editor says it is loading, and a failed read explains and recovers', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   contexts.push(context);
@@ -228,6 +246,15 @@ test('F7 a margin note emptied to be retyped keeps its box and focus; an empty n
   await expect(note).toHaveValue('書き直した理由');
   await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 5000 });
   await page.getByRole('button', { name: 'このメモを消す' }).click();
+  await expect(note).toHaveCount(0);
+  // An empty note whose focus leaves through its own × button (Tab, then Tab out) goes too.
+  await page.locator('.ProseMirror p').first().hover();
+  await page.getByRole('button', { name: '理由を書く' }).first().click({ force: true });
+  await expect(note).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'このメモを消す' })).toBeFocused();
+  await expect(note).toHaveCount(1);
+  await page.locator('.ProseMirror p').first().click();
   await expect(note).toHaveCount(0);
 });
 
@@ -325,6 +352,69 @@ test('F6/F11 a save conflict is announced, names its actions plainly, and copies
   await page.route('**/api/drafts/walk/fork', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk full"}' }));
   await notice.getByRole('button', { name: '自分の版を別に保存' }).click();
   await expect(notice.getByRole('alert')).toContainText('500 disk full');
+});
+
+async function conflictOn(page: Page, text: string) {
+  await page.locator('.ProseMirror p').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(text);
+  const notice = page.getByRole('alert', { name: 'ファイルが別の場所で変更されました' });
+  await expect(notice).toBeVisible();
+  return notice;
+}
+
+test('F6 gate: a double press forks once, and a fork answered after loading the server version changes nothing', async ({ browser }) => {
+  const page = await open(browser);
+  let conflict = true;
+  await page.route('**/api/drafts/walk', route => (conflict && route.request().method() === 'PUT' ? route.fulfill({ status: 409, contentType: 'application/json', body: '{}' }) : route.continue()));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let forks = 0;
+  await page.route('**/api/drafts/walk/fork', async route => { forks += 1; await gate; await route.fulfill({ status: 200, contentType: 'application/json', body: '{"id":"walk-fork"}' }); });
+  const notice = await conflictOn(page, '手元の変更');
+  const fork = notice.getByRole('button', { name: '自分の版を別に保存' });
+  await fork.dblclick();
+  await expect(fork).toBeDisabled();
+  await expect.poll(() => forks).toBe(1);
+  // While the fork is on its way, the writer takes the server version and starts again.
+  conflict = false;
+  await notice.getByRole('button', { name: 'サーバーの最新版を読み込む（手元の変更を退避）' }).click();
+  await expect(notice).toHaveCount(0);
+  await page.locator('.ProseMirror p').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('やり直した編集');
+  await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 5000 });
+  const reads: string[] = [];
+  page.on('request', request => { if (request.method() === 'GET' && /\/api\/drafts\/walk$/.test(new URL(request.url()).pathname)) reads.push(request.url()); });
+  const backups = () => page.evaluate(() => Object.keys(localStorage).length);
+  const before = await backups();
+  release();
+  await page.waitForTimeout(800);
+  expect(forks).toBe(1);
+  expect(reads, 'the late fork answer reloads nothing').toEqual([]);
+  expect(await backups(), 'the late fork answer leaves local backups alone').toBe(before);
+  await expect(page.locator('.ProseMirror')).toContainText('やり直した編集');
+});
+
+test('F6 gate: a second conflict starts clean, with no copy note or fork error left from the first', async ({ browser }) => {
+  const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+  contexts.push(context);
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${port}/`);
+  await expect(page.locator('.ProseMirror')).toBeVisible();
+  await page.route('**/api/drafts/walk', route => (route.request().method() === 'PUT' ? route.fulfill({ status: 409, contentType: 'application/json', body: '{}' }) : route.continue()));
+  await page.route('**/api/drafts/walk/fork', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk full"}' }));
+  let notice = await conflictOn(page, '一回目');
+  await notice.getByRole('button', { name: '手元の原稿をコピー' }).click();
+  await expect(notice.getByRole('status')).toHaveText('コピーしました');
+  await notice.getByRole('button', { name: '自分の版を別に保存' }).click();
+  await expect(notice.locator('.save-notice-error')).toContainText('disk full');
+  await notice.getByRole('button', { name: 'サーバーの最新版を読み込む（手元の変更を退避）' }).click();
+  await expect(notice).toHaveCount(0);
+  notice = await conflictOn(page, '二回目');
+  await expect(notice.getByRole('status')).toHaveCount(0);
+  await expect(notice.locator('.save-notice-error')).toHaveCount(0);
+  await expect(notice.getByRole('button', { name: '自分の版を別に保存' })).toBeEnabled();
 });
 
 test('F11 a finish that fails says why and offers to try again', async ({ browser }) => {

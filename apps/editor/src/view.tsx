@@ -294,6 +294,11 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   // The conflict notice: the local text copied out of reach of the conflict, and a fork the server refused.
   const [conflictCopy, setConflictCopy] = useState<'' | 'copied' | 'failed'>('');
   const [forkError, setForkError] = useState('');
+  const [forkBusy, setForkBusy] = useState(false);
+  // Each conflict, and each load that settles one, is a new generation: an answer that comes back after it belongs to the old one.
+  const conflictGen = useRef(0);
+  const forkInFlight = useRef(false);
+  const resetConflict = () => { conflictGen.current += 1; forkInFlight.current = false; setConflictCopy(''); setForkError(''); setForkBusy(false); };
   // ⌘S with nothing left to save: the status word confirms it once.
   const [savePulse, setSavePulse] = useState(0);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -554,7 +559,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       try {
         const payload = { state: written, suggestions: suggestionsSnapshot, baseRevision: base.current, ...(frontSnapshot !== null ? { front: frontSnapshot, ...(baseFrontRev ? { baseFrontRevision: baseFrontRev } : {}) } : {}) };
         const r = await fetch(`${apiBase}/api/drafts/${t.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
-        if (r.status === 409) { dispatch({ type: 'conflict' }); return false; }
+        if (r.status === 409) { if (status.current.save !== 'conflict') resetConflict(); dispatch({ type: 'conflict' }); return false; }
         if (!r.ok) throw new Error();
         const result = await r.json(); base.current = result.revision;
         if (frontSnapshot !== null) {
@@ -591,8 +596,10 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     finally { if (saveInFlight.current === operation) saveInFlight.current = null; }
   }, [apiBase, editor, suggestionsForSave]);
   const saveNow = () => {
+    // Mid-conversion, or with Source text that cannot be read, nothing can be saved: the pending save stays planned.
+    if (composing.current || sourceComposing.current || editor?.view.composing || sourceSessionRef.current?.error) return;
     clearTimeout(timer.current);
-    if (['dirty', 'failed', 'conflict'].includes(status.current.save)) void save();
+    if (['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save)) void save();
     else if (status.current.save === 'clean' || status.current.save === 'saved') setSavePulse(n => n + 1);
   };
   const planSave = useCallback(() => { clearTimeout(timer.current); timer.current = setTimeout(() => { if (!composing.current && !sourceComposing.current && !editor?.view.composing && !sourceSessionRef.current?.error) void save(); }, 800); }, [editor, save]);
@@ -607,6 +614,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (!r.ok || !data?.target) return draftGenRef.current === askedGen ? { kind: 'server' as const, detail: `${r.status} ${typeof data?.error === 'string' ? data.error : ''}`.trim() } : null;
     if (draftGenRef.current !== askedGen) return null; // a later load was asked for meanwhile
     readonlyReviewApplied.current = false;
+    resetConflict(); setFinishAsk(false); setFinishError('');
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceOpenGenRef.current += 1; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; setFrontRefresh(n => n + 1); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
     const loadedTarget = { ...data.target, finished: data.finished };
@@ -1526,15 +1534,22 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (mounted.current) setDraftActionBusy(false);
     }
   };
-  const openServerVersion = async (saveBackup: boolean) => { cancelInlineRequest(); closeAsk(false); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} if (await load(target!.id)) setDraftActionError(t('editor.loadFailed')); };
+  const openServerVersion = async (saveBackup: boolean) => { resetConflict(); cancelInlineRequest(); closeAsk(false); const key = storageKey(target!.id); try { const b = localStorage.getItem(key); if (b && saveBackup) localStorage.setItem(`${key}:conflict-${Date.now()}`, b); localStorage.removeItem(key); } catch {} if (await load(target!.id)) setDraftActionError(t('editor.loadFailed')); };
   const forkMine = async () => {
-    setForkError('');
-    const r = await fetch(`${apiBase}/api/drafts/${target!.id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }).catch(() => null);
+    if (forkInFlight.current) return;
+    forkInFlight.current = true; setForkBusy(true); setForkError('');
+    const gen = conflictGen.current, id = target!.id;
+    const current = () => conflictGen.current === gen && targetIdRef.current === id && status.current.save === 'conflict';
+    const r = await fetch(`${apiBase}/api/drafts/${id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }).catch(() => null);
+    // The writer may have loaded the server version (or met a new conflict) meanwhile: this answer is for a conflict that is gone.
+    if (!current()) return;
     if (r?.ok) { await openServerVersion(false); return; }
     const body = r ? await r.json().catch(() => null) : null;
+    if (!current()) return;
+    forkInFlight.current = false; setForkBusy(false);
     setForkError(t('save.forkFailed', { reason: r ? `${r.status}${typeof body?.error === 'string' ? ` ${body.error}` : ''}` : t('finish.reason.offline') }));
   };
-  const copyConflicted = () => { void copyTextToClipboard(state.current.markdown).then(ok => setConflictCopy(ok ? 'copied' : 'failed')); };
+  const copyConflicted = () => { const gen = conflictGen.current; void copyTextToClipboard(state.current.markdown).then(ok => { if (conflictGen.current === gen) setConflictCopy(ok ? 'copied' : 'failed'); }); };
 
   // Align each note to the real top of its anchored block; stack downward so notes never overlap.
   useLayoutEffect(() => {
@@ -1861,7 +1876,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       onList={() => { setSheet('none'); goBack(); }} />}
     {model.save === 'failed' && <aside className="error save-notice" role="alert" aria-label={t('save.failed')}><strong>{t('save.failed')}</strong><p>{t('save.keptHere')}</p><button onClick={() => void save()}>{t('action.retry')}</button></aside>}
     {model.save === 'backupFailed' && <aside className="error save-notice" role="alert" aria-label={t('save.backupFailed')}><strong>{t('save.backupFailed')}</strong><p>{t('save.keepOpen')}</p></aside>}
-    {model.save === 'conflict' && <aside className="error save-notice is-conflict" role="alert" aria-label={t('save.conflict')}><strong>{t('save.conflict')}</strong><p>{t('save.conflictKept')}</p><button type="button" onClick={copyConflicted}>{t('save.copyMine')}</button>{conflictCopy && <span className="save-notice-status" role="status">{t(conflictCopy === 'copied' ? 'save.copied' : 'save.copyFailed')}</span>}<button type="button" onClick={() => void forkMine()}>{t('save.forkMine')}</button><button type="button" onClick={() => void openServerVersion(true)}>{t('save.loadServer')}</button>{forkError && <p className="save-notice-error" role="alert">{forkError}</p>}</aside>}
+    {model.save === 'conflict' && <aside className="error save-notice is-conflict" role="alert" aria-label={t('save.conflict')}><strong>{t('save.conflict')}</strong><p>{t('save.conflictKept')}</p><button type="button" onClick={copyConflicted}>{t('save.copyMine')}</button>{conflictCopy && <span className="save-notice-status" role="status">{t(conflictCopy === 'copied' ? 'save.copied' : 'save.copyFailed')}</span>}<button type="button" disabled={forkBusy} onClick={() => void forkMine()}>{t('save.forkMine')}</button><button type="button" onClick={() => void openServerVersion(true)}>{t('save.loadServer')}</button>{forkError && <p className="save-notice-error" role="alert">{forkError}</p>}</aside>}
     </header>
     {/* The bar stays out of the main landmark; .app still holds both, which the editor's caret keys depend on. */}
     <main className="app-main">
@@ -1952,7 +1967,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       {!sourceSession && triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <Fragment key={`${kind}-${index}`}><button type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count figures">{reviewView!.count}</span>}</>}</button>
         {kind === 'start' && askEnabled && <button type="button" className="section-ask-trigger" data-section-ask="" aria-label={t('ask.sectionAria', { heading: label })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused({ ordinal: index, top: entryTop(entry) })} onBlur={() => setTriggerFocused(null)} onClick={() => { void openAsk({ ordinal: entry.ordinal, heading: label, el: entry.el }); setTriggerFocused(null); setHoverHeading(null); }}>{t('ask.sectionTrigger')}</button>}</Fragment>; })}
       {!sourceSession && <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>}
-      {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <div className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim() && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }} /><button type="button" className="note-remove" aria-label={t('note.remove')} disabled={reviewApplyBusy || readonly} onClick={() => removeNote(note.id)}><CloseIcon /></button></div>)}</div>}</section>
+      {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <div className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim() && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }} /><button type="button" className="note-remove" aria-label={t('note.remove')} disabled={reviewApplyBusy || readonly} onClick={() => removeNote(note.id)} onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }}><CloseIcon /></button></div>)}</div>}</section>
       </div>
       <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const rebased = createSourceSession(frontRef.current, markdown, pendingFrontRef.current); sourceSessionRef.current = rebased; setSourceSession(rebased); } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>

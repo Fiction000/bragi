@@ -51,6 +51,8 @@ const watchErrors = (page: Page) => {
 async function expectNoHorizontalOverflow(page: Page, width: number, rootSelector: string) {
   const bad = await page.evaluate(({ vw, sel }) => {
     const out: string[] = [];
+    // A root that is not there would check nothing and pass.
+    if (!document.querySelector(sel)) return [`missing root ${sel}`];
     for (const el of document.querySelectorAll(`${sel}, ${sel} *`)) {
       const style = getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden') continue;
@@ -771,7 +773,7 @@ test.describe('M4 whole-article Source mode', () => {
       await page.setViewportSize(viewport);
       await page.goto(editorUrl('post.md'));
       await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
-      await expectNoHorizontalOverflow(page, viewport.width, 'main.app');
+      await expectNoHorizontalOverflow(page, viewport.width, 'main.app-main');
       await page.screenshot({ path: path.join(EVIDENCE, `editor-${tag}.png`) });
 
       if (viewport.width > 760) {
@@ -781,7 +783,7 @@ test.describe('M4 whole-article Source mode', () => {
         await page.getByRole('menuitem', { name: /Markdown 原文で見る/ }).click();
       }
       await expect(page.getByTestId('source-textarea')).toBeVisible();
-      await expectNoHorizontalOverflow(page, viewport.width, 'main.app');
+      await expectNoHorizontalOverflow(page, viewport.width, 'main.app-main');
       await page.screenshot({ path: path.join(EVIDENCE, `source-${tag}.png`) });
     }
     expect(errors).toEqual([]);

@@ -77,7 +77,7 @@ export default function EditorMenu(p: EditorMenuProps) {
   ];
   const item = (entry: Entry): ReactNode => {
     const body = <><span className="menu-label">{entry.label}</span>{entry.kbd && <kbd aria-hidden="true">{entry.kbd}</kbd>}</>;
-    if (entry.href) return <a key={entry.key} role="menuitem" tabIndex={-1} className="to-list" href={entry.href} onClick={e => { if (!plainClick(e)) return; e.preventDefault(); entry.onSelect(); }}>{body}</a>;
+    if (entry.href) return <a key={entry.key} role="menuitem" tabIndex={-1} className="to-list" href={entry.href} onClick={e => { if (!plainClick(e)) return; e.preventDefault(); entry.onSelect(); }} onKeyDown={e => { if (e.key === ' ') { e.preventDefault(); entry.onSelect(); } }}>{body}</a>;
     return <button key={entry.key} type="button" role="menuitem" tabIndex={-1} disabled={entry.disabled} aria-keyshortcuts={entry.kbd ? entry.kbd.replace('⌘', 'Meta+').replace('⇧', 'Shift+') : undefined} onClick={entry.onSelect}>{body}</button>;
   };
   return <div className="mobile-editor-menu" ref={box} onKeyDown={onKeyDown}>

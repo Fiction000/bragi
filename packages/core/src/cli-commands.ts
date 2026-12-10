@@ -44,17 +44,6 @@ export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webho
 
 class UsageError extends Error {}
 
-/** The words that are not an option or an option's value: the command family and its subcommand. */
-export function commandWords(argv: readonly string[]): string[] {
-  const takesValue = /^--(drafts-root|ledger|tasknotes|drafts-index|store-dir|workspace-key|workspace-root|proposals)$/;
-  const words: string[] = [];
-  for (let i = 0; i < argv.length && words.length < 2; i++) {
-    if (takesValue.test(argv[i])) i++;
-    else if (!argv[i].startsWith('-')) words.push(argv[i]);
-  }
-  return words;
-}
-
 type Flags = Record<string, string | boolean | undefined>;
 interface Ctx {
   flags: Flags;
@@ -128,7 +117,7 @@ const COMMANDS: Record<string, Command> = {
       const { store, reader } = session();
       const view = oneOf(flags, 'view', ['original', 'author_draft'] as const) ?? 'author_draft';
       const byId = /^doc_/.test(ref) ? { doc_id: ref } : { slug: ref };
-      if (flags.json || flags.ast || flags.section) {
+      if (flags.json || flags.ast || flags.section !== undefined) {
         const ast = await readDocAst(store, reader, { ...byId, view, section_id: str(flags, 'section') });
         const text = ast.nodes.map(n => `${n.node_id}\t${n.section_id}\t${n.type}${n.editable ? '' : ' (protected)'}\t${(n.text ?? '').replace(/\s+/g, ' ').slice(0, 80)}`).join('\n');
         return { value: ast, text: `# ${ast.doc_id} base_hash ${ast.base_hash}\n${text}\n` };
@@ -181,31 +170,45 @@ const COMMANDS: Record<string, Command> = {
     async run({ args: [proposalId], io, session }) {
       if (!io.isTTY) throw new BragiToolError('READ_ONLY_SOURCE', 'patch apply is for a person at a terminal (stdin and stdout must be a TTY); nothing was changed');
       const { store, reader } = session();
-      const p = store.db.prepare(`SELECT proposal_id, doc_id, status, base_hash, utf8_start, utf8_end, expected_before, replacement FROM state.proposals
-        WHERE proposal_id = ? AND kind = 'text_patch'`).get(proposalId) as ProposalRow | undefined;
-      if (!p) throw new BragiToolError('NOT_FOUND', `No text proposal ${proposalId}`);
-      if (p.status !== 'pending') throw new BragiToolError('STALE_BASE_HASH', `Proposal ${proposalId} is ${p.status}, not pending; nothing was changed`);
-      const doc = findDocument(store, { doc_id: p.doc_id });
-      const version = await loadDocVersion(reader, doc, 'author_draft');
-      // The editor owns an article it holds unfinished edits for: applying under it would lose one side's change.
-      if (version.base_revision !== null) throw new BragiToolError('STALE_BASE_HASH', 'The editor holds unfinished edits of this article; accept the proposal there. Nothing was changed', { current_hash: version.base_hash });
-      const bytes = Buffer.from(version.bytes);
-      if (version.base_hash !== p.base_hash || bytes.subarray(p.utf8_start, p.utf8_end).toString('utf8') !== p.expected_before) {
-        throw new BragiToolError('STALE_BASE_HASH', 'The document changed since this proposal was made; nothing was changed', { current_hash: version.base_hash });
-      }
-      io.stderr.write(`${doc.relative_path} (${doc.doc_id})\n- ${p.expected_before}\n+ ${p.replacement}\nApply this change? [y/N] `);
+      const pendingRow = () => {
+        const row = store.db.prepare(`SELECT proposal_id, doc_id, status, base_hash, utf8_start, utf8_end, expected_before, replacement FROM state.proposals
+          WHERE proposal_id = ? AND kind = 'text_patch'`).get(proposalId) as ProposalRow | undefined;
+        if (!row) throw new BragiToolError('NOT_FOUND', `No text proposal ${proposalId}`);
+        if (row.status !== 'pending') throw new BragiToolError('STALE_BASE_HASH', `Proposal ${proposalId} is ${row.status}, not pending; nothing was changed`);
+        return row;
+      };
+      /** Everything the write depends on, read again from scratch: run before the prompt and again after "y". */
+      const check = async () => {
+        const p = pendingRow();
+        const doc = findDocument(store, { doc_id: p.doc_id });
+        const version = await loadDocVersion(reader, doc, 'author_draft');
+        // The editor owns an article it holds unfinished edits for: applying under it would lose one side's change.
+        if (version.base_revision !== null) throw new BragiToolError('STALE_BASE_HASH', 'The editor holds unfinished edits of this article; accept the proposal there. Nothing was changed', { current_hash: version.base_hash });
+        const bytes = Buffer.from(version.bytes);
+        if (version.base_hash !== p.base_hash || bytes.subarray(p.utf8_start, p.utf8_end).toString('utf8') !== p.expected_before) {
+          throw new BragiToolError('STALE_BASE_HASH', 'The document changed since this proposal was made; nothing was changed', { current_hash: version.base_hash });
+        }
+        return { p, doc, bytes };
+      };
+      const shown = await check();
+      io.stderr.write(`${shown.doc.relative_path} (${shown.doc.doc_id})\n- ${shown.p.expected_before}\n+ ${shown.p.replacement}\nApply this change? [y/N] `);
       if ((await io.readLine())?.trim().toLowerCase() !== 'y') {
         io.stderr.write('Not applied; nothing was changed.\n');
-        return { value: { proposal_id: p.proposal_id, status: 'pending', applied: false }, text: '', exit: 1 };
+        return { value: { proposal_id: shown.p.proposal_id, status: 'pending', applied: false }, text: '', exit: 1 };
       }
+      // The answer can take minutes: another process may have resolved the proposal or the editor opened the article.
+      const { p, doc, bytes } = await check();
+      if (p.base_hash !== shown.p.base_hash || p.replacement !== shown.p.replacement) throw new BragiToolError('STALE_BASE_HASH', 'The proposal changed while it was shown; nothing was changed');
       const after = Buffer.concat([bytes.subarray(0, p.utf8_start), Buffer.from(p.replacement, 'utf8'), bytes.subarray(p.utf8_end)]);
       if (!doc.root_realpath) throw new SourceError('NOT_FOUND', `The source of ${doc.doc_id} is not on this computer`);
-      const written = await createLocalFsAdapter({ rootPath: doc.root_realpath, dialectProfile: doc.dialect_profile })
+      // The adapter checks the file's hash right before the rename; the proposal is checked there too (synchronously).
+      const written = await createLocalFsAdapter({ rootPath: doc.root_realpath, dialectProfile: doc.dialect_profile, onBeforeRename: () => { pendingRow(); } })
         .write_atomic(doc.relative_path, after, p.base_hash, { actor: 'author' });
       const at = new Date().toISOString();
       transaction(store.db, () => {
-        store.db.prepare(`UPDATE state.proposals SET status = 'accepted', resolved_by = 'author', resolved_at = ?, applied_hash = ?, updated_at = ? WHERE proposal_id = ?`)
-          .run(at, written.content_hash, at, p.proposal_id);
+        const { changes } = store.db.prepare(`UPDATE state.proposals SET status = 'accepted', resolved_by = 'author', resolved_at = ?, applied_hash = ?, updated_at = ?
+          WHERE proposal_id = ? AND status = 'pending'`).run(at, written.content_hash, at, p.proposal_id);
+        if (changes === 0) throw new BragiToolError('STALE_BASE_HASH', `Proposal ${p.proposal_id} was resolved elsewhere while the text was written; check ${doc.relative_path}`);
         recordUserEdit(store, {
           doc_id: doc.doc_id, run_ref: doc.run_key ?? '', kind: 'accept_patch', before_hash: p.base_hash, after_hash: written.content_hash, actor: 'author',
           pairs: computeBlockEditPairs(bytes.toString('utf8'), after.toString('utf8')), durable_ref: doc.relative_path, proposal_id: p.proposal_id, occurred_at: at,
@@ -358,6 +361,20 @@ export function cliError(e: unknown): { body: { error: { code: string; message: 
   else if (e instanceof ConfigError) body = { error: { code: 'CONFIG_MISSING', message: e.message, retryable: false } };
   else body = { error: { code: 'INTERNAL', message: e instanceof Error ? e.message : String(e), retryable: false } };
   return { body, exit: EXIT_CODES[body.error.code] ?? 1 };
+}
+
+/** Every option that takes a value, in any command (and the five older commands): what commandWords skips. */
+const VALUE_OPTIONS = new Set(['tasknotes', 'drafts-index', ...[STORE_OPTIONS, LEDGER_OPTIONS, ...Object.values(COMMANDS).map(c => c.options ?? {})]
+  .flatMap(o => Object.entries(o).filter(([, spec]) => spec.type === 'string').map(([name]) => name))]);
+
+/** The words that are not an option or an option's value: the command family and its subcommand. */
+export function commandWords(argv: readonly string[]): string[] {
+  const words: string[] = [];
+  for (let i = 0; i < argv.length && words.length < 2; i++) {
+    if (argv[i].startsWith('--') && VALUE_OPTIONS.has(argv[i].slice(2))) i++;
+    else if (!argv[i].startsWith('-')) words.push(argv[i]);
+  }
+  return words;
 }
 
 const groupUsage = (group: string) => Object.entries(COMMANDS).filter(([k]) => k.startsWith(`${group} `) || group === '').map(([, c]) => `  ${c.usage}`).join('\n');

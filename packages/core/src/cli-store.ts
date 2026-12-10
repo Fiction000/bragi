@@ -31,11 +31,12 @@ const vaultOf = (env: Env): string | null => { try { return loadSettings(env).va
  * --store-dir / BRAGI_STORE_DIR (default: the app's state folder), and the workspace as --workspace-key /
  * BRAGI_WORKSPACE_KEY or --workspace-root / BRAGI_WORKSPACE_ROOT (default: the settings' vault).
  */
+// `||`, not `??`: a flag or variable set to "" counts as unset, so it never resolves to the current folder.
 export function openWorkspaceStore(flags: StoreFlags, env: Env): Store {
-  const stateDir = path.resolve(flags.storeDir ?? env.BRAGI_STORE_DIR ?? appDir(env, 'state'));
-  let key = flags.workspaceKey ?? env.BRAGI_WORKSPACE_KEY;
+  const stateDir = path.resolve(flags.storeDir || env.BRAGI_STORE_DIR || appDir(env, 'state'));
+  let key = flags.workspaceKey || env.BRAGI_WORKSPACE_KEY;
   if (!key) {
-    const root = flags.workspaceRoot ?? env.BRAGI_WORKSPACE_ROOT ?? vaultOf(env);
+    const root = flags.workspaceRoot || env.BRAGI_WORKSPACE_ROOT || vaultOf(env);
     if (!root) throw missing('No writing folder is set for Bragi.');
     try { key = workspaceKeyFor(realpathSync(root)); } catch { throw missing('The writing folder does not exist.'); }
   }
@@ -90,7 +91,7 @@ export const draftsRootOf = (flag: string | undefined, env: Env): string | null 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 /** --token-path, BRAGI_MCP_TOKEN_PATH, or Application Support/Bragi/mcp/token: the file the MCP HTTP server reads. */
-export const mcpTokenPath = (flag: string | undefined, env: Env) => path.resolve(flag ?? env.BRAGI_MCP_TOKEN_PATH ?? appDir(env, 'mcp', 'token'));
+export const mcpTokenPath = (flag: string | undefined, env: Env) => path.resolve(flag || env.BRAGI_MCP_TOKEN_PATH || appDir(env, 'mcp', 'token'));
 
 function privateDir(dir: string) {
   if (mkdirSync(dir, { recursive: true, mode: 0o700 }) !== undefined && process.platform !== 'win32') chmodSync(dir, 0o700);

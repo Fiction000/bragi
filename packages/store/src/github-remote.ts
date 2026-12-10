@@ -4,6 +4,7 @@
 // into a SourceError whose message is a fixed sentence.
 import { spawn } from 'node:child_process';
 import { BragiToolError } from './errors.ts';
+import { transaction } from './migrate.ts';
 import type { Store } from './open.ts';
 import { SourceError } from './source-adapter.ts';
 
@@ -53,10 +54,10 @@ export interface CreateOrUpdatePrInput {
 export interface PrResult { action: 'created' | 'updated'; number: number; url: string }
 
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
-function checkBranch(name: string, field: string) {
-  const b = name.trim();
-  if (b === '' || b !== name || b.startsWith('-') || PROTECTED_BRANCHES.has(b) || /[\s\0~^:?*[\\]/.test(b)) {
-    throw new SourceError('DIALECT_VIOLATION', `${field} must be a feature branch name (not empty, main, master or starting with "-")`);
+/** A git branch name as gh will take it: no spaces or control characters, no leading "-", none of git's special characters. */
+function checkBranch(name: string, field: string, { allowProtected = false } = {}) {
+  if (name === '' || name.startsWith('-') || (!allowProtected && PROTECTED_BRANCHES.has(name)) || /[\s\0-\x1f\x7f~^:?*[\\]/.test(name)) {
+    throw new SourceError('DIALECT_VIOLATION', `${field} must be a branch name${allowProtected ? '' : ' other than main or master'} (no spaces, control characters or leading "-")`);
   }
 }
 
@@ -76,9 +77,7 @@ async function runGh(execGh: ExecGh, args: string[], opts: { cwd?: string; input
 export async function createOrUpdatePr(input: CreateOrUpdatePrInput): Promise<PrResult> {
   if (input.confirmed !== true) throw new SourceError('READ_ONLY_SOURCE', 'PR creation/update requires explicit confirmation');
   checkBranch(input.branch, 'branch');
-  if (input.base !== undefined) {
-    if (input.base.trim() === '' || input.base.startsWith('-')) throw new SourceError('DIALECT_VIOLATION', 'base must be a branch name');
-  }
+  if (input.base !== undefined) checkBranch(input.base, 'base', { allowProtected: true });
   if (input.title.trim() === '') throw new SourceError('DIALECT_VIOLATION', 'A pull request needs a title');
   const execGh = input.execGh ?? defaultExecGh;
   const opts = { cwd: input.cwd, input: input.body };
@@ -168,12 +167,17 @@ export function upsertSyncState(store: Store, input: SyncStateInput): SyncState 
   if (input.ci_state != null && !CI_STATES.includes(input.ci_state)) throw invalid('ci_state', CI_STATES.join(', '));
   if (input.remote_pr_number != null && (!Number.isSafeInteger(input.remote_pr_number) || input.remote_pr_number < 1)) throw invalid('remote_pr_number', 'a positive integer');
   if (!store.db.prepare('SELECT 1 FROM documents WHERE doc_id = ?').get(input.doc_id)) throw new BragiToolError('UNKNOWN_DOC', `No document ${input.doc_id}`);
-  const merged = { ...getSyncState(store, input.doc_id) };
-  for (const key of SYNC_FIELDS) if (input[key] !== undefined) (merged as Record<string, unknown>)[key] = input[key];
-  const values = SYNC_FIELDS.map(k => (merged as Record<string, unknown>)[k] ?? null) as Array<string | number | null>;
   const at = input.last_synced_at ?? new Date().toISOString();
-  store.db.prepare(`INSERT INTO sync_state (doc_id, ${SYNC_FIELDS.join(', ')}, last_synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (doc_id) DO UPDATE SET ${SYNC_FIELDS.map(k => `${k} = excluded.${k}`).join(', ')}, last_synced_at = excluded.last_synced_at`)
-    .run(input.doc_id, ...values, at);
-  return getSyncState(store, input.doc_id)!;
+  let saved!: SyncState;
+  // One IMMEDIATE transaction: two writers updating different fields of the same row cannot lose each other's change.
+  transaction(store.db, () => {
+    const merged = { ...getSyncState(store, input.doc_id) };
+    for (const key of SYNC_FIELDS) if (input[key] !== undefined) (merged as Record<string, unknown>)[key] = input[key];
+    const values = SYNC_FIELDS.map(k => (merged as Record<string, unknown>)[k] ?? null) as Array<string | number | null>;
+    store.db.prepare(`INSERT INTO sync_state (doc_id, ${SYNC_FIELDS.join(', ')}, last_synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (doc_id) DO UPDATE SET ${SYNC_FIELDS.map(k => `${k} = excluded.${k}`).join(', ')}, last_synced_at = excluded.last_synced_at`)
+      .run(input.doc_id, ...values, at);
+    saved = getSyncState(store, input.doc_id)!;
+  });
+  return saved;
 }

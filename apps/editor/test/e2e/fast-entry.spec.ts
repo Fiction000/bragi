@@ -142,6 +142,61 @@ test('picking a sidebar view before the editor file arrives leaves the address a
   }
 });
 
+// The editor file fails to arrive. An opening the writer is still waiting on reloads the page (a rebuilt app has new file names);
+// an opening already left with Back or the sidebar leaves the page the writer moved to alone.
+for (const leave of ['none', 'back', 'sidebar'] as const) {
+  test(`an editor file that fails to arrive reloads the page only while its opening is still awaited (left: ${leave})`, async ({ page }) => {
+    const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-fast-entry-fail-')));
+    const root = path.join(tmp, 'notes');
+    await mkdir(root);
+    await writeFile(path.join(root, 'alpha.md'), '# Alpha\n\nalpha body\n');
+    const server: any = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, port: 0, github: null, taskNotesDir: null, distill: null });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    let fail!: () => void;
+    const held = new Promise<void>(resolve => { fail = resolve; });
+    let failed = false;
+    await page.route(/\/assets\/view-[^/]+\.js$/, async route => {
+      if (failed) return route.continue();
+      await held;
+      failed = true;
+      await route.fulfill({ status: 404, body: 'gone' });
+    });
+    let loads = 0;
+    page.on('load', () => { loads++; });
+    try {
+      await page.goto(origin);
+      await expect(page.locator('.q-row')).toHaveCount(1);
+      await page.evaluate(() => { (window as any).samePage = true; });
+      await page.locator('.q-row a.open', { hasText: 'Alpha' }).click();
+      await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]+\/$/);
+      if (leave === 'back') {
+        await page.goBack();
+        await expect(page).toHaveURL(`${origin}/`);
+      } else if (leave === 'sidebar') {
+        const settings = page.locator('.side-item[data-view="settings"]').first();
+        await settings.click();
+        await expect(settings).toHaveAttribute('aria-current', 'page');
+      }
+      const before = loads;
+      fail();
+      if (leave === 'none') {
+        await expect.poll(() => loads, { message: 'the awaited opening reloads the page' }).toBeGreaterThan(before);
+        return;
+      }
+      await expect.poll(() => failed).toBe(true);
+      await page.waitForTimeout(1000);
+      expect(loads, 'no reload of the page the writer moved to').toBe(before);
+      expect(await page.evaluate(() => (window as any).samePage === true)).toBe(true);
+      await expect(page).toHaveURL(leave === 'back' ? `${origin}/` : `${origin}/#/settings`);
+      await expect(page.locator('.ProseMirror')).toHaveCount(0);
+    } finally {
+      fail();
+      await new Promise(resolve => server.close(resolve));
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
 // GitHub is read in the background: the list is there at once, and the PRs arrive without a reload.
 test('the list is shown while GitHub is still answering, then asks again until the PRs are in', async ({ page }) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-fast-entry-gh-'));
@@ -163,6 +218,7 @@ test('the list is shown while GitHub is still answering, then asks again until t
     ] });
     await ok;
     await expect(page.getByRole('main').locator('.q-row[data-slug]')).toHaveCount(9);
+    await expect(page.getByRole('main').locator('.q-pr a.badge[href="https://github.com/example/site/pull/7"]').first(), 'the PR arrives on the page without a reload').toBeVisible();
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(tmp, { recursive: true, force: true });
@@ -189,6 +245,7 @@ test('a failed read while GitHub is still answering is followed by another read 
     const ok = page.waitForResponse(async r => isList(r) && r.status() === 200 && (await r.json()).github === 'ok', { timeout: 10_000 });
     finish({ 'example/site': [{ url: 'https://github.com/example/site/pull/7', number: 7, state: 'open', repo: 'example/site' }] });
     await ok;
+    await expect(page.getByRole('main').locator('.q-pr a.badge[href="https://github.com/example/site/pull/7"]').first(), 'the PR arrives on the page').toBeVisible();
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(tmp, { recursive: true, force: true });

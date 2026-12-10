@@ -50,15 +50,20 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 // The editor (Tiptap and everything it brings) is its own file, so the list draws without it. It is fetched once the list is up,
 // and an opening waits for it before its transition, so the editor never flashes in empty. Until it has arrived (an article
 // opened by its address) nothing is drawn; then the editor mounts in an ordinary render.
-// A fetch that fails can be tried again; only an opening the writer asked for reloads the page, a fetch ahead of time just stops.
+// A fetch that fails can be tried again. Only an opening the writer is still waiting on reloads the page (a rebuilt app has new
+// file names); a fetch ahead of time, or an opening already left, just stops.
 type EditorModule = { default: typeof EditorApp };
 let editorLoaded: EditorModule | undefined;
 let editorLoading: Promise<EditorModule> | undefined;
 const loadEditor = () => editorLoading ??= import('./view').then(m => (editorLoaded = m), error => { editorLoading = undefined; throw error; });
-const openEditor = () => loadEditor().catch(() => { location.reload(); return new Promise<never>(() => {}); });
 function App(props: ComponentProps<typeof EditorApp>) {
   const [loaded, setLoaded] = useState(editorLoaded);
-  useEffect(() => { if (!loaded) void openEditor().then(setLoaded); }, [loaded]);
+  useEffect(() => {
+    if (loaded) return;
+    let live = true;
+    loadEditor().then(m => { if (live) setLoaded(m); }, () => { if (live) location.reload(); });
+    return () => { live = false; };
+  }, [loaded]);
   return loaded ? <loaded.default {...props} /> : null;
 }
 
@@ -199,7 +204,7 @@ function Root() {
     pushPath(path, replace);
     const move = ++moves.current;
     const draw = () => { if (move === moves.current) runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, direction); };
-    if (location.pathname.startsWith('/r/')) void openEditor().then(draw); else draw();
+    if (location.pathname.startsWith('/r/')) loadEditor().then(draw, () => { if (move === moves.current) location.reload(); }); else draw();
   };
   // Once the list has been read and drawn, the editor is fetched while nothing else is going on.
   const listRead = Boolean(drafts);

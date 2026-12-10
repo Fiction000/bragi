@@ -466,6 +466,8 @@ export default {
   "ask.scope.article": "記事全体",
   "ask.label": "質問",
   "ask.placeholder": "この段落の主張は伝わる？",
+  "ask.placeholder.article": "全体の流れで引っかかる点は？",
+  "ask.placeholder.image": "この画像の説明は十分？",
   "ask.followUp": "続けて尋ねる",
   "ask.submit": "尋ねる",
   "ask.busy": "考えています…",

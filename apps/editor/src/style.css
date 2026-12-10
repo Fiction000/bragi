@@ -1333,6 +1333,12 @@ span.doc-title {
     margin-left: var(--space-5);
   }
 
+  /* Source mode has no pens, so no gutter: the raw text is framed evenly. */
+  .editor-shell:has(.source-view) {
+    width: calc(100% - 2 * var(--space-5));
+    margin-right: var(--space-5);
+  }
+
   .plus-layer {
     left: 100%;
     right: auto;

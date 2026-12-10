@@ -1906,7 +1906,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const top = shellBox?.top ?? 0;
     // A wrapped heading's last line takes the pill only when the pill is no taller than that line; a phone's 44px pill would
     // otherwise rise into the line above it (shell.css grows the pill under the same query).
-    const pillHeight = matchMedia('(max-width: 760px), (hover: none), (pointer: coarse)').matches ? 44 : 28;
+    const pillHeight = typeof matchMedia === 'function' && matchMedia('(max-width: 760px), (hover: none), (pointer: coarse)').matches ? 44 : 28;
     const wrapped = lastLine.top > firstLine.top + 1;
     const fits = !shellBox || (lastLine.right + pillWidth + 16 <= shellBox.right && (!wrapped || pillHeight <= lastLine.height));
     const style = { '--head-top': `${Math.round(box.top - top)}px`, '--first-mid': `${Math.round(firstLine.top - top + firstLine.height / 2)}px`, '--line-mid': `${Math.round(lastLine.top - top + lastLine.height / 2)}px` } as CSSProperties;
@@ -1981,7 +1981,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     </header>
     {/* The bar stays out of the main landmark; .app still holds both, which the editor's caret keys depend on. */}
     <main className="app-main">
-    {protectedCount > 0 && <p className="protected-strip" role="status"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</p>}
+    {protectedCount > 0 && !sourceSession && <p className="protected-strip" role="status"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</p>}
     {readonly && <p className="unsupported">{t('doc.unsupported')}</p>}
     {model.finish === 'finished' && gitResult && (!pushed || !gitResult.committed) && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
     {model.finish === 'finishFailed' && <aside className="error finish-failed" role="alert"><strong>{t('finish.failed')}</strong>{finishError && <p>{finishError}</p>}<button type="button" onClick={() => void finish()}>{t('action.retry')}</button></aside>}

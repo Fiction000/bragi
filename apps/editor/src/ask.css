@@ -331,7 +331,7 @@
 
 
 /* Phones and touch screens: every control in the card is a 44px target. */
-@media (max-width: 760px), (pointer: coarse) {
+@media (max-width: 760px), (hover: none), (pointer: coarse) {
   .ask-card .ask-head button,
   .ask-card .ask-input button,
   .ask-card .ask-actions button,

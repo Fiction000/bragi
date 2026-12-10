@@ -20,7 +20,7 @@ export function loadSqlite(): typeof Sqlite {
     return Reflect.apply(emitWarning, process, [warning, ...rest]);
   } as typeof process.emitWarning;
   try {
-    loaded = process.getBuiltinModule('node:sqlite');
+    loaded = process.getBuiltinModule?.('node:sqlite');
   } finally {
     process.emitWarning = emitWarning;
   }

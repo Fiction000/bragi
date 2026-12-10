@@ -24,8 +24,8 @@ export const isLockError = (error: unknown) => primary(error) === 5 || primary(e
 /** The file itself is damaged or not a database: SQLITE_CORRUPT, SQLITE_NOTADB, or quick_check reporting problems. */
 export const isCorruption = (error: unknown) => error instanceof IntegrityError || primary(error) === 11 || primary(error) === 26;
 
-export function transaction(db: DatabaseSync, work: () => void) {
-  db.exec('BEGIN IMMEDIATE');
+export function transaction(db: DatabaseSync, work: () => void, mode: 'IMMEDIATE' | 'EXCLUSIVE' = 'IMMEDIATE') {
+  db.exec(`BEGIN ${mode}`);
   try { work(); db.exec('COMMIT'); }
   catch (error) {
     // SQLite may already have rolled back (SQLITE_FULL, SQLITE_IOERR, ...); the original error is what matters.
@@ -56,16 +56,34 @@ export function indexIsCurrent(db: DatabaseSync, workspaceKey: string): boolean 
   return meta?.get('kind') === 'index' && meta.get('workspace_key') === workspaceKey && meta.get('schema_version') === String(INDEX_SCHEMA_VERSION);
 }
 
+function writeIndexSchema(db: DatabaseSync, workspaceKey: string) {
+  db.exec(INDEX_DDL);
+  const put = db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?)');
+  put.run('schema_version', String(INDEX_SCHEMA_VERSION));
+  put.run('kind', 'index');
+  put.run('workspace_key', workspaceKey);
+}
+
 /** Creates the index schema in an empty file. Does nothing if another connection created it while this one waited. */
 export function createIndex(db: DatabaseSync, workspaceKey: string) {
   transaction(db, () => {
     if (schemaMeta(db)) return;
-    db.exec(INDEX_DDL);
-    const put = db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?)');
-    put.run('schema_version', String(INDEX_SCHEMA_VERSION));
-    put.run('kind', 'index');
-    put.run('workspace_key', workspaceKey);
+    writeIndexSchema(db, workspaceKey);
   });
+}
+
+/** Every index table, children before the tables they reference. */
+const INDEX_TABLES = ['documents_fts', 'documents_rowmap', 'ast_nodes', 'sync_state', 'decisions_index', 'folder_counts', 'documents', 'sources', 'index_meta', 'schema_meta'];
+
+/**
+ * Empties the index in place, in one exclusive transaction: the file and every open connection to it stay valid, and
+ * index_version starts again at 0. Touches only `main`, never the attached state.
+ */
+export function resetIndex(db: DatabaseSync, workspaceKey: string) {
+  transaction(db, () => {
+    for (const table of INDEX_TABLES) db.exec(`DROP TABLE IF EXISTS main.${table}`);
+    writeIndexSchema(db, workspaceKey);
+  }, 'EXCLUSIVE');
 }
 
 /**

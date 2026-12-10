@@ -153,11 +153,13 @@ for (const [label, ddl] of [
   });
 }
 
-test('race: loadSqlite says so plainly when this runtime has no node:sqlite', async () => {
-  const r = await runChild(`
-    process.getBuiltinModule = () => undefined;
-    const { loadSqlite } = await import(${JSON.stringify(storeUrl)});
-    try { loadSqlite(); console.log('no error'); } catch (e) { console.log(e.message); }
-  `);
-  assert.match(r.stdout, /node:sqlite is not available/);
-});
+for (const [label, stub] of [['has no node:sqlite', '() => undefined'], ['has no process.getBuiltinModule', 'undefined']]) {
+  test(`race: loadSqlite says so plainly when this runtime ${label}`, async () => {
+    const r = await runChild(`
+      process.getBuiltinModule = ${stub};
+      const { loadSqlite } = await import(${JSON.stringify(storeUrl)});
+      try { loadSqlite(); console.log('no error'); } catch (e) { console.log(e.message); }
+    `);
+    assert.match(r.stdout, /node:sqlite is not available/);
+  });
+}

@@ -98,6 +98,23 @@ for (const [label, corrupt] of [
   });
 }
 
+test('open: directories it creates are private; existing ones keep their permissions', { skip: process.platform === 'win32' }, async () => {
+  const { chmod } = await import('node:fs/promises');
+  const parent = await tmpdir();
+  await chmod(parent, 0o755);
+  const stateDir = path.join(parent, 'made', 'state');
+  openStore({ stateDir, workspaceKey: KEY }).close();
+  const mode = async (d: string) => (await stat(d)).mode & 0o777;
+  assert.deepEqual([await mode(parent), await mode(path.dirname(stateDir)), await mode(stateDir), await mode(path.join(stateDir, 'backups'))], [0o755, 0o700, 0o700, 0o700]);
+  await chmod(stateDir, 0o750);
+  openStore({ stateDir, workspaceKey: KEY }).close();
+  assert.equal(await mode(stateDir), 0o750);
+  const fresh = path.join(parent, 'fresh');
+  const umask = process.umask(0o177);
+  try { openStore({ stateDir: fresh, workspaceKey: KEY }).close(); } finally { process.umask(umask); }
+  assert.deepEqual([await mode(fresh), await mode(path.join(fresh, 'backups'))], [0o700, 0o700]);
+});
+
 test('open: an index.sqlite from another schema version is rebuilt; rebuildIndex() does the same on demand', async () => {
   const { stateDir, before, indexFile } = await seeded();
   const { DatabaseSync } = loadSqlite();

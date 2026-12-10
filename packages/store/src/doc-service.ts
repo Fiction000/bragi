@@ -23,11 +23,12 @@ function knownIds(store: Store, column: 'doc_id' | 'slug'): string[] {
   return (store.db.prepare(`SELECT ${column} AS id FROM documents WHERE deleted_at IS NULL AND ${column} <> '' ORDER BY updated_ms DESC, doc_id LIMIT 50`).all() as { id: string }[]).map(r => r.id);
 }
 
-/** A live document by doc_id or by slug (an alias first, then documents.slug). UNKNOWN_DOC with known ids otherwise. */
+/** A live document by doc_id or by slug (a live document's alias first, then documents.slug). UNKNOWN_DOC with known ids otherwise. */
 export function findDocument(store: Store, ref: { doc_id?: string; slug?: string }): DocRecord {
   let docId = ref.doc_id;
   if (docId === undefined && ref.slug !== undefined) {
-    const alias = store.db.prepare('SELECT doc_id FROM state.doc_aliases WHERE alias = ?').get(`slug:${ref.slug}`) as { doc_id: string } | undefined;
+    const alias = store.db.prepare(`SELECT a.doc_id FROM state.doc_aliases a JOIN documents d ON d.doc_id = a.doc_id WHERE a.alias = ? AND d.deleted_at IS NULL`)
+      .get(`slug:${ref.slug}`) as { doc_id: string } | undefined;
     const bySlug = alias ? undefined : store.db.prepare('SELECT doc_id FROM documents WHERE slug = ? AND deleted_at IS NULL ORDER BY updated_ms DESC LIMIT 1').get(ref.slug) as { doc_id: string } | undefined;
     docId = alias?.doc_id ?? bySlug?.doc_id;
   }
@@ -54,6 +55,12 @@ export type DocStage = typeof DOC_STAGES[number];
 export interface ListDocsQuery { query?: string; source_id?: string; folder?: string; stage?: DocStage; has_pending_proposals?: boolean; updated_since?: string; order?: 'updated_desc' | 'title_asc' | 'relevance'; limit?: number; cursor?: string }
 const PENDING = `(SELECT count(*) FROM state.proposals p WHERE p.doc_id = d.doc_id AND p.kind = 'text_patch' AND p.status = 'pending')`;
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, c => `\\${c}`);
+/** At most `max` UTF-16 code units of `text`, cut between code points so no surrogate pair is split. */
+function clip(text: string, max: number): string {
+  let end = 0;
+  for (const ch of text) { if (end + ch.length > max) break; end += ch.length; }
+  return text.slice(0, end);
+}
 
 /** Searches the index: 3+ characters through documents_fts, 1–2 characters by LIKE on documents.search_text. */
 export function listDocs(store: Store, query: ListDocsQuery = {}) {
@@ -120,7 +127,7 @@ export function listDocs(store: Store, query: ListDocsQuery = {}) {
       doc_id: r.doc_id, title: r.title, source_id: r.source_id, relative_path: r.relative_path, dialect_profile: r.dialect_profile,
       content_hash: r.content_hash, byte_size: r.byte_size, updated_at: new Date(r.updated_ms).toISOString(), stage: r.stage,
       slug_aliases: [...slugs].sort(), pending_proposals: r.pending,
-      ...(r.summary ? { snippet: [...r.summary].slice(0, 300).join('') } : {}),
+      ...(r.summary ? { snippet: clip(r.summary, 300) } : {}),
     };
   });
   const next = rows.length > limit ? Buffer.from(JSON.stringify({ o: offset + limit, f: fingerprint })).toString('base64url') : null;

@@ -11,7 +11,7 @@ import { tmpdir, treeHashes } from './helpers.ts';
 const NOW = '2026-12-11T00:00:00.000Z';
 const enc = (s: string) => new TextEncoder().encode(s);
 
-interface DocOver { stage?: string; slug?: string; updated_ms?: number; deleted?: boolean }
+interface DocOver { stage?: string; slug?: string; updated_ms?: number; deleted?: boolean; summary?: string }
 
 /** A store over one source folder; `add` writes a file and indexes it, `drafts` holds the author's unfinished versions. */
 async function workspace(dialect: DialectProfile = 'plain') {
@@ -31,7 +31,7 @@ async function workspace(dialect: DialectProfile = 'plain') {
         frontmatter_json, stage, folder, updated_ms, indexed_at, deleted_at, slug, search_text, summary)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 'lf', '{"status":"ok","protectedKeys":[]}', ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       doc_id, source_id, rel, pathKeyFor(rel), dialect, title, sha256Hex(bytes), bytes.length, over.stage ?? null, folder, over.updated_ms ?? 1, NOW,
-      over.deleted ? NOW : null, over.slug ?? title, normalizeSearchText(`${title} ${folder} ${over.slug ?? title}`), text.slice(0, 20));
+      over.deleted ? NOW : null, over.slug ?? title, normalizeSearchText(`${title} ${folder} ${over.slug ?? title}`), over.summary ?? text.slice(0, 20));
     store.db.prepare('INSERT INTO documents_rowmap (fts_rowid, doc_id) VALUES (?, ?)').run(++rowid, doc_id);
     store.db.prepare(`INSERT INTO documents_fts (rowid, title, headings, body) VALUES (?, ?, '', ?)`).run(rowid, title, text);
     return doc_id;
@@ -58,6 +58,10 @@ test('listDocs: 3+ characters search the body through FTS5, 1–2 characters the
   const { items: [item], total_estimate } = listDocs(w.store);
   assert.equal(total_estimate, 2);
   assert.deepEqual([/^doc_[0-9A-HJKMNP-TV-Z]{26}$/.test(item.doc_id), item.updated_at], [true, new Date(3000).toISOString()]);
+  // A snippet is at most 300 UTF-16 units (the tool's output schema) and never splits a surrogate pair.
+  await w.add('emoji.md', 'x\n', { updated_ms: 9000, summary: 'a' + '😀'.repeat(200) });
+  const { snippet } = listDocs(w.store, { limit: 1 }).items[0];
+  assert.deepEqual([snippet!.length, /\p{Cs}/u.test(snippet!)], [299, false], "no lone surrogate");
 });
 
 test('listDocs: the cursor pages through every document once; a cursor from another query is refused; pending counts and slug aliases', async () => {
@@ -110,8 +114,13 @@ test('readDocAst: author_draft reads the unfinished version, original the source
   const withPending = await readDocAst(w.store, w.reader, { doc_id: id, include_pending_proposals: true });
   assert.deepEqual(withPending.pending_proposals!.map(p => [p.expected_before, p.replacement]), [['2 つ目', '二番目']]);
 
+  // A slug alias left on a deleted document gives way to the live document with that slug.
+  const gone = await w.add('old.md', '古い。\n', { slug: 'old-a', deleted: true });
+  upsertDocAlias(w.store.db, { alias: 'slug:article-a', doc_id: gone as DocId, origin: 'rename' });
+  assert.equal((await readDocAst(w.store, w.reader, { slug: 'article-a' })).doc_id, id);
+
   const unknown = await readDocAst(w.store, w.reader, { slug: 'nope' }).then(() => assert.fail('resolved'), (e: BragiToolError) => e.toJSON().error);
-  assert.deepEqual([unknown.code, unknown.known_ids], ['UNKNOWN_DOC', ['article-a']]);
+  assert.deepEqual([unknown.code, unknown.known_ids], ['UNKNOWN_DOC', ['article-a']], 'deleted documents are not offered');
 });
 
 async function patchFixture(dialect: DialectProfile = 'plain', text = ARTICLE) {
@@ -195,6 +204,28 @@ test('proposePatch: each of the nine checks refuses on its own and writes nothin
   assert.equal(later.created, true, 'the per-minute window moves on');
 });
 
+test('proposePatch: a quote is unique only if no other occurrence overlaps it; an empty quote is refused', async () => {
+  const { w, base } = await patchFixture('plain', '句点。。。で終わる。\n');
+  await rejects(proposePatch(w.store, w.reader, { ...base, expected_before: '', replacement: 'x' }), 'SCHEMA_INVALID');
+  await rejects(proposePatch(w.store, w.reader, { ...base, expected_before: '。。', replacement: '。' }), 'QUOTE_NOT_UNIQUE');
+  assert.equal(proposalCount(w.store), 0);
+});
+
+test('proposePatch and recordReviewResult: the same words in two sections of one version are two proposals, and neither supersedes the other', async () => {
+  const { w, id, base } = await patchFixture('plain', '# 一\n\n同じ文です。\n\n# 二\n\n同じ文です。\n');
+  const sections = (await readDocAst(w.store, w.reader, { doc_id: id })).nodes.filter(n => n.text === '同じ文です。').map(n => n.section_id);
+  const patch = { expected_before: '同じ文です。', replacement: '違う文です。' };
+  const first = await proposePatch(w.store, w.reader, { ...base, ...patch, section_id: sections[0], idempotency_key: 'sec-0001' });
+  const second = await proposePatch(w.store, w.reader, { ...base, ...patch, section_id: sections[1], idempotency_key: 'sec-0002' });
+  assert.deepEqual([first.superseded, second.superseded], [[], []]);
+  await recordReviewResult(w.store, w.reader, {
+    doc_id: id, base_hash: base.base_hash, status: 'ok', author_agent: 'reviewer', summary: '2 件', idempotency_key: 'review-sec-01', questions: [],
+    findings: sections.map((section_id, i) => ({ id: `E0${i + 1}`, category: 'auto', message: 'm', patch: { ...patch, section_id } })),
+  });
+  const statuses = w.store.db.prepare('SELECT status FROM state.proposals').all().map(r => r.status);
+  assert.deepEqual(statuses, ['pending', 'pending', 'pending', 'pending']);
+});
+
 test('proposePatch: dialect rules of obsidian and thymer, and the line endings of the file', async () => {
   const attempt = async (dialect: DialectProfile, text: string, expected_before: string, replacement = expected_before) => {
     const { w, base } = await patchFixture(dialect, text);
@@ -232,6 +263,9 @@ test('proposeDecisionV2: writes a candidate through the legacy writer only, reso
   const again = await proposeDecisionV2(w.store, legacy, { ...input, evidence: [{ kind: 'user_edit', ref: 'ue:3' }, { kind: 'review_finding', ref: 'rr_1#E01' }] });
   assert.equal(again.created, false);
   assert.equal((row() as { evidence_json: string }).evidence_json, '[{"kind":"review_finding","ref":"rr_1#E01"},{"kind":"user_edit","ref":"ue:3"}]');
+  w.store.db.prepare(`UPDATE state.proposals SET evidence_json = '' WHERE proposal_id = ?`).run(r.proposal_id);
+  await proposeDecisionV2(w.store, legacy, input);
+  assert.equal((row() as { evidence_json: string }).evidence_json, '[{"kind":"review_finding","ref":"rr_1#E01"}]', 'an empty evidence column is read as none');
 
   await rejects(proposeDecisionV2(w.store, legacy, { ...input, doc_id: generateDocId() }), 'UNKNOWN_DOC');
   await rejects(proposeDecisionV2(w.store, legacy, { ...input, doc_id: undefined, draft: 'nope' }), 'UNKNOWN_DOC');
@@ -272,4 +306,20 @@ test('recordReviewResult: one row per review; auto patches are queued through th
   await rejects(recordReviewResult(w.store, w.reader, { ...input, idempotency_key: 'review-0002', base_hash: sha256Hex('x') }), 'STALE_BASE_HASH');
   await rejects(recordReviewResult(w.store, w.reader, { ...input, idempotency_key: 'review-0003', doc_id: generateDocId() }), 'UNKNOWN_DOC');
   assert.equal((w.store.db.prepare('SELECT count(*) AS n FROM state.review_results').get() as { n: number }).n, 1);
+});
+
+test('recordReviewResult: the review and its patches commit together; a failure leaves nothing behind and the retry succeeds once', async () => {
+  const { w, id, base } = await patchFixture();
+  const input: RecordReviewInput = {
+    doc_id: id, base_hash: base.base_hash, status: 'ok', author_agent: 'copy-review', summary: '1 件', idempotency_key: 'review-atomic', questions: [],
+    findings: [{ id: 'E01', category: 'auto', message: '言い換え', patch: { expected_before: '二つ目の段落', replacement: '二番目の段落' } }],
+  };
+  w.store.db.exec(`CREATE TEMP TRIGGER fail_review BEFORE INSERT ON state.review_results BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+  await assert.rejects(recordReviewResult(w.store, w.reader, input), /disk full/);
+  assert.equal(proposalCount(w.store), 0, 'no patch is left without its review');
+  w.store.db.exec('DROP TRIGGER temp.fail_review');
+  const r = await recordReviewResult(w.store, w.reader, input);
+  assert.deepEqual(r.proposals.map(p => p.result), ['queued']);
+  assert.deepEqual(await recordReviewResult(w.store, w.reader, input), { ...r, created: false });
+  assert.equal(proposalCount(w.store), 1);
 });

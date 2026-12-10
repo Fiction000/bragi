@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -8,8 +8,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createDecision, encodeRunKey } from '@wle/core';
-import { generateDocId, normalizeSearchText, openStore, pathKeyFor, recordUserEdit, sha256Hex, sourceIdFor } from '@wle/store';
-import { createStoreAccess } from '../src/store-access.ts';
+import { generateDocId, normalizeSearchText, openStore, pathKeyFor, recordUserEdit, sha256Hex, sourceIdFor, type DocRecord } from '@wle/store';
+import { createReadOnlyReader, createStoreAccess } from '../src/store-access.ts';
 import { registerTools } from '../src/tools.ts';
 
 const KEY = 'e'.repeat(32);
@@ -18,6 +18,8 @@ const fixtureDrafts = path.resolve('../../packages/core/test/fixtures/drafts');
 const LEGACY = ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'list_drafts', 'propose_decision'];
 const AGENT = ['get_user_edits_since', 'list_docs', 'propose_decision_v2', 'propose_patch', 'read_doc_ast', 'record_review_result'];
 const ARTICLE = '---\ntitle: 取材の記事\n---\n# はじめに\n\n最初の段落😀です。\n\n## 本題\n\n本題の段落です。\n';
+// 400 UTF-16 units: list_docs must clip it to the 300 its output schema allows, between surrogate pairs.
+const SUMMARY = '最' + '😀'.repeat(200);
 const DRAFT_BODY = '# はじめに\n\n最初の段落😀です。\n\n## 本題\n\n本題の段落を直しました。\n';
 
 const treeHashes = async (root: string) => Object.fromEntries(await Promise.all((await readdir(root, { withFileTypes: true, recursive: true })).filter(e => e.isFile())
@@ -51,8 +53,8 @@ async function setup(t: TestContext) {
   const bytes = new TextEncoder().encode(ARTICLE);
   store.db.prepare(`INSERT INTO documents (doc_id, source_id, relative_path, path_key, dialect_profile, title, content_hash, byte_size, mtime_ns, enc_bom, enc_eol,
       frontmatter_json, folder, updated_ms, indexed_at, slug, run_key, search_text, summary)
-    VALUES (?, ?, 'article.md', ?, 'plain', '取材の記事', ?, ?, 1, 0, 'lf', '{"status":"ok","protectedKeys":[]}', '', 1000, ?, 'deciding-sample', ?, ?, '最初の段落')`).run(
-    doc_id, source_id, pathKeyFor('article.md'), sha256Hex(bytes), bytes.length, NOW, encodeRunKey('article-run/v1'), normalizeSearchText('取材の記事 deciding-sample'));
+    VALUES (?, ?, 'article.md', ?, 'plain', '取材の記事', ?, ?, 1, 0, 'lf', '{"status":"ok","protectedKeys":[]}', '', 1000, ?, 'deciding-sample', ?, ?, ?)`).run(
+    doc_id, source_id, pathKeyFor('article.md'), sha256Hex(bytes), bytes.length, NOW, encodeRunKey('article-run/v1'), normalizeSearchText('取材の記事 deciding-sample'), SUMMARY);
   store.db.prepare('INSERT INTO documents_rowmap (fts_rowid, doc_id) VALUES (1, ?)').run(doc_id);
   store.db.prepare('INSERT INTO documents_fts (rowid, title, headings, body) VALUES (1, ?, ?, ?)').run('取材の記事', 'はじめに 本題', ARTICLE);
   store.close();
@@ -123,7 +125,7 @@ test('mcp v2: read, propose, review and edits over one store; the manuscript and
   const client = await connectInMemory(t, { BRAGI_STORE_DIR: w.stateDir, BRAGI_WORKSPACE_KEY: KEY }, { draftsRoot: w.drafts, ledgerDir: w.ledger });
   const before = [await treeHashes(w.vault), await treeHashes(w.ledger)];
 
-  assert.deepEqual(ok(await call(client, 'list_docs', { query: '本題の段落' })).items.map((i: any) => [i.doc_id, i.slug_aliases]), [[w.doc_id, ['deciding-sample']]]);
+  assert.deepEqual(ok(await call(client, 'list_docs', { query: '本題の段落' })).items.map((i: any) => [i.doc_id, i.slug_aliases, i.snippet]), [[w.doc_id, ['deciding-sample'], SUMMARY.slice(0, 299)]]);
   assert.equal(ok(await call(client, 'read_doc_ast', { doc_id: w.doc_id })).base_hash, sha256Hex(ARTICLE));
   await writeFile(w.natFinal, DRAFT_BODY);
   const draft = ok(await call(client, 'read_doc_ast', { slug: 'deciding-sample' }));
@@ -163,4 +165,16 @@ test('mcp v2: read, propose, review and edits over one store; the manuscript and
   assert.equal(errorOf(await call(client, 'get_user_edits_since', { since_hash: sha256Hex('x') })).code, 'SCHEMA_INVALID');
 
   assert.deepEqual([await treeHashes(w.vault), await treeHashes(w.ledger)], before, 'the manuscript and the ledger are untouched');
+});
+
+test('the draft reader refuses a symlink under the drafts folder, as the source reader does', async t => {
+  const w = await setup(t);
+  const outside = path.join(w.dir, 'outside.md');
+  await writeFile(outside, DRAFT_BODY);
+  try { await symlink(outside, w.natFinal); } catch (e) {
+    if (process.platform === 'win32') return t.skip('symlinks need extra rights on Windows');
+    throw e;
+  }
+  const doc = { relative_path: 'article.md', root_realpath: w.vault, run_key: encodeRunKey('article-run/v1') } as DocRecord;
+  await assert.rejects(createReadOnlyReader(w.drafts).authorDraft!(doc, new TextEncoder().encode(ARTICLE)), { code: 'SYMLINK_FORBIDDEN' });
 });

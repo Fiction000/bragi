@@ -97,7 +97,8 @@ export function createReadOnlyReader(draftsRootOption?: string): DocBytesReader 
       const run = decodeRunKey(doc.run_key);
       if (run === '' || path.isAbsolute(run) || run.split(/[\\/]/).some(s => s === '..' || s === '')) return null;
       let saved: Uint8Array;
-      try { saved = await readCapped(path.join(draftsRoot, ...run.split('/'), ...NAT_FINAL), doc.relative_path); }
+      // The same symlink and traversal checks as the source file: the editor's run folder may not point elsewhere.
+      try { saved = await readCapped(await assertNoSymlinkSegments(draftsRoot, [run, ...NAT_FINAL].join('/')), doc.relative_path); }
       catch (error) { if (error instanceof SourceError && error.code === 'NOT_FOUND') return null; throw error; }
       // The editor keeps the body; the frontmatter (and BOM) stay the source file's own.
       const body = splitFrontmatterBytes(saved);

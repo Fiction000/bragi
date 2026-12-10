@@ -15,13 +15,13 @@ function assertOffsetsAgree(bytes: Uint8Array) {
   return ast;
 }
 
-const MIXED = '﻿---\r\ntitle: 日本語の記事\r\n---\r\n# 見出し 😀\r\n\r\n段落です😀。\r\n二行目🎌。\r\n\r\n- 項目一\r\n- 項目二 😀\r\n  続き\r\n\r\n> 引用です\r\n\r\n```js\r\nconst a = "😀";\r\n```\r\n\r\n| a | b |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n***\r\n\r\n<div>x</div>\r\n';
+const MIXED = '\uFEFF---\r\ntitle: 日本語の記事\r\n---\r\n# 見出し 😀\r\n\r\n段落です😀。\r\n二行目🎌。\r\n\r\n- 項目一\r\n- 項目二 😀\r\n  続き\r\n\r\n> 引用です\r\n\r\n```js\r\nconst a = "😀";\r\n```\r\n\r\n| a | b |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n***\r\n\r\n<div>x</div>\r\n';
 
 test('ast: UTF-8 and UTF-16 offsets select the same text with Japanese, astral emoji, BOM, CRLF and frontmatter', () => {
   const bytes = enc(MIXED);
   const ast = assertOffsetsAgree(bytes);
   assert.deepEqual(ast.nodes.map(n => n.type), ['heading', 'paragraph', 'list', 'listItem', 'listItem', 'blockquote', 'code', 'table', 'thematicBreak', 'html']);
-  const front = '﻿---\r\ntitle: 日本語の記事\r\n---\r\n';
+  const front = '\uFEFF---\r\ntitle: 日本語の記事\r\n---\r\n';
   assert.deepEqual(ast.body_offset, { utf8: enc(front).length, utf16: front.length });
   assert.equal(ast.frontmatter.present, true);
   assert.equal(ast.encoding.eol, 'crlf');
@@ -30,6 +30,16 @@ test('ast: UTF-8 and UTF-16 offsets select the same text with Japanese, astral e
   const items = ast.nodes.filter(n => n.type === 'listItem');
   assert.ok(items.every(n => n.parent_id === ast.nodes[2].node_id));
   assert.equal(items[1].text, '- 項目二 😀\r\n  続き');
+});
+
+test('ast: a UTF-8 BOM is 3 bytes and 1 code unit before the body, with or without frontmatter', () => {
+  for (const [src, front] of [['\uFEFF# 題\n\n本文😀。\n', ''], ['\uFEFF---\nt: x\n---\n本文😀。\n', '---\nt: x\n---\n']]) {
+    const bytes = enc(src);
+    assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
+    const ast = assertOffsetsAgree(bytes);
+    assert.deepEqual([ast.encoding.bom, ast.frontmatter.raw, ast.body_offset], [true, front, { utf8: 3 + enc(front).length, utf16: 1 + front.length }]);
+    assert.equal(ast.nodes.at(-1)!.text, '本文😀。');
+  }
 });
 
 test('ast: offsets hold for plain LF text, no frontmatter, no BOM, and for an empty body', () => {

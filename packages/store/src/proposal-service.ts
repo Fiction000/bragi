@@ -43,7 +43,18 @@ const count = (store: Store, sql: string, ...params: string[]) => (store.db.prep
  * nothing. A retry with the same key returns its earlier answer first, even if the document moved on since.
  */
 export async function proposePatch(store: Store, reader: DocBytesReader, input: ProposePatchInput, opts: ProposeOptions = {}): Promise<ProposePatchResult> {
-  const limits = { ...DEFAULT_PROPOSE_LIMITS, ...opts.limits };
+  const checked = await checkPatch(store, reader, input);
+  if ('created' in checked) return checked;
+  let result!: ProposePatchResult;
+  transaction(store.db, () => { result = commitPatch(store, checked, opts); });
+  return result;
+}
+
+export type CheckedPatch = Awaited<ReturnType<typeof checkPatch>>;
+
+/** Checks 1–7 (and an early 8). Returns the earlier answer of a retry, or what commitPatch needs. Writes nothing. */
+export async function checkPatch(store: Store, reader: DocBytesReader, input: ProposePatchInput) {
+  if (input.expected_before === '') throw new BragiToolError('SCHEMA_INVALID', 'expected_before must not be empty', { issues: [{ path: 'expected_before', message: 'empty' }] });
   const requestHash = requestHashOf(input);
   const earlier = replay(store, input, requestHash);
   if (earlier) return earlier;
@@ -63,7 +74,8 @@ export async function proposePatch(store: Store, reader: DocBytesReader, input: 
     from = Math.max(from, found.utf16_start); to = Math.min(to, found.utf16_end);
   }
   const hits: number[] = [];
-  for (let i = text.indexOf(input.expected_before, from); i >= 0 && i + input.expected_before.length <= to; i = text.indexOf(input.expected_before, i + input.expected_before.length)) hits.push(i);
+  // Step by one code unit, so overlapping occurrences ("。。" in "。。。") count as two.
+  for (let i = text.indexOf(input.expected_before, from); i >= 0 && i + input.expected_before.length <= to; i = text.indexOf(input.expected_before, i + 1)) hits.push(i);
   if (hits.length === 0) throw new BragiToolError('QUOTE_NOT_FOUND', 'expected_before does not occur in the target');
   if (hits.length > 1) throw new BragiToolError('QUOTE_NOT_UNIQUE', `expected_before occurs ${hits.length} times; quote more or give section_id`);
   const utf16_start = hits[0], utf16_end = utf16_start + input.expected_before.length;
@@ -100,33 +112,37 @@ export async function proposePatch(store: Store, reader: DocBytesReader, input: 
   const node = touched.filter(n => n.range.utf16_start <= utf16_start).at(-1) ?? touched[0];
   const section = ast.sections.reduce((found, s) => (s.utf16_start <= utf16_start ? s : found), ast.sections[0]);
   const anchor: PatchAnchor = { section_id: section.section_id, section_sha: section.section_sha, node_id: node?.node_id ?? '', utf8_start, utf8_end, utf16_start, utf16_end };
-  let result!: ProposePatchResult;
-  transaction(store.db, () => {
-    // 8 again under the write lock (a concurrent retry), then 9: volume limits.
-    const raced = replay(store, input, requestHash);
-    if (raced) { result = raced; return; }
-    const pending = count(store, `SELECT count(*) AS n FROM state.proposals WHERE doc_id = ? AND kind = 'text_patch' AND status = 'pending'`, doc.doc_id);
-    if (pending >= limits.maxPendingPerDoc) throw new BragiToolError('RATE_LIMITED', `This document already has ${pending} pending proposals`);
-    const at = opts.now?.() ?? new Date();
-    const recent = count(store, 'SELECT count(*) AS n FROM state.proposals WHERE author_agent = ? AND created_at > ?', input.author_agent, new Date(at.getTime() - 60_000).toISOString());
-    if (recent >= limits.maxPerAgentPerMinute) throw new BragiToolError('RATE_LIMITED', `${input.author_agent} made ${recent} proposals in the last minute`);
+  return { input, requestHash, doc_id: doc.doc_id, base_hash, base_revision, anchor };
+}
 
-    const proposal_id = generateUlid('pt_'), stamp = at.toISOString();
-    store.db.prepare(`INSERT INTO state.proposals (proposal_id, kind, canonical, doc_id, base_hash, base_revision, section_id, section_sha, node_id,
-        utf8_start, utf8_end, utf16_start, utf16_end, expected_before, replacement, rationale, category, author_agent, review_result_id, finding_ref,
-        idempotency_key, request_hash, status, created_at, updated_at)
-      VALUES (?, 'text_patch', 'sqlite', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`).run(
-      proposal_id, doc.doc_id, base_hash, base_revision, anchor.section_id, anchor.section_sha, anchor.node_id, utf8_start, utf8_end, utf16_start, utf16_end,
-      input.expected_before, input.replacement, input.rationale, input.category, input.author_agent, input.review_result_id ?? null, input.finding_ref ?? null,
-      input.idempotency_key, requestHash, stamp, stamp);
-    // The same author's earlier pending patch over the same text is replaced by this one.
-    const superseded = store.db.prepare(`UPDATE state.proposals SET status = 'superseded', superseded_by = ?, updated_at = ?
-      WHERE doc_id = ? AND author_agent = ? AND kind = 'text_patch' AND status = 'pending' AND proposal_id <> ?
-        AND ((base_hash = ? AND utf16_start < ? AND ? < utf16_end) OR expected_before = ?) RETURNING proposal_id`)
-      .all(proposal_id, stamp, doc.doc_id, input.author_agent, proposal_id, base_hash, utf16_end, utf16_start, input.expected_before) as { proposal_id: string }[];
-    result = { proposal_id, status: 'pending', created: true, anchor, superseded: superseded.map(s => s.proposal_id).sort() };
-  });
-  return result;
+/** Steps 8 (again, under the write lock) and 9, then the insert and supersede. Call it inside a write transaction. */
+export function commitPatch(store: Store, checked: Exclude<CheckedPatch, ProposePatchResult>, opts: ProposeOptions = {}): ProposePatchResult {
+  const { input, requestHash, doc_id, base_hash, base_revision, anchor } = checked;
+  const { utf8_start, utf8_end, utf16_start, utf16_end } = anchor;
+  const limits = { ...DEFAULT_PROPOSE_LIMITS, ...opts.limits };
+  const raced = replay(store, input, requestHash);
+  if (raced) return raced;
+  const pending = count(store, `SELECT count(*) AS n FROM state.proposals WHERE doc_id = ? AND kind = 'text_patch' AND status = 'pending'`, doc_id);
+  if (pending >= limits.maxPendingPerDoc) throw new BragiToolError('RATE_LIMITED', `This document already has ${pending} pending proposals`);
+  const at = opts.now?.() ?? new Date();
+  const recent = count(store, 'SELECT count(*) AS n FROM state.proposals WHERE author_agent = ? AND created_at > ?', input.author_agent, new Date(at.getTime() - 60_000).toISOString());
+  if (recent >= limits.maxPerAgentPerMinute) throw new BragiToolError('RATE_LIMITED', `${input.author_agent} made ${recent} proposals in the last minute`);
+
+  const proposal_id = generateUlid('pt_'), stamp = at.toISOString();
+  store.db.prepare(`INSERT INTO state.proposals (proposal_id, kind, canonical, doc_id, base_hash, base_revision, section_id, section_sha, node_id,
+      utf8_start, utf8_end, utf16_start, utf16_end, expected_before, replacement, rationale, category, author_agent, review_result_id, finding_ref,
+      idempotency_key, request_hash, status, created_at, updated_at)
+    VALUES (?, 'text_patch', 'sqlite', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`).run(
+    proposal_id, doc_id, base_hash, base_revision, anchor.section_id, anchor.section_sha, anchor.node_id, utf8_start, utf8_end, utf16_start, utf16_end,
+    input.expected_before, input.replacement, input.rationale, input.category, input.author_agent, input.review_result_id ?? null, input.finding_ref ?? null,
+    input.idempotency_key, requestHash, stamp, stamp);
+  // This replaces the same author's pending patch over the same text: an overlapping range in this version, or the
+  // same quote in the same section of an older one. The same words elsewhere in this version are another patch.
+  const superseded = store.db.prepare(`UPDATE state.proposals SET status = 'superseded', superseded_by = ?, updated_at = ?
+    WHERE doc_id = ? AND author_agent = ? AND kind = 'text_patch' AND status = 'pending' AND proposal_id <> ?
+      AND ((base_hash = ? AND utf16_start < ? AND ? < utf16_end) OR (base_hash <> ? AND expected_before = ? AND section_id = ?)) RETURNING proposal_id`)
+    .all(proposal_id, stamp, doc_id, input.author_agent, proposal_id, base_hash, utf16_end, utf16_start, base_hash, input.expected_before, anchor.section_id) as { proposal_id: string }[];
+  return { proposal_id, status: 'pending', created: true, anchor, superseded: superseded.map(s => s.proposal_id).sort() };
 }
 
 // propose_decision_v2
@@ -172,7 +188,7 @@ export async function proposeDecisionV2(store: Store, proposeLegacy: LegacyPropo
   if (evidence?.length) transaction(store.db, () => {
     const stamp = new Date().toISOString();
     const row = store.db.prepare('SELECT evidence_json FROM state.proposals WHERE proposal_id = ?').get(meta.id) as { evidence_json: string } | undefined;
-    const merged = new Map([...(row ? JSON.parse(row.evidence_json) as DecisionEvidence[] : []), ...evidence].map(e => [`${e.kind}\0${e.ref}`, { kind: e.kind, ref: e.ref }]));
+    const merged = new Map([...(row ? JSON.parse(row.evidence_json || '[]') as DecisionEvidence[] : []), ...evidence].map(e => [`${e.kind}\0${e.ref}`, { kind: e.kind, ref: e.ref }]));
     const json = JSON.stringify([...merged.values()]);
     if (row) { store.db.prepare('UPDATE state.proposals SET evidence_json = ?, updated_at = ? WHERE proposal_id = ?').run(json, stamp, meta.id); return; }
     const status = meta.status === 'adopted' ? 'accepted' : meta.status === 'rejected' ? 'rejected' : 'pending';

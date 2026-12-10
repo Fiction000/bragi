@@ -148,7 +148,7 @@ export async function listEditorRuns(root: string): Promise<(EditorRun & { dir: 
 export async function findEditorRun(root: string, relPath: string): Promise<{ relPath: string; dir: string } | null> {
   const parts = relPath.split('/');
   if (parts.length > MAX_EDITOR_DEPTH + 1) return null;
-  if (parts.some((part, i) => !part || part.startsWith('.') || part.includes('\0') || (i > 0 && SKIP.has(part)))) return null;
+  if (parts.some((part, i) => !part || part.startsWith('.') || part.includes('\0') || part.includes(path.sep) || (i > 0 && SKIP.has(part)))) return null;
   const realRoot = await fs.realpath(root).catch(() => null);
   if (!realRoot) return null;
   const dir = path.join(realRoot, ...parts);

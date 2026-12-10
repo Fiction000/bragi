@@ -408,11 +408,11 @@ test('PR #131 follow-ups: an empty XDG_STATE_HOME / APPDATA / --proposals is uns
     assert.deepEqual([r.code, r.json().error?.code], [5, 'SCHEMA_INVALID'], JSON.stringify([questions, findings]));
   }
 
-  const id = (await propose(w, 'surprisingly quiet', 'quiet\x1b[2K\x1b]0;owned\x07\x00 now\tok')).json().proposal_id;
+  const id = (await propose(w, 'surprisingly quiet', 'quiet\x1b[2K\x1b]0;owned\x07\x01 now\tok')).json().proposal_id;
   const shown = await w.cli(['patch', 'apply', id, ...w.common], { tty: true, answer: 'n' });
   assert.equal(shown.code, 1, shown.err);
   assert.doesNotMatch(shown.err, /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/, 'no raw control characters reach the terminal');
-  assert.match(shown.err, /\+ quiet\\x1b\[2K\\x1b\]0;owned\\x07\\x00 now\tok\n/);
+  assert.match(shown.err, /\+ quiet\\x1b\[2K\\x1b\]0;owned\\x07\\x01 now\tok\n/);
 });
 
 test('import apple-notes: --dry-run writes nothing, a real run creates the .md, a rerun is unchanged, a Notes change is a proposal; refusals keep their exit codes', async t => {

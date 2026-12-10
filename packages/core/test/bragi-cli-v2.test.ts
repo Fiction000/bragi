@@ -466,10 +466,11 @@ test('import apple-notes: --dry-run writes nothing, a real run creates the .md, 
   notes.delete(evilId);
   const oddId = 'x-coredata://N/ICNote/odd';
   notes.set(oddId, { ...note, id: oddId });
-  const oddInto = await w.cli(['import', 'apple-notes', '--into', 'In\x1b[2Jbox', '--note', oddId, ...w.common], { appleNotes: fetcher });
+  const oddInto = await w.cli(['import', 'apple-notes', '--into', 'In\u009b2Jbox', '--note', oddId, ...w.common], { appleNotes: fetcher });
   assert.equal(oddInto.code, 0, oddInto.err);
-  assert.doesNotMatch(oddInto.out, /\x1b/, 'the relative path is shown through visible() too');
-  assert.match(oddInto.out, /^imported\tIn\\x1b\[2Jbox\/買い物\.md\t/);
+  // C1 CSI, not ESC: Windows refuses control characters below 0x20 in a folder name.
+  assert.doesNotMatch(oddInto.out, /\u009b/, 'the relative path is shown through visible() too');
+  assert.match(oddInto.out, /^imported\tIn\\x9b2Jbox\/買い物\.md\t/);
   const tableId = 'x-coredata://N/ICNote/table';
   notes.set(tableId, { ...note, id: tableId, name: '比較：表', htmlBody: '<table><tr><td>品</td><td>値</td></tr><tr><td>茶</td><td>300</td></tr></table>' });
   const thymer = await w.cli(['import', 'apple-notes', '--into', 'Thymer', '--note', tableId, '--dialect', 'thymer', '--json', ...w.common], { appleNotes: fetcher });

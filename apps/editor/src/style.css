@@ -150,6 +150,18 @@ span.doc-title {
   margin-top: 36px;
 }
 
+/* A phone or a touch screen: the section's pill is 44px tall and may sit above its heading, so the space over a heading
+   holds the whole pill and still leaves the block before it clear. */
+@media (max-width: 760px), (hover: none), (pointer: coarse) {
+  .ProseMirror > * + h2 {
+    margin-top: 60px;
+  }
+
+  .ProseMirror > * + h3 {
+    margin-top: 52px;
+  }
+}
+
 /* A galley-proof revision mark in the margin: changed blocks keep the body weight, the brass rule carries the signal. */
 .ProseMirror [data-changed="true"] {
   position: relative;
@@ -503,7 +515,6 @@ span.doc-title {
 
 /* ⌘O is a key cap beside the title, not part of it; a phone or a touch screen has no key to name. */
 .switcher-kbd {
-  margin-right: auto;
   padding: 1px 5px;
   border: 1px solid var(--border);
   border-bottom-color: var(--rule);
@@ -517,10 +528,6 @@ span.doc-title {
   .switcher-kbd {
     display: none;
   }
-
-  .switcher-head h2 {
-    margin-right: auto;
-  }
 }
 
 .switcher h2 {
@@ -528,10 +535,12 @@ span.doc-title {
   margin: 0;
 }
 
+/* The × always ends the header at its right edge, whether or not the ⌘O cap is shown beside the title. */
 .switcher-close {
   display: grid;
   place-items: center;
   flex: none;
+  margin-left: auto;
   width: 32px;
   height: 32px;
   margin-right: calc(-1 * var(--space-2));
@@ -841,6 +850,17 @@ span.doc-title {
   color: var(--danger);
 }
 
+/* A broken pattern marks its own field: the border and, when focused, the ring take the danger colour. */
+.search-replace > label input[aria-invalid="true"],
+.search-replace > label input[aria-invalid="true"]:hover {
+  border-color: var(--danger);
+}
+
+.search-replace > label input[aria-invalid="true"]:focus-visible {
+  border-color: var(--danger);
+  outline-color: var(--danger);
+}
+
 .search-count {
   margin: 0;
   padding: var(--space-2) 0;
@@ -916,6 +936,7 @@ span.doc-title {
 /* An empty replacement deletes: each hit says so, and the action is outlined in the danger colour instead of solid ink. */
 .search-delete-cue {
   color: var(--danger);
+  white-space: nowrap;
 }
 
 .search-replace > footer .search-delete:not(:disabled) {

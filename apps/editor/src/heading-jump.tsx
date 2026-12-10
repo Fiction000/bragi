@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { Editor } from '@tiptap/core';
 import type { SelectionBookmark } from '@tiptap/pm/state';
 import { t } from './i18n';
+import { useFocusTrap } from './focus-trap';
 
 export type HeadingItem = {
   ordinal: number;
@@ -49,6 +50,8 @@ type HeadingJumpProps = {
 export default function HeadingJump({ items, activeIndex, canReturn, onSelect, onReturn, onCancel }: HeadingJumpProps) {
   const listRef = useRef<HTMLOListElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const boxRef = useRef<HTMLElement | null>(null);
+  useFocusTrap(boxRef);
 
   useEffect(() => {
     const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('.heading-jump-item');
@@ -84,7 +87,7 @@ export default function HeadingJump({ items, activeIndex, canReturn, onSelect, o
         }
       }}
     >
-      <section className="heading-jump" role="dialog" aria-modal="true" aria-label={t('headings.title')}>
+      <section ref={boxRef} className="heading-jump" role="dialog" aria-modal="true" aria-label={t('headings.title')}>
         <header className="heading-jump-head">
           <h2>{t('headings.title')}</h2>
           <div className="heading-jump-actions">

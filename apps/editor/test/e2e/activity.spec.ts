@@ -155,6 +155,7 @@ test('review, finish, adopt, then ⌘K on the next article: the screen says the 
   await page.getByRole('button', { name: '採る' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   const judgment = page.locator('article.judgment').first();
   await judgment.getByRole('button', { name: '採る' }).click({ timeout: 15_000 });
   await expect(judgment.getByText(/台帳に入れました/)).toBeVisible();

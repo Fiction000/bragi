@@ -218,9 +218,10 @@
     position: static;
   }
 
+  /* Hung from the whole bar (sticky, so it holds the list), under its status row whatever height that row has. */
   .judgments-pop {
-    position: fixed;
-    top: 68px;
+    position: absolute;
+    top: calc(100% + var(--space-2));
     right: var(--space-4);
     left: var(--space-4);
     width: auto;

@@ -263,6 +263,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`${app.editorBase}/?lang=ja`);
       await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
+      await page.getByRole('button', { name: '確定して直し終える' }).click();
       await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
       await expect(page.locator('article.judgment')).toHaveCount(2);
       await expect(page.locator('.completion .btn-primary')).toBeVisible();

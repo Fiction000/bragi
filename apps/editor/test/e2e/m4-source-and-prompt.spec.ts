@@ -51,6 +51,8 @@ const watchErrors = (page: Page) => {
 async function expectNoHorizontalOverflow(page: Page, width: number, rootSelector: string) {
   const bad = await page.evaluate(({ vw, sel }) => {
     const out: string[] = [];
+    // A root that is not there would check nothing and pass.
+    if (!document.querySelector(sel)) return [`missing root ${sel}`];
     for (const el of document.querySelectorAll(`${sel}, ${sel} *`)) {
       const style = getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden') continue;
@@ -102,7 +104,7 @@ test.describe('M4 whole-article Source mode', () => {
 
     // 1) Round-trip via ⋯ menu.
     await page.locator('.mobile-menu-trigger').click();
-    await page.getByRole('button', { name: /Markdown 原文で見る/ }).click();
+    await page.getByRole('menuitem', { name: /Markdown 原文で見る/ }).click();
     const textarea = page.getByTestId('source-textarea');
     await expect(textarea).toBeVisible();
     await expect(textarea).toHaveValue(RICH_ARTICLE);
@@ -594,6 +596,7 @@ test.describe('M4 whole-article Source mode', () => {
     await page.keyboard.press(`${MOD}+KeyS`);
     await expect.poll(() => puts.count).toBe(1);
     await page.locator('.finish-primary').click();
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await page.waitForTimeout(500);
     expect(finishes).toEqual([]);
     puts.release();
@@ -643,7 +646,7 @@ test.describe('M4 whole-article Source mode', () => {
     await expect(page.getByTestId('source-toggle')).toBeDisabled();
     await expect(page.locator('.finish-primary')).toBeDisabled();
     await page.locator('.mobile-menu-trigger').click();
-    await expect(page.getByRole('button', { name: /Markdown 原文で見る/ })).toBeDisabled();
+    await expect(page.getByRole('menuitem', { name: /Markdown 原文で見る/ })).toBeDisabled();
     await page.keyboard.press('Escape');
     await page.keyboard.press(`${MOD}+Shift+KeyM`);
     reads.release();
@@ -719,6 +722,7 @@ test.describe('M4 whole-article Source mode', () => {
       await page.getByTestId('source-toggle').click();
       await expect(page.getByTestId('source-textarea')).toBeVisible();
       await composeThenPress(page, NEW_TITLE, selector);
+      if (selector === '.finish-primary') await page.getByRole('button', { name: '確定して直し終える' }).click();
       await expect.poll(() => readFile(natFinal('post.md'), 'utf8').catch(() => ''), { timeout: 8000 }).toContain('title: "未保存の題"');
       if (selector === '.finish-primary') await expect(page.locator('.finished-mark')).toBeVisible();
       else await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
@@ -729,10 +733,10 @@ test.describe('M4 whole-article Source mode', () => {
     await page.route('**/api/asks/enabled', route => route.fulfill({ json: { enabled: true } }));
     await page.goto(editorUrl('post.md'));
     await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
-    const ask = page.getByRole('button', { name: 'この記事について尋ねる' });
+    const ask = page.getByRole('menuitem', { name: 'この記事について尋ねる' });
     await page.locator('.mobile-menu-trigger').click();
     await expect(ask).toBeEnabled();
-    await page.getByRole('button', { name: /Markdown 原文で見る/ }).click();
+    await page.getByRole('menuitem', { name: /Markdown 原文で見る/ }).click();
     await page.locator('.mobile-menu-trigger').click();
     await expect(ask).toBeDisabled();
   });
@@ -745,11 +749,12 @@ test.describe('M4 whole-article Source mode', () => {
     await page.route('**/api/drafts/text/finish', async route => { await gate; await route.continue(); });
     const asked = page.waitForRequest('**/api/drafts/text/finish');
     await page.locator('.finish-primary').click();
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await asked;
     await expect(page.getByTestId('source-toggle')).toBeDisabled();
     await page.keyboard.press(`${MOD}+Shift+KeyM`);
     await page.locator('.mobile-menu-trigger').click();
-    await expect(page.getByRole('button', { name: /Markdown 原文で見る/ })).toBeDisabled();
+    await expect(page.getByRole('menuitem', { name: /Markdown 原文で見る/ })).toBeDisabled();
     await page.waitForTimeout(300);
     await expect(page.getByTestId('source-textarea')).toHaveCount(0);
     release();
@@ -768,17 +773,17 @@ test.describe('M4 whole-article Source mode', () => {
       await page.setViewportSize(viewport);
       await page.goto(editorUrl('post.md'));
       await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
-      await expectNoHorizontalOverflow(page, viewport.width, 'main.app');
+      await expectNoHorizontalOverflow(page, viewport.width, 'main.app-main');
       await page.screenshot({ path: path.join(EVIDENCE, `editor-${tag}.png`) });
 
       if (viewport.width > 760) {
         await page.getByTestId('source-toggle').click();
       } else {
         await page.locator('.mobile-menu-trigger').click();
-        await page.getByRole('button', { name: /Markdown 原文で見る/ }).click();
+        await page.getByRole('menuitem', { name: /Markdown 原文で見る/ }).click();
       }
       await expect(page.getByTestId('source-textarea')).toBeVisible();
-      await expectNoHorizontalOverflow(page, viewport.width, 'main.app');
+      await expectNoHorizontalOverflow(page, viewport.width, 'main.app-main');
       await page.screenshot({ path: path.join(EVIDENCE, `source-${tag}.png`) });
     }
     expect(errors).toEqual([]);

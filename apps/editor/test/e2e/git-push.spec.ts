@@ -61,6 +61,7 @@ test('finishing and cancelling send nothing; confirming sends the branch and off
   const mainBefore = repo.sent('main');
   await edit(page);
   await finishButton(page).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByText(say('push.unsent', { n: 1 }))).toBeVisible();
   expect(git(repo.root, repo.env, 'rev-list', '--count', `${mainBefore}..HEAD`)).toBe('1');
   expect(remoteHas(BRANCH), 'finishing did not push').toBe(false);
@@ -95,6 +96,7 @@ test('sending to main warns first, and an optional commit message goes into the 
   await page.getByText(d['commit.note.summary']).click();
   await page.getByRole('textbox', { name: d['commit.note.summary'] }).fill('終電の話に一行足す');
   await finishButton(page).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(sendButton(page)).toBeVisible();
   expect(git(repo.root, repo.env, 'log', '-1', '--format=%s')).toBe('終電の話に一行足す');
   await sendButton(page).click();
@@ -118,6 +120,7 @@ test('a branch switched while the dialog is open is not sent, and a failed push 
   await start(page, 'main');
   await edit(page);
   await finishButton(page).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await sendButton(page).click();
   const before = repo.sent();
   git(repo.root, repo.env, 'switch', '-qc', 'switched-elsewhere');
@@ -150,6 +153,7 @@ test('edited article info and the writer’s commit message arrive at the remote
   await page.getByText(d['commit.note.summary']).click();
   await page.getByRole('textbox', { name: d['commit.note.summary'] }).fill('題を直す');
   await finishButton(page).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(sendButton(page)).toBeVisible();
   if (EVIDENCE) await page.screenshot({ path: path.join(EVIDENCE, 'finish-with-article-info.png'), animations: 'disabled' });
   expect(git(repo.root, repo.env, 'rev-list', '--count', `${before}..HEAD`)).toBe('1');
@@ -171,6 +175,7 @@ test('opening the same id again drops the old outcome and the open dialog, and s
   await start(page, BRANCH);
   await edit(page);
   await finishButton(page).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await repo.offline('git@github.com: Permission denied (publickey).');
   await sendButton(page).click();
   await confirmDialog(page).getByRole('button', { name: d['push.dialog.confirm'], exact: true }).click();
@@ -218,12 +223,14 @@ test('a push that answers after another article was opened leaves that article�
   });
   await start(page, BRANCH);
   await finishButton(page).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await sendButton(page).click();
   await confirmDialog(page).getByRole('button', { name: d['push.dialog.confirm'], exact: true }).click();
   await expect(confirmDialog(page)).toHaveAttribute('aria-busy', 'true');
   await page.locator('button.doc-title').dispatchEvent('click');
   await page.locator('.switcher button', { hasText: '記事 b' }).dispatchEvent('click');
   await finishButton(page).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.locator('.git-result')).toContainText('sha-b');
   const response = page.waitForResponse('**/api/git/push');
   release();
@@ -242,6 +249,7 @@ test('a commit that failed stays on screen after an earlier unsent commit is pus
   await writeFile(path.join(repo.root, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   await edit(page);
   await finishButton(page).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   const failed = page.locator('.git-result[data-committed="false"]');
   await expect(failed).toBeVisible();
   expect(git(repo.root, repo.env, 'rev-parse', 'HEAD'), 'this article was not committed').toBe(earlier);
@@ -284,6 +292,7 @@ for (const [width, height] of [[1440, 900], [820, 1180], [390, 844]]) {
       await inspect(page, `1-editor-note-${tag}`);
       await edit(page);
       await finishButton(page).click();
+      await page.getByRole('button', { name: '確定して直し終える' }).click();
       await expect(sendButton(page)).toBeVisible();
       await inspect(page, `2-finish-${tag}`);
       await sendButton(page).click();

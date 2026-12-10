@@ -103,6 +103,7 @@ test('Drafts in a plain folder: two sections, one-phrase second lines with no mi
   await page.locator('[data-slug] a.open', { hasText: '夜の鉄道を読む' }).click();
   await expect(page.locator('.ProseMirror')).toContainText('本文です');
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   await page.goto(`${origin}/#/finished`);
   await expect(page.getByRole('heading', { level: 1, name: /確定済み/ })).toBeVisible();

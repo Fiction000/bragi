@@ -562,8 +562,8 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 /* Editor masthead: the [B]ragi wordmark (back to the list; the emblem alone on narrow screens), a hairline, the title and medium
-   on the left; the kept-blocks note in the middle; save state, menu and the primary on the right. The two outer groups are equal
-   so the note stays centred. */
+   on the left; the kept-blocks note after them; save state, menu and the primary on the right. The right group takes only the
+   room its controls need and the left group the rest, so the title is never cut short beside an empty bar. */
 .top {
   justify-content: space-between;
   gap: var(--space-4);
@@ -578,14 +578,25 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  flex: 1 1 0;
   min-width: 0;
 }
 
+.top .masthead-left {
+  flex: 1 1 auto;
+}
+
 .top .masthead-right {
+  flex: 0 0 auto;
   justify-content: flex-end;
   gap: var(--space-1);
   min-width: max-content;
+}
+
+.top .protected-notice {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .top .masthead-divider {
@@ -597,16 +608,38 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 .top .doc-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   flex: 0 1 auto;
   min-width: 0;
-  max-width: none;
+  max-width: 34em;
   padding: var(--space-3) 0;
   color: var(--ink-inverse);
   font: 500 var(--text-sm) var(--font-serif);
   white-space: nowrap;
+  text-align: left;
+}
+
+.top .doc-title-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-align: left;
+}
+
+/* Other versions wait behind the title: a quiet chevron says it opens something. */
+.top .doc-title.has-versions::after {
+  content: '▾' / '';
+  flex: none;
+  color: var(--on-accent-muted);
+  font: 400 var(--text-xs)/1 var(--font-sans);
+  transition: color var(--dur-fast) var(--ease-out), translate var(--dur-fast) var(--ease-out);
+}
+
+.top .doc-title.has-versions:hover::after,
+.top .doc-title.has-versions:focus-visible::after {
+  color: var(--ink-inverse);
+  translate: 0 1px;
 }
 
 .top .doc-medium {
@@ -789,9 +822,18 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   outline-offset: -2px;
 }
 
-.top .mobile-editor-menu .menu-chevron {
-  color: var(--ink-muted);
-  font-size: var(--text-base);
+.top .mobile-editor-menu .menu-separator {
+  height: 1px;
+  margin: var(--space-2) 0;
+  background: var(--border);
+}
+
+.top .mobile-editor-menu .menu-group {
+  display: grid;
+}
+
+.top .mobile-editor-menu .menu-label {
+  min-width: 0;
 }
 @media (pointer: coarse) {
   .top .mobile-editor-menu button,
@@ -1089,12 +1131,25 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 .top .mobile-editor-menu kbd {
+  flex: none;
   color: var(--ink-muted);
   font: var(--text-xs) var(--font-sans);
+  letter-spacing: 0.04em;
 }
 
-.top .mobile-editor-menu .menu-finish {
-  display: none;
+/* ⌘S with nothing left to save: the status word brightens once. */
+.top .save-state.is-confirmed {
+  animation: save-confirmed 900ms var(--ease-out);
+}
+
+@keyframes save-confirmed {
+  0%, 40% { color: var(--on-masthead); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top .save-state.is-confirmed {
+    animation: none;
+  }
 }
 
 /* Primary lives in header on wide screens; end-of-text button stays only on phones. */
@@ -1105,77 +1160,132 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 @media (max-width: 760px) {
+  /* A phone: the 56px bar holds four controls at most (back, the title, ⋯, 直し終えた), each 44px for the thumb. The save state,
+     the change count and the judgments chip wrap to a slim status row under a hairline, so nothing in the bar ever overlaps.
+     The two groups dissolve (display: contents) so every control is ordered in this one wrapping row. */
   .top {
-    height: 56px;
-    padding: 0 var(--space-4);
-    gap: var(--space-2);
+    flex-wrap: wrap;
+    align-content: flex-start;
+    height: auto;
+    min-height: 56px;
+    padding: 0 var(--space-3);
+    column-gap: var(--space-2);
+    row-gap: 0;
   }
 
-  .top .masthead-left {
-    flex: 1 1 auto;
-    gap: var(--space-2);
-  }
-
+  .top .masthead-left,
   .top .masthead-right {
-    flex: none;
-    min-width: 0;
-    gap: var(--space-2);
+    display: contents;
   }
 
   .top .masthead-divider,
-  .top .brand-wordmark svg {
+  .top .brand-wordmark svg,
+  .top .doc-medium,
+  .top .source-toggle {
     display: none;
+  }
+
+  .top :is(.masthead-brand, .masthead-back) {
+    order: 1;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .top .masthead-back {
+    font-size: var(--text-base);
   }
 
   .top .masthead-brand-emblem {
     display: block;
   }
 
-  /* A phone: two short lines read better than a handful of letters and an ellipsis. */
+  /* Two short lines read better than a handful of letters and an ellipsis. The title sets the bar's 56px. */
   .top .doc-title {
-    flex: 1;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    order: 2;
+    flex: 1 1 0;
+    min-width: 80px;
+    max-width: none;
+    min-height: 56px;
     padding: 0;
     font-size: var(--text-xs);
     line-height: 1.4;
     white-space: normal;
+  }
+
+  .top .doc-title-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     overflow-wrap: anywhere;
   }
 
-  .top .doc-medium,
-  .top .source-toggle {
-    display: none;
-  }
-
-  /* A phone: no room for the hairline, and every control grows to 36px for the thumb. */
-  .top .save-state {
-    margin-right: 0;
-    padding-right: 0;
-    border-right: 0;
-  }
-
-  .top :is(.diff-legend-trigger, .judgments-chip, .finish-primary) {
-    height: 36px;
-    min-height: 36px;
-  }
-
-  .top .diff-legend-trigger {
-    gap: var(--space-1);
-    padding: 0 6px;
-  }
-
-  /* The menu keeps a 44px touch target; it has no surface at rest, so the larger box does not show. */
   .top .mobile-menu-trigger {
+    order: 3;
     width: 44px;
     height: 44px;
     min-height: 44px;
   }
 
+  .top :is(.finish-primary, .finished-mark) {
+    order: 4;
+  }
+
   .top .finish-primary {
+    height: 44px;
+    min-height: 44px;
     margin-left: 0;
     padding: 0 var(--space-3);
+  }
+
+  /* The hairline that starts the status row: as wide as the bar, on a line of its own. */
+  .top::after {
+    content: '';
+    order: 5;
+    flex: 0 0 calc(100% + 2 * var(--space-3));
+    height: 1px;
+    margin: 0 calc(-1 * var(--space-3));
+    background: var(--masthead-rule);
+  }
+
+  /* The status row: quiet text on the left, the two soft chips on the right. */
+  .top .save-state {
+    order: 6;
+    min-height: 36px;
+    margin: 0 auto 0 0;
+    padding: 0 0 0 var(--space-1);
+    border-right: 0;
+  }
+
+  .top .diff-legend {
+    order: 7;
+  }
+
+  .top .judgments-chip-box {
+    order: 8;
+  }
+
+  .top :is(.diff-legend-trigger, .judgments-chip) {
+    position: relative;
+    height: 28px;
+    min-height: 28px;
+  }
+
+  /* The chips stay slim to the eye; their pressable box reaches 44px (the chip's ::after carries its count on a phone). */
+  .top .diff-legend-trigger::after,
+  .top .judgments-chip::before {
+    content: '';
+    position: absolute;
+    inset: -8px 0;
+  }
+
+  .top .judgments-chip {
+    min-height: 28px;
+  }
+
+  .top .diff-legend-trigger {
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
   }
 
   .top .mobile-editor-menu {
@@ -1216,10 +1326,6 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
-  }
-
-  .top .mobile-editor-menu .menu-finish {
-    display: flex;
   }
 }
 
@@ -1933,3 +2039,56 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   }
 }
 
+
+/* 直し終えた asks first: what the finish does in one line, then what is still open, in the sunken well the dialog uses for
+   a quote. The open items are a warning, not an error: brass, never red. */
+.finish-confirm .finish-confirm-what {
+  margin: var(--space-3) 0 0;
+  color: var(--ink);
+  font: var(--text-sm)/1.65 var(--font-sans);
+}
+
+.finish-confirm .finish-confirm-risks {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--ink);
+  font: var(--text-sm)/1.6 var(--font-sans);
+}
+
+.finish-confirm .finish-confirm-risks strong {
+  display: block;
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+.finish-confirm .finish-confirm-risks ul {
+  margin: var(--space-1) 0 0;
+  padding-left: 1.2em;
+}
+
+.finish-confirm .finish-confirm-risks li + li {
+  margin-top: var(--space-1);
+}
+
+/* The conflict notice: what the copy did, and why a fork was refused. */
+.error.save-notice .save-notice-status {
+  display: block;
+  margin: var(--space-1) 0 0;
+  color: var(--accent-text);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.error.save-notice .save-notice-error {
+  margin: var(--space-2) 0 0;
+  color: var(--ink);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.error.finish-failed p {
+  margin: var(--space-1) 0 var(--space-2);
+  color: var(--ink-muted);
+  font: var(--text-sm)/1.5 var(--font-sans);
+}

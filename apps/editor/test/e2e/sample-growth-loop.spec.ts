@@ -99,6 +99,7 @@ test('sample 1 to sample 2: finish, see the changes, adopt the judgment, and it 
   await page.getByRole('button', { name: '採る' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
 
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   await expect(page.locator('.completion')).not.toContainText(home);
@@ -141,6 +142,7 @@ test('taking an adopted judgment back removes it from the ledger and the next re
   await page.getByRole('button', { name: '採る' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   const judgment = page.locator('article.judgment').first();
   await expect(judgment).toContainText(RULE, { timeout: 15_000 });
   await judgment.getByRole('button', { name: '採る' }).click();
@@ -166,6 +168,7 @@ test('with nobody else to write the way on is the draft list, and a finish with 
   await expect(page.locator('.q-row')).toHaveCount(1);
   await openSample(page);
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   await expect(page.getByText('文章は変えずに、直し終えました。')).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(0);
@@ -191,6 +194,7 @@ test('more than three edited passages: three shown, the toggle shows all and fol
   }, base);
   await page.reload();
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(3);
   const toggle = page.getByRole('button', { name: /すべての直しを見る（\d+ か所）/ });
@@ -219,6 +223,7 @@ for (const width of [1440, 390]) {
     await page.reload();
     await page.evaluate(() => (document.querySelector('.top') as HTMLElement | null)?.scrollIntoView());
     await page.getByRole('button', { name: '直し終えた' }).first().evaluate((el: HTMLButtonElement) => el.click());
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
     const judgment = page.locator('article.judgment').first();
     await expect(judgment).toContainText(RULE, { timeout: 15_000 });
@@ -238,6 +243,7 @@ test('English: the same loop reads in English and lands on the second sample', a
   await expect(page.locator('.q-row')).toHaveCount(2);
   await page.getByRole('link', { name: en['dash.hint.title'] }).click();
   await page.getByRole('button', { name: 'Finish editing' }).first().click();
+  await page.getByRole('button', { name: 'Confirm and finish' }).click();
   await expect(page.getByRole('heading', { name: 'Editing finished' })).toBeVisible();
   await expect(page.getByText('You finished without changing the text.')).toBeVisible();
   await page.getByRole('link', { name: 'Try this decision on the next article →' }).click();
@@ -254,6 +260,7 @@ async function finishWithAdopted(page, { retire, ledger }: { retire: (route: any
   await startSample(page);
   await openSample(page);
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   await expect(page.locator('article.judgment.is-adopted')).toHaveCount(2);
 }

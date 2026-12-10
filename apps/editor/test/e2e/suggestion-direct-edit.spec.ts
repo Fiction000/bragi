@@ -445,6 +445,7 @@ test('E8 E12 the finish diff and a kept golden example carry the words the write
     await inject(page, 'Keep this paragraph.', 'Keep this one.');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
     await page.getByRole('button', { name: '直し終えた' }).click();
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
     // A finished article shows no yellow words to open; the proposal left in it stays undecided.
     await expect(pendingWidget(page)).toHaveCount(0);

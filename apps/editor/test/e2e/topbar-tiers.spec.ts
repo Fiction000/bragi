@@ -114,7 +114,7 @@ for (const scheme of ['dark', 'light'] as const) {
   });
 }
 
-test('390px: the bar fits on one line with no overflow', async ({ browser }) => {
+test('390px: the bar fits its title row and status row with no overflow', async ({ browser }) => {
   const page = await openEdited(browser, 'dark', { width: 390, height: 844 });
   await shoot(page, 'mobile-390', true);
   const fit = await page.locator('.top').evaluate(top => {
@@ -127,7 +127,8 @@ test('390px: the bar fits on one line with no overflow', async ({ browser }) => 
   });
   expect(fit.out).toEqual([]);
   expect(fit.scroll).toBeLessThanOrEqual(390);
-  expect(fit.statusH).toBeLessThan(24);
+  // F1: on a phone the save state sits on its own status row under the hairline, one 36px line.
+  expect(fit.statusH).toBeLessThanOrEqual(36);
   // The softer controls must not squeeze the title past its two lines.
   expect(fit.titleFits).toBe(true);
 });

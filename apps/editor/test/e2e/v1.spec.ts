@@ -274,6 +274,7 @@ test('13 finish records exact changed and reason counts; unchanged finish report
   const changed = editor().locator('[data-changed="true"]'); await expect(changed).toHaveCount(1); await addReasonToChanged();
   await page.getByLabel('理由').fill('確認した'); await waitSaved();
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   await expect(page.getByText('直した文章を元のファイルに書き戻しました。元の原稿も残してあります。')).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(1);
@@ -287,6 +288,7 @@ test('13 finish records exact changed and reason counts; unchanged finish report
   await page.getByRole('button', { name: /川沿いの帰り道/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: /市場のひとこと/ }).click();
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByText('文章は変えずに、直し終えました。')).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(0);
 });
@@ -406,7 +408,7 @@ test('21 readonly fixture disables bulk search and never writes article bytes', 
   page.on('request', request => { if (request.method() !== 'GET' && request.url().includes('/api/drafts/')) writes++; });
   await expect(page.locator('.unsupported')).toBeVisible();
   await page.getByRole('button', { name: '編集メニュー' }).click();
-  await expect(page.getByRole('button', { name: /検索・置換/ })).toBeDisabled();
+  await expect(page.getByRole('menuitem', { name: /検索・置換/ })).toBeDisabled();
   await page.keyboard.press('Meta+Shift+h');
   await expect(page.getByRole('dialog', { name: '検索・置換' })).toHaveCount(0);
   await page.waitForTimeout(900);
@@ -482,7 +484,7 @@ test('25 Cmd+O and Cmd+Shift+H never leave both dialogs open', async () => {
   const search = page.getByRole('dialog', { name: '検索・置換' });
   const switcher = page.getByRole('dialog', { name: /原稿を開く/ });
   await page.getByRole('button', { name: '編集メニュー' }).click();
-  await page.getByRole('button', { name: /検索・置換/ }).click();
+  await page.getByRole('menuitem', { name: /検索・置換/ }).click();
   await page.keyboard.press('Meta+o');
   await expect(switcher).toBeVisible();
   await expect(search).toHaveCount(0);
@@ -493,7 +495,7 @@ test('25 Cmd+O and Cmd+Shift+H never leave both dialogs open', async () => {
 
 test('26 Escape during IME composition leaves the search dialog open', async () => {
   await page.getByRole('button', { name: '編集メニュー' }).click();
-  await page.getByRole('button', { name: /検索・置換/ }).click();
+  await page.getByRole('menuitem', { name: /検索・置換/ }).click();
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true })));
   await expect(page.getByRole('dialog', { name: '検索・置換' })).toBeVisible();
 });
@@ -571,6 +573,7 @@ test('a finish that is answered after another article was opened does not finish
   });
   const answer = page.waitForResponse(r => r.url().endsWith('/api/drafts/kawazoi/finish'));
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await arrived;
   await page.getByRole('button', { name: /川沿いの帰り道/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: /市場のひとこと/ }).click();
@@ -595,6 +598,7 @@ test('a finish answered after switching away and back to the same article does n
   });
   const answer = page.waitForResponse(r => r.url().endsWith('/api/drafts/kawazoi/finish'));
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await arrived;
   await page.getByRole('button', { name: /川沿いの帰り道/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: /市場のひとこと/ }).click();

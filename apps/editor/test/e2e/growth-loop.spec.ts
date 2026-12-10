@@ -154,6 +154,7 @@ test('a rejected proposal with the writer\'s reason, and a taken one, reach the 
     await page.locator('.review-card[data-finding-id="f2"]').getByRole('button', { name: '採る', exact: true }).click();
     await expect(page.locator('.review-pill.is-done')).toHaveCount(2);
     await page.getByRole('button', { name: '直し終えた' }).first().click();
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await expect(page.getByRole('heading', { name: /この直しから見えた判断|判断/ }).first()).toBeVisible();
     await expect.poll(() => app.prompts.length).toBe(1);
     const prompt = app.prompts[0];

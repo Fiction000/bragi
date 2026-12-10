@@ -1,7 +1,8 @@
+import { Fragment, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from './i18n';
 
-// The ⋯ menu of the editor header (Figma D-5). Wide screens: version, other versions, search, review, suggestions, list.
-// Phones also get the finish button here because the header has no room for the primary.
+// The ⋯ menu of the editor header (Figma D-5): the version on top, then three short groups (the document, finding your way
+// in it, the agent). Finish is never here: the masthead's primary is its one place on every width.
 export type EditorMenuProps = {
   version: string;
   readonly: boolean;
@@ -11,7 +12,6 @@ export type EditorMenuProps = {
   sourceDisabled?: boolean;
   pendingSuggestions: number | null;
   showList: boolean;
-  finishBlocked: boolean;
   onSwitch: () => void;
   onToggleSource?: () => void;
   onHeadings: () => void;
@@ -24,24 +24,69 @@ export type EditorMenuProps = {
   onDuplicate?: () => void;
   draftActionBusy?: boolean;
   onList: () => void;
-  onFinish: () => void;
+  // Escape, or a press outside the menu and its trigger: `refocus` sends focus back to the trigger.
+  onDismiss: (refocus: boolean) => void;
 };
 
+type Entry = { key: string; label: string; kbd?: string; disabled?: boolean; onSelect: () => void; href?: string };
+
 const plainClick = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+const ITEM = '[role="menuitem"]:not(:disabled)';
 
 export default function EditorMenu(p: EditorMenuProps) {
-  return <nav className="mobile-editor-menu" aria-label={t('menu.aria')}>
+  const box = useRef<HTMLDivElement>(null);
+  const dismiss = useRef(p.onDismiss); dismiss.current = p.onDismiss;
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>(ITEM)?.focus();
+    const away = (event: PointerEvent) => {
+      const node = event.target as Element | null;
+      if (!node || box.current?.contains(node) || node.closest?.('.mobile-menu-trigger')) return;
+      dismiss.current(false);
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, []);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') { e.preventDefault(); p.onDismiss(true); return; }
+    if (e.key === 'Tab') { p.onDismiss(false); return; }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const items = [...(box.current?.querySelectorAll<HTMLElement>(ITEM) ?? [])];
+    if (!items.length) return;
+    e.preventDefault();
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[e.key === 'ArrowUp' && at < 0 ? items.length - 1 : next].focus();
+  };
+  const groups: { key: string; label: string; entries: Entry[] }[] = [
+    { key: 'document', label: t('menu.group.document'), entries: [
+      { key: 'switch', label: t('menu.switch'), kbd: '⌘O', onSelect: p.onSwitch },
+      ...(p.onRename ? [{ key: 'rename', label: t('draft.rename.action'), disabled: p.draftActionBusy, onSelect: p.onRename }] : []),
+      ...(p.onDuplicate ? [{ key: 'duplicate', label: t('draft.duplicate.action'), disabled: p.draftActionBusy, onSelect: p.onDuplicate }] : []),
+      ...(p.showList ? [{ key: 'list', label: t('nav.toList'), href: '/', onSelect: p.onList }] : []),
+    ] },
+    { key: 'view', label: t('menu.group.view'), entries: [
+      { key: 'headings', label: t('headings.title'), kbd: '⌘⇧O', disabled: p.finished || p.sourceMode, onSelect: p.onHeadings },
+      { key: 'search', label: t('search.title'), kbd: '⌘⇧H', disabled: p.readonly || p.finished || p.sourceMode, onSelect: p.onSearch },
+      ...(p.onToggleSource ? [{ key: 'source', label: t(p.sourceMode ? 'source.back' : 'source.open'), kbd: '⌘⇧M', disabled: p.finished || p.sourceDisabled, onSelect: p.onToggleSource }] : []),
+    ] },
+    { key: 'agent', label: t('menu.group.agent'), entries: [
+      { key: 'review', label: t('menu.review'), disabled: p.finished || p.sourceMode, onSelect: p.onReview },
+      ...(p.onAsk ? [{ key: 'ask', label: t('menu.askArticle'), kbd: '⌘⇧K', disabled: p.sourceMode, onSelect: p.onAsk }] : []),
+      ...(p.pendingSuggestions !== null ? [{ key: 'suggestions', label: t('suggestion.count', { n: p.pendingSuggestions }), disabled: p.finished || p.sourceMode, onSelect: p.onSuggestions }] : []),
+    ] },
+  ];
+  const item = (entry: Entry): ReactNode => {
+    const body = <><span className="menu-label">{entry.label}</span>{entry.kbd && <kbd aria-hidden="true">{entry.kbd}</kbd>}</>;
+    if (entry.href) return <a key={entry.key} role="menuitem" tabIndex={-1} className="to-list" href={entry.href} onClick={e => { if (!plainClick(e)) return; e.preventDefault(); entry.onSelect(); }} onKeyDown={e => { if (e.key === ' ') { e.preventDefault(); entry.onSelect(); } }}>{body}</a>;
+    return <button key={entry.key} type="button" role="menuitem" tabIndex={-1} disabled={entry.disabled} aria-keyshortcuts={entry.kbd ? entry.kbd.replace('⌘', 'Meta+').replace('⇧', 'Shift+') : undefined} onClick={entry.onSelect}>{body}</button>;
+  };
+  return <div className="mobile-editor-menu" ref={box} onKeyDown={onKeyDown}>
     <div className="menu-version"><small>{t('menu.version')}</small><p>{p.version}</p></div>
-    <button type="button" onClick={p.onSwitch}>{t('menu.switch')}<span className="menu-chevron" aria-hidden="true">›</span></button>
-    {p.onToggleSource && <button type="button" disabled={p.finished || p.sourceDisabled} onClick={p.onToggleSource}>{t(p.sourceMode ? 'source.back' : 'source.open')}<kbd aria-hidden="true">⌘⇧M</kbd></button>}
-    <button type="button" disabled={p.finished || p.sourceMode} onClick={p.onHeadings}>{t('headings.title')}<kbd aria-hidden="true">⌘⇧O</kbd></button>
-    <button type="button" disabled={p.readonly || p.finished || p.sourceMode} onClick={p.onSearch}>{t('search.title')}<kbd aria-hidden="true">⌘⇧H</kbd></button>
-    <button type="button" disabled={p.finished || p.sourceMode} onClick={p.onReview}>{t('menu.review')}</button>
-    {p.onAsk && <button type="button" disabled={p.sourceMode} onClick={p.onAsk}>{t('menu.askArticle')}</button>}
-    {p.pendingSuggestions !== null && <button type="button" disabled={p.finished || p.sourceMode} onClick={p.onSuggestions}>{t('suggestion.count', { n: p.pendingSuggestions })}</button>}
-    {p.onRename && <button type="button" disabled={p.draftActionBusy} onClick={p.onRename}>{t('draft.rename.action')}</button>}
-    {p.onDuplicate && <button type="button" disabled={p.draftActionBusy} onClick={p.onDuplicate}>{t('draft.duplicate.action')}</button>}
-    {p.showList && <a className="to-list" href="/" onClick={e => { if (!plainClick(e)) return; e.preventDefault(); p.onList(); }}>{t('nav.toList')}</a>}
-    <button type="button" className="menu-finish" disabled={p.finishBlocked} onClick={p.onFinish}>{t('finish.button')}</button>
-  </nav>;
+    <div role="menu" aria-label={t('menu.aria')} aria-orientation="vertical">
+      {groups.filter(group => group.entries.length).map((group, index) => <Fragment key={group.key}>
+        {index > 0 && <div role="separator" className="menu-separator" />}
+        <div role="group" aria-label={group.label} className="menu-group">{group.entries.map(item)}</div>
+      </Fragment>)}
+    </div>
+  </div>;
 }

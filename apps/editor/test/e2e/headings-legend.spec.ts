@@ -130,7 +130,7 @@ test('heading jump opens from menu and Cmd+Shift+O, jumps by pointer and keyboar
   await page.evaluate(() => window.scrollTo(0, 0));
 
   await page.getByRole('button', { name: '編集メニュー' }).click();
-  await page.getByRole('button', { name: /見出しへ移動/ }).click();
+  await page.getByRole('menuitem', { name: /見出しへ移動/ }).click();
 
   const dialog = page.getByRole('dialog', { name: '見出しへ移動' });
   await expect(dialog).toBeVisible();
@@ -329,6 +329,7 @@ test('diff legend tracks changed paragraph count, explains the brass margin mark
   await waitSaved(page);
 
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(1);
   await expect(page.locator('.completion-legend')).toHaveCount(0);
@@ -337,6 +338,7 @@ test('diff legend tracks changed paragraph count, explains the brass margin mark
   await page.getByRole('button', { name: '次の記事でこの判断を試す →' }).click();
   await expect(editor).toContainText('見出しのない短い原稿です');
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByText('文章は変えずに、直し終えました。')).toBeVisible();
   await expect(page.locator('.completion-legend')).toHaveCount(0);
 });
@@ -347,7 +349,7 @@ test('English UI (?lang=en) supports heading jump and diff legend in editing and
   const editor = page.locator('.ProseMirror');
 
   await page.getByRole('button', { name: 'Editing menu' }).click();
-  await page.getByRole('button', { name: /Jump to heading/ }).click();
+  await page.getByRole('menuitem', { name: /Jump to heading/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Jump to heading' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: '第三章 帰り道' }).click();
@@ -382,6 +384,7 @@ test('English UI (?lang=en) supports heading jump and diff legend in editing and
   await waitSaved(page);
 
   await page.getByRole('button', { name: 'Finish editing' }).click();
+  await page.getByRole('button', { name: 'Confirm and finish' }).click();
   await expect(page.getByRole('heading', { name: 'Editing finished' })).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(1);
   await expect(page.locator('.completion-legend')).toHaveCount(0);

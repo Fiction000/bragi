@@ -35,7 +35,7 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await page.keyboard.press('Escape');
     await expect(page.locator('.suggestion-list')).toBeVisible();
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await page.getByRole('button', { name: '検索・置換', exact: true }).click();
+    await page.getByRole('menuitem', { name: '検索・置換', exact: true }).click();
     await expect(page.getByRole('dialog', { name: '検索・置換' })).toBeVisible();
     await expect(page.locator('.suggestion-list')).toHaveCount(0);
     await page.getByRole('button', { name: '検索・置換を展開' }).click();
@@ -46,8 +46,8 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await expect(page.getByRole('dialog', { name: '検索・置換' })).toBeVisible();
     await page.locator('.search-sheet-peek').getByRole('button', { name: '次へ' }).click();
     await expect(page.locator('.search-replace')).not.toHaveClass(/is-collapsed/);
-    const quoteAboveSearch = await page.evaluate(() => { const quote = document.querySelector('.ProseMirror p')!.getBoundingClientRect(); const sheet = document.querySelector('.search-replace')!.getBoundingClientRect(); return quote.top >= 0 && quote.bottom < sheet.top; });
-    expect(quoteAboveSearch).toBeTruthy();
+    // The hit scrolls (smoothly) above the opened sheet, also under the two-row phone masthead.
+    await expect.poll(() => page.evaluate(() => { const quote = document.querySelector('.ProseMirror p')!.getBoundingClientRect(); const sheet = document.querySelector('.search-replace')!.getBoundingClientRect(); return quote.top >= 0 && quote.bottom < sheet.top; })).toBe(true);
     await page.keyboard.press('Escape');
     await page.locator('.doc-title').click();
     await expect(page.getByRole('dialog', { name: /原稿を開く/ })).toBeVisible();
@@ -151,7 +151,7 @@ test('search next navigates each repeated match in formatted text', async ({ pag
     await page.goto(`${origin}/?__test=1`);
     await expect(page.locator('.ProseMirror')).toContainText('phrase second');
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await page.getByRole('button', { name: '検索・置換', exact: true }).click();
+    await page.getByRole('menuitem', { name: '検索・置換', exact: true }).click();
     await page.getByRole('button', { name: '検索・置換を展開' }).click();
     await page.getByLabel('検索語').fill('phrase');
     await expect(page.locator('.search-sheet-peek')).toContainText('2 件');

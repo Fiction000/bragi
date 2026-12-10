@@ -5,6 +5,7 @@ import { t, tLabel } from './i18n';
 import { formatLedgerSource, formatScope } from './display-names';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { useSlidingIndicator } from './view-transition';
+import { roving } from './roving';
 import { ExamplesView, type Example } from './examples';
 
 type Meta = { id: string; scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null; kind: string; status: 'active' | 'retired'; decided_by: string; decided_at: string; source: string; check: { type: string }; retired_at?: string };
@@ -59,8 +60,9 @@ export type LedgerView = 'rules' | 'examples';
 function ViewSwitch({ view, rules, examples, onView }: { view: LedgerView; rules: number; examples: number | undefined; onView: (v: LedgerView) => void }) {
   const ref = useSlidingIndicator<HTMLDivElement>(view);
   const tabs: [LedgerView, string, number | undefined][] = [['rules', t('ledger.view.rules'), rules], ['examples', t('ledger.view.examples'), examples]];
-  return <div className="ledger-views" role="tablist" aria-label={t('ledger.view.aria')} ref={ref}>
-    {tabs.map(([id, label, n]) => <button key={id} type="button" role="tab" id={`ledger-view-${id}`} aria-selected={view === id} aria-controls="ledger-view-panel" data-indicator-on={view === id || undefined} onClick={() => onView(id)}>
+  const keys = roving(tabs.map(([id]) => id), view, onView);
+  return <div className="ledger-views" role="tablist" aria-label={t('ledger.view.aria')} onKeyDown={keys.onKeyDown} ref={ref}>
+    {tabs.map(([id, label, n]) => <button key={id} type="button" role="tab" id={`ledger-view-${id}`} aria-selected={view === id} tabIndex={keys.tabIndex(id)} aria-controls="ledger-view-panel" data-indicator-on={view === id || undefined} onClick={() => onView(id)}>
       {label}{n !== undefined && <span className="ledger-views-count figures">{n}</span>}</button>)}
     <span className="slide-indicator is-underline ledger-views-indicator" aria-hidden="true" />
   </div>;

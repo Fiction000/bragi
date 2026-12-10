@@ -47,6 +47,7 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
     await type(page, ' one');
     await page.getByRole('button', { name: d['finish.button'] }).first().click();
+    await page.getByRole('button', { name: d['finish.ask.confirm'] }).click();
     await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
     await expect(page.getByRole('button', { name: other })).toBeVisible();
 
@@ -90,6 +91,7 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     expect(posts).toEqual(['POST']);
     await type(page, ' two');
     await page.getByRole('button', { name: d['finish.button'] }).first().click();
+    await page.getByRole('button', { name: d['finish.ask.confirm'] }).click();
     await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
     expect(await readFile(path.join(root, 'first.md'), 'utf8')).toBe('# First\n\nThe opening line. one two\n');
@@ -126,7 +128,7 @@ test('the list is read again on return from the editor, and an idle folder is no
   await page.waitForTimeout(2200);
   expect(asked, 'a hidden list does not watch').toEqual([]);
   await page.getByRole('button', { name: ja['menu.aria'] }).evaluate((el: HTMLButtonElement) => el.click());
-  await page.getByRole('link', { name: ja['nav.toList'] }).click();
+  await page.getByRole('menuitem', { name: ja['nav.toList'] }).click();
   await expect(row(page, 'While editing')).toBeVisible({ timeout: 2000 });
   await page.waitForTimeout(500);
   const settled = reads.length;
@@ -186,6 +188,7 @@ test('a server-mode run that is already finished opens finished, with nothing to
   await listen({ run: path.join(tmp, 'run') });
   await page.goto(origin);
   await page.getByRole('button', { name: ja['finish.button'] }).first().click();
+  await page.getByRole('button', { name: ja['finish.ask.confirm'] }).click();
   await expect(page.getByRole('heading', { name: ja['completion.title'] })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: ja['completion.title'] })).toBeVisible();
@@ -198,6 +201,7 @@ test('a reopening that fails says so and can be tried again', async ({ page }) =
   await page.goto(origin);
   await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
   await page.getByRole('button', { name: ja['finish.button'] }).first().click();
+  await page.getByRole('button', { name: ja['finish.ask.confirm'] }).click();
   await page.route('**/reopen', route => route.fulfill({ status: 500, json: { error: 'no' } }), { times: 1 });
   await page.getByRole('button', { name: ja['completion.reopen'] }).click();
   await expect(page.getByRole('alert')).toHaveText(ja['completion.reopenFailed']);
@@ -210,6 +214,7 @@ test('a leftover local backup does not reopen a finished text', async ({ page })
   await page.goto(origin);
   await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
   await page.getByRole('button', { name: ja['finish.button'] }).first().click();
+  await page.getByRole('button', { name: ja['finish.ask.confirm'] }).click();
   await expect(page.getByRole('heading', { name: ja['completion.title'] })).toBeVisible();
   // Another tab of the same article that never got its edit saved leaves one of these behind.
   const key = new URL(page.url()).pathname.split('/')[2];
@@ -230,6 +235,7 @@ test('on a phone the finished band holds both ways on without overflowing', asyn
   await page.goto(`${origin}/?lang=en`);
   await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
   await page.locator('header.top').getByRole('button', { name: en['finish.button'] }).click();
+  await page.getByRole('button', { name: en['finish.ask.confirm'] }).click();
   const button = page.getByRole('button', { name: en['completion.reopen'] });
   await expect(button).toBeVisible();
   const box = (await button.boundingBox())!;

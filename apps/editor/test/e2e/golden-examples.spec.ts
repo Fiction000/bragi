@@ -45,6 +45,7 @@ async function editAndFinish(page: Page) {
   expect(put.status).toBe(200);
   await page.goto(`${base}/`);
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
 }
 
@@ -424,6 +425,32 @@ test.describe('gate round 2', () => {
     await expect(page.locator('article.example-card').filter({ hasText: '隠れる前。' })).toBeVisible();
   });
 
+  test('F15 keyboard: the scope filter and the ledger tabs are one tab stop each, moved with the arrow keys', async ({ page }) => {
+    await seed({ scope: 'global', before: '全体の前。', after: '全体の後。' });
+    await seed({ scope: 'medium', medium: 'エッセイ', before: '媒体の前。', after: '媒体の後。' });
+    await page.goto(`${origin}/#/ledger/examples`);
+    const filter = page.getByRole('radiogroup', { name: '範囲で絞り込む' });
+    const all = filter.getByRole('radio', { name: 'すべて' });
+    await expect(all).toHaveAttribute('tabindex', '0');
+    expect(await filter.getByRole('radio').evaluateAll(list => list.filter(el => el.getAttribute('tabindex') === '0').length)).toBe(1);
+    await all.focus();
+    await page.keyboard.press('ArrowRight');
+    const second = filter.getByRole('radio').nth(1);
+    await expect(second).toHaveAttribute('aria-checked', 'true');
+    await expect(second).toBeFocused();
+    await expect(second).toHaveAttribute('tabindex', '0');
+    await page.keyboard.press('Home');
+    await expect(all).toHaveAttribute('aria-checked', 'true');
+    await expect(all).toBeFocused();
+    const tabs = page.getByRole('tablist');
+    const selected = tabs.getByRole('tab', { selected: true });
+    await selected.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(tabs.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.getByRole('tab').first()).toBeFocused();
+    await expect(page).toHaveURL(/#\/ledger$/);
+  });
+
   test('editor: an example kept on the finish screen is in the margin after 編集を再開する', async ({ page }) => {
     // Reopening needs a plain folder; this test runs its own server on one.
     await new Promise<void>(r => server.close(() => r()));
@@ -441,6 +468,7 @@ test.describe('gate round 2', () => {
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
     await expect(page.getByTestId('rail-examples')).toHaveCount(0);
     await page.getByRole('button', { name: '直し終えた' }).first().click();
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     const save = page.getByTestId('diff-passage').first().getByTestId('example-save');
     await save.getByRole('button', { name: '事例として残す' }).click();
     await save.getByRole('radio', { name: '全体' }).click();
@@ -533,6 +561,7 @@ test('E9 直してから採る: a review proposal edited in its card goes into t
 
     // Finishing distils from the writer's text, and adopting the judgment keeps that text as the example's after.
     await page.getByRole('button', { name: '直し終えた' }).click();
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
     await expect.poll(() => prompts.length).toBe(1);
     expect(prompts[0]).toContain(`[R00] 採った提案（書き手が直してから採った）\n  元の文: ${QUOTE}\n  エージェントの提案: ${PROPOSAL}\n  書き手が入れた文: ${WRITTEN}`);

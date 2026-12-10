@@ -26,6 +26,19 @@ const insertItems: { id: string; label: MessageKey; run: (editor: Editor) => boo
   { id: 'image', label: 'insert.image', run: (_editor: Editor) => false },
 ];
 
+// What the floating tools must stay clear of: the right edge of an open margin rail on the left (0 when it is folded away)
+// and the bottom of the top bar, with a kept-text strip right under it counted as part of the bar.
+const chromeEdges = () => {
+  const rail = document.querySelector('.judgments-rail')?.getBoundingClientRect();
+  const railRight = rail && rail.width > 0 && rail.height > 0 && rail.left < window.innerWidth / 2 ? Math.ceil(rail.right) : 0;
+  let barBottom = 0;
+  for (const el of document.querySelectorAll('header.top, .protected-strip')) {
+    const r = el.getBoundingClientRect();
+    if (r.height > 0 && r.bottom > 0 && r.top <= barBottom + 16) barBottom = Math.max(barBottom, Math.ceil(r.bottom));
+  }
+  return { railRight, safeLeft: Math.max(8, railRight + 8), safeTop: Math.max(8, barBottom + 8) };
+};
+
 // `suspended`: the text is being replaced by an accepted proposal, so the formatting tools step aside until it is done.
 // `onAsk` (Ask) changes nothing, so it stays available wherever the selection can be read.
 export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageFiles, targetKey, suspended = false }: { editor: Editor; onInlineRequest: () => void; onAsk?: () => void; onImageFiles: (files: File[], pos: number) => void; targetKey: string; suspended?: boolean }) {
@@ -47,11 +60,13 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     anchorBottom: 0,
     anchorStartBottom: 0,
     safeTop: 8,
+    safeLeft: 8,
     headingBottom: null as number | null,
     viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1024,
     viewportHeight: typeof window !== 'undefined' ? window.innerHeight : 768,
   });
   const [toolbarSize, setToolbarSize] = useState({ width: 0, height: 0 });
+  const [popoverSize, setPopoverSize] = useState({ width: 0, height: 0 });
   const selectionToolsRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -69,8 +84,11 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     const box = (node instanceof Element ? node : node.parentElement)?.closest('.tableWrapper')?.getBoundingClientRect();
     return box ? { left: box.left, top: box.top - 6, transform: 'translateY(-100%)' } : { left: position.left, top: position.top + 4 };
   };
+  // The empty-line insert button sits in the gutter 4px left of the text (32px wide), never on an open margin rail.
+  const emptyPlusLeft = () => Math.max(8, chromeEdges().railRight + 4, editor.view.dom.getBoundingClientRect().left - 36);
   const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 759px) and (pointer: coarse)').matches);
-  const showSelectionTools = !mobile && hasSelection && focused && !suspended;
+  // The link popover replaces the toolbar while it is open, so the two never stack.
+  const showSelectionTools = !mobile && hasSelection && focused && !suspended && !linkOpen;
   const mobileRef = useRef(mobile);
   mobileRef.current = mobile;
   const focusedRef = useRef(focused);
@@ -124,11 +142,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       // Keep fallback start coordinates when a non-text selection cannot resolve side offsets.
     }
 
-    const topBar = document.querySelector<HTMLElement>('header.top');
-    const topBarRect = topBar?.getBoundingClientRect();
-    const safeTop = topBarRect && topBarRect.height > 0 && topBarRect.top <= 1 && topBarRect.bottom > 0
-      ? topBarRect.bottom + 8
-      : 8;
+    const { safeTop, safeLeft } = chromeEdges();
 
     let headingBottom: number | null = null;
     try {
@@ -154,13 +168,14 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
         Math.abs(prev.anchorBottom - anchorBottom) <= 0.5 &&
         Math.abs(prev.anchorStartBottom - anchorStartBottom) <= 0.5 &&
         Math.abs(prev.safeTop - safeTop) <= 0.5 &&
+        prev.safeLeft === safeLeft &&
         sameHeading &&
         prev.viewportWidth === viewportWidth &&
         prev.viewportHeight === viewportHeight
       ) {
         return prev;
       }
-      return { anchorX, anchorTop, anchorBottom, anchorStartBottom, safeTop, headingBottom, viewportWidth, viewportHeight };
+      return { anchorX, anchorTop, anchorBottom, anchorStartBottom, safeTop, safeLeft, headingBottom, viewportWidth, viewportHeight };
     });
     measureToolbar();
   }, [editor, measureToolbar]);
@@ -188,8 +203,28 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
   const selectionToolsHasFocus = selectionToolsRef.current
     ? typeof document !== 'undefined' && selectionToolsRef.current.contains(document.activeElement)
     : selectionToolsFocused;
-  const keepSelectionToolsVisible = selectionToolsHasFocus || menu || linkOpen;
+  const keepSelectionToolsVisible = selectionToolsHasFocus || menu;
   const selectionToolsHidden = !selectionToolsPos.visible && !keepSelectionToolsVisible;
+
+  // The desktop link popover takes the toolbar's place over the selection: above it, or below when the top bar is in the way,
+  // and never past either edge of the window or onto the margin rail.
+  const linkPos = computeSelectionToolbarPosition({
+    ...selectionAnchor,
+    toolbarWidth: popoverSize.width,
+    toolbarHeight: popoverSize.height,
+    gap: 8,
+  });
+  const linkBox = {
+    left: linkPos.left - popoverSize.width / 2,
+    top: linkPos.placement === 'above' ? linkPos.top - popoverSize.height : linkPos.top,
+  };
+
+  useLayoutEffect(() => {
+    const el = popoverRef.current;
+    if (!linkOpen || mobile || !el) return;
+    const { width, height } = el.getBoundingClientRect();
+    setPopoverSize(prev => (Math.abs(prev.width - width) > 0.5 || Math.abs(prev.height - height) > 0.5 ? { width, height } : prev));
+  }, [linkOpen, mobile, badUrl, selectionAnchor]);
 
   useEffect(() => {
     if (!showSelectionTools) setSelectionToolsFocused(false);
@@ -436,7 +471,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       {onAsk && <button type="button" onMouseDown={event => event.preventDefault()} onClick={onAsk}>{t('toolbar.question')}</button>}
     </div>
     )}
-    {!mobile && focused && selection.empty && editor.state.selection.$from.parent.type.name === 'paragraph' && editor.state.selection.$from.parent.content.size === 0 && <button type="button" className="writer-empty-plus" aria-label={t('toolbar.insertMenu')} style={{ left: Math.max(8, position.left - 350), top: position.top + 2 }} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={openMenu}>{t('icon.plus')}</button>}
+    {!mobile && focused && selection.empty && editor.state.selection.$from.parent.type.name === 'paragraph' && editor.state.selection.$from.parent.content.size === 0 && <button type="button" className="writer-empty-plus" aria-label={t('toolbar.insertMenu')} style={{ left: emptyPlusLeft(), top: position.top + 2 }} disabled={!canFormat} onMouseDown={event => event.preventDefault()} onClick={openMenu}>{t('icon.plus')}</button>}
     {menu && <div ref={menuRef} tabIndex={-1} className={`writer-insert-menu${mobile ? ' mobile' : ''}`} role="menu" aria-label={t('toolbar.insert')} onKeyDown={menuKeys}>
       {insertItems.map((item, index) => <button type="button" role="menuitem" key={item.id} autoFocus={index === active} tabIndex={index === active ? 0 : -1} disabled={!rangeCanMutate(rangeRef.current)} aria-label={t(item.label)} className={index === active ? 'active' : ''} onFocus={() => setActive(index)} onClick={() => insert(index)}>{t(item.label)}</button>)}
     </div>}
@@ -452,10 +487,10 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     {focused && inTable && !suspended && (mobile || !hasSelection) && <div className={`writer-table-tools${mobile ? ' mobile' : ' writer-selection-tools'}`} style={mobile ? undefined : tableToolsAt()} role="toolbar" aria-label={t('table.tools')} onPointerDown={mobile ? event => event.preventDefault() : undefined}>
       {tableItems.map(({ command, label }) => <button type="button" key={command} data-table-action={command} disabled={!canFormat || !editor.can()[command]()} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus()[command]().run())}>{t(label)}</button>)}
     </div>}
-    {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label={t('toolbar.link')} style={mobile ? undefined : { left: position.left, top: position.top + 8 }}>
+    {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label={t('toolbar.link')} style={mobile ? undefined : linkBox}>
       <label>URL<input autoFocus value={url} aria-invalid={badUrl || undefined} aria-describedby={badUrl ? errId : undefined} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') { event.preventDefault(); closeLink(); } }} /></label>
       <div className="writer-link-actions">
-        <button type="button" onClick={() => { if (validateLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer'); else setBadUrl(true); }}>{t('action.open')}</button>
+        <button type="button" disabled={!url.trim()} onClick={() => { if (validateLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer'); else setBadUrl(true); }}>{t('action.open')}</button>
         <button type="button" disabled={!hasLink || !rangeCanMutate(rangeRef.current)} onClick={() => {
           const range = rangeRef.current;
           if (!range || !canMutateAt(editor, range.from, range.to)) return;

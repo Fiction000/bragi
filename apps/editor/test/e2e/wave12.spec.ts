@@ -126,11 +126,17 @@ test.describe('＋ on an empty line', () => {
     test(`R11-F2 sits in the gutter beside the text, ${size.width}px ${scheme}`, async ({ browser }) => {
       const page = await openEditor(browser, size, scheme);
       const plus = page.locator('.writer-empty-plus');
-      await page.locator('.ProseMirror p').first().click();
-      // End stops at the wrapped line's end, so the caret is put after the paragraph's last letter.
-      await page.locator('.ProseMirror p').first().evaluate(el => { const r = document.createRange(); r.setStart(el.firstChild!, el.firstChild!.textContent!.length); r.collapse(true); const s = getSelection()!; s.removeAllRanges(); s.addRange(r); });
-      await page.keyboard.press('Enter');
-      await expect(page.locator('.ProseMirror p').nth(1)).toHaveText('');
+      const second = page.locator('.ProseMirror p').nth(1);
+      // An Enter pressed while the article is still settling can be dropped, so the empty line is made until it holds.
+      await expect(async () => {
+        if (await second.textContent() !== '') {
+          await page.locator('.ProseMirror p').first().click();
+          // End stops at the wrapped line's end, so the caret is put after the paragraph's last letter.
+          await page.locator('.ProseMirror p').first().evaluate(el => { const r = document.createRange(); r.setStart(el.firstChild!, el.firstChild!.textContent!.length); r.collapse(true); const s = getSelection()!; s.removeAllRanges(); s.addRange(r); });
+          await page.keyboard.press('Enter');
+        }
+        await expect(second).toHaveText('', { timeout: 1000 });
+      }).toPass({ timeout: 10000 });
       await expect(plus).toBeVisible();
       await settled(page);
       const box = await rect(plus);

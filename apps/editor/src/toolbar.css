@@ -44,8 +44,11 @@
   font-weight: 700;
 }
 
+/* A disabled tool reads in the bar's muted ink at full opacity: 4.5:1 or more on the bar in both themes. */
 .writer-selection-tools button:disabled {
-  opacity: 0.45;
+  color: color-mix(in srgb, var(--paper) 70%, var(--ink));
+  opacity: 1;
+  cursor: not-allowed;
 }
 
 .writer-selection-tools button:focus-visible,
@@ -62,8 +65,8 @@
 .writer-empty-plus {
   position: fixed;
   z-index: 5;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border: 0;
   background: transparent;
   color: var(--accent);
@@ -115,7 +118,6 @@
 .writer-link-popover {
   position: fixed;
   z-index: 14;
-  transform: translate(-50%, -100%);
   display: grid;
   grid-template-columns: auto auto;
   align-items: end;
@@ -172,7 +174,9 @@
 }
 
 .writer-link-popover button:disabled {
-  opacity: 0.45;
+  color: var(--ink-muted);
+  opacity: 1;
+  cursor: not-allowed;
 }
 
 .language-code-block {
@@ -296,7 +300,10 @@
 
   /* After the pressed rule, so a button that cannot be pressed never keeps the pressed ink. */
   .writer-mobile-toolbar button:disabled {
+    background: transparent;
+    box-shadow: none;
     color: var(--ink-muted);
+    font-weight: 400;
     opacity: 1;
     cursor: not-allowed;
   }

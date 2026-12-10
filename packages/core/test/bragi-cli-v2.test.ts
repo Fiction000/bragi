@@ -402,7 +402,7 @@ test('PR #131 follow-ups: an empty XDG_STATE_HOME / APPDATA / --proposals is uns
 
   const file = path.join(w.tmp, 'questions.json');
   const review = { doc_id: w.docId, base_hash: w.hash, status: 'needs_input', author_agent: 'copy-review', summary: 's', findings: [], idempotency_key: 'k' };
-  for (const [questions, findings] of [[[null], []], [[{ id: 'Q1' }], []], [[{ id: 1, question: 'q' }], []], [[], [7]], [[], ['E01']]] as const) {
+  for (const [questions, findings] of [[[null], []], [[{ id: 'Q1' }], []], [[{ id: 1, question: 'q' }], []], [[], [7]], [[], ['E01']], [[], [null]]] as const) {
     await writeFile(file, JSON.stringify({ ...review, questions, findings, idempotency_key: `k-${JSON.stringify([questions, findings])}` }));
     const r = await w.cli(['review', 'record', '--file', file, '--json', ...w.common]);
     assert.deepEqual([r.code, r.json().error?.code], [5, 'SCHEMA_INVALID'], JSON.stringify([questions, findings]));

@@ -87,7 +87,7 @@ const newestMs = async (files: string[]) => {
   return newest;
 };
 
-async function findEditorRuns(root: string, articleDir: string, depth = 0): Promise<EditorRun[]> {
+async function findEditorRuns(root: string, articleDir: string, author: string, depth = 0): Promise<EditorRun[]> {
   const runs: EditorRun[] = [];
   const listing = await readText(path.join(articleDir, 'editor-targets.json'));
   if (listing) {
@@ -107,7 +107,7 @@ async function findEditorRuns(root: string, articleDir: string, depth = 0): Prom
           title: t.title,
           medium: t.medium ?? null,
           finished: await exists(path.join(articleDir, '05_final', 'editor', t.id, 'finished.json')),
-          placeholders: findPlaceholders(await targetText(articleDir, t.id, t.source), loadSettings().author),
+          placeholders: findPlaceholders(await targetText(articleDir, t.id, t.source), author),
           ...(t.agentRevision === true ? { agentRevision: true, verified: t.verified === true, ...(typeof t.version === 'string' ? { version: t.version } : {}) } : {}),
           ...(editedMs !== null ? { editedAt: new Date(editedMs).toISOString() } : {}),
         });
@@ -124,7 +124,7 @@ async function findEditorRuns(root: string, articleDir: string, depth = 0): Prom
     return runs;
   }
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (entry.isDirectory() && !entry.name.startsWith('.') && !SKIP.has(entry.name)) runs.push(...(await findEditorRuns(root, path.join(articleDir, entry.name), depth + 1)));
+    if (entry.isDirectory() && !entry.name.startsWith('.') && !SKIP.has(entry.name)) runs.push(...(await findEditorRuns(root, path.join(articleDir, entry.name), author, depth + 1)));
   }
   return runs;
 }
@@ -132,12 +132,36 @@ async function findEditorRuns(root: string, articleDir: string, depth = 0): Prom
 /** Every editor run under the root, with its key. The HTTP layer opens a run only if it is in this list. */
 export async function listEditorRuns(root: string): Promise<(EditorRun & { dir: string })[]> {
   const realRoot = await fs.realpath(root);
+  const { author } = loadSettings();
   const out: (EditorRun & { dir: string })[] = [];
   for (const entry of await fs.readdir(realRoot, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-    for (const run of await findEditorRuns(realRoot, path.join(realRoot, entry.name))) out.push({ ...run, dir: path.join(realRoot, run.relPath) });
+    for (const run of await findEditorRuns(realRoot, path.join(realRoot, entry.name), author)) out.push({ ...run, dir: path.join(realRoot, run.relPath) });
   }
   return out;
+}
+
+/**
+ * The run listEditorRuns would list at relPath, found without walking the tree; null when that scan would not list it.
+ * The folder's real path must be exactly root/relPath, so a link, `..`, or another spelling of a name is not a run.
+ */
+export async function findEditorRun(root: string, relPath: string): Promise<{ relPath: string; dir: string } | null> {
+  const parts = relPath.split('/');
+  if (parts.length > MAX_EDITOR_DEPTH + 1) return null;
+  if (parts.some((part, i) => !part || part.startsWith('.') || part.includes('\0') || (i > 0 && SKIP.has(part)))) return null;
+  const realRoot = await fs.realpath(root).catch(() => null);
+  if (!realRoot) return null;
+  const dir = path.join(realRoot, ...parts);
+  if ((await fs.realpath(dir).catch(() => null)) !== dir || !(await fs.stat(dir)).isDirectory()) return null;
+  // The scan stops at the first folder that holds a listing, so a run inside another run is never listed.
+  for (let i = 1; i < parts.length; i++) if (await readText(path.join(realRoot, ...parts.slice(0, i), 'editor-targets.json'))) return null;
+  const listing = await readText(path.join(dir, 'editor-targets.json'));
+  if (!listing) return null;
+  try {
+    return targetsFileSchema.safeParse(JSON.parse(listing.text)).success ? { relPath, dir } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** What is known about one article before PRs and notes are looked up. */
@@ -161,7 +185,7 @@ type Material = {
 
 type Evidence = { reports: ReportFact[]; prTexts: string[]; mentions: string[]; medium: string | null; briefDue: string | null };
 
-async function readEvidence(files: string[]): Promise<Evidence> {
+async function readEvidence(files: string[], taskIdPatterns: RegExp[]): Promise<Evidence> {
   const ev: Evidence = { reports: [], prTexts: [], mentions: [], medium: null, briefDue: null };
   for (const file of files) {
     const name = path.basename(file);
@@ -170,7 +194,7 @@ async function readEvidence(files: string[]): Promise<Evidence> {
     const isBrief = /brief/i.test(name);
     const read = await readText(file);
     if (!read) continue;
-    ev.mentions.push(...mentionedIds(read.text));
+    ev.mentions.push(...mentionedIds(read.text, taskIdPatterns));
     if (isReview) {
       ev.reports.push({ file: name, status: reportStatus(read.text), mtimeMs: read.mtimeMs, questionIds: reportQuestionIds(read.text) });
       ev.medium ??= /^媒体[:：][ \t]*([^（(\s\n]+)/m.exec(read.text)?.[1] ?? null;
@@ -181,7 +205,7 @@ async function readEvidence(files: string[]): Promise<Evidence> {
   return ev;
 }
 
-async function folderMaterial(root: string, slug: string): Promise<Material> {
+async function folderMaterial(root: string, slug: string, author: string): Promise<Material> {
   const dir = path.join(root, slug);
   const warnings: string[] = [];
   const names = (await fs.readdir(dir)).filter((n) => /\.md$/i.test(n)).sort().slice(0, MAX_MD_PER_ARTICLE);
@@ -201,7 +225,7 @@ async function folderMaterial(root: string, slug: string): Promise<Material> {
     const fromOverride = resolveRecord({ repo: record.repo ?? undefined, branch: record.branch ?? undefined, pr: [override.pr] }).record;
     record = { ...record, prs: [...record.prs, ...fromOverride.prs] };
   }
-  return { slug, dir, source: 'folder', title: null, medium: null, articleMedium: article?.medium ?? null, files: names.map((n) => path.join(dir, n)), editorRuns: await findEditorRuns(root, dir), override, record, dueFromIndex: null, archived: override?.archived === true, warnings };
+  return { slug, dir, source: 'folder', title: null, medium: null, articleMedium: article?.medium ?? null, files: names.map((n) => path.join(dir, n)), editorRuns: await findEditorRuns(root, dir, author), override, record, dueFromIndex: null, archived: override?.archived === true, warnings };
 }
 
 async function manualMaterial(entry: IndexEntry): Promise<Material> {
@@ -231,14 +255,14 @@ export type ScanOptions = {
 
 export async function scanDrafts(rootInput: string, options: ScanOptions = {}): Promise<ScanResult> {
   const { github = null, prRepos = [], taskNotesDir = null, now = new Date() } = options;
-  const { stageLabels: labels, author } = loadSettings();
+  const { stageLabels: labels, author, taskIdPatterns } = loadSettings();
   const root = await fs.realpath(rootInput);
   const scanWarnings: string[] = [];
   const entries = await fs.readdir(root, { withFileTypes: true });
   const slugs = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).sort();
   const skippedFiles = entries.filter((e) => !e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name).sort();
 
-  const materials: Material[] = await Promise.all(slugs.map((slug) => folderMaterial(root, slug)));
+  const materials: Material[] = await Promise.all(slugs.map((slug) => folderMaterial(root, slug, author)));
 
   const indexFile = options.indexFile === undefined ? path.join(root, INDEX_FILE_NAME) : options.indexFile;
   if (indexFile && (options.indexFile !== undefined || (await exists(indexFile)))) {
@@ -261,7 +285,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
     }
   }
 
-  const evidence = await Promise.all(materials.map((m) => readEvidence(m.files)));
+  const evidence = await Promise.all(materials.map((m) => readEvidence(m.files, taskIdPatterns)));
   // Which PRs each article is about. A record wins; without one the reports are mined (a guess).
   const refs: { ref: PrRef; via: 'record' | 'report' }[][] = materials.map((m, i) =>
     hasRecord(m.record) ? m.record.prs.map((ref) => ({ ref, via: 'record' as const })) : prCandidates(evidence[i].prTexts).map((ref) => ({ ref, via: 'report' as const })));
@@ -273,15 +297,18 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
   for (const list of refs) for (const { ref } of list) (request[ref.repo] ??= []).push(ref.number);
   let found: GithubResult = {};
   let githubError: string | null = null;
+  // A client that does not wait for GitHub says so while its first answer is on the way: the PRs wait, nothing failed.
+  let githubPending = false;
   if (github && Object.keys(request).length > 0) {
     try {
       found = await github(request);
     } catch (e) {
       githubError = String((e as Error).message).slice(0, 140);
-      scanWarnings.push(`GitHub から PR の情報を取れなかった（PR は状態不明として出す）: ${githubError}`);
+      githubPending = (e as { code?: unknown }).code === 'github-pending';
+      if (!githubPending) scanWarnings.push(`GitHub から PR の情報を取れなかった（PR は状態不明として出す）: ${githubError}`);
     }
   } else if (!github) githubError = 'GitHub を使わない設定';
-  const githubStatus: ScanResult['github'] = !github ? 'off' : githubError ? 'failed' : 'ok';
+  const githubStatus: ScanResult['github'] = !github ? 'off' : githubPending ? 'pending' : githubError ? 'failed' : 'ok';
 
   const drafts: Draft[] = [];
   for (const [i, m] of materials.entries()) {
@@ -292,7 +319,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       const hit = (found[ref.repo] ?? []).find((p) => p.number === ref.number);
       prs.push(hit ? { ...hit, via } : { ...unknownPr(ref, githubError ?? 'GitHub に見つからない'), via });
     }
-    for (const p of prs) if (p.state === 'unknown' && p.error) warnings.push(`PR #${p.number}: ${p.error}`);
+    if (!githubPending) for (const p of prs) if (p.state === 'unknown' && p.error) warnings.push(`PR #${p.number}: ${p.error}`);
     // The recorded branch is matched exactly; without any record the folder name is looked for in branch names (a guess).
     const searchRepos = m.record.repo ? [m.record.repo] : hasRecord(m.record) ? [] : Object.keys(found);
     for (const repo of searchRepos) {

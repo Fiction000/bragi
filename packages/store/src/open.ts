@@ -187,8 +187,12 @@ function writeMeta(file: string, workspaceKey: string, given: WorkspaceMeta | un
     updated_at: now,
   };
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, file);
+  try {
+    writeFileSync(tmp, `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, file);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }
 
 export function openStore(options: OpenStoreOptions): Store {
@@ -248,7 +252,8 @@ export function openStore(options: OpenStoreOptions): Store {
   };
 
   try {
-    writeMeta(paths.meta, workspaceKey, options.workspaceMeta);
+    // Under the workspace lock: on Windows, renaming onto a file another process is reading or renaming fails (EPERM).
+    withIndexLock(paths.indexLock, busyTimeoutMs, () => writeMeta(paths.meta, workspaceKey, options.workspaceMeta));
     if (options.backupOnOpen) store.backupState();
   } catch (error) {
     store.close();

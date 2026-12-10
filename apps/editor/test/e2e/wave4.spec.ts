@@ -96,8 +96,7 @@ test.describe('search and replace', () => {
       await menu(page, '検索・置換');
       const sheet = page.locator('.search-replace');
       await sheet.getByLabel('検索語', { exact: true }).fill('段落');
-      await expect(sheet.locator('.search-hits li')).toHaveCount(await sheet.locator('.search-hits li').count());
-      expect(await sheet.locator('.search-hits li').count()).toBeGreaterThanOrEqual(12);
+      await expect.poll(() => sheet.locator('.search-hits li').count()).toBeGreaterThanOrEqual(12);
       await sheet.getByLabel('置換後', { exact: true }).fill('節');
       const action = sheet.locator('footer button').first();
       await expect(action).toHaveText(/選択した \d+ 件を置換/);
@@ -136,6 +135,24 @@ test.describe('search and replace', () => {
     await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('時刻表の読み方');
     await expect(page.locator('.ProseMirror h2').first()).toHaveText('時刻表の読み方');
     await expect(page.locator('.ProseMirror h2').first()).toBeInViewport();
+  });
+
+  test('R4-B1 場所を見る from the ⋯ menu leaves focus in the text, not on ⋯, and the hit in view once the sheet is gone', async ({ browser }) => {
+    const page = await openEditor(browser, 390);
+    await menu(page, '検索・置換');
+    const sheet = page.locator('.search-replace');
+    await sheet.getByLabel('検索語', { exact: true }).fill('帰り道');
+    await expect(sheet.locator('.search-hits li')).toHaveCount(1);
+    await sheet.getByRole('button', { name: /場所を見る/ }).first().click();
+    await expect(sheet).toHaveCount(0);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const at = await page.evaluate(() => { const a = document.activeElement; return { tag: a?.tagName, cls: (a as HTMLElement | null)?.className ?? '', inText: Boolean(a?.closest('.ProseMirror')) }; });
+    expect(at.cls).not.toContain('mobile-menu-trigger');
+    expect(at.tag).not.toBe('BODY');
+    expect(at.inText).toBe(true);
+    await expect(page.locator('.app')).not.toHaveClass(/has-expanded-mobile-sheet/);
+    await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('帰り道');
+    await expect(page.locator('.ProseMirror h3', { hasText: '帰り道' })).toBeInViewport();
   });
 
   test('R3-F8 a broken pattern is a plain sentence in the danger colour, not the engine\'s message', async ({ browser }) => {
@@ -278,7 +295,8 @@ test.describe('the editor bar and margins', () => {
 
   test('R3-F11 the phone bar drops the B emblem beside ←; the phone judgments list peeks; 1440 keeps the kept-blocks note apart', async ({ browser }) => {
     const page = await openEditor(browser, 390);
-    if (await page.locator('header.top .masthead-back').count()) await expect(page.locator('header.top .masthead-brand')).toBeHidden();
+    await expect(page.locator('header.top .masthead-back')).toBeVisible();
+    await expect(page.locator('header.top .masthead-brand')).toBeHidden();
     await page.getByTestId('judgments-chip').click();
     const pop = page.getByTestId('judgments-pop');
     await expect(pop).toHaveClass(/has-more/);
@@ -319,6 +337,9 @@ test.describe('the editor bar and margins', () => {
     await expect(list).toHaveClass(/has-more/);
     expect(await list.evaluate(el => getComputedStyle(el, '::after').backgroundImage)).toContain('linear-gradient');
     await shot(page, 'heading-jump-long-1440-light.png');
+    // The fade adds no height: toggling it near the foot must not move the end of the list and flip it back.
+    const heights = await list.evaluate(el => [0, 12, 8, 4, 0].map(gap => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; el.classList.add('has-more'); const on = el.scrollHeight; el.classList.remove('has-more'); const off = el.scrollHeight; el.classList.add('has-more'); return on - off; }));
+    expect(heights).toEqual([0, 0, 0, 0, 0]);
     await list.evaluate(el => el.scrollTo({ top: el.scrollHeight }));
     await expect(list).not.toHaveClass(/has-more/);
   });

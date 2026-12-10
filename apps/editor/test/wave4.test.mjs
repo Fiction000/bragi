@@ -21,7 +21,7 @@ test('R3-F6 the ⋯ menu names the section review as the pill does', () => {
 
 test('R3-F8 a broken pattern reads as a plain sentence, in the danger colour', async () => {
   assert.equal(ja['search.regexError'], '正規表現の形が正しくありません。記号をそのまま探すときは「正規表現」をオフにしてください。');
-  assert.equal(en['search.regexError'], 'Invalid regular expression. Turn off Regex to search for symbols literally.');
+  assert.equal(en['search.regexError'], 'Invalid regular expression. Turn off Regular expression to search for symbols literally.');
   assert.ok(!ja['search.regexError'].includes('{error}'));
   assert.match(rule(await css('style.css'), '.search-error'), /color: var\(--danger\)/);
 });

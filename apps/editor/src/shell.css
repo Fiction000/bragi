@@ -2109,7 +2109,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   bottom: calc(-1 * var(--space-2));
   display: block;
   height: 40px;
-  margin: -40px 0 calc(-1 * var(--space-2));
+  margin-top: -40px;
   background: linear-gradient(to bottom, transparent, var(--paper-elevated));
   pointer-events: none;
 }

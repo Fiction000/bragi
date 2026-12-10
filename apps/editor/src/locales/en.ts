@@ -176,7 +176,7 @@ const en: Record<keyof typeof ja, Message> = {
   "search.wholeWord": "Whole word",
   "search.regex": "Regular expression",
   "search.excludeCode": "Exclude code",
-  "search.regexError": "Invalid regular expression. Turn off Regex to search for symbols literally.",
+  "search.regexError": "Invalid regular expression. Turn off Regular expression to search for symbols literally.",
   "search.count": { one: "{n} match", other: "{n} matches" },
   "search.candidate": "Replacement {n}",
   "search.replaceSelected": "Replace {n} selected",

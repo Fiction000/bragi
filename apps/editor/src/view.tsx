@@ -1797,12 +1797,14 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const quote = searchQuote(hit.text);
     const occurrence = search.matches.slice(0, index).filter(match => searchQuote(match.text) === quote).length + 1;
     const range = locateQuote(editor.state.doc, quote, occurrence) ?? suggestionsFor(editor).find(item => item.quote.includes(quote));
+    // Focus moves into the text before the sheet unmounts, so its focus trap finds nothing to hand back to ⋯.
     editor.view.dom.focus({ preventScroll: true });
     setSheet('none'); setExpanded(false);
     if (!range) return;
     const selection = TextSelection.create(editor.state.doc, range.from, range.to);
     editor.view.dispatch(editor.state.tr.setSelection(selection).setMeta('addToHistory', false));
-    scrollToSelection(selection);
+    // Scroll once the sheet and its bottom padding are gone, measured against the page as it will stay.
+    requestAnimationFrame(() => { if (!editor.isDestroyed) scrollToSelection(selection); });
   };
   const focusNextSuggestion = () => {
     const pending = suggestions.filter(item => item.status === 'pending' || item.status === 'adopted');

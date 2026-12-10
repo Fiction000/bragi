@@ -152,7 +152,7 @@ test('sync_state: the read, merge and write run in one IMMEDIATE transaction, so
   const seen: boolean[] = [];
   const db = store.db;
   const spy = new Proxy(store, { get: (target, key) => key !== 'db' ? Reflect.get(target, key) : new Proxy(db, {
-    get: (d, k) => k !== 'prepare' ? Reflect.get(d, k, d) : (sql: string) => {
+    get: (d, k) => k !== 'prepare' ? (v => (typeof v === 'function' ? v.bind(d) : v))(Reflect.get(d, k, d)) : (sql: string) => {
       const stmt = d.prepare(sql);
       if (!/sync_state/.test(sql)) return stmt;
       return new Proxy(stmt, { get: (st, m) => {

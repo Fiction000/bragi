@@ -6,10 +6,28 @@
 //   bragi recurrence [slug] how many articles each decision recurs in (with a slug: only decisions that article's findings fall under)
 //   bragi edit-volume <dir> how much the author changed each confirmed draft (a run folder, or a folder searched for finished.json). A record only: no comparison, no cause
 // Options: --drafts-root <dir> --ledger <dir> --tasknotes <dir> --drafts-index <file> --github (ask GitHub; off by default) --json (candidates, recurrence)
+// The agent-protocol commands (docs, patch, decision, review, webhook, index, mcp) live in cli-commands.ts; `bragi docs --help`.
 import { parseArgs } from 'node:util';
 import { createGhGraphql } from './github.ts';
 import { getCandidates, getContextWithMedium, getRecurrence, listDraftLines } from './service.ts';
 import { getEditVolume, renderEditVolume } from './edit-volume.ts';
+import { createInterface } from 'node:readline';
+import { CLI_GROUPS, commandWords, runCli } from './cli-commands.ts';
+
+const argv = process.argv.slice(2);
+if (CLI_GROUPS.has(commandWords(argv)[0] ?? '')) {
+  process.exitCode = await runCli(argv, {
+    stdout: process.stdout, stderr: process.stderr, env: process.env, isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    readLine: () => new Promise(resolve => {
+      const rl = createInterface({ input: process.stdin });
+      let answered = false;
+      rl.once('line', line => { answered = true; rl.close(); resolve(line); });
+      rl.once('close', () => { if (!answered) resolve(null); });
+    }),
+  });
+} else await legacy();
+
+async function legacy() {
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -46,4 +64,5 @@ try {
 } catch (e) {
   process.stderr.write(`bragi: ${(e as Error).message}\n`);
   process.exitCode = 1;
+}
 }

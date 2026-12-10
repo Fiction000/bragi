@@ -284,6 +284,9 @@ test.describe('help on a small phone', () => {
       const box = await rect(close);
       expect(box.width).toBeGreaterThanOrEqual(44);
       expect(box.height).toBeGreaterThanOrEqual(44);
+      // Holding its width must not push the title onto a second line.
+      const title = page.locator('.help-head h2');
+      expect(await title.evaluate(el => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))), 'the title is one line').toBe(1);
       if (size === SMALL) await shot(page, 'help-375-light.png');
     });
   }

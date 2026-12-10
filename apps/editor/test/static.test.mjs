@@ -41,7 +41,7 @@ test('hashed assets: brotli or gzip as the browser accepts, the same bytes once 
     const { js, css } = await entryAssets();
     for (const asset of [js, css]) {
       const raw = await readFile(path.join(dist, asset));
-      for (const [accept, encoding] of [['gzip, deflate, br, zstd', 'br'], ['gzip', 'gzip'], ['br;q=0, gzip', 'gzip'], ['', undefined], ['identity', undefined]]) {
+      for (const [accept, encoding] of [['gzip, deflate, br, zstd', 'br'], ['gzip', 'gzip'], ['br;q=0, gzip', 'gzip'], ['BR;Q=0, GZIP', 'gzip'], ['br;q=0.000, gzip;q=0.5', 'gzip'], ['gzip, *;q=0', 'gzip'], ['*', 'br'], ['*;q=0', undefined], ['br;q=0, *', 'gzip'], ['', undefined], ['identity', undefined]]) {
         const r = await get(t.origin, asset, accept ? { 'accept-encoding': accept } : {});
         assert.equal(r.status, 200);
         assert.equal(r.headers['content-encoding'], encoding, `${asset} with Accept-Encoding: ${accept}`);

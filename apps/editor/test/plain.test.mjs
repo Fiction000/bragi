@@ -577,6 +577,31 @@ test('starting the server and reading the list copy each file once; a run opened
   } finally { promises.readFile = original; await rm(tmp, { recursive: true, force: true }); }
 });
 
+test('a run that is already on disk waits for the startup copy, so it never opens or keeps the copy from the last session', async () => {
+  const { tmp, root } = await workspace({ 'a.md': '# Last session\n' });
+  await syncWorkspace(root);
+  await writeFile(path.join(root, 'a.md'), '# This session\n');
+  const { promises } = await import('node:fs');
+  const original = promises.readFile;
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  promises.readFile = async function (file, ...rest) {
+    if (file === path.join(root, 'a.md')) await held;
+    return original.call(this, file, ...rest);
+  };
+  try {
+    const t = await serve(root);
+    try {
+      const key = runKey(`${slugFor('a.md')}/v1`);
+      const opened = t.api(`/r/${key}/api/drafts/text`).then(r => r.json());
+      await new Promise(resolve => setTimeout(resolve, 100));
+      release();
+      assert.equal((await opened).target.title, 'This session', 'the run opened during the copy shows the copy');
+      assert.equal((await (await t.api(`/r/${key}/api/drafts/text`)).json()).target.title, 'This session', 'and nothing older was kept');
+    } finally { release(); await t.close(); }
+  } finally { promises.readFile = original; await rm(tmp, { recursive: true, force: true }); }
+});
+
 test('a run key is opened only in its one spelling', async () => {
   const { tmp, root } = await workspace({ 'a.md': '# A\n' });
   const t = await serve(root);
@@ -588,6 +613,8 @@ test('a run key is opened only in its one spelling', async () => {
     const others = [...alphabet].map(c => key.slice(0, -1) + c).filter(k => k !== key && Buffer.from(k, 'base64url').equals(Buffer.from(key, 'base64url')));
     assert.ok(others.length > 0, 'the key has another spelling');
     for (const other of others) assert.equal((await t.api(`/r/${other}/api/targets`)).status, 404, other);
+    // Keys that decode to nothing, or to bytes that are not text, are not keys either.
+    for (const bad of ['A', 'AA', '_w', '__8']) assert.equal((await t.api(`/r/${bad}/api/targets`)).status, 404, bad);
   } finally { await t.close(); await rm(tmp, { recursive: true, force: true }); }
 });
 

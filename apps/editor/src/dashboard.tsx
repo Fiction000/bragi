@@ -186,11 +186,14 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     next = setTimeout(() => void watch(), WATCH_MS);
     return () => { live = false; clearTimeout(next); };
   }, [active, scan?.plain, refresh]);
+  // While GitHub is still being read, the list asks again; a read that fails is followed by the next one.
   useEffect(() => {
     if (!active || scan?.github !== 'pending') return;
-    const next = setTimeout(() => void refresh(), GITHUB_WAIT_MS);
-    return () => clearTimeout(next);
-  }, [active, scan, refresh]);
+    let live = true, next: ReturnType<typeof setTimeout>;
+    const ask = () => { next = setTimeout(() => void refresh().finally(() => { if (live) ask(); }), GITHUB_WAIT_MS); };
+    ask();
+    return () => { live = false; clearTimeout(next); };
+  }, [active, scan?.github, refresh]);
   useEffect(() => {
     if (!openMenuSlug) return;
     const onPointerDown = (e: Event) => {

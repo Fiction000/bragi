@@ -74,3 +74,16 @@ test('findEditorRun: a runs folder that does not exist yet holds no run', async 
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-runkey-'));
   try { assert.equal(await findEditorRun!(path.join(tmp, 'missing'), 'a/v1'), null); } finally { await rm(tmp, { recursive: true, force: true }); }
 });
+
+test('findEditorRun: a run folder removed while it is being checked holds no run, and is not an error', async () => {
+  const { promises } = await import('node:fs');
+  const { tmp, root } = await tree();
+  const target = path.join(await promises.realpath(root), 'a', 'v1');
+  const original = promises.realpath;
+  promises.realpath = (async (file: string, ...rest: unknown[]) => {
+    const real = await (original as any).call(promises, file, ...rest);
+    if (real === target) await rm(target, { recursive: true, force: true });
+    return real;
+  }) as typeof promises.realpath;
+  try { assert.equal(await findEditorRun!(root, 'a/v1'), null); } finally { promises.realpath = original; await rm(tmp, { recursive: true, force: true }); }
+});

@@ -152,7 +152,7 @@ export async function findEditorRun(root: string, relPath: string): Promise<{ re
   const realRoot = await fs.realpath(root).catch(() => null);
   if (!realRoot) return null;
   const dir = path.join(realRoot, ...parts);
-  if ((await fs.realpath(dir).catch(() => null)) !== dir || !(await fs.stat(dir)).isDirectory()) return null;
+  if ((await fs.realpath(dir).catch(() => null)) !== dir || !(await fs.stat(dir).catch(() => null))?.isDirectory()) return null;
   // The scan stops at the first folder that holds a listing, so a run inside another run is never listed.
   for (let i = 1; i < parts.length; i++) if (await readText(path.join(realRoot, ...parts.slice(0, i), 'editor-targets.json'))) return null;
   const listing = await readText(path.join(dir, 'editor-targets.json'));

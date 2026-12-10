@@ -542,11 +542,15 @@ async function withScope(scan, scope, listing, root, env) {
 }
 
 const STATIC_TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
-/** Whether an Accept-Encoding header takes this coding (q=0 refuses it). */
-const acceptsCoding = (header, coding) => String(header ?? '').split(',').some(part => {
-  const [name, ...params] = part.split(';').map(p => p.trim());
-  return name.toLowerCase() === coding && !params.some(p => /^q=0(\.0*)?$/.test(p));
-});
+/** Whether an Accept-Encoding header takes this coding: named, or covered by `*`, and not with q=0. */
+const acceptsCoding = (header, coding) => {
+  const entries = String(header ?? '').split(',').map(part => {
+    const [name, ...params] = part.split(';').map(p => p.trim());
+    return { name: name.toLowerCase(), refused: params.some(p => /^q=0(\.0*)?$/i.test(p)) };
+  });
+  const own = entries.find(e => e.name === coding) ?? entries.find(e => e.name === '*');
+  return Boolean(own && !own.refused);
+};
 
 // Files under assets/ carry a hash of their contents in their names, so the browser keeps them; the page is asked for each time.
 // The build puts a .br and a .gz copy next to each script and stylesheet; the page is compressed here, after its language is set.
@@ -706,9 +710,9 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const keyedRun = async (key) => {
     const relPath = decodeRunKey(key);
     if (encodeRunKey(relPath) !== key) return null;
-    let found = await findEditorRun(draftsRoot, relPath);
-    // A run asked for before the startup copy is done may not be there yet.
-    if (!found && startupSync) { await startupSync; found = await findEditorRun(draftsRoot, relPath); }
+    // Until the startup copy is done, a run may be missing, or still hold what the last session copied.
+    if (startupSync) await startupSync;
+    const found = await findEditorRun(draftsRoot, relPath);
     if (!found) return null;
     const dir = found.dir;
     if (!keyed.has(dir)) keyed.set(dir, loadTargets(dir, plainRoot).catch(error => { keyed.delete(dir); throw error; }));

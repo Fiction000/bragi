@@ -65,6 +65,46 @@ test('the editor loads as its own file, and A → list → B edits and saves eac
   }
 });
 
+// An article opened while the editor file is still on its way, then left with Back before it arrives: when the file lands,
+// nothing is drawn for the opening that was left.
+test('leaving an article before the editor file arrives does not draw that article when it lands', async ({ page }) => {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-fast-entry-back-')));
+  const root = path.join(tmp, 'notes');
+  await mkdir(root);
+  await writeFile(path.join(root, 'alpha.md'), '# Alpha\n\nalpha body\n');
+  const server: any = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, port: 0, github: null, taskNotesDir: null, distill: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/assets\/view-[^/]+\.js$/, async route => { await held; await route.continue(); });
+  await page.addInitScript(() => {
+    (window as any).transitions = 0;
+    const start = (document as any).startViewTransition;
+    if (start) (document as any).startViewTransition = function (this: Document, ...args: unknown[]) { (window as any).transitions++; return start.apply(this, args); };
+  });
+  try {
+    await page.goto(origin);
+    await expect(page.locator('.q-row')).toHaveCount(1);
+    await page.locator('.q-row a.open', { hasText: 'Alpha' }).click();
+    await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]+\/$/);
+    await page.goBack();
+    await expect(page).toHaveURL(`${origin}/`);
+    await expect(page.locator('.q-row')).toHaveCount(1);
+    const before = await page.evaluate(() => (window as any).transitions as number);
+    release();
+    await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource').some(e => /\/assets\/view-[^/]+\.js$/.test(e.name)))).toBe(true);
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => (window as any).transitions as number), 'no transition ran for the article that was left').toBe(before);
+    await expect(page).toHaveURL(`${origin}/`);
+    await expect(page.locator('.q-row')).toHaveCount(1);
+    await expect(page.locator('.ProseMirror')).toHaveCount(0);
+  } finally {
+    release();
+    await new Promise(resolve => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
 // GitHub is read in the background: the list is there at once, and the PRs arrive without a reload.
 test('the list is shown while GitHub is still answering, then asks again until the PRs are in', async ({ page }) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-fast-entry-gh-'));
@@ -86,6 +126,32 @@ test('the list is shown while GitHub is still answering, then asks again until t
     ] });
     await ok;
     await expect(page.getByRole('main').locator('.q-row[data-slug]')).toHaveCount(9);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+// A read of the list that fails while GitHub is still answering does not end the asking.
+test('a failed read while GitHub is still answering is followed by another read until the PRs are in', async ({ page }) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-fast-entry-gh-fail-'));
+  await cp(path.resolve('../../packages/core/test/fixtures/drafts'), path.join(tmp, 'drafts'), { recursive: true });
+  let finish!: (value: Record<string, unknown[]>) => void;
+  const slow = createStaleWhileRevalidate(() => new Promise(resolve => { finish = resolve as typeof finish; }), 60_000, { cold: 'background' });
+  const server: any = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), port: 0, github: slow, taskNotesDir: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const isList = (r: { url(): string }) => new URL(r.url()).pathname === '/api/dashboard';
+  try {
+    const first = page.waitForResponse(isList);
+    await page.goto(`${origin}/#/all`);
+    expect((await (await first).json()).github).toBe('pending');
+    let failed = 0;
+    await page.route(u => u.pathname === '/api/dashboard', route => { failed++; return route.fulfill({ status: 503, body: '{}' }); });
+    await expect.poll(() => failed, { timeout: 5000 }).toBeGreaterThan(0);
+    await page.unrouteAll();
+    const ok = page.waitForResponse(async r => isList(r) && r.status() === 200 && (await r.json()).github === 'ok', { timeout: 10_000 });
+    finish({ 'example/site': [{ url: 'https://github.com/example/site/pull/7', number: 7, state: 'open', repo: 'example/site' }] });
+    await ok;
   } finally {
     await new Promise(resolve => server.close(resolve));
     await rm(tmp, { recursive: true, force: true });

@@ -103,9 +103,12 @@ function Root() {
   const drawing = useRef('');
   // Set when the writer chose to leave the editor from the leave dialog: the history move that follows is not asked about again.
   const leaving = useRef(false);
+  // Each move to another page takes the next number; an opening still waiting for the editor file draws only if it is the latest.
+  const moves = useRef(0);
   useEffect(() => {
     const onHash = () => { if (drawing.current && drawing.current === location.hash) return; remember(); setPage(location.hash); };
     const onPop = () => {
+      moves.current += 1;
       if (restoring.current) { restoring.current = false; return; }
       if (drawing.current && drawing.current === location.hash) { shown.current = position(); return; }
       const to = position();
@@ -192,21 +195,27 @@ function Root() {
   const navigateWith = (path: string, direction: Direction = 'forward', replace = false) => {
     remember();
     pushPath(path, replace);
-    const draw = () => runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, direction);
+    const move = ++moves.current;
+    const draw = () => { if (move === moves.current) runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, direction); };
     if (location.pathname.startsWith('/r/')) void loadEditor().then(draw); else draw();
   };
   // Once the list has been read and drawn, the editor is fetched while nothing else is going on.
   const listRead = Boolean(drafts);
   useEffect(() => {
     if (!listRead || editorRoute) return;
-    const idle = window.requestIdleCallback ?? ((fn: () => void) => setTimeout(fn, 200));
-    idle(() => void loadEditor());
+    if (window.requestIdleCallback) {
+      const handle = window.requestIdleCallback(() => void loadEditor());
+      return () => window.cancelIdleCallback(handle);
+    }
+    const handle = setTimeout(() => void loadEditor(), 200);
+    return () => clearTimeout(handle);
   }, [listRead, editorRoute]);
   // From the sidebar: the editor asks before leaving unsaved changes; the other views just change the hash.
   const go = useCallback((hash: string) => {
     if (!here.current.editor) {
       if (location.hash === hash || (hash === '#/' && !location.hash)) return;
       remember();
+      moves.current += 1;
       // The address changes at the press, so a second press during the transition sees it and does nothing.
       // The hash events that follow are left to the transition, which draws the new page itself.
       drawing.current = hash;
@@ -215,6 +224,7 @@ function Root() {
       return;
     }
     const leave = () => {
+      moves.current += 1;
       pushPath(`/${hash}`);
       runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, 'back');
     };

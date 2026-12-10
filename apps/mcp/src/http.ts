@@ -117,11 +117,8 @@ export async function createMcpHttpServer(options: McpHttpOptions): Promise<McpH
     const sessionId = req.headers['mcp-session-id'];
     if (typeof sessionId === 'string') {
       const session = sessions.get(sessionId);
-      if (!session || session.fingerprint !== fingerprint) {
-        if (!session && !revoked.has(sessionId)) throw new Refusal(404, 'Unknown session');
-        await closeSession(sessionId, true);
-        throw new Refusal(403, 'This session belongs to another token');
-      }
+      // Sessions of any other token were closed just above, so a session found here is this token's.
+      if (!session) throw revoked.has(sessionId) ? new Refusal(403, 'This session belongs to another token') : new Refusal(404, 'Unknown session');
       await session.transport.handleRequest(req, res, body);
       return;
     }

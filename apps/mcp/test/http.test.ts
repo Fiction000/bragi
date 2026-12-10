@@ -62,6 +62,7 @@ function raw(port: number, { method = 'POST', path: p = '/mcp', headers = {}, bo
       res.on('error', () => resolve({ status: res.statusCode!, headers: res.headers, text }));
     });
     req.on('error', reject);
+    req.setTimeout(5000, () => { resolve({ status: 0, headers: {}, text: 'no answer within 5 s' }); req.destroy(); });
     if (chunks) { for (const c of chunks) req.write(c); req.end(); } else req.end(body);
   });
 }
@@ -70,7 +71,9 @@ const auth = (token: string) => ({ authorization: `Bearer ${token}`, 'content-ty
 test('the server binds 127.0.0.1 only: 0.0.0.0, ::, localhost and other addresses are refused before listening', async () => {
   const createServer = () => { throw new Error('not reached'); };
   for (const host of ['0.0.0.0', '::', 'localhost', '192.168.1.2', '::1']) {
-    await assert.rejects(createMcpHttpServer({ createServer, getToken: () => 'x', host, port: 0 }), /127\.0\.0\.1 only/, host);
+    const started = await createMcpHttpServer({ createServer, getToken: () => 'x', host, port: 0 }).catch((e: Error) => e);
+    if (!(started instanceof Error)) { await started.close(); assert.fail(`listened on ${host}`); }
+    assert.match(started.message, /127\.0\.0\.1 only/, host);
   }
 });
 

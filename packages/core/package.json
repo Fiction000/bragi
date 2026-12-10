@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@wle/store": "*",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },

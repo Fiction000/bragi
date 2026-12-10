@@ -470,6 +470,7 @@ const en: Record<keyof typeof ja, Message> = {
   "ask.label": "Question",
   "ask.placeholder": "Does this paragraph make its point?",
   "ask.placeholder.article": "Anything unclear in the overall flow?",
+  "ask.placeholder.section": "Does this section make its point?",
   "ask.placeholder.image": "Does this image need a clearer caption?",
   "ask.followUp": "Ask a follow-up",
   "ask.submit": "Ask",

@@ -106,8 +106,8 @@
   border-color: var(--accent-mark);
 }
 
-/* One way back: the masthead's 本文に戻る. The bar's own button is for phones, where the masthead has no room for it. */
-@media (min-width: 761px) {
+/* One way back: the masthead's 本文に戻る. The bar's own button is for screens up to 900px, where the masthead hides its toggle (shell.css). */
+@media (min-width: 901px) {
   .source-actions .source-back {
     display: none;
   }

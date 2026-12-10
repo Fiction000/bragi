@@ -32,6 +32,7 @@ const finishOne = async (page: Page) => {
   await page.goto(editorUrl('done.md'));
   await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
 };
 
@@ -83,13 +84,13 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.locator('.save-state')).toHaveText('保存済み');
       expect(await page.locator('.save-state').evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
       if (width === 390) expect((await page.locator('.top .doc-title').boundingBox())!.width).toBeGreaterThanOrEqual(80);
-      // P1-15: the same room over every section heading.
+      // P1-15: the same room over every section heading (B2: 48px, so a section break reads louder than a paragraph break).
       const gaps = await page.locator('.ProseMirror > h2').evaluateAll(els => els.map(el => {
         let prev = el.previousElementSibling!;
         while (!prev.getBoundingClientRect().height) prev = prev.previousElementSibling!;
         return Math.round(el.getBoundingClientRect().top - prev.getBoundingClientRect().bottom);
       }));
-      expect(gaps).toEqual([30, 30, 30, 30, 30, 30]);
+      expect(gaps).toEqual([48, 48, 48, 48, 48, 48]);
 
       // P1-16: known keys by name in the sans face; the writer's own key as written.
       const fm = page.locator('.editor-shell .fm');

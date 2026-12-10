@@ -282,7 +282,7 @@ for (const kind of ['read-only', 'finished'] as const) {
         await expect(askDialog(page).getByRole('button', { name: '頼むに切り替える' })).toBeDisabled();
       } else {
         await page.getByRole('button', { name: '編集メニュー' }).click();
-        await page.getByRole('button', { name: 'この記事について尋ねる' }).click();
+        await page.getByRole('menuitem', { name: 'この記事について尋ねる' }).click();
         await expect(askDialog(page).getByTestId('ask-scope')).toHaveText('記事全体');
         await expect(page.locator('.completion-column .ask-card.is-static')).toBeVisible();
         await expect(page.locator('.completion-column .ask-card.is-static')).toHaveCSS('box-shadow', 'none');
@@ -294,7 +294,7 @@ for (const kind of ['read-only', 'finished'] as const) {
         await page.keyboard.press('Escape');
         await expect(askDialog(page)).toHaveCount(0);
         await page.getByRole('button', { name: '編集メニュー' }).click();
-        await page.getByRole('button', { name: 'この記事について尋ねる' }).click();
+        await page.getByRole('menuitem', { name: 'この記事について尋ねる' }).click();
         await askAndWait(page, '全体の流れは？');
         await app.answer(json({ answer: '流れは自然です。' }));
         await expect(askDialog(page).getByTestId('ask-answer')).toHaveText('流れは自然です。');
@@ -363,7 +363,7 @@ test('ways in: an image from the toolbar, ⌘⇧K on a selection and on a bare c
 
     // The ⋯ menu: the whole article.
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await page.getByRole('button', { name: 'この記事について尋ねる' }).click();
+    await page.getByRole('menuitem', { name: 'この記事について尋ねる' }).click();
     await expect(dialog.getByTestId('ask-scope')).toHaveText('記事全体');
     await expect(dialog.getByRole('button', { name: '頼むに切り替える' }), 'the whole article cannot become one ⌘K request').toHaveCount(0);
     await page.keyboard.press('Escape');
@@ -668,6 +668,7 @@ test('race: a section question whose lookup is still on its way is dropped by Es
     // Finish: the finished screen opens no card by itself.
     await askSection();
     await page.getByRole('button', { name: '直し終えた' }).click();
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
     await letGo();
     await expect(askDialog(page), 'finishing drops the pending section question').toHaveCount(0);
@@ -708,6 +709,7 @@ test('⌘⇧K on the finished screen asks about the whole article, never a selec
     await open(page, app);
     await selectText(page, '水面に空が残っていました');
     await page.getByRole('button', { name: '直し終えた' }).click();
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
     await page.keyboard.press('Meta+Shift+k');
     const dialog = askDialog(page);

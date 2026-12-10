@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { t } from './i18n';
 import { Fold } from './fold';
 import { useSlidingIndicator } from './view-transition';
+import { roving } from './roving';
 import { scopeLabel } from './ledger';
 import { mediumLabel } from './display-names';
 import './examples.css';
@@ -49,8 +50,9 @@ export const CheckMark = () => <svg className="judgment-check" width="12" height
 /** A row of scope choices with one brass thumb that glides to the chosen one. */
 export function ScopeSegments({ label, options, value, onChange, disabled }: { label: string; options: ScopeOption[]; value: ExampleScope; onChange: (v: ExampleScope) => void; disabled?: boolean }) {
   const ref = useSlidingIndicator<HTMLDivElement>(`${value}:${options.length}`);
-  return <div className="example-scope" role="radiogroup" aria-label={label}><span>{label}</span>
-    <div ref={ref}>{options.map(o => <button key={o.value} type="button" role="radio" aria-checked={value === o.value} className={value === o.value ? 'is-on' : ''} data-indicator-on={value === o.value || undefined} disabled={disabled} onClick={() => onChange(o.value)}>{o.label}</button>)}
+  const keys = roving(options.map(o => o.value), value, onChange, disabled);
+  return <div className="example-scope" role="radiogroup" aria-label={label} onKeyDown={keys.onKeyDown}><span>{label}</span>
+    <div ref={ref}>{options.map(o => <button key={o.value} type="button" role="radio" aria-checked={value === o.value} tabIndex={keys.tabIndex(o.value)} className={value === o.value ? 'is-on' : ''} data-indicator-on={value === o.value || undefined} disabled={disabled} onClick={() => onChange(o.value)}>{o.label}</button>)}
       <span className="slide-indicator example-scope-thumb" aria-hidden="true" /></div>
   </div>;
 }
@@ -256,9 +258,10 @@ export function ExamplesView({ examples, showRetired, titles, drafts, media, rel
     end();
   };
 
+  const filterKeys = roving(filters, current, setFilter);
   const toolbar = <div className="examples-toolbar">
-    {filters.length > 2 && <div className="example-filter" role="radiogroup" aria-label={t('example.filter')} ref={filterRef}>
-      {filters.map(f => <button key={f} type="button" role="radio" aria-checked={current === f} data-indicator-on={current === f || undefined} onClick={() => setFilter(f)}>{f === 'all' ? t('example.filter.all') : t(`scope.${f}`)}</button>)}
+    {filters.length > 2 && <div className="example-filter" role="radiogroup" aria-label={t('example.filter')} onKeyDown={filterKeys.onKeyDown} ref={filterRef}>
+      {filters.map(f => <button key={f} type="button" role="radio" aria-checked={current === f} tabIndex={filterKeys.tabIndex(f)} data-indicator-on={current === f || undefined} onClick={() => setFilter(f)}>{f === 'all' ? t('example.filter.all') : t(`scope.${f}`)}</button>)}
       <span className="slide-indicator is-underline example-filter-indicator" aria-hidden="true" />
     </div>}
     <button type="button" className="btn-secondary example-add-trigger" aria-expanded={adding} disabled={busy || saving} onClick={() => openForm(!adding)}>{t('example.add')}</button>

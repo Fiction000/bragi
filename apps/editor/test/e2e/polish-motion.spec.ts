@@ -173,6 +173,7 @@ test.describe('the workspace', () => {
     await page.keyboard.insertText('のだ');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
     await page.getByRole('button', { name: '直し終えた' }).first().click();
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
     await page.getByRole('button', { name: '編集を再開する' }).click();
     await expect(page.locator('.ProseMirror')).toBeVisible();

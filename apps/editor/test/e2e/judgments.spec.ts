@@ -40,6 +40,7 @@ async function editAndFinish(page) {
   expect(put.status).toBe(200);
   await page.goto(`${base}/`);
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
 }
 
 test('the completion screen lists the judgments; 採る with 全体 writes a global decision, 捨てる marks the proposal', async ({ page }) => {

@@ -11,6 +11,7 @@ import { GitBadge, type GitState } from './workspaces';
 import { EMPTY_QUERY, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, queueCounts, queueOf, relativeTime, sortDrafts, type ListQuery, type SortKey } from './drafts-view';
 import { QUEUES, viewCount, viewLabel, type DraftsSummary, type ListView, type QueueId } from './routes';
 import { CreateDraftDialog, RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
+import ConfirmDialog from './confirm-dialog';
 
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
 type Gate = { verdict: 'MERGE_OK' | 'NEEDS_AUTHOR' | 'MANUAL_CHECK' | 'BLOCKED'; headSha: string | null; stale: boolean; at: string; url: string | null };
@@ -69,6 +70,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const [busy, setBusy] = useState(false);
   // The last archive or restore, for the one-line notice and its undo.
   const [last, setLast] = useState<{ slugs: string[]; archived: boolean; label: string } | null>(null);
+  // Archiving every published row asks first: it moves them all at once.
+  const [bulkAsk, setBulkAsk] = useState<{ slugs: string[]; label: string } | null>(null);
   const [lifecycleNotice, setLifecycleNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const [renaming, setRenaming] = useState<Draft | null>(null);
@@ -193,7 +196,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     finally {
       changes.current++;
       setScan(s => s && { ...s, drafts: s.drafts.map(d => done.includes(d.slug) ? { ...d, archived } : d) });
-      setLast(undo || done.length !== slugs.length ? null : { slugs: done, archived, label });
+      // A batch that stopped part way still offers to undo the rows it did move.
+      setLast(undo || done.length === 0 ? null : { slugs: done, archived, label: done.length === slugs.length ? label : t('dash.partialLabel', { n: done.length }) });
       setBusy(false);
     }
   };
@@ -238,6 +242,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const orient = scan.scope?.kind && hint && !started && newest ? newest : undefined;
   const open = (href: string) => (e: MouseEvent) => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } };
   const now = new Date();
+  // A one-queue view has no section headings under its h1, so its rows are h2; under a section heading they are h3.
+  const Title = sections.length === 1 ? 'h2' : 'h3';
   const row = (d: Draft) => {
     const run = openRun(d);
     const href = run ? `/r/${run.key}/` : undefined;
@@ -250,9 +256,11 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     const resumable = scan.plain && d.stage === 'finished' && href;
     const menuOpen = openMenuSlug === d.slug;
     const canManage = Boolean(scan.plain && !d.archived && run);
+    // On a phone the archive action is not a bare control on the row the thumb opens: it waits in the row's ⋯ menu.
+    const menuArchive = !d.archived;
     return <li className={`q-row${href ? ' q-openable' : ''}${menuOpen ? ' is-menu-open' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
       <div className="q-body">
-      <h3 className="q-title">{href ? <a className="open" href={href} onClick={open(href)}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</h3>
+      <Title className="q-title">{href ? <a className="open" href={href} onClick={open(href)}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</Title>
       <p className="q-meta">
         {d.folder ? <span className="q-folder">{folderLabel(d.folder)}</span> : null}
         {d.updatedAt && <time className="q-time figures" dateTime={d.updatedAt} title={t('dash.updatedTitle', { date: new Date(d.updatedAt).toLocaleString(localeTag()) })}>{relativeTime(d.updatedAt, now)}</time>}
@@ -271,12 +279,13 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       </p>
       </div>
       {resumable && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={open(href)}>{t('dash.row.resume')}</a>}
-      <button type="button" className="q-archive" disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
-      {canManage && <div className="row-menu q-row-menu">
+      <button type="button" className={`q-archive${menuArchive ? ' is-row-inline' : ''}`} disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
+      {(canManage || menuArchive) && <div className={`row-menu q-row-menu${canManage ? '' : ' is-phone-only'}`}>
         <button type="button" className="row-menu-trigger q-row-menu-trigger" disabled={busy} aria-label={t('draft.rowActions', { title: d.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setOpenMenuSlug(menuOpen ? null : d.slug)}>⋯</button>
         {menuOpen && <div className="row-menu-list" role="menu">
-          <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); setActionError(''); setLifecycleNotice(''); setRenaming(d); }}>{t('draft.rename.action')}</button>
-          <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); void duplicateRow(d); }}>{t('draft.duplicate.action')}</button>
+          {canManage && <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); setActionError(''); setLifecycleNotice(''); setRenaming(d); }}>{t('draft.rename.action')}</button>}
+          {canManage && <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); void duplicateRow(d); }}>{t('draft.duplicate.action')}</button>}
+          {menuArchive && <button type="button" role="menuitem" className="q-menu-archive" aria-label={t('dash.archiveAria', { title: d.title })} onClick={() => { setOpenMenuSlug(null); void setArchived([d.slug], true, t('dash.quoteTitle', { title: d.title })); }}>{t('dash.archive')}</button>}
         </div>}
       </div>}
       {/* A finished row keeps the empty arrow column, so every row's ⋯ stands on one line. */}
@@ -340,14 +349,14 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     <div className="dash-head">
       <h1 id="dash-view-title" className="dash-view-title">{heading}<span className="dash-view-count figures">{total}</span></h1>
       <div className="dash-head-right">
-        {shownView === 'published' && published.length > 0 && <button type="button" className="q-archive q-bulk" disabled={busy} onClick={() => void setArchived(published.map(d => d.slug), true, t('dash.published', { n: published.length }))}>{t('dash.archivePublished')}</button>}
+        {shownView === 'published' && published.length > 0 && <button type="button" className="q-archive q-bulk" disabled={busy} onClick={() => setBulkAsk({ slugs: published.map(d => d.slug), label: t('dash.published', { n: published.length }) })}>{t('dash.archivePublished')}</button>}
         {toolbar}
       </div>
     </div>
     {narrowed && <p className="dash-find-count" role="status">{t('dash.find.count', { n: found, total })}</p>}
     {actionError && <p className="q-notice dash-error" role="alert">{actionError}</p>}
     {lifecycleNotice && !actionError && !last && <p className="q-notice" role="status">{lifecycleNotice}</p>}
-    {last && !actionError && <p className="q-notice" role="status">
+    {last && <p className="q-notice" role="status">
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
     </p>}
     {orient && liveView && active && <section className="dash-orient" aria-labelledby="dash-orient-title">
@@ -388,6 +397,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
         if (onOpen) onOpen(created.url); else location.assign(created.url);
       }}
     />}
+    {bulkAsk && <ConfirmDialog title={t('dash.bulk.title', { n: bulkAsk.slugs.length })} note={t('dash.bulk.note')} confirm={t('dash.bulk.confirm')}
+      onCancel={() => setBulkAsk(null)} onConfirm={() => { const ask = bulkAsk; setBulkAsk(null); void setArchived(ask.slugs, true, ask.label); }} />}
     {renaming && <RenameDraftDialog
       slug={renaming.slug}
       currentFilename={renaming.file ?? `${renaming.title}.md`}

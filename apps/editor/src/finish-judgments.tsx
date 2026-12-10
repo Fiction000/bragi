@@ -8,6 +8,7 @@ import { agentErrorText, type AgentFailure } from './agent-error';
 import { T } from './i18n-react';
 import { Fold } from './fold';
 import { useSlidingIndicator } from './view-transition';
+import { roving } from './roving';
 
 // A review proposal can be cited as evidence too: `review` says whether it was taken or set aside; a set-aside one never entered the text.
 type Pair = { id: string; before: string; after: string; review?: 'applied' | 'dismissed'; offered?: string; reason?: string };
@@ -49,6 +50,7 @@ function CandidateRow({ c, medium, retired, onAdopt, onReject, onUndo }: { c: Ca
   const adopted = c.status === 'adopted' && !retired;
   const resolved = c.status !== 'pending';
   const segments = useSlidingIndicator<HTMLDivElement>(`${scope}:${c.status}`);
+  const keys = roving(options.map(([value]) => value), scope, setScope, busy);
   return <article className={`judgment${adopted ? ' is-adopted' : resolved ? ' is-resolved' : ''}`} aria-label={c.rule}>
     <p className="judgment-meta">{t('judge.newDecision', { kind: tLabel('judge.kind', c.kind) })}</p>
     <p className="judgment-rule">{c.rule}</p>
@@ -60,8 +62,8 @@ function CandidateRow({ c, medium, retired, onAdopt, onReject, onUndo }: { c: Ca
       : c.status === 'rejected' ? <p className="judgment-done" role="status">{t('judge.rejected')}</p>
       : c.status === 'missing' ? <p className="judgment-done">{t('judge.missing')}</p>
       : <div className="judgment-actions">
-        <div className="judgment-scope" role="radiogroup" aria-label={t('judge.scope')}><span>{t('judge.scope')}</span>
-          <div ref={segments}>{options.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={scope === value} className={scope === value ? 'is-on' : ''} data-indicator-on={scope === value || undefined} disabled={busy} onClick={() => setScope(value)}>{label}</button>)}<span className="slide-indicator judgment-scope-thumb" aria-hidden="true" /></div>
+        <div className="judgment-scope" role="radiogroup" aria-label={t('judge.scope')} onKeyDown={keys.onKeyDown}><span>{t('judge.scope')}</span>
+          <div ref={segments}>{options.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={scope === value} tabIndex={keys.tabIndex(value)} className={scope === value ? 'is-on' : ''} data-indicator-on={scope === value || undefined} disabled={busy} onClick={() => setScope(value)}>{label}</button>)}<span className="slide-indicator judgment-scope-thumb" aria-hidden="true" /></div>
         </div>
         <div className="judgment-buttons">
           <button type="button" className="judgment-reject" disabled={busy} onClick={() => void run(onReject)}>{t('action.reject')}</button>

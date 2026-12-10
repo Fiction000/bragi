@@ -108,6 +108,7 @@ test('first launch to a judgment reaching the next article, on screen only', asy
   await expect(page.locator('.ProseMirror')).not.toContainText('節の見出しの横にある');
   await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
 
   await expect(page.getByRole('heading', { name: /この直しから見えた判断/ })).toBeVisible({ timeout: 15_000 });
   const judgment = page.locator('article.judgment').first();

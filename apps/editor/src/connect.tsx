@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { roving } from './roving';
 import { t, type MessageKey } from './i18n';
 import { getJson, failureOf, type LoadFailure } from './load-state';
 
@@ -115,16 +116,7 @@ export function McpSnippets({ snippets }: { snippets: Snippets | null | undefine
     setCopy(prev => ({ state: 'idle', tick: prev.tick }));
     setFormat(next);
   };
-  const onFormatKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    const group = e.currentTarget;
-    const idx = SNIPPET_FORMATS.findIndex(f => f.id === format);
-    const next = SNIPPET_FORMATS[(idx + step + SNIPPET_FORMATS.length) % SNIPPET_FORMATS.length].id;
-    choose(next);
-    requestAnimationFrame(() => (group.querySelector('[aria-checked="true"]') as HTMLElement | null)?.focus());
-  };
+  const keys = roving(SNIPPET_FORMATS.map(f => f.id), format, choose);
   const handleCopy = async () => {
     const ok = await copySnippetText(text);
     clearTimeout(timerRef.current);
@@ -135,8 +127,8 @@ export function McpSnippets({ snippets }: { snippets: Snippets | null | undefine
     <summary>{t('connect.manual')}</summary>
     <p className="connect-snippet-note">{t(`connect.manual.note.${format}` as MessageKey)}</p>
     <div className="connect-snippet-bar">
-      <div className="connect-snippet-formats" role="radiogroup" aria-label={t('connect.manual.format')} onKeyDown={onFormatKey}>
-        {SNIPPET_FORMATS.map(f => <button key={f.id} type="button" role="radio" aria-checked={format === f.id} tabIndex={format === f.id ? 0 : -1} data-snippet-format={f.id} className={format === f.id ? 'on' : undefined} onClick={() => choose(f.id)}>{f.label}</button>)}
+      <div className="connect-snippet-formats" role="radiogroup" aria-label={t('connect.manual.format')} onKeyDown={keys.onKeyDown}>
+        {SNIPPET_FORMATS.map(f => <button key={f.id} type="button" role="radio" aria-checked={format === f.id} tabIndex={keys.tabIndex(f.id)} data-snippet-format={f.id} className={format === f.id ? 'on' : undefined} onClick={() => choose(f.id)}>{f.label}</button>)}
       </div>
       <button type="button" className="btn-secondary" data-testid="copy-mcp-snippet" data-format={format} data-copy-state={copy.state} onClick={() => void handleCopy()}>{t(`connect.manual.copy.${format}` as MessageKey)}</button>
       {copy.state !== 'idle' && <span key={copy.tick} className={`connect-snippet-status${copy.state === 'failed' ? ' is-failed' : ''}`} role={copy.state === 'failed' ? 'alert' : 'status'} data-testid="copy-mcp-snippet-status">{t(copy.state === 'copied' ? 'connect.manual.copied' : 'connect.manual.copyFailed')}</span>}

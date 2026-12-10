@@ -130,6 +130,7 @@ test('closed by default; boolean, date, tags and text edits keep every other byt
   await page.keyboard.insertText('川の音がした。');
   await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
 
   const written = await readFile(path.join(root, 'post.md'), 'utf8');
@@ -232,6 +233,7 @@ test('a front matter write that fails stops the finish, and the edit stays until
   await failWrites(page);
   await rowOf(page, 'title').locator('input').fill('まだ書けていない題');
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(drawer(page)).toHaveAttribute('data-fm-state', 'failed');
   await page.waitForTimeout(800);
   expect(finishes).toEqual([]);
@@ -240,6 +242,7 @@ test('a front matter write that fails stops the finish, and the edit stays until
 
   await page.unroute(isWrite);
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   expect(finishes).toHaveLength(1);
   expect(await readFile(path.join(root, 'post.md'), 'utf8')).toContain('title: "まだ書けていない題"');
@@ -258,6 +261,7 @@ for (const how of ['blur', 'enter in the same task'] as const) {
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       [...document.querySelectorAll('button')].find(b => b.textContent === '直し終えた')!.click();
     });
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
     expect(await readFile(path.join(root, 'post.md'), 'utf8')).toContain('topics: ["walk", "river", "よる"]');
   });
@@ -388,6 +392,7 @@ test('an add or a remove whose write failed stops the finish and is sent again b
   await fm.locator('.fm-suggest').getByRole('button', { name: '説明' }).click();
   await expect(fm).toHaveAttribute('data-fm-state', 'failed');
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(fm).toHaveAttribute('data-fm-state', 'failed');
   await page.waitForTimeout(800);
   expect(finishes).toEqual([]);
@@ -401,12 +406,14 @@ test('an add or a remove whose write failed stops the finish and is sent again b
   await rowOf(page, 'emoji').getByRole('button', { name: '絵文字 を外す' }).click();
   await expect(fm).toHaveAttribute('data-fm-state', 'failed');
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(fm).toHaveAttribute('data-fm-state', 'failed');
   await page.waitForTimeout(800);
   expect(finishes).toEqual([]);
 
   await page.unroute(isWrite);
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   expect(finishes).toHaveLength(1);
   const written = await readFile(path.join(root, 'post.md'), 'utf8');
@@ -434,6 +441,7 @@ test('a write that fails after the drawer is closed shows its error, on the clos
   await expect(toggle).toContainText('保存できませんでした');
 
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(fm.getByRole('button', { name: '再試行' })).toBeVisible();
   await page.waitForTimeout(800);

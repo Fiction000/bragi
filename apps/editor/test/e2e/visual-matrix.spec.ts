@@ -244,6 +244,7 @@ for (const viewport of WIDTHS) {
         expect(put.status).toBe(200);
         await page.goto(app.editor);
         await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
+        await page.getByRole('button', { name: '確定して直し終える' }).click();
         await expect(page.locator('article.judgment').first()).toBeVisible();
         const columns = await page.locator('.completion-column').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
         expect(columns, `finish @${viewport.width}: ${viewport.width >= 960 ? 'two columns' : 'one column'}`).toBe(viewport.width >= 960 ? 2 : 1);
@@ -330,6 +331,7 @@ test.describe('dark', () => {
           expect((await fetch(`${app!.base}/api/drafts/editing-v1`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: app!.origin }, body: json({ state: { markdown, notes: [] }, baseRevision: first.revision }) })).status).toBe(200);
           await page.goto(app!.editor);
           await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
+          await page.getByRole('button', { name: '確定して直し終える' }).click();
           await expect(page.locator('article.judgment').first()).toBeVisible();
         }
         const look = await page.evaluate(() => ({ paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim().toLowerCase(), body: getComputedStyle(document.body).backgroundColor, masthead: getComputedStyle(document.querySelector('header.top, .shell-masthead')!).backgroundColor }));

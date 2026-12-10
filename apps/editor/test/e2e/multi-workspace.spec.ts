@@ -145,6 +145,7 @@ test('two places, one press apart: nothing of one reaches the other, and the clo
   const remoteBefore = git(remote, 'rev-parse', 'main');
   await typeAtEnd(page, '追記。');
   await page.getByRole('button', { name: d['finish.button'] }).first().click();
+  await page.getByRole('button', { name: d['finish.ask.confirm'] }).click();
   await expect(page.getByRole('status').filter({ hasText: d['finish.git.done'].split('{sha}')[0] })).toBeVisible({ timeout: 15_000 });
   expect(git(remote, 'rev-parse', 'main'), 'nothing was pushed').toBe(remoteBefore);
   await page.locator('a.masthead-brand:visible').first().click();

@@ -49,7 +49,7 @@ test('?lang=en: list, ledger, proposals and editor show English chrome', async (
   await page.goto(`${origin}/r/${run.key}/`);
   await expect(page.getByRole('button', { name: 'Finish editing' }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Editing menu' }).click();
-  await expect(page.getByRole('button', { name: /^Find and replace/ })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /^Find and replace/ })).toBeVisible();
   await expect(page.getByText('Saved', { exact: true }).first()).toBeAttached();
 });
 
@@ -129,7 +129,7 @@ for (const [width, height, scheme] of [[1440, 960, 'light'], [1440, 960, 'dark']
       if (evidence) { await mkdir(evidence, { recursive: true }); await page.screenshot({ path: path.join(evidence, `ask-en-${width}-${scheme}.png`) }); }
       await card.locator('.ask-actions').getByRole('button', { name: 'Close' }).click();
       await page.getByRole('button', { name: 'Editing menu' }).click();
-      await page.getByRole('button', { name: 'Ask about this article' }).click();
+      await page.getByRole('menuitem', { name: 'Ask about this article' }).click();
       await expect(card.getByTestId('ask-scope')).toHaveText('Whole article');
       expect(puts).toEqual([]);
       expect(errors).toEqual([]);

@@ -139,10 +139,11 @@ test('21 開く opens the run in the existing editor under /r/<key>/, and 一覧
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   await page.screenshot({ path: path.join(EVIDENCE, 'editor-390-after.png'), fullPage: false });
   await page.getByRole('button', { name: '編集メニュー' }).click();
-  await expect(page.getByRole('button', { name: '検索・置換' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'この範囲をレビュー' })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: '編集メニュー' }).getByRole('button', { name: '直し終えた' })).toBeVisible();
-  await page.getByRole('button', { name: '検索・置換' }).click();
+  await expect(page.getByRole('menuitem', { name: '検索・置換' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'この範囲をレビュー' })).toBeVisible();
+  // F12: the irreversible finish lives only in the masthead, never next to everyday menu items.
+  await expect(page.locator('.mobile-editor-menu').getByText('直し終えた')).toHaveCount(0);
+  await page.getByRole('menuitem', { name: '検索・置換' }).click();
   const searchSheet = page.getByRole('dialog', { name: '検索・置換' });
   await expect(searchSheet).toBeVisible();
   await expect(searchSheet).toHaveClass(/is-collapsed/);
@@ -156,7 +157,7 @@ test('21 開く opens the run in the existing editor under /r/<key>/, and 一覧
   await searchSheet.locator('.search-sheet-peek').getByRole('button', { name: '閉じる' }).click();
   await expect(searchSheet).toHaveCount(0);
   await page.getByRole('button', { name: '編集メニュー' }).click();
-  await page.getByRole('button', { name: '検索・置換' }).click();
+  await page.getByRole('menuitem', { name: '検索・置換' }).click();
   await page.keyboard.press('Escape');
   await expect(searchSheet).toHaveCount(0);
   await page.locator('.ProseMirror').evaluate(element => { element.style.minHeight = '1600px'; });
@@ -322,6 +323,7 @@ test('a finish still in flight after switching runs is sent to the run it starte
   await page.keyboard.press('End');
   await page.keyboard.insertText(' A');
   await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect.poll(() => held).toBe(true);
   page.once('dialog', d => void d.accept());
   await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
@@ -430,28 +432,31 @@ test('shell: one tab frame with counts; two tabs and Settings in one obsidian ba
     expect(await primary.evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(246, 243, 236)');
     await expect(page.getByRole('button', { name: '直し終えた' })).toHaveCount(1);
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    const menu = page.getByRole('navigation', { name: '編集メニュー' });
-    await expect(menu.getByRole('button', { name: '別の版を開く' })).toBeVisible();
-    await expect(menu.getByRole('button', { name: '検索・置換', exact: true })).toBeVisible();
-    await expect(menu.getByRole('button', { name: '直し終えた' })).toBeHidden();
+    const menu = page.locator('.mobile-editor-menu');
+    await expect(page.getByRole('menu', { name: '編集メニュー' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: '別の版を開く' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: '検索・置換', exact: true })).toBeVisible();
+    await expect(menu.getByText('直し終えた')).toHaveCount(0);
     // D-5: the version sits on top of the menu under a small 版 label.
     await expect(menu.locator('.menu-version small')).toHaveText('版');
     expect((await menu.boundingBox())?.width).toBe(340);
-    // Phones: the editor has no tab bar; its one masthead keeps the primary and the menu repeats it.
+    // Phones: the editor has no tab bar; its one masthead keeps the primary, and the menu does not repeat it (F12).
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(tabs).toBeHidden();
     await expect(primary).toBeVisible();
-    await expect(menu.getByRole('button', { name: '直し終えた' })).toBeVisible();
-    // After 直し終えた every finish button is gone or disabled, including the one under the text.
-    await menu.getByRole('button', { name: '直し終えた' }).click();
+    await expect(menu.getByText('直し終えた')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    // After 直し終えた (confirmed in its dialog) every finish button is gone, including the one under the text.
+    await primary.click();
+    await page.getByRole('button', { name: '確定して直し終える' }).click();
     await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
     await expect(page.locator('.actions button')).toHaveCount(0);
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await expect(menu.getByRole('button', { name: '直し終えた' })).toBeDisabled();
+    await expect(menu.getByText('直し終えた')).toHaveCount(0);
     // The text is gone after finishing, so the tools that act on it are off too.
-    await expect(menu.getByRole('button', { name: '検索・置換', exact: true })).toBeDisabled();
-    await expect(menu.getByRole('button', { name: 'この範囲をレビュー' })).toBeDisabled();
-    await menu.getByRole('link', { name: '一覧へ' }).click();
+    await expect(menu.getByRole('menuitem', { name: '検索・置換', exact: true })).toBeDisabled();
+    await expect(menu.getByRole('menuitem', { name: 'この範囲をレビュー' })).toBeDisabled();
+    await menu.getByRole('menuitem', { name: '一覧へ' }).click();
     await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   } finally {
     await rm(led, { recursive: true, force: true });
@@ -653,9 +658,16 @@ test('25 片付け: a row is put away and comes back; published can be put away 
   await expect(away).toHaveText(/^片付けたもの\s*0$/);
   await expect(readFile(override, 'utf8')).rejects.toThrow();
 
-  // 公開済み keeps its quiet bulk action at the heading.
+  // 公開済み keeps its quiet bulk action at the heading; it asks first, and やめる moves nothing.
   await side.getByRole('link', { name: /^公開済み/ }).click();
   await page.getByRole('button', { name: '公開済みをまとめて片付ける' }).click();
+  const ask = page.getByRole('dialog', { name: /^公開済み \d+ 件を片付けますか？$/ });
+  await expect(ask).toBeVisible();
+  await ask.getByRole('button', { name: 'やめる' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(side.getByRole('link', { name: /^公開済み/ })).toHaveText(/^公開済み\s*1$/);
+  await page.getByRole('button', { name: '公開済みをまとめて片付ける' }).click();
+  await ask.getByRole('button', { name: '片付ける' }).click();
   await expect(side.getByRole('link', { name: /^公開済み/ })).toHaveText(/^公開済み\s*0$/);
   await expect(page.getByRole('main').locator('.q-row')).toHaveCount(0);
   await away.click();
@@ -673,13 +685,18 @@ test('25 片付け: a row is put away and comes back; published can be put away 
   expect(JSON.parse(await readFile(path.join(drafts, 'override-sample', 'status.override.json'), 'utf8')).archived).toBeUndefined();
 });
 
-test('25b 片付け on a phone: the action is always visible and 44px tall', async ({ browser }) => {
+test('25b 片付け on a phone: off the row the thumb opens, in the row ⋯ menu, 44px tall', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {
     await page.goto(`${origin}/#/agents`);
-    const action = page.getByRole('main').locator('[data-slug="writing-sample"]').getByRole('button', { name: /を片付ける$/ });
-    await expect(action).toHaveCSS('opacity', '1');
+    const row = page.getByRole('main').locator('[data-slug="writing-sample"]');
+    await expect(row.getByRole('button', { name: /を片付ける$/ })).toBeHidden();
+    const trigger = row.locator('.q-row-menu-trigger');
+    expect((await trigger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await trigger.click();
+    const action = row.getByRole('menuitem', { name: /を片付ける$/ });
+    await expect(action).toBeVisible();
     const box = await action.boundingBox();
     expect(box!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -730,4 +747,30 @@ test('26 D-13/D-14: loading says so after a moment; a failed read explains offli
     await page.unroute(`**${api}`);
   }
   await rm(led, { recursive: true, force: true });
+});
+
+test('25c B1/F28: a one-queue view has no skipped heading level, and a bulk archive that stops part way keeps its undo', async ({ page }) => {
+  await cp(path.join(tmp, 'drafts', 'override-sample'), path.join(tmp, 'drafts', 'override-sample-2'), { recursive: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${origin}/#/agents`);
+  await expect(page.getByRole('main').locator('.q-row').first()).toBeVisible();
+  const levels = await page.getByRole('main').evaluate(main => [...main.querySelectorAll('h1, h2, h3, h4')].map(el => Number(el.tagName[1])));
+  expect(levels[0]).toBe(1);
+  for (let i = 1; i < levels.length; i++) expect(levels[i] - levels[i - 1]).toBeLessThanOrEqual(1);
+  await page.goto(`${origin}/#/all`);
+  await expect(page.getByRole('main').locator('.q-section h2').first()).toBeVisible();
+  expect(await page.getByRole('main').locator('.q-title').first().evaluate(el => el.tagName)).toBe('H3');
+
+  const side = page.getByRole('navigation', { name: 'ビューの切り替え' });
+  await side.getByRole('link', { name: /^公開済み/ }).click();
+  await expect(side.getByRole('link', { name: /^公開済み/ })).toHaveText(/^公開済み\s*2$/);
+  let calls = 0;
+  await page.route('**/api/drafts/archive', route => (++calls === 2 ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk full"}' }) : route.continue()));
+  await page.getByRole('button', { name: '公開済みをまとめて片付ける' }).click();
+  await page.getByRole('dialog', { name: '公開済み 2 件を片付けますか？' }).getByRole('button', { name: '片付ける' }).click();
+  await expect(page.getByRole('alert')).toContainText('1 件は片付けましたが');
+  await expect(side.getByRole('link', { name: /^公開済み/ })).toHaveText(/^公開済み\s*1$/);
+  const undo = page.getByRole('status').filter({ hasText: '1 件を片付けました' }).getByRole('button', { name: '元に戻す' });
+  await undo.click();
+  await expect(side.getByRole('link', { name: /^公開済み/ })).toHaveText(/^公開済み\s*2$/);
 });

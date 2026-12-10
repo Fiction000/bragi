@@ -127,9 +127,22 @@ body {
   font-size: var(--text-lg);
 }
 
-/* The space over a section heading is the same whatever block ends before it (a protected block and a code block end shorter). */
+/* A section heading belongs to the text under it: more space above it than below, so it reads as the start of what follows.
+   The space over it is the same whatever block ends before it (a protected block and a code block end shorter). */
+.ProseMirror h2 {
+  margin-bottom: 16px;
+}
+
+.ProseMirror h3 {
+  margin-bottom: 12px;
+}
+
 .ProseMirror > * + h2 {
-  margin-top: 30px;
+  margin-top: 48px;
+}
+
+.ProseMirror > * + h3 {
+  margin-top: 36px;
 }
 
 /* A galley-proof revision mark in the margin: changed blocks keep the body weight, the brass rule carries the signal. */
@@ -221,6 +234,71 @@ body {
 .note textarea:focus {
   outline: none;
   border-bottom-color: var(--border-strong);
+}
+
+/* A quiet × to delete a reason on purpose; a note emptied to be retyped stays until focus leaves it. */
+.note {
+  padding-right: calc(var(--space-3) + 28px);
+}
+
+.note .note-remove {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.note:hover .note-remove,
+.note:focus-within .note-remove {
+  opacity: 1;
+}
+
+.note .note-remove:hover:not(:disabled) {
+  background: var(--paper-hover);
+  color: var(--ink);
+}
+
+.note .note-remove:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+  opacity: 1;
+}
+
+.note .note-remove:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .note {
+    padding-right: calc(var(--space-3) + 44px);
+  }
+
+  .note .note-remove {
+    top: 0;
+    right: 0;
+    width: 44px;
+    height: 44px;
+    opacity: 1;
+  }
+}
+
+/* The editor before its first article arrives, or when it could not be read: the same loading and error words as the list. */
+.editor-load {
+  width: min(684px, calc(100% - var(--space-6)));
+  margin: 58px auto 0;
 }
 
 .actions {

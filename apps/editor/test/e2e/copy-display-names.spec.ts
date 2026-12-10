@@ -145,6 +145,7 @@ test('JA surfaces hide raw article/text/synthetic/Before/After, match rename tit
   await page.keyboard.type('のだ。');
   expect((await saveResp).status()).toBe(200);
   await page.getByRole('button', { name: '直し終えた' }).first().click();
+  await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'この直しから見えた判断　1 件' })).toBeVisible();
 

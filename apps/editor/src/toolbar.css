@@ -184,6 +184,17 @@
   cursor: pointer;
 }
 
+/* A phone: the language label keeps its quiet look, and its box reaches 44px for the thumb. */
+@media (max-width: 760px) {
+  .code-language {
+    top: 0;
+    right: 0;
+    min-width: 44px;
+    min-height: 44px;
+    padding: var(--space-1) var(--space-3);
+  }
+}
+
 .code-language-picker {
   position: absolute;
   top: 30px;
@@ -382,4 +393,10 @@
 .writer-image-status button:focus-visible {
   outline: var(--focus-ring-inverse);
   outline-offset: -2px;
+}
+
+@media (max-width: 760px) {
+  .code-language-picker {
+    top: 44px;
+  }
 }

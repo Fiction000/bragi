@@ -5,6 +5,7 @@ import { canMutateAt } from './mutation-guard.mjs';
 import { isImeComposing } from './ime.mjs';
 import { computeSelectionToolbarPosition } from './toolbar-position.mjs';
 import { t, type MessageKey } from './i18n';
+import { CloseIcon } from './close-icon';
 import './toolbar.css';
 
 // Row and column commands for the table the caret is in. GFM has no merged cells, so there is no merge.
@@ -248,10 +249,13 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
 
   useEffect(() => {
     const dom = editor.view.dom;
+    // A kept block's raw text sits inside the editor's element but is a plain field: the formatting tools do not reach it.
+    const inKept = (node: EventTarget | Node | null) => node instanceof Element && !!node.closest('.protected-block');
     const focus = () => setFocused(true);
+    const focusIn = (event: FocusEvent) => setFocused(!inKept(event.target));
     const blur = () => requestAnimationFrame(() => {
       const active = document.activeElement;
-      if (active && (dom.contains(active) || insideOverlay(active))) { setFocused(true); return; }
+      if (active && !inKept(active) && (dom.contains(active) || insideOverlay(active))) { setFocused(true); return; }
       setFocused(false);
       setMenu(false);
       setLinkOpen(false);
@@ -283,14 +287,14 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     };
     const onPointerDown = (event: PointerEvent) => {
       const node = event.target as Node | null;
-      if (node && dom.contains(node)) { setFocused(true); return; }
+      if (node && dom.contains(node) && !inKept(node)) { setFocused(true); return; }
       if (node && insideOverlay(node)) return;
       setMenu(false);
       setLinkOpen(false);
       rangeRef.current = null;
       setFocused(false);
     };
-    dom.addEventListener('focusin', focus);
+    dom.addEventListener('focusin', focusIn);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('pointerdown', onPointerDown);
     editor.on('focus', focus); editor.on('blur', blur); editor.on('selectionUpdate', update); editor.on('transaction', update); editor.on('update', update);
@@ -318,7 +322,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     dom.addEventListener('keydown', key);
     dom.addEventListener('click', clickLink);
     return () => {
-      dom.removeEventListener('focusin', focus); document.removeEventListener('focusin', onFocusIn); document.removeEventListener('pointerdown', onPointerDown);
+      dom.removeEventListener('focusin', focusIn); document.removeEventListener('focusin', onFocusIn); document.removeEventListener('pointerdown', onPointerDown);
       dom.removeEventListener('keydown', key); dom.removeEventListener('click', clickLink);
       editor.off('focus', focus); editor.off('blur', blur); editor.off('selectionUpdate', update); editor.off('transaction', update); editor.off('update', update);
     };
@@ -352,6 +356,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     if (!canMutateAt(editor, range.from, range.to)) return;
     editor.chain().focus().setLink({ href: value }).run(); setLinkOpen(false); setBadUrl(false);
   };
+  const closeLink = () => { setLinkOpen(false); setBadUrl(false); rangeRef.current = null; if (editor.isEditable) editor.commands.focus(); };
   const openMenu = () => {
     const range = { from: editor.state.selection.from, to: editor.state.selection.to };
     if (!canMutateAt(editor, range.from, range.to)) return;
@@ -426,8 +431,8 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     </div>}
     {mobile && focused && !suspended && <div className="writer-mobile-toolbar" role="toolbar" aria-label={t('toolbar.edit')} onPointerDown={event => event.preventDefault()}>
       <button type="button" aria-label={t('toolbar.insert')} disabled={!canFormat} onClick={openMenu}>{t('icon.plus')}</button>
-      <button type="button" aria-label={t('toolbar.bold')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
-      <button type="button" aria-label={t('toolbar.italic')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
+      <button type="button" aria-label={t('toolbar.bold')} aria-pressed={editor.isActive('bold')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
+      <button type="button" aria-label={t('toolbar.italic')} aria-pressed={editor.isActive('italic')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
       <button type="button" aria-label={t('toolbar.link')} disabled={!canEditLink} onClick={openLink}>{t('toolbar.link')}</button>
       <button type="button" aria-label={t('toolbar.ask')} disabled={!canFormat} onClick={requestInline}>{t('toolbar.ask')}</button>
       {onAsk && <button type="button" aria-label={t('toolbar.question')} onClick={onAsk}>{t('toolbar.question')}</button>}
@@ -437,7 +442,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       {tableItems.map(({ command, label }) => <button type="button" key={command} data-table-action={command} disabled={!canFormat || !editor.can()[command]()} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus()[command]().run())}>{t(label)}</button>)}
     </div>}
     {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label={t('toolbar.link')} style={mobile ? undefined : { left: position.left, top: position.top + 8 }}>
-      <label>URL<input autoFocus value={url} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') { event.preventDefault(); setLinkOpen(false); rangeRef.current = null; if (editor.isEditable) editor.commands.focus(); } }} /></label>
+      <label>URL<input autoFocus value={url} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') { event.preventDefault(); closeLink(); } }} /></label>
       {badUrl && <p role="alert">{t('toolbar.badUrl')}</p>}
       <button type="button" onClick={() => { if (validateLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer'); else setBadUrl(true); }}>{t('action.open')}</button>
       <button type="button" disabled={!hasLink || !rangeCanMutate(rangeRef.current)} onClick={() => {
@@ -448,6 +453,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
         editor.chain().focus().unsetLink().run(); setLinkOpen(false); rangeRef.current = null;
       }}>{t('toolbar.unlink')}</button>
       <button type="button" disabled={!rangeCanMutate(rangeRef.current)} onClick={applyLink}>{t('action.save')}</button>
+      {mobile && <button type="button" className="writer-link-close" aria-label={t('action.close')} onClick={closeLink}><CloseIcon /></button>}
     </div>}
   </>;
 }

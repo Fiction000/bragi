@@ -1245,6 +1245,12 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   cursor: not-allowed;
 }
 
+.top .mobile-editor-menu .menu-note {
+  flex: none;
+  color: var(--ink-muted);
+  font: var(--text-xs) var(--font-sans);
+}
+
 .top .mobile-editor-menu kbd {
   flex: none;
   color: var(--ink-muted);
@@ -1335,11 +1341,13 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     white-space: normal;
   }
 
+  /* Balanced, so a title one letter too long for the first line never leaves that letter alone on the second. */
   .top .doc-title-text {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow-wrap: anywhere;
+    text-wrap: balance;
   }
 
   .top .mobile-menu-trigger {

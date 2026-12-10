@@ -38,6 +38,7 @@
 
 .help-close {
   display: grid;
+  flex: none;
   place-items: center;
   width: 36px;
   height: 36px;
@@ -226,6 +227,12 @@
 
   .help-body.has-more::after {
     margin: -40px calc(-1 * var(--space-4)) calc(-1 * var(--space-5));
+  }
+
+  /* The 44px close keeps its width, so the head gives the title the room instead: 使い方・ショートカット stays one line at 375px. */
+  .help-head {
+    gap: var(--space-2);
+    padding-right: var(--space-2);
   }
 
   .help-close {

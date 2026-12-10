@@ -348,14 +348,15 @@ test.describe('the list and the ledger', () => {
       const page = await open(browser, `${lib.origin}/#/ledger`, 390, scheme);
       await expect(page.locator('tbody tr')).toHaveCount(15);
       const tracks: { x: number; right: number }[] = [];
+      // 種類 is a select since wave 10 (R9-F10): its label sits over it and it spans the same width as 範囲's track.
       for (const name of ['範囲', '種類']) {
-        const group = page.getByRole('radiogroup', { name });
+        const group = name === '範囲' ? page.getByRole('radiogroup', { name }) : page.locator('.ledger-filter-select');
         const label = await rect(group.locator('.ledger-filter-label'));
-        const track = await rect(group.locator('.seg-track'));
+        const track = await rect(group.locator(name === '範囲' ? '.seg-track' : 'select'));
         expect(track.y, `${name} track under its label`).toBeGreaterThanOrEqual(label.y + label.height - 1);
         expect(Math.abs(track.x - label.x), `${name} label and track share a left edge`).toBeLessThanOrEqual(1);
         tracks.push({ x: track.x, right: track.x + track.width });
-        for (const radio of await group.getByRole('radio').all()) {
+        for (const radio of await group.locator('[role="radio"], select').all()) {
           const box = await rect(radio);
           expect(box.x + box.width).toBeLessThanOrEqual(390);
           expect(box.height).toBeGreaterThanOrEqual(44);

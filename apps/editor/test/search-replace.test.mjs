@@ -144,3 +144,17 @@ test('HTML comment or element patterns do not pair across separate code spans an
   const real = '前 skill <details>中の skill</details> 後 skill';
   assert.deepEqual(findReplacements(real, 'skill').matches.map(m => m.start), [real.indexOf('skill'), real.lastIndexOf('skill')]);
 });
+
+test('the preview reads a heading line as prose: its # markers are dropped from the words before the hit, and only there', () => {
+  const text = '# 終電の設計\n\n本文の設計。\n\n## 二つ目の設計\n\nfoo # 設計';
+  const hits = findReplacements(text, '設計').matches;
+  assert.deepEqual(hits.map(match => previewContext(text, match, 40).before.split('\n').at(-1)), ['終電の', '本文の', '二つ目の', 'foo # ']);
+  // The text a replacement works on is untouched.
+  assert.deepEqual(hits.map(match => text.slice(match.start, match.end)), ['設計', '設計', '設計', '設計']);
+  // A hit that is itself the marker keeps it.
+  const marker = findReplacements(text, '# 終電').matches[0];
+  assert.deepEqual(previewContext(text, marker), { before: '', hit: '# 終電', after: text.slice(marker.end, marker.end + 32) });
+  // A window that starts mid-line never mistakes a # in the prose for a heading.
+  const mid = findReplacements('ab # 設計', '設計').matches[0];
+  assert.equal(previewContext('ab # 設計', mid, 2).before, '# ');
+});

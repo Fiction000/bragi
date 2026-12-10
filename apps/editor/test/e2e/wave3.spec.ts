@@ -66,7 +66,8 @@ test.describe('the ledger', () => {
     for (const scheme of ['light', 'dark'] as const) {
       const page = await open(browser, `${lib.origin}/#/ledger`, 390, scheme);
       await expect(page.locator('tbody tr')).toHaveCount(15);
-      for (const name of ['範囲', '種類']) {
+      // 種類 is a select since wave 10 (R9-F10); 範囲 keeps its track.
+      for (const name of ['範囲']) {
         const group = page.getByRole('radiogroup', { name });
         await expect(group.locator('.seg-track')).toHaveCount(1);
         expect(await group.locator('.seg-track').evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
@@ -78,7 +79,10 @@ test.describe('the ledger', () => {
           expect(box.x + box.width, `${await radio.textContent()} ends on screen`).toBeLessThanOrEqual(390);
         }
       }
-      await expect(page.getByRole('radiogroup', { name: '種類' }).getByRole('radio', { name: 'タグの方針' })).toBeInViewport();
+      const kind = page.getByRole('combobox', { name: '種類' });
+      await expect(kind).toBeInViewport();
+      const box = await rect(kind);
+      expect(box.x + box.width, '種類 ends on screen').toBeLessThanOrEqual(390);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
       await shot(page, `ledger-390-${scheme}.png`);
     }

@@ -869,12 +869,46 @@ span.doc-title {
   outline-color: var(--danger);
 }
 
+/* The count, and beside it one quiet way to select or clear every hit at once. */
+.search-count-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 36px;
+  border-top: 1px solid var(--border-strong);
+}
+
 .search-count {
   margin: 0;
   padding: var(--space-2) 0;
-  border-top: 1px solid var(--border-strong);
   color: var(--ink-muted);
   font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.search-bulk-toggle {
+  flex: none;
+  min-height: 28px;
+  margin-left: auto;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink);
+  font: var(--text-xs)/1.5 var(--font-sans);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.search-bulk-toggle:hover {
+  background: var(--sunken);
+}
+
+.search-bulk-toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
 }
 
 .search-replace > .search-hits {
@@ -1045,7 +1079,8 @@ span.doc-title {
     display: none;
   }
 
-  .search-show {
+  .search-show,
+  .search-bulk-toggle {
     min-width: 44px;
     min-height: 44px;
   }
@@ -1301,6 +1336,17 @@ span.doc-title {
 
   .search-replace:not(.is-collapsed) .search-sheet-peek {
     margin-bottom: var(--space-3);
+  }
+
+  /* The peek bar already says how many; the line under the fields keeps only the bulk toggle in sight. The count stays a
+     live region for screen readers. */
+  .search-count {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .search-replace-backdrop {

@@ -125,7 +125,12 @@ export function setWebhookEndpointEnabled(store: Store, endpointId: string, enab
 
 // ---- enqueue ------------------------------------------------------------------------------------------------------------
 
-export interface EnqueueInput extends Omit<WebhookEnvelope, 'schema_version' | 'event_id' | 'occurred_at'> { idempotency_key: string; occurred_at?: string }
+export interface EnqueueInput extends Omit<WebhookEnvelope, 'schema_version' | 'event_id' | 'occurred_at'> {
+  idempotency_key: string;
+  occurred_at?: string;
+  /** Queue for this endpoint only (a test event), instead of every endpoint that subscribes. */
+  endpoint_id?: string;
+}
 export interface EnqueueResult { enqueued: Array<{ endpoint_id: string; event_id: string }>; skipped: string[] }
 
 const MAX_PAYLOAD_BYTES = 256 * 1024;
@@ -151,22 +156,23 @@ function checkEnvelope(input: EnqueueInput) {
  */
 export function enqueueWebhookEvent(store: Store, input: EnqueueInput): EnqueueResult {
   checkEnvelope(input);
+  const now = new Date().toISOString();
+  const payloadOf = (event_id: string) => JSON.stringify({
+    schema_version: 2, event: input.event, event_id, occurred_at: input.occurred_at ?? now, doc_id: input.doc_id,
+    workspace: { id: input.workspace.id, name: input.workspace.name }, ...(input.doc && { doc: input.doc }), actor: input.actor,
+    ...(input.mcp && { mcp: { http_url: input.mcp.http_url, server_name: input.mcp.server_name } }), data: input.data,
+  } satisfies WebhookEnvelope);
+  // Every payload differs only in its fixed-length event_id, so one measurement holds for all, even with no endpoint.
+  if (Buffer.byteLength(payloadOf(randomUUID())) > MAX_PAYLOAD_BYTES) throw invalid('data', `the event is larger than ${MAX_PAYLOAD_BYTES} bytes`);
   const result: EnqueueResult = { enqueued: [], skipped: [] };
   const work = () => {
-    const endpoints = listWebhookEndpoints(store).filter(e => e.enabled && e.event_types.includes(input.event));
-    const now = new Date().toISOString();
+    const endpoints = listWebhookEndpoints(store)
+      .filter(e => e.enabled && e.event_types.includes(input.event) && (input.endpoint_id === undefined || e.endpoint_id === input.endpoint_id));
     const insert = store.db.prepare(`INSERT INTO state.webhook_outbox (event_id, endpoint_id, event_type, doc_id, payload_json, idempotency_key, status, attempts, next_retry_at, created_at)
         VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) ON CONFLICT (endpoint_id, idempotency_key) DO NOTHING`);
     for (const endpoint of endpoints) {
       const event_id = randomUUID();
-      const envelope: WebhookEnvelope = {
-        schema_version: 2, event: input.event, event_id, occurred_at: input.occurred_at ?? now, doc_id: input.doc_id,
-        workspace: { id: input.workspace.id, name: input.workspace.name }, ...(input.doc && { doc: input.doc }), actor: input.actor,
-        ...(input.mcp && { mcp: { http_url: input.mcp.http_url, server_name: input.mcp.server_name } }), data: input.data,
-      };
-      const payload = JSON.stringify(envelope);
-      if (Buffer.byteLength(payload) > MAX_PAYLOAD_BYTES) throw invalid('data', `the event is larger than ${MAX_PAYLOAD_BYTES} bytes`);
-      const { changes } = insert.run(event_id, endpoint.endpoint_id, input.event, input.doc_id, payload, input.idempotency_key, now, now);
+      const { changes } = insert.run(event_id, endpoint.endpoint_id, input.event, input.doc_id, payloadOf(event_id), input.idempotency_key, now, now);
       if (changes === 0) result.skipped.push(endpoint.endpoint_id);
       else result.enqueued.push({ endpoint_id: endpoint.endpoint_id, event_id });
     }
@@ -186,6 +192,8 @@ export const OUTBOX_MAX_ATTEMPTS = 8;
 /** Answers that will not change by sending again: the event is dead until a person replays it. */
 const PERMANENT = new Set([400, 401, 403, 404, 409, 410, 413]);
 const iso = (ms: number) => new Date(ms).toISOString();
+/** A finite limit cut to 1–500; anything else (NaN, Infinity, a non-number) is the default, so SQLite never sees it. */
+const clampLimit = (limit: unknown, fallback: number) => (typeof limit === 'number' && Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 500) : fallback);
 const rows = (store: Store, sql: string, ...params: Array<string | number>) => store.db.prepare(sql).all(...params) as unknown as OutboxRow[];
 
 /**
@@ -196,12 +204,13 @@ const rows = (store: Store, sql: string, ...params: Array<string | number>) => s
  */
 export function claimDueOutboxEvents(store: Store, { now = Date.now(), staleSendingMs = 300_000, limit = 20 }: { now?: number; staleSendingMs?: number; limit?: number } = {}): OutboxRow[] {
   let claimed: OutboxRow[] = [];
+  const n = clampLimit(limit, 20);
   transaction(store.db, () => {
     store.db.prepare(`UPDATE state.webhook_outbox SET status = CASE WHEN attempts >= ? THEN 'dead' ELSE 'retry' END, last_error = 'sending was interrupted'
         WHERE status = 'sending' AND next_retry_at <= ?`).run(OUTBOX_MAX_ATTEMPTS, iso(now));
     claimed = rows(store, `UPDATE state.webhook_outbox SET status = 'sending', attempts = attempts + 1, next_retry_at = ?
         WHERE event_id IN (SELECT event_id FROM state.webhook_outbox WHERE status IN ('pending', 'retry') AND next_retry_at <= ? ORDER BY next_retry_at, created_at LIMIT ?)
-        RETURNING *`, iso(now + staleSendingMs), iso(now), limit);
+        RETURNING *`, iso(now + staleSendingMs), iso(now), n);
   });
   return claimed.map(r => ({ ...r }));
 }
@@ -314,7 +323,7 @@ export function replayDeadOutboxEvents(store: Store, { eventId, allDead = false,
 }
 
 export function listOutboxEvents(store: Store, { status, limit = 50 }: { status?: OutboxStatus; limit?: number } = {}): OutboxRow[] {
-  const n = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 500) : 50;
+  const n = clampLimit(limit, 50);
   return (status ? rows(store, 'SELECT * FROM state.webhook_outbox WHERE status = ? ORDER BY created_at DESC, event_id LIMIT ?', status, n)
     : rows(store, 'SELECT * FROM state.webhook_outbox ORDER BY created_at DESC, event_id LIMIT ?', n)).map(r => ({ ...r }));
 }

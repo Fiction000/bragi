@@ -268,3 +268,23 @@ test('listOutboxEvents: a limit that is not a number falls back to the default',
   assert.deepEqual(listOutboxEvents(d.store, { limit: Number.NaN }).map(r => r.event_id), [d.event_id]);
   assert.deepEqual(listOutboxEvents(d.store, { limit: Number.POSITIVE_INFINITY }).map(r => r.event_id), [d.event_id]);
 });
+
+test('enqueue refuses an event over 256 KiB even when no endpoint subscribes, and endpoint_id queues for that endpoint only', async t => {
+  const store = await fresh(t);
+  const big = base({ data: { text: 'x'.repeat(256 * 1024) } });
+  rejectsCode(() => enqueueWebhookEvent(store, big), 'SCHEMA_INVALID');
+  const a = upsertWebhookEndpoint(store, { name: 'a', url_secret_ref: 'ref', event_types: ['review.requested'] });
+  upsertWebhookEndpoint(store, { name: 'b', url_secret_ref: 'ref', event_types: ['review.requested'] });
+  rejectsCode(() => enqueueWebhookEvent(store, big), 'SCHEMA_INVALID');
+  assert.deepEqual(enqueueWebhookEvent(store, base({ endpoint_id: a.endpoint_id })).enqueued.map(e => e.endpoint_id), [a.endpoint_id]);
+  assert.equal(listOutboxEvents(store).length, 1);
+});
+
+test('claimDueOutboxEvents: a negative or NaN limit never reaches SQLite (where -1 means no limit)', async t => {
+  const store = await fresh(t);
+  upsertWebhookEndpoint(store, { name: 'a', url_secret_ref: 'ref', event_types: ['review.requested'] });
+  for (const k of ['k1', 'k2', 'k3']) enqueueWebhookEvent(store, base({ idempotency_key: k }));
+  const later = Date.now() + 1000;
+  assert.equal(claimDueOutboxEvents(store, { now: later, limit: -1 }).length, 1, '-1 is clamped to 1');
+  assert.equal(claimDueOutboxEvents(store, { now: later, limit: Number.NaN }).length, 2, 'NaN is the default of 20');
+});

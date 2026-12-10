@@ -1,0 +1,425 @@
+// The agent-protocol subcommands of bragi (design §4.3): docs, patch, decision, review, webhook, index and mcp. Each one
+// calls the same Core Service the MCP server does. With --json, stdout is exactly one JSON value (the MCP output shape on
+// success, { error: { code, message, retryable } } on failure) and everything meant for a person goes to stderr. The exit
+// code tells a script what happened without parsing anything; see EXIT_CODES.
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { parseArgs, type ParseArgsConfig } from 'node:util';
+import {
+  BragiToolError, computeBlockEditPairs, createLocalFsAdapter, DOC_STAGES, enqueueWebhookEvent, findDocument, listDocs, listWebhookEndpoints,
+  loadDocVersion, PATCH_CATEGORIES, proposeDecisionV2, proposePatch, readDocAst, recordReviewResult, recordUserEdit, replayDeadOutboxEvents, sha256Hex,
+  SourceError, StoreError, transaction, WEBHOOK_EVENTS, type DocBytesReader, type LegacyProposeDecision, type RecordReviewInput, type Store,
+  type WebhookEvent,
+} from '@wle/store';
+import { ConfigError, loadSettings } from './config.ts';
+import { KINDS, loadLedger, SCOPES } from './ledger.ts';
+import { loadProposals, proposalsDirFor } from './proposals.ts';
+import { proposeDecisionFor, UnknownDraft } from './service.ts';
+import { createCliReader, draftsRootOf, mcpTokenPath, openWorkspaceStore, rotateMcpToken, showMcpToken } from './cli-store.ts';
+
+export interface CliIo {
+  stdout: { write(chunk: string): unknown };
+  stderr: { write(chunk: string): unknown };
+  env: Record<string, string | undefined>;
+  /** stdin and stdout are both a terminal: only then may `patch apply` change anything. */
+  isTTY: boolean;
+  /** One line typed by the person, or null at end of input. */
+  readLine(): Promise<string | null>;
+}
+
+/** Error code → exit code. Anything not listed is 1. */
+export const EXIT_CODES: Readonly<Record<string, number>> = {
+  USAGE: 2,
+  UNKNOWN_DOC: 3, NOT_FOUND: 3,
+  STALE_BASE_HASH: 4, QUOTE_NOT_UNIQUE: 4, IDEMPOTENCY_CONFLICT: 4, EXISTS: 4, PUSH_REJECTED: 4,
+  DIALECT_VIOLATION: 5, PROTECTED_NODE: 5, SCHEMA_INVALID: 5, RANGE_MISMATCH: 5, QUOTE_NOT_FOUND: 5, ENCODING_CHANGED: 5,
+  PATH_TRAVERSAL: 5, SYMLINK_FORBIDDEN: 5, OUTSIDE_SCOPE: 5, TOO_LARGE: 5,
+  AUTH_REQUIRED: 6, READ_ONLY_SOURCE: 6,
+  NETWORK_OFFLINE: 7, WORKSPACE_MISSING: 7, STORE_BUSY: 7, RATE_LIMITED: 7,
+};
+export const EXIT_PARTIAL = 10;
+
+/** Both `bragi docs` and the dispatch in bragi.ts read this: a first word here is a new-style command. */
+export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webhook', 'index', 'mcp']);
+
+class UsageError extends Error {}
+
+type Flags = Record<string, string | boolean | undefined>;
+interface Ctx {
+  flags: Flags;
+  args: string[];
+  io: CliIo;
+  /** The workspace store and reader, opened on first use and closed by runCli. */
+  session(): { store: Store; reader: DocBytesReader };
+}
+/** `value` is the --json output; `text` what a person reads on stdout without --json; `exit` overrides 0. */
+interface Outcome { value: unknown; text?: string; exit?: number }
+interface Command {
+  usage: string;
+  options?: ParseArgsConfig['options'];
+  /** How many positionals: [min, max]. */
+  positionals?: [number, number];
+  run(ctx: Ctx): Promise<Outcome> | Outcome;
+}
+
+const s = { type: 'string' } as const;
+const STORE_OPTIONS = { 'store-dir': s, 'workspace-key': s, 'workspace-root': s, 'drafts-root': s, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } as const;
+const LEDGER_OPTIONS = { ledger: s, proposals: s } as const;
+
+const str = (flags: Flags, name: string): string | undefined => flags[name] as string | undefined;
+function need(flags: Flags, name: string): string {
+  const v = str(flags, name);
+  if (v === undefined || v === '') throw new UsageError(`--${name} is required`);
+  return v;
+}
+function oneOf<T extends string>(flags: Flags, name: string, allowed: readonly T[]): T | undefined {
+  const v = str(flags, name);
+  if (v !== undefined && !allowed.includes(v as T)) throw new UsageError(`--${name} must be one of ${allowed.join(', ')}`);
+  return v as T | undefined;
+}
+function intFlag(flags: Flags, name: string): number | undefined {
+  const v = str(flags, name);
+  if (v === undefined) return undefined;
+  if (!/^\d{1,6}$/.test(v)) throw new UsageError(`--${name} must be a whole number`);
+  return Number(v);
+}
+const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+
+function ledgerDirs(flags: Flags, env: CliIo['env']) {
+  const settings = loadSettings(env);
+  const ledgerDir = str(flags, 'ledger') ?? settings.ledgerDir;
+  if (!ledgerDir) throw new ConfigError('the ledger folder is not configured. Pass --ledger, or set BRAGI_LEDGER or BRAGI_VAULT.');
+  return { ledgerDir, proposalsDir: str(flags, 'proposals') ?? settings.proposalsDir ?? proposalsDirFor(ledgerDir, settings.proposalsName) };
+}
+
+interface ProposalRow { proposal_id: string; doc_id: string; status: string; base_hash: string; utf8_start: number; utf8_end: number; expected_before: string; replacement: string }
+
+// ---- commands -----------------------------------------------------------------------------------------------------------
+
+const COMMANDS: Record<string, Command> = {
+  'docs list': {
+    usage: 'bragi docs list [--query q] [--source id] [--folder f] [--stage s] [--limit n] [--cursor c] [--order updated_desc|title_asc|relevance] [--json]',
+    options: { query: s, source: s, folder: s, stage: s, limit: s, cursor: s, order: s },
+    run({ flags, session }) {
+      const r = listDocs(session().store, {
+        query: str(flags, 'query'), source_id: str(flags, 'source'), folder: str(flags, 'folder'), stage: oneOf(flags, 'stage', DOC_STAGES),
+        limit: intFlag(flags, 'limit'), cursor: str(flags, 'cursor'), order: oneOf(flags, 'order', ['updated_desc', 'title_asc', 'relevance'] as const),
+      });
+      const lines = r.items.map(i => `${i.doc_id}\t${i.title}\t${i.relative_path}\t${i.stage ?? '-'}\t${i.pending_proposals}`);
+      return { value: r, text: [...lines, ...(r.next_cursor ? [`# more: --cursor ${r.next_cursor}`] : [])].join('\n') + (lines.length || r.next_cursor ? '\n' : '') };
+    },
+  },
+  'docs read': {
+    usage: 'bragi docs read <doc_id|slug> [--view original|author_draft] [--ast] [--section id] [--json]',
+    options: { view: s, ast: { type: 'boolean' }, section: s },
+    positionals: [1, 1],
+    async run({ flags, args: [ref], session }) {
+      const { store, reader } = session();
+      const view = oneOf(flags, 'view', ['original', 'author_draft'] as const) ?? 'author_draft';
+      const byId = /^doc_/.test(ref) ? { doc_id: ref } : { slug: ref };
+      if (flags.json || flags.ast || flags.section !== undefined) {
+        const ast = await readDocAst(store, reader, { ...byId, view, section_id: str(flags, 'section') });
+        const text = ast.nodes.map(n => `${n.node_id}\t${n.section_id}\t${n.type}${n.editable ? '' : ' (protected)'}\t${(n.text ?? '').replace(/\s+/g, ' ').slice(0, 80)}`).join('\n');
+        return { value: ast, text: `# ${ast.doc_id} base_hash ${ast.base_hash}\n${text}\n` };
+      }
+      const version = await loadDocVersion(reader, findDocument(store, byId), view);
+      return { value: null, text: Buffer.from(version.bytes).toString('utf8') };
+    },
+  },
+  'patch propose': {
+    usage: 'bragi patch propose <doc_id> --base-hash h --before "…" --after "…" --rationale "…" --agent name --category auto|decision|style|fact|structure [--section id] [--key k] [--finding ref] [--json]',
+    options: { 'base-hash': s, before: s, after: s, rationale: s, agent: s, category: s, section: s, key: s, finding: s },
+    positionals: [1, 1],
+    async run({ flags, args: [doc_id], session }) {
+      const base_hash = need(flags, 'base-hash');
+      if (!/^[0-9a-f]{64}$/.test(base_hash)) throw new UsageError('--base-hash must be 64 lowercase hex characters (base_hash from `bragi docs read --json`)');
+      const after = str(flags, 'after');
+      if (after === undefined) throw new UsageError('--after is required (it may be empty)');
+      const input = {
+        doc_id, base_hash, expected_before: need(flags, 'before'), replacement: after, rationale: need(flags, 'rationale'), author_agent: need(flags, 'agent'),
+        category: oneOf(flags, 'category', PATCH_CATEGORIES) ?? (() => { throw new UsageError('--category is required'); })(),
+        section_id: str(flags, 'section'), finding_ref: str(flags, 'finding'),
+      };
+      // Without --key the request itself is the key, so running the same command twice queues one proposal.
+      const idempotency_key = str(flags, 'key') ?? `cli:${sha256Hex(JSON.stringify(input)).slice(0, 32)}`;
+      const { store, reader } = session();
+      const r = await proposePatch(store, reader, { ...input, idempotency_key });
+      return { value: r, text: `${r.proposal_id}\t${r.status}${r.created ? '' : ' (already proposed)'}\n` };
+    },
+  },
+  'patch list': {
+    usage: 'bragi patch list [<doc_id>] [--status pending|accepted|rejected|stale|superseded] [--json]',
+    options: { status: s },
+    positionals: [0, 1],
+    run({ flags, args: [docId], session }) {
+      const { store } = session();
+      const status = oneOf(flags, 'status', ['pending', 'accepted', 'rejected', 'stale', 'superseded'] as const);
+      if (docId !== undefined) findDocument(store, { doc_id: docId });
+      const where = ["kind = 'text_patch'"], params: string[] = [];
+      if (docId !== undefined) { where.push('doc_id = ?'); params.push(docId); }
+      if (status !== undefined) { where.push('status = ?'); params.push(status); }
+      const proposals = store.db.prepare(`SELECT proposal_id, doc_id, status, author_agent, category, base_hash, section_id, expected_before, replacement, rationale,
+          finding_ref, review_result_id, created_at, updated_at FROM state.proposals WHERE ${where.join(' AND ')} ORDER BY created_at, proposal_id LIMIT 500`)
+        .all(...params).map(r => ({ ...r }));
+      return { value: { proposals }, text: proposals.map(p => `${p.proposal_id}\t${p.status}\t${p.doc_id}\t${p.expected_before} → ${p.replacement}`).join('\n') + (proposals.length ? '\n' : '') };
+    },
+  },
+  'patch apply': {
+    usage: 'bragi patch apply <proposal_id>   (a person at a terminal only: shows the change and asks y/N)',
+    positionals: [1, 1],
+    async run({ args: [proposalId], io, session }) {
+      if (!io.isTTY) throw new BragiToolError('READ_ONLY_SOURCE', 'patch apply is for a person at a terminal (stdin and stdout must be a TTY); nothing was changed');
+      const { store, reader } = session();
+      const pendingRow = () => {
+        const row = store.db.prepare(`SELECT proposal_id, doc_id, status, base_hash, utf8_start, utf8_end, expected_before, replacement FROM state.proposals
+          WHERE proposal_id = ? AND kind = 'text_patch'`).get(proposalId) as ProposalRow | undefined;
+        if (!row) throw new BragiToolError('NOT_FOUND', `No text proposal ${proposalId}`);
+        if (row.status !== 'pending') throw new BragiToolError('STALE_BASE_HASH', `Proposal ${proposalId} is ${row.status}, not pending; nothing was changed`);
+        return row;
+      };
+      /** Everything the write depends on, read again from scratch: run before the prompt and again after "y". */
+      const check = async () => {
+        const p = pendingRow();
+        const doc = findDocument(store, { doc_id: p.doc_id });
+        const version = await loadDocVersion(reader, doc, 'author_draft');
+        // The editor owns an article it holds unfinished edits for: applying under it would lose one side's change.
+        if (version.base_revision !== null) throw new BragiToolError('STALE_BASE_HASH', 'The editor holds unfinished edits of this article; accept the proposal there. Nothing was changed', { current_hash: version.base_hash });
+        const bytes = Buffer.from(version.bytes);
+        if (version.base_hash !== p.base_hash || bytes.subarray(p.utf8_start, p.utf8_end).toString('utf8') !== p.expected_before) {
+          throw new BragiToolError('STALE_BASE_HASH', 'The document changed since this proposal was made; nothing was changed', { current_hash: version.base_hash });
+        }
+        return { p, doc, bytes };
+      };
+      const shown = await check();
+      io.stderr.write(`${shown.doc.relative_path} (${shown.doc.doc_id})\n- ${shown.p.expected_before}\n+ ${shown.p.replacement}\nApply this change? [y/N] `);
+      if ((await io.readLine())?.trim().toLowerCase() !== 'y') {
+        io.stderr.write('Not applied; nothing was changed.\n');
+        return { value: { proposal_id: shown.p.proposal_id, status: 'pending', applied: false }, text: '', exit: 1 };
+      }
+      // The answer can take minutes: another process may have resolved the proposal or the editor opened the article.
+      const { p, doc, bytes } = await check();
+      if (p.base_hash !== shown.p.base_hash || p.replacement !== shown.p.replacement) throw new BragiToolError('STALE_BASE_HASH', 'The proposal changed while it was shown; nothing was changed');
+      const after = Buffer.concat([bytes.subarray(0, p.utf8_start), Buffer.from(p.replacement, 'utf8'), bytes.subarray(p.utf8_end)]);
+      if (!doc.root_realpath) throw new SourceError('NOT_FOUND', `The source of ${doc.doc_id} is not on this computer`);
+      // The adapter checks the file's hash right before the rename; the proposal is checked there too (synchronously).
+      const written = await createLocalFsAdapter({ rootPath: doc.root_realpath, dialectProfile: doc.dialect_profile, onBeforeRename: () => { pendingRow(); } })
+        .write_atomic(doc.relative_path, after, p.base_hash, { actor: 'author' });
+      const at = new Date().toISOString();
+      transaction(store.db, () => {
+        const { changes } = store.db.prepare(`UPDATE state.proposals SET status = 'accepted', resolved_by = 'author', resolved_at = ?, applied_hash = ?, updated_at = ?
+          WHERE proposal_id = ? AND status = 'pending'`).run(at, written.content_hash, at, p.proposal_id);
+        if (changes === 0) throw new BragiToolError('STALE_BASE_HASH', `Proposal ${p.proposal_id} was resolved elsewhere while the text was written; check ${doc.relative_path}`);
+        recordUserEdit(store, {
+          doc_id: doc.doc_id, run_ref: doc.run_key ?? '', kind: 'accept_patch', before_hash: p.base_hash, after_hash: written.content_hash, actor: 'author',
+          pairs: computeBlockEditPairs(bytes.toString('utf8'), after.toString('utf8')), durable_ref: doc.relative_path, proposal_id: p.proposal_id, occurred_at: at,
+        });
+      });
+      return { value: { proposal_id: p.proposal_id, status: 'accepted', applied: true, applied_hash: written.content_hash }, text: `Applied ${p.proposal_id} to ${doc.relative_path}\n` };
+    },
+  },
+  'decision list': {
+    usage: 'bragi decision list [--scope draft|medium|global] [--status active|retired|pending|adopted|rejected] [--ledger dir] [--proposals dir] [--json]',
+    options: { scope: s, status: s, ...LEDGER_OPTIONS },
+    async run({ flags, io }) {
+      const scope = oneOf(flags, 'scope', SCOPES);
+      const status = oneOf(flags, 'status', ['active', 'retired', 'pending', 'adopted', 'rejected'] as const);
+      const { ledgerDir, proposalsDir } = ledgerDirs(flags, io.env);
+      const ledger = await loadLedger(ledgerDir);
+      const props = await loadProposals(proposalsDir);
+      const pick = (m: { scope: string; medium: string | null; draft: string | null; kind: string; status: string; source: string }) =>
+        ({ scope: m.scope, medium: m.medium, draft: m.draft, kind: m.kind, status: m.status, source: m.source });
+      const all = [
+        ...ledger.decisions.map(d => ({ id: d.meta.id, kind_of_file: 'decision' as const, ...pick(d.meta), body: d.body })),
+        ...props.proposals.map(p => ({ id: p.meta.id, kind_of_file: 'proposal' as const, ...pick(p.meta), body: p.body })),
+      ].filter(d => (scope === undefined || d.scope === scope) && (status === undefined || d.status === status));
+      const problems = [...ledger.problems, ...props.problems].map(p => ({ file: p.file.split(/[\\/]/).pop() ?? '', message: p.message }));
+      for (const p of problems) io.stderr.write(`bragi: ${p.file}: ${p.message}\n`);
+      return { value: { decisions: all, problems }, text: all.map(d => `${d.id}\t${d.status}\t${d.scope}\t${d.body.split('\n')[0]}`).join('\n') + (all.length ? '\n' : '') };
+    },
+  },
+  'decision propose': {
+    usage: 'bragi decision propose --slug s --by agent --kind k --scope draft|medium|global [--draft d] [--doc-id id] [--medium m] --source src --body "…" [--json]',
+    options: { slug: s, by: s, kind: s, scope: s, draft: s, 'doc-id': s, medium: s, source: s, body: s, ...LEDGER_OPTIONS },
+    async run({ flags, io, session }) {
+      const input = {
+        slug: need(flags, 'slug'), proposed_by: need(flags, 'by'), body: need(flags, 'body'), source: need(flags, 'source'),
+        kind: oneOf(flags, 'kind', KINDS) ?? (() => { throw new UsageError('--kind is required'); })(),
+        scope: oneOf(flags, 'scope', SCOPES) ?? (() => { throw new UsageError('--scope is required'); })(),
+        draft: str(flags, 'draft'), doc_id: str(flags, 'doc-id'), medium: str(flags, 'medium'),
+      };
+      const { ledgerDir, proposalsDir } = ledgerDirs(flags, io.env);
+      const draftsRoot = draftsRootOf(str(flags, 'drafts-root'), io.env) ?? undefined;
+      const legacy: LegacyProposeDecision = i => proposeDecisionFor({ ledgerDir, proposalsDir, draftsRoot, taskNotesDir: null }, i as Parameters<typeof proposeDecisionFor>[1]);
+      const r = await proposeDecisionV2(session().store, legacy, input);
+      return { value: r, text: `${r.proposal_id}\t${r.status}${r.created ? '' : ' (already proposed)'}\n` };
+    },
+  },
+  'review record': {
+    usage: 'bragi review record --file result.json [--json]   (the input of the MCP tool record_review_result)',
+    options: { file: s },
+    async run({ flags, session, io }) {
+      const file = need(flags, 'file');
+      let raw: string;
+      try { raw = await readFile(file, 'utf8'); } catch { throw new UsageError(`--file cannot be read: ${file}`); }
+      let input: unknown;
+      try { input = JSON.parse(raw); } catch { throw new BragiToolError('SCHEMA_INVALID', 'The review file is not JSON'); }
+      checkReviewInput(input);
+      const { store, reader } = session();
+      const r = await recordReviewResult(store, reader, input);
+      const rejected = r.proposals.filter(p => p.result === 'rejected');
+      if (rejected.length) io.stderr.write(`bragi: ${rejected.length} of ${r.proposals.length} patches were rejected: ${rejected.map(p => `${p.finding_id} ${p.error_code}`).join(', ')}\n`);
+      return { value: r, text: `${r.review_result_id}${r.created ? '' : ' (already recorded)'}\n`, exit: rejected.length ? EXIT_PARTIAL : 0 };
+    },
+  },
+  'webhook test': {
+    usage: 'bragi webhook test <endpoint_name> [--event review.requested] [--doc-id id] [--json]',
+    options: { event: s, 'doc-id': s },
+    positionals: [1, 1],
+    run({ flags, args: [name], session }) {
+      const { store } = session();
+      const event: WebhookEvent = oneOf(flags, 'event', WEBHOOK_EVENTS) ?? 'review.requested';
+      const endpoint = listWebhookEndpoints(store).find(e => e.name === name);
+      if (!endpoint) throw new BragiToolError('NOT_FOUND', `No webhook endpoint named ${name}`);
+      if (!endpoint.enabled || !endpoint.event_types.includes(event)) throw new BragiToolError('SCHEMA_INVALID', `${name} is disabled or does not subscribe to ${event}`);
+      const r = enqueueWebhookEvent(store, {
+        event, endpoint_id: endpoint.endpoint_id, doc_id: str(flags, 'doc-id') ?? 'test', workspace: { id: store.workspaceKey, name: 'Bragi' }, actor: 'bragi',
+        data: { test: true }, idempotency_key: `test:${randomUUID()}`,
+      });
+      return { value: { endpoint_id: endpoint.endpoint_id, event, ...r }, text: r.enqueued.map(e => `${e.event_id}\tqueued for ${name}`).join('\n') + '\n' };
+    },
+  },
+  'webhook replay': {
+    usage: 'bragi webhook replay (<event_id> | --dead) [--json]',
+    options: { dead: { type: 'boolean' } },
+    positionals: [0, 1],
+    run({ flags, args: [eventId], session }) {
+      if ((eventId === undefined) === !flags.dead) throw new UsageError('give one event id, or --dead for every dead event');
+      const replayed = replayDeadOutboxEvents(session().store, eventId === undefined ? { allDead: true } : { eventId });
+      if (eventId !== undefined && replayed === 0) throw new BragiToolError('NOT_FOUND', `No dead event ${eventId}`);
+      return { value: { replayed }, text: `${replayed} event(s) queued again\n` };
+    },
+  },
+  'index rebuild': {
+    usage: 'bragi index rebuild [--json]   (empties index.sqlite; the app fills it again from the sources)',
+    run({ session }) {
+      const { store } = session();
+      store.rebuildIndex();
+      return { value: { rebuilt: true, index_version: store.getIndexVersion() }, text: 'index.sqlite was rebuilt empty; open Bragi to index the sources again\n' };
+    },
+  },
+  'index check': {
+    usage: 'bragi index check [--json]',
+    run({ session }) {
+      const { store } = session();
+      const check = (schema: string) => (store.db.prepare(`PRAGMA ${schema}.quick_check`).all() as Array<Record<string, string>>).map(r => Object.values(r)[0]).join('; ');
+      const quick_check = { index: check('main'), state: check('state') };
+      if (quick_check.index !== 'ok' || quick_check.state !== 'ok') throw new BragiToolError('INTERNAL', `The integrity check failed: index ${quick_check.index}, state ${quick_check.state}`);
+      const documents = (store.db.prepare('SELECT count(*) AS n FROM documents WHERE deleted_at IS NULL').get() as { n: number }).n;
+      const value = { ok: true, quick_check, documents, index_version: store.getIndexVersion(), index_rebuilt: store.indexRebuilt };
+      return { value, text: `ok: ${documents} documents, index version ${value.index_version}\n` };
+    },
+  },
+  'mcp token': {
+    usage: 'bragi mcp token (show | rotate) [--token-path p] [--json]',
+    options: { 'token-path': s },
+    positionals: [1, 1],
+    async run({ flags, args: [action], io }) {
+      if (action !== 'show' && action !== 'rotate') throw new UsageError('mcp token takes show or rotate');
+      const token_path = mcpTokenPath(str(flags, 'token-path'), io.env);
+      const r = action === 'show' ? await showMcpToken(token_path) : { token: await rotateMcpToken(token_path), created: true };
+      if (action === 'rotate') io.stderr.write('bragi: the old token no longer works; restart MCP clients with the new one\n');
+      return { value: { token_path, token: r.token, created: r.created, rotated: action === 'rotate' }, text: `${r.token}\n` };
+    },
+  },
+};
+
+/** The parts of record_review_result's input the service relies on; the MCP server checks the same through its schema. */
+function checkReviewInput(v: unknown): asserts v is RecordReviewInput {
+  const o = v as Record<string, unknown> | null;
+  const bad = (path: string, message: string) => { throw new BragiToolError('SCHEMA_INVALID', `${path}: ${message}`, { issues: [{ path, message }] }); };
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return bad('(root)', 'an object');
+  for (const k of ['doc_id', 'author_agent', 'summary', 'idempotency_key'] as const) if (typeof o[k] !== 'string' || o[k] === '') bad(k, 'a non-empty string');
+  if (typeof o.base_hash !== 'string' || !/^[0-9a-f]{64}$/.test(o.base_hash)) bad('base_hash', '64 lowercase hex characters');
+  if (!['ok', 'needs_input', 'blocked'].includes(o.status as string)) bad('status', 'ok, needs_input or blocked');
+  if (!Array.isArray(o.questions)) bad('questions', 'an array');
+  if (!Array.isArray(o.findings)) return bad('findings', 'an array');
+  for (const [i, f] of (o.findings as Array<Record<string, unknown>>).entries()) {
+    if (!f || typeof f.id !== 'string' || !['auto', 'decision', 'needs_input'].includes(f.category as string) || typeof f.message !== 'string') bad(`findings.${i}`, 'id, category and message');
+    const patch = f.patch as Record<string, unknown> | undefined;
+    if (patch !== undefined && (typeof patch?.expected_before !== 'string' || typeof patch.replacement !== 'string')) bad(`findings.${i}.patch`, 'expected_before and replacement');
+  }
+}
+
+/** Any thrown value as the error body and its exit code. Messages are the services' own: they never hold file contents. */
+export function cliError(e: unknown): { body: { error: { code: string; message: string; retryable: boolean } & Record<string, unknown> }; exit: number } {
+  let body: { error: { code: string; message: string; retryable: boolean } & Record<string, unknown> };
+  if (e instanceof UsageError) body = { error: { code: 'USAGE', message: e.message, retryable: false } };
+  else if (e instanceof BragiToolError) body = e.toJSON();
+  else if (e instanceof SourceError) body = { error: { code: e.code, message: e.message, retryable: e.code === 'STALE_BASE_HASH' || e.code === 'NETWORK_OFFLINE' } };
+  else if (e instanceof StoreError) body = { error: { code: e.code, message: e.message, retryable: e.code === 'STORE_BUSY' } };
+  else if (e instanceof UnknownDraft) body = { error: { code: 'UNKNOWN_DOC', message: e.message, retryable: false } };
+  else if (e instanceof ConfigError) body = { error: { code: 'CONFIG_MISSING', message: e.message, retryable: false } };
+  else body = { error: { code: 'INTERNAL', message: e instanceof Error ? e.message : String(e), retryable: false } };
+  return { body, exit: EXIT_CODES[body.error.code] ?? 1 };
+}
+
+/** Every option that takes a value, in any command (and the five older commands): what commandWords skips. */
+const VALUE_OPTIONS = new Set(['tasknotes', 'drafts-index', ...[STORE_OPTIONS, LEDGER_OPTIONS, ...Object.values(COMMANDS).map(c => c.options ?? {})]
+  .flatMap(o => Object.entries(o).filter(([, spec]) => spec.type === 'string').map(([name]) => name))]);
+
+/** The words that are not an option or an option's value: the command family and its subcommand. */
+export function commandWords(argv: readonly string[]): string[] {
+  const words: string[] = [];
+  for (let i = 0; i < argv.length && words.length < 2; i++) {
+    if (argv[i].startsWith('--') && VALUE_OPTIONS.has(argv[i].slice(2))) i++;
+    else if (!argv[i].startsWith('-')) words.push(argv[i]);
+  }
+  return words;
+}
+
+const groupUsage = (group: string) => Object.entries(COMMANDS).filter(([k]) => k.startsWith(`${group} `) || group === '').map(([, c]) => `  ${c.usage}`).join('\n');
+const COMMON = '  common: [--store-dir dir] [--workspace-key key | --workspace-root dir] [--drafts-root dir] (or BRAGI_STORE_DIR, BRAGI_WORKSPACE_KEY, BRAGI_WORKSPACE_ROOT)';
+
+/**
+ * Runs one new-style subcommand and returns its exit code. Never throws and never calls process.exit, so a test can call
+ * it in-process with its own io.
+ */
+export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
+  const wantsJson = argv.includes('--json');
+  const [group, sub] = commandWords(argv);
+  const name = `${group} ${sub}`;
+  const command = COMMANDS[name];
+  let store: Store | null = null;
+  try {
+    if (!command) {
+      if (argv.includes('--help') || argv.includes('-h')) { io.stderr.write(`usage:\n${groupUsage(CLI_GROUPS.has(group) ? group : '')}\n${COMMON}\n`); return 0; }
+      throw new UsageError(`unknown command: ${[group, sub].filter(Boolean).join(' ') || '(none)'}`);
+    }
+    let parsed;
+    try { parsed = parseArgs({ args: [...argv], allowPositionals: true, strict: true, options: { ...STORE_OPTIONS, ...command.options } }); }
+    catch (e) { throw new UsageError((e as Error).message); }
+    if (parsed.values.help) { io.stderr.write(`usage: ${command.usage}\n${COMMON}\n`); return 0; }
+    const args = parsed.positionals.slice(2);
+    const [min, max] = command.positionals ?? [0, 0];
+    if (args.length < min || args.length > max) throw new UsageError(`wrong number of arguments\nusage: ${command.usage}`);
+    const flags = parsed.values as Flags;
+    const ctx: Ctx = {
+      flags, args, io,
+      session() {
+        store ??= openWorkspaceStore({ storeDir: str(flags, 'store-dir'), workspaceKey: str(flags, 'workspace-key'), workspaceRoot: str(flags, 'workspace-root') }, io.env);
+        return { store, reader: createCliReader(draftsRootOf(str(flags, 'drafts-root'), io.env)) };
+      },
+    };
+    const outcome = await command.run(ctx);
+    io.stdout.write(flags.json ? json(outcome.value) : outcome.text ?? json(outcome.value));
+    return outcome.exit ?? 0;
+  } catch (e) {
+    const { body, exit } = cliError(e);
+    if (wantsJson) io.stdout.write(json(body));
+    io.stderr.write(`bragi: ${body.error.message}\n`);
+    if (e instanceof UsageError && command) io.stderr.write(`usage: ${command.usage}\n`);
+    return exit;
+  } finally {
+    (store as Store | null)?.close();
+  }
+}

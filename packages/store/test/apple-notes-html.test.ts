@@ -101,5 +101,6 @@ test('safety: scripts, styles and comments are dropped; text that would be Markd
   const r = convert('<style>div{color:red}</style><script>alert(1)</script><!-- note --><div># 見出しではない</div><div>- 項目ではない</div><div>1. 番号ではない</div><div>&lt;div&gt;</div><div>---</div>');
   assert.equal(bodyOf(r.markdown), '\\# 見出しではない\n\n\\- 項目ではない\n\n\\1. 番号ではない\n\n\\<div>\n\n\\---\n');
   assert.equal(bodyOf(convert('<div><a href="https://example.com/a_b">リンク</a> <a href="javascript:alert(1)">危険</a></div>').markdown), '[リンク](https://example.com/a_b) 危険\n');
+  assert.equal(bodyOf(convert('<div>[label](javascript:alert(1)) [x]</div>').markdown), '\\[label\\](javascript:alert(1)) \\[x\\]\n', 'plain brackets never make a link');
   assert.equal(bodyOf(convert('<pre>code ``` inside</pre><div><tt>mono</tt></div>').markdown), '````\ncode ``` inside\n````\n\n`mono`\n');
 });

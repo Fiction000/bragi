@@ -2,7 +2,7 @@
 // recorded. A note imported before and changed since: the change is queued as a text patch for the author, never written.
 // The same note unchanged: nothing happens. Dry runs read Notes and the store and write nothing anywhere.
 import { randomBytes } from 'node:crypto';
-import { link, lstat, mkdir, open, readdir, rm } from 'node:fs/promises';
+import { link, lstat, mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { parseDocumentAst } from '../ast.ts';
 import { validateFilenameForDialect } from '../dialect.ts';
@@ -22,8 +22,12 @@ export const APPLE_NOTES_AGENT = 'apple-notes-import';
 const ORIGIN = 'apple_notes';
 const PREVIEW_CHARS = 4000;
 
-/** sha256(origin_id \0 normalized_hash \0 modified_at): the same note in the same state always has the same one. */
-export const computeImportFingerprint = (originId: string, normalizedHash: string, modifiedAt: string): string => sha256Hex(`${originId}\0${normalizedHash}\0${modifiedAt}`);
+/**
+ * sha256(origin_id \0 normalized_hash \0 modified_at), with \0 source_id appended when one is given: the same note in the
+ * same state imported into the same source always has the same one, and importing it into another source is not a repeat.
+ */
+export const computeImportFingerprint = (originId: string, normalizedHash: string, modifiedAt: string, sourceId?: string): string =>
+  sha256Hex(`${originId}\0${normalizedHash}\0${modifiedAt}${sourceId === undefined ? '' : `\0${sourceId}`}`);
 
 const FORBIDDEN: Record<DialectProfile, RegExp> = {
   plain: /[/\\:]/g,
@@ -148,8 +152,6 @@ export function bodyPatchOf(current: string, currentBody: number, next: string, 
   return { expected_before: quote(), replacement: b.slice(lo, hiB).join('') };
 }
 
-const IMAGE_LINK = /!\[[^\]\n]*\]\(([^)\n]*)\)/g;
-const imageLinks = (text: string) => [...text.matchAll(IMAGE_LINK)].map(m => m[1]).sort();
 
 export async function importAppleNotes(store: Store, targetAdapter: SourceAdapter, fetcher: AppleNotesFetcher, options: ImportAppleNotesOptions): Promise<ImportSummary> {
   const { dialectProfile: profile, sourceId } = options;
@@ -166,23 +168,39 @@ export async function importAppleNotes(store: Store, targetAdapter: SourceAdapte
   try { for (const e of await readdir(into ? await assertNoSymlinkSegments(root, into) : root)) taken.add(e.normalize('NFC').toLowerCase()); }
   catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
 
+  // Only this source's imports: a record's document belongs to the source whose `path:` alias the import wrote (state.sqlite,
+  // so it survives an index rebuild). A note imported into another source is new here.
+  const aliasPrefix = `path:${sourceId}:`;
+  const IN_SOURCE = `EXISTS (SELECT 1 FROM state.doc_aliases a WHERE a.doc_id = r.doc_id AND substr(a.alias, 1, ${aliasPrefix.length}) = ?)`;
   const records = {
-    duplicate: (originId: string, fingerprint: string) => store.db.prepare(`SELECT 1 FROM state.import_records WHERE origin = ? AND origin_id = ? AND import_fingerprint = ?`).get(ORIGIN, originId, fingerprint) !== undefined,
-    latest: (originId: string) => store.db.prepare(`SELECT import_id, doc_id, imported_hash FROM state.import_records WHERE origin = ? AND origin_id = ?
-      ORDER BY created_at DESC, import_id DESC LIMIT 1`).get(ORIGIN, originId) as ImportRecord | undefined,
-    firstImport: (originId: string, docId: string) => store.db.prepare(`SELECT import_id FROM state.import_records WHERE origin = ? AND origin_id = ? AND doc_id = ? AND status = 'imported'
+    duplicate: (originId: string, fingerprint: string) => store.db.prepare(`SELECT 1 FROM state.import_records r WHERE origin = ? AND origin_id = ? AND import_fingerprint = ? AND ${IN_SOURCE}`)
+      .get(ORIGIN, originId, fingerprint, aliasPrefix) !== undefined,
+    latest: (originId: string) => store.db.prepare(`SELECT import_id, doc_id, imported_hash FROM state.import_records r WHERE origin = ? AND origin_id = ? AND ${IN_SOURCE}
+      ORDER BY created_at DESC, import_id DESC LIMIT 1`).get(ORIGIN, originId, aliasPrefix) as ImportRecord | undefined,
+    firstImport: (originId: string, docId: string) => store.db.prepare(`SELECT import_id FROM state.import_records r WHERE origin = ? AND origin_id = ? AND doc_id = ? AND status = 'imported'
       ORDER BY created_at DESC, import_id DESC LIMIT 1`).get(ORIGIN, originId, docId) as { import_id: string } | undefined,
     insert: (r: { import_id: string; origin_id: string; fingerprint: string; normalized_hash: string; modified_at: string; doc_id: string; imported_hash: string; status: string }) =>
       store.db.prepare(`INSERT INTO state.import_records (import_id, origin, origin_id, import_fingerprint, normalized_hash, origin_modified_at, doc_id, imported_hash, status, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(r.import_id, ORIGIN, r.origin_id, r.fingerprint, r.normalized_hash, r.modified_at, r.doc_id, r.imported_hash, r.status, now().toISOString()),
   };
 
-  /** Whether the document of an earlier import still has its file. */
+  /** Whether the document of an earlier import is in this source and still has its file. Another source's document is never read. */
   const alive = async (docId: string) => {
-    const row = store.db.prepare('SELECT relative_path FROM documents WHERE doc_id = ? AND deleted_at IS NULL').get(docId) as { relative_path: string } | undefined;
-    if (!row) return false;
+    const row = store.db.prepare('SELECT relative_path, source_id FROM documents WHERE doc_id = ? AND deleted_at IS NULL').get(docId) as { relative_path: string; source_id: string } | undefined;
+    if (!row || row.source_id !== sourceId) return false;
     try { await targetAdapter.read(row.relative_path); return true; }
     catch (e) { if (e instanceof SourceError && e.code === 'NOT_FOUND') return false; throw e; }
+  };
+
+  /** Whether the files in `dir` are exactly the note's images now: the same names and the same SHA-256 of each. */
+  const sameImages = async (dir: string, conv: HtmlToMarkdownResult) => {
+    const onDisk = new Map<string, string>();
+    try {
+      for (const e of await readdir(await assertNoSymlinkSegments(root, dir), { withFileTypes: true })) {
+        if (e.isFile()) onDisk.set(e.name, sha256Hex(await readFile(await assertNoSymlinkSegments(root, `${dir}/${e.name}`))));
+      }
+    } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    return onDisk.size === conv.extractedImages.length && conv.extractedImages.every(i => onDisk.get(i.filename) === i.sha256);
   };
 
   const describe = (raw: AppleNoteRaw, conv: HtmlToMarkdownResult, fingerprint: string): ImportItem => ({
@@ -258,6 +276,12 @@ export async function importAppleNotes(store: Store, targetAdapter: SourceAdapte
     const conv = htmlToMarkdown(raw, { dialectProfile: profile, attachmentDir: `attachments/${first}` });
     const loaded = await loadForPatch(store, reader, doc.doc_id);
     const item: ImportItem = { ...describe(raw, conv, fingerprint), status: 'update_proposed', doc_id: doc.doc_id, relative_path: doc.relative_path, author_edited: loaded.version.base_hash !== previous.imported_hash };
+    const manual = (code: string, message: string): ImportItem => ({ ...item, proposal_id: null, needs_manual_import: true, error: { code, message } });
+    // Images keep their names (img-01, ...), so a swapped picture leaves the Markdown the same: compare the bytes on disk.
+    const folder = path.posix.dirname(doc.relative_path);
+    if (!(await sameImages(`${folder === '.' ? '' : `${folder}/`}attachments/${first}`, conv))) {
+      return manual('IMAGES_CHANGED', 'The note has added, removed or changed images; import it again as a new note to keep them');
+    }
     const next = encodeUtf8(conv.markdown, false);
     const patch = bodyPatchOf(loaded.ast.text, loaded.ast.body_offset.utf16, conv.markdown, parseDocumentAst(next, doc.dialect_profile).body_offset.utf16);
     const record = (status: string) => records.insert({ import_id: importId, origin_id: raw.id, fingerprint, normalized_hash: conv.normalizedHash, modified_at: raw.modifiedAt, doc_id: doc.doc_id, imported_hash: previous.imported_hash, status });
@@ -266,9 +290,6 @@ export async function importAppleNotes(store: Store, targetAdapter: SourceAdapte
       return { ...item, status: 'skipped_duplicate', proposal_id: null };
     }
     if (dryRun) return { ...item, proposal_id: null, preview: { expected_before: clip(patch.expected_before), replacement: clip(patch.replacement) } };
-    const manual = (code: string, message: string): ImportItem => ({ ...item, proposal_id: null, needs_manual_import: true, error: { code, message } });
-    const before = imageLinks(patch.expected_before);
-    if (imageLinks(patch.replacement).some(l => !before.includes(l))) return manual('IMAGES_CHANGED', 'The note has new images; import it again as a new note to keep them');
     const input: ProposePatchInput = {
       doc_id: doc.doc_id, base_hash: loaded.version.base_hash, expected_before: patch.expected_before, replacement: patch.replacement,
       rationale: `Apple Notes のメモ「${raw.name}」が ${raw.modifiedAt} に更新されました。取込後に${item.author_edited ? '編集されているため、この提案は古くなりやすいです' : '編集はありません'}。`,
@@ -292,7 +313,7 @@ export async function importAppleNotes(store: Store, targetAdapter: SourceAdapte
     const raw = await fetcher.readNote(id);
     const importId = generateUlid('im_');
     const conv = htmlToMarkdown(raw, { dialectProfile: profile, attachmentDir: `attachments/${importId}` });
-    const fingerprint = computeImportFingerprint(raw.id, conv.normalizedHash, raw.modifiedAt);
+    const fingerprint = computeImportFingerprint(raw.id, conv.normalizedHash, raw.modifiedAt, sourceId);
     if (records.duplicate(raw.id, fingerprint)) return { ...describe(raw, conv, fingerprint), status: 'skipped_duplicate' };
     const previous = records.latest(raw.id);
     if (previous && await alive(previous.doc_id)) return proposeUpdate(raw, previous, importId, fingerprint);

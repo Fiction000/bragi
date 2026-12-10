@@ -95,8 +95,8 @@ function ledgerDirs(flags: Flags, env: CliIo['env']) {
   return { ledgerDir, proposalsDir: str(flags, 'proposals') || settings.proposalsDir || proposalsDirFor(ledgerDir, settings.proposalsName) };
 }
 
-/** Text an agent wrote, safe to print on the person's terminal: control characters other than tab and newlines (escape sequences included) are shown as \xNN. */
-const visible = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+/** Text an agent or a note wrote, safe to print on the person's terminal: control characters other than tab and \n (escape sequences and \r included) are shown as \xNN. */
+const visible = (text: string) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 
 interface ProposalRow { proposal_id: string; doc_id: string; status: string; base_hash: string; utf8_start: number; utf8_end: number; expected_before: string; replacement: string }
 
@@ -345,11 +345,12 @@ const COMMANDS: Record<string, Command> = {
         dryRun: Boolean(flags['dry-run']), recreateIfDeleted: Boolean(flags.recreate), reader,
       });
       for (const item of r.items) {
-        for (const warning of item.warnings ?? []) io.stderr.write(`bragi: ${item.name}: ${warning}\n`);
-        if (item.error) io.stderr.write(`bragi: ${item.name}: ${item.error.code} ${item.error.message}\n`);
-        if (item.status === 'target_deleted') io.stderr.write(`bragi: ${item.name}: the file of its earlier import is gone; pass --recreate to import it again\n`);
+        const name = visible(item.name);
+        for (const warning of item.warnings ?? []) io.stderr.write(`bragi: ${name}: ${visible(warning)}\n`);
+        if (item.error) io.stderr.write(`bragi: ${name}: ${item.error.code} ${visible(item.error.message)}\n`);
+        if (item.status === 'target_deleted') io.stderr.write(`bragi: ${name}: the file of its earlier import is gone; pass --recreate to import it again\n`);
       }
-      const lines = r.items.map(i => `${i.status}${i.needs_manual_import ? ' (import by hand)' : ''}\t${i.relative_path ?? '-'}\t${i.proposal_id ?? ''}\t${i.name}`);
+      const lines = r.items.map(i => `${i.status}${i.needs_manual_import ? ' (import by hand)' : ''}\t${i.relative_path ?? '-'}\t${i.proposal_id ?? ''}\t${visible(i.name)}`);
       const total = `${r.dry_run ? 'dry run: ' : ''}${r.imported} imported, ${r.update_proposed} proposed, ${r.skipped_duplicate} unchanged, ${r.target_deleted} deleted, ${r.failed} failed`;
       return { value: r, text: [...lines, total].join('\n') + '\n', exit: r.failed ? EXIT_PARTIAL : 0 };
     },

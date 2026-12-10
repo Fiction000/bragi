@@ -456,6 +456,14 @@ test('import apple-notes: --dry-run writes nothing, a real run creates the .md, 
   const partial = await run([], unreadable);
   assert.deepEqual([partial.code, partial.json().failed, partial.json().items.map((i: { status: string }) => i.status)], [10, 1, ['skipped_duplicate', 'failed']]);
 
+  const evilId = 'x-coredata://N/ICNote/evil';
+  notes.set(evilId, { ...note, id: evilId, name: 'evil\rname\x1b[2J' });
+  const hostile: AppleNotesFetcher = { listNotes: fetcher.listNotes, async readNote(id) { if (id === evilId) throw new StoreSourceError('IO_ERROR', 'bad\x1b]0;x\x07\r'); return fetcher.readNote(id); } };
+  const shown = await w.cli(['import', 'apple-notes', '--into', 'Inbox', ...w.common], { appleNotes: hostile });
+  assert.equal(shown.code, 10);
+  assert.doesNotMatch(shown.out + shown.err, /[\x00-\x08\x0b-\x1f\x7f]/, 'no raw control character (\\r included) reaches the terminal');
+  assert.match(shown.err, /evil\\x0dname\\x1b\[2J: IO_ERROR bad\\x1b\]0;x\\x07\\x0d/);
+  notes.delete(evilId);
   const denied: AppleNotesFetcher = { async listNotes() { throw new StoreSourceError('AUTH_REQUIRED', 'Allow Bragi in System Settings'); }, readNote: fetcher.readNote };
   assert.deepEqual([(await run([], denied)).code, (await run([], denied)).json().error.code], [6, 'AUTH_REQUIRED']);
   const notMac: AppleNotesFetcher = { async listNotes() { throw new StoreSourceError('READ_ONLY_SOURCE', 'Apple Notes import is only available on macOS'); }, readNote: fetcher.readNote };

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   APPLE_NOTES_AGENT, computeImportFingerprint, createAppleNotesAdapter, createJxaNotesFetcher, createLocalFsAdapter, importAppleNotes, openStore,
@@ -63,7 +63,7 @@ test('a new note: one .md created next to its images, the document indexed and t
 
   const record = w.store.db.prepare('SELECT * FROM state.import_records').get() as Record<string, string>;
   assert.deepEqual([record.origin, record.origin_id, record.doc_id, record.imported_hash, record.status, record.origin_modified_at, record.import_fingerprint],
-    ['apple_notes', ID, item.doc_id, sha256Hex(md), 'imported', NOTE.modifiedAt, computeImportFingerprint(ID, record.normalized_hash, NOTE.modifiedAt)]);
+    ['apple_notes', ID, item.doc_id, sha256Hex(md), 'imported', NOTE.modifiedAt, computeImportFingerprint(ID, record.normalized_hash, NOTE.modifiedAt, w.adapter.source_id)]);
   const doc = w.store.db.prepare('SELECT relative_path, external_id, title, content_hash, folder, deleted_at FROM documents WHERE doc_id = ?').get(item.doc_id!) as Record<string, unknown>;
   assert.deepEqual({ ...doc }, { relative_path: 'Inbox/旅の計画.md', external_id: ID, title: '旅の計画', content_hash: sha256Hex(md), folder: 'Inbox', deleted_at: null });
   assert.equal((w.store.db.prepare('SELECT doc_id FROM state.doc_aliases WHERE alias LIKE ?').get(`path:${w.adapter.source_id}:%`) as { doc_id: string }).doc_id, item.doc_id);
@@ -214,4 +214,62 @@ test('static check: no file of the Apple Notes adapter names the Notes database 
     const text = await readFile(file, 'utf8');
     for (const forbidden of [/NoteStore/i, /group\.com\.apple\.notes/i, /Group Containers/i]) assert.doesNotMatch(text, forbidden, `${path.basename(file)} mentions ${forbidden}`);
   }
+});
+
+test('an image swapped in Notes (same count, other bytes) is IMAGES_CHANGED, with or without a text change: no skip, no patch', async t => {
+  const w = await workspace(t);
+  const notes = fakeNotes(NOTE);
+  const first = (await w.run(notes.fetcher)).items[0];
+  const otherPng = Buffer.concat([PNG, Buffer.from('another picture')]).toString('base64');
+  const swapped = NOTE.htmlBody.replace(PNG.toString('base64'), otherPng);
+  for (const [at, htmlBody] of [['2026-12-02T09:00:00.000Z', swapped], ['2026-12-03T09:00:00.000Z', swapped.replace('京都へ行く。', '京都と奈良へ行く。')]] as const) {
+    notes.update(ID, { modifiedAt: at, htmlBody });
+    const before = await w.snapshot();
+    const [item] = (await w.run(notes.fetcher)).items;
+    assert.deepEqual([item.status, item.needs_manual_import, item.error?.code, item.proposal_id, item.doc_id], ['update_proposed', true, 'IMAGES_CHANGED', null, first.doc_id], at);
+    assert.deepEqual(await w.snapshot(), before, `${at}: no file, record or proposal`);
+  }
+});
+
+test('two sources in one store: a note imported into A is imported into B on its own, never proposed against A', async t => {
+  const w = await workspace(t);
+  const notes = fakeNotes(NOTE);
+  const inA = (await w.run(notes.fetcher)).items[0];
+  const fileA = path.join(w.vault, inA.relative_path!);
+  const bytesA = await readFile(fileA);
+  for (const existing of [false, true]) {
+    const vaultB = await tmpdir('wle-notes-vault-b-');
+    const adapterB = createLocalFsAdapter({ rootPath: vaultB, dialectProfile: 'plain' });
+    w.store.db.prepare(`INSERT INTO sources (source_id, kind, source_uri, root_realpath, dialect_profile, capabilities_json, created_at, updated_at)
+      VALUES (?, 'local_fs', ?, ?, 'plain', '{}', ?, ?)`).run(adapterB.source_id, `file://${vaultB}`, vaultB, NOW, NOW);
+    if (existing) { await mkdir(path.join(vaultB, 'Inbox')); await writeFile(path.join(vaultB, 'Inbox', '旅の計画.md'), '# 旅の計画\n\nB の自分のメモ。\n'); }
+    const runB = () => importAppleNotes(w.store, adapterB, notes.fetcher, { intoFolder: 'Inbox', dialectProfile: 'plain', sourceId: adapterB.source_id, now: () => new Date(NOW) });
+    const r = await runB();
+    const [item] = r.items;
+    assert.deepEqual([r.imported, item.status, item.relative_path], [1, 'imported', existing ? 'Inbox/旅の計画-2.md' : 'Inbox/旅の計画.md'], JSON.stringify(item));
+    assert.notEqual(item.doc_id, inA.doc_id);
+    assert.equal((w.store.db.prepare('SELECT source_id FROM documents WHERE doc_id = ?').get(item.doc_id!) as { source_id: string }).source_id, adapterB.source_id);
+    assert.deepEqual(pendingProposals(w.store), [], 'nothing proposed against A');
+    assert.ok((await readFile(fileA)).equals(bytesA));
+    if (existing) assert.equal(await readFile(path.join(vaultB, 'Inbox', '旅の計画.md'), 'utf8'), '# 旅の計画\n\nB の自分のメモ。\n');
+    assert.equal((await runB()).items[0].status, 'skipped_duplicate', 'B remembers its own import');
+  }
+  assert.equal((await w.run(notes.fetcher)).items[0].status, 'skipped_duplicate', 'and A its own');
+});
+
+test("a record that points at another source's document is never read through this source or proposed against", async t => {
+  const w = await workspace(t);
+  const notes = fakeNotes(NOTE);
+  const inA = (await w.run(notes.fetcher)).items[0];
+  const vaultB = await tmpdir('wle-notes-vault-b-');
+  const adapterB = createLocalFsAdapter({ rootPath: vaultB, dialectProfile: 'plain' });
+  w.store.db.prepare(`INSERT INTO sources (source_id, kind, source_uri, root_realpath, dialect_profile, capabilities_json, created_at, updated_at)
+    VALUES (?, 'local_fs', ?, ?, 'plain', '{}', ?, ?)`).run(adapterB.source_id, `file://${vaultB}`, vaultB, NOW, NOW);
+  // A stale alias (say, left by a move between sources) ties A's document to B; B has a file at the same path.
+  w.store.db.prepare(`INSERT INTO state.doc_aliases (alias, doc_id, origin, created_at) VALUES (?, ?, 'auto', ?)`).run(`path:${adapterB.source_id}:inbox/旅の計画.md`, inA.doc_id!, NOW);
+  await mkdir(path.join(vaultB, 'Inbox'));
+  await writeFile(path.join(vaultB, 'Inbox', '旅の計画.md'), '# 旅の計画\n\nB の自分のメモ。\n');
+  const [item] = (await importAppleNotes(w.store, adapterB, notes.fetcher, { intoFolder: 'Inbox', dialectProfile: 'plain', sourceId: adapterB.source_id, now: () => new Date(NOW) })).items;
+  assert.notEqual(item.status, 'update_proposed', JSON.stringify(item));
+  assert.deepEqual(pendingProposals(w.store), []);
 });

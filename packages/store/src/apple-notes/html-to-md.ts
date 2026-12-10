@@ -140,9 +140,9 @@ interface Ctx {
 const hasClass = (el: El, re: RegExp) => (el.attrs.class ?? '').split(/\s+/).some(c => re.test(c));
 const STYLED = /(?:color|font|background|text-decoration)\s*:/i;
 
-/** Characters that would start Markdown structure or raw HTML at the start of a line, or emphasis anywhere. */
+/** Characters that would make emphasis, code, raw HTML or a link (brackets) anywhere in text. */
 function escapeText(text: string): string {
-  return text.replace(/[\\*_`<]/g, c => `\\${c}`);
+  return text.replace(/[\\*_`<[\]]/g, c => `\\${c}`);
 }
 function escapeLineStarts(block: string): string {
   return block.split('\n').map(line => line.replace(/^(\s*)(#{1,6}(?=\s|$)|>|[-+](?=\s)|\d{1,9}(?=[.)]\s)|={3,}\s*$|-{3,}\s*$)/, '$1\\$2')).join('\n');
@@ -201,7 +201,7 @@ function inline(nodes: Node[], ctx: Ctx): string {
     }
     if (tag === 'a') {
       const text = inline(node.children, ctx), href = (node.attrs.href ?? '').trim();
-      out += /^(?:https?:|mailto:)[^\s()<>]*$/i.test(href) && text.trim() ? `[${text.replace(/[[\]]/g, c => `\\${c}`)}](${href})` : text;
+      out += /^(?:https?:|mailto:)[^\s()<>]*$/i.test(href) && text.trim() ? `[${text}](${href})` : text;
       continue;
     }
     if (tag === 'u' || tag === 's' || tag === 'strike' || tag === 'del' || tag === 'font' || (tag === 'span' && STYLED.test(node.attrs.style ?? ''))) ctx.state.dropped++;

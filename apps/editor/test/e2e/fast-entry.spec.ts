@@ -105,6 +105,43 @@ test('leaving an article before the editor file arrives does not draw that artic
   }
 });
 
+// An article opened while the editor file is still on its way, then another view picked in the sidebar before it arrives: the
+// address is that view's at / (so a reload opens the view, not the article), and the view stays when the file lands.
+test('picking a sidebar view before the editor file arrives leaves the address and the page on that view', async ({ page }) => {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-fast-entry-side-')));
+  const root = path.join(tmp, 'notes');
+  await mkdir(root);
+  await writeFile(path.join(root, 'alpha.md'), '# Alpha\n\nalpha body\n');
+  const server: any = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, port: 0, github: null, taskNotesDir: null, distill: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/assets\/view-[^/]+\.js$/, async route => { await held; await route.continue(); });
+  try {
+    await page.goto(origin);
+    await expect(page.locator('.q-row')).toHaveCount(1);
+    await page.locator('.q-row a.open', { hasText: 'Alpha' }).click();
+    await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]+\/$/);
+    const settings = page.locator('.side-item[data-view="settings"]').first();
+    await settings.click();
+    await expect(settings).toHaveAttribute('aria-current', 'page');
+    expect(await page.evaluate(() => ({ path: location.pathname, hash: location.hash }))).toEqual({ path: '/', hash: '#/settings' });
+    release();
+    await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource').some(e => /\/assets\/view-[^/]+\.js$/.test(e.name)))).toBe(true);
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => ({ path: location.pathname, hash: location.hash }))).toEqual({ path: '/', hash: '#/settings' });
+    await expect(settings).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('.ProseMirror')).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('.side-item[data-view="settings"]').first()).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('.ProseMirror')).toHaveCount(0);
+  } finally {
+    release();
+    await new Promise(resolve => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
 // GitHub is read in the background: the list is there at once, and the PRs arrive without a reload.
 test('the list is shown while GitHub is still answering, then asks again until the PRs are in', async ({ page }) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-fast-entry-gh-'));

@@ -190,7 +190,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   useEffect(() => {
     if (!active || scan?.github !== 'pending') return;
     let live = true, next: ReturnType<typeof setTimeout>;
-    const ask = () => { next = setTimeout(() => void refresh().finally(() => { if (live) ask(); }), GITHUB_WAIT_MS); };
+    const ask = () => { next = setTimeout(() => void refresh().catch(() => {}).finally(() => { if (live) ask(); }), GITHUB_WAIT_MS); };
     ask();
     return () => { live = false; clearTimeout(next); };
   }, [active, scan?.github, refresh]);

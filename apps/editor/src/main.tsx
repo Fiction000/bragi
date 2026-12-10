@@ -50,13 +50,15 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 // The editor (Tiptap and everything it brings) is its own file, so the list draws without it. It is fetched once the list is up,
 // and an opening waits for it before its transition, so the editor never flashes in empty. Until it has arrived (an article
 // opened by its address) nothing is drawn; then the editor mounts in an ordinary render.
+// A fetch that fails can be tried again; only an opening the writer asked for reloads the page, a fetch ahead of time just stops.
 type EditorModule = { default: typeof EditorApp };
 let editorLoaded: EditorModule | undefined;
 let editorLoading: Promise<EditorModule> | undefined;
-const loadEditor = () => editorLoading ??= import('./view').then(m => (editorLoaded = m), () => { location.reload(); return new Promise<never>(() => {}); });
+const loadEditor = () => editorLoading ??= import('./view').then(m => (editorLoaded = m), error => { editorLoading = undefined; throw error; });
+const openEditor = () => loadEditor().catch(() => { location.reload(); return new Promise<never>(() => {}); });
 function App(props: ComponentProps<typeof EditorApp>) {
   const [loaded, setLoaded] = useState(editorLoaded);
-  useEffect(() => { if (!loaded) void loadEditor().then(setLoaded); }, [loaded]);
+  useEffect(() => { if (!loaded) void openEditor().then(setLoaded); }, [loaded]);
   return loaded ? <loaded.default {...props} /> : null;
 }
 
@@ -197,29 +199,32 @@ function Root() {
     pushPath(path, replace);
     const move = ++moves.current;
     const draw = () => { if (move === moves.current) runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, direction); };
-    if (location.pathname.startsWith('/r/')) void loadEditor().then(draw); else draw();
+    if (location.pathname.startsWith('/r/')) void openEditor().then(draw); else draw();
   };
   // Once the list has been read and drawn, the editor is fetched while nothing else is going on.
   const listRead = Boolean(drafts);
   useEffect(() => {
     if (!listRead || editorRoute) return;
     if (window.requestIdleCallback) {
-      const handle = window.requestIdleCallback(() => void loadEditor());
+      const handle = window.requestIdleCallback(() => void loadEditor().catch(() => {}));
       return () => window.cancelIdleCallback(handle);
     }
-    const handle = setTimeout(() => void loadEditor(), 200);
+    const handle = setTimeout(() => void loadEditor().catch(() => {}), 200);
     return () => clearTimeout(handle);
   }, [listRead, editorRoute]);
   // From the sidebar: the editor asks before leaving unsaved changes; the other views just change the hash.
   const go = useCallback((hash: string) => {
     if (!here.current.editor) {
-      if (location.hash === hash || (hash === '#/' && !location.hash)) return;
+      // An article still waiting for the editor file has already put its address up: the view takes that entry back to /,
+      // so the address and a reload show the view and not the article.
+      const opening = location.pathname.startsWith('/r/');
+      if (!opening && (location.hash === hash || (hash === '#/' && !location.hash))) return;
       remember();
       moves.current += 1;
       // The address changes at the press, so a second press during the transition sees it and does nothing.
       // The hash events that follow are left to the transition, which draws the new page itself.
       drawing.current = hash;
-      location.hash = hash;
+      if (opening) pushPath(`/${hash}`, true); else location.hash = hash;
       runViewTransition(() => { drawing.current = ''; setPage(location.hash); }, 'fade');
       return;
     }

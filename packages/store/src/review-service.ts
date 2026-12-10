@@ -1,12 +1,12 @@
 // record_review_result: a copy-review result as data. The review is one row in state.review_results; only `auto`
 // findings with a patch are queued, each through the same checks as propose_patch. `decision` and `needs_input`
 // findings change meaning or need the author, so they never become patches.
-import { findDocument, loadDocVersion, type DocBytesReader } from './doc-service.ts';
+import type { DocBytesReader } from './doc-service.ts';
 import { BragiToolError, toBragiToolError } from './errors.ts';
 import { transaction } from './migrate.ts';
 import { generateUlid } from './model.ts';
 import type { Store } from './open.ts';
-import { checkPatch, commitPatch, requestHashOf, type CheckedPatch, type ProposeOptions } from './proposal-service.ts';
+import { checkPatch, commitPatch, loadForPatch, requestHashOf, type CheckedPatch, type ProposeOptions } from './proposal-service.ts';
 
 export interface ReviewFinding {
   id: string;
@@ -54,8 +54,9 @@ export async function recordReviewResult(store: Store, reader: DocBytesReader, i
   const earlier = replay(store, input, requestHash);
   if (earlier) return earlier;
 
-  const doc = findDocument(store, { doc_id: input.doc_id });
-  const version = await loadDocVersion(reader, doc, 'author_draft');
+  // One read for the whole review: every finding is checked against this version, even if the file moves meanwhile.
+  const loaded = await loadForPatch(store, reader, input.doc_id);
+  const { doc, version } = loaded;
   if (input.base_hash !== version.base_hash) throw new BragiToolError('STALE_BASE_HASH', 'The document changed since it was reviewed; read it again', { current_hash: version.base_hash });
 
   const review_result_id = generateUlid('rr_');
@@ -69,7 +70,7 @@ export async function recordReviewResult(store: Store, reader: DocBytesReader, i
           doc_id: doc.doc_id, base_hash: input.base_hash, section_id: finding.patch.section_id, expected_before: finding.patch.expected_before,
           replacement: finding.patch.replacement, rationale: finding.message || finding.id, author_agent: input.author_agent, category: 'auto',
           finding_ref: finding.id, review_result_id, idempotency_key: `${input.idempotency_key}:${finding.id}`,
-        }) });
+        }, loaded) });
       } catch (error) { checked.push({ finding, outcome: rejected(finding.id, toBragiToolError(error).code) }); }
     }
   }

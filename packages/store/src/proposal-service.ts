@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { containsForbiddenMarkupChange, parseDocumentAst, utf8OffsetOf } from './ast.ts';
 import { isBlockProtected, validateWriteForDialect } from './dialect.ts';
-import { findDocument, loadDocVersion, type DocBytesReader } from './doc-service.ts';
+import { findDocument, loadDocVersion, type DocBytesReader, type DocRecord, type DocVersion } from './doc-service.ts';
 import { encodeUtf8, inspectEncoding, verifyEncodingPreserved } from './encoding.ts';
 import { BragiToolError } from './errors.ts';
 import { transaction } from './migrate.ts';
@@ -29,7 +29,7 @@ export const requestHashOf = ({ idempotency_key: _, ...rest }: { idempotency_key
 /** Step 8: the same key and request is the earlier answer; the same key with another request is a conflict. */
 function replay(store: Store, input: ProposePatchInput, requestHash: string): ProposePatchResult | null {
   const row = store.db.prepare(`SELECT proposal_id, status, request_hash, section_id, section_sha, node_id, utf8_start, utf8_end, utf16_start, utf16_end
-    FROM state.proposals WHERE author_agent = ? AND idempotency_key = ?`).get(input.author_agent, input.idempotency_key) as (PatchAnchor & { proposal_id: string; status: ProposalStatus; request_hash: string }) | undefined;
+    FROM state.proposals WHERE author_agent = ? AND idempotency_key = ? AND kind = 'text_patch'`).get(input.author_agent, input.idempotency_key) as (PatchAnchor & { proposal_id: string; status: ProposalStatus; request_hash: string }) | undefined;
   if (!row) return null;
   if (row.request_hash !== requestHash) throw new BragiToolError('IDEMPOTENCY_CONFLICT', 'This idempotency_key was already used for a different request');
   const { proposal_id, status, request_hash: _, ...anchor } = row;
@@ -52,18 +52,26 @@ export async function proposePatch(store: Store, reader: DocBytesReader, input: 
 
 export type CheckedPatch = Awaited<ReturnType<typeof checkPatch>>;
 
+/** A document read once and parsed, for checking several patches against the same version. */
+export interface LoadedDoc { doc: DocRecord; version: DocVersion; ast: ReturnType<typeof parseDocumentAst> }
+
+/** Steps 1 and 2: a live document and the version the author has now. */
+export async function loadForPatch(store: Store, reader: DocBytesReader, doc_id: string): Promise<LoadedDoc> {
+  const doc = findDocument(store, { doc_id });
+  const version = await loadDocVersion(reader, doc, 'author_draft');
+  return { doc, version, ast: parseDocumentAst(version.bytes, doc.dialect_profile) };
+}
+
 /** Checks 1–7 (and an early 8). Returns the earlier answer of a retry, or what commitPatch needs. Writes nothing. */
-export async function checkPatch(store: Store, reader: DocBytesReader, input: ProposePatchInput) {
+export async function checkPatch(store: Store, reader: DocBytesReader, input: ProposePatchInput, loaded?: LoadedDoc) {
   if (input.expected_before === '') throw new BragiToolError('SCHEMA_INVALID', 'expected_before must not be empty', { issues: [{ path: 'expected_before', message: 'empty' }] });
+  if (input.idempotency_key.startsWith('decision:')) throw new BragiToolError('SCHEMA_INVALID', 'idempotency_key must not start with "decision:"', { issues: [{ path: 'idempotency_key', message: 'reserved prefix' }] });
   const requestHash = requestHashOf(input);
   const earlier = replay(store, input, requestHash);
   if (earlier) return earlier;
 
-  // 1. A live document. 2. The version the author has now.
-  const doc = findDocument(store, { doc_id: input.doc_id });
-  const { bytes, base_hash, base_revision } = await loadDocVersion(reader, doc, 'author_draft');
+  const { doc, version: { bytes, base_hash, base_revision }, ast } = loaded ?? await loadForPatch(store, reader, input.doc_id);
   if (input.base_hash !== base_hash) throw new BragiToolError('STALE_BASE_HASH', 'The document changed since it was read; read it again', { current_hash: base_hash });
-  const ast = parseDocumentAst(bytes, doc.dialect_profile);
   const { text } = ast;
 
   // 3. The quote occurs exactly once in the node, the section, or the whole file after the BOM.

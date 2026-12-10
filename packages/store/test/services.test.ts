@@ -323,3 +323,28 @@ test('recordReviewResult: the review and its patches commit together; a failure 
   assert.deepEqual(await recordReviewResult(w.store, w.reader, input), { ...r, created: false });
   assert.equal(proposalCount(w.store), 1);
 });
+
+test('recordReviewResult reads the document once, however many auto findings it checks', async () => {
+  const { w, id, base } = await patchFixture();
+  let reads = 0;
+  const counting: DocBytesReader = { original: async doc => { reads++; return w.reader.original(doc); }, authorDraft: w.reader.authorDraft };
+  const r = await recordReviewResult(w.store, counting, {
+    doc_id: id, base_hash: base.base_hash, status: 'ok', author_agent: 'copy-review', summary: '3 件', idempotency_key: 'review-once', questions: [],
+    findings: [
+      { id: 'E01', category: 'auto', message: 'a', patch: { expected_before: '二つ目の段落', replacement: '二番目の段落' } },
+      { id: 'E02', category: 'auto', message: 'b', patch: { section_id: undefined, expected_before: '存在しない', replacement: 'x' } },
+      { id: 'E03', category: 'auto', message: 'c', patch: { expected_before: '二つ目の段落です', replacement: '二番目の段落です' } },
+    ],
+  });
+  assert.deepEqual(r.proposals.map(p => [p.finding_id, p.result]), [['E01', 'queued'], ['E02', 'rejected'], ['E03', 'queued']]);
+  assert.equal(reads, 1);
+});
+
+test('proposePatch: the decision:<id> keys of propose_decision_v2 are reserved, so a patch never replays or collides with a decision row', async () => {
+  const { w, base } = await patchFixture();
+  const legacy = async () => ({ created: true, proposal: { meta: { id: 'P-2026-12-11-x', status: 'pending', scope: 'global' }, file: '/p/P-2026-12-11-x.md' } });
+  await proposeDecisionV2(w.store, legacy as never, { slug: 'x', proposed_by: 'copy-review', body: 'b', kind: 'fact', source: 's', scope: 'global', evidence: [{ kind: 'proposal', ref: 'pt_1' }] });
+  await rejects(proposePatch(w.store, w.reader, { ...base, idempotency_key: 'decision:P-2026-12-11-x' }), 'SCHEMA_INVALID');
+  await rejects(proposePatch(w.store, w.reader, { ...base, idempotency_key: 'decision:P-2026-12-11-other' }), 'SCHEMA_INVALID');
+  assert.equal(proposalCount(w.store), 1);
+});

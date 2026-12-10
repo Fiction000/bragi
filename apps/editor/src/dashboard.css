@@ -446,11 +446,10 @@
   }
 }
 
-/* With a mouse on a wide screen the row's ⋯ waits faintly until the row is pointed at; on a phone or a touch screen it is
-   always there in full muted ink (4.5:1 on paper by day and by night). */
+/* The row's ⋯ is always in full muted ink (4.5:1 on paper by day and by night) and darkens when its row is pointed at. */
 @media (hover: hover) and (pointer: fine) and (min-width: 761px) {
-  .q-row .q-row-menu-trigger {
-    opacity: 0.45;
+  .q-row:is(:hover, :focus-within) .q-row-menu-trigger {
+    color: var(--ink);
   }
 }
 
@@ -2013,6 +2012,7 @@
 
   .q-row .q-menu-archive {
     display: flex;
+    align-items: center;
   }
 
   .q-row .q-row-menu {
@@ -2127,5 +2127,23 @@
 
   .ledger-filter button {
     min-height: 44px;
+  }
+}
+
+/* Phones: 絞り込みを戻す is a thumb target too. */
+@media (max-width: 760px), (pointer: coarse) {
+  .dash .dash-nomatch button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Phones: 範囲 and 種類 each put the word over a track that spans the width, so the two rows line up edge to edge. */
+@media (max-width: 640px) {
+  .ledger-filter {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    width: 100%;
   }
 }

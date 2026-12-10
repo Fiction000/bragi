@@ -140,7 +140,7 @@ test('21 開く opens the run in the existing editor under /r/<key>/, and 一覧
   await page.screenshot({ path: path.join(EVIDENCE, 'editor-390-after.png'), fullPage: false });
   await page.getByRole('button', { name: '編集メニュー' }).click();
   await expect(page.getByRole('menuitem', { name: '検索・置換' })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'この範囲をレビュー' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'この節を見てもらう' })).toBeVisible();
   // F12: the irreversible finish lives only in the masthead, never next to everyday menu items.
   await expect(page.locator('.mobile-editor-menu').getByText('直し終えた')).toHaveCount(0);
   await page.getByRole('menuitem', { name: '検索・置換' }).click();
@@ -459,7 +459,7 @@ test('shell: one tab frame with counts; two tabs and Settings in one obsidian ba
     await expect(menu.getByText('直し終えた')).toHaveCount(0);
     // The text is gone after finishing, so the tools that act on it are off too.
     await expect(menu.getByRole('menuitem', { name: '検索・置換', exact: true })).toBeDisabled();
-    await expect(menu.getByRole('menuitem', { name: 'この範囲をレビュー' })).toBeDisabled();
+    await expect(menu.getByRole('menuitem', { name: 'この節を見てもらう' })).toBeDisabled();
     await menu.getByRole('menuitem', { name: '一覧へ' }).click();
     await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   } finally {

@@ -272,7 +272,8 @@ export function ExamplesView({ examples, showRetired, titles, drafts, media, rel
   // The same search and scope filter as the rules tab, then the one way to add.
   const toolbar = <div className="examples-toolbar">
     <div className="ledger-tools" role="search">
-      {shown.length > 1 && <FindBox inputRef={findRef} value={find} onChange={setFind} label={t('example.find.label')} placeholder={t('example.find.placeholder')} />}
+      {/* Kept while a search is typed, so a search that retiring has left with nothing to find can still be cleared. */}
+      {(shown.length > 1 || Boolean(find)) && <FindBox inputRef={findRef} value={find} onChange={setFind} label={t('example.find.label')} placeholder={t('example.find.placeholder')} />}
       {filters.length > 2 && <FilterGroup<Filter> label={t('col.scope')} value={current} onChange={setFilter} options={filters.map(f => [f, f === 'all' ? t('example.filter.all') : t(`scope.${f}`)] as [Filter, string])} />}
       {narrowed && <p className="ledger-find-count figures" role="status">{t('ledger.find.count', { n: visible.length, total: shown.length })}</p>}
     </div>

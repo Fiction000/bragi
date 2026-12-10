@@ -4,6 +4,7 @@ import type { SelectionBookmark } from '@tiptap/pm/state';
 import { t } from './i18n';
 import { useFocusTrap } from './focus-trap';
 import { CloseIcon } from './close-icon';
+import { useMoreBelow } from './more-below';
 
 export type HeadingItem = {
   ordinal: number;
@@ -49,7 +50,6 @@ type HeadingJumpProps = {
 };
 
 export default function HeadingJump({ items, activeIndex, canReturn, onSelect, onReturn, onCancel }: HeadingJumpProps) {
-  const listRef = useRef<HTMLOListElement | null>(null);
   const findRef = useRef<HTMLInputElement | null>(null);
   const boxRef = useRef<HTMLElement | null>(null);
   const listId = useId();
@@ -60,6 +60,8 @@ export default function HeadingJump({ items, activeIndex, canReturn, onSelect, o
   const shown = needle ? items.filter(item => (item.text || t('headings.untitled')).toLowerCase().includes(needle)) : items;
   const [highlight, setHighlight] = useState(() => Math.min(Math.max(0, activeIndex), Math.max(0, items.length - 1)));
   const at = Math.min(highlight, Math.max(0, shown.length - 1));
+  // A long outline fades at its foot while more headings lie below.
+  const { ref: listRef, more, measure } = useMoreBelow<HTMLOListElement>([shown.length]);
 
   // Focus starts on the heading the caret is under (a button, so the article's own caret is left where it was); the first
   // character typed moves to the filter and narrows the list.
@@ -129,9 +131,9 @@ export default function HeadingJump({ items, activeIndex, canReturn, onSelect, o
             ref={findRef}
             type="search"
             role="combobox"
-            aria-expanded="true"
+            aria-expanded={shown.length > 0}
             aria-autocomplete="list"
-            aria-controls={listId}
+            aria-controls={shown.length > 0 ? listId : undefined}
             aria-activedescendant={shown.length ? `${listId}-${at}` : undefined}
             aria-label={t('headings.find')}
             placeholder={t('headings.find')}
@@ -152,7 +154,7 @@ export default function HeadingJump({ items, activeIndex, canReturn, onSelect, o
         ) : shown.length === 0 ? (
           <p className="heading-jump-empty" role="status">{t('headings.none')}</p>
         ) : (
-          <ol className="heading-jump-list" ref={listRef} id={listId} role="listbox" aria-label={t('headings.list')}>
+          <ol className={`heading-jump-list${more ? ' has-more' : ''}`} ref={listRef} onScroll={measure} id={listId} role="listbox" aria-label={t('headings.list')}>
             {shown.map((item, index) => (
               <li key={`${item.ordinal}-${item.pos}`} role="none">
                 <button

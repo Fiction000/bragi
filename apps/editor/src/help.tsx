@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { t, type MessageKey } from './i18n';
 import { CloseIcon } from './close-icon';
+import { useMoreBelow } from './more-below';
 import './help.css';
 
 type Key = { keys: string[]; label: MessageKey };
@@ -43,6 +44,8 @@ const KeyList = ({ items }: { items: Key[] }) => <dl className="help-key-list">{
 export function HelpDialog({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  // A short window or a phone: the sheet scrolls, and its foot fades while more lies below.
+  const { ref: body, more, measure } = useMoreBelow<HTMLDivElement>([]);
   const [returnTo] = useState(() => (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null));
   useEffect(() => {
     const d = ref.current;
@@ -56,17 +59,17 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
         <h2 id={titleId}>{t('help.title')}</h2>
         <button type="button" className="help-close" aria-label={t('action.close')} onClick={onClose}><CloseIcon /></button>
       </header>
-      <div className="help-body">
+      <div className={`help-body${more ? ' has-more' : ''}`} ref={body} onScroll={measure}>
         <section className="help-section help-flow" aria-labelledby={`${titleId}-flow`}>
           <h3 id={`${titleId}-flow`}>{t('help.flow')}</h3>
           <ol>{STEPS.map(step => <li key={step}>{t(step)}</li>)}</ol>
           <dl className="help-terms">{TERMS.map(([term, what]) => <div key={term}><dt>{t(term)}</dt><dd>{t(what)}</dd></div>)}</dl>
         </section>
-        <section className="help-section" aria-labelledby={`${titleId}-editor`}>
+        <section className="help-section help-editor" aria-labelledby={`${titleId}-editor`}>
           <h3 id={`${titleId}-editor`}>{t('help.editorKeys')}</h3>
           <KeyList items={EDITOR_KEYS} />
         </section>
-        <section className="help-section" aria-labelledby={`${titleId}-list`}>
+        <section className="help-section help-list" aria-labelledby={`${titleId}-list`}>
           <h3 id={`${titleId}-list`}>{t('help.listKeys')}</h3>
           <KeyList items={LIST_KEYS} />
         </section>

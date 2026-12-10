@@ -85,11 +85,16 @@ test.describe('the wordmark in the mastheads', () => {
       await page.locator('.q-row').first().click();
       await expect(page.locator('.ProseMirror')).toBeVisible();
       const back = page.getByRole('link', { name: 'Bragi 下書きへ戻る' });
-      await expect(back).toBeVisible();
-      if (size.width > 760) {
+      if (size.width <= 640) {
+        // R3-F11: a phone's ← already goes back to the list, so the B beside it is dropped and the title takes the room.
+        await expect(page.locator('header.top .masthead-back')).toBeVisible();
+        await expect(back).toBeHidden();
+      } else if (size.width > 760) {
+        await expect(back).toBeVisible();
         await oneWord(back, 18.5);
         await expect(back.locator('.masthead-brand-emblem')).toBeHidden();
       } else {
+        await expect(back).toBeVisible();
         // The narrow editor keeps the emblem alone; the name stays in the link.
         await expect(back.locator('.masthead-brand-emblem')).toBeVisible();
         await expect(back.locator('.brand-wordmark svg')).toBeHidden();

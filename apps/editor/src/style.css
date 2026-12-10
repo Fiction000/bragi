@@ -6,7 +6,7 @@
 }
 @media (max-width: 900px) {
   .app.has-expanded-mobile-sheet {
-    padding-bottom: calc(70dvh + var(--bragi-bottom-bar) + env(safe-area-inset-bottom));
+    padding-bottom: calc(78dvh + var(--bragi-bottom-bar) + env(safe-area-inset-bottom));
   }
 }
 
@@ -479,9 +479,30 @@ body {
 .switcher-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
   margin: 0 0 var(--space-4);
+}
+
+/* ⌘O is a key cap beside the title, not part of it; a phone or a touch screen has no key to name. */
+.switcher-kbd {
+  margin-right: auto;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-bottom-color: var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink-muted);
+  font: 11px/1.5 var(--font-mono);
+}
+
+@media (max-width: 640px), (hover: none), (pointer: coarse) {
+  .switcher-kbd {
+    display: none;
+  }
+
+  .switcher-head h2 {
+    margin-right: auto;
+  }
 }
 
 .switcher h2 {
@@ -538,6 +559,28 @@ body {
 .switcher small {
   font: var(--text-xs) var(--font-sans);
   color: var(--ink-muted);
+}
+
+/* The version on screen: a quiet brass word before its medium and version. */
+.switcher > button[aria-current="true"] {
+  cursor: default;
+}
+
+.switcher-current {
+  margin-right: var(--space-2);
+  padding: 1px 6px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  color: var(--accent-text);
+  font: 500 var(--text-xs)/1.5 var(--font-sans);
+}
+
+.switcher-none {
+  margin: 0;
+  padding: var(--space-3) 2px 0;
+  border-top: 1px solid var(--border);
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.6 var(--font-sans);
 }
 
 .empty {
@@ -646,17 +689,26 @@ body {
 
 .search-replace-backdrop {
   z-index: 20;
+  /* Its own offset: the sheet and the gap above it always fit the window. */
+  padding: clamp(24px, 8vh, 72px) 16px;
 }
 
+/* A column whose head, fields and actions stay put; only the list of hits scrolls, so 置換 and 元に戻す are always in sight. */
 .search-replace {
+  display: flex;
+  flex-direction: column;
   width: min(720px, calc(100vw - 32px));
-  max-height: 86vh;
-  overflow: auto;
+  max-height: min(82dvh, calc(100dvh - 144px));
+  overflow: hidden;
   padding: var(--space-4) var(--space-5) var(--space-5);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-md);
+}
+
+.search-replace > * {
+  flex: none;
 }
 
 .search-replace > header,
@@ -760,7 +812,7 @@ body {
 }
 
 .search-error {
-  color: var(--accent);
+  color: var(--danger);
 }
 
 .search-count {
@@ -771,9 +823,13 @@ body {
   font: var(--text-xs)/1.5 var(--font-sans);
 }
 
-.search-hits {
+.search-replace > .search-hits {
+  flex: 1 1 auto;
+  min-height: 0;
   margin: 0;
   padding-left: 28px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border-strong);
 }
 
 .search-hits li {
@@ -781,7 +837,60 @@ body {
   padding: var(--space-2) 0;
 }
 
-.search-hits li > label {
+.search-hits li:first-child {
+  border-top: 0;
+}
+
+/* A hit: its checkbox and words, then a quiet way to see it in the text without replacing anything. */
+.search-hit {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.search-hit > label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.search-show {
+  flex: none;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.search-show:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.search-show:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+/* An empty replacement deletes: each hit says so, and the action is outlined in the danger colour instead of solid ink. */
+.search-delete-cue {
+  color: var(--danger);
+}
+
+.search-replace > footer .search-delete:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.search-replace > footer .search-delete:hover:not(:disabled) {
+  background: var(--sunken);
+}
+
+.search-hit > label {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
@@ -846,7 +955,7 @@ body {
 
   .search-replace {
     width: 100%;
-    max-height: 70dvh;
+    max-height: 78dvh;
     padding: var(--space-5) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom));
     border: 0;
     border-top: 1px solid var(--border);
@@ -870,9 +979,9 @@ body {
     display: none;
   }
 
-  .search-hits {
-    max-height: 26vh;
-    overflow: auto;
+  .search-show {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .suggestion-list {
@@ -1120,8 +1229,8 @@ body {
   }
 
   .search-replace:not(.is-collapsed) {
-    max-height: 70dvh;
-    overflow: auto;
+    max-height: 78dvh;
+    overflow: hidden;
   }
 
   .search-replace:not(.is-collapsed) .search-sheet-peek {

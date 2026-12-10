@@ -392,7 +392,7 @@ test.describe('the editor', () => {
     await sheet.getByRole('button', { name: /展開/ }).click();
     await expect(input).toBeVisible();
     await input.fill('存在しない言葉');
-    const replace = sheet.getByRole('button', { name: /選択した 0 件を置換/ });
+    const replace = sheet.getByRole('button', { name: /選択した 0 件を(置換|削除)/ });
     await expect(replace).toBeDisabled();
     expect(await contrastOf(replace)).toBeGreaterThanOrEqual(4.5);
     await shot(page, 'editor-search-390-light.png');
@@ -400,7 +400,7 @@ test.describe('the editor', () => {
     await dark.getByRole('button', { name: '編集メニュー' }).click();
     await dark.getByRole('menuitem', { name: '検索・置換', exact: true }).click();
     await dark.locator('.search-replace').getByLabel('検索語', { exact: true }).fill('存在しない言葉');
-    expect(await contrastOf(dark.locator('.search-replace').getByRole('button', { name: /選択した 0 件を置換/ }))).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastOf(dark.locator('.search-replace').getByRole('button', { name: /選択した 0 件を(置換|削除)/ }))).toBeGreaterThanOrEqual(4.5);
     await shot(dark, 'editor-search-390-dark.png');
   });
 

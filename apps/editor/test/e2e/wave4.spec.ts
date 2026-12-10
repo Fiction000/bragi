@@ -2,8 +2,12 @@
 // what the ⋯ menu opened, help fits on one desktop screen, the switcher marks the open version, the phone bar names its
 // judgments, the ledger's filters stack evenly on a phone, and the last small targets and faint ⋯ are fixed.
 import { test, expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
+// @ts-expect-error shared plain .mjs fixture
+import { stopServer } from '../fixtures/stop-server.mjs';
 import { openLibrary, ARTICLE, type Library } from './wave3-fixture.ts';
 
 const QA = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results/wave4');
@@ -13,7 +17,30 @@ type Width = keyof typeof VIEWPORTS;
 let lib: Library;
 const contexts: BrowserContext[] = [];
 test.beforeEach(async () => { lib = await openLibrary(); });
-test.afterEach(async () => { for (const c of contexts.splice(0)) await c.close(); await lib.close(); });
+let plain: { server: ChildProcess; home: string } | null = null;
+test.afterEach(async () => {
+  for (const c of contexts.splice(0)) await c.close();
+  await lib.close();
+  if (plain) { await stopServer(plain.server); await rm(plain.home, { recursive: true, force: true }); plain = null; }
+});
+
+/** A plain folder of Markdown drafts served as the desktop app serves it: its rows carry a ⋯ menu on every width. */
+const openPlain = async () => {
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'wle-wave4-plain-')));
+  const vault = path.join(home, 'Vault');
+  await mkdir(path.join(vault, '.bragi', 'ledger'), { recursive: true });
+  await mkdir(path.join(vault, 'Blog'), { recursive: true });
+  for (let i = 1; i <= 3; i++) await writeFile(path.join(vault, `Blog/draft-${i}.md`), `# 下書き ${i}\n\n本文 ${i}。\n`);
+  await writeFile(path.join(home, 'bragi.config.json'), JSON.stringify({ layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', scope: { kind: 'obsidian', folders: ['Blog'] } }));
+  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config'), TMPDIR: home, BRAGI_CONFIG: path.join(home, 'bragi.config.json') };
+  const server = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  plain = { server, home };
+  let out = '';
+  return new Promise<string>((resolve, reject) => {
+    server.stdout!.on('data', chunk => { out += String(chunk); const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(out); if (m) resolve(m[1]); });
+    server.on('exit', code => reject(new Error(`server exited ${code}`)));
+  });
+};
 
 const open = async (browser: Browser, url: string, width: Width = 1440, colorScheme: 'light' | 'dark' = 'light') => {
   const context = await browser.newContext({ viewport: VIEWPORTS[width], locale: 'ja-JP', colorScheme });
@@ -95,7 +122,7 @@ test.describe('search and replace', () => {
     const action = sheet.locator('footer button').first();
     await expect(action).toHaveText('選択した 1 件を削除');
     await expect(action).not.toHaveClass(/btn-primary/);
-    await expect(action).toHaveClass(/btn-danger/);
+    await expect(action).toHaveClass(/search-delete/);
     expect(await contrastOf(sheet.locator('.search-delete-cue'))).toBeGreaterThanOrEqual(4.5);
     expect(await contrastOf(action)).toBeGreaterThanOrEqual(4.5);
     await shot(page, 'search-delete-1440-light.png');
@@ -230,7 +257,9 @@ test.describe('the editor bar and margins', () => {
   test('R3-F5 on a phone the judgments chip names itself 判断 n, 44px tall, overlapping nothing', async ({ browser }) => {
     const page = await openEditor(browser, 390);
     const chip = page.getByTestId('judgments-chip');
-    await expect(chip).toHaveText(/^判断 \d+$/);
+    // The short word is drawn after the book; the long label is set aside.
+    await expect(chip.locator('.judgments-chip-label')).toBeHidden();
+    expect(await chip.evaluate(el => getComputedStyle(el, '::after').content)).toMatch(/^"判断 \d+"$/);
     const box = await rect(chip);
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.x + box.width).toBeLessThanOrEqual(390);
@@ -339,18 +368,21 @@ test.describe('the list and the ledger', () => {
   });
 
   test('R3-B4 on a desktop the row ⋯ reads at 4.5:1 at rest, by day and by night', async ({ browser }) => {
+    const origin = await openPlain();
     for (const scheme of ['light', 'dark'] as const) {
-      const page = await open(browser, `${lib.origin}/#/all`, 1440, scheme);
+      const page = await open(browser, `${origin}/#/all`, 1440, scheme);
       await expect(page.locator('.q-row').first()).toBeVisible();
       await page.mouse.move(0, 0);
       const trigger = page.locator('.q-row-menu-trigger').first();
+      await expect(trigger).toBeVisible();
       expect(await contrastOf(trigger), `⋯ ${scheme}`).toBeGreaterThanOrEqual(4.5);
       await shot(page, `dash-all-1440-${scheme}.png`);
     }
   });
 
   test('an Escape that closes help over an open row menu leaves the menu open', async ({ browser }) => {
-    const page = await open(browser, `${lib.origin}/#/all`);
+    const origin = await openPlain();
+    const page = await open(browser, `${origin}/#/all`);
     await page.locator('.q-row').first().hover();
     await page.locator('.q-row-menu-trigger').first().click();
     await expect(page.locator('.row-menu-list')).toBeVisible();

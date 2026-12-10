@@ -6,7 +6,8 @@ import { cp, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { cliError, EXIT_CODES, runCli, type CliIo } from '../src/cli-commands.ts';
+import { cliError, commandWords, EXIT_CODES, runCli, type CliIo } from '../src/cli-commands.ts';
+import { mcpTokenPath } from '../src/cli-store.ts';
 import {
   createDecision, encodeRunKey, generateDocId, normalizeSearchText, openStore, pathKeyFor, sha256Hex, sourceIdFor, SourceError, upsertWebhookEndpoint,
   workspaceKeyFor, type Store,
@@ -40,11 +41,12 @@ async function ws(t: { after: (fn: () => void) => void }) {
     return doc_id;
   };
   const common = ['--store-dir', stateDir, '--workspace-root', vault, '--drafts-root', drafts];
-  const cli = async (argv: string[], opts: { tty?: boolean; answer?: string | null; env?: Record<string, string> } = {}) => {
+  const cli = async (argv: string[], opts: { tty?: boolean; answer?: string | null; env?: Record<string, string>; whileAsking?: () => unknown } = {}) => {
     let out = '', err = '', asked = 0;
     const io: CliIo = {
       stdout: { write: (c: string) => { out += c; } }, stderr: { write: (c: string) => { err += c; } }, env: opts.env ?? {}, isTTY: opts.tty ?? false,
-      readLine: async () => { asked++; return opts.answer ?? null; },
+      // whileAsking: what another process does while the person reads the prompt.
+      readLine: async () => { asked++; await opts.whileAsking?.(); return opts.answer ?? null; },
     };
     const code = await runCli(argv, io);
     return { code, out, err, asked, json: () => JSON.parse(out) };
@@ -333,4 +335,48 @@ test('bragi as a process: stdout is exactly one JSON value, messages go to stder
     e.code === 2 && e.stderr.startsWith('usage: bragi context <draft> | bragi list |'));
   const legacy = await run(process.execPath, ['src/bragi.ts', 'list', '--drafts-root', w.drafts], { env });
   assert.match(legacy.stdout, /deciding-sample/);
+});
+
+test('patch apply: what changes while the person reads the prompt is checked again after "y"; nothing is written and the proposal keeps its state', async t => {
+  const w = await withEssay(t);
+  const file = path.join(w.vault, 'essay.md');
+  const id = (await propose(w, 'surprisingly quiet', 'quiet')).json().proposal_id;
+  const rejectMeanwhile = () => w.store.db.prepare(`UPDATE state.proposals SET status = 'rejected', resolved_by = 'author', resolved_at = ? WHERE proposal_id = ?`).run(NOW, id);
+  const rejected = await w.cli(['patch', 'apply', id, '--json', ...w.common], { tty: true, answer: 'y', whileAsking: rejectMeanwhile });
+  assert.deepEqual([rejected.code, rejected.json().error.code, rejected.asked], [4, 'STALE_BASE_HASH', 1]);
+  assert.deepEqual([await readFile(file, 'utf8'), proposalStatus(w.store, id)], [ESSAY, 'rejected']);
+
+  const docId = await w.add('later.md', ESSAY, { run: 'later-run' });
+  const hash = (await w.cli(['docs', 'read', docId, '--json', ...w.common])).json().base_hash;
+  const p = await w.cli(['patch', 'propose', docId, '--base-hash', hash, '--before', 'surprisingly quiet', '--after', 'quiet', '--rationale', 'r', '--agent', 'a', '--category', 'auto', '--json', ...w.common]);
+  const editorOpens = async () => {
+    const dir = path.join(w.drafts, 'later-run', '05_final', 'editor', 'text');
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'nat-final.md'), ESSAY.replace('night', 'evening'));
+  };
+  const held = await w.cli(['patch', 'apply', p.json().proposal_id, '--json', ...w.common], { tty: true, answer: 'y', whileAsking: editorOpens });
+  assert.deepEqual([held.code, held.json().error.code, held.asked], [4, 'STALE_BASE_HASH', 1]);
+  assert.deepEqual([await readFile(path.join(w.vault, 'later.md'), 'utf8'), proposalStatus(w.store, p.json().proposal_id)], [ESSAY, 'pending']);
+});
+
+test('small refusals: --section "" is a missing section, an empty BRAGI_* variable is unset, and a command option before the command words is read as one', async t => {
+  const w = await ws(t);
+  const a = await w.add('river.md', '# River\n\nWater.\n');
+  const empty = await w.cli(['docs', 'read', a, '--section', '', ...w.common]);
+  assert.deepEqual([empty.code, empty.out], [3, ''], 'never the raw text');
+
+  const cwd = process.cwd();
+  process.chdir(w.stateDir);
+  try {
+    // An empty BRAGI_STORE_DIR used to resolve to the current folder, which here holds this workspace's store.
+    const r = await w.cli(['docs', 'list', '--json'], { env: { BRAGI_STORE_DIR: '', BRAGI_WORKSPACE_KEY: '', BRAGI_WORKSPACE_ROOT: w.vault } });
+    assert.deepEqual([r.code, r.json().error?.code], [7, 'WORKSPACE_MISSING']);
+  } finally { process.chdir(cwd); }
+  assert.equal(path.basename(mcpTokenPath(undefined, { BRAGI_MCP_TOKEN_PATH: '' })), 'token');
+  assert.notEqual(mcpTokenPath(undefined, { BRAGI_MCP_TOKEN_PATH: '' }), path.resolve(''));
+
+  assert.deepEqual(commandWords(['--query', 'River', '--limit', '5', 'docs', 'list']), ['docs', 'list']);
+  assert.deepEqual(commandWords(['--base-hash', 'h', 'patch', 'propose', 'doc_1']), ['patch', 'propose']);
+  const before = await w.cli(['--query', 'River', 'docs', 'list', '--json', ...w.common]);
+  assert.deepEqual([before.code, before.json().total_estimate], [0, 1]);
 });

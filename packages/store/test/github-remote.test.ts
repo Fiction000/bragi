@@ -30,7 +30,9 @@ test('createOrUpdatePr: main, master, an empty or blank branch, one starting wit
   for (const branch of ['main', 'master', '', '  ', '-bad', '--force', ' feature']) {
     await assert.rejects(createOrUpdatePr({ ...PR, branch, execGh: gh.exec }), isSource('DIALECT_VIOLATION'), branch);
   }
-  await assert.rejects(createOrUpdatePr({ ...PR, base: '-x', execGh: gh.exec }), isSource('DIALECT_VIOLATION'));
+  for (const base of ['-x', '', ' main', 'main ', 'ma in', 'main\n', 'ma\tin', 'ma\u0000in']) {
+    await assert.rejects(createOrUpdatePr({ ...PR, base, execGh: gh.exec }), isSource('DIALECT_VIOLATION'), JSON.stringify(base));
+  }
   await assert.rejects(createOrUpdatePr({ ...PR, title: '  ', execGh: gh.exec }), isSource('DIALECT_VIOLATION'));
   assert.equal(gh.calls.length, 0);
 });
@@ -140,4 +142,29 @@ test('sync_state: upsert records what is given, keeps what is left out, clears w
   assert.deepEqual(getSyncState(store, docId), second);
   assert.throws(() => upsertSyncState(store, { doc_id: docId, ci_state: 'green' as 'success' }), (e: unknown) => e instanceof BragiToolError && e.code === 'SCHEMA_INVALID');
   assert.throws(() => upsertSyncState(store, { doc_id: 'doc_missing' }), (e: unknown) => e instanceof BragiToolError && e.code === 'UNKNOWN_DOC');
+});
+
+test('sync_state: the read, merge and write run in one IMMEDIATE transaction, so another connection\'s field survives', async t => {
+  const { store, docId } = await storeWithDoc(t);
+  const other = openStore({ stateDir: store.paths.stateDir, workspaceKey: store.workspaceKey });
+  t.after(() => other.close());
+  // Every statement upsertSyncState runs on sync_state must run inside a transaction.
+  const seen: boolean[] = [];
+  const db = store.db;
+  const spy = new Proxy(store, { get: (target, key) => key !== 'db' ? Reflect.get(target, key) : new Proxy(db, {
+    get: (d, k) => k !== 'prepare' ? Reflect.get(d, k, d) : (sql: string) => {
+      const stmt = d.prepare(sql);
+      if (!/sync_state/.test(sql)) return stmt;
+      return new Proxy(stmt, { get: (st, m) => {
+        const v = Reflect.get(st, m, st);
+        return typeof v === 'function' ? (...args: unknown[]) => { seen.push(d.isTransaction); return (v as (...a: unknown[]) => unknown).apply(st, args); } : v;
+      } });
+    },
+  }) });
+  upsertSyncState(other, { doc_id: docId, ci_state: 'failure' });
+  upsertSyncState(spy as Store, { doc_id: docId, remote_pr_state: 'merged' });
+  assert.ok(seen.length >= 2 && seen.every(Boolean), `inside a transaction: ${JSON.stringify(seen)}`);
+  assert.equal(store.db.isTransaction, false, 'committed');
+  const s = getSyncState(other, docId)!;
+  assert.deepEqual([s.ci_state, s.remote_pr_state], ['failure', 'merged']);
 });

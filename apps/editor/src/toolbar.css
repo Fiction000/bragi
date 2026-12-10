@@ -37,6 +37,13 @@
   transition-property: none;
 }
 
+.writer-selection-tools button[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  /* Brass drawn toward the bar's own ink: light brass on the dark bar, dark brass on the light one (3:1 or more on both). */
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--bar-brass) 50%, currentColor);
+  font-weight: 700;
+}
+
 .writer-selection-tools button:disabled {
   opacity: 0.45;
 }
@@ -109,9 +116,11 @@
   position: fixed;
   z-index: 14;
   transform: translate(-50%, -100%);
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto;
   align-items: end;
   gap: var(--space-2);
+  max-width: calc(100vw - 16px);
   background: var(--paper);
   border: 1px solid var(--border);
   padding: var(--space-3);
@@ -133,12 +142,24 @@
   font: var(--text-sm) var(--font-sans);
 }
 
+.writer-link-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* A bad address is said on its own row inside the popover, in the danger ink, and marks the field it is about. */
 .writer-link-popover p {
-  position: absolute;
-  top: 100%;
-  margin: 2px 0;
-  color: var(--accent);
-  font-size: var(--text-xs);
+  grid-column: 1 / -1;
+  width: 0;
+  min-width: 100%;
+  margin: 0;
+  color: var(--danger);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.writer-link-popover input[aria-invalid="true"] {
+  border-color: var(--danger);
 }
 
 .writer-link-popover button {
@@ -159,7 +180,13 @@
   white-space: pre;
   overflow: auto;
   max-width: 100%;
-  background: var(--paper-muted);
+  /* A line that runs past the edge leaves a soft shadow on that edge; the covers scroll with the text and hide it at either end. */
+  background:
+    linear-gradient(to right, var(--sunken) 30%, transparent) left / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--sunken) 30%, transparent) right / 24px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--scrim), transparent) left / 10px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--scrim), transparent) right / 10px 100% no-repeat scroll,
+    var(--sunken);
   padding: 34px var(--space-4) var(--space-4);
   font: var(--text-sm)/1.65 var(--font-mono);
 }
@@ -259,17 +286,19 @@
   }
 
   /* Off reads in the muted ink, never faded below it; on sits on a sunken tile over a brass rule. */
-  .writer-mobile-toolbar button:disabled {
-    color: var(--ink-muted);
-    opacity: 1;
-    cursor: not-allowed;
-  }
-
-  .writer-mobile-toolbar button[aria-pressed="true"] {
+  .writer-mobile-toolbar button[aria-pressed="true"],
+  .writer-mobile-toolbar button[aria-expanded="true"] {
     background: var(--sunken);
     box-shadow: inset 0 -2px 0 var(--accent-mark);
     color: var(--ink);
     font-weight: 700;
+  }
+
+  /* After the pressed rule, so a button that cannot be pressed never keeps the pressed ink. */
+  .writer-mobile-toolbar button:disabled {
+    color: var(--ink-muted);
+    opacity: 1;
+    cursor: not-allowed;
   }
 
   .writer-insert-menu.mobile {
@@ -291,6 +320,7 @@
     min-height: 48px;
   }
 
+  /* Two rows on a phone: the address across the full width, then its actions; a bad address adds a third row. */
   .writer-link-popover.mobile {
     position: fixed;
     z-index: 31;
@@ -299,20 +329,24 @@
     bottom: calc(56px + var(--writer-keyboard-inset, 0px) + env(safe-area-inset-bottom));
     transform: none;
     display: flex;
-    align-items: end;
-    gap: var(--space-1);
-    padding: var(--space-3) var(--space-2);
-  }
-
-  .writer-link-popover.mobile label {
-    flex: 1;
-    min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+    max-width: none;
+    padding: var(--space-3);
+    border-width: 1px 0;
   }
 
   .writer-link-popover.mobile input {
     width: 100%;
     min-width: 0;
+    height: 44px;
   }
+
+  .writer-link-popover.mobile .writer-link-actions {
+    justify-content: flex-end;
+  }
+
 
   .writer-link-popover.mobile button {
     min-width: 44px;

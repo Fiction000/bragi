@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { validateLinkUrl } from './link-url.mjs';
 import { canMutateAt } from './mutation-guard.mjs';
@@ -38,6 +38,8 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState('');
   const [badUrl, setBadUrl] = useState(false);
+  const errId = useId();
+  const [, setMarks] = useState('');
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const [selectionAnchor, setSelectionAnchor] = useState({
     anchorX: 0,
@@ -216,6 +218,9 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     let alive = true;
     const syncUpdate = () => { if (alive) updatePosition(); };
     const throttledUpdate = () => { if (alive) schedulePositionUpdate(); };
+    // B or I at a bare caret changes only the stored marks, which move nothing on screen: re-render when a mark flips.
+    const syncMarks = () => { if (alive && !editor.isDestroyed) setMarks(`${+editor.isActive('bold')}${+editor.isActive('italic')}${+editor.isActive('link')}`); };
+    editor.on('transaction', syncMarks);
     editor.on('selectionUpdate', syncUpdate);
     editor.on('transaction', throttledUpdate);
     editor.on('update', throttledUpdate);
@@ -228,6 +233,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     updatePosition();
     return () => {
       alive = false;
+      editor.off('transaction', syncMarks);
       editor.off('selectionUpdate', syncUpdate);
       editor.off('transaction', throttledUpdate);
       editor.off('update', throttledUpdate);
@@ -250,7 +256,10 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
   useEffect(() => {
     const dom = editor.view.dom;
     // A kept block's raw text sits inside the editor's element but is a plain field: the formatting tools do not reach it.
-    const inKept = (node: EventTarget | Node | null) => node instanceof Element && !!node.closest('.protected-block');
+    const inKept = (node: EventTarget | Node | null) => {
+      const element = node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
+      return !!element?.closest('.protected-block');
+    };
     const focus = () => setFocused(true);
     const focusIn = (event: FocusEvent) => setFocused(!inKept(event.target));
     const blur = () => requestAnimationFrame(() => {
@@ -332,7 +341,8 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
 
   useEffect(() => {
     if (!menu) return;
-    const frame = requestAnimationFrame(() => menuRef.current?.focus());
+    // The active item takes focus (the menu itself only when no item can), so a tap never rings the whole sheet.
+    const frame = requestAnimationFrame(() => (menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"][tabindex="0"]:not(:disabled)') ?? menuRef.current)?.focus());
     return () => cancelAnimationFrame(frame);
   }, [menu]);
 
@@ -362,6 +372,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     if (!canMutateAt(editor, range.from, range.to)) return;
     rangeRef.current = range; setLinkOpen(false); setActive(0); setMenu(true);
   };
+  const closeMenu = () => { setMenu(false); rangeRef.current = null; if (editor.isEditable) editor.commands.focus(); };
   const insert = (index: number) => {
     const range = rangeRef.current;
     if (!range || !canMutateAt(editor, range.from, range.to)) return;
@@ -430,7 +441,7 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       {insertItems.map((item, index) => <button type="button" role="menuitem" key={item.id} autoFocus={index === active} tabIndex={index === active ? 0 : -1} disabled={!rangeCanMutate(rangeRef.current)} aria-label={t(item.label)} className={index === active ? 'active' : ''} onFocus={() => setActive(index)} onClick={() => insert(index)}>{t(item.label)}</button>)}
     </div>}
     {mobile && focused && !suspended && <div className="writer-mobile-toolbar" role="toolbar" aria-label={t('toolbar.edit')} onPointerDown={event => event.preventDefault()}>
-      <button type="button" aria-label={t('toolbar.insert')} disabled={!canFormat} onClick={openMenu}>{t('icon.plus')}</button>
+      <button type="button" aria-label={t('toolbar.insert')} aria-expanded={menu} disabled={!canFormat && !menu} onClick={menu ? closeMenu : openMenu}>{t('icon.plus')}</button>
       <button type="button" aria-label={t('toolbar.bold')} aria-pressed={editor.isActive('bold')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
       <button type="button" aria-label={t('toolbar.italic')} aria-pressed={editor.isActive('italic')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
       <button type="button" aria-label={t('toolbar.link')} disabled={!canEditLink} onClick={openLink}>{t('toolbar.link')}</button>
@@ -442,18 +453,20 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
       {tableItems.map(({ command, label }) => <button type="button" key={command} data-table-action={command} disabled={!canFormat || !editor.can()[command]()} onMouseDown={event => event.preventDefault()} onClick={() => mutateSelection(() => editor.chain().focus()[command]().run())}>{t(label)}</button>)}
     </div>}
     {linkOpen && <div ref={popoverRef} className={`writer-link-popover${mobile ? ' mobile' : ''}`} role="dialog" aria-label={t('toolbar.link')} style={mobile ? undefined : { left: position.left, top: position.top + 8 }}>
-      <label>URL<input autoFocus value={url} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') { event.preventDefault(); closeLink(); } }} /></label>
-      {badUrl && <p role="alert">{t('toolbar.badUrl')}</p>}
-      <button type="button" onClick={() => { if (validateLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer'); else setBadUrl(true); }}>{t('action.open')}</button>
-      <button type="button" disabled={!hasLink || !rangeCanMutate(rangeRef.current)} onClick={() => {
-        const range = rangeRef.current;
-        if (!range || !canMutateAt(editor, range.from, range.to)) return;
-        editor.commands.setTextSelection(range);
-        if (!canMutateAt(editor, range.from, range.to)) return;
-        editor.chain().focus().unsetLink().run(); setLinkOpen(false); rangeRef.current = null;
-      }}>{t('toolbar.unlink')}</button>
-      <button type="button" disabled={!rangeCanMutate(rangeRef.current)} onClick={applyLink}>{t('action.save')}</button>
-      {mobile && <button type="button" className="writer-link-close" aria-label={t('action.close')} onClick={closeLink}><CloseIcon /></button>}
+      <label>URL<input autoFocus value={url} aria-invalid={badUrl || undefined} aria-describedby={badUrl ? errId : undefined} onChange={event => { setUrl(event.target.value); setBadUrl(false); }} onKeyDown={event => { if (isImeComposing(event)) return; if (event.key === 'Enter') applyLink(); if (event.key === 'Escape') { event.preventDefault(); closeLink(); } }} /></label>
+      <div className="writer-link-actions">
+        <button type="button" onClick={() => { if (validateLinkUrl(url)) window.open(url, '_blank', 'noopener,noreferrer'); else setBadUrl(true); }}>{t('action.open')}</button>
+        <button type="button" disabled={!hasLink || !rangeCanMutate(rangeRef.current)} onClick={() => {
+          const range = rangeRef.current;
+          if (!range || !canMutateAt(editor, range.from, range.to)) return;
+          editor.commands.setTextSelection(range);
+          if (!canMutateAt(editor, range.from, range.to)) return;
+          editor.chain().focus().unsetLink().run(); setLinkOpen(false); rangeRef.current = null;
+        }}>{t('toolbar.unlink')}</button>
+        <button type="button" disabled={!rangeCanMutate(rangeRef.current)} onClick={applyLink}>{t('action.save')}</button>
+        {mobile && <button type="button" className="writer-link-close" aria-label={t('action.close')} onClick={closeLink}><CloseIcon /></button>}
+      </div>
+      {badUrl && <p id={errId} role="alert">{t('toolbar.badUrl')}</p>}
     </div>}
   </>;
 }

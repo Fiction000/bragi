@@ -266,12 +266,13 @@ export function AskCard({ session, apiBase, layout, style, targetChanged, canReq
         onKeyDown={event => { if (event.key === 'Enter' && (composing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />
       <button type="submit" className="btn-secondary" disabled={waiting || !session.input.trim()}>{t('ask.submit')}</button>
     </label>
-    <div className="ask-actions">
+    {(turns.length > 0 || scope.kind === 'selection' || scope.kind === 'image') && <div className="ask-actions">
       {last?.status === 'failed' && <button type="button" className="btn-secondary" onClick={onRetry}>{t('ask.retry')}</button>}
       {answers.length > 0 && <button type="button" className="btn-quiet" onClick={copyAnswer}>{t('ask.copy')}</button>}
       {(scope.kind === 'selection' || scope.kind === 'image') && <button type="button" className="btn-quiet" disabled={!canRequest || waiting} onClick={onToRequest}>{t('ask.toRequest')}</button>}
-      <button type="button" className="btn-quiet ask-dismiss" onClick={onClose}>{t('ask.close')}</button>
+      {/* Before any answer the header × is the one way out; the footer close joins it once there is something to read. */}
+      {turns.length > 0 && <button type="button" className="btn-quiet ask-dismiss" onClick={onClose}>{t('ask.close')}</button>}
       {copy && <span className="ask-copy-status" role="status">{t(copy === 'copied' ? 'ask.copied' : 'ask.copyFailed')}</span>}
-    </div>
+    </div>}
   </form>;
 }

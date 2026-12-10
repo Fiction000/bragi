@@ -1571,6 +1571,11 @@
   pointer-events: none;
 }
 
+/* Once the field has the caret, the key that brings the caret there has said its piece. */
+.dash-find:focus-within .dash-find-key {
+  visibility: hidden;
+}
+
 .dash-folder {
   position: relative;
   display: flex;

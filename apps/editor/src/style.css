@@ -1374,6 +1374,54 @@ span.doc-title {
   }
 }
 
+/* A phone: the fields and options sit close together (each still a 44px target) and the four options take two columns, so
+   the hits keep the room. A single hit has no bulk toggle, so its empty row takes no room and draws no rule. */
+@media (max-width: 760px) {
+  .search-replace:not(.is-collapsed) {
+    padding-top: 0;
+    padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
+  }
+
+  .search-replace:not(.is-collapsed) .search-sheet-peek {
+    margin-bottom: var(--space-2);
+  }
+
+  .search-replace > label {
+    margin: var(--space-1) 0;
+  }
+
+  .search-options {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 var(--space-3);
+    margin: 0 0 var(--space-1);
+  }
+
+  .search-replace > .search-hits {
+    min-height: 140px;
+  }
+
+  .search-replace > footer {
+    margin-top: var(--space-2);
+  }
+
+  .search-count-row:not(:has(.search-bulk-toggle)) {
+    min-height: 0;
+    border-top: 0;
+  }
+}
+
+/* A short phone (an iPhone SE is 667px): the open sheet may rise higher, so the hits are not squeezed out. */
+@media (max-width: 760px) and (max-height: 740px) {
+  .search-replace:not(.is-collapsed) {
+    max-height: min(92dvh, calc(100dvh - 48px));
+  }
+
+  .app.has-expanded-mobile-sheet {
+    padding-bottom: calc(92dvh + env(safe-area-inset-bottom));
+  }
+}
+
 
 /* Phones and narrow tablets: the reason-note pen is a 44px target in a right gutter of its own, so it never sits over the text;
    a pen that is not showing takes no taps. The column (684px) and a pen on each side (2 × 48px) need 780px, so the gutter

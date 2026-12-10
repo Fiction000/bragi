@@ -1,5 +1,5 @@
 // Whole-article raw Markdown (Source) editor: quiet monospace surface with IME-safe editing and front matter validation.
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { t } from './i18n';
 import type { SourceValidationError } from './source-mode.mjs';
 import './source-view.css';
@@ -40,6 +40,7 @@ export default function SourceView({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composingRef = useRef(false);
   const message = errorText(error, schemaError);
+  const errorId = useId();
 
   useEffect(() => {
     textareaRef.current?.focus({ preventScroll: true });
@@ -73,13 +74,14 @@ export default function SourceView({
         <button type="button" className="btn-secondary source-back" onClick={onBack}>{t('source.back')}</button>
       </div>
     </div>
-    {message && <p className="source-error" role="alert" data-testid="source-error">{message}</p>}
+    {message && <p id={errorId} className="source-error" role="alert" data-testid="source-error">{message}</p>}
     <textarea
       ref={textareaRef}
       className="source-textarea"
       data-testid="source-textarea"
       aria-label={t('source.aria')}
       aria-invalid={Boolean(message) || undefined}
+      aria-describedby={message ? errorId : undefined}
       value={value}
       readOnly={readonly}
       spellCheck={false}

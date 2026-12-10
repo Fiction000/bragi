@@ -241,6 +241,11 @@
     padding: 0 var(--space-1);
   }
 
+  /* An image notice clears the toolbar while the toolbar is up. */
+  .app:has(.writer-mobile-toolbar) .writer-image-status {
+    bottom: calc(56px + var(--space-4) + var(--writer-keyboard-inset, 0px) + env(safe-area-inset-bottom));
+  }
+
   .writer-mobile-toolbar button {
     flex: 1;
     min-width: 44px;
@@ -366,7 +371,7 @@
   position: fixed;
   left: var(--space-4);
   right: var(--space-4);
-  bottom: var(--space-4);
+  bottom: calc(var(--space-4) + var(--writer-keyboard-inset, 0px) + env(safe-area-inset-bottom));
   z-index: 40;
   display: flex;
   width: fit-content;

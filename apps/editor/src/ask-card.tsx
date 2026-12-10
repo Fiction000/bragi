@@ -260,7 +260,7 @@ export function AskCard({ session, apiBase, layout, style, targetChanged, canReq
     {unseen && <p className="ask-note" data-testid="ask-image-unseen">{t('ask.imageUnseen')}</p>}
     <label className="ask-input">
       <span className="ask-visually-hidden">{turns.length ? t('ask.followUp') : t('ask.label')}</span>
-      <input ref={inputRef} autoFocus aria-label={turns.length ? t('ask.followUp') : t('ask.label')} value={session.input} disabled={waiting} placeholder={turns.length ? t('ask.followUp') : t('ask.placeholder')}
+      <input ref={inputRef} autoFocus aria-label={turns.length ? t('ask.followUp') : t('ask.label')} value={session.input} disabled={waiting} placeholder={turns.length ? t('ask.followUp') : t(scope.kind === 'article' ? 'ask.placeholder.article' : scope.kind === 'image' ? 'ask.placeholder.image' : 'ask.placeholder')}
         onChange={event => onInput(event.target.value)}
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { setTimeout(() => { composing.current = false; }, 50); }}
         onKeyDown={event => { if (event.key === 'Enter' && (composing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }} />

@@ -122,14 +122,18 @@
   color: var(--ink-muted);
 }
 
+/* Phones and touch screens: the Source buttons are 44px targets. */
+@media (max-width: 760px), (hover: none), (pointer: coarse) {
+  .source-actions .source-back,
+  .source-actions .source-revert {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 @media (max-width: 760px) {
   .source-bar {
     gap: var(--space-2);
-  }
-
-  .source-actions .source-back,
-  .source-actions .source-revert {
-    min-height: 36px;
   }
 
   .source-textarea {

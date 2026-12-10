@@ -11,3 +11,4 @@ export * from './encoding.ts';
 export * from './dialect.ts';
 export * from './local-fs-adapter.ts';
 export * from './edit-log.ts';
+export * from './reanchor.ts';

@@ -2,7 +2,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { SourceError, assertInsideScope, assertNoSymlinkSegments, checkRelativePath, type SourceErrorCode } from '../src/index.ts';
+import { SourceError, assertInsideScope, assertNoSymlinkSegments, checkRelativePath, pathKeyFor, type SourceErrorCode } from '../src/index.ts';
 import { tmpdir } from './helpers.ts';
 
 const isCode = (code: SourceErrorCode) => (e: unknown) => e instanceof SourceError && e.code === code;
@@ -90,4 +90,11 @@ test('path-safety: assertInsideScope ignores trailing separators on folders and 
 
 test('path-safety: a folder entry that is only a separator does not open the whole source', () => {
   for (const folders of [['/'], ['\\'], ['//']]) assert.throws(() => assertInsideScope('a.md', folders), isCode('OUTSIDE_SCOPE'), JSON.stringify(folders));
+});
+
+test('path-safety: caseInsensitive scope matching folds paths exactly as pathKeyFor does', () => {
+  for (const [rel, folder] of [['ÅNGSTRÖM/a.md', 'ångström'], ['GUIDE/İ.md', 'guide'], ['ガイド/A.md'.normalize('NFD'), 'ガイド'], ['ǄEMAL/x.md', 'ǆemal']]) {
+    assertInsideScope(rel, [folder], { caseInsensitive: true });
+    assert.ok(pathKeyFor(rel).startsWith(`${pathKeyFor(folder)}/`), `${rel} vs ${folder}`);
+  }
 });

@@ -64,7 +64,8 @@ export async function assertNoSymlinkSegments(rootRealpath: string, relPath: str
  * Folder entries may use either separator and end with one. `caseInsensitive` matches a case-insensitive source.
  */
 export function assertInsideScope(relPath: string, folders: readonly string[] | null | undefined, { caseInsensitive = false }: { caseInsensitive?: boolean } = {}): void {
-  const fold = (s: string) => (caseInsensitive ? s.toLowerCase() : s);
+  // The same folding as pathKeyFor().
+  const fold = (s: string) => (caseInsensitive ? s.toLowerCase().normalize('NFC') : s);
   const rel = checkRelativePath(relPath);
   if (folders == null) return;
   const inside = folders.some(f => {

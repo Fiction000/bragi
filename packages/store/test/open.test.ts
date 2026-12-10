@@ -54,7 +54,7 @@ test('open: lays out the state directory and applies the connection pragmas to b
   const stateDir = path.join(await tmpdir(), 'state');
   const s = openStore({ stateDir, workspaceKey: KEY, workspaceMeta: { root_display: 'Vault', last_root: '/srv/writer/Vault' } });
   assert.equal(s.indexRebuilt, false);
-  assert.deepEqual((await readdir(stateDir)).filter(f => !/-(wal|shm)$/.test(f)).sort(), ['backups', `${KEY}.index.sqlite`, `${KEY}.json`, `${KEY}.state.sqlite`]);
+  assert.deepEqual((await readdir(stateDir)).filter(f => !/-(wal|shm|journal)$/.test(f)).sort(), ['backups', `${KEY}.index.lock`, `${KEY}.index.sqlite`, `${KEY}.json`, `${KEY}.state.sqlite`]);
   if (process.platform !== 'win32') assert.equal((await stat(stateDir)).mode & 0o777, 0o700);
   const p = (q: string) => Object.values(s.db.prepare(`PRAGMA ${q}`).get() as object)[0];
   assert.deepEqual(

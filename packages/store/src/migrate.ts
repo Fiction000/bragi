@@ -69,26 +69,37 @@ export function createIndex(db: DatabaseSync, workspaceKey: string) {
 }
 
 /**
- * Brings state.sqlite up to STATE_SCHEMA_VERSION, one migration per transaction. Never drops or rewrites what it does
- * not recognize: a file from a newer Bragi, or one that is not a Bragi state file, is refused.
+ * The schema version of a state file, 0 when it is empty. Refuses files this build must not touch: a newer Bragi's,
+ * another workspace's, or one with tables that is not a Bragi state file. Reads only.
  */
-export function migrateState(db: DatabaseSync, workspaceKey: string) {
+export function stateVersion(db: DatabaseSync, workspaceKey: string): number {
   const meta = schemaMeta(db);
-  if (!meta && tableCount(db) > 0) throw new StoreError('STATE_SCHEMA_UNSUPPORTED', 'state.sqlite has tables but no schema_meta');
-  if (meta && (meta.get('kind') !== 'state' || meta.get('workspace_key') !== workspaceKey)) {
+  if (!meta) {
+    if (tableCount(db) > 0) throw new StoreError('STATE_SCHEMA_UNSUPPORTED', 'state.sqlite has tables but no schema_meta');
+    return 0;
+  }
+  if (meta.get('kind') !== 'state' || meta.get('workspace_key') !== workspaceKey) {
     throw new StoreError('STATE_SCHEMA_UNSUPPORTED', 'state.sqlite belongs to another workspace or is not a state file');
   }
-  const from = meta ? Number(meta.get('schema_version')) : 0;
-  if (!Number.isInteger(from) || (meta !== null && from < 1) || from > STATE_SCHEMA_VERSION) {
-    throw new StoreError('STATE_SCHEMA_UNSUPPORTED', `state.sqlite schema_version ${meta?.get('schema_version')} is not supported (this build: ${STATE_SCHEMA_VERSION})`);
+  const version = Number(meta.get('schema_version'));
+  if (!Number.isInteger(version) || version < 1 || version > STATE_SCHEMA_VERSION) {
+    throw new StoreError('STATE_SCHEMA_UNSUPPORTED', `state.sqlite schema_version ${meta.get('schema_version')} is not supported (this build: ${STATE_SCHEMA_VERSION})`);
   }
-  for (let v = from; v < STATE_SCHEMA_VERSION; v++) {
-    transaction(db, () => {
+  return version;
+}
+
+/**
+ * Brings state.sqlite up to STATE_SCHEMA_VERSION in one write transaction. The version is read inside it, so when two
+ * processes open a new state file together, the second finds the first one's migration and does nothing.
+ */
+export function migrateState(db: DatabaseSync, workspaceKey: string) {
+  transaction(db, () => {
+    for (let v = stateVersion(db, workspaceKey); v < STATE_SCHEMA_VERSION; v++) {
       db.exec(STATE_MIGRATIONS[v]!);
       const put = db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
       put.run('schema_version', String(v + 1));
       put.run('kind', 'state');
       put.run('workspace_key', workspaceKey);
-    });
-  }
+    }
+  });
 }

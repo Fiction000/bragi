@@ -24,5 +24,6 @@ export function loadSqlite(): typeof Sqlite {
   } finally {
     process.emitWarning = emitWarning;
   }
+  if (!loaded) throw new Error(`node:sqlite is not available in this runtime (${process.version}); Bragi needs Node 22.13 or later`);
   return loaded;
 }

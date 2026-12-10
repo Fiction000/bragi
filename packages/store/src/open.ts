@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { createIndex, indexIsCurrent, isCorruption, isLockError, migrateState, quickCheck, StoreError } from './migrate.ts';
+import { createIndex, indexIsCurrent, isCorruption, isLockError, migrateState, quickCheck, stateVersion, StoreError } from './migrate.ts';
 import { ulid } from './model.ts';
 import { loadSqlite, type DatabaseSync } from './sqlite.ts';
 
@@ -23,7 +23,7 @@ export interface OpenStoreOptions {
   busyTimeoutMs?: number;
 }
 
-export interface StorePaths { stateDir: string; index: string; state: string; meta: string; backups: string }
+export interface StorePaths { stateDir: string; index: string; indexLock: string; state: string; meta: string; backups: string }
 
 export interface Store {
   /** One connection: index.sqlite as main, state.sqlite attached as "state". */
@@ -70,6 +70,7 @@ function prepareState(file: string, workspaceKey: string, busyTimeoutMs: number)
     db = new DatabaseSync(file);
     setBusyTimeout(db, busyTimeoutMs);
     quickCheck(db);
+    stateVersion(db, workspaceKey); // refuse a file this build must not touch before WAL rewrites its header
     db.exec('PRAGMA journal_mode = WAL');
     migrateState(db, workspaceKey);
   } catch (error) {
@@ -82,42 +83,72 @@ function prepareState(file: string, workspaceKey: string, busyTimeoutMs: number)
 }
 
 /**
- * Opens index.sqlite, replacing it only when it is damaged, not a database, or from another schema or workspace.
- * A locked file is reported as busy and never deleted. Returns the connection and whether the file was replaced.
+ * Runs `work` holding the workspace's index lock: an exclusive transaction on a small side database
+ * (`<key>.index.lock`). The operating system drops the lock when its process dies, so a crash never leaves a stale lock
+ * behind. Waits up to `busyTimeoutMs`, then fails with STORE_BUSY without having touched anything.
  */
-function openIndex(file: string, workspaceKey: string, replace: boolean, busyTimeoutMs: number): { db: DatabaseSync; replaced: boolean } {
+function withIndexLock<T>(lockFile: string, busyTimeoutMs: number, work: () => T): T {
   const { DatabaseSync } = loadSqlite();
-  if (!replace && existsSync(file)) {
-    let db: DatabaseSync | undefined;
-    let current = false;
-    try {
-      db = new DatabaseSync(file);
-      setBusyTimeout(db, busyTimeoutMs);
-      current = indexIsCurrent(db, workspaceKey);
-    } catch (error) {
-      db?.close();
-      if (isLockError(error)) throw busy(file, error);
-      if (!isCorruption(error)) throw error;
-      db = undefined;
-    }
-    if (current) return { db: db!, replaced: false };
-    db?.close();
-    replace = true;
-  }
-  if (replace) removeDatabaseFiles(file);
-  const db = new DatabaseSync(file);
+  const lock = new DatabaseSync(lockFile);
   try {
-    setBusyTimeout(db, busyTimeoutMs);
-    createIndex(db, workspaceKey);
-  } catch (error) {
-    db.close();
-    throw isLockError(error) ? busy(file, error) : error;
+    setBusyTimeout(lock, busyTimeoutMs);
+    try { lock.exec('BEGIN EXCLUSIVE'); } catch (error) { throw isLockError(error) ? busy(lockFile, error) : error; }
+    try { return work(); } finally { lock.exec('ROLLBACK'); }
+  } finally {
+    lock.close();
   }
-  return { db, replaced: replace };
+}
+
+/** A connection to index.sqlite when it exists and is usable as is; null when it is missing, damaged or outdated. */
+function openCurrentIndex(file: string, workspaceKey: string, busyTimeoutMs: number): DatabaseSync | null {
+  if (!existsSync(file)) return null;
+  const { DatabaseSync } = loadSqlite();
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(file);
+    setBusyTimeout(db, busyTimeoutMs);
+    if (indexIsCurrent(db, workspaceKey)) return db;
+  } catch (error) {
+    db?.close();
+    if (isLockError(error)) throw busy(file, error);
+    if (!isCorruption(error)) throw error;
+    return null;
+  }
+  db.close();
+  return null;
+}
+
+/**
+ * Opens index.sqlite. Creating or replacing it happens only under the index lock, and only after checking again that
+ * no other process has already put a usable index in place while this one waited. A locked file is never deleted.
+ */
+function openIndex(paths: StorePaths, workspaceKey: string, rebuild: boolean, busyTimeoutMs: number): { db: DatabaseSync; replaced: boolean } {
+  const file = paths.index;
+  if (!rebuild) {
+    const db = openCurrentIndex(file, workspaceKey, busyTimeoutMs);
+    if (db) return { db, replaced: false };
+  }
+  return withIndexLock(paths.indexLock, busyTimeoutMs, () => {
+    if (!rebuild) {
+      const db = openCurrentIndex(file, workspaceKey, busyTimeoutMs);
+      if (db) return { db, replaced: false };
+    }
+    const existed = existsSync(file);
+    removeDatabaseFiles(file);
+    const db = new (loadSqlite().DatabaseSync)(file);
+    try {
+      setBusyTimeout(db, busyTimeoutMs);
+      createIndex(db, workspaceKey);
+    } catch (error) {
+      db.close();
+      throw isLockError(error) ? busy(file, error) : error;
+    }
+    return { db, replaced: existed };
+  });
 }
 
 function connect(paths: StorePaths, workspaceKey: string, replaceIndex: boolean, busyTimeoutMs: number) {
-  const { db, replaced } = openIndex(paths.index, workspaceKey, replaceIndex, busyTimeoutMs);
+  const { db, replaced } = openIndex(paths, workspaceKey, replaceIndex, busyTimeoutMs);
   try {
     db.prepare('ATTACH DATABASE ? AS state').run(paths.state);
     db.exec(`
@@ -169,6 +200,7 @@ export function openStore(options: OpenStoreOptions): Store {
   const paths: StorePaths = {
     stateDir,
     index: path.join(stateDir, `${workspaceKey}.index.sqlite`),
+    indexLock: path.join(stateDir, `${workspaceKey}.index.lock`),
     state: path.join(stateDir, `${workspaceKey}.state.sqlite`),
     meta: path.join(stateDir, `${workspaceKey}.json`),
     backups: path.join(stateDir, 'backups'),

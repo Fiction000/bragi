@@ -380,3 +380,35 @@ test('small refusals: --section "" is a missing section, an empty BRAGI_* variab
   const before = await w.cli(['--query', 'River', 'docs', 'list', '--json', ...w.common]);
   assert.deepEqual([before.code, before.json().total_estimate], [0, 1]);
 });
+
+test('PR #131 follow-ups: an empty XDG_STATE_HOME / APPDATA / --proposals is unset, a bad questions entry is 5, patch apply shows control characters escaped', async t => {
+  const w = await withEssay(t);
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  for (const os of ['linux', 'win32']) {
+    Object.defineProperty(process, 'platform', { ...platform, value: os });
+    try {
+      const file = mcpTokenPath(undefined, { XDG_STATE_HOME: '', APPDATA: '' });
+      assert.ok(!file.startsWith(path.resolve('bragi')) && !file.startsWith(path.resolve('Bragi')), `${os}: ${file} is not under the current folder`);
+    } finally { Object.defineProperty(process, 'platform', platform); }
+  }
+
+  const ledger = ['--ledger', w.ledger];
+  const made = await w.cli(['decision', 'propose', '--slug', 'kept', '--by', 'a', '--kind', 'fact', '--scope', 'global', '--source', 's', '--body', 'b', '--json', ...ledger, ...w.common]);
+  assert.equal(made.code, 0, made.err);
+  const listed = await w.cli(['decision', 'list', '--status', 'pending', '--proposals', '', '--json', ...ledger]);
+  assert.deepEqual(listed.json().decisions.map((d: { id: string }) => d.id), [made.json().proposal_id], 'an empty --proposals reads the default folder');
+
+  const file = path.join(w.tmp, 'questions.json');
+  const review = { doc_id: w.docId, base_hash: w.hash, status: 'needs_input', author_agent: 'copy-review', summary: 's', findings: [], idempotency_key: 'k' };
+  for (const [questions, findings] of [[[null], []], [[{ id: 'Q1' }], []], [[{ id: 1, question: 'q' }], []], [[], [7]], [[], ['E01']]] as const) {
+    await writeFile(file, JSON.stringify({ ...review, questions, findings, idempotency_key: `k-${JSON.stringify([questions, findings])}` }));
+    const r = await w.cli(['review', 'record', '--file', file, '--json', ...w.common]);
+    assert.deepEqual([r.code, r.json().error?.code], [5, 'SCHEMA_INVALID'], JSON.stringify([questions, findings]));
+  }
+
+  const id = (await propose(w, 'surprisingly quiet', 'quiet\x1b[2K\x1b]0;owned\x07\x00 now\tok')).json().proposal_id;
+  const shown = await w.cli(['patch', 'apply', id, ...w.common], { tty: true, answer: 'n' });
+  assert.equal(shown.code, 1, shown.err);
+  assert.doesNotMatch(shown.err, /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/, 'no raw control characters reach the terminal');
+  assert.match(shown.err, /\+ quiet\\x1b\[2K\\x1b\]0;owned\\x07\\x00 now\tok\n/);
+});

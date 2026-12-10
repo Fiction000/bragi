@@ -15,10 +15,11 @@ import { loadSettings } from './config.ts';
 import { decodeRunKey } from './scan.ts';
 
 type Env = Record<string, string | undefined>;
+// `||`, not `??`: an empty APPDATA or XDG_STATE_HOME is unset, so the folder never resolves under the current one.
 const appDir = (env: Env, ...rest: string[]) => {
   if (process.platform === 'darwin') return path.join(os.homedir(), 'Library', 'Application Support', 'Bragi', ...rest);
-  if (process.platform === 'win32') return path.join(env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Bragi', ...rest);
-  return path.join(env.XDG_STATE_HOME ?? path.join(os.homedir(), '.local', 'state'), 'bragi', ...rest);
+  if (process.platform === 'win32') return path.join(env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Bragi', ...rest);
+  return path.join(env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state'), 'bragi', ...rest);
 };
 
 export interface StoreFlags { storeDir?: string; workspaceKey?: string; workspaceRoot?: string; draftsRoot?: string }

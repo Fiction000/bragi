@@ -89,8 +89,12 @@ function ledgerDirs(flags: Flags, env: CliIo['env']) {
   const settings = loadSettings(env);
   const ledgerDir = str(flags, 'ledger') ?? settings.ledgerDir;
   if (!ledgerDir) throw new ConfigError('the ledger folder is not configured. Pass --ledger, or set BRAGI_LEDGER or BRAGI_VAULT.');
-  return { ledgerDir, proposalsDir: str(flags, 'proposals') ?? settings.proposalsDir ?? proposalsDirFor(ledgerDir, settings.proposalsName) };
+  // `||`: an empty --proposals is unset, like the BRAGI_* variables.
+  return { ledgerDir, proposalsDir: str(flags, 'proposals') || settings.proposalsDir || proposalsDirFor(ledgerDir, settings.proposalsName) };
 }
+
+/** Text an agent wrote, safe to print on the person's terminal: control characters other than tab and newlines (escape sequences included) are shown as \xNN. */
+const visible = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 
 interface ProposalRow { proposal_id: string; doc_id: string; status: string; base_hash: string; utf8_start: number; utf8_end: number; expected_before: string; replacement: string }
 
@@ -191,7 +195,7 @@ const COMMANDS: Record<string, Command> = {
         return { p, doc, bytes };
       };
       const shown = await check();
-      io.stderr.write(`${shown.doc.relative_path} (${shown.doc.doc_id})\n- ${shown.p.expected_before}\n+ ${shown.p.replacement}\nApply this change? [y/N] `);
+      io.stderr.write(`${visible(shown.doc.relative_path)} (${shown.doc.doc_id})\n- ${visible(shown.p.expected_before)}\n+ ${visible(shown.p.replacement)}\nApply this change? [y/N] `);
       if ((await io.readLine())?.trim().toLowerCase() !== 'y') {
         io.stderr.write('Not applied; nothing was changed.\n');
         return { value: { proposal_id: shown.p.proposal_id, status: 'pending', applied: false }, text: '', exit: 1 };
@@ -333,6 +337,8 @@ const COMMANDS: Record<string, Command> = {
   },
 };
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 /** The parts of record_review_result's input the service relies on; the MCP server checks the same through its schema. */
 function checkReviewInput(v: unknown): asserts v is RecordReviewInput {
   const o = v as Record<string, unknown> | null;
@@ -341,10 +347,14 @@ function checkReviewInput(v: unknown): asserts v is RecordReviewInput {
   for (const k of ['doc_id', 'author_agent', 'summary', 'idempotency_key'] as const) if (typeof o[k] !== 'string' || o[k] === '') bad(k, 'a non-empty string');
   if (typeof o.base_hash !== 'string' || !/^[0-9a-f]{64}$/.test(o.base_hash)) bad('base_hash', '64 lowercase hex characters');
   if (!['ok', 'needs_input', 'blocked'].includes(o.status as string)) bad('status', 'ok, needs_input or blocked');
-  if (!Array.isArray(o.questions)) bad('questions', 'an array');
+  if (!Array.isArray(o.questions)) return bad('questions', 'an array');
+  for (const [i, q] of (o.questions as unknown[]).entries()) {
+    if (!isObject(q) || typeof q.id !== 'string' || q.id === '' || typeof q.question !== 'string' || q.question === '') bad(`questions.${i}`, 'an object with a non-empty id and question');
+  }
   if (!Array.isArray(o.findings)) return bad('findings', 'an array');
-  for (const [i, f] of (o.findings as Array<Record<string, unknown>>).entries()) {
-    if (!f || typeof f.id !== 'string' || !['auto', 'decision', 'needs_input'].includes(f.category as string) || typeof f.message !== 'string') bad(`findings.${i}`, 'id, category and message');
+  for (const [i, f] of (o.findings as unknown[]).entries()) {
+    if (!isObject(f)) return bad(`findings.${i}`, 'an object');
+    if (typeof f.id !== 'string' || !['auto', 'decision', 'needs_input'].includes(f.category as string) || typeof f.message !== 'string') bad(`findings.${i}`, 'id, category and message');
     const patch = f.patch as Record<string, unknown> | undefined;
     if (patch !== undefined && (typeof patch?.expected_before !== 'string' || typeof patch.replacement !== 'string')) bad(`findings.${i}.patch`, 'expected_before and replacement');
   }

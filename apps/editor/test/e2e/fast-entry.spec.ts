@@ -1,0 +1,93 @@
+import { test, expect } from '@playwright/test';
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createStaleWhileRevalidate } from '@wle/core';
+import { createEditorServer } from '../../server.mjs';
+
+// The list loads without the editor's code; the editor arrives as its own file. Opening one article, going back and opening
+// another must still show and save each one in its own place.
+test('the editor loads as its own file, and A → list → B edits and saves each article where it belongs', async ({ page }) => {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-fast-entry-')));
+  const root = path.join(tmp, 'notes');
+  await mkdir(root);
+  await writeFile(path.join(root, 'alpha.md'), '# Alpha\n\nalpha body\n');
+  await writeFile(path.join(root, 'beta.md'), '# Beta\n\nbeta body\n');
+  const server: any = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, port: 0, github: null, taskNotesDir: null, distill: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const scripts: string[] = [];
+  page.on('request', r => { if (r.resourceType() === 'script') scripts.push(new URL(r.url()).pathname); });
+  // When the first row reached the page, on the page's own clock, to compare with when the editor file was asked for.
+  await page.addInitScript(() => {
+    new MutationObserver((_, observer) => {
+      if (document.querySelector('.q-row')) { (window as any).firstRow = performance.now(); observer.disconnect(); }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  try {
+    await page.goto(origin);
+    await expect(page.locator('.q-row')).toHaveCount(2);
+    await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource').some(e => /\/assets\/view-[^/]+\.js$/.test(e.name)))).toBe(true);
+    const order = await page.evaluate(() => ({ row: (window as any).firstRow as number, editor: performance.getEntriesByType('resource').find(e => /\/assets\/view-[^/]+\.js$/.test(e.name))!.startTime }));
+    expect(order.editor, 'the editor file is asked for only after the list is drawn').toBeGreaterThan(order.row);
+
+    const edit = async (title: string, typed: string) => {
+      await page.locator('.q-row a.open', { hasText: title }).click();
+      await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]+\/$/);
+      await expect(page.locator('.doc-title')).toContainText(title);
+      const prose = page.locator('.ProseMirror');
+      await expect(prose).toContainText(`${title.toLowerCase()} body`);
+      const key = new URL(page.url()).pathname.split('/')[2];
+      const saved = page.waitForResponse(r => r.url() === `${origin}/r/${key}/api/drafts/text` && r.request().method() === 'PUT');
+      await prose.click();
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+End' : 'Control+End');
+      await page.keyboard.type(typed);
+      expect((await saved).status()).toBe(200);
+      await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
+      return key;
+    };
+
+    const alpha = await edit('Alpha', ' typed into alpha');
+    expect(scripts.filter(s => /\/assets\/view-[^/]+\.js$/.test(s)), 'the editor file is fetched once').toHaveLength(1);
+    await page.locator('.masthead-back').click();
+    await expect(page.locator('.q-row')).toHaveCount(2);
+    const beta = await edit('Beta', ' typed into beta');
+    expect(beta).not.toBe(alpha);
+    await expect(page.locator('.ProseMirror')).not.toContainText('typed into alpha');
+
+    const text = async (key: string) => (await (await fetch(`${origin}/r/${key}/api/drafts/text`)).json()).state.markdown as string;
+    expect(await text(alpha)).toContain('typed into alpha');
+    expect(await text(alpha)).not.toContain('typed into beta');
+    expect(await text(beta)).toContain('typed into beta');
+    expect(await text(beta)).not.toContain('typed into alpha');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+// GitHub is read in the background: the list is there at once, and the PRs arrive without a reload.
+test('the list is shown while GitHub is still answering, then asks again until the PRs are in', async ({ page }) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-fast-entry-gh-'));
+  await cp(path.resolve('../../packages/core/test/fixtures/drafts'), path.join(tmp, 'drafts'), { recursive: true });
+  let finish!: (value: Record<string, unknown[]>) => void;
+  const slow = createStaleWhileRevalidate(() => new Promise(resolve => { finish = resolve as typeof finish; }), 60_000, { cold: 'background' });
+  const server: any = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), port: 0, github: slow, taskNotesDir: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const isList = (r: { url(): string }) => new URL(r.url()).pathname === '/api/dashboard';
+  try {
+    const first = page.waitForResponse(isList);
+    await page.goto(`${origin}/#/all`);
+    expect((await (await first).json()).github).toBe('pending');
+    await expect(page.getByRole('main').locator('.q-row[data-slug]')).toHaveCount(9);
+    const ok = page.waitForResponse(async r => isList(r) && (await r.json()).github === 'ok');
+    finish({ 'example/site': [
+      { url: 'https://github.com/example/site/pull/7', number: 7, state: 'open', repo: 'example/site' },
+      { url: 'https://github.com/example/site/pull/8', number: 8, state: 'merged', repo: 'example/site' },
+    ] });
+    await ok;
+    await expect(page.getByRole('main').locator('.q-row[data-slug]')).toHaveCount(9);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

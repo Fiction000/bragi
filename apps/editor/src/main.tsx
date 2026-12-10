@@ -2,13 +2,27 @@ import './tokens.css';
 import '@fontsource/bodoni-moda/500.css';
 import '@fontsource/shippori-mincho/400.css';
 import '@fontsource/shippori-mincho/500.css';
-import '@fontsource/shippori-mincho/600.css';
 import '@fontsource/m-plus-1-code/400.css';
 import '@fontsource/noto-sans-jp/400.css';
 import '@fontsource/noto-sans-jp/500.css';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './view';
+// The editor's styles stay here, where its module used to be imported, so the cascade is the same as when it was one file;
+// only its script waits to be fetched.
+import './toolbar.css';
+import './workspaces.css';
+import './help.css';
+import './dashboard.css';
+import './examples.css';
+import './finish-push.css';
+import './ask.css';
+import './judgments-rail.css';
+import './draft-lifecycle.css';
+import './suggestions.css';
+import './review-cards.css';
+import './frontmatter-drawer.css';
+import './source-view.css';
+import type EditorApp from './view';
 import Dashboard, { authorOf } from './dashboard';
 import CandidateQueue from './candidates';
 import Ledger from './ledger';
@@ -32,6 +46,19 @@ import './motion.css';
 
 // Each view puts its own scroll back (below), so the browser must not move the page on back and forward.
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+
+// The editor (Tiptap and everything it brings) is its own file, so the list draws without it. It is fetched once the list is up,
+// and an opening waits for it before its transition, so the editor never flashes in empty. Until it has arrived (an article
+// opened by its address) nothing is drawn; then the editor mounts in an ordinary render.
+type EditorModule = { default: typeof EditorApp };
+let editorLoaded: EditorModule | undefined;
+let editorLoading: Promise<EditorModule> | undefined;
+const loadEditor = () => editorLoading ??= import('./view').then(m => (editorLoaded = m), () => { location.reload(); return new Promise<never>(() => {}); });
+function App(props: ComponentProps<typeof EditorApp>) {
+  const [loaded, setLoaded] = useState(editorLoaded);
+  useEffect(() => { if (!loaded) void loadEditor().then(setLoaded); }, [loaded]);
+  return loaded ? <loaded.default {...props} /> : null;
+}
 
 // A run opened from the list (/r/<key>/) is the editor. At / the list shows when the server has a drafts folder;
 // a server started with only --run (or an old server without /api/mode) has the editor at /, as before.
@@ -165,8 +192,16 @@ function Root() {
   const navigateWith = (path: string, direction: Direction = 'forward', replace = false) => {
     remember();
     pushPath(path, replace);
-    runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, direction);
+    const draw = () => runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, direction);
+    if (location.pathname.startsWith('/r/')) void loadEditor().then(draw); else draw();
   };
+  // Once the list has been read and drawn, the editor is fetched while nothing else is going on.
+  const listRead = Boolean(drafts);
+  useEffect(() => {
+    if (!listRead || editorRoute) return;
+    const idle = window.requestIdleCallback ?? ((fn: () => void) => setTimeout(fn, 200));
+    idle(() => void loadEditor());
+  }, [listRead, editorRoute]);
   // From the sidebar: the editor asks before leaving unsaved changes; the other views just change the hash.
   const go = useCallback((hash: string) => {
     if (!here.current.editor) {

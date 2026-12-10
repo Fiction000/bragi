@@ -173,7 +173,7 @@ test.describe('settings', () => {
       await expect(ledger).toBeVisible();
       const ledgerX = (await rect(ledger)).x;
       await page.goto(`${lib.origin}/#/`);
-      const dash = page.getByRole('heading', { level: 1 }).first();
+      const dash = page.getByRole('heading', { level: 1, name: /^著者の番/ });
       await expect(dash).toBeVisible();
       const dashX = (await rect(dash)).x;
       await page.goto(`${lib.origin}/#/settings`);

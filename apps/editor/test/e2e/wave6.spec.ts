@@ -165,16 +165,16 @@ test.describe('search and replace', () => {
 test.describe('settings', () => {
   test('R5-F5 Settings\' heading starts at the same height as the list, the proposals and the ledger', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/settings`, { width: 1440, height: 900 });
-    const top = async (hash: string, name?: string) => {
+    const top = async (hash: string, name: string | RegExp) => {
       await page.goto(`${lib.origin}/${hash}`);
-      const h1 = name ? page.getByRole('heading', { level: 1, name }) : page.getByRole('heading', { level: 1 }).first();
+      const h1 = page.getByRole('heading', { level: 1, name });
       await expect(h1).toBeVisible();
       await settled(page);
       return (await rect(h1)).y;
     };
     const settings = await top('#/settings', '設定');
     await shot(page, 'settings-1440x900-light.png');
-    for (const [hash, name] of [['#/', undefined], ['#/proposals', '採否待ち'], ['#/ledger', '判断台帳']] as const) {
+    for (const [hash, name] of [['#/', /^著者の番/], ['#/proposals', '採否待ち'], ['#/ledger', '判断台帳']] as const) {
       const other = await top(hash, name);
       expect(Math.abs(settings - other), `settings ${settings} vs ${hash} ${other}`).toBeLessThanOrEqual(4);
     }

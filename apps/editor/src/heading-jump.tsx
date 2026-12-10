@@ -61,7 +61,7 @@ export default function HeadingJump({ items, activeIndex, canReturn, onSelect, o
   const [highlight, setHighlight] = useState(() => Math.min(Math.max(0, activeIndex), Math.max(0, items.length - 1)));
   const at = Math.min(highlight, Math.max(0, shown.length - 1));
   // A long outline fades at its foot while more headings lie below.
-  const { ref: listRef, more, measure } = useMoreBelow<HTMLOListElement>([shown.length, shown[0]?.ordinal, shown[shown.length - 1]?.ordinal]);
+  const { ref: listRef, more, measure } = useMoreBelow<HTMLOListElement>([shown.map(item => item.ordinal).join(',')]);
 
   // Focus starts on the heading the caret is under (a button, so the article's own caret is left where it was); the first
   // character typed moves to the filter and narrows the list.

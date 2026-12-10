@@ -84,13 +84,14 @@ for (const scheme of ['light', 'dark'] as const) {
       await expect(page.locator('.save-state')).toHaveText('保存済み');
       expect(await page.locator('.save-state').evaluate(el => getComputedStyle(el, '::before').content)).toBe('none');
       if (width === 390) expect((await page.locator('.top .doc-title').boundingBox())!.width).toBeGreaterThanOrEqual(80);
-      // P1-15: the same room over every section heading (B2: 48px, so a section break reads louder than a paragraph break).
+      // P1-15: the same room over every section heading (B2: 48px, so a section break reads louder than a paragraph break; a
+      // phone gives 60px, so the 44px section pill fits above a heading without touching the block before it, wave 6 R5-F2).
       const gaps = await page.locator('.ProseMirror > h2').evaluateAll(els => els.map(el => {
         let prev = el.previousElementSibling!;
         while (!prev.getBoundingClientRect().height) prev = prev.previousElementSibling!;
         return Math.round(el.getBoundingClientRect().top - prev.getBoundingClientRect().bottom);
       }));
-      expect(gaps).toEqual([48, 48, 48, 48, 48, 48]);
+      expect(gaps).toEqual(Array(6).fill(width === 390 ? 60 : 48));
 
       // P1-16: known keys by name in the sans face; the writer's own key as written.
       const fm = page.locator('.editor-shell .fm');

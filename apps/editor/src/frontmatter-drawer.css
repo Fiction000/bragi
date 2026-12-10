@@ -462,14 +462,14 @@ textarea.fm-text {
   }
 }
 
-/* A phone: the drawer's line is a 44px target for the thumb, and so are the pill's buttons, which reach 8px past it. */
+/* A phone: the drawer's line is a 44px target for the thumb, and the first section's 44px pill fits between it and the title. */
 @media (max-width: 760px) {
   .fm-toggle {
     min-height: 44px;
   }
 
   .fm {
-    margin-bottom: 48px;
+    margin-bottom: 56px;
   }
 
   .fm-add {

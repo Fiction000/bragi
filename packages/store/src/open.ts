@@ -221,7 +221,9 @@ export function openStore(options: OpenStoreOptions): Store {
   makePrivateDir(stateDir);
   makePrivateDir(paths.backups);
   const stateExisted = existsSync(paths.state);
-  prepareState(paths.state, workspaceKey, busyTimeoutMs);
+  // Under the workspace lock: switching to WAL and migrating need the file to themselves, and several processes opening
+  // one fresh folder at once would otherwise race for that lock and lose with STORE_BUSY.
+  withIndexLock(paths.indexLock, busyTimeoutMs, () => prepareState(paths.state, workspaceKey, busyTimeoutMs));
   const indexExisted = existsSync(paths.index);
   const first = openIndex(paths, workspaceKey, busyTimeoutMs);
   let db: DatabaseSync | null = attachState(first.db, paths);

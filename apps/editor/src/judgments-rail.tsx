@@ -156,7 +156,8 @@ export function JudgmentsChip({ items, examples = [], state, onLedger, onExample
   useEffect(() => {
     if (!open) return;
     const away = (event: Event) => { if (!box.current?.contains(event.target as Node)) setOpen(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
+    // An Escape meant for a dialog over the card closes only that dialog.
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) close(); };
     document.addEventListener('pointerdown', away); document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape); };
   }, [open, close]);

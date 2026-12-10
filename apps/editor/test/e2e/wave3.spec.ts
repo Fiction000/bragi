@@ -232,7 +232,8 @@ test.describe('the list', () => {
       await expect(page.locator('.q-row').first()).toBeVisible();
       expect(await contrastOf(page.locator('.q-row-menu-trigger').first()), `⋯ ${scheme}`).toBeGreaterThanOrEqual(4.5);
       const go = page.locator('.q-go').filter({ hasText: '→' }).first();
-      if (await go.count()) expect(await contrastOf(go), `→ ${scheme}`).toBeGreaterThanOrEqual(3.5);
+      expect(await go.count(), `→ ${scheme}`).toBeGreaterThan(0);
+      expect(await contrastOf(go), `→ ${scheme}`).toBeGreaterThanOrEqual(4.5);
       await shot(page, `dash-all-390-${scheme}.png`);
     }
   });
@@ -250,7 +251,10 @@ test.describe('the list', () => {
     let reads = 0;
     page.on('request', r => { if (new URL(r.url()).pathname === '/api/dashboard') reads += 1; });
     await page.route('**/api/dashboard', async route => { await new Promise(r => setTimeout(r, 300)); await route.continue(); });
+    const read = page.waitForResponse(r => new URL(r.url()).pathname === '/api/dashboard');
     await reload.dblclick();
+    await expect(reload).toHaveAttribute('aria-busy', 'true');
+    await read;
     await expect(reload).toHaveAttribute('aria-busy', 'false', { timeout: 5000 });
     expect(reads).toBe(1);
     await expect(drawer).toBeVisible();
@@ -441,6 +445,16 @@ test.describe('the editor', () => {
     await pop.getByRole('button', { name: '閉じる' }).click();
     await expect(pop).toHaveCount(0);
     await expect(chip).toBeFocused();
+    // Escape inside a dialog opened over the card closes only the dialog.
+    await chip.click();
+    await page.keyboard.press('ControlOrMeta+o');
+    const switcher = page.getByRole('dialog', { name: /原稿を開く|版/ });
+    await expect(switcher).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(switcher).toHaveCount(0);
+    await expect(pop).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(pop).toHaveCount(0);
     const phone = await openEditor(browser, 390);
     await phone.getByTestId('judgments-chip').click();
     const close = phone.getByTestId('judgments-pop').getByRole('button', { name: '閉じる' });
@@ -476,6 +490,7 @@ test.describe('the editor', () => {
     await expect(switcher).toBeVisible();
     await switcher.getByRole('button', { name: '閉じる' }).click();
     await expect(switcher).toHaveCount(0);
+    await expect(page.locator('.top .doc-title')).toBeFocused();
     await page.getByRole('button', { name: '編集メニュー' }).click();
     const help = page.getByRole('menuitem', { name: /使い方とキー操作/ });
     const other = page.getByRole('menuitem', { name: /見出しへ移動/ });

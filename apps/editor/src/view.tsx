@@ -525,6 +525,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     onUpdate: ({ editor: e, transaction, appendedTransactions }) => { const changes = [transaction, ...appendedTransactions].filter(tr => tr.docChanged); if (loading.current || e.view.composing || changes.length > 0 && changes.every(isViewOnly)) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
   });
   const tipRef = useRef<HTMLParagraphElement>(null);
+  // The tip's last measured height: while it waits it has no box, and guessing a different one could flip it back and forth.
+  const tipHeight = useRef(120);
   useEffect(() => {
     if (!tipShown || !editor) return;
     // The tip takes a bottom corner whose 240px column is clear, with 8px to spare, of everything a writer reads or presses
@@ -532,7 +534,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     // from their boxes on each frame something moves; with neither corner clear, the tip waits.
     const place = () => {
       if (editor.view.dom.getBoundingClientRect().width === 0) return setTipSide(null);
-      const height = tipRef.current?.offsetHeight || 120, top = innerHeight - 16 - height, bottom = innerHeight - 16;
+      if (tipRef.current?.offsetHeight) tipHeight.current = tipRef.current.offsetHeight;
+      const height = tipHeight.current, top = innerHeight - 16 - height, bottom = innerHeight - 16;
       const boxes = [...document.querySelectorAll(TIP_OBSTACLES)].map(el => el.getBoundingClientRect()).filter(box => box.width > 0 && box.height > 0);
       const clear = (left: number) => left >= 0 && left + 240 <= innerWidth
         && boxes.every(box => box.right <= left - 8 || box.left >= left + 248 || box.bottom <= top - 8 || box.top >= bottom);
@@ -542,7 +545,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
     place();
     // Panels open, notes move and the text grows without a resize: any change under the app is looked at on the next frame.
-    const observer = new MutationObserver(soon);
+    // The tip's own changes are not a reason to move it.
+    const observer = new MutationObserver(records => { if (records.some(r => !tipRef.current?.contains(r.target))) soon(); });
     observer.observe(editor.view.dom.closest('.app') ?? document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
     addEventListener('resize', soon);
     addEventListener('scroll', soon, { capture: true, passive: true });

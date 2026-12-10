@@ -273,14 +273,12 @@
   text-align: center;
   color: var(--ink-muted);
   font: var(--text-base)/1 var(--font-sans);
-  opacity: 0.8;
-  transition: opacity var(--dur-fast) var(--ease-out), translate var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  transition: translate var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .q-openable:hover .q-go,
 .q-openable:focus-within .q-go {
   color: var(--ink);
-  opacity: 1;
   translate: 3px 0;
 }
 

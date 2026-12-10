@@ -109,14 +109,14 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     if (patch.sort) try { localStorage.setItem(SORT_KEY, patch.sort); } catch { /* the order resets next time */ }
   };
   // `/` finds, as in most lists; it never steals a key from a field the writer is typing in, nor reaches under a dialog.
-  // From a view with no search (the candidates, the ledger, Settings) it opens the All view and finds there.
+  // From a view with no search (the candidates, Settings) it opens the All view and finds there; the ledger is never left for it.
   const findOnShow = useRef(false);
   useEffect(() => {
     if (editor) return;
     const onKey = (e: KeyboardEvent) => {
       // A view with its own search (the ledger's two tabs) has already taken the key.
       if (e.key !== '/' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
-      if (view === null && [...document.querySelectorAll('[role="search"] input')].some(input => input.getClientRects().length > 0)) return;
+      if (view === null && (document.querySelector('main.ledger') || [...document.querySelectorAll('[role="search"] input')].some(input => input.getClientRects().length > 0))) return;
       if (view !== null) { if (!findRef.current) return; e.preventDefault(); findRef.current.focus(); return; }
       if (!onFindAll) return;
       e.preventDefault();

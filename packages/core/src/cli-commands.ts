@@ -1,4 +1,4 @@
-// The agent-protocol subcommands of bragi (design §4.3): docs, patch, decision, review, webhook, index and mcp. Each one
+// The agent-protocol subcommands of bragi (design §4.3): docs, patch, decision, review, webhook, index, mcp and import. Each one
 // calls the same Core Service the MCP server does. With --json, stdout is exactly one JSON value (the MCP output shape on
 // success, { error: { code, message, retryable } } on failure) and everything meant for a person goes to stderr. The exit
 // code tells a script what happened without parsing anything; see EXIT_CODES.
@@ -6,9 +6,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
-  BragiToolError, computeBlockEditPairs, createLocalFsAdapter, DOC_STAGES, enqueueWebhookEvent, findDocument, listDocs, listWebhookEndpoints,
+  BragiToolError, computeBlockEditPairs, createJxaNotesFetcher, createLocalFsAdapter, DOC_STAGES, importAppleNotes, enqueueWebhookEvent, findDocument, listDocs, listWebhookEndpoints,
   loadDocVersion, PATCH_CATEGORIES, proposeDecisionV2, proposePatch, readDocAst, recordReviewResult, recordUserEdit, replayDeadOutboxEvents, sha256Hex,
-  SourceError, StoreError, transaction, WEBHOOK_EVENTS, type DocBytesReader, type LegacyProposeDecision, type RecordReviewInput, type Store,
+  SourceError, StoreError, transaction, WEBHOOK_EVENTS, type AppleNotesFetcher, type DialectProfile, type DocBytesReader, type LegacyProposeDecision, type RecordReviewInput, type Store,
   type WebhookEvent,
 } from '@wle/store';
 import { ConfigError, loadSettings } from './config.ts';
@@ -25,6 +25,8 @@ export interface CliIo {
   isTTY: boolean;
   /** One line typed by the person, or null at end of input. */
   readLine(): Promise<string | null>;
+  /** How `import apple-notes` reads Notes (default: osascript). */
+  appleNotes?: AppleNotesFetcher;
 }
 
 /** Error code → exit code. Anything not listed is 1. */
@@ -40,7 +42,7 @@ export const EXIT_CODES: Readonly<Record<string, number>> = {
 export const EXIT_PARTIAL = 10;
 
 /** Both `bragi docs` and the dispatch in bragi.ts read this: a first word here is a new-style command. */
-export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webhook', 'index', 'mcp']);
+export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webhook', 'index', 'mcp', 'import']);
 
 class UsageError extends Error {}
 
@@ -89,8 +91,12 @@ function ledgerDirs(flags: Flags, env: CliIo['env']) {
   const settings = loadSettings(env);
   const ledgerDir = str(flags, 'ledger') ?? settings.ledgerDir;
   if (!ledgerDir) throw new ConfigError('the ledger folder is not configured. Pass --ledger, or set BRAGI_LEDGER or BRAGI_VAULT.');
-  return { ledgerDir, proposalsDir: str(flags, 'proposals') ?? settings.proposalsDir ?? proposalsDirFor(ledgerDir, settings.proposalsName) };
+  // `||`: an empty --proposals is unset, like the BRAGI_* variables.
+  return { ledgerDir, proposalsDir: str(flags, 'proposals') || settings.proposalsDir || proposalsDirFor(ledgerDir, settings.proposalsName) };
 }
+
+/** Text an agent or a note wrote, safe to print on the person's terminal: control characters other than tab and \n (escape sequences and \r included) are shown as \xNN. */
+const visible = (text: string) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 
 interface ProposalRow { proposal_id: string; doc_id: string; status: string; base_hash: string; utf8_start: number; utf8_end: number; expected_before: string; replacement: string }
 
@@ -191,7 +197,7 @@ const COMMANDS: Record<string, Command> = {
         return { p, doc, bytes };
       };
       const shown = await check();
-      io.stderr.write(`${shown.doc.relative_path} (${shown.doc.doc_id})\n- ${shown.p.expected_before}\n+ ${shown.p.replacement}\nApply this change? [y/N] `);
+      io.stderr.write(`${visible(shown.doc.relative_path)} (${shown.doc.doc_id})\n- ${visible(shown.p.expected_before)}\n+ ${visible(shown.p.replacement)}\nApply this change? [y/N] `);
       if ((await io.readLine())?.trim().toLowerCase() !== 'y') {
         io.stderr.write('Not applied; nothing was changed.\n');
         return { value: { proposal_id: shown.p.proposal_id, status: 'pending', applied: false }, text: '', exit: 1 };
@@ -319,6 +325,36 @@ const COMMANDS: Record<string, Command> = {
       return { value, text: `ok: ${documents} documents, index version ${value.index_version}\n` };
     },
   },
+  'import apple-notes': {
+    usage: 'bragi import apple-notes [--folder name] [--note id] --into <folder> [--source id] [--dialect plain|obsidian|thymer] [--dry-run] [--recreate] [--json]',
+    options: { folder: s, note: s, into: s, source: s, dialect: s, 'dry-run': { type: 'boolean' }, recreate: { type: 'boolean' } },
+    async run({ flags, io, session }) {
+      const into = need(flags, 'into');
+      const dialect = oneOf(flags, 'dialect', ['plain', 'obsidian', 'thymer'] as const);
+      const { store, reader } = session();
+      const sources = store.db.prepare(`SELECT source_id, root_realpath, dialect_profile FROM sources WHERE kind = 'local_fs' AND root_realpath IS NOT NULL ORDER BY source_id`)
+        .all() as Array<{ source_id: string; root_realpath: string; dialect_profile: DialectProfile }>;
+      const wanted = str(flags, 'source');
+      const source = wanted === undefined && sources.length === 1 ? sources[0] : sources.find(x => x.source_id === wanted);
+      if (!source && wanted !== undefined) throw new BragiToolError('NOT_FOUND', `No writing folder ${wanted}; this workspace has ${sources.map(x => x.source_id).join(', ') || 'none'}`);
+      if (!source && sources.length > 1) throw new UsageError(`this workspace has ${sources.length} writing folders; pass --source (${sources.map(x => x.source_id).join(', ')})`);
+      if (!source) throw new BragiToolError('WORKSPACE_MISSING', 'This workspace has no writing folder on this computer to import into');
+      const adapter = createLocalFsAdapter({ rootPath: source.root_realpath, dialectProfile: dialect ?? source.dialect_profile });
+      const r = await importAppleNotes(store, adapter, io.appleNotes ?? createJxaNotesFetcher(), {
+        folder: str(flags, 'folder'), noteId: str(flags, 'note'), intoFolder: into, dialectProfile: dialect ?? source.dialect_profile, sourceId: source.source_id,
+        dryRun: Boolean(flags['dry-run']), recreateIfDeleted: Boolean(flags.recreate), reader,
+      });
+      for (const item of r.items) {
+        const name = visible(item.name);
+        for (const warning of item.warnings ?? []) io.stderr.write(`bragi: ${name}: ${visible(warning)}\n`);
+        if (item.error) io.stderr.write(`bragi: ${name}: ${item.error.code} ${visible(item.error.message)}\n`);
+        if (item.status === 'target_deleted') io.stderr.write(`bragi: ${name}: the file of its earlier import is gone; pass --recreate to import it again\n`);
+      }
+      const lines = r.items.map(i => `${i.status}${i.needs_manual_import ? ' (import by hand)' : ''}\t${visible(i.relative_path ?? '-')}\t${i.proposal_id ?? ''}\t${visible(i.name)}`);
+      const total = `${r.dry_run ? 'dry run: ' : ''}${r.imported} imported, ${r.update_proposed} proposed, ${r.skipped_duplicate} unchanged, ${r.target_deleted} deleted, ${r.failed} failed`;
+      return { value: r, text: [...lines, total].join('\n') + '\n', exit: r.failed ? EXIT_PARTIAL : 0 };
+    },
+  },
   'mcp token': {
     usage: 'bragi mcp token (show | rotate) [--token-path p] [--json]',
     options: { 'token-path': s },
@@ -333,6 +369,8 @@ const COMMANDS: Record<string, Command> = {
   },
 };
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 /** The parts of record_review_result's input the service relies on; the MCP server checks the same through its schema. */
 function checkReviewInput(v: unknown): asserts v is RecordReviewInput {
   const o = v as Record<string, unknown> | null;
@@ -341,10 +379,14 @@ function checkReviewInput(v: unknown): asserts v is RecordReviewInput {
   for (const k of ['doc_id', 'author_agent', 'summary', 'idempotency_key'] as const) if (typeof o[k] !== 'string' || o[k] === '') bad(k, 'a non-empty string');
   if (typeof o.base_hash !== 'string' || !/^[0-9a-f]{64}$/.test(o.base_hash)) bad('base_hash', '64 lowercase hex characters');
   if (!['ok', 'needs_input', 'blocked'].includes(o.status as string)) bad('status', 'ok, needs_input or blocked');
-  if (!Array.isArray(o.questions)) bad('questions', 'an array');
+  if (!Array.isArray(o.questions)) return bad('questions', 'an array');
+  for (const [i, q] of (o.questions as unknown[]).entries()) {
+    if (!isObject(q) || typeof q.id !== 'string' || q.id === '' || typeof q.question !== 'string' || q.question === '') bad(`questions.${i}`, 'an object with a non-empty id and question');
+  }
   if (!Array.isArray(o.findings)) return bad('findings', 'an array');
-  for (const [i, f] of (o.findings as Array<Record<string, unknown>>).entries()) {
-    if (!f || typeof f.id !== 'string' || !['auto', 'decision', 'needs_input'].includes(f.category as string) || typeof f.message !== 'string') bad(`findings.${i}`, 'id, category and message');
+  for (const [i, f] of (o.findings as unknown[]).entries()) {
+    if (!isObject(f)) return bad(`findings.${i}`, 'an object');
+    if (typeof f.id !== 'string' || !['auto', 'decision', 'needs_input'].includes(f.category as string) || typeof f.message !== 'string') bad(`findings.${i}`, 'id, category and message');
     const patch = f.patch as Record<string, unknown> | undefined;
     if (patch !== undefined && (typeof patch?.expected_before !== 'string' || typeof patch.replacement !== 'string')) bad(`findings.${i}.patch`, 'expected_before and replacement');
   }

@@ -46,6 +46,75 @@
   overflow-wrap: anywhere;
 }
 
+/* A long rule shows three lines; a press opens the rest and closes it again. */
+button.judgments-statement {
+  display: -webkit-box;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+button.judgments-statement.is-open {
+  display: block;
+  -webkit-line-clamp: unset;
+}
+
+button.judgments-statement:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The rail folds away with this; folded, it is one small button with the count. */
+.judgments-rail-toggle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+  align-self: center;
+}
+
+.judgments-rail-toggle:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.judgments-rail-toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+.judgments-rail-toggle.is-open-button {
+  display: inline-flex;
+  gap: var(--space-2);
+  width: auto;
+  height: 32px;
+  margin: 0;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  color: var(--ink-strong);
+}
+
+.judgments-head.is-bare {
+  justify-content: flex-end;
+}
+
+/* The chip's popover keeps its own close; the fold is the wide margin's alone. */
+.judgments-pop .judgments-rail-toggle {
+  display: none;
+}
+
 .judgments-status {
   color: var(--ink-muted);
   font: 400 var(--text-xs)/1.5 var(--font-sans);
@@ -258,11 +327,16 @@
     pointer-events: auto;
   }
 
-  /* The start trigger would land on the column; it goes just above the heading, as it does on narrower screens. */
-  .review-layout.has-rail .section-review-trigger.is-start {
-    right: auto;
-    left: 0;
-    margin-top: 0;
-    transform: translateY(calc(-100% - var(--space-1)));
+  /* More below the fold of the rail: its foot fades out instead of being cut. */
+  .judgments-rail.has-more {
+    mask-image: linear-gradient(to bottom, var(--ink) calc(100% - 40px), transparent);
+  }
+
+  .judgments-rail-slot.is-collapsed {
+    width: auto;
+  }
+
+  .judgments-rail.is-collapsed {
+    align-items: flex-end;
   }
 }

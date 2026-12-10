@@ -1,6 +1,8 @@
 import { useEffect, useState, type RefObject } from 'react';
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+// A roving item that is not the group's tab stop (tabindex -1) is skipped, as Tab itself skips it.
+const NOT_ROVED = ':not([tabindex="-1"])';
+const FOCUSABLE = [`a[href]${NOT_ROVED}`, `button:not([disabled])${NOT_ROVED}`, `input:not([disabled])${NOT_ROVED}`, `select:not([disabled])${NOT_ROVED}`, `textarea:not([disabled])${NOT_ROVED}`, '[tabindex]:not([tabindex="-1"])'].join(', ');
 
 // A dialog drawn in the page (not a native <dialog>): while `trap` is on, Tab and Shift+Tab cycle inside `ref`;
 // when it goes away, focus returns to what had it before it opened, unless the dialog already sent focus somewhere.
@@ -20,6 +22,15 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, trap = true) {
       if (!items.length) { e.preventDefault(); return; }
       const first = items[0], last = items[items.length - 1], at = document.activeElement;
       const inside = Boolean(at && box.contains(at));
+      // Focus on a row that is not itself a tab stop (a list's tabindex=-1 item): Tab goes to the next stop after it in the
+      // dialog, Shift+Tab to the one before, wrapping at the ends, instead of leaving the dialog.
+      if (inside && at && !items.includes(at as HTMLElement)) {
+        e.preventDefault();
+        const after = items.filter(el => at.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+        const before = items.filter(el => at.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING);
+        (e.shiftKey ? before.at(-1) ?? last : after[0] ?? first).focus();
+        return;
+      }
       if (e.shiftKey && (at === first || !inside)) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && (at === last || !inside)) { e.preventDefault(); first.focus(); }
     };

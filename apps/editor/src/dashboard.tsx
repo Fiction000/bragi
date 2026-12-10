@@ -179,7 +179,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKey); };
   }, [openMenuSlug]);
-  useEffect(() => { if (scan) onSummary?.({ plain: Boolean(scan.plain), author: authorOf(scan.author), counts: queueCounts(scan.drafts), scannedAt: scan.scannedAt, git: scan.scope?.kind === 'github' ? scan.scope.git ?? null : null }); }, [scan, onSummary]);
+  useEffect(() => { if (scan) onSummary?.({ plain: Boolean(scan.plain), author: authorOf(scan.author), counts: queueCounts(scan.drafts), scannedAt: scan.scannedAt, git: scan.scope?.kind === 'github' ? scan.scope.git ?? null : null, reload: refresh }); }, [scan, onSummary, refresh]);
   // New draft can be pressed once the list has been read and nothing is in flight; a list that goes away takes that back.
   useEffect(() => { onCreatable?.(Boolean(scan) && !busy); }, [scan, busy, onCreatable]);
   useEffect(() => () => onCreatable?.(false), [onCreatable]);
@@ -383,7 +383,11 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     {scan.scope?.limits && (scan.scope.limits.files || scan.scope.limits.deeper) && <ul className="dash-warnings" role="status">{scan.scope.limits.files && <li>{t('dash.scope.limitFiles')}</li>}{scan.scope.limits.deeper && <li>{t('dash.scope.limitDeep')}</li>}</ul>}
     {scan.warnings.length > 0 && <ul className="dash-warnings" role="status">{scan.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
     {(scan.skippedFiles.length > 0 || activityLog) && <footer className="dash-foot">
-      {scan.skippedFiles.length > 0 && <p>{t('dash.skipped', { n: scan.skippedFiles.length })}</p>}
+      {scan.skippedFiles.length > 0 && <details className="dash-skipped">
+        <summary>{t('dash.skipped', { n: scan.skippedFiles.length })}</summary>
+        <p className="dash-skipped-why">{t('dash.skipped.why')}</p>
+        <ul className="dash-skipped-list">{scan.skippedFiles.map(f => <li key={f}><code>{f}</code></li>)}</ul>
+      </details>}
       {activityLog && <ActivityLog />}
     </footer>}
     {creating && active && <CreateDraftDialog

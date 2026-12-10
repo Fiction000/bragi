@@ -260,8 +260,8 @@ test.describe('drafts and Judgments in both themes', () => {
     await page.emulateMedia({ colorScheme: 'light' });
     await shot(page, 'ledger-light-1440');
     await page.emulateMedia({ colorScheme: 'dark' });
-    await page.locator('nav.side a[data-view="proposals"]').click();
-    await page.locator('.cand-adopt').first().click();
+    // 採る no longer asks (it offers 元に戻す instead), so the dark confirmation is the ledger's own 取り消す.
+    await page.locator('.ledger-retire').first().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     expect(await dialog.evaluate(el => getComputedStyle(el).backgroundColor)).toBe(rgb(DARK.surface));

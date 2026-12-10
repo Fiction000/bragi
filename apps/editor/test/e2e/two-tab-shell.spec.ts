@@ -148,11 +148,11 @@ test('the 採否待ち view: the rows from the article, passing on one keeps the
   await expect(view.getByRole('button', { name: '見送る' })).toHaveCount(2);
   await page.screenshot({ path: path.join(EVIDENCE, 'proposals-1440.png') });
 
-  // Passing on one: the same confirmation, the proposal file stays and is marked, and the badge drops at once.
+  // Passing on one: one click (Wave 2), the badge drops at once, and once the undo window passes the file is marked.
   await view.locator('li.cand-row').first().getByRole('button', { name: '見送る' }).click();
-  await page.getByRole('dialog', { name: 'この候補を見送りますか' }).getByRole('button', { name: '見送る' }).click();
-  await expect(view.locator('li.cand-row').first().getByRole('status')).toHaveText('見送りました');
+  await expect(page.locator('.cand-toast')).toContainText('見送りました');
   await expect(side(page).locator('a[data-view="proposals"] .side-badge')).toHaveText('1');
+  await expect(page.locator('.cand-toast')).toHaveCount(0, { timeout: 10_000 });
   expect((await readdir(path.join(vault, '.bragi', 'ledger'))).length).toBe(0);
 
   // 390: the header carries the waiting count as a link to the view.
@@ -180,12 +180,12 @@ test('adopting on the 採否待ち view writes one decision, shows it in the led
   await page.reload();
   const view = page.locator('.cand-view');
   await expect(view.locator('.cand-from')).toContainText('「夜の鉄道を読む」の直しから');
-  await expect(view.locator('.cand-scope')).toHaveText('記事');
+  // Wave 2: the scope is chosen on the row; it starts on the article.
+  await expect(view.getByRole('radiogroup', { name: '範囲' }).getByRole('radio', { checked: true })).toHaveText('記事');
   await view.getByRole('button', { name: '採る' }).click();
-  await page.getByRole('dialog', { name: 'この候補を台帳に入れますか' }).getByRole('button', { name: '採る' }).click();
-  await expect(view.getByRole('status')).toHaveText('採りました');
+  await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
   await expect(side(page).locator('a[data-view="proposals"] .side-badge')).toHaveCount(0);
-  await expect(side(page).locator('a[data-view="ledger"] .side-count')).toHaveText('1');
+  await expect(side(page).locator('a[data-view="ledger"] .side-count')).toHaveText('1', { timeout: 10_000 });
   expect((await readdir(path.join(vault, '.bragi', 'ledger'))).length).toBe(1);
   await side(page).locator('a[data-view="ledger"]').click();
   await expect(page.locator('tbody tr')).toHaveCount(1);

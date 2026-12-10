@@ -79,7 +79,11 @@ const openSample = (page) => page.getByRole('link', { name: ja['dash.hint.title'
 async function reviewFirstSection(page) {
   const heading = page.locator('.ProseMirror > h2').first();
   await expect(heading).toBeVisible();
-  await heading.hover();
+  // The pill mounts once the article has laid out; a hover that lands earlier is tried again.
+  await expect(async () => {
+    await heading.hover();
+    await expect(page.locator('.section-review-trigger')).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
   await page.locator('.section-review-trigger').click();
   await expect(page.getByText('前置きを削ります。')).toBeVisible({ timeout: 15_000 });
 }

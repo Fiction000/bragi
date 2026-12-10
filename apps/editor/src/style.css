@@ -171,15 +171,86 @@ body {
 .add-note {
   position: absolute;
   left: 0;
+  display: grid;
+  place-items: center;
   width: 40px;
   height: 38px;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--accent);
-  font: var(--text-lg) var(--font-sans);
+  color: var(--accent-text);
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.12s;
+}
+
+/* The first-run tip: one quiet line over the text, dismissed for good with ×. */
+/* The first-use tip: a small note at the bottom of whichever margin beside the text is wide enough (view.tsx measures it).
+   Out of the flow, so the text never shifts for it, and never over the column. Phones do without it. */
+.editor-tip {
+  position: fixed;
+  bottom: var(--space-4);
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  width: 240px;
+  margin: 0;
+  padding: var(--space-2) var(--space-1) var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.6 var(--font-sans);
+}
+
+.editor-tip-text {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.editor-tip kbd {
+  font: inherit;
+  color: var(--ink);
+}
+
+.editor-tip-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.editor-tip-close:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.editor-tip-close:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+.editor-tip[data-side="left"] {
+  left: var(--space-4);
+}
+
+.editor-tip[data-side="right"] {
+  right: var(--space-4);
+}
+
+@media (max-width: 760px) {
+  .editor-tip {
+    display: none;
+  }
 }
 
 .add-note.visible,
@@ -538,12 +609,14 @@ body {
 }
 
 .search-replace {
-  width: min(760px, calc(100vw - 32px));
+  width: min(720px, calc(100vw - 32px));
   max-height: 86vh;
   overflow: auto;
-  background: var(--paper);
-  padding: var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-5);
   border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
 }
 
 .search-replace > header,
@@ -554,49 +627,96 @@ body {
   gap: var(--space-3);
 }
 
-.search-replace h2 {
-  margin: 0 0 var(--space-4);
-  font: 500 var(--text-lg) var(--font-serif);
+.search-replace > header {
+  margin: 0 0 var(--space-2);
 }
 
-.search-replace > header button,
-.search-replace > footer button {
-  border: 1px solid var(--border);
-  background: var(--paper-muted);
-  color: var(--ink);
-  padding: var(--space-2) var(--space-3);
+.search-replace > footer {
+  justify-content: flex-end;
+  margin-top: var(--space-4);
+}
+
+.search-replace h2 {
+  margin: 0;
+  color: var(--ink-strong);
+  font: 500 var(--text-lg)/1.4 var(--font-display);
+}
+
+.search-replace .search-close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
   cursor: pointer;
+}
+
+.search-replace .search-close:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.search-replace .search-close:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
 }
 
 .search-replace > label {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
   margin: var(--space-3) 0;
-  font-size: var(--text-sm);
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
 }
 
 .search-replace > label input {
   width: 100%;
+  height: 36px;
+  padding: 0 var(--space-3);
   border: 1px solid var(--border);
-  background: var(--paper-elevated);
-  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--paper);
   color: var(--ink);
   font: var(--text-sm) var(--font-sans);
+  transition: border-color var(--dur-fast) var(--ease-out);
 }
 
-.search-replace fieldset {
+.search-replace > label input:hover {
+  border-color: var(--rule);
+}
+
+.search-replace > label input:focus-visible {
+  border-color: var(--accent-mark);
+  outline: 1px solid var(--accent-mark);
+  outline-offset: 0;
+}
+
+/* The four options: one plain row of checkboxes, no frame. */
+.search-options {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  border: 1px solid var(--border);
-  padding: var(--space-3);
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-1) 0 var(--space-3);
 }
 
-.search-replace fieldset label {
+.search-options label {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--text-xs);
+  min-height: 32px;
+  color: var(--ink);
+  font: var(--text-xs)/1.5 var(--font-sans);
+  cursor: pointer;
+}
+
+.search-options input,
+.search-hits input {
+  margin: 0;
+  accent-color: var(--ink);
 }
 
 .search-error {
@@ -604,11 +724,15 @@ body {
 }
 
 .search-count {
-  font-size: var(--text-sm);
+  margin: 0;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border-strong);
   color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
 }
 
 .search-hits {
+  margin: 0;
   padding-left: 28px;
 }
 
@@ -689,7 +813,6 @@ body {
     box-shadow: none;
   }
 
-  .search-replace > header button,
   .search-replace > footer button {
     min-height: 44px;
   }
@@ -698,8 +821,13 @@ body {
     min-height: 44px;
   }
 
-  .search-replace fieldset label {
+  .search-options label {
     min-height: 44px;
+  }
+
+  /* The peek row above already has the one ×; the sheet's own header keeps only its title. */
+  .search-replace > header .search-close {
+    display: none;
   }
 
   .search-hits {

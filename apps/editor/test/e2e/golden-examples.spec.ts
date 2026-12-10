@@ -126,13 +126,16 @@ test('判断 tab: rules by default, 修正事例 lists the cards, filters by sco
   await expect(page.getByRole('heading', { name: '判断台帳', level: 1 })).toBeVisible();
   await expect(page.locator('.decision-table tr[data-id="D-2026-11-16-pages-q01"]')).toBeVisible();
   await expect(page.getByRole('tab', { name: /判断ルール/ })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab', { name: /修正事例（Golden）/ })).toContainText('3');
-  await page.getByRole('tab', { name: /修正事例（Golden）/ }).click();
+  await expect(page.getByRole('tab', { name: /修正事例/ })).toContainText('3');
+  await page.getByRole('tab', { name: /修正事例/ }).click();
   expect(new URL(page.url()).hash).toBe('#/ledger/examples');
   const cards = page.locator('article.example-card');
   await expect(cards).toHaveCount(3);
   const medium = cards.filter({ hasText: '終電の時刻' });
-  await expect(medium.locator('.example-before del')).toHaveText('終電の時刻は、始発から順に積み上げて決めるわけではないらしい。');
+  // F17: the whole Before reads as plain text; only the changed words are marked, never the full passage struck through.
+  await expect(medium.locator('.example-before p')).toHaveText('終電の時刻は、始発から順に積み上げて決めるわけではないらしい。');
+  await expect(medium.locator('.example-before del')).toHaveText('らしい');
+  await expect(medium.locator('.example-after ins')).toHaveText('のだ');
   await expect(medium.locator('.example-after p')).toHaveText('終電の時刻は、始発から順に積み上げて決めるわけではないのだ。');
   await expect(medium.locator('.example-why')).toHaveText('伝聞で語尾をぼかさず、言い切って次の段落の主張につなげる。');
   await expect(medium.locator('.example-meta')).toContainText('媒体：エッセイ');
@@ -143,7 +146,7 @@ test('判断 tab: rules by default, 修正事例 lists the cards, filters by sco
   for (const text of await page.locator('.example-meta').allTextContents()) { expect(text).not.toContain('・'); expect(text).not.toContain('/'); expect(text).not.toContain(tmp); }
   // A reload lands on the same view.
   await page.reload();
-  await expect(page.getByRole('tab', { name: /修正事例（Golden）/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: /修正事例/ })).toHaveAttribute('aria-selected', 'true');
 
   for (const [scheme, width, height] of [['light', 1440, 900], ['dark', 1440, 900], ['light', 1180, 780], ['dark', 820, 1180], ['light', 390, 844]] as const) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -222,7 +225,7 @@ test('editor: the margin lists the examples in force under the decisions, and on
   await shot(page, 'editor-rail-examples-dark-1440.png');
   await page.emulateMedia({ colorScheme: 'light' });
   await examples.getByRole('link').first().click();
-  await expect(page.getByRole('tab', { name: /修正事例（Golden）/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: /修正事例/ })).toHaveAttribute('aria-selected', 'true');
   expect(new URL(page.url()).hash).toBe('#/ledger/examples');
 
   // Narrower: the chip's list carries the same section.

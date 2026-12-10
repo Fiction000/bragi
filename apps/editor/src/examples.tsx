@@ -1,6 +1,7 @@
 // Golden examples on screen: the Before → After edits a writer keeps so the next draft can learn their voice from them.
 // Kept from the finish screen in one click (SaveAsExample) or typed in by hand, and listed, retired and restored in the
 // Judgments tab (ExamplesView). The files live in <ledger>/examples/; the server's /api/examples is the only way in.
+import { changedSpan } from './changed-span.mjs';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { t } from './i18n';
 import { Fold } from './fold';
@@ -42,6 +43,12 @@ export function pairProblem(before: string, after: string): string {
   if (norm(before) === norm(after)) return t('example.err.same');
   if (before.length > EXAMPLE_LIMITS.text || after.length > EXAMPLE_LIMITS.text) return t('example.err.long', { n: EXAMPLE_LIMITS.text });
   return '';
+}
+
+/** A passage with only its changed middle marked: struck lightly in Before, underlined in brass in After. */
+function Marked({ text, from, to, mark }: { text: string; from: number; to: number; mark: 'del' | 'ins' }) {
+  const Tag = mark;
+  return <>{text.slice(0, from)}{to > from && <Tag className="example-changed">{text.slice(from, to)}</Tag>}{text.slice(to)}</>;
 }
 
 // Drawn once when the example is kept: the same 260ms stroke as an adopted judgment (motion.css `.judgment-check`).
@@ -130,13 +137,14 @@ function ExampleCard({ e, titles, busy, onRetire, onRestore }: { e: Example; tit
   const [asking, setAsking] = useState(false);
   // Where it came from, unless the scope already names that article.
   const title = e.scope === 'draft' ? null : e.source_title;
+  const span = e.before && e.after ? changedSpan(e.before, e.after) : null;
   return <article className={`example-card${e.status === 'retired' ? ' is-retired' : ''}`} data-id={e.id} data-status={e.status} data-scope={e.scope} aria-label={e.after || e.before}>
     <div className="example-pair">
       <div className="example-before"><span className="example-label">{t('example.before')}</span>
-        {e.before ? <p><del>{e.before}</del></p> : <p className="example-tag">{t('example.added')}</p>}</div>
+        {e.before ? <p>{span ? <Marked text={e.before} from={span.start} to={span.beforeEnd} mark="del" /> : e.before}</p> : <p className="example-tag">{t('example.added')}</p>}</div>
       <span className="example-arrow" aria-hidden="true">→</span>
       <div className="example-after"><span className="example-label">{t('example.after')}</span>
-        {e.after ? <p>{e.after}</p> : <p className="example-tag">{t('example.removed')}</p>}</div>
+        {e.after ? <p>{span ? <Marked text={e.after} from={span.start} to={span.afterEnd} mark="ins" /> : e.after}</p> : <p className="example-tag">{t('example.removed')}</p>}</div>
     </div>
     {e.why && <p className="example-why">{e.why}</p>}
     <footer className="example-meta">

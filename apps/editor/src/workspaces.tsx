@@ -47,8 +47,8 @@ export function useWorkspaces(live: boolean) {
     } catch { /* the rows on screen stay */ }
   }, []);
   useEffect(() => { if (live) void read(); }, [live, read]);
-  const post = useCallback(async (route: 'switch' | 'remove', id: string) => {
-    if (route === 'switch' && confirmLeave && !confirmLeave()) return;
+  const post = useCallback(async (route: 'switch' | 'remove', id: string, confirmed = false): Promise<void> => {
+    if (route === 'switch' && !confirmed && confirmLeave && !confirmLeave(() => void post(route, id, true))) return;
     setBusy(id); setProblem(null);
     try {
       const r = await fetch(`/api/workspaces/${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) });

@@ -524,6 +524,7 @@
   padding-left: var(--space-4);
   color: var(--accent);
   font-size: var(--text-xs);
+  text-wrap: pretty;
 }
 
 /* Ledger and proposals (D-10..D-12): one table type; phones stack each row. */
@@ -561,24 +562,44 @@
 }
 
 .decision-table td {
-  padding: var(--space-3) var(--space-3);
+  padding: var(--space-3) var(--space-2);
   border-bottom: 1px solid var(--border);
   font: var(--text-sm)/1.5 var(--font-sans);
+  vertical-align: top;
+}
+
+/* The decision itself owns the width (at least half the table on a desktop); the columns round it stay narrow and wrap,
+   so a long article title in 範囲 or 出どころ can never squeeze the rule. */
+.decision-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.decision-table .col-scope { width: 172px; }
+.decision-table .col-kind { width: 72px; }
+.decision-table .col-date { width: 100px; }
+.decision-table .col-source { width: 112px; }
+.decision-table .col-action { width: 72px; }
+
+.decision-table thead th {
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
 }
 
 .decision-table .cell-scope {
-  width: 110px;
-  white-space: nowrap;
+  max-width: 200px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ink);
 }
 
 .decision-table .cell-kind {
-  width: 90px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .dash .ledger-body {
-  max-width: 520px;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 .dash .ledger-body p {
@@ -615,29 +636,153 @@
   line-height: 1.4;
 }
 
-.decision-table .cell-source {
-  width: 190px;
-}
-
 .ledger-source {
   display: block;
-  max-width: 190px;
 }
 
+/* Plain words unless the article can be opened; then a real link with the link's own underline. */
 .ledger-source .source-name {
   color: var(--ink);
   font-size: var(--text-xs);
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.ledger-source a.source-name {
   text-decoration: underline;
-  text-decoration-color: var(--border);
+  text-decoration-color: var(--rule);
   text-underline-offset: 3px;
-  cursor: help;
+}
+
+.ledger-source a.source-name:hover {
+  text-decoration-color: currentColor;
+}
+
+.ledger-source a.source-name:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 
 .decision-table .cell-action {
-  width: 1%;
   text-align: right;
+}
+
+/* 取り消す: one quiet text action on the row, as on the examples' cards; the confirmation dialog still asks. */
+.dash button.ledger-retire {
+  min-height: 32px;
+  padding: 0 var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dash button.ledger-retire:hover:not(:disabled) {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+
+.dash button.ledger-retire:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.dash button.ledger-retire:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The rules' filter bar: find, then the scope and the kind as two short rows of choices, and the count while narrowed. */
+.ledger-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+  margin: 0 0 var(--space-4);
+}
+
+.ledger-tools .ledger-find {
+  flex: 1 1 240px;
+  max-width: 320px;
+}
+
+.ledger-find-clear {
+  position: absolute;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.ledger-find-clear:hover {
+  color: var(--ink);
+  background: var(--sunken);
+}
+
+.ledger-find-clear:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+.ledger-filter {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ledger-filter-label {
+  margin-right: var(--space-2);
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.ledger-filter button {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  font: var(--text-sm)/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.ledger-filter button:hover {
+  color: var(--ink);
+}
+
+.ledger-filter button[aria-checked="true"] {
+  border-color: var(--border-strong);
+  color: var(--ink-strong);
+}
+
+.ledger-filter button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+.ledger-find-count {
+  margin: 0 0 0 auto;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.ledger-nomatch {
+  margin-top: 0;
 }
 
 .dash tr[data-status="retired"] td,
@@ -848,14 +993,47 @@
     display: none;
   }
 
-  .decision-table .cell-scope {
-    width: 96px;
-    white-space: normal;
+  .decision-table .col-kind {
+    width: 0;
+  }
+
+  .decision-table .col-scope {
+    width: 120px;
   }
 }
 
 /* Phones (D-11): each row stacks. */
 @media (max-width: 760px) {
+  .decision-table colgroup {
+    display: none;
+  }
+
+  .ledger-tools {
+    gap: var(--space-2) var(--space-4);
+  }
+
+  .ledger-tools .ledger-find {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .ledger-tools .ledger-find input {
+    height: 44px;
+  }
+
+  .ledger-find-clear {
+    width: 36px;
+    height: 36px;
+  }
+
+  .ledger-filter button {
+    min-height: 44px;
+  }
+
+  .dash button.ledger-retire {
+    min-height: 44px;
+  }
+
   .dash.ledger header {
     display: flex;
     flex-wrap: wrap;
@@ -1389,7 +1567,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--ink-muted);
-  font: 11px/1.4 var(--font-mono, ui-monospace, monospace);
+  font: 11px/1.4 var(--font-mono);
   text-align: center;
   pointer-events: none;
 }
@@ -1859,4 +2037,58 @@
   .dash .dash-seg button {
     min-height: 38px;
   }
+}
+
+/* A phone (390px): the tools wrap to two rows. The search gets the whole first row; the folder and the order share the
+   second, and the folder never shrinks below a readable name. */
+@media (max-width: 560px) {
+  .dash .dash-head .dash-tools {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: var(--space-2);
+  }
+
+  .dash .dash-head .dash-find {
+    flex: 1 1 100%;
+    min-height: 44px;
+  }
+
+  .dash .dash-head .dash-folder {
+    flex: 1 1 0;
+    min-width: 140px;
+    max-width: none;
+  }
+
+  .dash .dash-folder select {
+    height: 44px;
+  }
+
+  .dash .dash-head .dash-sort {
+    flex: 0 0 auto;
+    min-height: 44px;
+  }
+}
+
+/* Loose files the list does not read, named, with the reason. */
+.dash-skipped summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.dash-skipped summary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.dash-skipped .dash-skipped-why {
+  margin: var(--space-2) 0 var(--space-1);
+}
+
+.dash-skipped-list {
+  margin: 0;
+  padding: 0 0 0 var(--space-4);
+}
+
+.dash-skipped-list code {
+  font: var(--text-xs)/1.6 var(--font-mono);
 }

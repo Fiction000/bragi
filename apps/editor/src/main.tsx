@@ -21,6 +21,7 @@ import { queueCounts } from './drafts-view';
 import { confirmLeave, updateApiBase } from './base';
 import { applyTheme, getTheme } from './theme';
 import { runViewTransition, type Direction } from './view-transition';
+import { useHelp } from './help';
 import './style.css';
 import './table.css';
 import './protected.css';
@@ -49,6 +50,7 @@ function Root() {
   const [activityLog, setActivityLog] = useState(false);
   const [drafts, setDrafts] = useState<DraftsSummary>();
   const [counts, setCounts] = useState<JudgmentCounts>({});
+  const help = useHelp();
   const [page, setPage] = useState(location.hash);
   const [pathname, setPathname] = useState(location.pathname);
   const [dashboardOpened, setDashboardOpened] = useState(!location.pathname.startsWith('/r/'));
@@ -65,13 +67,17 @@ function Root() {
   const restoring = useRef(false);
   // A hash the sidebar set and a view transition is about to draw; until it does, the hash events must not draw it early.
   const drawing = useRef('');
+  // Set when the writer chose to leave the editor from the leave dialog: the history move that follows is not asked about again.
+  const leaving = useRef(false);
   useEffect(() => {
     const onHash = () => { if (drawing.current && drawing.current === location.hash) return; remember(); setPage(location.hash); };
     const onPop = () => {
       if (restoring.current) { restoring.current = false; return; }
       if (drawing.current && drawing.current === location.hash) { shown.current = position(); return; }
       const to = position();
-      if (to !== shown.current && confirmLeave && !confirmLeave()) { restoring.current = true; history.go(shown.current - to); return; }
+      const asked = leaving.current;
+      leaving.current = false;
+      if (!asked && to !== shown.current && confirmLeave && !confirmLeave(() => { leaving.current = true; history.go(to - shown.current); })) { restoring.current = true; history.go(shown.current - to); return; }
       shown.current = to;
       remember();
       updateApiBase(location.pathname);
@@ -109,6 +115,8 @@ function Root() {
   // The sidebar's judgment counts are cheap file reads; refresh them on every page change and after a change there.
   // A late answer from an earlier page is dropped, and a failed read keeps the last good number.
   const [countTick, setCountTick] = useState(0);
+  const queueOpen = useRef(false);
+  queueOpen.current = view === 'proposals';
   const refreshCounts = useCallback(() => setCountTick(t => t + 1), []);
   useEffect(() => {
     if (!ledgerOn) return;
@@ -117,18 +125,16 @@ function Root() {
     Promise.all([
       n('/api/ledger', b => b.decisions.filter((d: any) => d.meta.status === 'active').length),
       n('/api/proposals', b => b.proposals.filter((p: any) => p.meta.status === 'pending').length),
-    ]).then(([l, p]) => { if (!live) return; setCounts(c => ({ ...c, ...(l !== undefined && { ledger: l }), ...(p !== undefined && { proposals: p }) })); });
+    // While the proposals view is open it reports its own number: a choice it holds for Undo is not written yet, so the file
+    // count would put it back on the badge.
+    ]).then(([l, p]) => { if (!live) return; setCounts(c => ({ ...c, ...(l !== undefined && { ledger: l }), ...(p !== undefined && !queueOpen.current && { proposals: p }) })); });
     return () => { live = false; };
   }, [ledgerOn, page, pathname, countTick]);
   // A decision on a candidate takes it off the badge at once; the ledger's number follows from a fresh read. The queue's first
   // count is the one the shell has just read (or is reading), so only a number that moved asks again.
-  const known = useRef(counts.proposals);
-  known.current = counts.proposals;
   const onPending = useCallback((n: number) => {
-    const moved = known.current !== undefined && known.current !== n;
     setCounts(c => (c.proposals === n ? c : { ...c, proposals: n }));
-    if (moved) refreshCounts();
-  }, [refreshCounts]);
+  }, []);
   // An editor opened without the list still names the view it goes back to: read the list's summary once.
   useEffect(() => {
     if (!showShell || dashboardOpened || drafts) return;
@@ -166,9 +172,11 @@ function Root() {
       runViewTransition(() => { drawing.current = ''; setPage(location.hash); }, 'fade');
       return;
     }
-    if (confirmLeave && !confirmLeave()) return;
-    pushPath(`/${hash}`);
-    runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, 'back');
+    const leave = () => {
+      pushPath(`/${hash}`);
+      runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, 'back');
+    };
+    if (!confirmLeave || confirmLeave(leave)) leave();
   }, []);
   const findAll = useCallback(() => go(hashOf('all')), [go]);
   // New draft opens the new-draft dialog over the list, so from another view it first goes to the writing view.
@@ -189,20 +197,21 @@ function Root() {
   if (relocating && !editorRoute) return <Setup relocate onCancel={() => setRelocating(false)} onDone={startOverInNewPlace} />;
   // The workspace's mode is read before the welcome screen gives way, so the transition lands on the list and not on a blank page.
   if (setup && !editorRoute) return <Setup onDone={() => readMode().then(m => runViewTransition(() => applyMode(m), 'forward'))} />;
-  if (dashboard === false && !editorRoute) return <App />;
+  if (dashboard === false && !editorRoute) return <><App onHelp={help.show} />{help.dialog}</>;
   const list = isListView(view) ? view : null;
   const other = !editorRoute && dashboard;
   const content = <>
     {dashboard && dashboardOpened && <div className="shell-list" style={list && !editorRoute ? undefined : { display: 'none' }}><Dashboard key={refresh} view={list} editor={editorRoute} onOpen={navigateWith} onSummary={onSummary} onFindAll={findAll} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} creating={creating} onCreateClose={createClosed} onCreatable={setCanCreate} /></div>}
-    {other && view === 'proposals' && <CandidateQueue onPending={onPending} onLedger={() => go(hashOf('ledger'))} />}
+    {other && view === 'proposals' && <CandidateQueue onPending={onPending} onWritten={refreshCounts} onLedger={() => go(hashOf('ledger'))} />}
     {/* #/ledger/examples is the same view opened on its examples; switching there only rewrites the address. */}
     {other && (view === 'ledger' || view === 'examples') && <Ledger onChanged={refreshCounts} view={view === 'examples' ? 'examples' : 'rules'} onView={v => { const hash = hashOf(v === 'examples' ? 'examples' : 'ledger'); history.replaceState(history.state, '', hash); setPage(hash); }} />}
     {/* `mcp` is set exactly when this is the desktop app with a folder chosen: the parts of Settings that change this machine are drawn only then. */}
     {other && view === 'settings' && <Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onRelocate={canRescope ? () => setRelocating(true) : undefined} onLang={() => setLangTick(n => n + 1)} />}
   </>;
   return <>
-    {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} go={go} onNew={newDraft} canNew={canCreate} switchable={canRescope} hidden={editorRoute}>{content}</Shell> : content}
-    {editorRoute && <App key={pathname} onBack={backToList} backLabel={showShell ? viewLabel(backView, drafts) : undefined} backHref={`/${hashOf(backView)}`} onOpen={navigateWith} onLedger={ledgerOn ? () => go('#/ledger') : undefined} onExamples={ledgerOn ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} />}
+    {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} go={go} onNew={newDraft} onHelp={help.show} canNew={canCreate} switchable={canRescope} hidden={editorRoute}>{content}</Shell> : content}
+    {editorRoute && <App key={pathname} onBack={backToList} backLabel={showShell ? viewLabel(backView, drafts) : undefined} backHref={`/${hashOf(backView)}`} onOpen={navigateWith} onLedger={ledgerOn ? () => go('#/ledger') : undefined} onExamples={ledgerOn ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} onHelp={help.show} />}
+    {help.dialog}
   </>;
 }
 // index.html already set data-theme before the first paint; this tells the desktop app's window frame the same choice.

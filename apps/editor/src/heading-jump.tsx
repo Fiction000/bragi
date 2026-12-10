@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { Editor } from '@tiptap/core';
 import type { SelectionBookmark } from '@tiptap/pm/state';
 import { t } from './i18n';
 import { useFocusTrap } from './focus-trap';
+import { CloseIcon } from './close-icon';
 
 export type HeadingItem = {
   ordinal: number;
@@ -49,20 +50,42 @@ type HeadingJumpProps = {
 
 export default function HeadingJump({ items, activeIndex, canReturn, onSelect, onReturn, onCancel }: HeadingJumpProps) {
   const listRef = useRef<HTMLOListElement | null>(null);
-  const closeRef = useRef<HTMLButtonElement | null>(null);
+  const findRef = useRef<HTMLInputElement | null>(null);
   const boxRef = useRef<HTMLElement | null>(null);
+  const listId = useId();
   useFocusTrap(boxRef);
+  // Typing narrows the list; the highlight (where Enter goes) starts on the heading the caret is under.
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? items.filter(item => (item.text || t('headings.untitled')).toLowerCase().includes(needle)) : items;
+  const [highlight, setHighlight] = useState(() => Math.min(Math.max(0, activeIndex), Math.max(0, items.length - 1)));
+  const at = Math.min(highlight, Math.max(0, shown.length - 1));
 
+  // Focus starts on the heading the caret is under (a button, so the article's own caret is left where it was); the first
+  // character typed moves to the filter and narrows the list.
   useEffect(() => {
-    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>('.heading-jump-item');
-    if (buttons && buttons.length > 0) {
-      const target = buttons[Math.min(Math.max(0, activeIndex), buttons.length - 1)];
-      target.focus();
-      target.scrollIntoView({ block: 'nearest' });
-    } else {
-      closeRef.current?.focus();
-    }
-  }, [activeIndex, items.length]);
+    const first = listRef.current?.querySelectorAll<HTMLElement>('.heading-jump-item')[at];
+    if (first) first.focus(); else boxRef.current?.querySelector<HTMLElement>('.heading-jump-close')?.focus();
+  // Only on open; later highlights move with the arrow keys.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    listRef.current?.querySelectorAll<HTMLElement>('.heading-jump-item')[at]?.scrollIntoView({ block: 'nearest' });
+  }, [at, shown.length]);
+  const typeToFilter = (event: KeyboardEvent) => {
+    const input = findRef.current;
+    if (!input || event.target === input || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
+    // A printable key, or the first key of an IME conversion (Japanese starts there), so the conversion opens in the filter.
+    if ((event.key.length === 1 && event.key !== ' ') || event.key === 'Process' || event.keyCode === 229) input.focus();
+  };
+
+  const move = (key: string) => {
+    if (!shown.length) return;
+    if (key === 'ArrowDown') setHighlight((at + 1) % shown.length);
+    else if (key === 'ArrowUp') setHighlight((at + shown.length - 1) % shown.length);
+    else if (key === 'Home') setHighlight(0);
+    else if (key === 'End') setHighlight(shown.length - 1);
+  };
 
   const moveFocus = (index: number, key: string) => {
     const buttons = listRef.current ? [...listRef.current.querySelectorAll<HTMLButtonElement>('.heading-jump-item')] : [];
@@ -87,7 +110,7 @@ export default function HeadingJump({ items, activeIndex, canReturn, onSelect, o
         }
       }}
     >
-      <section ref={boxRef} className="heading-jump" role="dialog" aria-modal="true" aria-label={t('headings.title')}>
+      <section ref={boxRef} className="heading-jump" role="dialog" aria-modal="true" aria-label={t('headings.title')} onKeyDown={typeToFilter}>
         <header className="heading-jump-head">
           <h2>{t('headings.title')}</h2>
           <div className="heading-jump-actions">
@@ -96,28 +119,57 @@ export default function HeadingJump({ items, activeIndex, canReturn, onSelect, o
                 {t('headings.back')}
               </button>
             )}
-            <button type="button" ref={closeRef} className="heading-jump-close" onClick={onCancel} aria-label={t('action.close')}>
-              {t('action.close')}
+            <button type="button" className="heading-jump-close" onClick={onCancel} aria-label={t('action.close')}>
+              <CloseIcon />
             </button>
           </div>
         </header>
+        {items.length > 0 && <div className="heading-jump-find">
+          <input
+            ref={findRef}
+            type="search"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listId}
+            aria-activedescendant={shown.length ? `${listId}-${at}` : undefined}
+            aria-label={t('headings.find')}
+            placeholder={t('headings.find')}
+            value={query}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={event => { setQuery(event.target.value); setHighlight(0); }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || ((event.key === 'Home' || event.key === 'End') && !query)) { event.preventDefault(); move(event.key); return; }
+              if (event.key === 'Enter' && shown[at]) { event.preventDefault(); onSelect(shown[at]); }
+            }}
+          />
+        </div>}
         {items.length === 0 ? (
           <p className="heading-jump-empty">{t('headings.empty')}</p>
+        ) : shown.length === 0 ? (
+          <p className="heading-jump-empty" role="status">{t('headings.none')}</p>
         ) : (
-          <ol className="heading-jump-list" ref={listRef} aria-label={t('headings.list')}>
-            {items.map((item, index) => (
+          <ol className="heading-jump-list" ref={listRef} id={listId} aria-label={t('headings.list')}>
+            {shown.map((item, index) => (
               <li key={`${item.ordinal}-${item.pos}`}>
                 <button
                   type="button"
+                  id={`${listId}-${index}`}
                   className="heading-jump-item"
                   data-level={item.level}
-                  aria-current={index === activeIndex ? 'location' : undefined}
+                  data-highlighted={index === at || undefined}
+                  aria-current={item.ordinal === activeIndex ? 'location' : undefined}
+                  tabIndex={-1}
                   onKeyDown={event => {
                     if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
                       event.preventDefault();
                       moveFocus(index, event.key);
                     }
                   }}
+                  onMouseEnter={() => setHighlight(index)}
+                  onFocus={() => setHighlight(index)}
                   onClick={() => onSelect(item)}
                 >
                   <span className="heading-jump-text">{item.text || t('headings.untitled')}</span>

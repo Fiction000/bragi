@@ -198,3 +198,9 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* Search fields bring their own clear button where they need one; the browser's would make a second. */
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}

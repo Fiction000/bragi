@@ -79,3 +79,15 @@ test('path-safety: assertInsideScope keeps paths within the configured folders',
   }
   assert.throws(() => assertInsideScope('../notes/a.md', ['notes']), isCode('PATH_TRAVERSAL'));
 });
+
+test('path-safety: assertInsideScope ignores trailing separators on folders and can compare without case', () => {
+  assertInsideScope('notes/a.md', ['notes/']);
+  assertInsideScope('notes/sub/a.md', ['notes\\sub\\']);
+  assertInsideScope('Notes/a.md', ['notes'], { caseInsensitive: true });
+  assert.throws(() => assertInsideScope('Notes/a.md', ['notes']), isCode('OUTSIDE_SCOPE'));
+  assert.throws(() => assertInsideScope('notesX/a.md', ['notes/']), isCode('OUTSIDE_SCOPE'));
+});
+
+test('path-safety: a folder entry that is only a separator does not open the whole source', () => {
+  for (const folders of [['/'], ['\\'], ['//']]) assert.throws(() => assertInsideScope('a.md', folders), isCode('OUTSIDE_SCOPE'), JSON.stringify(folders));
+});

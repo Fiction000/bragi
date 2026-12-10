@@ -1,7 +1,7 @@
 import type { DatabaseSync } from './sqlite.ts';
 import { INDEX_DDL, INDEX_SCHEMA_VERSION, STATE_MIGRATIONS, STATE_SCHEMA_VERSION } from './schema.ts';
 
-export type StoreErrorCode = 'STATE_CORRUPT' | 'STATE_SCHEMA_UNSUPPORTED' | 'STORE_CLOSED';
+export type StoreErrorCode = 'STATE_CORRUPT' | 'STATE_SCHEMA_UNSUPPORTED' | 'STORE_BUSY' | 'STORE_CLOSED';
 
 export class StoreError extends Error {
   readonly code: StoreErrorCode;
@@ -12,10 +12,26 @@ export class StoreError extends Error {
   }
 }
 
-function transaction(db: DatabaseSync, work: () => void) {
+/** quick_check found damage. */
+class IntegrityError extends Error {}
+
+const errcode = (error: unknown) => (error as { errcode?: unknown } | null)?.errcode;
+const primary = (error: unknown) => { const code = errcode(error); return typeof code === 'number' ? code & 0xff : undefined; };
+
+/** SQLITE_BUSY or SQLITE_LOCKED (extended codes such as BUSY_RECOVERY share the low byte): another connection holds the file. */
+export const isLockError = (error: unknown) => primary(error) === 5 || primary(error) === 6;
+
+/** The file itself is damaged or not a database: SQLITE_CORRUPT, SQLITE_NOTADB, or quick_check reporting problems. */
+export const isCorruption = (error: unknown) => error instanceof IntegrityError || primary(error) === 11 || primary(error) === 26;
+
+export function transaction(db: DatabaseSync, work: () => void) {
   db.exec('BEGIN IMMEDIATE');
   try { work(); db.exec('COMMIT'); }
-  catch (error) { db.exec('ROLLBACK'); throw error; }
+  catch (error) {
+    // SQLite may already have rolled back (SQLITE_FULL, SQLITE_IOERR, ...); the original error is what matters.
+    try { db.exec('ROLLBACK'); } catch { /* no transaction left to roll back */ }
+    throw error;
+  }
 }
 
 /** schema_meta as a map, or null when the file has no schema_meta table. */
@@ -30,7 +46,7 @@ const tableCount = (db: DatabaseSync) => (db.prepare(`SELECT count(*) AS n FROM 
 /** Throws unless PRAGMA quick_check reports ok. A badly damaged file throws from the PRAGMA itself. */
 export function quickCheck(db: DatabaseSync) {
   const rows = db.prepare('PRAGMA quick_check').all() as { quick_check: string }[];
-  if (rows.length !== 1 || rows[0]!.quick_check !== 'ok') throw new Error(`quick_check: ${rows.map(r => r.quick_check).join('; ')}`);
+  if (rows.length !== 1 || rows[0]!.quick_check !== 'ok') throw new IntegrityError(`quick_check: ${rows.map(r => r.quick_check).join('; ')}`);
 }
 
 /** Whether an index file can be used as is: intact, ours, and of this schema version. */
@@ -40,9 +56,10 @@ export function indexIsCurrent(db: DatabaseSync, workspaceKey: string): boolean 
   return meta?.get('kind') === 'index' && meta.get('workspace_key') === workspaceKey && meta.get('schema_version') === String(INDEX_SCHEMA_VERSION);
 }
 
-/** Creates the index schema in an empty file. */
+/** Creates the index schema in an empty file. Does nothing if another connection created it while this one waited. */
 export function createIndex(db: DatabaseSync, workspaceKey: string) {
   transaction(db, () => {
+    if (schemaMeta(db)) return;
     db.exec(INDEX_DDL);
     const put = db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?)');
     put.run('schema_version', String(INDEX_SCHEMA_VERSION));

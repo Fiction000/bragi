@@ -59,13 +59,19 @@ export async function assertNoSymlinkSegments(rootRealpath: string, relPath: str
   return target;
 }
 
-/** Refuses a path outside `folders` (the existing Scope.folders: null or absent means everywhere, '' means the root). */
-export function assertInsideScope(relPath: string, folders: readonly string[] | null | undefined): void {
+/**
+ * Refuses a path outside `folders` (the existing Scope.folders: null or absent means everywhere, '' means the root).
+ * Folder entries may use either separator and end with one. `caseInsensitive` matches a case-insensitive source.
+ */
+export function assertInsideScope(relPath: string, folders: readonly string[] | null | undefined, { caseInsensitive = false }: { caseInsensitive?: boolean } = {}): void {
+  const fold = (s: string) => (caseInsensitive ? s.toLowerCase() : s);
   const rel = checkRelativePath(relPath);
   if (folders == null) return;
   const inside = folders.some(f => {
-    const folder = f.normalize('NFC');
-    return folder === '' || rel.startsWith(`${folder}/`);
+    if (f === '') return true;
+    const folder = fold(f.normalize('NFC').replace(/\\/g, '/').replace(/\/+$/, ''));
+    // A bare separator is not the root; only '' is.
+    return folder !== '' && fold(rel).startsWith(`${folder}/`);
   });
   if (!inside) throw new SourceError('OUTSIDE_SCOPE', 'Path is outside the configured folders', { relative_path: rel });
 }

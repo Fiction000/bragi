@@ -137,8 +137,14 @@ export const sourceIdFor = (sourceUri: string): SourceId => `src_${sha256Hex(sou
 /** The sidecar database name for a workspace: sha256(realpath(root) \0 volumeUUID), first 32 hex characters. */
 export const workspaceKeyFor = (rootRealpath: string, volumeId = ''): string => sha256Hex(`${rootRealpath}\0${volumeId}`).slice(0, 32);
 
-/** Comparison key for a relative path: NFC and case-folded, matching APFS's default case-insensitivity. */
-export const pathKeyFor = (relativePath: string): string => relativePath.normalize('NFC').toLowerCase().normalize('NFC');
+/**
+ * Comparison key for a relative path: NFC, and case-folded unless the source is case-sensitive
+ * (`SourceCapabilities.case_insensitive_paths: false`). The default matches APFS.
+ */
+export function pathKeyFor(relativePath: string, { caseInsensitive = true }: { caseInsensitive?: boolean } = {}): string {
+  const nfc = relativePath.normalize('NFC');
+  return caseInsensitive ? nfc.toLowerCase().normalize('NFC') : nfc;
+}
 
 /** What documents.search_text stores and LIKE queries compare against: NFKC, lowercased. */
 export const normalizeSearchText = (text: string): string => text.normalize('NFKC').toLowerCase();

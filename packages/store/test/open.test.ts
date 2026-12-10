@@ -184,3 +184,14 @@ test('open: refuses a workspace key that is not 32 lowercase hex characters', as
   assert.throws(() => openStore({ stateDir, workspaceKey: '../escape' }), /workspaceKey/);
   assert.ok(!existsSync(stateDir));
 });
+
+test('open: a workspace json that parses to null, an array or a number is replaced, not a crash', async () => {
+  const stateDir = path.join(await tmpdir(), 'state');
+  openStore({ stateDir, workspaceKey: KEY }).close();
+  for (const junk of ['null', '[1,2]', '42']) {
+    await writeFile(path.join(stateDir, `${KEY}.json`), junk);
+    openStore({ stateDir, workspaceKey: KEY, workspaceMeta: { root_display: 'V' } }).close();
+    const meta = JSON.parse(await readFile(path.join(stateDir, `${KEY}.json`), 'utf8'));
+    assert.deepEqual([meta.workspace_key, meta.root_display, typeof meta.created_at], [KEY, 'V', 'string'], junk);
+  }
+});

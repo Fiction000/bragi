@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { createIndex, indexIsCurrent, migrateState, quickCheck, StoreError } from './migrate.ts';
+import { createIndex, indexIsCurrent, isCorruption, isLockError, migrateState, quickCheck, StoreError } from './migrate.ts';
 import { ulid } from './model.ts';
 import { loadSqlite, type DatabaseSync } from './sqlite.ts';
 
@@ -19,6 +19,8 @@ export interface OpenStoreOptions {
   workspaceMeta?: WorkspaceMeta;
   /** Take a backupState() generation right after opening. */
   backupOnOpen?: boolean;
+  /** How long to wait for another connection's lock before failing with STORE_BUSY. Default 5000. */
+  busyTimeoutMs?: number;
 }
 
 export interface StorePaths { stateDir: string; index: string; state: string; meta: string; backups: string }
@@ -42,6 +44,7 @@ export interface Store {
 
 const KEY_RE = /^[0-9a-f]{32}$/;
 const DIR_MODE = 0o700;
+export const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 
 const removeDatabaseFiles = (file: string) => { for (const f of [file, `${file}-wal`, `${file}-shm`, `${file}-journal`]) rmSync(f, { force: true }); };
 
@@ -50,47 +53,72 @@ function makePrivateDir(dir: string) {
   if (process.platform !== 'win32') chmodSync(dir, DIR_MODE);
 }
 
-/** Checks and migrates state.sqlite on a connection of its own. A damaged file is reported and left exactly where it is. */
-function prepareState(file: string, workspaceKey: string) {
+/** Waits up to `ms` for another connection's lock. Set before anything reads the file, so a lock is never read as damage. */
+const setBusyTimeout = (db: DatabaseSync, ms: number) => db.exec(`PRAGMA busy_timeout = ${ms}`);
+
+const busy = (file: string, cause: unknown) =>
+  new StoreError('STORE_BUSY', `${path.basename(file)} is locked by another connection; nothing was changed`, { cause });
+
+/**
+ * Checks and migrates state.sqlite on a connection of its own. A damaged file is reported and left exactly where it is;
+ * a locked one is reported as busy.
+ */
+function prepareState(file: string, workspaceKey: string, busyTimeoutMs: number) {
   const { DatabaseSync } = loadSqlite();
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(file);
+    setBusyTimeout(db, busyTimeoutMs);
     quickCheck(db);
-  } catch (cause) {
-    db?.close();
-    throw new StoreError('STATE_CORRUPT', `state.sqlite failed its integrity check and was left in place: ${file}`, { cause });
-  }
-  try {
     db.exec('PRAGMA journal_mode = WAL');
     migrateState(db, workspaceKey);
+  } catch (error) {
+    if (isLockError(error)) throw busy(file, error);
+    if (isCorruption(error)) throw new StoreError('STATE_CORRUPT', `state.sqlite failed its integrity check and was left in place: ${file}`, { cause: error });
+    throw error;
   } finally {
-    db.close();
+    db?.close();
   }
 }
 
-/** Opens index.sqlite, replacing it when it cannot be used. Returns the connection and whether it was replaced. */
-function openIndex(file: string, workspaceKey: string, replace: boolean): { db: DatabaseSync; replaced: boolean } {
+/**
+ * Opens index.sqlite, replacing it only when it is damaged, not a database, or from another schema or workspace.
+ * A locked file is reported as busy and never deleted. Returns the connection and whether the file was replaced.
+ */
+function openIndex(file: string, workspaceKey: string, replace: boolean, busyTimeoutMs: number): { db: DatabaseSync; replaced: boolean } {
   const { DatabaseSync } = loadSqlite();
   if (!replace && existsSync(file)) {
     let db: DatabaseSync | undefined;
+    let current = false;
     try {
       db = new DatabaseSync(file);
-      if (indexIsCurrent(db, workspaceKey)) return { db, replaced: false };
-    } catch { /* damaged: replaced below */ }
+      setBusyTimeout(db, busyTimeoutMs);
+      current = indexIsCurrent(db, workspaceKey);
+    } catch (error) {
+      db?.close();
+      if (isLockError(error)) throw busy(file, error);
+      if (!isCorruption(error)) throw error;
+      db = undefined;
+    }
+    if (current) return { db: db!, replaced: false };
     db?.close();
     replace = true;
   }
   if (replace) removeDatabaseFiles(file);
   const db = new DatabaseSync(file);
-  try { createIndex(db, workspaceKey); } catch (error) { db.close(); throw error; }
+  try {
+    setBusyTimeout(db, busyTimeoutMs);
+    createIndex(db, workspaceKey);
+  } catch (error) {
+    db.close();
+    throw isLockError(error) ? busy(file, error) : error;
+  }
   return { db, replaced: replace };
 }
 
-function connect(paths: StorePaths, workspaceKey: string, replaceIndex: boolean) {
-  const { db, replaced } = openIndex(paths.index, workspaceKey, replaceIndex);
+function connect(paths: StorePaths, workspaceKey: string, replaceIndex: boolean, busyTimeoutMs: number) {
+  const { db, replaced } = openIndex(paths.index, workspaceKey, replaceIndex, busyTimeoutMs);
   try {
-    db.exec('PRAGMA busy_timeout = 5000');
     db.prepare('ATTACH DATABASE ? AS state').run(paths.state);
     db.exec(`
       PRAGMA main.journal_mode = WAL;
@@ -106,14 +134,19 @@ function connect(paths: StorePaths, workspaceKey: string, replaceIndex: boolean)
     `);
   } catch (error) {
     db.close();
-    throw error;
+    throw isLockError(error) ? busy(paths.index, error) : error;
   }
   return { db, replaced };
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
 function writeMeta(file: string, workspaceKey: string, given: WorkspaceMeta | undefined) {
   let previous: Record<string, unknown> = {};
-  try { previous = JSON.parse(readFileSync(file, 'utf8')); } catch { /* first open, or unreadable: start over */ }
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (isRecord(parsed)) previous = parsed;
+  } catch { /* first open, or unreadable: start over */ }
   const now = new Date().toISOString();
   const meta = {
     workspace_key: workspaceKey,
@@ -130,6 +163,8 @@ function writeMeta(file: string, workspaceKey: string, given: WorkspaceMeta | un
 export function openStore(options: OpenStoreOptions): Store {
   const { workspaceKey } = options;
   if (!KEY_RE.test(workspaceKey)) throw new Error('workspaceKey must be 32 lowercase hex characters (workspaceKeyFor())');
+  const busyTimeoutMs = options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS;
+  if (!Number.isInteger(busyTimeoutMs) || busyTimeoutMs < 0) throw new Error('busyTimeoutMs must be a non-negative integer');
   const stateDir = path.resolve(options.stateDir);
   const paths: StorePaths = {
     stateDir,
@@ -141,11 +176,11 @@ export function openStore(options: OpenStoreOptions): Store {
   makePrivateDir(stateDir);
   makePrivateDir(paths.backups);
   const stateExisted = existsSync(paths.state);
-  prepareState(paths.state, workspaceKey);
+  prepareState(paths.state, workspaceKey, busyTimeoutMs);
   const indexExisted = existsSync(paths.index);
-  let current = connect(paths, workspaceKey, false);
-  let db: DatabaseSync | null = current.db;
-  const indexRebuilt = current.replaced || (stateExisted && !indexExisted);
+  const first = connect(paths, workspaceKey, false, busyTimeoutMs);
+  let db: DatabaseSync | null = first.db;
+  const indexRebuilt = first.replaced || (stateExisted && !indexExisted);
 
   const live = () => {
     if (!db) throw new StoreError('STORE_CLOSED', 'The store is closed');
@@ -162,8 +197,7 @@ export function openStore(options: OpenStoreOptions): Store {
     rebuildIndex() {
       live().close();
       db = null;
-      current = connect(paths, workspaceKey, true);
-      db = current.db;
+      db = connect(paths, workspaceKey, true, busyTimeoutMs).db;
     },
     backupState({ maxGenerations = 7 } = {}) {
       if (!Number.isInteger(maxGenerations) || maxGenerations < 1) throw new Error('maxGenerations must be a positive integer');

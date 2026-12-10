@@ -70,3 +70,10 @@ test('aliases: register, resolve, list, and move an alias to another document', 
   assert.throws(() => upsertDocAlias(s.db, { alias: 'slug:x', doc_id: a, origin: 'agent' as never }), /CHECK/);
   s.close();
 });
+
+test('model: pathKeyFor keeps case when the source is case-sensitive', () => {
+  assert.equal(pathKeyFor('Notes/A.md', { caseInsensitive: false }), 'Notes/A.md');
+  assert.equal(pathKeyFor('Notes/ガイド.md'.normalize('NFD'), { caseInsensitive: false }), 'Notes/ガイド.md');
+  assert.notEqual(pathKeyFor('Notes/A.md', { caseInsensitive: false }), pathKeyFor('notes/a.md', { caseInsensitive: false }));
+  assert.equal(pathKeyFor('Notes/A.md', { caseInsensitive: true }), pathKeyFor('Notes/A.md'));
+});

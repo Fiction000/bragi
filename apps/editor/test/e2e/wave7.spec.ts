@@ -12,6 +12,7 @@ type Size = { width: number; height: number };
 const PHONE = { width: 390, height: 844 };
 const SMALL_PHONE = { width: 375, height: 812 };
 const WRAPPED = 'ペルソナを付けると正答率は下がった';
+const THREE_LINES = '順位と比べると、全体では順位が強いが、節ごとに見ると逆になる場面もあった';
 
 let lib: Library;
 const contexts: BrowserContext[] = [];
@@ -110,11 +111,11 @@ test.describe('search and replace', () => {
 });
 
 test.describe('a wrapped heading on a phone', () => {
-  for (const scheme of ['light', 'dark'] as const) {
-    test(`R6-B1 the pill stays off every line of a wrapped heading and off the paragraph before, ${scheme}`, async ({ browser }) => {
-      await writeFile(path.join(lib.tmp, 'drafts/editing-sample/editor-run/05_final/e.md'), ARTICLE.replace('## 時刻表の読み方', `## ${WRAPPED}`));
+  for (const [text, scheme] of [[WRAPPED, 'light'], [WRAPPED, 'dark'], [THREE_LINES, 'light']] as const) {
+    test(`R6-B1 the pill stays off every line of a wrapped heading and off the paragraph before, ${text.length} characters ${scheme}`, async ({ browser }) => {
+      await writeFile(path.join(lib.tmp, 'drafts/editing-sample/editor-run/05_final/e.md'), ARTICLE.replace('## 時刻表の読み方', `## ${text}`));
       const page = await openEditor(browser, PHONE, scheme);
-      const heading = page.locator('.ProseMirror h2', { hasText: WRAPPED });
+      const heading = page.locator('.ProseMirror h2', { hasText: text });
       await heading.click();
       await page.keyboard.press('End');
       const pill = page.locator('.section-pill.is-start');
@@ -132,7 +133,8 @@ test.describe('a wrapped heading on a phone', () => {
       for (const [i, line] of g.lines.entries()) expect(overlap(g.pill, line), `pill off line ${i}`).toBe(0);
       expect(overlap(g.pill, g.before), 'pill off the paragraph before').toBe(0);
       for (const b of g.buttons) { expect(b.right - b.left).toBeGreaterThanOrEqual(44 - 0.5); expect(b.bottom - b.top).toBeGreaterThanOrEqual(44 - 0.5); }
-      await shot(page, `h2-wrapped-pill-390-${scheme}.png`);
+      if (text === WRAPPED) await shot(page, `h2-wrapped-pill-390-${scheme}.png`);
+      else expect(new Set(g.lines.map(l => Math.round(l.top))).size, 'the fixture heading takes three lines').toBeGreaterThanOrEqual(3);
     });
   }
 });

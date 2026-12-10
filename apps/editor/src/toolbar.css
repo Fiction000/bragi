@@ -231,7 +231,7 @@
     z-index: 20;
     left: 0;
     right: 0;
-    bottom: calc(var(--writer-keyboard-inset, 0px) + var(--bragi-bottom-bar, 0px) + env(safe-area-inset-bottom));
+    bottom: calc(var(--writer-keyboard-inset, 0px) + env(safe-area-inset-bottom));
     height: 56px;
     display: flex;
     align-items: center;
@@ -260,7 +260,7 @@
   .writer-insert-menu.mobile {
     position: fixed;
     z-index: 30;
-    inset: auto 0 calc(56px + var(--writer-keyboard-inset, 0px) + var(--bragi-bottom-bar, 0px) + env(safe-area-inset-bottom));
+    inset: auto 0 calc(56px + var(--writer-keyboard-inset, 0px) + env(safe-area-inset-bottom));
     transform: none;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -281,7 +281,7 @@
     z-index: 31;
     left: 0;
     right: 0;
-    bottom: calc(56px + var(--writer-keyboard-inset, 0px) + var(--bragi-bottom-bar, 0px) + env(safe-area-inset-bottom));
+    bottom: calc(56px + var(--writer-keyboard-inset, 0px) + env(safe-area-inset-bottom));
     transform: none;
     display: flex;
     align-items: end;
@@ -366,7 +366,7 @@
   position: fixed;
   left: var(--space-4);
   right: var(--space-4);
-  bottom: calc(var(--bragi-bottom-bar, 0px) + var(--space-4));
+  bottom: var(--space-4);
   z-index: 40;
   display: flex;
   width: fit-content;

@@ -426,10 +426,8 @@ export default function WriterToolbar({ editor, onInlineRequest, onAsk, onImageF
     </div>}
     {mobile && focused && !suspended && <div className="writer-mobile-toolbar" role="toolbar" aria-label={t('toolbar.edit')} onPointerDown={event => event.preventDefault()}>
       <button type="button" aria-label={t('toolbar.insert')} disabled={!canFormat} onClick={openMenu}>{t('icon.plus')}</button>
-      <button type="button" aria-label={t('block.heading')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleHeading({ level: 2 }).run())}>{t('block.heading')}</button>
       <button type="button" aria-label={t('toolbar.bold')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBold().run())}>B</button>
       <button type="button" aria-label={t('toolbar.italic')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleItalic().run())}><i>I</i></button>
-      <button type="button" aria-label={t('toolbar.list')} disabled={!canFormat} onClick={() => mutateSelection(() => editor.chain().focus().toggleBulletList().run())}>{t('toolbar.list')}</button>
       <button type="button" aria-label={t('toolbar.link')} disabled={!canEditLink} onClick={openLink}>{t('toolbar.link')}</button>
       <button type="button" aria-label={t('toolbar.ask')} disabled={!canFormat} onClick={requestInline}>{t('toolbar.ask')}</button>
       {onAsk && <button type="button" aria-label={t('toolbar.question')} onClick={onAsk}>{t('toolbar.question')}</button>}

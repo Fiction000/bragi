@@ -42,11 +42,11 @@
   background: var(--surface);
 }
 
-/* Phones: a sheet along the bottom, full width, above the bottom bar and the home indicator. */
+/* Phones: a sheet along the bottom, full width, on the bottom edge above the home indicator. */
 .ask-card.is-sheet {
   position: fixed;
   box-shadow: var(--shadow-md);
-  inset: auto 0 calc(var(--writer-keyboard-inset, 0px) + var(--bragi-bottom-bar, 0px) + env(safe-area-inset-bottom));
+  inset: auto 0 calc(var(--writer-keyboard-inset, 0px) + env(safe-area-inset-bottom));
   width: auto;
   max-height: 70dvh;
   overflow-y: auto;
@@ -329,3 +329,18 @@
 }
 
 
+
+/* Phones and touch screens: every control in the card is a 44px target. */
+@media (max-width: 760px), (pointer: coarse) {
+  .ask-card .ask-head button,
+  .ask-card .ask-input button,
+  .ask-card .ask-actions button,
+  .ask-card .ask-busy button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .ask-card .ask-input input {
+    min-height: 44px;
+  }
+}

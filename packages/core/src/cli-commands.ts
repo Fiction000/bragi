@@ -1,4 +1,4 @@
-// The agent-protocol subcommands of bragi (design §4.3): docs, patch, decision, review, webhook, index and mcp. Each one
+// The agent-protocol subcommands of bragi (design §4.3): docs, patch, decision, review, webhook, index, mcp and import. Each one
 // calls the same Core Service the MCP server does. With --json, stdout is exactly one JSON value (the MCP output shape on
 // success, { error: { code, message, retryable } } on failure) and everything meant for a person goes to stderr. The exit
 // code tells a script what happened without parsing anything; see EXIT_CODES.
@@ -6,9 +6,9 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
-  BragiToolError, computeBlockEditPairs, createLocalFsAdapter, DOC_STAGES, enqueueWebhookEvent, findDocument, listDocs, listWebhookEndpoints,
+  BragiToolError, computeBlockEditPairs, createJxaNotesFetcher, createLocalFsAdapter, DOC_STAGES, importAppleNotes, enqueueWebhookEvent, findDocument, listDocs, listWebhookEndpoints,
   loadDocVersion, PATCH_CATEGORIES, proposeDecisionV2, proposePatch, readDocAst, recordReviewResult, recordUserEdit, replayDeadOutboxEvents, sha256Hex,
-  SourceError, StoreError, transaction, WEBHOOK_EVENTS, type DocBytesReader, type LegacyProposeDecision, type RecordReviewInput, type Store,
+  SourceError, StoreError, transaction, WEBHOOK_EVENTS, type AppleNotesFetcher, type DialectProfile, type DocBytesReader, type LegacyProposeDecision, type RecordReviewInput, type Store,
   type WebhookEvent,
 } from '@wle/store';
 import { ConfigError, loadSettings } from './config.ts';
@@ -25,6 +25,8 @@ export interface CliIo {
   isTTY: boolean;
   /** One line typed by the person, or null at end of input. */
   readLine(): Promise<string | null>;
+  /** How `import apple-notes` reads Notes (default: osascript). */
+  appleNotes?: AppleNotesFetcher;
 }
 
 /** Error code → exit code. Anything not listed is 1. */
@@ -40,7 +42,7 @@ export const EXIT_CODES: Readonly<Record<string, number>> = {
 export const EXIT_PARTIAL = 10;
 
 /** Both `bragi docs` and the dispatch in bragi.ts read this: a first word here is a new-style command. */
-export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webhook', 'index', 'mcp']);
+export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webhook', 'index', 'mcp', 'import']);
 
 class UsageError extends Error {}
 
@@ -321,6 +323,35 @@ const COMMANDS: Record<string, Command> = {
       const documents = (store.db.prepare('SELECT count(*) AS n FROM documents WHERE deleted_at IS NULL').get() as { n: number }).n;
       const value = { ok: true, quick_check, documents, index_version: store.getIndexVersion(), index_rebuilt: store.indexRebuilt };
       return { value, text: `ok: ${documents} documents, index version ${value.index_version}\n` };
+    },
+  },
+  'import apple-notes': {
+    usage: 'bragi import apple-notes [--folder name] [--note id] --into <folder> [--source id] [--dialect plain|obsidian|thymer] [--dry-run] [--recreate] [--json]',
+    options: { folder: s, note: s, into: s, source: s, dialect: s, 'dry-run': { type: 'boolean' }, recreate: { type: 'boolean' } },
+    async run({ flags, io, session }) {
+      const into = need(flags, 'into');
+      const dialect = oneOf(flags, 'dialect', ['plain', 'obsidian', 'thymer'] as const);
+      const { store, reader } = session();
+      const sources = store.db.prepare(`SELECT source_id, root_realpath, dialect_profile FROM sources WHERE kind = 'local_fs' AND root_realpath IS NOT NULL ORDER BY source_id`)
+        .all() as Array<{ source_id: string; root_realpath: string; dialect_profile: DialectProfile }>;
+      const wanted = str(flags, 'source');
+      const source = wanted === undefined && sources.length === 1 ? sources[0] : sources.find(x => x.source_id === wanted);
+      if (!source && wanted !== undefined) throw new BragiToolError('NOT_FOUND', `No writing folder ${wanted}; this workspace has ${sources.map(x => x.source_id).join(', ') || 'none'}`);
+      if (!source && sources.length > 1) throw new UsageError(`this workspace has ${sources.length} writing folders; pass --source (${sources.map(x => x.source_id).join(', ')})`);
+      if (!source) throw new BragiToolError('WORKSPACE_MISSING', 'This workspace has no writing folder on this computer to import into');
+      const adapter = createLocalFsAdapter({ rootPath: source.root_realpath, dialectProfile: source.dialect_profile });
+      const r = await importAppleNotes(store, adapter, io.appleNotes ?? createJxaNotesFetcher(), {
+        folder: str(flags, 'folder'), noteId: str(flags, 'note'), intoFolder: into, dialectProfile: dialect ?? source.dialect_profile, sourceId: source.source_id,
+        dryRun: Boolean(flags['dry-run']), recreateIfDeleted: Boolean(flags.recreate), reader,
+      });
+      for (const item of r.items) {
+        for (const warning of item.warnings ?? []) io.stderr.write(`bragi: ${item.name}: ${warning}\n`);
+        if (item.error) io.stderr.write(`bragi: ${item.name}: ${item.error.code} ${item.error.message}\n`);
+        if (item.status === 'target_deleted') io.stderr.write(`bragi: ${item.name}: the file of its earlier import is gone; pass --recreate to import it again\n`);
+      }
+      const lines = r.items.map(i => `${i.status}${i.needs_manual_import ? ' (import by hand)' : ''}\t${i.relative_path ?? '-'}\t${i.proposal_id ?? ''}\t${i.name}`);
+      const total = `${r.dry_run ? 'dry run: ' : ''}${r.imported} imported, ${r.update_proposed} proposed, ${r.skipped_duplicate} unchanged, ${r.target_deleted} deleted, ${r.failed} failed`;
+      return { value: r, text: [...lines, total].join('\n') + '\n', exit: r.failed ? EXIT_PARTIAL : 0 };
     },
   },
   'mcp token': {

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { cliError, commandWords, EXIT_CODES, runCli, type CliIo } from '../src/cli-commands.ts';
 import { mcpTokenPath } from '../src/cli-store.ts';
+import { SourceError as StoreSourceError, type AppleNoteRaw, type AppleNotesFetcher } from '@wle/store';
 import {
   createDecision, encodeRunKey, generateDocId, normalizeSearchText, openStore, pathKeyFor, sha256Hex, sourceIdFor, SourceError, upsertWebhookEndpoint,
   workspaceKeyFor, type Store,
@@ -41,12 +42,13 @@ async function ws(t: { after: (fn: () => void) => void }) {
     return doc_id;
   };
   const common = ['--store-dir', stateDir, '--workspace-root', vault, '--drafts-root', drafts];
-  const cli = async (argv: string[], opts: { tty?: boolean; answer?: string | null; env?: Record<string, string>; whileAsking?: () => unknown } = {}) => {
+  const cli = async (argv: string[], opts: { tty?: boolean; answer?: string | null; env?: Record<string, string>; whileAsking?: () => unknown; appleNotes?: AppleNotesFetcher } = {}) => {
     let out = '', err = '', asked = 0;
     const io: CliIo = {
       stdout: { write: (c: string) => { out += c; } }, stderr: { write: (c: string) => { err += c; } }, env: opts.env ?? {}, isTTY: opts.tty ?? false,
       // whileAsking: what another process does while the person reads the prompt.
       readLine: async () => { asked++; await opts.whileAsking?.(); return opts.answer ?? null; },
+      appleNotes: opts.appleNotes,
     };
     const code = await runCli(argv, io);
     return { code, out, err, asked, json: () => JSON.parse(out) };
@@ -411,4 +413,56 @@ test('PR #131 follow-ups: an empty XDG_STATE_HOME / APPDATA / --proposals is uns
   assert.equal(shown.code, 1, shown.err);
   assert.doesNotMatch(shown.err, /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/, 'no raw control characters reach the terminal');
   assert.match(shown.err, /\+ quiet\\x1b\[2K\\x1b\]0;owned\\x07\\x00 now\tok\n/);
+});
+
+test('import apple-notes: --dry-run writes nothing, a real run creates the .md, a rerun is unchanged, a Notes change is a proposal; refusals keep their exit codes', async t => {
+  const w = await ws(t);
+  const note: AppleNoteRaw = { id: 'x-coredata://N/ICNote/p9', name: '買い物', folder: 'Notes', modifiedAt: '2026-12-01T00:00:00.000Z', htmlBody: '<div>牛乳を買う。</div>', attachments: [] };
+  const notes = new Map([[note.id, note]]);
+  const fetcher: AppleNotesFetcher = {
+    async listNotes(f = {}) { return [...notes.values()].filter(n => !f.noteId || n.id === f.noteId).map(({ id, name, folder, modifiedAt }) => ({ id, name, folder, modifiedAt })); },
+    async readNote(id) { const n = notes.get(id); if (!n) throw new StoreSourceError('NOT_FOUND', 'gone'); return { ...n }; },
+  };
+  const run = (extra: string[] = [], f = fetcher) => w.cli(['import', 'apple-notes', '--into', 'Inbox', '--json', ...extra, ...w.common], { appleNotes: f });
+  const file = path.join(w.vault, 'Inbox', '買い物.md');
+  const count = () => (w.store.db.prepare('SELECT count(*) AS n FROM state.import_records').get() as { n: number }).n;
+
+  const dry = await run(['--dry-run']);
+  assert.equal(dry.code, 0, dry.err);
+  assert.deepEqual([dry.json().dry_run, dry.json().imported, dry.json().items[0].relative_path], [true, 1, 'Inbox/買い物.md']);
+  assert.deepEqual(Object.keys(dry.json()), ['dry_run', 'imported', 'update_proposed', 'skipped_duplicate', 'target_deleted', 'failed', 'items']);
+  await assert.rejects(stat(path.join(w.vault, 'Inbox')));
+  assert.equal(count(), 0);
+
+  const real = await run();
+  assert.deepEqual([real.code, real.json().imported, real.json().items[0].status], [0, 1, 'imported'], real.err);
+  assert.equal(await readFile(file, 'utf8'), '---\ntitle: "買い物"\n---\n\n# 買い物\n\n牛乳を買う。\n');
+  const docs = await w.cli(['docs', 'list', '--json', ...w.common]);
+  assert.deepEqual(docs.json().items.map((i: { relative_path: string }) => i.relative_path), ['Inbox/買い物.md'], 'the new document is listed at once');
+
+  const again = await w.cli(['import', 'apple-notes', '--into', 'Inbox', ...w.common], { appleNotes: fetcher });
+  assert.deepEqual([again.code, again.out], [0, `skipped_duplicate\t-\t\t買い物\n0 imported, 0 proposed, 1 unchanged, 0 deleted, 0 failed\n`]);
+
+  notes.set(note.id, { ...note, modifiedAt: '2026-12-02T00:00:00.000Z', htmlBody: '<div>牛乳と卵を買う。</div>' });
+  const changed = await run();
+  assert.deepEqual([changed.code, changed.json().update_proposed, changed.json().items[0].author_edited], [0, 1, false], changed.err);
+  assert.equal(await readFile(file, 'utf8'), '---\ntitle: "買い物"\n---\n\n# 買い物\n\n牛乳を買う。\n', 'never written over');
+  const list = await w.cli(['patch', 'list', '--json', ...w.common]);
+  assert.deepEqual(list.json().proposals.map((p: Record<string, string>) => [p.proposal_id, p.author_agent, p.expected_before, p.replacement]),
+    [[changed.json().items[0].proposal_id, 'apple-notes-import', '牛乳を買う。\n', '牛乳と卵を買う。\n']]);
+
+  notes.set('x-coredata://N/ICNote/broken', { ...note, id: 'x-coredata://N/ICNote/broken', name: '壊れた' });
+  const unreadable: AppleNotesFetcher = { listNotes: fetcher.listNotes, async readNote(id) { if (id.endsWith('broken')) throw new StoreSourceError('IO_ERROR', 'osascript failed'); return fetcher.readNote(id); } };
+  const partial = await run([], unreadable);
+  assert.deepEqual([partial.code, partial.json().failed, partial.json().items.map((i: { status: string }) => i.status)], [10, 1, ['skipped_duplicate', 'failed']]);
+
+  const denied: AppleNotesFetcher = { async listNotes() { throw new StoreSourceError('AUTH_REQUIRED', 'Allow Bragi in System Settings'); }, readNote: fetcher.readNote };
+  assert.deepEqual([(await run([], denied)).code, (await run([], denied)).json().error.code], [6, 'AUTH_REQUIRED']);
+  const notMac: AppleNotesFetcher = { async listNotes() { throw new StoreSourceError('READ_ONLY_SOURCE', 'Apple Notes import is only available on macOS'); }, readNote: fetcher.readNote };
+  assert.equal((await run([], notMac)).code, 6);
+  assert.equal((await w.cli(['import', 'apple-notes', '--json', ...w.common], { appleNotes: fetcher })).code, 2, '--into is required');
+  assert.equal((await w.cli(['import', 'apple-notes', '--into', '../outside', '--json', ...w.common], { appleNotes: fetcher })).json().error.code, 'PATH_TRAVERSAL');
+  assert.equal((await w.cli(['import', 'apple-notes', '--into', 'Inbox', '--dialect', 'word', ...w.common], { appleNotes: fetcher })).code, 2);
+  assert.equal((await w.cli(['import', 'apple-notes', '--into', 'Inbox', '--source', 'src_nope', '--json', ...w.common], { appleNotes: fetcher })).code, 3);
+  assert.deepEqual(commandWords(['--into', 'Inbox', 'import', 'apple-notes']), ['import', 'apple-notes']);
 });

@@ -6,7 +6,7 @@
 //   bragi recurrence [slug] how many articles each decision recurs in (with a slug: only decisions that article's findings fall under)
 //   bragi edit-volume <dir> how much the author changed each confirmed draft (a run folder, or a folder searched for finished.json). A record only: no comparison, no cause
 // Options: --drafts-root <dir> --ledger <dir> --tasknotes <dir> --drafts-index <file> --github (ask GitHub; off by default) --json (candidates, recurrence)
-// The agent-protocol commands (docs, patch, decision, review, webhook, index, mcp) live in cli-commands.ts; `bragi docs --help`.
+// The agent-protocol commands (docs, patch, decision, review, webhook, index, mcp, import) live in cli-commands.ts; `bragi docs --help`.
 import { parseArgs } from 'node:util';
 import { createGhGraphql } from './github.ts';
 import { getCandidates, getContextWithMedium, getRecurrence, listDraftLines } from './service.ts';

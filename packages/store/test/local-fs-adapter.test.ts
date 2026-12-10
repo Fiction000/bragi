@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { SourceError, createLocalFsAdapter, sha256Hex, type FileDelta, type LocalFsAdapterOptions, type SourceErrorCode } from '../src/index.ts';
@@ -187,6 +188,23 @@ test('local-fs: a write refused just before rename leaves no backup behind', asy
   await assert.rejects(a.write_atomic('a.md', u8('mine\n'), sha256Hex('base\n'), { backup: true, actor: 'author' }), isCode('STALE_BASE_HASH'));
   assert.deepEqual(await readdir(backupDir), []);
   assert.equal(await readFile(path.join(root, 'a.md'), 'utf8'), 'theirs\n');
+});
+
+test('local-fs: a backup whose temp file cannot be written leaves no empty generation folder behind', async t => {
+  const root = await vault({ 'notes/a.md': 'v1\n' });
+  const backupDir = await tmpdir();
+  const a = adapterFor(root, { backupDir });
+  // The adapter imports openSync by name; syncBuiltinESMExports() makes the patched function reach that binding.
+  const original = fs.openSync;
+  t.after(() => { fs.openSync = original; syncBuiltinESMExports(); });
+  fs.openSync = ((file: fs.PathLike, ...rest: unknown[]) => {
+    if (String(file).startsWith(backupDir)) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    return Reflect.apply(original, fs, [file, ...rest]);
+  }) as typeof fs.openSync;
+  syncBuiltinESMExports();
+  await assert.rejects(a.write_atomic('notes/a.md', u8('v2\n'), sha256Hex('v1\n'), { backup: true, actor: 'author' }), /disk full/);
+  assert.deepEqual(await readdir(backupDir), []);
+  assert.equal(await readFile(path.join(root, 'notes', 'a.md'), 'utf8'), 'v1\n');
 });
 
 test('local-fs: backup keeps the replaced bytes outside the source', async () => {

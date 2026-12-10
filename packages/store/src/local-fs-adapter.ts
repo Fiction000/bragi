@@ -191,9 +191,11 @@ export function createLocalFsAdapter(options: LocalFsAdapterOptions): SourceAdap
   function backup(backupDir: string, rel: string, bytes: Uint8Array): { ref: string; generation: string } {
     const generation = path.join(path.resolve(backupDir), ulid());
     const target = path.join(generation, ...segmentsOf(rel));
-    mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-    const temp = writeTemp(target, bytes);
-    try { renameSync(temp, target); } catch (e) { rmSync(generation, { recursive: true, force: true }); throw e; }
+    // Any failure, from making the folders to the rename, leaves no empty generation folder behind.
+    try {
+      mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+      renameSync(writeTemp(target, bytes), target);
+    } catch (e) { rmSync(generation, { recursive: true, force: true }); throw e; }
     return { ref: target, generation };
   }
 

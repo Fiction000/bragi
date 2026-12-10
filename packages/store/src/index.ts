@@ -12,3 +12,8 @@ export * from './dialect.ts';
 export * from './local-fs-adapter.ts';
 export * from './edit-log.ts';
 export * from './reanchor.ts';
+export * from './errors.ts';
+export * from './ast.ts';
+export * from './doc-service.ts';
+export * from './proposal-service.ts';
+export * from './review-service.ts';

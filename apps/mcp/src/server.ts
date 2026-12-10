@@ -2,8 +2,11 @@
 // MCP server over stdio. Read-only tools: list_drafts, get_draft, get_context, get_candidates, get_recurrence.
 // One write tool: propose_decision, which creates a file in the proposals folder (next to the ledger, never in it). Nothing here
 // writes the ledger, and there is no tool to adopt or reject a proposal: that is for a person, in the editor's UI.
+// With Bragi's workspace store (--store-dir or BRAGI_STORE_DIR, or a store the app already made for this writing folder)
+// the agent tools of tools.ts are added next to these six.
 // stdout belongs to the protocol; anything else goes to stderr.
 //   node apps/mcp/src/server.ts [--drafts-root dir] [--ledger dir] [--proposals dir] [--tasknotes dir] [--drafts-index file] [--github]
+//                               [--store-dir dir] [--workspace-root dir]
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -11,9 +14,11 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createGhGraphql, getCandidates, getContext, getDraft, getRecurrence, listDrafts, proposeDecisionFor, KINDS, SCOPES, summarizeError, loadSettings, type ServiceOptions } from '@wle/core';
+import { createStoreAccess } from './store-access.ts';
+import { registerTools } from './tools.ts';
 
 const { values } = parseArgs({
-  options: { 'drafts-root': { type: 'string' }, ledger: { type: 'string' }, proposals: { type: 'string' }, tasknotes: { type: 'string' }, 'drafts-index': { type: 'string' }, 'pr-repo': { type: 'string', multiple: true }, github: { type: 'boolean', default: false } },
+  options: { 'drafts-root': { type: 'string' }, ledger: { type: 'string' }, proposals: { type: 'string' }, tasknotes: { type: 'string' }, 'drafts-index': { type: 'string' }, 'pr-repo': { type: 'string', multiple: true }, github: { type: 'boolean', default: false }, 'store-dir': { type: 'string' }, 'workspace-root': { type: 'string' } },
 });
 const options: ServiceOptions = {
   draftsRoot: values['drafts-root'], ledgerDir: values.ledger, proposalsDir: values.proposals, taskNotesDir: values.tasknotes, draftsIndex: values['drafts-index'],
@@ -33,7 +38,7 @@ async function explain(e: unknown): Promise<string> {
 const failure = async (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: await explain(e) }] });
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
-const server = new McpServer({ name: 'writing-local-editor', version: '0.1.0' });
+const server = new McpServer({ name: 'writing-local-editor', version: '0.2.0' });
 
 server.registerTool('list_drafts', {
   description: 'List every article under the drafts folder: slug, title, medium, stage, who is waiting, open decisions, due date, PRs. archived: true means the author put it away (片付け); treat it as not needing work. Read-only.',
@@ -82,5 +87,7 @@ server.registerTool('propose_decision', {
     return text(`${created ? '候補を作りました' : '同じ内容の候補が既にあります（新しいファイルは作っていません）'}：${m.id}（${m.status}、${m.scope}${m.draft ? ` ${m.draft}` : ''}${m.medium ? ` ${m.medium}` : ''}、提案 ${m.proposed_by} ${m.proposed_at}）\n台帳には入っていません。採るのは${loadSettings().author}だけ（エディターの「判断の候補」画面）。\n`);
   } catch (e) { return failure(Array.isArray((e as { issues?: unknown }).issues) ? new Error(`refused, nothing written: ${summarizeError(e)}`) : e); }
 });
+
+registerTools(server, { options, store: createStoreAccess({ env: process.env, storeDir: values['store-dir'], workspaceRoot: values['workspace-root'], draftsRoot: values['drafts-root'] }) });
 
 await server.connect(new StdioServerTransport());

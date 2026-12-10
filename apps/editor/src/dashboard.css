@@ -573,17 +573,18 @@
 }
 
 /* The decision itself owns the width (at least half the table on a desktop); the columns round it stay narrow and wrap,
-   so a long article title in 範囲 or 出どころ can never squeeze the rule. */
+   so a long article title in 範囲 or 出どころ can never squeeze the rule. The widths sit on the header cells, not on <col>s:
+   a hidden column then takes its width with it, and no other column can slide onto it. */
 .decision-table {
   table-layout: fixed;
   width: 100%;
 }
 
-.decision-table .col-scope { width: 156px; }
-.decision-table .col-kind { width: 96px; }
-.decision-table .col-date { width: 100px; }
-.decision-table .col-source { width: 112px; }
-.decision-table .col-action { width: 72px; }
+.decision-table th.col-scope { width: 156px; }
+.decision-table th.col-kind { width: 96px; }
+.decision-table th.col-date { width: 100px; }
+.decision-table th.col-source { width: 112px; }
+.decision-table th.col-action { width: 72px; }
 
 .decision-table thead th {
   padding-left: var(--space-2);
@@ -768,6 +769,12 @@
   min-height: 30px;
   padding: 0 var(--space-3);
   font: var(--text-sm)/1 var(--font-sans);
+}
+
+/* 種類 has more kinds than a row can weigh at a glance, so it is one select, dressed like the list's folder picker. */
+.ledger-filter-select .ledger-select {
+  flex: 0 1 auto;
+  width: 12em;
 }
 
 .ledger-find-count {
@@ -984,25 +991,17 @@
 /* iPad: table stays, narrow columns give way. */
 @media (max-width: 1000px) {
   .decision-table .cell-kind,
-  .decision-table th:nth-child(2) {
+  .decision-table th.col-kind {
     display: none;
   }
 
-  .decision-table .col-kind {
-    width: 0;
-  }
-
-  .decision-table .col-scope {
+  .decision-table th.col-scope {
     width: 120px;
   }
 }
 
 /* Phones (D-11): each row stacks. */
 @media (max-width: 760px) {
-  .decision-table colgroup {
-    display: none;
-  }
-
   .ledger-tools {
     gap: var(--space-2) var(--space-4);
   }
@@ -1024,6 +1023,10 @@
 
   .ledger-filter button {
     min-height: 44px;
+  }
+
+  .ledger-filter-select .ledger-select select {
+    height: 44px;
   }
 
   .dash button.ledger-retire {
@@ -2128,6 +2131,10 @@
   .ledger-filter button {
     min-height: 44px;
   }
+
+  .ledger-filter-select .ledger-select select {
+    height: 44px;
+  }
 }
 
 /* Phones: 絞り込みを戻す is a thumb target too. */
@@ -2144,6 +2151,10 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
+    width: 100%;
+  }
+
+  .ledger-filter-select .ledger-select {
     width: 100%;
   }
 }

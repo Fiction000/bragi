@@ -145,5 +145,8 @@ export function previewContext(text, match, radius = 32) {
   const isLow = code => code >= 0xDC00 && code <= 0xDFFF;
   if (start > 0 && isLow(text.charCodeAt(start))) start--;
   if (end < text.length && isLow(text.charCodeAt(end))) end++;
-  return { before: text.slice(start, match.start), hit: text.slice(match.start, match.end), after: text.slice(match.end, end) };
+  // The preview reads as prose: a heading line's # markers are dropped from the words before the hit (only where a line truly
+  // starts, and never from the hit itself). The match and what a replacement works on are untouched.
+  const before = text.slice(start, match.start).replace(/(^|\n)#{1,6}[ \t]+/g, (marker, newline, at) => (at === 0 && start > 0 && text[start - 1] !== '\n' ? marker : newline));
+  return { before, hit: text.slice(match.start, match.end), after: text.slice(match.end, end) };
 }

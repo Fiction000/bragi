@@ -92,13 +92,15 @@ test('R7-F4 a front matter error describes the Source textarea until it is fixed
   await expect(textarea).toHaveAttribute('aria-invalid', 'true');
   const id = await error.getAttribute('id');
   expect(id, 'the error has an id').toBeTruthy();
-  await expect(textarea).toHaveAttribute('aria-describedby', id!);
-  await expect(textarea).toHaveAccessibleDescription(await error.innerText());
+  // Since wave 10 (R9-B2) the hint always describes the field; the error comes first while it lasts.
+  const hint = await page.locator('.source-hint').getAttribute('id');
+  await expect(textarea).toHaveAttribute('aria-describedby', `${id} ${hint}`);
+  await expect(textarea).toHaveAccessibleDescription(new RegExp(`^${(await error.innerText()).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   await shot(page, 'source-error-1440-light.png');
   await textarea.fill(`---\ntitle: 終電\n---\n\n${ARTICLE}`);
   await expect(error).toHaveCount(0);
   await expect(textarea).not.toHaveAttribute('aria-invalid', /.*/);
-  await expect(textarea).not.toHaveAttribute('aria-describedby', /.*/);
+  await expect(textarea).toHaveAttribute('aria-describedby', hint!);
 });
 
 test.describe('asking about the whole article', () => {

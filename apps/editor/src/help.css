@@ -38,6 +38,7 @@
 
 .help-close {
   display: grid;
+  flex: none;
   place-items: center;
   width: 36px;
   height: 36px;

@@ -41,6 +41,7 @@ export default function SourceView({
   const composingRef = useRef(false);
   const message = errorText(error, schemaError);
   const errorId = useId();
+  const hintId = useId();
 
   useEffect(() => {
     textareaRef.current?.focus({ preventScroll: true });
@@ -67,7 +68,7 @@ export default function SourceView({
     <div className="source-bar">
       <div className="source-meta">
         <span className="source-heading">{t('source.heading')}</span>
-        <span className="source-hint">{readonly ? t('source.readonly') : t('source.hint')}</span>
+        <span id={hintId} className="source-hint">{readonly ? t('source.readonly') : t('source.hint')}</span>
       </div>
       <div className="source-actions">
         {!readonly && canRevert && <button type="button" className="btn-quiet source-revert" onClick={onRevert}>{t('source.revert')}</button>}
@@ -81,7 +82,7 @@ export default function SourceView({
       data-testid="source-textarea"
       aria-label={t('source.aria')}
       aria-invalid={Boolean(message) || undefined}
-      aria-describedby={message ? errorId : undefined}
+      aria-describedby={message ? `${errorId} ${hintId}` : hintId}
       value={value}
       readOnly={readonly}
       spellCheck={false}

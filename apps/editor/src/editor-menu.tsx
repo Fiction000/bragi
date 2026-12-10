@@ -31,7 +31,8 @@ export type EditorMenuProps = {
   onDismiss: (refocus: boolean) => void;
 };
 
-type Entry = { key: string; label: string; kbd?: string; disabled?: boolean; onSelect: () => void; href?: string };
+// `note`: why an item is off, said where its shortcut would be (an off item names no shortcut).
+type Entry = { key: string; label: string; kbd?: string; note?: string; disabled?: boolean; onSelect: () => void; href?: string };
 
 const plainClick = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 const ITEM = '[role="menuitem"]:not(:disabled)';
@@ -62,7 +63,9 @@ export default function EditorMenu(p: EditorMenuProps) {
   };
   const groups: { key: string; label: string; entries: Entry[] }[] = [
     { key: 'document', label: t('menu.group.document'), entries: [
-      { key: 'switch', label: t('menu.switch'), kbd: '⌘O', disabled: p.switchable === false, onSelect: p.onSwitch },
+      p.switchable === false
+        ? { key: 'switch', label: t('menu.switch'), note: t('menu.switchOnlyOne'), disabled: true, onSelect: p.onSwitch }
+        : { key: 'switch', label: t('menu.switch'), kbd: '⌘O', onSelect: p.onSwitch },
       ...(p.onRename ? [{ key: 'rename', label: t('draft.rename.action'), disabled: p.draftActionBusy, onSelect: p.onRename }] : []),
       ...(p.onDuplicate ? [{ key: 'duplicate', label: t('draft.duplicate.action'), disabled: p.draftActionBusy, onSelect: p.onDuplicate }] : []),
       ...(p.showList ? [{ key: 'list', label: t('nav.toList'), href: '/', onSelect: p.onList }] : []),
@@ -79,7 +82,7 @@ export default function EditorMenu(p: EditorMenuProps) {
     ] },
   ];
   const item = (entry: Entry): ReactNode => {
-    const body = <><span className="menu-label">{entry.label}</span>{entry.kbd && <kbd aria-hidden="true">{entry.kbd}</kbd>}</>;
+    const body = <><span className="menu-label">{entry.label}</span>{entry.kbd && <kbd aria-hidden="true">{entry.kbd}</kbd>}{entry.note && <span className="menu-note">{entry.note}</span>}</>;
     if (entry.href) return <a key={entry.key} role="menuitem" tabIndex={-1} className="to-list" href={entry.href} onClick={e => { if (!plainClick(e)) return; e.preventDefault(); entry.onSelect(); }} onKeyDown={e => { if (e.key === ' ') { e.preventDefault(); entry.onSelect(); } }}>{body}</a>;
     return <button key={entry.key} type="button" role="menuitem" tabIndex={-1} disabled={entry.disabled} aria-keyshortcuts={entry.kbd ? entry.kbd.replace('⌘', 'Meta+').replace('⇧', 'Shift+') : undefined} onClick={entry.onSelect}>{body}</button>;
   };

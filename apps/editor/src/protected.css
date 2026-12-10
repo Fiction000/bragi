@@ -199,4 +199,14 @@
     min-width: 44px;
     min-height: 44px;
   }
+
+  .ProseMirror .protected-actions {
+    gap: var(--space-3);
+  }
+
+  .ProseMirror .protected-actions button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 var(--space-4);
+  }
 }

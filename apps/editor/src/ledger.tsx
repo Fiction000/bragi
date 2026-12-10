@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { CloseIcon } from './close-icon';
 import ConfirmDialog from './confirm-dialog';
 import './dashboard.css';
@@ -55,6 +55,15 @@ export function FilterGroup<T extends string>({ label, options, value, onChange 
   return <div className="ledger-filter" role="radiogroup" aria-label={label} onKeyDown={keys.onKeyDown}>
     <span className="ledger-filter-label" aria-hidden="true">{label}</span>
     <span className="seg-track">{options.map(([v, text]) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={keys.tabIndex(v)} onClick={() => onChange(v)}>{text}</button>)}</span>
+  </div>;
+}
+
+/** A filter with more choices than a row can show at a glance: the label, then one select that reads like the list's folder picker. */
+function FilterSelect({ label, options, value, onChange }: { label: string; options: [string, string][]; value: string; onChange: (v: string) => void }) {
+  const id = useId();
+  return <div className="ledger-filter ledger-filter-select">
+    <label className="ledger-filter-label" htmlFor={id}>{label}</label>
+    <span className="dash-folder ledger-select"><select id={id} value={value} onChange={e => onChange(e.target.value)}>{options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}</select></span>
   </div>;
 }
 
@@ -188,13 +197,12 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
     {listed.length > 1 && <div className="ledger-tools" role="search">
       <FindBox inputRef={findRef} value={find} onChange={setFind} label={t('ledger.find.label')} placeholder={t('ledger.find.placeholder')} />
       {scopes.length > 1 && <FilterGroup<ScopeFilter> label={t('col.scope')} value={scopeOn} onChange={setScopeFilter} options={[['all', t('ledger.filter.all')], ...scopes.map(sc => [sc, t(`scope.${sc}`)] as [ScopeFilter, string])]} />}
-      {kinds.length > 1 && <FilterGroup<string> label={t('col.kind')} value={kindOn} onChange={setKindFilter} options={[['all', t('ledger.filter.all')], ...kinds.map(k => [k, kindLabel(k)] as [string, string])]} />}
+      {kinds.length > 1 && <FilterSelect label={t('col.kind')} value={kindOn} onChange={setKindFilter} options={[['all', t('ledger.filter.all')], ...kinds.map(k => [k, kindLabel(k)] as [string, string])]} />}
       {narrowed && <p className="ledger-find-count figures" role="status">{t('ledger.find.count', { n: shown.length, total: listed.length })}</p>}
     </div>}
     {shown.length > 0 ? (
       <table className="decision-table">
-        <colgroup><col className="col-scope" /><col className="col-kind" /><col className="col-body" /><col className="col-date" /><col className="col-source" /><col className="col-action" /></colgroup>
-        <thead><tr><th>{t('col.scope')}</th><th>{t('col.kind')}</th><th>{t('col.decision')}</th><th>{t('col.decided')}</th><th>{t('col.source')}</th><th><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
+        <thead><tr><th className="col-scope">{t('col.scope')}</th><th className="col-kind">{t('col.kind')}</th><th className="col-body">{t('col.decision')}</th><th className="col-date">{t('col.decided')}</th><th className="col-source">{t('col.source')}</th><th className="col-action"><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
         <tbody className="stagger">{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope} data-kind={d.meta.kind} className={leaving === d.meta.id ? 'is-leaving' : undefined}>
           <td className="cell-scope">{scopeLabel(d.meta, titles)}</td>
           <td className="cell-kind">{kindLabel(d.meta.kind)}</td>

@@ -4,7 +4,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { startServer } = require('./server-process.cjs');
-const { windowChrome, initialWindowBounds, FALLBACK_WORK_AREA } = require('./window-chrome.cjs');
+const { windowChrome, FALLBACK_WORK_AREA } = require('./window-chrome.cjs');
+const { WINDOW_BOUNDS_FILE, resolveWindowBounds, readWindowBounds, trackWindowBounds } = require('./window-bounds.cjs');
 const { applyThemeSource } = require('./theme-source.cjs');
 const { savedPlace } = require('./saved-place.cjs');
 const { attachSecretBroker, createSecretBroker } = require('./secret-broker.cjs');
@@ -95,13 +96,24 @@ function activeWorkArea() {
   try { return screen.getPrimaryDisplay().workArea; } catch { return FALLBACK_WORK_AREA; }
 }
 
+function allWorkAreas() {
+  try { return screen.getAllDisplays().map(display => display.workArea); } catch { return []; }
+}
+
 function createWindow() {
+  const boundsFile = path.join(app.getPath('userData'), WINDOW_BOUNDS_FILE);
+  const bounds = resolveWindowBounds({
+    savedBounds: readWindowBounds(boundsFile),
+    activeWorkArea: activeWorkArea(),
+    workAreas: allWorkAreas(),
+  });
   win = new BrowserWindow({
-    ...initialWindowBounds(activeWorkArea()),
+    ...bounds,
     title: 'Bragi',
     ...windowChrome(process.platform),
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') },
   });
+  trackWindowBounds(win, { file: boundsFile, initialBounds: bounds });
   win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (event, url) => {
     if (url === RESTART_URL) { event.preventDefault(); launch().catch(error => showStopped(error.message)); return; }

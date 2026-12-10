@@ -45,30 +45,24 @@
 }
 
 .cand-row {
-  display: grid;
-  grid-template-rows: 1fr;
   border-bottom: 1px solid var(--border);
-  transition: grid-template-rows 220ms var(--ease-out), opacity 220ms var(--ease-out), border-color 220ms var(--ease-out);
+  border-radius: var(--radius-sm);
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-.cand-row.is-folding {
-  grid-template-rows: 0fr;
-  opacity: 0;
-  border-bottom-color: transparent;
-}
-
-/* The grid child has no padding, so the row folds to exactly 0px; the padded row sits inside it. */
-.cand-row-fold {
-  min-height: 0;
-  overflow: hidden;
+/* The row j/k landed on: a full ink frame and a brass wash, so a, s and Enter visibly act on this one. */
+.cand-row:focus {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+  background: var(--accent-wash);
 }
 
 .cand-row-inner {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-6);
-  padding: var(--space-3) 0;
+  padding: var(--space-4) var(--space-2);
 }
 
 .cand-text {
@@ -107,14 +101,203 @@
 }
 
 .cand-scope {
-  margin-left: var(--space-3);
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
 }
 
+/* Scope over the two buttons, right-aligned: where it will apply is chosen in the same glance as the yes or no. */
 .cand-actions {
   display: flex;
   flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.cand-buttons {
+  display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
+}
+
+.cand-scope-choice {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.cand-scope-choice > span {
+  margin-right: var(--space-2);
+}
+
+.cand-view .cand-scope-choice button {
+  min-height: 28px;
+  max-width: 160px;
+  overflow: hidden;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1 var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cand-view .cand-scope-choice button:hover {
+  color: var(--ink);
+}
+
+.cand-view .cand-scope-choice button[aria-checked="true"] {
+  border-color: var(--border-strong);
+  color: var(--ink-strong);
+}
+
+.cand-view .cand-scope-choice button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+/* The edits behind the candidate, folded under a quiet toggle. */
+.cand-evidence {
+  display: grid;
+  margin-top: var(--space-2);
+}
+
+.cand-view button.cand-evidence-toggle {
+  justify-self: start;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+  font: 500 var(--text-xs)/1.6 var(--font-sans);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.cand-view button.cand-evidence-toggle:hover {
+  color: var(--ink);
+}
+
+.cand-view button.cand-evidence-toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cand-evidence-pairs {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+.cand-pair {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  font: var(--text-sm)/1.7 var(--font-serif);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.cand-pair del {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--rule);
+}
+
+.cand-pair ins {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.cand-pair-empty {
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.6 var(--font-sans);
+}
+
+/* The page's keys, said once under the lead. */
+.cand-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.cand-keys kbd {
+  min-width: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: 11px/1.5 var(--font-mono);
+  text-align: center;
+}
+
+.cand-keys kbd:nth-of-type(3),
+.cand-keys kbd:nth-of-type(4) {
+  margin-left: var(--space-3);
+}
+
+@media (hover: none) {
+  .cand-keys {
+    display: none;
+  }
+}
+
+/* What was just chosen, with 元に戻す: an obsidian strip at the foot of the view, gone when the window closes. */
+.cand-toast {
+  position: fixed;
+  bottom: var(--space-5);
+  left: 50%;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: min(560px, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--masthead);
+  color: var(--on-masthead);
+  font: var(--text-sm)/1.5 var(--font-sans);
+  box-shadow: var(--shadow-md);
+  translate: -50% 0;
+  animation: cand-said var(--dur-mid) var(--ease-out) both;
+}
+
+.cand-toast > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cand-view button.cand-undo {
+  flex: none;
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--masthead-rule);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--bar-brass);
+  font: 500 var(--text-sm) var(--font-sans);
+  cursor: pointer;
+}
+
+.cand-view button.cand-undo:hover {
+  background: var(--bar-tint-hover);
+}
+
+.cand-view button.cand-undo:focus-visible {
+  outline: 2px solid var(--on-masthead);
+  outline-offset: 2px;
 }
 
 .cand-view button.cand-adopt,
@@ -159,22 +342,6 @@
   outline-offset: var(--focus-offset);
 }
 
-.cand-row.is-just-resolved .cand-text {
-  opacity: 0.5;
-  transition: opacity var(--dur-mid) var(--ease-out);
-}
-
-/* The result arrives with a small settle, in brass for 採りました. */
-.cand-result {
-  color: var(--ink-muted);
-  font: var(--text-sm)/1.5 var(--font-sans);
-  animation: cand-said var(--dur-mid) var(--ease-out) both;
-}
-
-.cand-row[data-status="adopted"] .cand-result {
-  color: var(--accent-text);
-}
-
 @keyframes cand-said {
   from {
     opacity: 0;
@@ -203,10 +370,47 @@
   .cand-row-inner {
     flex-direction: column;
     align-items: stretch;
-    gap: var(--space-2);
+    gap: var(--space-3);
   }
 
   .cand-actions {
+    align-items: stretch;
+  }
+
+  .cand-buttons {
     justify-content: flex-end;
+  }
+
+  .cand-view .cand-scope-choice button,
+  .cand-view button.cand-evidence-toggle,
+  .cand-view button.cand-adopt,
+  .cand-view button.cand-skip,
+  .cand-view button.cand-undo {
+    min-height: 44px;
+  }
+
+  .cand-toast {
+    bottom: var(--space-4);
+    width: calc(100vw - 2 * var(--space-4));
+  }
+}
+
+/* Wide screens: the key hint sits on the title's line, at the right, so it costs the list no height. */
+@media (hover: hover) and (min-width: 761px) {
+  .dash .cand-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-4);
+    align-items: center;
+  }
+
+  .cand-head .cand-note {
+    grid-column: 1 / -1;
+  }
+
+  .cand-head .cand-keys {
+    grid-row: 1;
+    grid-column: 2;
+    margin: 0;
   }
 }

@@ -1,7 +1,7 @@
 // "Decisions in effect" (Figma B-1a, B-1b, B-1d): the decisions in force for this article, in the left margin from 1424px
 // and as one chip in the editor bar below that. Each row says what happened to it in the section in front: handed to a
 // running review, cited by a proposal (with that card's circled number), or not triggered yet. Nothing here changes a decision.
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { t } from './i18n';
 import { numberOf } from './review-card';
 import { ThreeStrings } from './brand-mark';
@@ -37,17 +37,60 @@ export function useActiveJudgments(apiBase: string, targetId: string): ActiveBri
 
 type Link = { linked?: number[]; onLink?: (numbers: number[] | null) => void };
 
+// Past this many characters a rule shows its first three lines; a press on it shows the rest.
+const LONG = 64;
+
+function Statement({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  if (text.length <= LONG) return <span className="judgments-statement">{text}</span>;
+  return <button type="button" className={`judgments-statement is-clamped${open ? ' is-open' : ''}`} aria-expanded={open} onClick={() => setOpen(value => !value)}>{text}</button>;
+}
+
 // A row that a proposal cites can be pointed at or focused; that lights up the proposal's card, and the card lights the row back.
+// The status line speaks only while a section review is running or has proposals: at rest every row would say the same thing.
 function Rows({ items, state, linked = [], onLink }: { items: ActiveJudgment[]; state: RailState } & Link) {
+  const reviewing = state.waiting || state.proposals.length > 0;
   return <ul className="judgments-list">{items.map(item => {
     const status = railStatus(item.id, state);
     const numbers = status.kind === 'applied' ? status.numbers : [];
     const link = numbers.length ? { tabIndex: 0, onMouseEnter: () => onLink?.(numbers), onMouseLeave: () => onLink?.(null), onFocus: () => onLink?.(numbers), onBlur: () => onLink?.(null) } : {};
     return <li key={item.id} data-decision-id={item.id} data-status={status.kind} className={numbers.some(n => linked.includes(n)) ? 'is-linked' : undefined} {...link}>
-      <span className="judgments-statement">{item.statement}</span>
-      <span className={`judgments-status is-${status.kind}`}>{status.kind === 'passed' ? t('rail.passed') : status.kind === 'applied' ? t('rail.applied', { numbers: status.numbers.map(n => numberOf(n - 1)).join(t('rail.join')) }) : t('rail.idle')}</span>
+      <Statement text={item.statement} />
+      {reviewing && <span className={`judgments-status is-${status.kind}`}>{status.kind === 'passed' ? t('rail.passed') : status.kind === 'applied' ? t('rail.applied', { numbers: status.numbers.map(n => numberOf(n - 1)).join(t('rail.join')) }) : t('rail.idle')}</span>}
     </li>;
   })}</ul>;
+}
+
+const COLLAPSED_KEY = 'bragi.rail.collapsed';
+const readCollapsed = () => { try { return localStorage.getItem(COLLAPSED_KEY) === '1'; } catch { return false; } };
+
+/** Whether the rail is folded away, remembered across articles and visits. */
+function useCollapsed() {
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const toggle = useCallback(() => setCollapsed(value => {
+    try { localStorage.setItem(COLLAPSED_KEY, value ? '0' : '1'); } catch { /* remembered for this page only */ }
+    return !value;
+  }), []);
+  return [collapsed, toggle] as const;
+}
+
+/** A fade at the rail's foot while more of it lies below. `shape` names what decides the rail's element and its direct
+    children; the observer is set up again only when that changes. */
+function useMoreBelow(shape: readonly unknown[]) {
+  const ref = useRef<HTMLElement | null>(null);
+  const [more, setMore] = useState(false);
+  const measure = useCallback(() => { const el = ref.current; setMore(Boolean(el && el.scrollHeight - el.scrollTop - el.clientHeight > 4)); }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    measure();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    observer?.observe(el);
+    for (const child of el.children) observer?.observe(child);
+    return () => observer?.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measure, ...shape]);
+  return { ref, more, measure };
 }
 
 function LedgerLink({ onLedger }: { onLedger?: () => void }) {
@@ -79,18 +122,27 @@ function Examples({ examples, onExamples }: { examples: ActiveExample[]; onExamp
 
 type Shared = { items: ActiveJudgment[]; examples?: ActiveExample[]; state: RailState; onLedger?: () => void; onExamples?: () => void } & Link;
 
-/** Wide screens: a quiet column left of the text. Sticky, so it stays beside the text while scrolling. */
+/** Wide screens: a quiet column left of the text. Sticky, so it stays beside the text while scrolling. It folds to one
+    small button for a single-column read, and comes back with one press. */
 export function JudgmentsRail({ items, examples = [], state, onLedger, onExamples, linked, onLink }: Shared) {
+  const [collapsed, toggle] = useCollapsed();
+  const { ref, more, measure } = useMoreBelow([collapsed, items.length > 0, examples.length > 0]);
   if (!items.length && !examples.length) return null;
-  return <div className="judgments-rail-slot"><aside className="judgments-rail" data-testid="judgments-rail" aria-label={t('rail.aria')}>
-    {items.length > 0 && <>
-      <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count figures">{items.length}</span></h2>
-      <Rows items={items} state={state} linked={linked} onLink={onLink} />
-    </>}
+  const count = items.length || examples.length;
+  if (collapsed) return <div className="judgments-rail-slot is-collapsed"><div className="judgments-rail is-collapsed" data-testid="judgments-rail">
+    <button type="button" className="judgments-rail-toggle is-open-button" aria-expanded="false" aria-label={t('rail.expand', { n: count })} onClick={toggle}><ThreeStrings height={14} /><span className="judgments-count figures">{count}</span></button>
+  </div></div>;
+  return <div className="judgments-rail-slot"><aside className={`judgments-rail${more ? ' has-more' : ''}`} data-testid="judgments-rail" aria-label={t('rail.aria')} ref={ref} onScroll={measure}>
+    {items.length > 0 ? <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count figures">{items.length}</span>
+      <button type="button" className="judgments-rail-toggle" aria-expanded="true" aria-label={t('rail.collapse')} onClick={toggle}><CollapseIcon /></button></h2>
+      : <p className="judgments-head is-bare"><button type="button" className="judgments-rail-toggle" aria-expanded="true" aria-label={t('rail.collapse')} onClick={toggle}><CollapseIcon /></button></p>}
+    {items.length > 0 && <Rows items={items} state={state} linked={linked} onLink={onLink} />}
     <Examples examples={examples} onExamples={onExamples} />
     <LedgerLink onLedger={onLedger} />
   </aside></div>;
 }
+
+const CollapseIcon = () => <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M8.5 3.5 5 7l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 
 /** Narrow screens: one chip in the editor bar; it opens the same list under itself. */
 export function JudgmentsChip({ items, examples = [], state, onLedger, onExamples, linked, onLink }: Shared) {

@@ -10,7 +10,7 @@ export type ListView = 'mine' | 'agents' | 'others' | 'finished' | 'published' |
 export type View = ListView | 'proposals' | 'ledger' | 'examples' | 'settings';
 export type QueueCounts = Record<QueueId, number>;
 /** What the sidebar needs to know about the drafts list: its kind, its counts, when it was read, and a clone's branch. */
-export type DraftsSummary = { plain: boolean; author: string; counts: QueueCounts; scannedAt?: string; git?: GitState | null };
+export type DraftsSummary = { plain: boolean; author: string; counts: QueueCounts; scannedAt?: string; git?: GitState | null; reload?: () => Promise<unknown> };
 
 const HASH: Record<View, string> = {
   mine: '#/', agents: '#/agents', others: '#/others', finished: '#/finished', published: '#/published', all: '#/all', archived: '#/archived',

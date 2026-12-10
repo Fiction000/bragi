@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type CSSProperties } from 'react';
 import { runViewTransition, type Direction } from './view-transition';
 import { EditorContent, useEditor } from '@tiptap/react';
 import WriterToolbar from './toolbar';
@@ -97,6 +97,9 @@ const reviewAnchorMarker = Extension.create({
     })];
   },
 });
+// The margin's write-a-reason button: a pen over a line, so it never reads as the text's own + (insert a block).
+const TIP_KEY = 'bragi.editorTip.dismissed';
+const NoteIcon = () => <svg className="note-icon" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11.6 3.2l3.2 3.2-7.3 7.3-3.9.7.7-3.9z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /><path d="M10.2 4.6l3.2 3.2" stroke="currentColor" strokeWidth="1.3" /><path d="M3 16.2h12" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>;
 const BubbleIcon = () => <svg className="review-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11h0A1.5 1.5 0 0 1 2.5 9.5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
 // Whether a click on a proposal's yellow words may open them for editing; the editor fills this in with its own state.
 const proposalGate = { canOpen: () => false };
@@ -280,7 +283,7 @@ function DialogSection({ trap = true, ...props }: ComponentProps<'section'> & { 
   return <section ref={ref} {...props} />;
 }
 
-export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedger, onExamples, onHome }: { onBack?: () => void; backLabel?: string; backHref?: string; onOpen?: (path: string, direction?: Direction, replace?: boolean) => void; onLedger?: () => void; onExamples?: () => void; onHome?: (hash: string) => void } = {}) {
+export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedger, onExamples, onHome, onHelp }: { onBack?: () => void; backLabel?: string; backHref?: string; onOpen?: (path: string, direction?: Direction, replace?: boolean) => void; onLedger?: () => void; onExamples?: () => void; onHome?: (hash: string) => void; onHelp?: () => void } = {}) {
   // Fixed for this editor's lifetime: work still in flight after leaving must reach the run it started in.
   const [apiBase] = useState(routeApiBase);
   const [targets, setTargets] = useState<Target[]>([]);
@@ -444,6 +447,9 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const diffLegendTriggerRef = useRef<HTMLButtonElement | null>(null);
   const diffLegendPopoverRef = useRef<HTMLParagraphElement | null>(null);
   const headingOriginRef = useRef<JumpOrigin | null>(null);
+  // Whether the writer has put the caret anywhere since this text loaded. Until then the caret sits wherever loading left
+  // it (the end), so the heading list treats the writer as being at the top of the article.
+  const placedRef = useRef(false);
   const lastJumpOriginRef = useRef<JumpOrigin | null>(null);
   const [canReturnToOrigin, setCanReturnToOrigin] = useState(false);
   const searchFocusIndex = useRef(-1);
@@ -458,6 +464,11 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     return () => { window.removeEventListener('scroll', onScroll); window.removeEventListener('pointermove', onPointerMove); };
   }, []);
   const [searchText, setSearchText] = useState('');
+  // The first-run tip under the masthead: one line, gone for good once dismissed.
+  const [tipShown, setTipShown] = useState(() => { try { return localStorage.getItem(TIP_KEY) !== '1'; } catch { return true; } });
+  // The tip goes in whichever margin beside the text is wide enough, and nowhere when neither is: it never covers the article.
+  const [tipSide, setTipSide] = useState<'left' | 'right' | null>(null);
+  const dismissTip = () => { try { localStorage.setItem(TIP_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setTipShown(false); };
   const [replaceText, setReplaceText] = useState('');
   const [bulkOptions, setBulkOptions] = useState({ caseSensitive: false, wordBoundary: false, regex: false, excludeCode: true });
   const [selectedHits, setSelectedHits] = useState<boolean[]>([]);
@@ -511,6 +522,32 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     // Opening a proposal, or closing it again untouched, leaves the file as it was: nothing to mark or save.
     onUpdate: ({ editor: e, transaction, appendedTransactions }) => { const changes = [transaction, ...appendedTransactions].filter(tr => tr.docChanged); if (loading.current || e.view.composing || changes.length > 0 && changes.every(isViewOnly)) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
   });
+  const tipRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!tipShown || !editor) return;
+    // A corner is free when everything under it is page frame: a box narrower and shorter than most of the window is
+    // content (the text, the rail, a margin note) and the tip would cover it.
+    const free = (left: number) => {
+      const height = tipRef.current?.offsetHeight || 120, top = innerHeight - 16 - height;
+      for (const fx of [0, 0.5, 1]) for (const fy of [0, 0.5, 1]) {
+        const x = left + fx * 240, y = top + fy * height;
+        const hit = document.elementsFromPoint(Math.min(x, innerWidth - 1), Math.min(y, innerHeight - 1)).find(el => !tipRef.current?.contains(el));
+        if (!hit || hit === document.documentElement || hit === document.body) continue;
+        const box = hit.getBoundingClientRect();
+        if (box.width < innerWidth * 0.6 || box.height < innerHeight * 0.6) return false;
+      }
+      return true;
+    };
+    const place = () => {
+      if (editor.view.dom.getBoundingClientRect().width === 0) return setTipSide(null);
+      setTipSide(free(innerWidth - 256) ? 'right' : free(16) ? 'left' : null);
+    };
+    place();
+    // Panels open and the text grows without a resize; a cheap look twice a second follows them.
+    const every = setInterval(place, 500);
+    addEventListener('resize', place);
+    return () => { clearInterval(every); removeEventListener('resize', place); };
+  }, [tipShown, editor]);
   useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, wideReview, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, wideReview, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
   useEffect(() => () => stopInlineRun(), []);
@@ -599,7 +636,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     // Mid-conversion, or with Source text that cannot be read, nothing can be saved: the pending save stays planned.
     if (composing.current || sourceComposing.current || editor?.view.composing || sourceSessionRef.current?.error) return;
     clearTimeout(timer.current);
-    if (['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save)) void save();
+    // During a conflict the same PUT would only meet the same 409: the conflict notice is the way out.
+    if (['dirty', 'failed', 'backupFailed'].includes(status.current.save)) void save();
     else if (status.current.save === 'clean' || status.current.save === 'saved') setSavePulse(n => n + 1);
   };
   const planSave = useCallback(() => { clearTimeout(timer.current); timer.current = setTimeout(() => { if (!composing.current && !sourceComposing.current && !editor?.view.composing && !sourceSessionRef.current?.error) void save(); }, 800); }, [editor, save]);
@@ -1024,6 +1062,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const sel = TextSelection.near(editor.state.doc.resolve(targetPos));
     editor.view.dom.focus({ preventScroll: true });
     editor.view.dispatch(editor.state.tr.setSelection(sel).setMeta('addToHistory', false));
+    // The caret is placed now, so the next heading jump marks this heading rather than the article's start.
+    placedRef.current = true;
     const domNode = editor.view.nodeDOM(item.pos);
     const headingEl = domNode instanceof HTMLElement
       ? domNode
@@ -1289,7 +1329,13 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     setSwitcher(false);
     if (await load(id)) setDraftActionError(t('editor.loadFailed'));
   };
-  const canLeave = useCallback(() => (!['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !sourceSessionRef.current?.error) || window.confirm(t('leave.confirm')), []);
+  // Unsaved changes: ask in Bragi's own dialog, and carry on with the navigation only when the writer chooses to leave.
+  const [leaveAsk, setLeaveAsk] = useState<(() => void) | null>(null);
+  const canLeave = useCallback((proceed: () => void) => {
+    if (!['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(status.current.save) && !sourceSessionRef.current?.error) return true;
+    setLeaveAsk(() => proceed);
+    return false;
+  }, []);
   useEffect(() => { setConfirmLeave(canLeave); return () => setConfirmLeave(undefined); }, [canLeave]);
   const syncFront = useCallback((raw: string, revision: string) => {
     frontRef.current = raw;
@@ -1450,9 +1496,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     else void openSource();
   };
   const goBack = () => {
-    if (!canLeave()) return;
-    cancelInlineRequest(); closeAsk(false);
-    if (onBack) onBack(); else location.assign('/');
+    const leave = () => { cancelInlineRequest(); closeAsk(false); if (onBack) onBack(); else location.assign('/'); };
+    if (canLeave(leave)) leave();
   };
   const finish = async () => {
     if (inlineBusyRef.current || loading.current) return;
@@ -1540,7 +1585,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     forkInFlight.current = true; setForkBusy(true); setForkError('');
     const gen = conflictGen.current, id = target!.id;
     const current = () => conflictGen.current === gen && targetIdRef.current === id && status.current.save === 'conflict';
-    const r = await fetch(`${apiBase}/api/drafts/${id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: state.current }) }).catch(() => null);
+    const r = await fetch(`${apiBase}/api/drafts/${id}/fork`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state: { ...state.current, notes: state.current.notes.filter(note => note.body.trim()) } }) }).catch(() => null);
     // The writer may have loaded the server version (or met a new conflict) meanwhile: this answer is for a conflict that is gone.
     if (!current()) return;
     if (r?.ok) { await openServerVersion(false); return; }
@@ -1597,6 +1642,13 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const [, setLayoutTick] = useState(0);
   useEffect(() => { if (!editor || editor.isDestroyed) return; const observer = new ResizeObserver(() => setLayoutTick(tick => tick + 1)); observer.observe(editor.view.dom); return () => observer.disconnect(); }, [editor]);
   const [, setFocusTick] = useState(0);
+  useEffect(() => {
+    if (!editor) return;
+    const dom = editor.view.dom, placed = () => { placedRef.current = true; };
+    dom.addEventListener('pointerdown', placed); dom.addEventListener('keydown', placed);
+    return () => { dom.removeEventListener('pointerdown', placed); dom.removeEventListener('keydown', placed); };
+  }, [editor]);
+  useEffect(() => { placedRef.current = false; }, [draftGen]);
   useEffect(() => { if (!editor) return; const f = () => setFocusTick(t => t + 1); editor.on('focus', f); editor.on('blur', f); editor.on('selectionUpdate', f); return () => { editor.off('focus', f); editor.off('blur', f); editor.off('selectionUpdate', f); }; }, [editor]);
   const caretBlock = editor && !editor.isDestroyed && editor.isFocused ? editor.state.selection.$from.index(0) : -1;
 
@@ -1817,6 +1869,25 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (entry) reviewStart(entry.ordinal, entry.el.textContent ?? '');
   };
   const entries = reviewStart ? startElements() : [];
+  // Where a section's pill goes: on the heading's own last line, right-aligned in the column, when that line leaves room for it;
+  // otherwise in the space above the heading (never on the paragraph before). Wide screens without the rail use the left margin.
+  const pillWidth = askEnabled ? 236 : 160;
+  const headingPlace = (el: HTMLElement) => {
+    const shellBox = shellRef.current?.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const range = document.createRange(); range.selectNodeContents(el);
+    const lines = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+    const firstLine = lines[0] ?? box, lastLine = lines.at(-1) ?? box;
+    const top = shellBox?.top ?? 0;
+    const fits = !shellBox || lastLine.right + pillWidth + 16 <= shellBox.right;
+    const style = { '--head-top': `${Math.round(box.top - top)}px`, '--first-top': `${Math.round(firstLine.top - top + (firstLine.height - 28) / 2)}px`, '--line-top': `${Math.round(lastLine.top - top + (lastLine.height - 28) / 2)}px` } as CSSProperties;
+    return { fits, style };
+  };
+  // A hint's click puts the caret at the end of its heading, which brings up that section's pill.
+  const revealSection = (el: HTMLElement) => {
+    if (!editor || editor.isDestroyed) return;
+    try { editor.chain().focus().setTextSelection(editor.view.posAtDOM(el, el.childNodes.length)).run(); placedRef.current = true; } catch { /* the heading moved meanwhile */ }
+  };
   const shellTop = shellRef.current?.getBoundingClientRect().top ?? 0;
   const entryTop = (entry?: { el: HTMLElement }) => entry ? Math.round(entry.el.getBoundingClientRect().top - shellTop) : 0;
   const caretHeading = (() => {
@@ -1861,7 +1932,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   } : null;
   const askFinish = () => { if (!finishBlocked) { setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setFinishAsk(true); } };
   return <div className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back />{backLink}<span className="masthead-divider" aria-hidden="true" /><button className={`doc-title${targets.length > 1 ? ' has-versions' : ''}`} aria-haspopup="dialog" aria-label={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}><span className="doc-title-text">{target.title}</span></button><span className="doc-medium">{mediumLabel(target.medium)}</span>{model.finish !== 'finished' && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right"><span role="status" data-save-state={model.save} key={`save-${savePulse}`} className={`save-state ${model.save}${savePulse ? ' is-confirmed' : ''}`} title={t('save.shortcut')}>{statusText(model.save)}</span>{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}{model.finish !== 'finished' && <button type="button" className="source-toggle" data-testid="source-toggle" disabled={sourceBlocked} aria-pressed={Boolean(sourceSession)} title={t(sourceSession ? 'source.back' : 'source.open')} onClick={() => { if (sourceSession) exitSource(); else void openSource(); }}>{t(sourceSession ? 'source.backShort' : 'source.openShort')}</button>}<button type="button" ref={menuTriggerRef} className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-haspopup="menu" aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" aria-haspopup="dialog" disabled={finishBlocked} onClick={askFinish}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: mediumLabel(target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} sourceDisabled={sourceBlocked} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back />{backLink}<span className="masthead-divider" aria-hidden="true" /><button className={`doc-title${targets.length > 1 ? ' has-versions' : ''}`} aria-haspopup="dialog" aria-label={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}><span className="doc-title-text">{target.title}</span></button><span className="doc-medium">{mediumLabel(target.medium)}</span>{model.finish !== 'finished' && !sourceSession && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && !sourceSession && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right"><span role="status" data-save-state={model.save} key={`save-${savePulse}`} className={`save-state ${model.save}${savePulse ? ' is-confirmed' : ''}`} title={t('save.shortcut')}>{statusText(model.save)}</span>{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}{model.finish !== 'finished' && <button type="button" className="source-toggle" data-testid="source-toggle" disabled={sourceBlocked} aria-pressed={Boolean(sourceSession)} title={t(sourceSession ? 'source.back' : 'source.open')} onClick={() => { if (sourceSession) exitSource(); else void openSource(); }}>{t(sourceSession ? 'source.back' : 'source.openShort')}</button>}<button type="button" ref={menuTriggerRef} className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-haspopup="menu" aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" aria-haspopup="dialog" disabled={finishBlocked} onClick={askFinish}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: mediumLabel(target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} sourceDisabled={sourceBlocked} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)}
       onDismiss={refocus => { setSheet('none'); setExpanded(false); if (refocus) menuTriggerRef.current?.focus(); }}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onToggleSource={() => { setSheet('none'); setExpanded(false); if (sourceSession) exitSource(); else void openSource(); }}
@@ -1873,6 +1944,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       onRename={plainDraft ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setDraftActionError(''); setRenameOpen(true); } : undefined}
       onDuplicate={plainDraft ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void duplicateDraftInEditor(); } : undefined}
       draftActionBusy={draftActionBusy}
+      onHelp={onHelp ? () => { setSheet('none'); setExpanded(false); menuTriggerRef.current?.focus(); onHelp(); } : undefined}
       onList={() => { setSheet('none'); goBack(); }} />}
     {model.save === 'failed' && <aside className="error save-notice" role="alert" aria-label={t('save.failed')}><strong>{t('save.failed')}</strong><p>{t('save.keptHere')}</p><button onClick={() => void save()}>{t('action.retry')}</button></aside>}
     {model.save === 'backupFailed' && <aside className="error save-notice" role="alert" aria-label={t('save.backupFailed')}><strong>{t('save.backupFailed')}</strong><p>{t('save.keepOpen')}</p></aside>}
@@ -1923,6 +1995,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         onSaveNow={() => { clearTimeout(timer.current); void save(); }}
       />}
       <div hidden={Boolean(sourceSession)}>
+        {/* A fixed note in the margin of a wide screen: showing or closing it never moves the text. */}
+        {tipShown && tipSide && !readonly && <p ref={tipRef} className="editor-tip" data-side={tipSide} role="note"><span className="editor-tip-text">{t('tip.editor')}</span><button type="button" className="editor-tip-close" aria-label={t('tip.dismiss')} onClick={dismissTip}><CloseIcon /></button></p>}
         <FrontmatterDrawer key={`fm-${target.id}`} apiBase={apiBase} targetId={target.id} readonly={readonly || restoring} flushRef={frontmatterFlush} beforeWrite={settleFront} onFrontSync={(raw, revision) => { if (currentTarget.current?.id === target.id) syncFront(raw, revision); /* a late answer for an article since left */ }} refreshKey={frontRefresh} />
         <EditorContent editor={editor} />
         {commitNote !== null && !readonly && <CommitNote key={`note-${target.id}-${draftGen}`} value={commitNote} onChange={setCommitNote} />}
@@ -1964,9 +2038,11 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
           : (inlineRange || inlineMulti || inlineImage) && <button type="submit" className="btn-secondary" disabled={inlineBusy || !inlineRequestText.trim()}>{t('action.send')}</button>}
       </form>}
       {askCard}
-      {!sourceSession && triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; return <Fragment key={`${kind}-${index}`}><button type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? t('review.start') : <><BubbleIcon />{kind === 'count' && <span className="section-review-count figures">{reviewView!.count}</span>}</>}</button>
-        {kind === 'start' && askEnabled && <button type="button" className="section-ask-trigger" data-section-ask="" aria-label={t('ask.sectionAria', { heading: label })} style={{ top: entryTop(entry) }} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused({ ordinal: index, top: entryTop(entry) })} onBlur={() => setTriggerFocused(null)} onClick={() => { void openAsk({ ordinal: entry.ordinal, heading: label, el: entry.el }); setTriggerFocused(null); setHoverHeading(null); }}>{t('ask.sectionTrigger')}</button>}</Fragment>; })}
-      {!sourceSession && <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}>{t('icon.plus')}</button>)}</div>}
+      {!sourceSession && triggers.map(({ index, kind }) => { const entry = entries[index]; const label = entry.el.textContent ?? ''; const place = headingPlace(entry.el); return <div key={`${kind}-${index}`} className={`section-pill is-${kind}`} data-place={place.fits ? 'line' : 'above'} style={place.style}><button type="button" className={`section-review-trigger is-${kind}`} data-section-trigger={kind} aria-label={kind === 'start' ? t('review.sectionAria', { heading: label }) : kind === 'waiting' ? t('review.waitingAria', { heading: label }) : t('review.countAria', { heading: label, n: reviewView!.count })} onMouseDown={e => e.preventDefault()} onFocus={() => kind === 'start' ? setTriggerFocused({ ordinal: index, top: entryTop(entry) }) : undefined} onBlur={() => setTriggerFocused(null)} onClick={() => { reviewStart!(entry.ordinal, label); setTriggerFocused(null); setHoverHeading(null); }}>{kind === 'start' ? <><BubbleIcon />{t('review.start')}</> : <><BubbleIcon />{kind === 'count' && <span className="section-review-count figures">{reviewView!.count}</span>}</>}</button>
+        {kind === 'start' && askEnabled && <button type="button" className="section-ask-trigger" data-section-ask="" aria-label={t('ask.sectionAria', { heading: label })} onMouseDown={e => e.preventDefault()} onFocus={() => setTriggerFocused({ ordinal: index, top: entryTop(entry) })} onBlur={() => setTriggerFocused(null)} onClick={() => { void openAsk({ ordinal: entry.ordinal, heading: label, el: entry.el }); setTriggerFocused(null); setHoverHeading(null); }}>{t('ask.sectionShort')}</button>}</div>; })}
+      {/* At rest every section start carries a faint mark at the end of its line: a pointer to the pill, which the caret or a hover brings up. */}
+      {!sourceSession && reviewStart && entries.map((entry, index) => { if (triggers.some(x => x.index === index)) return null; const place = headingPlace(entry.el); return place.fits ? <span key={`hint-${index}`} className="section-hint" aria-hidden="true" style={place.style} onMouseDown={e => e.preventDefault()} onClick={() => revealSection(entry.el)}><BubbleIcon /></span> : null; })}
+      {!sourceSession && <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} title={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}><NoteIcon /></button>)}</div>}
       {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <div className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim() && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }} /><button type="button" className="note-remove" aria-label={t('note.remove')} disabled={reviewApplyBusy || readonly} onClick={() => removeNote(note.id)} onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }}><CloseIcon /></button></div>)}</div>}</section>
       </div>
       <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const rebased = createSourceSession(frontRef.current, markdown, pendingFrontRef.current); sourceSessionRef.current = rebased; setSourceSession(rebased); } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
@@ -1996,10 +2072,13 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (headingOriginRef.current) {
         try { originPos = headingOriginRef.current.bookmark.resolve(editor.state.doc).from; } catch {}
       }
+      if (!placedRef.current) originPos = 0;
       const activeIndex = currentHeadingIndex(items, originPos);
       return <HeadingJump items={items} activeIndex={activeIndex} canReturn={canReturnToOrigin} onSelect={selectHeading} onReturn={returnToJumpOrigin} onCancel={cancelHeadings} />;
     })()}
-    {sheet === 'search' && !readonly && <div className={`switcher-backdrop search-replace-backdrop${!expanded ? ' is-collapsed' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) { setSheet('none'); setExpanded(false); } }}><DialogSection trap={expanded} className={`search-replace${!expanded ? ' is-collapsed' : ''}`} role="dialog" aria-modal={expanded || undefined} aria-label={t('search.title')}><div className="search-sheet-peek"><span>{t('search.peek', { n: search.matches.length })}</span><button type="button" disabled={!search.matches.length} onClick={focusNextSearchHit}>{t('action.next')}</button><button type="button" aria-label={t(!expanded ? 'search.expand' : 'search.collapse')} onClick={() => setExpanded(value => !value)}>{t(expanded ? 'action.close' : 'action.open')}</button><button type="button" aria-label={t('action.close')} onClick={() => { setSheet('none'); setExpanded(false); }}><CloseIcon /></button></div><header><h2>{t('search.title')}</h2><button type="button" onClick={() => { setSheet('none'); setExpanded(false); }} aria-label={t('action.close')}>{t('action.close')}</button></header><label>{t('search.find')}<input autoFocus value={searchText} onChange={e => { setSearchText(e.target.value); setBulkResult(''); }} /></label><label>{t('search.replaceWith')}<input value={replaceText} onChange={e => { setReplaceText(e.target.value); setBulkResult(''); }} /></label><fieldset><legend>{t('search.options')}</legend><label><input type="checkbox" checked={bulkOptions.caseSensitive} onChange={e => { setBulkOptions(o => ({ ...o, caseSensitive: e.target.checked })); setBulkResult(''); }} />{t('search.matchCase')}</label><label><input type="checkbox" checked={bulkOptions.wordBoundary} onChange={e => { setBulkOptions(o => ({ ...o, wordBoundary: e.target.checked })); setBulkResult(''); }} />{t('search.wholeWord')}</label><label><input type="checkbox" checked={bulkOptions.regex} onChange={e => { setBulkOptions(o => ({ ...o, regex: e.target.checked })); setBulkResult(''); }} />{t('search.regex')}</label><label><input type="checkbox" checked={bulkOptions.excludeCode} onChange={e => { setBulkOptions(o => ({ ...o, excludeCode: e.target.checked })); setBulkResult(''); }} />{t('search.excludeCode')}</label></fieldset>{search.error && <p className="search-error" role="alert">{t('search.regexError', { error: search.error })}</p>}<p className="search-count">{t('search.count', { n: search.matches.length })}</p><ol className="search-hits">{search.matches.map((match, i) => { const context = previewContext(draft.markdown, match); return <li key={`${match.start}-${match.end}`}><label><input type="checkbox" aria-label={t('search.candidate', { n: i + 1 })} checked={checkedHits[i] ?? true} onChange={e => setSelectedHits(search.matches.map((_, index) => index === i ? e.target.checked : (checkedHits[index] ?? true)))} /><span className="search-context">{context.before}<mark>{context.hit}</mark><span className="replacement-preview"> → {match.replacement ?? replaceText}</span>{context.after}</span></label></li>; })}</ol><p role="status" className="bulk-result">{bulkResult}</p><footer><button type="button" disabled={readonly || !checkedHits.some(Boolean) || !!search.error} onClick={applyBulk}>{t('search.replaceSelected', { n: checkedHits.filter(Boolean).length })}</button>{bulkUndo.current !== undefined && <button type="button" disabled={readonly} onClick={undoBulk}>{t('action.undo')}</button>}</footer></DialogSection></div>}
+    {sheet === 'search' && !readonly && <div className={`switcher-backdrop search-replace-backdrop${!expanded ? ' is-collapsed' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) { setSheet('none'); setExpanded(false); } }}><DialogSection trap={expanded} className={`search-replace${!expanded ? ' is-collapsed' : ''}`} role="dialog" aria-modal={expanded || undefined} aria-label={t('search.title')}><div className="search-sheet-peek"><span>{t('search.peek', { n: search.matches.length })}</span><button type="button" disabled={!search.matches.length} onClick={focusNextSearchHit}>{t('action.next')}</button><button type="button" aria-label={t(!expanded ? 'search.expand' : 'search.collapse')} onClick={() => setExpanded(value => !value)}>{t(expanded ? 'search.fold' : 'search.unfold')}</button><button type="button" aria-label={t('action.close')} onClick={() => { setSheet('none'); setExpanded(false); }}><CloseIcon /></button></div><header><h2>{t('search.title')}</h2><button type="button" className="search-close" onClick={() => { setSheet('none'); setExpanded(false); }} aria-label={t('action.close')}><CloseIcon /></button></header><label>{t('search.find')}<input autoFocus value={searchText} onChange={e => { setSearchText(e.target.value); setBulkResult(''); }} /></label><label>{t('search.replaceWith')}<input value={replaceText} onChange={e => { setReplaceText(e.target.value); setBulkResult(''); }} /></label><div className="search-options" role="group" aria-label={t('search.options')}><label><input type="checkbox" checked={bulkOptions.caseSensitive} onChange={e => { setBulkOptions(o => ({ ...o, caseSensitive: e.target.checked })); setBulkResult(''); }} />{t('search.matchCase')}</label><label><input type="checkbox" checked={bulkOptions.wordBoundary} onChange={e => { setBulkOptions(o => ({ ...o, wordBoundary: e.target.checked })); setBulkResult(''); }} />{t('search.wholeWord')}</label><label><input type="checkbox" checked={bulkOptions.regex} onChange={e => { setBulkOptions(o => ({ ...o, regex: e.target.checked })); setBulkResult(''); }} />{t('search.regex')}</label><label><input type="checkbox" checked={bulkOptions.excludeCode} onChange={e => { setBulkOptions(o => ({ ...o, excludeCode: e.target.checked })); setBulkResult(''); }} />{t('search.excludeCode')}</label></div>{search.error && <p className="search-error" role="alert">{t('search.regexError', { error: search.error })}</p>}<p className="search-count" role="status">{searchText ? t('search.count', { n: search.matches.length }) : t('search.empty')}</p><ol className="search-hits">{search.matches.map((match, i) => { const context = previewContext(draft.markdown, match); return <li key={`${match.start}-${match.end}`}><label><input type="checkbox" aria-label={t('search.candidate', { n: i + 1 })} checked={checkedHits[i] ?? true} onChange={e => setSelectedHits(search.matches.map((_, index) => index === i ? e.target.checked : (checkedHits[index] ?? true)))} /><span className="search-context">{context.before}<mark>{context.hit}</mark><span className="replacement-preview"> → {match.replacement ?? replaceText}</span>{context.after}</span></label></li>; })}</ol><p role="status" className="bulk-result">{bulkResult}</p><footer><button type="button" className="btn-primary" disabled={readonly || !checkedHits.some(Boolean) || !!search.error} onClick={applyBulk}>{t('search.replaceSelected', { n: checkedHits.filter(Boolean).length })}</button>{bulkUndo.current !== undefined && <button type="button" className="btn-secondary" disabled={readonly} onClick={undoBulk}>{t('action.undo')}</button>}</footer></DialogSection></div>}
+    {leaveAsk && <ConfirmDialog className="leave-confirm" title={t('leave.title')} note={t('leave.note')} confirm={t('leave.go')} cancel={t('leave.stay')}
+      onCancel={() => setLeaveAsk(null)} onConfirm={() => { const leave = leaveAsk; setLeaveAsk(null); leave(); }} />}
     {finishRisks && <ConfirmDialog className="finish-confirm" title={t('finish.ask.title')} confirm={t('finish.ask.confirm')} cancel={t('finish.ask.cancel')}
       onCancel={() => setFinishAsk(false)} onConfirm={() => { setFinishAsk(false); void finish(); }}>
       <p className="finish-confirm-what">{t(count > 0 ? 'finish.ask.what' : 'finish.ask.whatNone', { n: count })}{plainDraft ? '' : `${getLang() === 'ja' ? '' : ' '}${t('finish.ask.noReopen')}`}</p>

@@ -42,8 +42,10 @@ test('?lang=en: list, ledger, proposals and editor show English chrome', async (
   await expect(page.getByRole('button', { name: 'Accept' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pass' })).toBeVisible();
   await page.getByRole('button', { name: 'Pass' }).click();
-  await expect(page.getByRole('dialog')).toContainText('Pass on this proposal?');
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  // Wave 2: no dialog; the toast says what happened and offers Undo.
+  await expect(page.locator('.cand-toast')).toContainText('Passed on');
+  await page.locator('.cand-toast').getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByRole('button', { name: 'Pass' })).toBeVisible();
 
   const run = (await (await fetch(`${origin}/api/dashboard`)).json()).drafts.find((d: any) => d.slug === 'editing-sample').editorRuns[0];
   await page.goto(`${origin}/r/${run.key}/`);

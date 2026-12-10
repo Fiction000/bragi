@@ -4,6 +4,7 @@ import { BrandEmblem, BrandWordmark } from './brand-mark';
 import { CloseIcon } from './close-icon';
 import { hashOf, isListView, viewCount, viewLabel, type DraftsSummary, type View } from './routes';
 import { GitBadge, useWorkspaces, WorkspaceBar } from './workspaces';
+import { HelpIcon } from './help';
 
 /** The numbers the judgments group shows; each stays at its last good read. */
 export type JudgmentCounts = { proposals?: number; ledger?: number };
@@ -49,7 +50,7 @@ function SideHead({ places, drafts, onNew, canNew }: { places: Places; drafts: D
   </div>;
 }
 
-function SideItems({ view, drafts, ledger, counts, pick, places, onNew, canNew, drawer = false }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; pick: (hash: string) => void; places: Places; onNew: () => void; canNew: boolean; drawer?: boolean }) {
+function SideItems({ view, drafts, ledger, counts, pick, places, onNew, canNew, onHelp, drawer = false }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; pick: (hash: string) => void; places: Places; onNew: () => void; canNew: boolean; onHelp?: () => void; drawer?: boolean }) {
   const { draftItems, judgments, foot } = groups(drafts, ledger, counts);
   const current = view === 'examples' ? 'ledger' : view;
   const link = (item: Item) => <li key={item.view}><a className={`side-item${item.quiet ? ' is-quiet' : ''}`} href={`/${hashOf(item.view)}`} aria-current={item.view === current ? 'page' : undefined} data-view={item.view}
@@ -68,7 +69,7 @@ function SideItems({ view, drafts, ledger, counts, pick, places, onNew, canNew, 
       </>}
     </div>
     <div className="side-foot">
-      <ul>{foot.map(link)}</ul>
+      <ul>{foot.map(link)}{onHelp && <li><button type="button" className="side-item side-help is-quiet" aria-label={t('help.open')} aria-keyshortcuts="?" onClick={onHelp}><HelpIcon /><span className="side-label">{t('help.side')}</span><kbd className="side-help-key" aria-hidden="true">?</kbd></button></li>}</ul>
       {!drawer && <p className="side-find"><kbd aria-hidden="true">/</kbd>{t('side.findHint')}</p>}
     </div>
   </>;
@@ -109,13 +110,29 @@ const WIDE = '(min-width: 1024px)';
 // whose menu opens the same items in a drawer. While an article is open the whole frame stays mounted but hidden, so the list
 // keeps its place. (The editor has its own masthead in view.tsx; it uses BrandHome and the same bar styles.)
 // A plain folder heads the sidebar with its place, its branch and New draft (`onNew`, off until `canNew`); `switchable` reads the recent places.
-export default function Shell({ view, drafts, ledger, counts, go, onNew, canNew = false, switchable = false, hidden, children }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; go: (hash: string) => void; onNew: () => void; canNew?: boolean; switchable?: boolean; hidden: boolean; children: ReactNode }) {
+// The time the list was read, and a way to read it again. Without a list mounted there is nothing to reload, so it is only the time.
+function Synced({ at, loaded, reload }: { at: string; loaded: Date; reload?: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const time = <time dateTime={at}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>;
+  const full = t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) });
+  if (!reload) return <span className="shell-synced" title={full}>{time}</span>;
+  // The list shows its own read failure; here a rejected reload only ends the busy state.
+  const run = () => { if (busy) return; setBusy(true); void reload().catch(() => {}).finally(() => setBusy(false)); };
+  return <button type="button" className="shell-synced is-button" aria-busy={busy} title={full} onClick={run}>
+    <RefreshIcon />{busy ? <span>{t('dash.reloading')}</span> : time}<span className="sr-only">{t('dash.reload')}</span>
+  </button>;
+}
+
+const RefreshIcon = () => <svg className="shell-synced-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" /><path d="M13.5 2.5v3h-3" /></svg>;
+
+export default function Shell({ view, drafts, ledger, counts, go, onNew, onHelp, canNew = false, switchable = false, hidden, children }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; go: (hash: string) => void; onNew: () => void; onHelp?: () => void; canNew?: boolean; switchable?: boolean; hidden: boolean; children: ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const places = useWorkspaces(switchable && Boolean(drafts?.plain) && !hidden);
   const close = useCallback(() => { setDrawer(false); menu.current?.focus(); }, []);
   const pickFromDrawer = useCallback((hash: string) => { close(); go(hash); }, [close, go]);
   const newFromDrawer = useCallback(() => { close(); onNew(); }, [close, onNew]);
+  const helpFromDrawer = useCallback(() => { close(); onHelp?.(); }, [close, onHelp]);
   // Widening the window past 1024px puts the sidebar back, so an open drawer has nothing left to do.
   useEffect(() => {
     if (!drawer || typeof matchMedia !== 'function') return;
@@ -131,7 +148,7 @@ export default function Shell({ view, drafts, ledger, counts, go, onNew, canNew 
   return <div className="shell" style={hidden ? { display: 'none' } : undefined}>
     <header className="shell-masthead">
       <BrandHome go={go} />
-      {loaded && <time className="shell-synced" dateTime={drafts!.scannedAt} title={t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) })}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>}
+      {loaded && <Synced at={drafts!.scannedAt!} loaded={loaded} reload={drafts?.reload} />}
     </header>
     <header className="mhead">
       <button type="button" className="mhead-menu" ref={menu} aria-label={t('side.open')} aria-expanded={drawer} aria-controls={drawer ? 'side-drawer' : undefined} onClick={() => setDrawer(true)}><SidebarIcon /></button>
@@ -141,12 +158,12 @@ export default function Shell({ view, drafts, ledger, counts, go, onNew, canNew 
       </a>}
     </header>
     <div className="shell-frame">
-      <nav className="side" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={go} places={places} onNew={onNew} canNew={canNew} /></nav>
+      <nav className="side" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={go} places={places} onNew={onNew} canNew={canNew} onHelp={onHelp} /></nav>
       <div className="shell-main">{children}</div>
     </div>
     {drawer && <Drawer onClose={close}>
       <div className="drawer-head"><BrandHome go={pickFromDrawer} /><button type="button" className="drawer-close" aria-label={t('action.close')} onClick={close}><CloseIcon /></button></div>
-      <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={pickFromDrawer} places={places} onNew={newFromDrawer} canNew={canNew} drawer /></nav>
+      <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={pickFromDrawer} places={places} onNew={newFromDrawer} canNew={canNew} onHelp={onHelp ? helpFromDrawer : undefined} drawer /></nav>
     </Drawer>}
   </div>;
 }

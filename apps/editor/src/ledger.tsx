@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CloseIcon } from './close-icon';
 import ConfirmDialog from './confirm-dialog';
 import './dashboard.css';
 import { t, tLabel } from './i18n';
 import { formatLedgerSource, formatScope } from './display-names';
+import { sourceDraft } from './provenance.mjs';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
+import { afterProposalWrites } from './proposal-writes';
 import { useSlidingIndicator } from './view-transition';
 import { roving } from './roving';
 import { ExamplesView, type Example } from './examples';
@@ -32,25 +35,24 @@ export function scopeLabel(m: { scope: 'draft' | 'medium' | 'global'; medium: st
 }
 // Where a decision came from, in words: the article's title (the list's current one, else the one stored with the source),
 // else a localized source label; a drafts/ path whose article cannot be named says so instead of showing the path.
-export function Source({ source, titles }: { source: string; titles?: Record<string, string> }) {
+// An article that can still be opened is a real link to it; anything else is plain text, never a link look-alike.
+export function Source({ source, titles, runs }: { source: string; titles?: Record<string, string>; runs?: Record<string, string> }) {
   const { label, anchor } = formatLedgerSource(source, titles);
-  return <span className="ledger-source" title={source}><span className="source-name">{label}</span>{anchor && <small>{anchor}</small>}</span>;
+  const folder = sourceDraft(source);
+  const href = folder && runs && Object.hasOwn(runs, folder) ? runs[folder] : null;
+  return <span className="ledger-source">{href ? <a className="source-name is-link" href={href}>{label}</a> : <span className="source-name">{label}</span>}{anchor && <small>{t('ledger.sourceAnchor', { anchor })}</small>}</span>;
 }
 
-// The ⋯ of one row (D-10a): a small menu with Retire… only.
-function RowMenu({ onRetire }: { onRetire: () => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: Event) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('pointerdown', close); document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); };
-  }, [open]);
-  return <div className="row-menu" ref={ref} onBlur={e => { if (!ref.current?.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
-    <button type="button" className="row-menu-trigger" aria-label={t('ledger.rowActions')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(v => !v)}>⋯</button>
-    {open && <div className="row-menu-list" role="menu"><button type="button" role="menuitem" onClick={() => { setOpen(false); onRetire(); }}>{t('ledger.retireMenu')}</button></div>}
+type ScopeFilter = 'all' | Meta['scope'];
+const SCOPE_ORDER: Meta['scope'][] = ['global', 'medium', 'draft'];
+const KIND_ORDER = ['phrasing', 'structure', 'fact', 'fact-policy', 'tag-policy'];
+
+/** One row of choices for the ledger's filter bar: a radiogroup that is one tab stop (arrow keys choose). */
+function FilterGroup<T extends string>({ label, options, value, onChange }: { label: string; options: [T, string][]; value: T; onChange: (v: T) => void }) {
+  const keys = roving(options.map(([v]) => v), value, onChange);
+  return <div className="ledger-filter" role="radiogroup" aria-label={label} onKeyDown={keys.onKeyDown}>
+    <span className="ledger-filter-label" aria-hidden="true">{label}</span>
+    {options.map(([v, text]) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={keys.tabIndex(v)} onClick={() => onChange(v)}>{text}</button>)}
   </div>;
 }
 
@@ -91,6 +93,10 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
   const [ledger, setLedger] = useState<Ledger>();
   const [error, setError] = useState('');
   const [showRetired, setShowRetired] = useState(false);
+  const [find, setFind] = useState('');
+  const [scopeFilter, setScopeFilter] = useState<ScopeFilter>('all');
+  const [kindFilter, setKindFilter] = useState('all');
+  const findRef = useRef<HTMLInputElement>(null);
   const [asking, setAsking] = useState<Decision | null>(null);
   const [busy, setBusy] = useState(false);
   // A retired row fades out before the ledger is read again, so the rows below rise instead of jumping.
@@ -100,7 +106,7 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
   const loadSeq = useRef(0);
   const load = useCallback(() => {
     const seq = ++loadSeq.current; setLoading(true);
-    return getJson<Ledger>('/api/ledger', b => Array.isArray(b.decisions))
+    return afterProposalWrites().then(() => getJson<Ledger>('/api/ledger', b => Array.isArray(b.decisions)))
       .then(b => { if (seq === loadSeq.current) { setLedger(b); setFailure(null); } })
       .catch(e => { if (seq === loadSeq.current) setFailure(failureOf(e)); })
       .finally(() => { if (seq === loadSeq.current) setLoading(false); });
@@ -110,11 +116,14 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
   const [titles, setTitles] = useState<Record<string, string>>();
   // The examples form picks an article or a medium from the list.
   const [drafts, setDrafts] = useState<{ slug: string; title: string; medium: string | null }[]>([]);
+  // An article's editor address, when it has one, so a decision's source can link to it.
+  const [runs, setRuns] = useState<Record<string, string>>();
   useEffect(() => {
     let live = true;
-    getJson<{ drafts: { slug: string; title: string; medium: string | null; archived?: boolean }[] }>('/api/dashboard', b => Array.isArray(b.drafts)).then(b => {
+    getJson<{ drafts: { slug: string; title: string; medium: string | null; archived?: boolean; editorRuns?: { key: string; targets: { finished?: boolean }[] }[] }[] }>('/api/dashboard', b => Array.isArray(b.drafts)).then(b => {
       if (!live) return;
       setTitles(Object.fromEntries(b.drafts.map(d => [d.slug, d.title])));
+      setRuns(Object.fromEntries(b.drafts.flatMap(d => { const run = d.editorRuns?.find(r => r.targets.some(x => !x.finished)) ?? d.editorRuns?.[0]; return run ? [[d.slug, `/r/${run.key}/`]] : []; })));
       setDrafts(b.drafts.filter(d => !d.archived).map(d => ({ slug: d.slug, title: d.title, medium: d.medium ?? null })));
     }).catch(() => {});
     return () => { live = false; };
@@ -139,7 +148,17 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
 
   if (!ledger && failure) return <main className="dash"><h1>{t('ledger.title')}</h1><LoadError what={t('ledger.what')} failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
   if (!ledger) return <main className="dash" aria-busy="true"><h1>{t('ledger.title')}</h1><Loading /></main>;
-  const shown = ledger.decisions.filter(d => showRetired || d.meta.status === 'active');
+  const listed = ledger.decisions.filter(d => showRetired || d.meta.status === 'active');
+  // The filters offer only what the listed decisions hold; one no longer offered falls back to all.
+  const scopes = SCOPE_ORDER.filter(sc => listed.some(d => d.meta.scope === sc));
+  const kinds = [...KIND_ORDER.filter(k => listed.some(d => d.meta.kind === k)), ...[...new Set(listed.map(d => d.meta.kind))].filter(k => !KIND_ORDER.includes(k))];
+  const scopeOn: ScopeFilter = scopeFilter === 'all' || scopes.includes(scopeFilter) ? scopeFilter : 'all';
+  const kindOn = kindFilter === 'all' || kinds.includes(kindFilter) ? kindFilter : 'all';
+  const needle = find.trim().toLowerCase();
+  const shown = listed.filter(d => (scopeOn === 'all' || d.meta.scope === scopeOn) && (kindOn === 'all' || d.meta.kind === kindOn)
+    && (!needle || [d.body, scopeLabel(d.meta, titles), kindLabel(d.meta.kind), formatLedgerSource(d.meta.source, titles).label].some(text => text.toLowerCase().includes(needle))));
+  const narrowed = Boolean(needle) || scopeOn !== 'all' || kindOn !== 'all';
+  const clearFilters = () => { setFind(''); setScopeFilter('all'); setKindFilter('all'); findRef.current?.focus(); };
   const retired = ledger.decisions.length - ledger.decisions.filter(d => d.meta.status === 'active').length;
   const activeExamples = examples?.filter(e => e.status === 'active').length;
   const media = [...new Set([...drafts.map(d => d.medium), ...ledger.decisions.map(d => d.meta.medium), ...(examples ?? []).map(e => e.medium)].filter((m): m is string => Boolean(m)))].sort((a, b) => a.localeCompare(b, 'ja'));
@@ -152,19 +171,35 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
       : examplesFailure ? <LoadError what={t('example.what')} failure={examplesFailure} retrying={examplesLoading} onRetry={() => void loadExamples()} /> : <Loading />) : <>
     {error && <p role="alert" className="dash-error">{error}</p>}
     {failure && <LoadError what={t('ledger.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} />}
+    {listed.length > 1 && <div className="ledger-tools" role="search">
+      <label className="dash-find ledger-find">
+        <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
+        <span className="sr-only">{t('ledger.find.label')}</span>
+        <input ref={findRef} type="search" value={find} placeholder={t('ledger.find.placeholder')} autoComplete="off" spellCheck={false}
+          onChange={e => setFind(e.target.value)} onKeyDown={e => { if (e.key === 'Escape' && find) { e.preventDefault(); setFind(''); } }} />
+        {find && <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { setFind(''); findRef.current?.focus(); }}><CloseIcon /></button>}
+      </label>
+      {scopes.length > 1 && <FilterGroup<ScopeFilter> label={t('col.scope')} value={scopeOn} onChange={setScopeFilter} options={[['all', t('ledger.filter.all')], ...scopes.map(sc => [sc, t(`scope.${sc}`)] as [ScopeFilter, string])]} />}
+      {kinds.length > 1 && <FilterGroup<string> label={t('col.kind')} value={kindOn} onChange={setKindFilter} options={[['all', t('ledger.filter.all')], ...kinds.map(k => [k, kindLabel(k)] as [string, string])]} />}
+      {narrowed && <p className="ledger-find-count figures" role="status">{t('ledger.find.count', { n: shown.length, total: listed.length })}</p>}
+    </div>}
     {shown.length > 0 ? (
       <table className="decision-table">
+        <colgroup><col className="col-scope" /><col className="col-kind" /><col className="col-body" /><col className="col-date" /><col className="col-source" /><col className="col-action" /></colgroup>
         <thead><tr><th>{t('col.scope')}</th><th>{t('col.kind')}</th><th>{t('col.decision')}</th><th>{t('col.decided')}</th><th>{t('col.source')}</th><th><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
-        <tbody className="stagger">{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope} className={leaving === d.meta.id ? 'is-leaving' : undefined}>
+        <tbody className="stagger">{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope} data-kind={d.meta.kind} className={leaving === d.meta.id ? 'is-leaving' : undefined}>
           <td className="cell-scope">{scopeLabel(d.meta, titles)}</td>
           <td className="cell-kind">{kindLabel(d.meta.kind)}</td>
           <td className="ledger-body"><Markdown text={d.body} /></td>
           <td className="nowrap cell-date"><span className="figures">{d.meta.decided_at}</span><small>{d.meta.decided_by}</small></td>
-          <td className="cell-source"><Source source={d.meta.source} titles={titles} /></td>
-          <td className="cell-action">{d.meta.status === 'active' ? <RowMenu onRetire={() => { if (!busy) setAsking(d); }} /> : <span className="tag">{t('ledger.retiredTag', { date: d.meta.retired_at ?? '' })}</span>}</td>
+          <td className="cell-source"><Source source={d.meta.source} titles={titles} runs={runs} /></td>
+          <td className="cell-action">{d.meta.status === 'active' ? <button type="button" className="ledger-retire" disabled={busy} aria-label={t('ledger.retireAria', { rule: d.body.split(/\n/)[0].slice(0, 40) })} onClick={() => { if (!busy) setAsking(d); }}>{t('ledger.confirm')}</button> : <span className="tag">{t('ledger.retiredTag', { date: d.meta.retired_at ?? '' })}</span>}</td>
         </tr>)}</tbody>
       </table>
-    ) : <p className="dash-empty">{t('ledger.empty')}</p>}
+    ) : narrowed && listed.length > 0 ? <div className="dash-nomatch ledger-nomatch" role="status">
+      <p>{t('ledger.find.none')}</p>
+      <button type="button" onClick={clearFilters}>{t('ledger.find.reset')}</button>
+    </div> : <p className="dash-empty">{t('ledger.empty')}</p>}
     {ledger.problems.length > 0 && <ul className="dash-warnings" role="status">{ledger.problems.map(p => <li key={p.file}>{t('problem.line', { file: p.file, message: p.message })}</li>)}</ul>}
     </>}
     </div>

@@ -143,25 +143,42 @@ export async function readJudgments(runDir, targetId, proposalsDir) {
 
 const MAX_KEPT_EVIDENCE = 5;
 
+// The finish-screen candidate a proposal came from, read from the article's own judgments.json (found through the
+// proposal's source), never from a request. Null when the source is not an article's, or anything is missing.
+async function findCandidate({ draftsRoot, proposal }) {
+  if (!draftsRoot) return null;
+  const source = proposal.meta.source.replace(/\s*\(title:[^)]*\)\s*$/, '');
+  const m = /^drafts\/(.+)\/([^/#]+)#[A-Za-z0-9,]+$/.exec(source);
+  if (!m || m[2] === '.' || m[2] === '..' || m[1].split('/').some(part => part === '..' || part === '.' || part === '')) return null;
+  const root = await fs.realpath(draftsRoot).catch(() => path.resolve(draftsRoot));
+  const file = path.resolve(root, m[1], '05_final', 'editor', m[2], FILE);
+  const rel = path.relative(root, file);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  const saved = await readJson(file);
+  const candidate = saved?.candidates?.find(c => c.proposalId === proposal.meta.id);
+  return candidate ? { source, candidate } : null;
+}
+
+const pairsOf = candidate => (candidate?.evidence ?? []).filter(e => e && typeof e.before === 'string' && typeof e.after === 'string');
+
+/** The edits a proposal rests on, for the proposals page to show beside it. Empty when there are none or they cannot be read. */
+export async function proposalEvidence({ draftsRoot, proposal }) {
+  try { return pairsOf((await findCandidate({ draftsRoot, proposal }))?.candidate); }
+  catch { return []; }
+}
+
 /**
  * When a finish-screen proposal is adopted, its Before → After evidence is kept as golden examples linked to the new decision.
- * The evidence is read from the article's own judgments.json (found through the proposal's source), never from the request.
  * Best effort: anything missing or unreadable means no example, and the adoption stands either way.
  */
 export async function keepAdoptedEvidence({ draftsRoot, ledgerDir, proposal, decision }) {
   let source, candidate, evidence;
   try {
     if (!draftsRoot || !ledgerDir) return [];
-    source = proposal.meta.source.replace(/\s*\(title:[^)]*\)\s*$/, '');
-    const m = /^drafts\/(.+)\/([^/#]+)#[A-Za-z0-9,]+$/.exec(source);
-    if (!m || m[1].split('/').some(part => part === '..' || part === '.' || part === '')) return [];
-    const root = await fs.realpath(draftsRoot).catch(() => path.resolve(draftsRoot));
-    const file = path.resolve(root, m[1], '05_final', 'editor', m[2], FILE);
-    const rel = path.relative(root, file);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) return [];
-    const saved = await readJson(file);
-    candidate = saved?.candidates?.find(c => c.proposalId === proposal.meta.id);
-    evidence = (candidate?.evidence ?? []).filter(e => e && typeof e.before === 'string' && typeof e.after === 'string' && e.review !== 'dismissed' && e.before.trim() !== e.after.trim());
+    const found = await findCandidate({ draftsRoot, proposal });
+    if (!found) return [];
+    ({ source, candidate } = found);
+    evidence = pairsOf(candidate).filter(e => e.review !== 'dismissed' && e.before.trim() !== e.after.trim());
   } catch (error) {
     console.error('judgments: could not read the evidence to keep as examples', error);
     return [];

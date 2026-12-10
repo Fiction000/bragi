@@ -77,7 +77,8 @@ test('1440: the margin lists the decisions in force, says they were handed to th
     await expect(rail.getByRole('heading')).toHaveText('いま効いている判断3');
     await expect(rail.locator('li')).toHaveCount(3);
     await expect(rail).not.toContainText('コラムだけの判断');
-    for (const id of [GLOBAL, MEDIUM, DRAFT]) await expect(row(page, id)).toContainText('この記事ではまだ');
+    // At rest each rule is only its statement: no 「この記事ではまだ」 repeated down the margin (Wave 2, F25).
+    for (const id of [GLOBAL, MEDIUM, DRAFT]) await expect(row(page, id)).not.toContainText('この記事ではまだ');
     // It stays clear of the text column and of the viewport edge.
     const box = (await rail.boundingBox())!, shell = (await page.locator('.editor-shell').boundingBox())!;
     expect(box.width).toBeLessThanOrEqual(216 + 1); expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(shell.x);

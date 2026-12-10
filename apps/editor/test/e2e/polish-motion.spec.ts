@@ -191,7 +191,9 @@ test.describe('the workspace', () => {
       await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
       // The head names the view and its count, the same count as the sidebar; the load time sits at the masthead's right.
       await expect(page.locator('.dash-view-count')).toHaveText(await item(page, 'mine').locator('.side-count').innerText());
-      await expect(page.locator('.shell-synced')).toHaveText(/^\d{2}:\d{2} に読み込み$/);
+      // Wave 2: the load time is also the reload button; the time is its visible text.
+      await expect(page.locator('.shell-synced time')).toHaveText(/^\d{2}:\d{2} に読み込み$/);
+      await expect(page.locator('.shell-synced')).toHaveAccessibleName(/読み込み直す/);
       // The bottom keeps only the desktop log link, as one quiet line; the load time moved to the head.
       await expect(page.locator('main.dash > footer')).not.toContainText('読み込み');
       const row = page.locator('.q-row').first();
@@ -269,21 +271,20 @@ test.describe('the 採否待ち view', () => {
     const row = view.locator('li.cand-row', { hasText: '伝聞の語尾' });
     const other = view.locator('li.cand-row').filter({ hasNotText: '伝聞の語尾' });
     const otherTop = (await other.boundingBox())!.y;
+    // Wave 2: one click, no dialog; the toast says what was done and offers 元に戻す.
     await row.getByRole('button', { name: '採る' }).click();
-    await page.getByRole('dialog', { name: 'この候補を台帳に入れますか' }).getByRole('button', { name: '採る' }).click();
-    await expect(row.getByRole('status')).toHaveText('採りました');
+    await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
     await expect(badge).toHaveText('1');
     await expect(view.locator('li.cand-row')).toHaveCount(1);
     await expect(view.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*1/);
     // The row below rose by the folded row's height.
     expect((await other.boundingBox())!.y).toBeLessThan(otherTop);
     await other.getByRole('button', { name: '見送る' }).click();
-    await page.getByRole('dialog', { name: 'この候補を見送りますか' }).getByRole('button', { name: '見送る' }).click();
-    await expect(other.getByRole('status')).toHaveText('見送りました');
+    await expect(page.locator('.cand-toast')).toContainText('見送りました');
     await expect(badge).toHaveCount(0);
     await expect(view.locator('.cand-empty')).toContainText('いま採否を待っている判断はありません');
     await expect(page.locator('nav.side a[data-view="ledger"] .side-count')).toHaveText('1');
-    expect((await readdir(app.led)).length).toBe(1);
+    await expect.poll(async () => (await readdir(app.led)).length).toBe(1);
     expect(errors).toEqual([]);
     await page.emulateMedia({ colorScheme: 'dark' });
     await view.locator('.cand-empty').getByRole('link').click();

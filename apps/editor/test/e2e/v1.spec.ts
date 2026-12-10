@@ -533,12 +533,15 @@ test('30 editor back keeps the current unsaved-change confirmation', async ({ br
   await editor().locator('p').first().click();
   await page.keyboard.press('End');
   await page.keyboard.insertText('未保存確認');
-  page.once('dialog', dialog => dialog.dismiss());
+  // Wave 2: the question is Bragi's own dialog, not the browser's.
+  const leave = page.getByRole('dialog', { name: '保存していない変更があります' });
   await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
+  await expect(leave).toBeVisible();
+  await leave.getByRole('button', { name: 'このページに残る' }).click();
   await expect(page).toHaveURL(/\/r\//);
   await expect(editor()).toContainText('未保存確認');
-  page.once('dialog', dialog => dialog.accept());
   await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
+  await leave.getByRole('button', { name: '移動する' }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
 });

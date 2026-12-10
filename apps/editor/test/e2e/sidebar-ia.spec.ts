@@ -159,13 +159,13 @@ test('採否待ち: seven candidates fit in 900px, a decision takes one off the 
   await mkdir(EVIDENCE, { recursive: true });
   await page.screenshot({ path: path.join(EVIDENCE, 'sidebar-ia-pending-1440.png') });
   await rows.first().getByRole('button', { name: '採る' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '採る' }).click();
   await expect(item(page, /^採否待ち\s*6$/)).toBeVisible();
-  await expect(rows.first()).toContainText('採りました');
+  await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
   await expect(rows).toHaveCount(6);
+  // Leaving the view writes the held choice at once; the ledger has it.
   await item(page, /^判断台帳/).click();
   await expect(page.locator('.cand')).toHaveCount(0);
-  await expect(item(page, /^判断台帳\s*1$/)).toBeVisible();
+  await expect(item(page, /^判断台帳\s*1$/)).toBeVisible({ timeout: 10_000 });
 
   // At 390 the header links straight to the queue while something waits.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -246,7 +246,9 @@ test('/ finds from a list, jumps to すべて from views without a search, and d
     await expect(find).toBeFocused();
   }
   await page.goto(`${origin}/#/proposals`);
-  await page.locator('.cand-row').first().getByRole('button', { name: '見送る' }).click();
+  // Under a dialog (help, opened with ?), / does nothing.
+  await page.locator('body').click({ position: { x: 600, y: 4 } });
+  await page.keyboard.press('?');
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('/');
   await expect(page).toHaveURL(`${origin}/#/proposals`);
@@ -317,9 +319,9 @@ test('採否待ち opened once reads the counts once: no second /api/ledger and 
   // The shell reads both once; the queue reads its own proposals once. Its first count is the same 7, so nothing more.
   expect(gets).toEqual({ ledger: 1, proposals: 2 });
   await page.locator('.cand-row').first().getByRole('button', { name: '見送る' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '見送る' }).click();
   await expect(item(page, /^採否待ち\s*6$/)).toBeVisible();
-  await expect.poll(() => gets.ledger, 'a decision brings the numbers up to date').toBe(2);
+  // Written once the undo window passes (Wave 2), and only then are the numbers read again.
+  await expect.poll(() => gets.ledger, { message: 'a decision brings the numbers up to date', timeout: 10_000 }).toBe(2);
 });
 
 test('← the view is a real link: its address is the view it goes back to, so a new tab opens that view', async ({ page, context }) => {

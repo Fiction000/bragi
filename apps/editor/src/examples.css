@@ -413,9 +413,20 @@
   color: var(--ink-muted);
 }
 
-.example-before del {
+/* Whole passages stay plain and easy to read; only the part that changed is marked. */
+.example-before del.example-changed {
+  color: var(--ink);
   text-decoration: line-through;
-  text-decoration-color: var(--border-strong);
+  text-decoration-color: var(--rule);
+  text-decoration-thickness: 1px;
+}
+
+.example-after ins.example-changed {
+  background: var(--accent-wash);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-mark);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
 }
 
 .example-after p {

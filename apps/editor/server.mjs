@@ -21,7 +21,7 @@ import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, app
 import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
 import { registry, resolveDistill } from './providers/registry.mjs';
 import { ACCOUNTS, brokerBackend, createSecretStore, desktopChannel, useSecrets } from './secrets.mjs';
-import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, readJudgments, startDistill } from './judgments.mjs';
+import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
@@ -940,7 +940,9 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         const out = async ({ file, ...p }) => ({ ...p, meta: { ...p.meta, source: await normalizeSourceForApi(p.meta.source, draftsRoot) }, file: path.basename(file) });
         if (req.method === 'GET' && rawPath === '/api/proposals') {
           const { proposals, problems } = await loadProposals(pdir);
-          return response(res, 200, { dir: pdir, proposals: await Promise.all(proposals.map(out)), problems });
+          // A pending one carries the edits it rests on, so the writer can weigh it without leaving the page.
+          const withEvidence = async p => ({ ...(await out(p)), ...(p.meta.status === 'pending' && { evidence: await proposalEvidence({ draftsRoot, proposal: p }) }) });
+          return response(res, 200, { dir: pdir, proposals: await Promise.all(proposals.map(withEvidence)), problems });
         }
         if (req.method === 'POST' && rawPath !== '/api/proposals') {
           const body = await readBody(req);

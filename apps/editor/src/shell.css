@@ -147,6 +147,48 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   white-space: nowrap;
 }
 
+/* The read time is also the way to read again: a quiet button on the masthead, busy while it reads. */
+.shell-synced.is-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  transition: color var(--dur-fast) ease-out, border-color var(--dur-fast) ease-out;
+}
+
+.shell-synced.is-button:hover {
+  color: var(--on-masthead);
+  border-color: var(--masthead-rule);
+}
+
+.shell-synced.is-button:focus-visible {
+  outline: 2px solid var(--on-masthead);
+  outline-offset: 2px;
+}
+
+.shell-synced.is-button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.shell-synced.is-button[aria-busy="true"] .shell-synced-icon {
+  animation: shell-spin 900ms linear infinite;
+}
+
+@keyframes shell-spin {
+  to { rotate: 360deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-synced.is-button[aria-busy="true"] .shell-synced-icon {
+    animation: none;
+  }
+}
+
 .shell-frame {
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
@@ -317,6 +359,41 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 
 .shell-gear {
   flex: none;
+}
+
+.side-item.side-help {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-item.side-help:hover {
+  background: var(--accent-wash);
+}
+
+.side-help .help-icon {
+  flex: none;
+}
+
+.side-help-key {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--ink-muted);
+  font: var(--text-xs)/1 var(--font-mono);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .side-help-key {
+    display: none;
+  }
 }
 
 .side-foot {
@@ -1336,42 +1413,112 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 
-/* Section review trigger in the left margin beside a hovered or focused heading; narrower, just above it. */
-.section-review-trigger {
+/* A section's actions, one pill: この節を見てもらう | 尋ねる. It sits on the heading's own last line, right-aligned in the column
+   (data-place="line"), or in the space above the heading when that line is full (data-place="above"); it never lands on the
+   paragraph before. A wide screen without the rail keeps it in the left margin, level with the heading's first line. */
+.section-pill {
   position: absolute;
   z-index: 3;
-  right: calc(100% + var(--space-3));
+  top: var(--line-top, 0px);
+  right: 0;
+  display: inline-flex;
+  align-items: stretch;
   height: 28px;
-  margin-top: var(--space-1);
-  padding: 0 var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
+  box-shadow: 0 0 0 4px var(--paper);
+}
+
+.section-pill[data-place="above"] {
+  top: var(--head-top, 0px);
+  transform: translateY(calc(-100% - var(--space-1)));
+}
+
+@media (min-width: 1424px) {
+  .review-layout:not(.has-rail) .section-pill {
+    top: var(--first-top, 0px);
+    right: calc(100% + var(--space-3));
+    transform: none;
+    box-shadow: none;
+  }
+}
+
+.section-pill.is-count,
+.section-pill.is-waiting {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.section-review-trigger,
+.section-ask-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 100%;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
   color: var(--ink);
-  font: 400 var(--text-xs)/26px var(--font-sans);
+  font: 400 var(--text-xs)/1 var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
-.section-review-trigger:hover {
+/* The two actions share the pill; a hairline divider (a pseudo-element, not a border on one side) separates them. */
+.section-ask-trigger {
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.section-review-trigger + .section-ask-trigger::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  width: 1px;
+  background: var(--border);
+}
+
+.section-review-trigger:hover,
+.section-ask-trigger:hover {
+  background: var(--accent-wash);
   color: var(--ink-strong);
-  border-color: var(--rule);
 }
 
-.section-review-trigger:focus-visible {
-  color: var(--ink);
-  border-color: var(--border-strong);
+.section-review-trigger:focus-visible,
+.section-ask-trigger:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
+  outline-offset: 2px;
 }
 
-/* Not enough margin on the left: place it just above the heading instead. */
-@media (max-width: 1423px) {
-  .section-review-trigger {
-    right: auto;
-    left: 0;
-    margin-top: 0;
-    transform: translateY(calc(-100% - var(--space-1)));
+/* The faint mark each section start carries at rest: where the pill will come up. A tap or click brings it. */
+.section-hint {
+  position: absolute;
+  z-index: 2;
+  top: var(--line-top, 0px);
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--ink-muted);
+  opacity: 0.4;
+  cursor: pointer;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.section-hint:hover {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .section-hint {
+    opacity: 0.7;
   }
 }
 
@@ -1379,7 +1526,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 .section-review-trigger::after {
   content: "";
   position: absolute;
-  inset: calc(-1 * var(--space-2));
+  inset: calc(-1 * var(--space-2)) 0;
 }
 
 .section-review-trigger.is-count {
@@ -1859,6 +2006,16 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   flex: none;
 }
 
+.heading-jump-close {
+  display: grid;
+  place-items: center;
+  width: 30px;
+}
+
+.heading-jump-actions .heading-jump-close {
+  padding: 0;
+}
+
 .heading-jump-back,
 .heading-jump-close {
   border: 1px solid var(--border);
@@ -1950,13 +2107,53 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   color: var(--ink-muted);
 }
 
+/* The heading the caret is under: a brass dot before it and a heavier ink. The highlight (where Enter goes) is a wash. */
 .heading-jump-item[aria-current="location"] {
-  background: var(--paper-hover);
+  position: relative;
+  color: var(--ink-strong);
+  font-weight: 600;
 }
 
+.heading-jump-item[aria-current="location"]::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--space-3) + 0.5lh - 3px);
+  left: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-mark);
+}
+
+.heading-jump-item[data-highlighted],
 .heading-jump-item:hover {
-  background: var(--paper-muted);
+  background: var(--accent-wash);
+  color: var(--ink-strong);
+}
+
+.heading-jump-find {
+  padding: var(--space-3) var(--space-4) var(--space-1);
+}
+
+.heading-jump-find input {
+  width: 100%;
+  height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper);
   color: var(--ink);
+  font: var(--text-sm) var(--font-sans);
+}
+
+.heading-jump-find input::placeholder {
+  color: var(--ink-muted);
+}
+
+.heading-jump-find input:focus-visible {
+  border-color: var(--accent-mark);
+  outline: 1px solid var(--accent-mark);
+  outline-offset: 0;
 }
 
 .heading-jump-item:focus-visible {

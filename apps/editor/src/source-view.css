@@ -99,10 +99,18 @@
   overflow-wrap: anywhere;
 }
 
+/* The whole page is this field: focus is a quiet change of its own border, not a heavy ring round the viewport. */
 .source-textarea:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-  border-color: var(--rule);
+  outline: 1px solid var(--accent-mark);
+  outline-offset: 0;
+  border-color: var(--accent-mark);
+}
+
+/* One way back: the masthead's 本文に戻る. The bar's own button is for phones, where the masthead has no room for it. */
+@media (min-width: 761px) {
+  .source-actions .source-back {
+    display: none;
+  }
 }
 
 .source-textarea[aria-invalid="true"] {

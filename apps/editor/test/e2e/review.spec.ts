@@ -412,13 +412,15 @@ test('節レビュー starts from the heading: hover or caret shows the trigger 
     expect(starts).toHaveLength(0);
     expect(inputs).toHaveLength(1);
     await page.unroute('**/api/reviews/session*');
-    // Narrower desktop: no room on the left, so it sits just above the heading and stays on screen.
+    // Narrower desktop: no room on the left, so it sits on the heading's own line (Wave 2, F31), or just above it when that
+    // line is full, and stays on screen; never below, over the paragraph.
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.locator('.ProseMirror > h1').hover();
     await expect(startTrigger).toBeVisible();
     const [t2, h2] = await Promise.all([startTrigger.boundingBox(), page.locator('.ProseMirror > h1').boundingBox()]);
     expect(t2!.x).toBeGreaterThanOrEqual(0);
-    expect(t2!.y + t2!.height).toBeLessThanOrEqual(h2!.y + 1);
+    expect(t2!.x + t2!.width).toBeLessThanOrEqual(1100);
+    expect(t2!.y + t2!.height).toBeLessThanOrEqual(h2!.y + h2!.height + 1);
     // Phones: a tap in the heading brings the trigger, fully on screen under the header; nothing scrolls sideways.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(origin);

@@ -24,6 +24,7 @@ export type EditorMenuProps = {
   onDuplicate?: () => void;
   draftActionBusy?: boolean;
   onList: () => void;
+  onHelp?: () => void;
   // Escape, or a press outside the menu and its trigger: `refocus` sends focus back to the trigger.
   onDismiss: (refocus: boolean) => void;
 };
@@ -87,6 +88,8 @@ export default function EditorMenu(p: EditorMenuProps) {
         {index > 0 && <div role="separator" className="menu-separator" />}
         <div role="group" aria-label={group.label} className="menu-group">{group.entries.map(item)}</div>
       </Fragment>)}
+      {/* Help belongs to no group: it is about the whole app, so it sits alone at the foot. */}
+      {p.onHelp && <><div role="separator" className="menu-separator" />{item({ key: 'help', label: t('help.open'), kbd: '?', onSelect: p.onHelp })}</>}
     </div>
   </div>;
 }

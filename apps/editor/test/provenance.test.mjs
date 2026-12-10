@@ -78,7 +78,7 @@ test('sourceDraft normalizes intra-drafts relative segments and rejects escapes,
   );
   assert.deepEqual(
     formatLedgerSource('drafts/../../../../etc/passwd', { '..': 'bad' }),
-    { label: '記録', anchor: null },
+    { label: '判断記録', anchor: null },
   );
 });
 
@@ -227,7 +227,7 @@ test('proposals and ledger APIs normalize symlink-relative drafts/ sources insid
       assert.equal(ledById.get('D-2026-12-09-symlink-rel').meta.source, `drafts/${slug}/editor-run-v2/draft-v2#E02`);
       assert.equal(articleTitleFor(ledById.get('D-2026-12-09-symlink-rel').meta.source, titles), cleanedTitle);
       assert.equal(ledById.get('D-2026-12-09-escape-etc').meta.source, '');
-      assert.deepEqual(formatLedgerSource(ledById.get('D-2026-12-09-escape-etc').meta.source, titles), { label: '記録', anchor: null });
+      assert.deepEqual(formatLedgerSource(ledById.get('D-2026-12-09-escape-etc').meta.source, titles), { label: '判断記録', anchor: null });
     } finally {
       await new Promise(resolve => server.close(resolve));
     }

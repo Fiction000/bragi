@@ -76,7 +76,7 @@ test('a real file name or path is never read as an internal source ID', () => {
     assert.equal(sourceLabel(source), null, source);
   }
   assert.equal(sourceLabel('review'), 'レビュー');
-  assert.deepEqual(formatLedgerSource('review.md#Q03'), { label: '記録', anchor: 'Q03' });
+  assert.deepEqual(formatLedgerSource('review.md#Q03'), { label: '判断記録', anchor: 'Q03' });
   assert.equal(formatProvenance({ meta: { draft: null, kind: 'phrasing', source: 'drafts/gone/v1/text.md' } }), '言い回し');
 });
 
@@ -93,7 +93,7 @@ test('formatProvenance resolves article titles, localizes known IDs, and falls b
     assert.equal(formatProvenance(proposal({ source: 'drafts/gone/v1/text#E00' })), '本文の直しから');
     assert.equal(formatProvenance(proposal({ source: 'synthetic#Q01' })), 'サンプルから');
     assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'phrasing' })), '言い回し');
-    assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'weird_kind' })), '記録');
+    assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'weird_kind' })), '判断記録');
     assert.doesNotMatch(formatProvenance(proposal({ source: 'text' })), /textから/);
     assert.doesNotMatch(formatProvenance(proposal({ source: 'synthetic' })), /synthetic/);
   });
@@ -104,7 +104,7 @@ test('formatProvenance resolves article titles, localizes known IDs, and falls b
     assert.equal(formatProvenance(proposal({ source: 'text' })), 'Source: Draft edits');
     assert.equal(formatProvenance(proposal({ source: 'synthetic#Q01' })), 'Source: Sample');
     assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'phrasing' })), 'Phrasing');
-    assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'weird_kind' })), 'Recorded source');
+    assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'weird_kind' })), 'Decision record');
     assert.doesNotMatch(formatProvenance(proposal({ source: 'text' })), /From text/i);
     assert.doesNotMatch(formatProvenance(proposal({ source: 'synthetic' })), /synthetic/i);
   });
@@ -116,14 +116,14 @@ test('formatLedgerSource localizes known source IDs, preserves anchors, and hide
     assert.deepEqual(formatLedgerSource('drafts/gone/v1/text#E00'), { label: '元の記事は見つかりません', anchor: null });
     assert.deepEqual(formatLedgerSource('synthetic#Q02'), { label: 'サンプル', anchor: 'Q02' });
     assert.deepEqual(formatLedgerSource('text'), { label: '本文の直し', anchor: null });
-    assert.deepEqual(formatLedgerSource('unknown_internal_42#Q09'), { label: '記録', anchor: 'Q09' });
+    assert.deepEqual(formatLedgerSource('unknown_internal_42#Q09'), { label: '判断記録', anchor: 'Q09' });
   });
   withLang('en', () => {
     assert.deepEqual(formatLedgerSource('drafts/essay/v1/text#E00 (title: Night Train)'), { label: 'From “Night Train”', anchor: null });
     assert.deepEqual(formatLedgerSource('drafts/gone/v1/text#E00'), { label: 'The original article is gone', anchor: null });
     assert.deepEqual(formatLedgerSource('synthetic#Q02'), { label: 'Sample', anchor: 'Q02' });
     assert.deepEqual(formatLedgerSource('text'), { label: 'Draft edits', anchor: null });
-    assert.deepEqual(formatLedgerSource('unknown_internal_42'), { label: 'Recorded source', anchor: null });
+    assert.deepEqual(formatLedgerSource('unknown_internal_42'), { label: 'Decision record', anchor: null });
   });
 });
 

@@ -21,7 +21,7 @@ import type { AgentFailure } from './agent-error';
 
 type AgentAnswer = { agent: { mode: string | null }; agents: AgentOption[] };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; git?: GitState | null };
-type Scan = { root: string; drafts: unknown[]; scope?: ScanScope };
+type Scan = { root: string; drafts: { archived?: boolean }[]; scope?: ScanScope };
 type Desktop = { revealActivityLog?: () => Promise<boolean>; revealWorkspace?: () => Promise<boolean> };
 const desktopApi = () => (window as unknown as { bragiDesktop?: Desktop }).bragiDesktop;
 
@@ -54,6 +54,8 @@ function Workspace({ scan, onRescope, onRelocate }: { scan: Scan; onRescope?: (s
   const raw = scope?.folders ?? [];
   const n = scope?.count ?? scan.drafts.length;
   const sentence = raw.length === 0 || (raw.length === 1 && raw[0] === '') ? t('settings.where.all', { n }) : raw.length === 1 ? t('settings.where.one', { n }) : t('settings.where.many', { n, k: raw.length });
+  const archived = scan.drafts.filter(d => d.archived).length;
+  const split = t('settings.where.split', { active: scan.drafts.length - archived, archived });
   const reveal = desktopApi()?.revealWorkspace;
   const [failed, setFailed] = useState(false);
   // Recent places exist where another place can be opened: the desktop app.
@@ -63,6 +65,7 @@ function Workspace({ scan, onRescope, onRelocate }: { scan: Scan; onRescope?: (s
       <div className="settings-main">
         <p className="settings-name" data-testid="settings-workspace">{title}</p>
         <p className="settings-sub" data-testid="settings-count">{sentence}</p>
+        <p className="settings-sub" data-testid="settings-split">{split}</p>
         {kind === 'github' && scope?.git && <p className="settings-sub"><GitBadge git={scope.git} /></p>}
       </div>
       <div className="settings-actions">

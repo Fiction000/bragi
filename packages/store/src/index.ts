@@ -10,3 +10,4 @@ export * from './aliases.ts';
 export * from './encoding.ts';
 export * from './dialect.ts';
 export * from './local-fs-adapter.ts';
+export * from './edit-log.ts';

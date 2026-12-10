@@ -262,7 +262,7 @@ export function openStore(options: OpenStoreOptions): Store {
       try {
         live().prepare('VACUUM state INTO ?').run(target);
       } catch (error) {
-        rmSync(target, { force: true });
+        removeDatabaseFiles(target);
         throw isLockError(error) ? busy(paths.state, error) : error;
       }
       const generations = readdirSync(paths.backups).filter(f => f.startsWith(prefix) && f.endsWith('.sqlite')).sort();

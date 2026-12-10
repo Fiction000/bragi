@@ -10,7 +10,7 @@ import {
 import { tmpdir } from './helpers.ts';
 
 const T0 = Date.parse('2026-12-11T00:00:00.000Z');
-const URL_SECRET = 'http://127.0.0.1:9/hook?token=url-secret-token';
+const URL_SECRET = 'http://127.0.0.1:9/hook?key=url-secret-zzz';
 const SIGNING = 'signing-secret-value';
 const SECRETS: Record<string, string> = { 'keychain:hook-url': URL_SECRET, 'keychain:hook-sign': SIGNING, 'keychain:orca-url': 'https://hooks.orca.example/bragi' };
 
@@ -79,11 +79,11 @@ test('endpoints keep only secret references; enqueue writes one frozen payload p
 test('enqueue refuses a workspace that would reveal a path, and an MCP URL off this computer', async t => {
   const store = await fresh(t);
   upsertWebhookEndpoint(store, { name: 'a', url_secret_ref: 'ref', event_types: ['review.requested'] });
-  for (const name of ['/Users/sam/notes', 'C:\\notes', 'notes/sub', '~', '..', 'D:notes', '']) {
+  for (const name of ['/srv/sam/notes', 'C:\\notes', 'notes/sub', '~', '..', 'D:notes', '']) {
     rejectsCode(() => enqueueWebhookEvent(store, base({ workspace: { id: 'ws_1', name } })), 'SCHEMA_INVALID');
   }
   rejectsCode(() => enqueueWebhookEvent(store, base({ workspace: { id: '/tmp/x', name: 'Notes' } })), 'SCHEMA_INVALID');
-  rejectsCode(() => enqueueWebhookEvent(store, base({ doc: { title: '/Users/sam/a.md' } })), 'SCHEMA_INVALID');
+  rejectsCode(() => enqueueWebhookEvent(store, base({ doc: { title: '/srv/sam/a.md' } })), 'SCHEMA_INVALID');
   rejectsCode(() => enqueueWebhookEvent(store, base({ mcp: { http_url: 'https://evil.example/mcp', server_name: 'bragi' } })), 'SCHEMA_INVALID');
   assert.equal(listOutboxEvents(store).length, 0);
 });

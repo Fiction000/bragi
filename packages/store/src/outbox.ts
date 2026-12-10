@@ -1,4 +1,4 @@
-// The webhook outbox v2: events for other programs (Orca, Hermes, a local agent) as rows of state.webhook_outbox, written
+// The webhook outbox v2: events for other programs (Orca, a local agent) as rows of state.webhook_outbox, written
 // in the same transaction as whatever caused them and delivered later with retries. The database never holds a URL or a
 // secret, only the names they are kept under (url_secret_ref, signing_secret_ref); the caller resolves those at send time.
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -206,9 +206,9 @@ export function claimDueOutboxEvents(store: Store, { now = Date.now(), staleSend
   return claimed.map(r => ({ ...r }));
 }
 
-export type SecretResolver = (ref: string) => string | null | undefined | Promise<string | null | undefined>;
 export interface DeliverOptions {
-  resolveSecret: SecretResolver;
+  /** The URL or signing secret kept under a reference name; null when there is none. */
+  resolveSecret(ref: string): string | null | undefined | Promise<string | null | undefined>;
   fetchImpl?: typeof fetch;
   allowedHttpsHosts?: readonly string[];
   now?: () => number;

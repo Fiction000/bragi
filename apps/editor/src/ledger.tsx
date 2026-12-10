@@ -73,9 +73,10 @@ export function FindBox({ inputRef, value, onChange, label, placeholder }: { inp
   return <label className="dash-find ledger-find">
     <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
     <span className="sr-only">{label}</span>
-    <input ref={inputRef} type="search" value={value} placeholder={placeholder} autoComplete="off" spellCheck={false}
+    <input ref={inputRef} type="search" value={value} placeholder={placeholder} aria-keyshortcuts="/" autoComplete="off" spellCheck={false}
       onChange={e => onChange(e.target.value)} onKeyDown={e => { if (e.key === 'Escape' && value) { e.preventDefault(); onChange(''); } }} />
-    {value && <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { onChange(''); inputRef.current?.focus(); }}><CloseIcon /></button>}
+    {value ? <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { onChange(''); inputRef.current?.focus(); }}><CloseIcon /></button>
+      : <kbd className="dash-find-key" aria-hidden="true">/</kbd>}
   </label>;
 }
 

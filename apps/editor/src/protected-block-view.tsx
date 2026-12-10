@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from '@tiptap/react';
 import { FootnoteRef, ProtectedBlock, normalizeRaw, protectedKind } from './protected-block.mjs';
 import { canMutateAt } from './mutation-guard.mjs';
@@ -38,6 +38,19 @@ function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos
   }, [editor, raw]);
   useEffect(() => { setEditing(false); setDraft(raw); }, [raw]);
   useEffect(() => { if (editing) field.current?.focus(); }, [editing]);
+  // The raw text opens as tall as its wrapped lines, up to half the window (420px at most); a longer one scrolls inside.
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!editing || !el) return;
+    const fit = () => {
+      el.style.height = 'auto';
+      const cap = Math.min(window.innerHeight * 0.5, 420);
+      el.style.height = `${Math.max(88, Math.min(el.scrollHeight + el.offsetHeight - el.clientHeight, cap))}px`;
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [editing, draft]);
   const open = () => { setDraft(raw); setEditing(true); };
   const apply = () => {
     if (from < 0 || !canMutateAt(editor, from, from + node.nodeSize)) return;

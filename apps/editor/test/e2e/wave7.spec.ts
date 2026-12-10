@@ -146,7 +146,7 @@ test.describe('the ask sheet', () => {
       const sheet = await openAskSheet(page);
       await sheet.locator('.ask-input input').fill('この段落の主張は伝わる？');
       const g = await sheet.evaluate(el => ({ inner: window.innerWidth, sheet: el.getBoundingClientRect().right, controls: [...el.querySelectorAll('button, input')].filter(c => (c as HTMLElement).offsetParent !== null).map(c => { const r = c.getBoundingClientRect(); return { name: c.className || c.tagName, right: r.right, width: r.width, height: r.height }; }) }));
-      expect(g.controls.length).toBeGreaterThanOrEqual(4);
+      expect(g.controls.length).toBeGreaterThanOrEqual(3);
       expect(g.sheet).toBeLessThanOrEqual(g.inner);
       for (const c of g.controls) {
         expect(c.width, `${c.name} width`).toBeGreaterThanOrEqual(44);

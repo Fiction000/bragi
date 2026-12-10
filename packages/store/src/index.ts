@@ -17,3 +17,4 @@ export * from './ast.ts';
 export * from './doc-service.ts';
 export * from './proposal-service.ts';
 export * from './review-service.ts';
+export * from './outbox.ts';

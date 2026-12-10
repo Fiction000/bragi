@@ -1000,6 +1000,17 @@
   }
 }
 
+/* Between the phone and 1000px the kind column gives way, so the kind reads as a quiet line under the scope. */
+@media (min-width: 761px) and (max-width: 1000px) {
+  .decision-table .cell-scope::after {
+    content: attr(data-kind-label);
+    display: block;
+    color: var(--ink-muted);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+  }
+}
+
 /* Phones (D-11): each row stacks. */
 @media (max-width: 760px) {
   .ledger-tools {

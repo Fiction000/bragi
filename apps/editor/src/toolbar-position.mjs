@@ -3,6 +3,7 @@ const DEFAULT_GAP = 6;
 const HEADING_CLEARANCE = 4;
 
 // Computes fixed viewport coordinates for `.writer-selection-tools`.
+// `safeLeft` and `safeTop` are the first free pixels right of an open margin rail and under the top bar.
 // `left` is the clamped horizontal center (paired with CSS `translateX(-50%)`).
 // `top` is the toolbar's bottom edge when `placement === 'above'` (paired with `translateY(-100%)`),
 // or its top edge when `placement === 'below'` (paired with `translateY(0)`).
@@ -16,6 +17,7 @@ export function computeSelectionToolbarPosition({
   viewportWidth,
   viewportHeight,
   safeTop = DEFAULT_MARGIN,
+  safeLeft = DEFAULT_MARGIN,
   headingBottom = null,
   margin = DEFAULT_MARGIN,
   gap = DEFAULT_GAP,
@@ -23,7 +25,7 @@ export function computeSelectionToolbarPosition({
   const maxWidth = Math.max(0, viewportWidth - margin * 2);
   const clampedWidth = Math.min(Math.max(0, toolbarWidth), maxWidth);
   const halfWidth = clampedWidth / 2;
-  const minCenter = halfWidth + margin;
+  const minCenter = halfWidth + Math.max(margin, safeLeft);
   const maxCenter = viewportWidth - halfWidth - margin;
   const left = minCenter <= maxCenter
     ? Math.max(minCenter, Math.min(anchorX, maxCenter))

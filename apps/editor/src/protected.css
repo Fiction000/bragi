@@ -137,8 +137,11 @@
 }
 
 .ProseMirror .protected-actions button:disabled {
-  opacity: 0.5;
-  cursor: default;
+  border-color: var(--border);
+  background: var(--sunken);
+  color: var(--ink-muted);
+  opacity: 1;
+  cursor: not-allowed;
 }
 
 /* An inline footnote reference reads as a small accent tag; the file still holds [^id]. */

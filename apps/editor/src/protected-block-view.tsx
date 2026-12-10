@@ -14,6 +14,14 @@ export function countProtected(doc: { descendants: (visit: (node: { type: { name
   return count;
 }
 
+// The raw text opens as tall as its wrapped lines, up to half the window (420px at most); a longer one scrolls inside.
+function fitField(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = 'auto';
+  const cap = Math.min(window.innerHeight * 0.5, 420);
+  el.style.height = `${Math.max(88, Math.min(el.scrollHeight + el.offsetHeight - el.clientHeight, cap))}px`;
+}
+
 function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos }: ReactNodeViewProps) {
   const raw = String(node.attrs.raw ?? '');
   const kind = protectedKind(raw);
@@ -38,19 +46,14 @@ function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos
   }, [editor, raw]);
   useEffect(() => { setEditing(false); setDraft(raw); }, [raw]);
   useEffect(() => { if (editing) field.current?.focus(); }, [editing]);
-  // The raw text opens as tall as its wrapped lines, up to half the window (420px at most); a longer one scrolls inside.
-  useLayoutEffect(() => {
-    const el = field.current;
-    if (!editing || !el) return;
-    const fit = () => {
-      el.style.height = 'auto';
-      const cap = Math.min(window.innerHeight * 0.5, 420);
-      el.style.height = `${Math.max(88, Math.min(el.scrollHeight + el.offsetHeight - el.clientHeight, cap))}px`;
-    };
-    fit();
+  useLayoutEffect(() => { if (editing) fitField(field.current); }, [editing, draft]);
+  // One resize listener for the whole edit, never one per keystroke.
+  useEffect(() => {
+    if (!editing) return;
+    const fit = () => fitField(field.current);
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, [editing, draft]);
+  }, [editing]);
   const open = () => { setDraft(raw); setEditing(true); };
   const apply = () => {
     if (from < 0 || !canMutateAt(editor, from, from + node.nodeSize)) return;

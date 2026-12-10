@@ -205,7 +205,7 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
       <table className="decision-table">
         <thead><tr><th className="col-scope">{t('col.scope')}</th><th className="col-kind">{t('col.kind')}</th><th className="col-body">{t('col.decision')}</th><th className="col-date">{t('col.decided')}</th><th className="col-source">{t('col.source')}</th><th className="col-action"><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
         <tbody className="stagger">{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope} data-kind={d.meta.kind} className={leaving === d.meta.id ? 'is-leaving' : undefined}>
-          <td className="cell-scope">{scopeLabel(d.meta, titles)}</td>
+          <td className="cell-scope" data-kind-label={kindLabel(d.meta.kind)}>{scopeLabel(d.meta, titles)}</td>
           <td className="cell-kind">{kindLabel(d.meta.kind)}</td>
           <td className="ledger-body"><Markdown text={d.body} /></td>
           <td className="nowrap cell-date"><span className="figures">{d.meta.decided_at}</span><small>{d.meta.decided_by}</small></td>

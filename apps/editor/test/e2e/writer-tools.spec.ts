@@ -64,7 +64,8 @@ test('desktop selection format, link editing, insert menu and code language pers
   await expect(link).toHaveAttribute('href', 'https://example.com/one');
   await link.click();
   await expect(linkPopover).toBeVisible();
-  await page.locator('.ProseMirror p').first().click();
+  // A click elsewhere in the text closes it (the line above the link sits under the popover).
+  await page.locator('.ProseMirror p').last().click();
   await expect(linkPopover).toHaveCount(0);
   await link.click();
   await expect(linkPopover).toBeVisible();

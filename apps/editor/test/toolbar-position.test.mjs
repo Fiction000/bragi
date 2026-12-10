@@ -171,3 +171,33 @@ test('hides toolbar when selection scrolls completely above safeTop or below vie
   });
   assert.equal(partiallyVisibleTop.visible, true);
 });
+
+test('safeLeft keeps a left-edge toolbar clear of an open margin rail', () => {
+  // 1440px with the rail ending at 240: the toolbar starts no further left than 248.
+  const pos = computeSelectionToolbarPosition({
+    anchorX: 300,
+    anchorTop: 300,
+    anchorBottom: 328,
+    toolbarWidth: 311,
+    toolbarHeight: 44,
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    safeTop: 68,
+    safeLeft: 248,
+  });
+  const box = renderedBox(pos, 311, 44);
+  assert.equal(box.left, 248);
+  assert.ok(box.right <= 1440 - 8);
+
+  // A selection well right of the rail is left where it is.
+  const free = computeSelectionToolbarPosition({
+    anchorX: 700, anchorTop: 300, anchorBottom: 328, toolbarWidth: 311, toolbarHeight: 44, viewportWidth: 1440, viewportHeight: 900, safeTop: 68, safeLeft: 248,
+  });
+  assert.equal(free.left, 700);
+
+  // Without a rail the margin still holds.
+  const none = computeSelectionToolbarPosition({
+    anchorX: 0, anchorTop: 300, anchorBottom: 328, toolbarWidth: 311, toolbarHeight: 44, viewportWidth: 1440, viewportHeight: 900, safeTop: 68,
+  });
+  assert.equal(renderedBox(none, 311, 44).left, 8);
+});

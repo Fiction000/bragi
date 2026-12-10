@@ -128,7 +128,7 @@
     z-index: 20;
     left: 0;
     right: 0;
-    bottom: calc(56px + var(--writer-keyboard-inset, 0px) + var(--bragi-bottom-bar, 0px) + env(safe-area-inset-bottom));
+    bottom: calc(56px + var(--writer-keyboard-inset, 0px) + env(safe-area-inset-bottom));
     height: 44px;
     display: flex;
     align-items: center;

@@ -492,7 +492,6 @@ export default {
   "toolbar.insertMenu": "挿入メニュー",
   "toolbar.insert": "挿入",
   "toolbar.edit": "編集",
-  "toolbar.list": "リスト",
   "toolbar.hideKeyboard": "キーボードを閉じる",
   "toolbar.badUrl": "http、https、mailto のURLを入力してください。",
   "toolbar.unlink": "外す",

@@ -495,7 +495,6 @@ const en: Record<keyof typeof ja, Message> = {
   "toolbar.insertMenu": "Insert menu",
   "toolbar.insert": "Insert",
   "toolbar.edit": "Edit",
-  "toolbar.list": "List",
   "toolbar.hideKeyboard": "Hide keyboard",
   "toolbar.badUrl": "Enter an http, https or mailto URL.",
   "toolbar.unlink": "Remove",

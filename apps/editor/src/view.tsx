@@ -1904,7 +1904,11 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const lines = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
     const firstLine = lines[0] ?? box, lastLine = lines.at(-1) ?? box;
     const top = shellBox?.top ?? 0;
-    const fits = !shellBox || lastLine.right + pillWidth + 16 <= shellBox.right;
+    // A wrapped heading's last line takes the pill only when the pill is no taller than that line; a phone's 44px pill would
+    // otherwise rise into the line above it (shell.css grows the pill under the same query).
+    const pillHeight = matchMedia('(max-width: 760px), (hover: none), (pointer: coarse)').matches ? 44 : 28;
+    const wrapped = lastLine.top > firstLine.top + 1;
+    const fits = !shellBox || (lastLine.right + pillWidth + 16 <= shellBox.right && (!wrapped || pillHeight <= lastLine.height));
     const style = { '--head-top': `${Math.round(box.top - top)}px`, '--first-mid': `${Math.round(firstLine.top - top + firstLine.height / 2)}px`, '--line-mid': `${Math.round(lastLine.top - top + lastLine.height / 2)}px` } as CSSProperties;
     return { fits, style };
   };

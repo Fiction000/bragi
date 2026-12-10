@@ -1686,7 +1686,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   z-index: 30;
   left: var(--space-3);
   right: var(--space-3);
-  bottom: calc(var(--tabbar-h, 56px) + var(--space-3) + env(safe-area-inset-bottom));
+  bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
   margin: 0;
   padding: var(--space-3) var(--space-4);
   background: var(--ink);
@@ -2427,7 +2427,8 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 /* A phone or a touch screen: the section pill grows to hold its two 44px buttons, so a pressed or focused button fills the
-   pill and never spills onto the heading. The stroke is an inset outline, drawn over the fill, so the pill is exactly 44px. */
+   pill and never spills onto the heading. The stroke is an inset outline, drawn over the fill, so the pill is exactly 44px.
+   view.tsx headingPlace reads this same query to keep the taller pill off a wrapped heading's line above. */
 @media (max-width: 760px), (hover: none), (pointer: coarse) {
   .section-pill {
     height: auto;

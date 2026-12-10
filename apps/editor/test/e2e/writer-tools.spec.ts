@@ -300,7 +300,7 @@ test('mobile focused toolbar, target sizes, insert sheet and blur behavior', asy
   await page.locator('.ProseMirror p').first().tap();
   await expect(toolbar).toBeVisible();
   const geometry = await toolbar.locator('button').evaluateAll(buttons => buttons.map(button => { const r = button.getBoundingClientRect(); return { width: r.width, height: r.height }; }));
-  expect(geometry).toHaveLength(8);
+  expect(geometry).toHaveLength(6);
   expect(geometry.every(target => target.width >= 44 && target.height >= 44)).toBe(true);
   const overflow = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
   expect(overflow.scroll).toBeLessThanOrEqual(overflow.client);

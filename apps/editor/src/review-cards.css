@@ -15,6 +15,12 @@
   .review-layout .review-cluster {
     width: min(336px, calc(100vw - var(--frame-pad) - var(--review-floor) - 724px));
   }
+
+  /* Source mode has no cards, so its column centres. */
+  .review-layout .editor-shell:has(.source-view) {
+    margin-left: auto;
+    margin-right: auto;
+  }
 }
 
 /* Wide enough for 「いま効いている判断」 (judgments-rail.css): 216px, 40px, and 24px to the window edge. */

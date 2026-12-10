@@ -586,6 +586,12 @@ span.doc-title {
   cursor: pointer;
 }
 
+/* Inset, so the first row's ring never slips under the sticky header. */
+.switcher > button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .switcher > button > span {
   max-width: 100%;
   overflow-wrap: anywhere;

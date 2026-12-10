@@ -23,10 +23,19 @@ const DRAFT_BODY = '# はじめに\n\n最初の段落😀です。\n\n## 本題\
 const treeHashes = async (root: string) => Object.fromEntries(await Promise.all((await readdir(root, { withFileTypes: true, recursive: true })).filter(e => e.isFile())
   .map(async e => [path.relative(root, path.join(e.parentPath, e.name)), sha256Hex(await readFile(path.join(e.parentPath, e.name)))])));
 
+// node:test runs after-hooks in the order they were added. Clients and stores close first, newest first, so Windows can
+// delete their files.
+const closers = new WeakMap<TestContext, Array<() => unknown>>();
+const onClose = (t: TestContext, close: () => unknown) => closers.get(t)!.push(close);
+
 /** A writing folder with one article, its editor run, a ledger, and a store for it. */
 async function setup(t: TestContext) {
   const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'wle-mcp-v2-')));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  closers.set(t, []);
+  t.after(async () => {
+    for (const close of closers.get(t)!.reverse()) await close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
   const vault = path.join(dir, 'vault'), drafts = path.join(dir, 'drafts'), ledger = path.join(dir, 'ledger'), stateDir = path.join(dir, 'state');
   await mkdir(vault);
   await writeFile(path.join(vault, 'article.md'), ARTICLE);
@@ -58,7 +67,7 @@ async function connectInMemory(t: TestContext, env: NodeJS.ProcessEnv, options: 
   await server.connect(serverSide);
   const client = new Client({ name: 'test', version: '0' });
   await client.connect(clientSide);
-  t.after(async () => { await client.close(); access.close(); });
+  onClose(t, async () => { await client.close(); access.close(); });
   return client;
 }
 
@@ -66,7 +75,7 @@ async function connectStdio(t: TestContext, args: string[], extraEnv: Record<str
   const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === 'string' && !e[0].startsWith('BRAGI_')));
   const client = new Client({ name: 'test', version: '0' });
   await client.connect(new StdioClientTransport({ command: 'node', args: [path.resolve('src/server.ts'), ...args], env: { ...env, ...extraEnv }, stderr: 'pipe' }));
-  t.after(() => client.close());
+  onClose(t, () => client.close());
   return client;
 }
 
@@ -146,7 +155,7 @@ test('mcp v2: read, propose, review and edits over one store; the manuscript and
   assert.equal(errorOf(await call(client, 'propose_decision_v2', { slug: 'x-one', proposed_by: 'a', body: 'b', kind: 'fact', source: 's', scope: 'draft', draft: 'no-such-article' })).code, 'UNKNOWN_DOC');
 
   const store = openStore({ stateDir: w.stateDir, workspaceKey: KEY });
-  t.after(() => store.close());
+  onClose(t, () => store.close());
   const pairs = [{ id: 'E00', before: '本題の段落です。', after: '本題の段落を直しました。' }];
   recordUserEdit(store, { doc_id: w.doc_id, run_ref: 'article-run/v1', kind: 'save', before_hash: sha256Hex(ARTICLE), after_hash: draft.base_hash, pairs, actor: 'author', durable_ref: 'nat-final.md' });
   const edits = ok(await call(client, 'get_user_edits_since', { doc_id: w.doc_id }));

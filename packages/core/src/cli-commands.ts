@@ -339,7 +339,7 @@ const COMMANDS: Record<string, Command> = {
       if (!source && wanted !== undefined) throw new BragiToolError('NOT_FOUND', `No writing folder ${wanted}; this workspace has ${sources.map(x => x.source_id).join(', ') || 'none'}`);
       if (!source && sources.length > 1) throw new UsageError(`this workspace has ${sources.length} writing folders; pass --source (${sources.map(x => x.source_id).join(', ')})`);
       if (!source) throw new BragiToolError('WORKSPACE_MISSING', 'This workspace has no writing folder on this computer to import into');
-      const adapter = createLocalFsAdapter({ rootPath: source.root_realpath, dialectProfile: source.dialect_profile });
+      const adapter = createLocalFsAdapter({ rootPath: source.root_realpath, dialectProfile: dialect ?? source.dialect_profile });
       const r = await importAppleNotes(store, adapter, io.appleNotes ?? createJxaNotesFetcher(), {
         folder: str(flags, 'folder'), noteId: str(flags, 'note'), intoFolder: into, dialectProfile: dialect ?? source.dialect_profile, sourceId: source.source_id,
         dryRun: Boolean(flags['dry-run']), recreateIfDeleted: Boolean(flags.recreate), reader,
@@ -350,7 +350,7 @@ const COMMANDS: Record<string, Command> = {
         if (item.error) io.stderr.write(`bragi: ${name}: ${item.error.code} ${visible(item.error.message)}\n`);
         if (item.status === 'target_deleted') io.stderr.write(`bragi: ${name}: the file of its earlier import is gone; pass --recreate to import it again\n`);
       }
-      const lines = r.items.map(i => `${i.status}${i.needs_manual_import ? ' (import by hand)' : ''}\t${i.relative_path ?? '-'}\t${i.proposal_id ?? ''}\t${visible(i.name)}`);
+      const lines = r.items.map(i => `${i.status}${i.needs_manual_import ? ' (import by hand)' : ''}\t${visible(i.relative_path ?? '-')}\t${i.proposal_id ?? ''}\t${visible(i.name)}`);
       const total = `${r.dry_run ? 'dry run: ' : ''}${r.imported} imported, ${r.update_proposed} proposed, ${r.skipped_duplicate} unchanged, ${r.target_deleted} deleted, ${r.failed} failed`;
       return { value: r, text: [...lines, total].join('\n') + '\n', exit: r.failed ? EXIT_PARTIAL : 0 };
     },

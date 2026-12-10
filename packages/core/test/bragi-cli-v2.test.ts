@@ -8,7 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { cliError, commandWords, EXIT_CODES, runCli, type CliIo } from '../src/cli-commands.ts';
 import { mcpTokenPath } from '../src/cli-store.ts';
-import { SourceError as StoreSourceError, type AppleNoteRaw, type AppleNotesFetcher } from '@wle/store';
+import { countPipeTables, SourceError as StoreSourceError, type AppleNoteRaw, type AppleNotesFetcher } from '@wle/store';
 import {
   createDecision, encodeRunKey, generateDocId, normalizeSearchText, openStore, pathKeyFor, sha256Hex, sourceIdFor, SourceError, upsertWebhookEndpoint,
   workspaceKeyFor, type Store,
@@ -464,6 +464,28 @@ test('import apple-notes: --dry-run writes nothing, a real run creates the .md, 
   assert.doesNotMatch(shown.out + shown.err, /[\x00-\x08\x0b-\x1f\x7f]/, 'no raw control character (\\r included) reaches the terminal');
   assert.match(shown.err, /evil\\x0dname\\x1b\[2J: IO_ERROR bad\\x1b\]0;x\\x07\\x0d/);
   notes.delete(evilId);
+  const oddId = 'x-coredata://N/ICNote/odd';
+  notes.set(oddId, { ...note, id: oddId });
+  const oddInto = await w.cli(['import', 'apple-notes', '--into', 'In\x1b[2Jbox', '--note', oddId, ...w.common], { appleNotes: fetcher });
+  assert.equal(oddInto.code, 0, oddInto.err);
+  assert.doesNotMatch(oddInto.out, /\x1b/, 'the relative path is shown through visible() too');
+  assert.match(oddInto.out, /^imported\tIn\\x1b\[2Jbox\/買い物\.md\t/);
+  const tableId = 'x-coredata://N/ICNote/table';
+  notes.set(tableId, { ...note, id: tableId, name: '比較：表', htmlBody: '<table><tr><td>品</td><td>値</td></tr><tr><td>茶</td><td>300</td></tr></table>' });
+  const thymer = await w.cli(['import', 'apple-notes', '--into', 'Thymer', '--note', tableId, '--dialect', 'thymer', '--json', ...w.common], { appleNotes: fetcher });
+  assert.deepEqual([thymer.code, thymer.json().items[0].relative_path], [0, 'Thymer/比較-表.md'], thymer.err);
+  assert.equal(countPipeTables(await readFile(path.join(w.vault, 'Thymer', '比較-表.md'), 'utf8')), 0, '--dialect thymer converts and checks the write as thymer');
+  // The other way round: on a thymer source an explicit --dialect plain is what the write is checked against, as it is what the note was converted for.
+  const plainId = 'x-coredata://N/ICNote/plain';
+  notes.set(plainId, { ...notes.get(tableId)!, id: plainId });
+  w.store.db.prepare(`UPDATE sources SET dialect_profile = 'thymer'`).run();
+  const plain = await w.cli(['import', 'apple-notes', '--into', 'Plain', '--note', plainId, '--dialect', 'plain', '--json', ...w.common], { appleNotes: fetcher });
+  w.store.db.prepare(`UPDATE sources SET dialect_profile = 'plain'`).run();
+  assert.deepEqual([plain.code, plain.json().items[0].status, plain.json().items[0].relative_path], [0, 'imported', 'Plain/比較：表.md'], plain.out);
+  assert.equal(countPipeTables(await readFile(path.join(w.vault, 'Plain', '比較：表.md'), 'utf8')), 1);
+  notes.delete(tableId);
+  notes.delete(plainId);
+  notes.delete(oddId);
   const denied: AppleNotesFetcher = { async listNotes() { throw new StoreSourceError('AUTH_REQUIRED', 'Allow Bragi in System Settings'); }, readNote: fetcher.readNote };
   assert.deepEqual([(await run([], denied)).code, (await run([], denied)).json().error.code], [6, 'AUTH_REQUIRED']);
   const notMac: AppleNotesFetcher = { async listNotes() { throw new StoreSourceError('READ_ONLY_SOURCE', 'Apple Notes import is only available on macOS'); }, readNote: fetcher.readNote };

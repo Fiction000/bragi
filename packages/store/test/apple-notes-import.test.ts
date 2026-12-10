@@ -155,10 +155,41 @@ test('a deleted import is reported until --recreate, which imports it again unde
   assert.equal(await readFile(path.join(w.vault, 'Inbox', '旅の計画.md'), 'utf8'), '---\ntitle: "旅の計画"\n---\n\n# 旅の計画\n\n書き直した。\n');
 });
 
+test('an unchanged note whose file was deleted: target_deleted, then --recreate writes it again with no UNIQUE clash', async t => {
+  const w = await workspace(t);
+  const notes = fakeNotes(NOTE);
+  const first = (await w.run(notes.fetcher)).items[0];
+  const bytes = await readFile(path.join(w.vault, first.relative_path!));
+  await rm(path.join(w.vault, first.relative_path!));
+  const reported = await w.run(notes.fetcher);
+  assert.deepEqual([reported.target_deleted, reported.skipped_duplicate, reported.items[0].status, reported.items[0].doc_id], [1, 0, 'target_deleted', first.doc_id]);
+  assert.equal((await readdir(path.join(w.vault, 'Inbox'))).includes('旅の計画.md'), false);
+  const again = await w.run(notes.fetcher, { recreateIfDeleted: true });
+  assert.deepEqual([again.imported, again.failed, again.items[0].status, again.items[0].relative_path], [1, 0, 'imported', 'Inbox/旅の計画.md'], JSON.stringify(again.items[0].error));
+  assert.notEqual(again.items[0].doc_id, first.doc_id);
+  assert.equal(await readFile(path.join(w.vault, 'Inbox', '旅の計画.md'), 'utf8'), bytes.toString('utf8').replace(first.import_id!, again.items[0].import_id!));
+  const records = w.store.db.prepare('SELECT doc_id, import_fingerprint FROM state.import_records').all() as { doc_id: string; import_fingerprint: string }[];
+  assert.deepEqual(records.map(r => [r.doc_id, r.import_fingerprint]), [[again.items[0].doc_id, first.import_fingerprint]]);
+  // Back to normal: the recreated file is the note, so the next run skips it.
+  assert.equal((await w.run(notes.fetcher)).items[0].status, 'skipped_duplicate');
+});
+
+test('the title in documents and frontmatter_json is the one the Markdown heading shows', async t => {
+  const w = await workspace(t);
+  const { fetcher } = fakeNotes({ ...NOTE, name: '  旅の\u0007計画\u0085  ', htmlBody: '<div>本文。</div>', attachments: [] });
+  const [item] = (await w.run(fetcher)).items;
+  const doc = w.store.db.prepare('SELECT title, frontmatter_json, search_text FROM documents WHERE doc_id = ?').get(item.doc_id!) as { title: string; frontmatter_json: string };
+  assert.equal(doc.title, '旅の 計画');
+  assert.equal(JSON.parse(doc.frontmatter_json).values.title, '旅の 計画');
+  assert.match(await readFile(path.join(w.vault, item.relative_path!), 'utf8'), /^---\ntitle: "旅の 計画"\n---\n\n# 旅の 計画\n/);
+  assert.equal(item.relative_path, 'Inbox/旅の 計画.md');
+});
+
 test('file names: forbidden characters per profile, numbered when taken; a thymer import turns tables into lists', async t => {
   assert.equal(sanitizeImportFilename('会議：議事録 / 12:00｜A', 'thymer'), '会議-議事録 - 12-00-A.md');
   assert.equal(sanitizeImportFilename('#tag [[link]] ^b|c', 'obsidian'), '-tag --link-- -b-c.md');
   assert.equal(sanitizeImportFilename('a\\b:c\u0007d', 'plain'), 'a-b-c d.md');
+  assert.equal(sanitizeImportFilename('a\u0085b\u009bc\u0080', 'plain'), 'a b c.md');
   assert.equal(sanitizeImportFilename('  ..hidden. ', 'plain'), 'hidden.md');
   assert.equal(sanitizeImportFilename('', 'plain'), 'Untitled.md');
   assert.equal(sanitizeImportFilename('Memo', 'plain', ['memo.md', 'Memo-2.md']), 'Memo-3.md');

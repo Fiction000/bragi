@@ -14,6 +14,8 @@ export interface HtmlToMarkdownOptions {
 export interface HtmlToMarkdownResult {
   /** The whole .md: frontmatter, `# name`, body and notes. Ends with one newline. */
   markdown: string;
+  /** The note's name as the `title` frontmatter and the heading give it: control characters and space runs made one space. */
+  title: string;
   warnings: string[];
   /** Underlines, colors, fonts and strike-throughs that Markdown cannot keep. */
   droppedFormattingCount: number;
@@ -84,7 +86,8 @@ function parseHtml(html: string): El {
       if (tag === 'li' && top.tag === 'li') stack.pop();
       const el: El = { tag, attrs, children: [] };
       stack[stack.length - 1].children.push(el);
-      if (!VOID.has(tag)) stack.push(el);
+      // `<b/>` and the like close themselves; left open they would swallow the rest of the note.
+      if (!VOID.has(tag) && !whole.endsWith('/>')) stack.push(el);
     } else if (closeTag) {
       const tag = closeTag.toLowerCase();
       const at = stack.map(e => e.tag).lastIndexOf(tag);
@@ -340,7 +343,7 @@ export const normalizeMarkdown = (text: string): string => text.normalize('NFC')
 const yamlString = (s: string) => JSON.stringify(s);
 
 export function htmlToMarkdown(input: HtmlToMarkdownInput, options: HtmlToMarkdownOptions): HtmlToMarkdownResult {
-  const name = cleanText(input.name).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() || 'Untitled';
+  const name = cleanText(input.name).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim() || 'Untitled';
   const tree = parseHtml(input.htmlBody);
   normalizeLists(tree);
   const ctx: Ctx = {
@@ -377,6 +380,7 @@ export function htmlToMarkdown(input: HtmlToMarkdownInput, options: HtmlToMarkdo
   const canonical = normalizeMarkdown(render('attachments')) + ctx.state.images.map(i => `\n${i.sha256}`).join('');
   return {
     markdown,
+    title: name,
     warnings: [...ctx.state.warnings],
     droppedFormattingCount: ctx.state.dropped,
     extractedImages: ctx.state.images,

@@ -42,7 +42,7 @@ const MAX_NAME_BYTES = 200;
  * a taken name gets `-2`, `-3`, ...
  */
 export function sanitizeImportFilename(title: string, dialectProfile: DialectProfile, taken: Iterable<string> = []): string {
-  let stem = title.normalize('NFC').replace(/[\u0000-\u001f\u007f​-‍﻿]/g, ' ').replace(FORBIDDEN[dialectProfile], '-')
+  let stem = title.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f​-‍﻿]/g, ' ').replace(FORBIDDEN[dialectProfile], '-')
     .replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '');
   while (Buffer.byteLength(stem) > MAX_NAME_BYTES) stem = [...stem].slice(0, -1).join('').trimEnd();
   if (!stem) stem = 'Untitled';
@@ -241,7 +241,7 @@ export async function importAppleNotes(store: Store, targetAdapter: SourceAdapte
     const stamp = now().toISOString();
     const pathKey = pathKeyFor(rel, { caseInsensitive: targetAdapter.capabilities.case_insensitive_paths });
     const enc = inspectEncoding(bytes);
-    const title = raw.name.trim() || 'Untitled';
+    const title = conv.title;
     transaction(store.db, () => {
       // The file did not exist (write_atomic created it), so a row still at this path is a cache entry for a file that is gone.
       const stale = store.db.prepare('SELECT doc_id, folder, queue, deleted_at FROM documents WHERE source_id = ? AND path_key = ?').all(sourceId, pathKey) as { doc_id: string; folder: string; queue: string; deleted_at: string | null }[];
@@ -264,6 +264,8 @@ export async function importAppleNotes(store: Store, targetAdapter: SourceAdapte
       // So the SyncEngine gives the file this doc_id again after the index is rebuilt.
       store.db.prepare(`INSERT INTO state.doc_aliases (alias, doc_id, origin, created_at) VALUES (?, ?, 'auto', ?) ON CONFLICT (alias) DO UPDATE SET doc_id = excluded.doc_id`)
         .run(`path:${sourceId}:${pathKey}`, doc_id, stamp);
+      // An unchanged note recreated after its file was deleted has the same fingerprint as the record of the gone file: this import replaces it.
+      store.db.prepare('DELETE FROM state.import_records WHERE origin = ? AND origin_id = ? AND import_fingerprint = ?').run(ORIGIN, raw.id, fingerprint);
       records.insert({ import_id: importId, origin_id: raw.id, fingerprint, normalized_hash: conv.normalizedHash, modified_at: raw.modifiedAt, doc_id, imported_hash: written.content_hash, status: 'imported' });
     });
     return { ...item, doc_id, relative_path: rel, import_id: importId };
@@ -314,9 +316,12 @@ export async function importAppleNotes(store: Store, targetAdapter: SourceAdapte
     const importId = generateUlid('im_');
     const conv = htmlToMarkdown(raw, { dialectProfile: profile, attachmentDir: `attachments/${importId}` });
     const fingerprint = computeImportFingerprint(raw.id, conv.normalizedHash, raw.modifiedAt, sourceId);
-    if (records.duplicate(raw.id, fingerprint)) return { ...describe(raw, conv, fingerprint), status: 'skipped_duplicate' };
+    // Whether the file is still there comes first: an unchanged note whose file was deleted is target_deleted, not a duplicate.
     const previous = records.latest(raw.id);
-    if (previous && await alive(previous.doc_id)) return proposeUpdate(raw, previous, importId, fingerprint);
+    if (previous && await alive(previous.doc_id)) {
+      if (records.duplicate(raw.id, fingerprint)) return { ...describe(raw, conv, fingerprint), status: 'skipped_duplicate' };
+      return proposeUpdate(raw, previous, importId, fingerprint);
+    }
     if (previous && !options.recreateIfDeleted) return { ...describe(raw, conv, fingerprint), status: 'target_deleted', doc_id: previous.doc_id };
     return createNew(raw, conv, importId, fingerprint);
   }

@@ -47,6 +47,7 @@ test('formatting: bold and italic become Markdown; underline, color, font and st
   assert.equal(bodyOf(r.markdown), '**太字**と **強調** と*斜体*と*強調*\n\n下線赤書体取消素\n');
   assert.equal(r.droppedFormattingCount, 4);
   assert.equal(bodyOf(convert('<b><b>二重</b></b><b></b>').markdown), '**二重**\n', 'no nested or empty markers');
+  assert.equal(bodyOf(convert('<div>前<b/>後</div><div>次の段落</div>').markdown), '前後\n\n次の段落\n', 'a self-closed <b/> leaves no bold open');
 });
 
 test('line breaks: each <div> is a paragraph, one <br> a line break, a run of <br> one blank line', () => {
@@ -60,6 +61,8 @@ test('title: the name is the frontmatter title and the heading; a first line rep
   assert.equal(convert('<div><b>メモ</b></div><div>本文</div>').markdown, '---\ntitle: "メモ"\n---\n\n# メモ\n\n本文\n');
   assert.equal(convert('<div>メモではない</div>').markdown, '---\ntitle: "メモ"\n---\n\n# メモ\n\nメモではない\n');
   assert.match(convert('x', 'plain', { name: 'a "quoted"\nname' }).markdown, /^---\ntitle: "a \\"quoted\\" name"\n---\n/);
+  const c1 = convert('x', 'plain', { name: ' a\u0085b\u009b ' });
+  assert.deepEqual([c1.title, c1.markdown.split('\n')[1]], ['a b', 'title: "a b"'], 'C1 controls become spaces in the title');
 });
 
 test('images: data: PNG is extracted and linked; SVG, remote images and attachments Notes keeps are named at the end', () => {

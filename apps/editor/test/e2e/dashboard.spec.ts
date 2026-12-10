@@ -146,11 +146,10 @@ test('21 開く opens the run in the existing editor under /r/<key>/, and 一覧
   await page.getByRole('menuitem', { name: '検索・置換' }).click();
   const searchSheet = page.getByRole('dialog', { name: '検索・置換' });
   await expect(searchSheet).toBeVisible();
-  await expect(searchSheet).toHaveClass(/is-collapsed/);
+  // R2-F4: asked for from the menu, search opens unfolded and ready to type.
+  await expect(searchSheet).not.toHaveClass(/is-collapsed/);
   const searchNext = searchSheet.locator('.search-sheet-peek').getByRole('button', { name: '次へ' });
   await expect(searchNext).toBeDisabled();
-  await searchSheet.locator('.search-sheet-peek').getByRole('button', { name: '検索・置換を展開' }).click();
-  await expect(searchSheet).not.toHaveClass(/is-collapsed/);
   await searchSheet.getByLabel('検索語').fill('合成');
   await expect(searchNext).toBeEnabled();
   await searchNext.click();

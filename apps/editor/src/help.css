@@ -133,7 +133,7 @@
 
 .help-key-list > div {
   display: grid;
-  grid-template-columns: 116px minmax(0, 1fr);
+  grid-template-columns: 144px minmax(0, 1fr);
   align-items: baseline;
   gap: var(--space-3);
   padding: 6px 0;
@@ -169,6 +169,12 @@
   text-align: center;
 }
 
+.help-chord {
+  display: inline-flex;
+  gap: 3px;
+  white-space: nowrap;
+}
+
 .help-or {
   margin: 0 2px;
   color: var(--ink-muted);
@@ -196,6 +202,6 @@
   }
 
   .help-key-list > div {
-    grid-template-columns: 104px minmax(0, 1fr);
+    grid-template-columns: 136px minmax(0, 1fr);
   }
 }

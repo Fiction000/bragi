@@ -38,7 +38,6 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
     await page.getByRole('menuitem', { name: '検索・置換', exact: true }).click();
     await expect(page.getByRole('dialog', { name: '検索・置換' })).toBeVisible();
     await expect(page.locator('.suggestion-list')).toHaveCount(0);
-    await page.getByRole('button', { name: '検索・置換を展開' }).click();
     await page.getByLabel('検索語').fill('Replace');
     await page.getByRole('button', { name: '検索・置換を折りたたむ' }).click();
     await editor.locator('p').first().click({ timeout: 3000 });
@@ -152,7 +151,6 @@ test('search next navigates each repeated match in formatted text', async ({ pag
     await expect(page.locator('.ProseMirror')).toContainText('phrase second');
     await page.getByRole('button', { name: '編集メニュー' }).click();
     await page.getByRole('menuitem', { name: '検索・置換', exact: true }).click();
-    await page.getByRole('button', { name: '検索・置換を展開' }).click();
     await page.getByLabel('検索語').fill('phrase');
     await expect(page.locator('.search-sheet-peek')).toContainText('2 件');
     const next = page.locator('.search-sheet-peek').getByRole('button', { name: '次へ' });

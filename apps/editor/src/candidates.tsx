@@ -1,3 +1,4 @@
+import { typing } from './slash-find';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Markdown } from './ledger';
 import { formatCandidateScope, formatProvenance, mediumLabel } from './display-names';
@@ -29,7 +30,6 @@ export const UNDO_MS = 6000;
 
 const first = (body: string) => { const line = body.trim().split('\n')[0].replace(/[*`]/g, ''); return line.length > 28 ? `${line.slice(0, 28)}…` : line; };
 // Keys belong to the page only while nothing is being typed.
-const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
 function send(held: Held) {
   const { p, action, scope } = held;
@@ -59,7 +59,7 @@ function ScopeChoice({ p, value, onChange }: { p: Proposal; value: Scope; onChan
   if (options.length < 2) return <span className="cand-scope">{formatCandidateScope(p.meta)}</span>;
   return <div className="cand-scope-choice" role="radiogroup" aria-label={t('queue.scope')} onKeyDown={keys.onKeyDown}>
     <span aria-hidden="true">{t('queue.scope')}</span>
-    {options.map(([v, label]) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={keys.tabIndex(v)} onClick={() => onChange(v)}>{label}</button>)}
+    <span className="seg-track">{options.map(([v, label]) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={keys.tabIndex(v)} onClick={() => onChange(v)}>{label}</button>)}</span>
   </div>;
 }
 
@@ -148,7 +148,7 @@ export default function CandidateQueue({ onPending, onWritten, onLedger }: { onP
   };
 
   const choose = (p: Proposal, action: Action) => {
-    if (gone.has(p.meta.id)) return;
+    if (gone.has(p.meta.id) || heldRef.current?.p.meta.id === p.meta.id) return;
     const at = pending.findIndex(x => x.meta.id === p.meta.id);
     // One choice is held at a time: the one before it is written now.
     if (heldRef.current) void commit();

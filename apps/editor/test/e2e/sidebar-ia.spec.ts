@@ -238,13 +238,22 @@ test('/ finds from a list, jumps to すべて from views without a search, and d
   await expect(find).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(find).not.toBeFocused();
-  for (const hash of ['#/proposals', '#/ledger', '#/settings']) {
+  for (const hash of ['#/proposals', '#/settings']) {
     await page.goto(`${origin}/${hash}`);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await page.keyboard.press('/');
     await expect(page).toHaveURL(`${origin}/#/all`);
     await expect(find).toBeFocused();
   }
+  // The ledger is never left for the drafts, even with too few rules to search.
+  await page.goto(`${origin}/#/ledger`);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.keyboard.press('/');
+  await expect(page).toHaveURL(`${origin}/#/ledger`);
+  await page.goto(`${origin}/#/ledger/examples`);
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.keyboard.press('/');
+  await expect(page).toHaveURL(`${origin}/#/ledger/examples`);
   await page.goto(`${origin}/#/proposals`);
   // Under a dialog (help, opened with ?), / does nothing.
   await page.locator('body').click({ position: { x: 600, y: 4 } });

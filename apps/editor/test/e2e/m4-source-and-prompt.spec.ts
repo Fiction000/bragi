@@ -509,7 +509,7 @@ test.describe('M4 whole-article Source mode', () => {
       // The title opens the switcher; ⌘O itself is ignored while a conversion is open.
       await page.locator('.doc-title').click();
       const reread = page.waitForResponse(r => r.url().endsWith('/api/drafts/text') && r.request().method() === 'GET', { timeout: 1500 }).then(() => true, () => false);
-      await page.locator('.switcher button').first().click();
+      await page.locator('.switcher > button').first().click();
       expect(await reread).toBe(false);
       await expect(page.getByTestId('source-textarea')).toHaveValue(BROKEN);
     });
@@ -664,7 +664,7 @@ test.describe('M4 whole-article Source mode', () => {
     await page.route('**/api/drafts/text', route => (route.request().method() === 'GET' ? route.fulfill({ status: 500, body: '{}' }) : route.continue()));
     await page.locator('.doc-title').click();
     const failed = page.waitForResponse(r => r.url().endsWith('/api/drafts/text') && r.status() === 500);
-    await page.locator('.switcher button').first().click();
+    await page.locator('.switcher > button').first().click();
     await failed;
     reads.release();
     await expectRestored(page);
@@ -702,7 +702,7 @@ test.describe('M4 whole-article Source mode', () => {
     expect(wrote.ok(), await wrote.text()).toBe(true);
 
     await page.locator('.doc-title').click();
-    await page.locator('.switcher button').first().click();
+    await page.locator('.switcher > button').first().click();
     await expect(title).toHaveValue('外で直した題');
   });
 

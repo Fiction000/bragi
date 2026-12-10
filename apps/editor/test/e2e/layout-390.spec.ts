@@ -163,7 +163,7 @@ test('390px first-step card stacks its words over its one way in, with the close
   expect((await page.locator('.q-row .q-title').first().boundingBox())!.width).toBeGreaterThanOrEqual(240);
 });
 
-test('390px editor keeps symmetric gutters and plus-layer inside viewport', async ({ page }) => {
+test('390px editor keeps its text gutter, a 44px note lane on the right, and the plus-layer inside the viewport', async ({ page }) => {
   const runTmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-run-390-'));
   const runDir = path.join(runTmp, 'run');
   await cp(path.resolve('test/fixtures/run'), runDir, { recursive: true });
@@ -181,7 +181,9 @@ test('390px editor keeps symmetric gutters and plus-layer inside viewport', asyn
     const rightMargin = 390 - (shellBox!.x + shellBox!.width);
     expect(leftMargin).toBeGreaterThanOrEqual(0);
     expect(rightMargin).toBeGreaterThanOrEqual(0);
-    expect(Math.abs(leftMargin - rightMargin)).toBeLessThanOrEqual(2);
+    // R2-B8: the right gutter is a 44px lane for the margin's note button, so the thumb never lands in the text.
+    expect(leftMargin).toBeGreaterThanOrEqual(16);
+    expect(Math.abs(rightMargin - 44)).toBeLessThanOrEqual(2);
 
     // One unambiguous primary action: the masthead's. The end-of-text duplicate is gone.
     await expect(page.locator('.actions')).toHaveCount(0);
@@ -200,6 +202,8 @@ test('390px editor keeps symmetric gutters and plus-layer inside viewport', asyn
     expect(addNoteBox).not.toBeNull();
     expect(plusBox!.x + plusBox!.width).toBeLessThanOrEqual(390);
     expect(addNoteBox!.x + addNoteBox!.width).toBeLessThanOrEqual(390);
+    expect(addNoteBox!.x).toBeGreaterThanOrEqual(shellBox!.x + shellBox!.width - 1);
+    expect(Math.min(addNoteBox!.width, addNoteBox!.height)).toBeGreaterThanOrEqual(44);
     await expectVisibleBoundsWithinViewport(page, 390, '.app');
 
     // Focusing a margin note textarea shows a subtle bottom border without an outer 2px outline box.

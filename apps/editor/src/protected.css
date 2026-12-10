@@ -160,7 +160,8 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  flex: none;
+  flex: 0 0 auto;
+  min-width: 0;
   color: var(--on-accent-muted);
   font: var(--text-xs) var(--font-sans);
   white-space: nowrap;
@@ -170,7 +171,8 @@
   display: none;
 }
 
-@media (max-width: 900px) {
+/* Below 1360px the bar's title, count and controls need the room: the notice moves to the strip under it. */
+@media (max-width: 1359px) {
   .top .protected-notice {
     display: none;
   }

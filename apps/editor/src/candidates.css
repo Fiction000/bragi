@@ -122,8 +122,10 @@
 
 .cand-scope-choice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1) 0;
+  min-width: 0;
   color: var(--ink-muted);
   font: var(--text-xs)/1.5 var(--font-sans);
 }
@@ -132,28 +134,14 @@
   margin-right: var(--space-2);
 }
 
+/* 22px inside the track's 2px padding and 1px rule: the choice stays the 28px it was, so seven candidates still fit. */
 .cand-view .cand-scope-choice button {
-  min-height: 28px;
+  min-height: 22px;
   max-width: 160px;
   overflow: hidden;
   padding: 0 var(--space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--ink-muted);
   font: var(--text-xs)/1 var(--font-sans);
   text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.cand-view .cand-scope-choice button:hover {
-  color: var(--ink);
-}
-
-.cand-view .cand-scope-choice button[aria-checked="true"] {
-  border-color: var(--border-strong);
-  color: var(--ink-strong);
 }
 
 .cand-view .cand-scope-choice button:focus-visible {
@@ -248,8 +236,10 @@
   margin-left: var(--space-3);
 }
 
-@media (hover: none) {
-  .cand-keys {
+/* Key hints are for a keyboard: a phone-width window or a touch screen goes without them. */
+@media (max-width: 640px), (hover: none), (pointer: coarse) {
+  .cand-keys,
+  .cand-head .cand-keys {
     display: none;
   }
 }
@@ -412,5 +402,13 @@
     grid-row: 1;
     grid-column: 2;
     margin: 0;
+  }
+}
+
+/* Phones: each scope choice is a 44px target. */
+@media (max-width: 760px) {
+  .cand-view .cand-scope-choice button {
+    min-width: 44px;
+    min-height: 44px;
   }
 }

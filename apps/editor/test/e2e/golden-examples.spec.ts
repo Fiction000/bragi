@@ -117,7 +117,7 @@ test('finish screen: an edit already kept says so without an error, and a failed
   expect(await overflow(page)).toEqual({ scroll: 390, viewport: 390 });
 });
 
-test('判断 tab: rules by default, 修正事例 lists the cards, filters by scope, adds by hand with validation, and 外す can be undone', async ({ page }) => {
+test('判断 tab: rules by default, 修正事例 lists the cards, filters by scope, adds by hand with validation, and 取り消す can be undone', async ({ page }) => {
   await seed({ scope: 'medium', medium: 'エッセイ', before: '終電の時刻は、始発から順に積み上げて決めるわけではないらしい。', after: '終電の時刻は、始発から順に積み上げて決めるわけではないのだ。', why: '伝聞で語尾をぼかさず、言い切って次の段落の主張につなげる。' });
   await seed({ scope: 'global', before: '要らない前置きの一文。', after: '', why: null, source_title: null, source: 'editor:finish' });
   await seed({ scope: 'draft', draft: 'editing-sample', before: '## TL;DR', after: '## この記事でわかること' });
@@ -160,9 +160,9 @@ test('判断 tab: rules by default, 修正事例 lists the cards, filters by sco
   await page.setViewportSize({ width: 1440, height: 900 });
 
   // Filter by scope.
-  await page.getByRole('radiogroup', { name: '範囲で絞り込む' }).getByRole('radio', { name: '媒体' }).click();
+  await page.locator('.ledger-tools').getByRole('radiogroup', { name: '範囲', exact: true }).getByRole('radio', { name: '媒体' }).click();
   await expect(cards).toHaveCount(1);
-  await page.getByRole('radiogroup', { name: '範囲で絞り込む' }).getByRole('radio', { name: 'すべて' }).click();
+  await page.locator('.ledger-tools').getByRole('radiogroup', { name: '範囲', exact: true }).getByRole('radio', { name: 'すべて' }).click();
   await expect(cards).toHaveCount(3);
 
   // Add by hand, with the two refusals first.
@@ -183,13 +183,13 @@ test('判断 tab: rules by default, 修正事例 lists the cards, filters by sco
   await expect(cards).toHaveCount(4);
   await expect(cards.filter({ hasText: '違う文。' }).locator('.example-meta')).toContainText('媒体：エッセイ');
 
-  // 外す asks in place, folds the card away, and 元に戻す brings it back.
+  // 取り消す asks in a dialog, folds the card away, and 元に戻す brings it back.
   const target = cards.filter({ hasText: '違う文。' });
   const id = await target.getAttribute('data-id');
-  await target.getByRole('button', { name: '外す', exact: true }).click();
-  await target.getByRole('group', { name: 'この事例を外しますか' }).getByRole('button', { name: '外す', exact: true }).click();
+  await target.getByRole('button', { name: /^この事例を取り消す：/ }).click();
+  await page.getByRole('dialog', { name: 'この事例を取り消しますか' }).getByRole('button', { name: '取り消す', exact: true }).click();
   await expect(page.locator(`article.example-card[data-id="${id}"]`)).toHaveCount(0);
-  await expect(page.getByText('事例を外しました')).toBeVisible();
+  await expect(page.getByText('事例を取り消しました')).toBeVisible();
   expect(await readFile(path.join(examplesDirFor(led), `${id}.md`), 'utf8')).toMatch(/^status: retired$/m);
   await page.getByRole('button', { name: '元に戻す' }).click();
   await expect(page.locator(`article.example-card[data-id="${id}"]`)).toBeVisible();
@@ -262,18 +262,18 @@ test.describe('async and state edges', () => {
     await page.goto(`${origin}/#/ledger/examples`);
     await page.getByLabel('取り消し済みも表示').check();
     const card = page.locator(`article.example-card[data-id="${example.meta.id}"]`);
-    await card.getByRole('button', { name: '外す', exact: true }).click();
-    await card.getByRole('group', { name: 'この事例を外しますか' }).getByRole('button', { name: '外す', exact: true }).click();
+    await card.getByRole('button', { name: /^この事例を取り消す：/ }).click();
+    await page.getByRole('dialog', { name: 'この事例を取り消しますか' }).getByRole('button', { name: '取り消す', exact: true }).click();
     await expect(card).toHaveAttribute('data-status', 'retired');
-    // Restoring a retired card shows 外す again, not the confirmation it was left in.
+    // Restoring a retired card shows 取り消す again, and no confirmation is left open.
     let restores = 0;
     await page.route('**/api/examples/*/restore', async route => { restores++; await route.continue(); });
     await page.route('**/api/examples', async route => { if (route.request().method() === 'GET') await new Promise(r => setTimeout(r, 3000)); await route.continue(); });
     await card.getByRole('button', { name: '元に戻す' }).click();
     await expect(card).toHaveAttribute('data-status', 'active', { timeout: 1500 });
     await expect(card.getByRole('button', { name: '元に戻す' })).toHaveCount(0);
-    await expect(card.getByRole('button', { name: '外す', exact: true })).toBeVisible();
-    await expect(card.getByRole('group', { name: 'この事例を外しますか' })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: /^この事例を取り消す：/ })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'この事例を取り消しますか' })).toHaveCount(0);
     expect(restores).toBe(1);
     await expect(page.locator('.examples').getByRole('alert')).toHaveCount(0);
   });
@@ -314,9 +314,9 @@ test.describe('async and state edges', () => {
     const cards = page.locator('article.example-card');
     await expect(cards).toHaveCount(1);
     await page.route('**/api/examples', route => (route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { error: 'boom' } }) : route.continue()));
-    await cards.getByRole('button', { name: '外す', exact: true }).click();
-    await cards.getByRole('group', { name: 'この事例を外しますか' }).getByRole('button', { name: '外す', exact: true }).click();
-    await expect(page.getByText('事例を外しました')).toBeVisible();
+    await cards.getByRole('button', { name: /^この事例を取り消す：/ }).click();
+    await page.getByRole('dialog', { name: 'この事例を取り消しますか' }).getByRole('button', { name: '取り消す', exact: true }).click();
+    await expect(page.getByText('事例を取り消しました')).toBeVisible();
     await page.waitForTimeout(800);
     await expect(cards).toHaveCount(0);
   });
@@ -344,9 +344,9 @@ test.describe('async and state edges', () => {
     await page.goto(`${origin}/#/ledger/examples`);
     await page.route('**/api/examples/*/retire', route => route.fulfill({ status: 200, contentType: 'application/json', body: 'null' }));
     const card = page.locator('article.example-card');
-    await card.getByRole('button', { name: '外す', exact: true }).click();
-    await card.getByRole('group', { name: 'この事例を外しますか' }).getByRole('button', { name: '外す', exact: true }).click();
-    await expect(page.locator('.examples').getByRole('alert')).toHaveText('事例を外せませんでした（200）');
+    await card.getByRole('button', { name: /^この事例を取り消す：/ }).click();
+    await page.getByRole('dialog', { name: 'この事例を取り消しますか' }).getByRole('button', { name: '取り消す', exact: true }).click();
+    await expect(page.locator('.examples').getByRole('alert')).toHaveText('事例を取り消せませんでした（200）');
   });
 });
 
@@ -415,7 +415,7 @@ test.describe('gate round 2', () => {
     await seed({ scope: 'global', before: '全体の前。', after: '全体の後。' });
     await seed({ scope: 'medium', medium: 'エッセイ', before: '媒体の前。', after: '媒体の後。' });
     await page.goto(`${origin}/#/ledger/examples`);
-    const filter = page.getByRole('radiogroup', { name: '範囲で絞り込む' });
+    const filter = page.locator('.ledger-tools').getByRole('radiogroup', { name: '範囲', exact: true });
     await filter.getByRole('radio', { name: '媒体' }).click();
     await expect(page.locator('article.example-card')).toHaveCount(1);
     await page.getByRole('button', { name: '＋ 事例を追加' }).click();
@@ -432,7 +432,7 @@ test.describe('gate round 2', () => {
     await seed({ scope: 'global', before: '全体の前。', after: '全体の後。' });
     await seed({ scope: 'medium', medium: 'エッセイ', before: '媒体の前。', after: '媒体の後。' });
     await page.goto(`${origin}/#/ledger/examples`);
-    const filter = page.getByRole('radiogroup', { name: '範囲で絞り込む' });
+    const filter = page.locator('.ledger-tools').getByRole('radiogroup', { name: '範囲', exact: true });
     const all = filter.getByRole('radio', { name: 'すべて' });
     await expect(all).toHaveAttribute('tabindex', '0');
     expect(await filter.getByRole('radio').evaluateAll(list => list.filter(el => el.getAttribute('tabindex') === '0').length)).toBe(1);

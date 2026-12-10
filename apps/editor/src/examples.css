@@ -1,7 +1,7 @@
 /* Golden examples: the finish screen's 事例として残す bar, the Judgments tab's view switch and its Before → After cards.
    Flat 1px rules, 2px corners, no shadows; Before muted on a sunken plate, After in the burnished brass. */
 
-/* A quiet text action: underlined, muted until pointed at. Used for 事例として残す, 取り消す, 外す, 元に戻す. */
+/* A quiet text action: underlined, muted until pointed at. Used for 事例として残す, 取り消す, 元に戻す. */
 .example-link {
   border: 0;
   background: none;
@@ -19,11 +19,6 @@
 .example-link:hover:not(:disabled) {
   color: var(--ink);
   text-decoration-color: currentColor;
-}
-
-.example-link.is-strong {
-  color: var(--ink-strong);
-  font-weight: 500;
 }
 
 .example-link:disabled {
@@ -296,30 +291,11 @@
   gap: var(--space-3) var(--space-5);
 }
 
-.example-filter {
-  position: relative;
-  display: flex;
-  gap: var(--space-4);
-}
-
-.example-filter button {
-  min-height: 32px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-out);
-}
-
-.example-filter button:hover,
-.example-filter button[aria-checked="true"] {
-  color: var(--ink-strong);
-}
-
-.example-filter-indicator {
-  background: var(--accent-mark);
+/* The search and the filter take the row; adding sits at its end. */
+.examples-toolbar .ledger-tools {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
 }
 
 .examples-toolbar .example-add-trigger {
@@ -481,13 +457,6 @@
   margin-left: auto;
 }
 
-.example-confirm {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-3);
-  animation: content-in 160ms var(--ease-out) backwards;
-}
-
 /* The add form: Before and After side by side, then the reason and the scope. */
 .example-add {
   display: grid;
@@ -606,5 +575,21 @@
 
   .completion .example-save-buttons {
     margin-left: auto;
+  }
+}
+
+/* Phones: the add button and each card's quiet action are 44px targets. */
+@media (max-width: 760px) {
+  .examples-toolbar .example-add-trigger,
+  .examples-empty .example-add-trigger {
+    min-height: 44px;
+  }
+
+  .example-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
   }
 }

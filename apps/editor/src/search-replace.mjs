@@ -1,9 +1,8 @@
 const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-function excludedRanges(text, excludeCode) {
-  if (!excludeCode) return [];
+// Front matter, fenced code and inline code spans: text that is not the article's prose.
+export function codeRanges(text) {
   const ranges = [];
-  const add = pattern => { for (const match of text.matchAll(pattern)) ranges.push([match.index, match.index + match[0].length]); };
   const lines = text.split('\n');
   let offset = 0;
   let frontMatterEnd = 0;
@@ -60,7 +59,14 @@ function excludedRanges(text, excludeCode) {
     if (closeStart < 0) index = openEnd;
     else { const end = closeStart + size; ranges.push([index, end]); index = end; }
   }
-  const codeRanges = ranges.slice();
+  return ranges;
+}
+
+function excludedRanges(text, excludeCode) {
+  if (!excludeCode) return [];
+  const codeOnly = codeRanges(text);
+  const ranges = codeOnly.slice();
+  const add = pattern => { for (const match of text.matchAll(pattern)) ranges.push([match.index, match.index + match[0].length]); };
   for (const match of text.matchAll(/!?\[([^\]\n]*)\]\(([^)\n]*)\)/g)) {
     const start = match.index + match[0].indexOf('](') + 2;
     ranges.push([start, start + match[2].length]);
@@ -71,7 +77,7 @@ function excludedRanges(text, excludeCode) {
   }
   add(/<https?:\/\/[^>\s]+>/gi);
   add(/https?:\/\/[^\s<>()\[\]{}]+/gi);
-  const outsideCode = (start, end) => !codeRanges.some(([a, b]) => start < b && end > a);
+  const outsideCode = (start, end) => !codeOnly.some(([a, b]) => start < b && end > a);
   const addOutsideCode = pattern => {
     for (const match of text.matchAll(pattern)) {
       const start = match.index, end = start + match[0].length;

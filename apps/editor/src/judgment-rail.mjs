@@ -34,3 +34,14 @@ export function railStatus(decisionId, { waiting, proposals }) {
   const numbers = citedPositions(proposals, decisionId);
   return numbers.length ? { kind: 'applied', numbers } : { kind: 'idle', numbers: [] };
 }
+
+/** A short excerpt of an example as plain prose: Markdown's block marks (headings, list bullets and numbers, quotes) and
+    inline emphasis and code marks are dropped, lines are joined, and past `max` characters it ends with an ellipsis. */
+export function plainExcerpt(text, max = 36) {
+  const one = String(text ?? '').split('\n')
+    .map(line => line.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s?)+/, ''))
+    .join(' ')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max)}…` : one;
+}

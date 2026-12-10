@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { typing } from './slash-find';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { CloseIcon } from './close-icon';
 import './dashboard.css';
 import ActivityLog from './activity-log';
@@ -32,7 +33,6 @@ const SORT_KEY = 'bragi.drafts.sort';
 const savedSort = (): SortKey => { try { return localStorage.getItem(SORT_KEY) === 'name' ? 'name' : 'updated'; } catch { return 'updated'; } };
 // Below this many drafts the whole list fits in a glance, and search, folders and sort would only be furniture.
 const TOOLBAR_MIN = 8;
-const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 // The server's stage names and the default author come in Japanese; they read in the writer's language unless the settings changed them.
 const STAGE_KEYS = ['writing', 'awaiting-decision', 'awaiting-confirm', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'];
 const DEFAULT_AUTHOR = ja['dash.author'];
@@ -58,6 +58,18 @@ const SECTION: Record<QueueId, { cms: string; plain: string }> = {
   published: { cms: 'published', plain: 'published' }, archived: { cms: 'archived', plain: 'archived' },
 };
 
+// A row menu opens on its first item; the arrows, Home and End move through its items, wrapping at the ends.
+const focusFirstItem = (menu: HTMLDivElement | null) => { menu?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus(); };
+const menuKeys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')];
+  if (!items.length) return;
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const next = e.key === 'ArrowDown' ? (at + 1) % items.length : e.key === 'ArrowUp' ? (at - 1 + items.length) % items.length : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : -1;
+  if (next < 0) return;
+  e.preventDefault();
+  items[next].focus();
+};
+
 // The list draws one view at a time, the one the sidebar picked: a queue (the author's turn, agents and CI, the rest, published,
 // put away) or all of the live ones under small headings. It stays mounted while another view or an article is on screen, so each
 // view keeps its own search, its pages and (in main.tsx) its scroll; `view` is null while it is hidden behind another view.
@@ -76,6 +88,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const [actionError, setActionError] = useState('');
   const [renaming, setRenaming] = useState<Draft | null>(null);
   const [openMenuSlug, setOpenMenuSlug] = useState<string | null>(null);
+  // The ⋯ that opened the row menu, so Escape can hand focus back to it.
+  const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [hint, setHint] = useState(!hintDismissed());
   // The folder and the order are one choice for the whole list; the search words belong to each view.
@@ -95,12 +109,14 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     if (patch.sort) try { localStorage.setItem(SORT_KEY, patch.sort); } catch { /* the order resets next time */ }
   };
   // `/` finds, as in most lists; it never steals a key from a field the writer is typing in, nor reaches under a dialog.
-  // From a view with no search (the candidates, the ledger, Settings) it opens the All view and finds there.
+  // From a view with no search (the candidates, Settings) it opens the All view and finds there; the ledger is never left for it.
   const findOnShow = useRef(false);
   useEffect(() => {
     if (editor) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      // A view with its own search (the ledger's two tabs) has already taken the key.
+      if (e.key !== '/' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      if (view === null && (document.querySelector('main.ledger') || [...document.querySelectorAll('[role="search"] input')].some(input => input.getClientRects().length > 0))) return;
       if (view !== null) { if (!findRef.current) return; e.preventDefault(); findRef.current.focus(); return; }
       if (!onFindAll) return;
       e.preventDefault();
@@ -174,7 +190,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       const target = e.target as HTMLElement | null;
       if (!target?.closest('.q-row-menu')) setOpenMenuSlug(null);
     };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenMenuSlug(null); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpenMenuSlug(null); menuTrigger.current?.focus(); } };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKey); };
@@ -281,8 +297,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       {resumable && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={open(href)}>{t('dash.row.resume')}</a>}
       <button type="button" className={`q-archive${menuArchive ? ' is-row-inline' : ''}`} disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
       {(canManage || menuArchive) && <div className={`row-menu q-row-menu${canManage ? '' : ' is-phone-only'}`}>
-        <button type="button" className="row-menu-trigger q-row-menu-trigger" disabled={busy} aria-label={t('draft.rowActions', { title: d.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setOpenMenuSlug(menuOpen ? null : d.slug)}>⋯</button>
-        {menuOpen && <div className="row-menu-list" role="menu">
+        <button type="button" className="row-menu-trigger q-row-menu-trigger" disabled={busy} aria-label={t('draft.rowActions', { title: d.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={e => { menuTrigger.current = e.currentTarget; setOpenMenuSlug(menuOpen ? null : d.slug); }}>⋯</button>
+        {menuOpen && <div className="row-menu-list" role="menu" aria-label={t('draft.rowActions', { title: d.title })} ref={focusFirstItem} onKeyDown={menuKeys}>
           {canManage && <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); setActionError(''); setLifecycleNotice(''); setRenaming(d); }}>{t('draft.rename.action')}</button>}
           {canManage && <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); void duplicateRow(d); }}>{t('draft.duplicate.action')}</button>}
           {menuArchive && <button type="button" role="menuitem" className="q-menu-archive" aria-label={t('dash.archiveAria', { title: d.title })} onClick={() => { setOpenMenuSlug(null); void setArchived([d.slug], true, t('dash.quoteTitle', { title: d.title })); }}>{t('dash.archive')}</button>}
@@ -326,7 +342,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       <input ref={findRef} type="search" value={text} placeholder={t('dash.find.placeholder')} aria-keyshortcuts="/" autoComplete="off" spellCheck={false}
         onChange={e => narrow({ text: e.target.value })}
         onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); if (text) narrow({ text: '' }); else e.currentTarget.blur(); } }} />
-      {!text && <kbd className="dash-find-key" aria-hidden="true">/</kbd>}
+      {text ? <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { narrow({ text: '' }); findRef.current?.focus(); }}><CloseIcon /></button>
+        : <kbd className="dash-find-key" aria-hidden="true">/</kbd>}
     </label>
     {folders.length >= 2 && <label className="dash-folder">
       <span className="sr-only">{t('dash.find.folder')}</span>

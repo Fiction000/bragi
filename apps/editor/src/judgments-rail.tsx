@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react
 import { t } from './i18n';
 import { numberOf } from './review-card';
 import { ThreeStrings } from './brand-mark';
-import { railStatus, type RailProposal } from './judgment-rail.mjs';
+import { CloseIcon } from './close-icon';
+import { plainExcerpt, railStatus, type RailProposal } from './judgment-rail.mjs';
 import './judgments-rail.css';
 
 export type ActiveJudgment = { id: string; scope: string; statement: string };
@@ -100,7 +101,6 @@ function LedgerLink({ onLedger }: { onLedger?: () => void }) {
 }
 
 const SHOWN_EXAMPLES = 4;
-const clip = (text: string, max = 36) => { const one = text.replace(/\s+/g, ' ').trim(); return one.length > max ? `${one.slice(0, max)}…` : one; };
 
 // The golden examples the agent is handed for this article, under the decisions: a few short Before → After lines, each a
 // way into the Judgments tab's examples view.
@@ -112,9 +112,9 @@ function Examples({ examples, onExamples }: { examples: ActiveExample[]; onExamp
     <h3 className="judgments-sub">{t('rail.examples')}<span className="judgments-count figures">{examples.length}</span></h3>
     <ul className="judgments-example-list">{examples.slice(0, SHOWN_EXAMPLES).map(e => <li key={e.id} data-example-id={e.id}>
       <a href="/#/ledger/examples" onClick={open} title={`${e.before} → ${e.after}`}>
-        {e.before ? <del>{clip(e.before)}</del> : <span className="judgments-example-tag">{t('example.added')}</span>}
+        {e.before ? <del>{plainExcerpt(e.before)}</del> : <span className="judgments-example-tag">{t('example.added')}</span>}
         <span className="judgments-example-arrow" aria-hidden="true">→</span>
-        {e.after ? <ins>{clip(e.after)}</ins> : <span className="judgments-example-tag">{t('example.removed')}</span>}
+        {e.after ? <ins>{plainExcerpt(e.after)}</ins> : <span className="judgments-example-tag">{t('example.removed')}</span>}
       </a></li>)}</ul>
     {more > 0 && <p className="judgments-example-more">{t('rail.examplesMore', { n: more })}</p>}
   </section>;
@@ -148,22 +148,27 @@ const CollapseIcon = () => <svg width="14" height="14" viewBox="0 0 14 14" aria-
 export function JudgmentsChip({ items, examples = [], state, onLedger, onExamples, linked, onLink }: Shared) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
+  const chip = useRef<HTMLButtonElement>(null);
   const any = items.length + examples.length;
+  const { ref: pop, more, measure } = useMoreBelow([open, items.length, examples.length]);
+  // Closed with × or Escape, focus goes back to the chip; a press elsewhere leaves it where it went.
+  const close = useCallback(() => { setOpen(false); chip.current?.focus(); }, []);
   useEffect(() => {
     if (!open) return;
     const away = (event: Event) => { if (!box.current?.contains(event.target as Node)) setOpen(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
     document.addEventListener('pointerdown', away); document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', escape); };
-  }, [open]);
+  }, [open, close]);
   useEffect(() => { if (!any) setOpen(false); }, [any]);
   useEffect(() => { if (!open) onLink?.(null); }, [open, onLink]);
   if (!any) return null;
   // The chip counts decisions as before; an article with examples but no decisions names the examples instead.
   const label = items.length ? t('rail.chip', { n: items.length }) : t('rail.chipExamples', { n: examples.length });
   return <span className="judgments-chip-box" ref={box}>
-    <button type="button" className="judgments-chip" data-testid="judgments-chip" data-count={items.length || examples.length} aria-expanded={open} aria-label={items.length ? t('rail.chipAria', { n: items.length }) : label} onClick={() => setOpen(value => !value)}><ThreeStrings height={12} /><span className="judgments-chip-label">{label}</span></button>
-    {open && <section className="judgments-pop" data-testid="judgments-pop" aria-label={t('rail.aria')}>
+    <button type="button" ref={chip} className="judgments-chip" data-testid="judgments-chip" data-count={items.length || examples.length} aria-expanded={open} aria-label={items.length ? t('rail.chipAria', { n: items.length }) : label} onClick={() => setOpen(value => !value)}><ThreeStrings height={12} /><span className="judgments-chip-label">{label}</span></button>
+    {open && <section className={`judgments-pop${more ? ' has-more' : ''}`} data-testid="judgments-pop" aria-label={t('rail.aria')} ref={pop} onScroll={measure}>
+      <button type="button" className="judgments-pop-close" aria-label={t('action.close')} onClick={close}><CloseIcon /></button>
       {items.length > 0 && <>
         <h2 className="judgments-head"><ThreeStrings height={14} />{t('rail.title')}<span className="judgments-count figures">{items.length}</span></h2>
         <Rows items={items} state={state} linked={linked} onLink={onLink} />

@@ -273,7 +273,7 @@
   text-align: center;
   color: var(--ink-muted);
   font: var(--text-base)/1 var(--font-sans);
-  opacity: 0.4;
+  opacity: 0.8;
   transition: opacity var(--dur-fast) var(--ease-out), translate var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
@@ -446,10 +446,17 @@
   .q-row .q-archive {
     opacity: 0;
   }
+}
 
+/* With a mouse on a wide screen the row's ⋯ waits faintly until the row is pointed at; on a phone or a touch screen it is
+   always there in full muted ink (4.5:1 on paper by day and by night). */
+@media (hover: hover) and (pointer: fine) and (min-width: 761px) {
   .q-row .q-row-menu-trigger {
     opacity: 0.45;
   }
+}
+
+@media (hover: hover) {
 
   .q-row:hover .q-archive,
   .q-row:focus-within .q-archive,
@@ -575,8 +582,8 @@
   width: 100%;
 }
 
-.decision-table .col-scope { width: 172px; }
-.decision-table .col-kind { width: 72px; }
+.decision-table .col-scope { width: 156px; }
+.decision-table .col-kind { width: 96px; }
 .decision-table .col-date { width: 100px; }
 .decision-table .col-source { width: 112px; }
 .decision-table .col-action { width: 72px; }
@@ -595,6 +602,13 @@
 
 .decision-table .cell-kind {
   overflow-wrap: anywhere;
+}
+
+/* A kind is one word: 事実の方針 never leaves 針 alone on a second line. */
+@media (min-width: 1000px) {
+  .decision-table .cell-kind {
+    white-space: nowrap;
+  }
 }
 
 .dash .ledger-body {
@@ -738,41 +752,25 @@
 
 .ledger-filter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1) var(--space-2);
+  max-width: 100%;
+  min-width: 0;
 }
 
+/* The label is a word, never a column of letters: it keeps its line, and the track beside it wraps instead. */
 .ledger-filter-label {
-  margin-right: var(--space-2);
+  flex: none;
   color: var(--ink-muted);
   font: var(--text-xs)/1.5 var(--font-sans);
+  white-space: nowrap;
 }
 
 .ledger-filter button {
-  min-height: 32px;
+  min-height: 30px;
   padding: 0 var(--space-3);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--ink-muted);
   font: var(--text-sm)/1 var(--font-sans);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
-}
-
-.ledger-filter button:hover {
-  color: var(--ink);
-}
-
-.ledger-filter button[aria-checked="true"] {
-  border-color: var(--border-strong);
-  color: var(--ink-strong);
-}
-
-.ledger-filter button:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 0;
 }
 
 .ledger-find-count {
@@ -1022,8 +1020,9 @@
   }
 
   .ledger-find-clear {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
+    right: 0;
   }
 
   .ledger-filter button {
@@ -1034,18 +1033,17 @@
     min-height: 44px;
   }
 
+  /* The bar above names the page, so the header is one row: the count, then 取り消し済みも表示 at its end, over the rule. */
   .dash.ledger header {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    border: 0;
+    gap: 0 var(--space-4);
+    margin: 0;
     padding: 0;
-    margin: 0;
-  }
-
-  .dash.ledger header h1 {
-    margin: 0;
+    border: 0;
+    border-bottom: 1px solid var(--border-strong);
   }
 
   .ledger-head-side {
@@ -1057,11 +1055,9 @@
   }
 
   .dash .ledger-toggle {
-    flex-basis: 100%;
+    display: inline-flex;
     min-height: 44px;
-    margin: var(--space-1) 0 0;
-    padding-bottom: var(--space-1);
-    border-bottom: 1px solid var(--border-strong);
+    margin: 0 0 0 auto;
   }
 
   .dash .ledger-toggle input {
@@ -1078,13 +1074,24 @@
     display: none;
   }
 
+  /* Each row is a block: 範囲 · 種類 run on as one line of text (wrapping together, never side by side), beside a float that
+     keeps the corner free for the action, which sits there on its own. */
   .decision-table tr {
-    display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
-    column-gap: 0;
-    align-items: start;
+    display: block;
+    position: relative;
     padding: var(--space-3) 0;
     border-bottom: 1px solid var(--border);
+  }
+
+  .decision-table tr::before {
+    content: '';
+    float: right;
+    width: 76px;
+    height: 30px;
+  }
+
+  .decision-table tr[data-status="retired"]::before {
+    width: 168px;
   }
 
   .decision-table td {
@@ -1095,20 +1102,10 @@
 
   .decision-table .cell-scope,
   .decision-table .cell-kind {
-    display: block;
-    width: auto;
+    display: inline;
     color: var(--ink-muted);
     font-size: var(--text-xs);
     line-height: 1.5;
-    grid-row: 1;
-  }
-
-  .decision-table .cell-scope {
-    grid-column: 1;
-  }
-
-  .decision-table .cell-kind {
-    grid-column: 2;
   }
 
   .decision-table .cell-kind::before {
@@ -1116,29 +1113,24 @@
   }
 
   .decision-table .cell-action {
-    grid-column: 4;
-    grid-row: 1;
+    position: absolute;
+    top: calc(var(--space-3) - 7px);
+    right: 0;
     text-align: right;
-    margin-top: -7px;
   }
 
   .decision-table .ledger-body {
-    grid-column: 1 / -1;
-    grid-row: 2;
+    clear: both;
     margin-top: var(--space-2);
     max-width: none;
   }
 
   .decision-table .cell-source {
-    grid-column: 1 / -1;
-    grid-row: 3;
     width: auto;
     margin-top: var(--space-2);
   }
 
   .decision-table .cell-date {
-    grid-column: 1 / -1;
-    grid-row: 4;
     color: var(--ink-muted);
     font-size: var(--text-xs);
     line-height: 1.5;
@@ -1288,6 +1280,13 @@
 
 .decision-table tbody tr:hover > td {
   background: var(--surface);
+}
+
+/* A phone's row is not a row of cells: one wash would show as patches between them, and a touch screen has no hover. */
+@media (max-width: 760px), (hover: none) {
+  .decision-table tbody tr:hover > td {
+    background: none;
+  }
 }
 
 .decision-table tr.is-leaving {
@@ -1968,7 +1967,10 @@
     padding: var(--space-4) var(--space-4) var(--space-6);
   }
 
-  .shell-main .dash:not(.cand-view, .ledger, .settings) .dash-view-title {
+  .shell-main .dash .dash-view-title,
+  .shell-main .dash.ledger > header h1,
+  .shell-main .dash.settings > h1,
+  .shell-main .dash h1.cand-title {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2091,4 +2093,41 @@
 
 .dash-skipped-list code {
   font: var(--text-xs)/1.6 var(--font-mono);
+}
+
+/* Phones: every control the thumb presses is at least 44px. Where a row should stay slim, the control's box reaches past
+   its line with a negative margin, so the row keeps its rhythm. */
+@media (max-width: 760px) {
+  .dash .dash-seg button {
+    min-height: 44px;
+    margin: -3px 0;
+  }
+
+  .dash-skipped summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .q-title a.open {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin: -9px 0;
+  }
+
+  .q-meta a.badge {
+    min-height: 44px;
+    margin: -13px 0;
+  }
+
+  .ledger-source a.source-name {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .ledger-filter button {
+    min-height: 44px;
+  }
 }

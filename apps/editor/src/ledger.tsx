@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { CloseIcon } from './close-icon';
 import ConfirmDialog from './confirm-dialog';
 import './dashboard.css';
@@ -10,6 +10,7 @@ import { afterProposalWrites } from './proposal-writes';
 import { useSlidingIndicator } from './view-transition';
 import { roving } from './roving';
 import { ExamplesView, type Example } from './examples';
+import { useSlashFind } from './slash-find';
 
 type Meta = { id: string; scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null; kind: string; status: 'active' | 'retired'; decided_by: string; decided_at: string; source: string; check: { type: string }; retired_at?: string };
 type Decision = { meta: Meta; body: string; file: string };
@@ -47,13 +48,26 @@ type ScopeFilter = 'all' | Meta['scope'];
 const SCOPE_ORDER: Meta['scope'][] = ['global', 'medium', 'draft'];
 const KIND_ORDER = ['phrasing', 'structure', 'fact', 'fact-policy', 'tag-policy'];
 
-/** One row of choices for the ledger's filter bar: a radiogroup that is one tab stop (arrow keys choose). */
-function FilterGroup<T extends string>({ label, options, value, onChange }: { label: string; options: [T, string][]; value: T; onChange: (v: T) => void }) {
+/** One row of choices for a filter bar on either ledger tab: a radiogroup that is one tab stop (arrow keys choose). The
+    static label stands apart; the choices sit on one sunken track, the chosen one a paper tile. */
+export function FilterGroup<T extends string>({ label, options, value, onChange }: { label: string; options: [T, string][]; value: T; onChange: (v: T) => void }) {
   const keys = roving(options.map(([v]) => v), value, onChange);
   return <div className="ledger-filter" role="radiogroup" aria-label={label} onKeyDown={keys.onKeyDown}>
     <span className="ledger-filter-label" aria-hidden="true">{label}</span>
-    {options.map(([v, text]) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={keys.tabIndex(v)} onClick={() => onChange(v)}>{text}</button>)}
+    <span className="seg-track">{options.map(([v, text]) => <button key={v} type="button" role="radio" aria-checked={value === v} tabIndex={keys.tabIndex(v)} onClick={() => onChange(v)}>{text}</button>)}</span>
   </div>;
+}
+
+/** The search box of either ledger tab, with its own clear button; `/` comes here. */
+export function FindBox({ inputRef, value, onChange, label, placeholder }: { inputRef: RefObject<HTMLInputElement | null>; value: string; onChange: (v: string) => void; label: string; placeholder: string }) {
+  useSlashFind(inputRef);
+  return <label className="dash-find ledger-find">
+    <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
+    <span className="sr-only">{label}</span>
+    <input ref={inputRef} type="search" value={value} placeholder={placeholder} autoComplete="off" spellCheck={false}
+      onChange={e => onChange(e.target.value)} onKeyDown={e => { if (e.key === 'Escape' && value) { e.preventDefault(); onChange(''); } }} />
+    {value && <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { onChange(''); inputRef.current?.focus(); }}><CloseIcon /></button>}
+  </label>;
 }
 
 export type LedgerView = 'rules' | 'examples';
@@ -146,8 +160,8 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
     }
   }
 
-  if (!ledger && failure) return <main className="dash"><h1>{t('ledger.title')}</h1><LoadError what={t('ledger.what')} failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
-  if (!ledger) return <main className="dash" aria-busy="true"><h1>{t('ledger.title')}</h1><Loading /></main>;
+  if (!ledger && failure) return <main className="dash ledger"><header><h1>{t('ledger.title')}</h1></header><LoadError what={t('ledger.what')} failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
+  if (!ledger) return <main className="dash ledger" aria-busy="true"><header><h1>{t('ledger.title')}</h1></header><Loading /></main>;
   const listed = ledger.decisions.filter(d => showRetired || d.meta.status === 'active');
   // The filters offer only what the listed decisions hold; one no longer offered falls back to all.
   const scopes = SCOPE_ORDER.filter(sc => listed.some(d => d.meta.scope === sc));
@@ -172,13 +186,7 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
     {error && <p role="alert" className="dash-error">{error}</p>}
     {failure && <LoadError what={t('ledger.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} />}
     {listed.length > 1 && <div className="ledger-tools" role="search">
-      <label className="dash-find ledger-find">
-        <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
-        <span className="sr-only">{t('ledger.find.label')}</span>
-        <input ref={findRef} type="search" value={find} placeholder={t('ledger.find.placeholder')} autoComplete="off" spellCheck={false}
-          onChange={e => setFind(e.target.value)} onKeyDown={e => { if (e.key === 'Escape' && find) { e.preventDefault(); setFind(''); } }} />
-        {find && <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { setFind(''); findRef.current?.focus(); }}><CloseIcon /></button>}
-      </label>
+      <FindBox inputRef={findRef} value={find} onChange={setFind} label={t('ledger.find.label')} placeholder={t('ledger.find.placeholder')} />
       {scopes.length > 1 && <FilterGroup<ScopeFilter> label={t('col.scope')} value={scopeOn} onChange={setScopeFilter} options={[['all', t('ledger.filter.all')], ...scopes.map(sc => [sc, t(`scope.${sc}`)] as [ScopeFilter, string])]} />}
       {kinds.length > 1 && <FilterGroup<string> label={t('col.kind')} value={kindOn} onChange={setKindFilter} options={[['all', t('ledger.filter.all')], ...kinds.map(k => [k, kindLabel(k)] as [string, string])]} />}
       {narrowed && <p className="ledger-find-count figures" role="status">{t('ledger.find.count', { n: shown.length, total: listed.length })}</p>}

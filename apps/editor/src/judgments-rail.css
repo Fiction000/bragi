@@ -151,7 +151,7 @@ button.judgments-statement:focus-visible {
 }
 
 .judgments-rail > .judgments-examples:first-child,
-.judgments-pop > .judgments-examples:first-child {
+.judgments-pop > .judgments-pop-close + .judgments-examples {
   padding-top: 0;
   border-top: 0;
 }
@@ -263,6 +263,86 @@ button.judgments-statement:focus-visible {
   border-radius: var(--radius-sm);
   background: var(--surface);
   box-shadow: var(--shadow-md);
+}
+
+/* The list's own close button: it rides at the top right while the list scrolls, over the first line's free end. */
+.judgments-pop-close {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: none;
+  align-self: flex-end;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 0 calc(-28px - var(--space-3));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.judgments-pop-close:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.judgments-pop-close:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+.judgments-pop > .judgments-pop-close + * {
+  padding-right: 36px;
+}
+
+/* The title row is as tall as the close button, so its rule runs the card's full width under the × as well. */
+.judgments-pop .judgments-head {
+  align-items: center;
+  min-height: 29px;
+  border-bottom: 1px solid var(--border);
+}
+
+.judgments-pop .judgments-list li:first-child {
+  border-top: 0;
+}
+
+/* More of the list lies below: its foot fades into the card, which stays opaque, so the article never shows through. */
+.judgments-pop.has-more::after {
+  content: '';
+  position: sticky;
+  bottom: calc(-1 * var(--space-4));
+  flex: none;
+  height: 40px;
+  margin: calc(-40px - var(--space-3)) calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
+  background: linear-gradient(to bottom, transparent, var(--surface));
+  pointer-events: none;
+}
+
+@media (max-width: 760px) {
+  .judgments-pop-close {
+    width: 44px;
+    height: 44px;
+    margin-bottom: calc(-44px - var(--space-3));
+  }
+
+  .judgments-pop > .judgments-pop-close + * {
+    padding-right: 52px;
+  }
+
+  .judgments-pop .judgments-head {
+    min-height: 45px;
+  }
+
+  /* The list's links are thumb targets too: each example and the way to the ledger is a 44px row. */
+  .judgments-pop :is(.judgments-examples a, .judgments-ledger) {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 560px) {

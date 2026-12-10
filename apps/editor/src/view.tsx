@@ -47,10 +47,12 @@ import { backupKey, takeBackup } from './local-backup.mjs';
 import { cancelAgentRun, startAgentRun } from './agent-run';
 import ConfirmDialog from './confirm-dialog';
 import { copyTextToClipboard } from './clipboard';
-import { findPlaceholders } from './placeholders.mjs';
+import { findPlaceholders, placeholderItems } from './placeholders.mjs';
 import { useFocusTrap } from './focus-trap';
 import { getJson, failureOf, loadFailure, Loading, LoadError, type LoadFailure } from './load-state';
 
+// What the first-use tip must never cover (see its placement in the editor).
+const TIP_OBSTACLES = '.editor-shell, .ProseMirror, .judgments-rail, .notes-layer .note, .review-cluster, .ask-card, .diff-legend-popover, .judgments-pop, .mobile-editor-menu, .save-notice';
 type Note = { id: string; anchor: { blockIndex: number; text: string }; body: string };
 type State = { markdown: string; notes: Note[] };
 type Target = { id: string; title: string; medium: string; version: string; finished: boolean };
@@ -525,28 +527,26 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const tipRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (!tipShown || !editor) return;
-    // A corner is free when everything under it is page frame: a box narrower and shorter than most of the window is
-    // content (the text, the rail, a margin note) and the tip would cover it.
-    const free = (left: number) => {
-      const height = tipRef.current?.offsetHeight || 120, top = innerHeight - 16 - height;
-      for (const fx of [0, 0.5, 1]) for (const fy of [0, 0.5, 1]) {
-        const x = left + fx * 240, y = top + fy * height;
-        const hit = document.elementsFromPoint(Math.min(x, innerWidth - 1), Math.min(y, innerHeight - 1)).find(el => !tipRef.current?.contains(el));
-        if (!hit || hit === document.documentElement || hit === document.body) continue;
-        const box = hit.getBoundingClientRect();
-        if (box.width < innerWidth * 0.6 || box.height < innerHeight * 0.6) return false;
-      }
-      return true;
-    };
+    // The tip takes a bottom corner whose 240px column is clear, with 8px to spare, of everything a writer reads or presses
+    // beside the text: the text column, the rail, every margin note and review card, and an open card or popover. Measured
+    // from their boxes on each frame something moves; with neither corner clear, the tip waits.
     const place = () => {
       if (editor.view.dom.getBoundingClientRect().width === 0) return setTipSide(null);
-      setTipSide(free(innerWidth - 256) ? 'right' : free(16) ? 'left' : null);
+      const height = tipRef.current?.offsetHeight || 120, top = innerHeight - 16 - height, bottom = innerHeight - 16;
+      const boxes = [...document.querySelectorAll(TIP_OBSTACLES)].map(el => el.getBoundingClientRect()).filter(box => box.width > 0 && box.height > 0);
+      const clear = (left: number) => left >= 0 && left + 240 <= innerWidth
+        && boxes.every(box => box.right <= left - 8 || box.left >= left + 248 || box.bottom <= top - 8 || box.top >= bottom);
+      setTipSide(clear(innerWidth - 256) ? 'right' : clear(16) ? 'left' : null);
     };
+    let frame = 0;
+    const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
     place();
-    // Panels open and the text grows without a resize; a cheap look twice a second follows them.
-    const every = setInterval(place, 500);
-    addEventListener('resize', place);
-    return () => { clearInterval(every); removeEventListener('resize', place); };
+    // Panels open, notes move and the text grows without a resize: any change under the app is looked at on the next frame.
+    const observer = new MutationObserver(soon);
+    observer.observe(editor.view.dom.closest('.app') ?? document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    addEventListener('resize', soon);
+    addEventListener('scroll', soon, { capture: true, passive: true });
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); removeEventListener('resize', soon); removeEventListener('scroll', soon, { capture: true }); };
   }, [tipShown, editor]);
   useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, wideReview, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, wideReview, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
@@ -1932,12 +1932,12 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   } : null;
   const askFinish = () => { if (!finishBlocked) { setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setFinishAsk(true); } };
   return <div className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back />{backLink}<span className="masthead-divider" aria-hidden="true" /><button className={`doc-title${targets.length > 1 ? ' has-versions' : ''}`} aria-haspopup="dialog" aria-label={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}><span className="doc-title-text">{target.title}</span></button><span className="doc-medium">{mediumLabel(target.medium)}</span>{model.finish !== 'finished' && !sourceSession && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && !sourceSession && <span className="protected-notice"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</span>}<div className="masthead-right"><span role="status" data-save-state={model.save} key={`save-${savePulse}`} className={`save-state ${model.save}${savePulse ? ' is-confirmed' : ''}`} title={t('save.shortcut')}>{statusText(model.save)}</span>{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}{model.finish !== 'finished' && <button type="button" className="source-toggle" data-testid="source-toggle" disabled={sourceBlocked} aria-pressed={Boolean(sourceSession)} title={t(sourceSession ? 'source.back' : 'source.open')} onClick={() => { if (sourceSession) exitSource(); else void openSource(); }}>{t(sourceSession ? 'source.back' : 'source.openShort')}</button>}<button type="button" ref={menuTriggerRef} className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-haspopup="menu" aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" aria-haspopup="dialog" disabled={finishBlocked} onClick={askFinish}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: mediumLabel(target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} sourceDisabled={sourceBlocked} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back />{backLink}<span className="masthead-divider" aria-hidden="true" /><button className={`doc-title${targets.length > 1 ? ' has-versions' : ''}`} aria-haspopup="dialog" aria-label={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}><span className="doc-title-text">{target.title}</span></button><span className="doc-medium">{mediumLabel(target.medium)}</span>{model.finish !== 'finished' && !sourceSession && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && !sourceSession && <span className="protected-notice" title={t('protected.notice', { n: protectedCount })}><ProtectedLock /><span className="protected-notice-text">{t('protected.notice', { n: protectedCount })}</span></span>}<div className="masthead-right"><span role="status" data-save-state={model.save} key={`save-${savePulse}`} className={`save-state ${model.save}${savePulse ? ' is-confirmed' : ''}`} title={t('save.shortcut')}>{statusText(model.save)}</span>{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}{model.finish !== 'finished' && <button type="button" className="source-toggle" data-testid="source-toggle" disabled={sourceBlocked} aria-pressed={Boolean(sourceSession)} title={t(sourceSession ? 'source.back' : 'source.open')} onClick={() => { if (sourceSession) exitSource(); else void openSource(); }}>{t(sourceSession ? 'source.back' : 'source.openShort')}</button>}<button type="button" ref={menuTriggerRef} className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-haspopup="menu" aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" aria-haspopup="dialog" disabled={finishBlocked} onClick={askFinish}>{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu version={t('doc.version', { medium: mediumLabel(target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} sourceDisabled={sourceBlocked} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)}
       onDismiss={refocus => { setSheet('none'); setExpanded(false); if (refocus) menuTriggerRef.current?.focus(); }}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onToggleSource={() => { setSheet('none'); setExpanded(false); if (sourceSession) exitSource(); else void openSource(); }}
       onHeadings={() => { openHeadings(); }}
-      onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(!window.matchMedia('(max-width: 760px)').matches); }}
+      onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; setSheet('search'); setExpanded(true); }}
       onReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); startReviewAtCaret(); }}
       onSuggestions={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('suggestions'); setExpanded(false); }}
       onAsk={askEnabled ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void openAsk('article'); } : undefined}
@@ -2048,7 +2048,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const rebased = createSourceSession(frontRef.current, markdown, pendingFrontRef.current); sourceSessionRef.current = rebased; setSourceSession(rebased); } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
-    {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><DialogSection className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><h2>{t('switcher.title')}</h2>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll('button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: mediumLabel(item.medium), version: item.version })}</small></button>)}</DialogSection></div>}
+    {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><DialogSection className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><header className="switcher-head"><h2>{t('switcher.title')}</h2><button type="button" className="switcher-close" aria-label={t('action.close')} onClick={() => setSwitcher(false)}><CloseIcon /></button></header>{targets.map((item, i) => <button key={item.id} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>(':scope > button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{t('doc.version', { medium: mediumLabel(item.medium), version: item.version })}</small></button>)}</DialogSection></div>}
     {renameOpen && plainDraft && <RenameDraftDialog
       slug={plainDraft.slug}
       currentFilename={plainDraft.filename}
@@ -2085,7 +2085,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       {(finishRisks.placeholders.length > 0 || finishRisks.pending > 0 || finishRisks.review > 0) && <div className="finish-confirm-risks" role="alert">
         <strong>{t('finish.ask.risks')}</strong>
         <ul>
-          {finishRisks.placeholders.length > 0 && <li data-risk="placeholders">{t('finish.ask.placeholders', { n: finishRisks.placeholders.length, items: finishRisks.placeholders.slice(0, 3).join(' / ') })}</li>}
+          {finishRisks.placeholders.length > 0 && <li data-risk="placeholders">{t('finish.ask.placeholders', { n: finishRisks.placeholders.length, items: placeholderItems(finishRisks.placeholders, n => t('finish.ask.placeholdersMore', { n })) })}</li>}
           {finishRisks.pending > 0 && <li data-risk="pending">{t('finish.ask.pending', { n: finishRisks.pending })}</li>}
           {finishRisks.review > 0 && <li data-risk="review">{t('finish.ask.review', { n: finishRisks.review })}</li>}
         </ul>

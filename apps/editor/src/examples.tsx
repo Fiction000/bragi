@@ -7,7 +7,8 @@ import { t } from './i18n';
 import { Fold } from './fold';
 import { useSlidingIndicator } from './view-transition';
 import { roving } from './roving';
-import { scopeLabel } from './ledger';
+import { FilterGroup, FindBox, scopeLabel } from './ledger';
+import ConfirmDialog from './confirm-dialog';
 import { mediumLabel } from './display-names';
 import './examples.css';
 
@@ -134,7 +135,6 @@ export function SaveAsExample({ before, after, target }: { before: string; after
 
 /** One example as a letterpress card: Before on a quiet sunken plate, After in the brass, the reason under it, then where it applies. */
 function ExampleCard({ e, titles, busy, onRetire, onRestore }: { e: Example; titles?: Record<string, string>; busy: boolean; onRetire: () => void; onRestore: () => void }) {
-  const [asking, setAsking] = useState(false);
   // Where it came from, unless the scope already names that article.
   const title = e.scope === 'draft' ? null : e.source_title;
   const span = e.before && e.after ? changedSpan(e.before, e.after) : null;
@@ -153,15 +153,13 @@ function ExampleCard({ e, titles, busy, onRetire, onRestore }: { e: Example; tit
       <span className="example-meta-date figures">{e.status === 'retired' ? t('example.retiredOn', { date: e.retired_at ?? '' }) : e.decided_at}</span>
       <span className="example-meta-actions">{e.status === 'retired'
         ? <button type="button" className="example-link" disabled={busy} onClick={onRestore}>{t('action.undo')}</button>
-        : asking ? <span className="example-confirm" role="group" aria-label={t('example.retireAsk')}><span>{t('example.retireAsk')}</span>
-          <button type="button" className="example-link" disabled={busy} onClick={() => setAsking(false)}>{t('example.cancel')}</button>
-          <button type="button" className="example-link is-strong" disabled={busy} onClick={() => { setAsking(false); onRetire(); }}>{t('example.retire')}</button></span>
-        : <button type="button" className="example-link" disabled={busy} onClick={() => setAsking(true)}>{t('example.retire')}</button>}</span>
+        : <button type="button" className="example-link" disabled={busy} aria-label={t('example.retireAria', { text: (e.after || e.before).split(/\n/)[0].slice(0, 40) })} onClick={onRetire}>{t('example.retire')}</button>}</span>
     </footer>
   </article>;
 }
 
 type Filter = 'all' | ExampleScope;
+const matches = (e: Example, needle: string, titles?: Record<string, string>) => !needle || [e.before, e.after, e.why ?? '', e.source_title ?? '', scopeLabel(e, titles)].some(text => text.toLowerCase().includes(needle));
 const FILTERS: Filter[] = ['all', 'global', 'medium', 'draft'];
 
 /** The form behind "+ Add example": Before, After, an optional reason, and where it applies (with the medium or article picked from the list). */
@@ -239,12 +237,17 @@ export function ExamplesView({ examples, showRetired, titles, drafts, media, rel
   const [leaving, setLeaving] = useState<string | null>(null);
   const [undoable, setUndoable] = useState<Example | null>(null);
   const [notice, setNotice] = useState('');
+  const [asking, setAsking] = useState<Example | null>(null);
+  const [find, setFind] = useState('');
+  const findRef = useRef<HTMLInputElement>(null);
   const shown = examples.filter(e => showRetired || e.status === 'active');
   const scopes = useMemo(() => new Set(shown.map(e => e.scope)), [shown]);
   const filters = FILTERS.filter(f => f === 'all' || scopes.has(f));
   const current = filters.includes(filter) ? filter : 'all';
-  const visible = shown.filter(e => current === 'all' || e.scope === current);
-  const filterRef = useSlidingIndicator<HTMLDivElement>(`${current}:${filters.length}`);
+  const needle = find.trim().toLowerCase();
+  const visible = shown.filter(e => (current === 'all' || e.scope === current) && matches(e, needle, titles));
+  const narrowed = current !== 'all' || Boolean(needle);
+  const clearFilters = () => { setFind(''); setFilter('all'); findRef.current?.focus(); };
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4000); return () => clearTimeout(timer); }, [notice]);
 
   const retire = async (e: Example) => {
@@ -266,12 +269,13 @@ export function ExamplesView({ examples, showRetired, titles, drafts, media, rel
     end();
   };
 
-  const filterKeys = roving(filters, current, setFilter);
+  // The same search and scope filter as the rules tab, then the one way to add.
   const toolbar = <div className="examples-toolbar">
-    {filters.length > 2 && <div className="example-filter" role="radiogroup" aria-label={t('example.filter')} onKeyDown={filterKeys.onKeyDown} ref={filterRef}>
-      {filters.map(f => <button key={f} type="button" role="radio" aria-checked={current === f} tabIndex={filterKeys.tabIndex(f)} data-indicator-on={current === f || undefined} onClick={() => setFilter(f)}>{f === 'all' ? t('example.filter.all') : t(`scope.${f}`)}</button>)}
-      <span className="slide-indicator is-underline example-filter-indicator" aria-hidden="true" />
-    </div>}
+    <div className="ledger-tools" role="search">
+      {shown.length > 1 && <FindBox inputRef={findRef} value={find} onChange={setFind} label={t('example.find.label')} placeholder={t('example.find.placeholder')} />}
+      {filters.length > 2 && <FilterGroup<Filter> label={t('col.scope')} value={current} onChange={setFilter} options={filters.map(f => [f, f === 'all' ? t('example.filter.all') : t(`scope.${f}`)] as [Filter, string])} />}
+      {narrowed && <p className="ledger-find-count figures" role="status">{t('ledger.find.count', { n: visible.length, total: shown.length })}</p>}
+    </div>
     <button type="button" className="btn-secondary example-add-trigger" aria-expanded={adding} disabled={busy || saving} onClick={() => openForm(!adding)}>{t('example.add')}</button>
   </div>;
 
@@ -287,8 +291,17 @@ export function ExamplesView({ examples, showRetired, titles, drafts, media, rel
       <p>{t('example.empty1')}</p><p>{t('example.empty2')}</p>
       <button type="button" className="btn-secondary example-add-trigger" onClick={() => openForm(true)}>{t('example.add')}</button>
     </div>
+      : narrowed && visible.length === 0 ? <div className="dash-nomatch ledger-nomatch" role="status">
+        <p>{t('example.find.none')}</p>
+        <button type="button" onClick={clearFilters}>{t('ledger.find.reset')}</button>
+      </div>
       : <div className="example-list stagger">{visible.map(e => <Fold key={e.id} open={leaving !== e.id} className="example-fold">
-        <ExampleCard e={e} titles={titles} busy={busy} onRetire={() => void retire(e)} onRestore={() => void restore(e)} />
+        <ExampleCard e={e} titles={titles} busy={busy} onRetire={() => { if (!busy) setAsking(e); }} onRestore={() => void restore(e)} />
       </Fold>)}</div>}
+    {asking && <ConfirmDialog title={t('example.retireAsk')} danger busy={busy} confirm={t('example.retire')}
+      quote={<>{asking.before && <del>{asking.before}</del>}{asking.before && asking.after && ' → '}{asking.after && <ins>{asking.after}</ins>}</>}
+      meta={[scopeLabel(asking, titles), asking.decided_at].join(t('sep'))}
+      note={t('example.retireNote')}
+      onCancel={() => setAsking(null)} onConfirm={() => { const e = asking; setAsking(null); void retire(e); }} />}
   </section>;
 }

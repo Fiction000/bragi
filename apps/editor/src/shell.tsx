@@ -70,7 +70,8 @@ function SideItems({ view, drafts, ledger, counts, pick, places, onNew, canNew, 
     </div>
     <div className="side-foot">
       <ul>{foot.map(link)}{onHelp && <li><button type="button" className="side-item side-help is-quiet" aria-label={t('help.open')} aria-keyshortcuts="?" onClick={onHelp}><HelpIcon /><span className="side-label">{t('help.side')}</span><kbd className="side-help-key" aria-hidden="true">?</kbd></button></li>}</ul>
-      {!drawer && <p className="side-find"><kbd aria-hidden="true">/</kbd>{t('side.findHint')}</p>}
+      {/* `/` finds in the ledger's own tab there, and in the drafts everywhere else. */}
+      {!drawer && <p className="side-find"><kbd aria-hidden="true">/</kbd>{t(view === 'ledger' ? 'side.findHintLedger' : view === 'examples' ? 'side.findHintExamples' : 'side.findHint')}</p>}
     </div>
   </>;
 }
@@ -113,11 +114,13 @@ const WIDE = '(min-width: 1024px)';
 // The time the list was read, and a way to read it again. Without a list mounted there is nothing to reload, so it is only the time.
 function Synced({ at, loaded, reload }: { at: string; loaded: Date; reload?: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
+  // Two quick presses start one read: the state is not set until the next render, the ref is set at once.
+  const running = useRef(false);
   const time = <time dateTime={at}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>;
   const full = t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) });
   if (!reload) return <span className="shell-synced" title={full}>{time}</span>;
   // The list shows its own read failure; here a rejected reload only ends the busy state.
-  const run = () => { if (busy) return; setBusy(true); void reload().catch(() => {}).finally(() => setBusy(false)); };
+  const run = () => { if (running.current) return; running.current = true; setBusy(true); void reload().catch(() => {}).finally(() => { running.current = false; setBusy(false); }); };
   return <button type="button" className="shell-synced is-button" aria-busy={busy} title={full} onClick={run}>
     <RefreshIcon />{busy ? <span>{t('dash.reloading')}</span> : time}<span className="sr-only">{t('dash.reload')}</span>
   </button>;
@@ -164,6 +167,8 @@ export default function Shell({ view, drafts, ledger, counts, go, onNew, onHelp,
     {drawer && <Drawer onClose={close}>
       <div className="drawer-head"><BrandHome go={pickFromDrawer} /><button type="button" className="drawer-close" aria-label={t('action.close')} onClick={close}><CloseIcon /></button></div>
       <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={pickFromDrawer} places={places} onNew={newFromDrawer} canNew={canNew} onHelp={onHelp ? helpFromDrawer : undefined} drawer /></nav>
+      {/* Under 1024px there is no masthead for the read time, so the drawer's foot carries it, and reading again. */}
+      {loaded && <div className="drawer-foot"><Synced at={drafts!.scannedAt!} loaded={loaded} reload={drafts?.reload} /></div>}
     </Drawer>}
   </div>;
 }

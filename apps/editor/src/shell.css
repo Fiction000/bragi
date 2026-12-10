@@ -32,10 +32,15 @@
   cursor: pointer;
 }
 
+/* A control that cannot be pressed yet stays readable (tokens.css --ink-faint): a quiet sunken face and muted ink, not a fade,
+   so a count on it (選択した 0 件を置換) can still be read. */
 .btn-primary:disabled,
 .btn-secondary:disabled,
 .actions .btn-primary:disabled {
-  opacity: 0.4;
+  border-color: var(--border);
+  background: var(--sunken);
+  color: var(--ink-muted);
+  opacity: 1;
   cursor: default;
 }
 
@@ -390,7 +395,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   font: var(--text-xs)/1 var(--font-mono);
 }
 
-@media (hover: none), (pointer: coarse) {
+@media (max-width: 640px), (hover: none), (pointer: coarse) {
   .side-help-key {
     display: none;
   }
@@ -417,7 +422,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   place-items: center;
   min-width: 20px;
   height: 20px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font: var(--text-xs)/1 var(--font-mono);
 }
@@ -580,6 +585,32 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     outline-offset: -4px;
   }
 
+  /* The read time and 読み込み直す, on the drawer's paper instead of the masthead's obsidian. */
+  .drawer-foot {
+    padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border);
+  }
+
+  .drawer-foot .shell-synced {
+    color: var(--ink-muted);
+  }
+
+  .drawer-foot .shell-synced.is-button {
+    width: 100%;
+    min-height: 44px;
+    gap: var(--space-2);
+  }
+
+  .drawer-foot .shell-synced.is-button:hover {
+    border-color: var(--border);
+    color: var(--ink);
+  }
+
+  .drawer-foot .shell-synced.is-button:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: -2px;
+  }
+
   .side.is-drawer {
     flex: 1;
     height: auto;
@@ -669,8 +700,8 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   min-width: max-content;
 }
 
-.top .protected-notice {
-  flex: 0 1 auto;
+/* An inline-flex box cannot end in an ellipsis; its text can, so a tight bar never cuts a character in half. */
+.top .protected-notice-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -724,6 +755,13 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   color: var(--on-accent-muted);
   font: var(--text-xs) var(--font-sans);
   white-space: nowrap;
+}
+
+/* Below 1180px the title needs the room; the medium is still named in the ⋯ menu's version line. */
+@media (max-width: 1179px) {
+  .top .doc-medium {
+    display: none;
+  }
 }
 
 /* The bar reads in three tiers, so it never looks like a row of equal boxes.
@@ -832,7 +870,9 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 .top .finish-primary:disabled {
-  box-shadow: none;
+  background: var(--bar-tint);
+  box-shadow: inset 0 0 0 1px var(--masthead-rule);
+  color: var(--bar-quiet);
 }
 
 /* Menu (Figma D-5): 340 wide, version on top, a rule, then 40px rows (44 on touch). */
@@ -876,7 +916,8 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  min-height: 40px;
+  width: 100%;
+  min-height: 44px;
   margin: 0;
   padding: 0 var(--space-4);
   border: 0;
@@ -911,12 +952,6 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 
 .top .mobile-editor-menu .menu-label {
   min-width: 0;
-}
-@media (pointer: coarse) {
-  .top .mobile-editor-menu button,
-  .top .mobile-editor-menu a {
-    min-height: 44px;
-  }
 }
 
 
@@ -1184,8 +1219,9 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   }
 }
 
-/* Reason notes sit in the right margin only where there is room for them; below 901px they follow the text. */
-@media (max-width: 900px) {
+/* Reason notes sit in the right margin only where the page keeps a column for them (from 1200px, as review cards do:
+   684px of text, 48px, 218px of note, inside the frame); narrower they follow the text, never past the window's edge. */
+@media (max-width: 1199px) {
   .notes-layer {
     position: static;
     left: auto;
@@ -1236,8 +1272,8 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   }
 }
 
-@media (max-width: 760px) {
-  /* A phone: the 56px bar holds four controls at most (back, the title, ⋯, 直し終えた), each 44px for the thumb. The save state,
+@media (max-width: 900px) {
+  /* A phone or a narrow tablet: the 56px bar holds four controls at most (back, the title, ⋯, 直し終えた), each 44px for the thumb. The save state,
      the change count and the judgments chip wrap to a slim status row under a hairline, so nothing in the bar ever overlaps.
      The two groups dissolve (display: contents) so every control is ordered in this one wrapping row. */
   .top {
@@ -1368,7 +1404,9 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   .top .mobile-editor-menu {
     right: var(--space-2);
   }
+}
 
+@media (max-width: 760px) {
   .completion {
     width: calc(100% - var(--space-5) * 2);
     padding-top: var(--space-5);
@@ -2132,13 +2170,45 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 .heading-jump-find {
+  position: relative;
   padding: var(--space-3) var(--space-4) var(--space-1);
+}
+
+/* Clears the filter, as the ledger's search does: inside the field's right end, back to the field when pressed. */
+.heading-jump-clear {
+  position: absolute;
+  top: calc(var(--space-3) + 4px);
+  right: calc(var(--space-4) + 4px);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.heading-jump-clear:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.heading-jump-clear:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+.heading-jump-find input::-webkit-search-cancel-button {
+  appearance: none;
 }
 
 .heading-jump-find input {
   width: 100%;
   height: 36px;
-  padding: 0 var(--space-3);
+  padding: 0 36px 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--paper);
@@ -2288,4 +2358,85 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   margin: var(--space-1) 0 var(--space-2);
   color: var(--ink-muted);
   font: var(--text-sm)/1.5 var(--font-sans);
+}
+
+/* A row of choices (the ledger's and the examples' filters, a candidate's scope): one sunken track set apart from its static
+   label, so the choices read as pressable. The chosen one is a paper tile framed by a 1px rule, as in Settings' segments. The
+   track wraps on a narrow screen rather than running past it. */
+.seg-track {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+}
+
+.seg-track > button {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.seg-track > button:hover:not([aria-checked="true"]) {
+  color: var(--ink);
+}
+
+.seg-track > button[aria-checked="true"] {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.seg-track > button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* Phones: every control the thumb presses is at least 44px. The status row's chips become 44px bars; the section pill keeps
+   its 28px look while its two buttons reach 8px above and below it. */
+@media (max-width: 760px) {
+  .top :is(.diff-legend-trigger, .judgments-chip) {
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .top .judgments-chip {
+    min-width: 44px;
+  }
+
+  .section-review-trigger,
+  .section-ask-trigger {
+    justify-content: center;
+    height: 44px;
+    min-width: 44px;
+    margin: -8px 0;
+  }
+
+  .heading-jump-back,
+  .heading-jump-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .heading-jump-find input {
+    height: 44px;
+    padding-right: 48px;
+  }
+
+  .heading-jump-clear {
+    top: var(--space-3);
+    right: var(--space-4);
+    width: 44px;
+    height: 44px;
+  }
 }

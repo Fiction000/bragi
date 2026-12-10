@@ -476,9 +476,49 @@ body {
   padding: var(--space-5) var(--space-6);
 }
 
+.switcher-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+}
+
 .switcher h2 {
   font: 500 var(--text-base) var(--font-sans);
-  margin: 0 0 var(--space-4);
+  margin: 0;
+}
+
+.switcher-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-right: calc(-1 * var(--space-2));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.switcher-close:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.switcher-close:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+@media (max-width: 760px) {
+  .switcher-close {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 .switcher > button {
@@ -1074,6 +1114,11 @@ body {
     display: none;
   }
 
+  /* The peek bar already names the sheet and closes it; the sheet's own header would say 検索・置換 twice. */
+  .search-replace > header {
+    display: none;
+  }
+
   .search-replace:not(.is-collapsed) {
     max-height: 70dvh;
     overflow: auto;
@@ -1108,3 +1153,29 @@ body {
   }
 }
 
+
+/* Phones: the reason-note pen is a 44px target in a right gutter of its own, so it never sits over the text; a pen that is not
+   showing takes no taps. */
+@media (max-width: 760px) {
+  .editor-shell {
+    width: calc(100% - var(--space-5) - 44px);
+    margin-right: 44px;
+    margin-left: var(--space-5);
+  }
+
+  .plus-layer {
+    left: 100%;
+    right: auto;
+    width: 44px;
+  }
+
+  .add-note {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+
+  .add-note:not(.visible, :focus-visible) {
+    pointer-events: none;
+  }
+}

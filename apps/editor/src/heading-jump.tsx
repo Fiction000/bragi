@@ -145,17 +145,20 @@ export default function HeadingJump({ items, activeIndex, canReturn, onSelect, o
               if (event.key === 'Enter' && shown[at]) { event.preventDefault(); onSelect(shown[at]); }
             }}
           />
+          {query && <button type="button" className="heading-jump-clear" aria-label={t('ledger.find.clearText')} onClick={() => { setQuery(''); setHighlight(0); findRef.current?.focus(); }}><CloseIcon /></button>}
         </div>}
         {items.length === 0 ? (
           <p className="heading-jump-empty">{t('headings.empty')}</p>
         ) : shown.length === 0 ? (
           <p className="heading-jump-empty" role="status">{t('headings.none')}</p>
         ) : (
-          <ol className="heading-jump-list" ref={listRef} id={listId} aria-label={t('headings.list')}>
+          <ol className="heading-jump-list" ref={listRef} id={listId} role="listbox" aria-label={t('headings.list')}>
             {shown.map((item, index) => (
-              <li key={`${item.ordinal}-${item.pos}`}>
+              <li key={`${item.ordinal}-${item.pos}`} role="none">
                 <button
                   type="button"
+                  role="option"
+                  aria-selected={index === at}
                   id={`${listId}-${index}`}
                   className="heading-jump-item"
                   data-level={item.level}

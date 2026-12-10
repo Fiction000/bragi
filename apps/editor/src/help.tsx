@@ -16,6 +16,9 @@ const EDITOR_KEYS: Key[] = [
   { keys: ['⌘', '⇧', 'H'], label: 'help.key.search' },
   { keys: ['⌘', '⇧', 'M'], label: 'help.key.source' },
   { keys: ['Tab', '⌘', 'Enter'], label: 'help.key.accept' },
+  { keys: ['⌘', 'Z'], label: 'help.key.undo' },
+  { keys: ['⌘', '⇧', 'Z'], label: 'help.key.redo' },
+  { keys: ['Esc'], label: 'help.key.close' },
 ];
 const LIST_KEYS: Key[] = [
   { keys: ['/'], label: 'help.key.find' },
@@ -29,7 +32,8 @@ const TERMS: [MessageKey, MessageKey][] = [['help.term.ledger', 'help.term.ledge
 
 // Tab and ⌘Enter are two ways to the same thing; every other row is one chord.
 function Keys({ keys }: { keys: string[] }) {
-  if (keys[0] === 'Tab') return <span className="help-keys"><kbd>Tab</kbd><span className="help-or">{t('help.or')}</span><kbd>⌘</kbd><kbd>Enter</kbd></span>;
+  // ⌘ and Enter are one chord: they never part across a line.
+  if (keys[0] === 'Tab') return <span className="help-keys"><kbd>Tab</kbd><span className="help-or">{t('help.or')}</span><span className="help-chord"><kbd>⌘</kbd><kbd>Enter</kbd></span></span>;
   if (keys.length === 2 && keys[0] === 'j') return <span className="help-keys"><kbd>j</kbd><kbd>k</kbd></span>;
   return <span className="help-keys">{keys.map(k => <kbd key={k}>{k}</kbd>)}</span>;
 }

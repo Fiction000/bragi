@@ -1,7 +1,9 @@
 /* Article info (front matter): one quiet line above the text, closed by default. Paper, ink and one hairline below;
    no shadow, no band along any edge. */
+/* The space under the drawer's line holds the first section's pill when it rises above a full heading line (28px, 4px off
+   the heading), with 8px to spare, so the pill never covers 記事の情報を追加. */
 .fm {
-  margin: 0 0 var(--space-5);
+  margin: 0 0 var(--space-6);
   border-bottom: 1px solid var(--border);
   color: var(--ink);
   font: var(--text-sm)/1.6 var(--font-sans);
@@ -454,18 +456,23 @@ textarea.fm-text {
     margin-bottom: var(--space-3);
   }
 
-  .fm {
-    margin-bottom: var(--space-3);
-  }
 
   .fm-toggle {
     min-height: 32px;
   }
 }
 
-/* A phone: the drawer's line is a 44px target for the thumb. */
+/* A phone: the drawer's line is a 44px target for the thumb, and so are the pill's buttons, which reach 8px past it. */
 @media (max-width: 760px) {
   .fm-toggle {
+    min-height: 44px;
+  }
+
+  .fm {
+    margin-bottom: 48px;
+  }
+
+  .fm-add {
     min-height: 44px;
   }
 }

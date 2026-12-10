@@ -1241,7 +1241,7 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   background: var(--border-strong);
   opacity: 0;
   scale: 0.6;
-  transition: opacity var(--dur-fast) var(--ease-out), scale var(--dur-mid) var(--ease-spring);
+  transition: opacity var(--dur-fast) var(--ease-out), scale var(--dur-mid) var(--ease-out);
 }
 
 .setup-check::after {

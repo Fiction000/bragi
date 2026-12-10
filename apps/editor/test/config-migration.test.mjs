@@ -3,34 +3,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 const entry = path.resolve(import.meta.dirname, '../server.mjs');
 
-async function boot(t, settings, extraEnv = {}) {
+async function boot(t, settings, extraEnv = {}, notesCount = 1) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-migrate-'));
-  t.after(() => rm(tmp, { recursive: true, force: true }));
+  // One hook, in this order: the server may still be copying the notes into tmp, and a hook that fails skips the rest.
+  let stop = async () => {};
+  t.after(async () => { await stop(); await rm(tmp, { recursive: true, force: true }); });
   const bin = path.join(tmp, 'bin'), notes = path.join(tmp, 'notes'), configFile = path.join(tmp, 'app', 'bragi.config.json');
   await mkdir(bin); await mkdir(notes); await mkdir(path.dirname(configFile));
   for (const name of ['claude', 'claude.cmd']) { await writeFile(path.join(bin, name), '#!/bin/sh\n'); await chmod(path.join(bin, name), 0o755); }
   await writeFile(path.join(notes, 'a.md'), '# A\n\nbody\n');
+  for (let i = 1; i < notesCount; i++) await writeFile(path.join(notes, `n${i}.md`), `# N${i}\n\n${'body '.repeat(200)}\n`);
   const bytes = typeof settings === 'string' ? settings : `${JSON.stringify({ layout: 'plain', vault: notes, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', ...settings }, null, 4)}\n`;
   await writeFile(configFile, bytes);
   const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('BRAGI_')));
   const env = { ...clean, HOME: tmp, USERPROFILE: tmp, BRAGI_CONFIG: configFile, BRAGI_ANTHROPIC_API_KEY: 'stand-in', ...extraEnv };
   const child = spawn(process.execPath, [entry, '--desktop', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  stop = () => new Promise(resolve => { if (child.exitCode !== null) return resolve(); child.once('exit', resolve); child.kill(); });
   let out = '', errors = '';
   child.stderr.on('data', d => { errors += d; });
   const origin = await new Promise((resolve, reject) => {
     child.stdout.on('data', d => { out += d; const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(out); if (m) resolve(m[1]); });
     child.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
   });
-  t.after(() => new Promise(resolve => { if (child.exitCode !== null) return resolve(); child.once('exit', resolve); child.kill(); }));
   const get = async url => (await fetch(origin + url)).json();
   return {
-    get, out: () => out, errors: () => errors,
+    tmp, get, out: () => out, errors: () => errors,
     // What the page is told is chosen: on the first-launch screen, and by the settings screen about the running process.
     chosen: async () => [(await get('/api/setup')).agent ?? null, (await get('/api/settings')).agent.mode],
     async untouched() {
@@ -81,6 +84,16 @@ test('a provider this version knows is used', async t => {
   const app = await boot(t, { provider: { id: 'anthropic' } });
   assert.deepEqual(await app.chosen(), ['anthropic', 'anthropic']);
   await app.untouched();
+});
+
+// The server copies the notes in the background after it starts listening. A test that ends before that copy finishes must
+// stop the server before it removes the folder: removing first races the copy (ENOTEMPTY on Windows), and a failed hook
+// skips the ones after it, which left the server running and the test file waiting on it.
+test('a test server that ends during its startup copy is stopped before its folder is removed', async t => {
+  let tmp;
+  await t.test('server', async st => { tmp = (await boot(st, {}, {}, 3000)).tmp; });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  await assert.rejects(stat(tmp), { code: 'ENOENT' }, 'nothing wrote into the folder after it was removed');
 });
 
 test('a new id in BRAGI_AGENT is understood by the running app', async t => {

@@ -14,7 +14,9 @@ const REPORTED = { layout: 'plain', vault: '/nonexistent/t5r/notes', drafts: '.b
 
 async function boot(t, config) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-missing-'));
-  t.after(() => rm(tmp, { recursive: true, force: true }));
+  // One hook, in this order: the server may still be copying the notes into tmp, and a hook that fails skips the rest.
+  let stop = async () => {};
+  t.after(async () => { await stop(); await rm(tmp, { recursive: true, force: true }); });
   const home = path.join(tmp, 'home');
   const configFile = path.join(home, 'Library', 'Bragi', 'bragi.config.json');
   await mkdir(path.dirname(configFile), { recursive: true });
@@ -22,13 +24,13 @@ async function boot(t, config) {
   await writeFile(configFile, typeof write === 'string' ? write : JSON.stringify(write));
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('BRAGI_'))), HOME: home, USERPROFILE: home, BRAGI_CONFIG: configFile, BRAGI_ANTHROPIC_API_KEY: 'stand-in' };
   const child = spawn(process.execPath, [entry, '--desktop', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  stop = () => new Promise(resolve => { if (child.exitCode !== null) return resolve(); child.once('exit', resolve); child.kill(); });
   let errors = '';
   child.stderr.on('data', d => { errors += d; });
   const origin = await new Promise((resolve, reject) => {
     child.stdout.on('data', d => { const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(String(d)); if (m) resolve(m[1]); });
     child.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
   });
-  t.after(() => new Promise(resolve => { if (child.exitCode !== null) return resolve(); child.once('exit', resolve); child.kill(); }));
   const send = async (method, url, body) => {
     const response = await fetch(origin + url, { method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) }) });
     const text = await response.text();

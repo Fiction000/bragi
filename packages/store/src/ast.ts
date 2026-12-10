@@ -189,11 +189,7 @@ export function parseDocumentAst(bytes: Uint8Array, dialectProfile: DialectProfi
     ordinals.set(key, ord + 1);
     const node: DocAstNode = {
       node_id: `n_${sha(`${section.section_id}\0${type}\0${ord}\0${normalized(nodeText)}`).slice(0, 16)}`,
-      parent_id: parent?.node_id ?? null,
-      type,
-      section_id: section.section_id,
-      section_sha: section.section_sha,
-      range,
+      parent_id: parent?.node_id ?? null, type, section_id: section.section_id, section_sha: section.section_sha, range,
       text_hash: sha(bytes.subarray(range.utf8_start, range.utf8_end)),
       editable: !reason,
       ...(reason ? { protected_reason: reason } : {}),
@@ -204,14 +200,7 @@ export function parseDocumentAst(bytes: Uint8Array, dialectProfile: DialectProfi
   };
   for (const block of parseBlocks(lines)) emit(block, null);
 
-  return {
-    text,
-    encoding,
-    frontmatter: { present: split.frontmatter !== null, raw: frontRaw },
-    body_offset: { utf8: split.end, utf16: bodyUtf16 },
-    sections,
-    nodes,
-  };
+  return { text, encoding, frontmatter: { present: split.frontmatter !== null, raw: frontRaw }, body_offset: { utf8: split.end, utf16: bodyUtf16 }, sections, nodes };
 }
 
 /** The UTF-8 byte offset of a UTF-16 offset into `text`. */

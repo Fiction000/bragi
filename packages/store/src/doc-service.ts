@@ -1,22 +1,11 @@
 // list_docs and read_doc_ast: what an agent can read about the workspace. Both only read index.sqlite, state.sqlite and
 // (through a reader the caller passes in) the document's bytes.
-import { parseDocumentAst, type DocAstNode, type ParsedDocumentAst } from './ast.ts';
+import { parseDocumentAst, type ParsedDocumentAst } from './ast.ts';
 import { BragiToolError } from './errors.ts';
 import { normalizeSearchText, sha256Hex, type DialectProfile } from './model.ts';
 import type { Store } from './open.ts';
 
-export interface DocRecord {
-  doc_id: string;
-  source_id: string;
-  relative_path: string;
-  dialect_profile: DialectProfile;
-  title: string;
-  slug: string;
-  run_key: string | null;
-  root_realpath: string | null;
-  content_hash: string;
-  frontmatter_json: string;
-}
+export interface DocRecord { doc_id: string; source_id: string; relative_path: string; dialect_profile: DialectProfile; title: string; slug: string; run_key: string | null; root_realpath: string | null; content_hash: string; frontmatter_json: string }
 
 /** How the caller gets a document's bytes. Services never open source files themselves. */
 export interface DocBytesReader {
@@ -59,44 +48,15 @@ export async function loadDocVersion(reader: DocBytesReader, doc: DocRecord, vie
   return { view, bytes, base_hash: sha256Hex(bytes), base_revision: draft?.revision ?? null };
 }
 
-// list_docs
-
 export const DOC_STAGES = ['writing', 'finished', 'awaiting-decision', 'awaiting-confirm', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'] as const;
 export type DocStage = typeof DOC_STAGES[number];
 
-export interface ListDocsQuery {
-  query?: string;
-  source_id?: string;
-  folder?: string;
-  stage?: DocStage;
-  has_pending_proposals?: boolean;
-  updated_since?: string;
-  order?: 'updated_desc' | 'title_asc' | 'relevance';
-  /** 1–200, default 50. */
-  limit?: number;
-  cursor?: string;
-}
-export interface ListDocsItem {
-  doc_id: string;
-  title: string;
-  source_id: string;
-  relative_path: string;
-  dialect_profile: DialectProfile;
-  content_hash: string;
-  byte_size: number;
-  updated_at: string;
-  stage: string | null;
-  slug_aliases: string[];
-  pending_proposals: number;
-  snippet?: string;
-}
-export interface ListDocsResult { items: ListDocsItem[]; next_cursor: string | null; total_estimate: number }
-
+export interface ListDocsQuery { query?: string; source_id?: string; folder?: string; stage?: DocStage; has_pending_proposals?: boolean; updated_since?: string; order?: 'updated_desc' | 'title_asc' | 'relevance'; limit?: number; cursor?: string }
 const PENDING = `(SELECT count(*) FROM state.proposals p WHERE p.doc_id = d.doc_id AND p.kind = 'text_patch' AND p.status = 'pending')`;
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, c => `\\${c}`);
 
 /** Searches the index: 3+ characters through documents_fts, 1–2 characters by LIKE on documents.search_text. */
-export function listDocs(store: Store, query: ListDocsQuery = {}): ListDocsResult {
+export function listDocs(store: Store, query: ListDocsQuery = {}) {
   const limit = query.limit ?? 50;
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new BragiToolError('SCHEMA_INVALID', 'limit must be an integer from 1 to 200');
   const q = query.query?.trim() ?? '';
@@ -153,7 +113,7 @@ export function listDocs(store: Store, query: ListDocsQuery = {}): ListDocsResul
       .all(...page.map(r => r.doc_id)) as { doc_id: string; alias: string }[];
     for (const r of found) aliases.set(r.doc_id, (aliases.get(r.doc_id) ?? new Set()).add(r.alias.slice('slug:'.length)));
   }
-  const items = page.map((r): ListDocsItem => {
+  const items = page.map(r => {
     const slugs = new Set(aliases.get(r.doc_id) ?? []);
     if (r.slug) slugs.add(r.slug);
     return {
@@ -167,44 +127,19 @@ export function listDocs(store: Store, query: ListDocsQuery = {}): ListDocsResul
   return { items, next_cursor: next, total_estimate: total };
 }
 
-// read_doc_ast
-
-export interface ReadDocAstQuery {
-  doc_id?: string;
-  slug?: string;
-  include_text?: boolean;
-  include_pending_proposals?: boolean;
-  section_id?: string;
-  view?: DocView;
-}
-export interface PendingTextPatch {
-  proposal_id: string; author_agent: string; category: string; base_hash: string; section_id: string | null; node_id: string | null;
-  utf16_start: number | null; utf16_end: number | null; expected_before: string; replacement: string; rationale: string; created_at: string;
-}
-export interface ReadDocAstResult {
-  doc_id: string;
-  base_hash: string;
-  base_revision: string | null;
-  view: DocView;
-  encoding: { bom: boolean; eol: 'lf' | 'crlf' | 'mixed'; trailing_newlines: number };
-  frontmatter: { present: boolean; status: 'ok' | 'readonly' | 'invalid'; raw: string; protected_keys: string[]; revision: string; values?: Record<string, unknown> };
-  body_offset: { utf8: number; utf16: number };
-  nodes: Array<Omit<DocAstNode, 'text'> & { text?: string }>;
-  pending_proposals?: PendingTextPatch[];
-}
-
-export function pendingTextPatches(store: Store, docId: string): PendingTextPatch[] {
+export interface ReadDocAstQuery { doc_id?: string; slug?: string; include_text?: boolean; include_pending_proposals?: boolean; section_id?: string; view?: DocView }
+export function pendingTextPatches(store: Store, docId: string) {
   return (store.db.prepare(`SELECT proposal_id, author_agent, category, base_hash, section_id, node_id, utf16_start, utf16_end, expected_before, replacement,
       rationale, created_at FROM state.proposals WHERE doc_id = ? AND kind = 'text_patch' AND status = 'pending' ORDER BY created_at, proposal_id`)
-    .all(docId) as unknown as PendingTextPatch[]).map(r => ({ ...r }));
+    .all(docId)).map(r => ({ ...r }));
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-function frontmatterOf(doc: DocRecord, ast: ParsedDocumentAst): ReadDocAstResult['frontmatter'] {
+function frontmatterOf(doc: DocRecord, ast: ParsedDocumentAst) {
   let meta: Record<string, unknown> = {};
   try { const parsed: unknown = JSON.parse(doc.frontmatter_json); if (isRecord(parsed)) meta = parsed; } catch { /* the index is a cache; fall back to defaults */ }
-  const status = meta.status === 'readonly' || meta.status === 'invalid' ? meta.status : 'ok';
+  const status: 'ok' | 'readonly' | 'invalid' = meta.status === 'readonly' || meta.status === 'invalid' ? meta.status : 'ok';
   const keys = Array.isArray(meta.protectedKeys) ? meta.protectedKeys.filter((k): k is string => typeof k === 'string') : [];
   return {
     present: ast.frontmatter.present, status, raw: ast.frontmatter.raw, protected_keys: keys,
@@ -212,7 +147,7 @@ function frontmatterOf(doc: DocRecord, ast: ParsedDocumentAst): ReadDocAstResult
   };
 }
 
-export async function readDocAst(store: Store, reader: DocBytesReader, query: ReadDocAstQuery): Promise<ReadDocAstResult> {
+export async function readDocAst(store: Store, reader: DocBytesReader, query: ReadDocAstQuery) {
   if ((query.doc_id === undefined) === (query.slug === undefined)) throw new BragiToolError('SCHEMA_INVALID', 'Give exactly one of doc_id or slug', { issues: [{ path: 'doc_id', message: 'exactly one of doc_id or slug' }] });
   const doc = findDocument(store, query);
   const version = await loadDocVersion(reader, doc, query.view ?? 'author_draft');
@@ -222,12 +157,9 @@ export async function readDocAst(store: Store, reader: DocBytesReader, query: Re
   }
   const includeText = query.include_text ?? true;
   const nodes = ast.nodes.filter(n => query.section_id === undefined || n.section_id === query.section_id)
-    .map(({ text, ...node }) => (includeText ? { ...node, text } : node));
+    .map(({ text, ...node }) => ({ ...node, ...(includeText ? { text } : {}) }));
   return {
-    doc_id: doc.doc_id,
-    base_hash: version.base_hash,
-    base_revision: version.base_revision,
-    view: version.view,
+    doc_id: doc.doc_id, base_hash: version.base_hash, base_revision: version.base_revision, view: version.view,
     encoding: { bom: ast.encoding.bom, eol: ast.encoding.eol, trailing_newlines: ast.encoding.trailingNewlines },
     frontmatter: frontmatterOf(doc, ast),
     body_offset: ast.body_offset,

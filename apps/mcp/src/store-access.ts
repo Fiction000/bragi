@@ -19,15 +19,8 @@ export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(env.XDG_STATE_HOME ?? path.join(os.homedir(), '.local', 'state'), 'bragi', 'state');
 }
 
-export interface StoreConfigInput {
-  env: NodeJS.ProcessEnv;
-  /** --store-dir */
-  storeDir?: string;
-  /** --workspace-root */
-  workspaceRoot?: string;
-  /** --drafts-root: an explicit legacy setup; the settings file is then not consulted for a workspace. */
-  draftsRoot?: string;
-}
+/** --store-dir, --workspace-root, and --drafts-root (an explicit legacy setup: the settings file is then not consulted). */
+export interface StoreConfigInput { env: NodeJS.ProcessEnv; storeDir?: string; workspaceRoot?: string; draftsRoot?: string }
 
 export interface StoreAccess {
   /** Whether the agent tools are offered: a store was configured, or one already exists for this workspace. */

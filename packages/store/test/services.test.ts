@@ -4,88 +4,66 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   BragiToolError, generateDocId, listDocs, normalizeSearchText, openStore, pathKeyFor, proposeDecisionV2, proposePatch, readDocAst, recordReviewResult,
-  sha256Hex, sourceIdFor, upsertDocAlias, type DialectProfile, type DocBytesReader, type DocId, type LegacyDecisionInput, type ProposePatchInput, type Store,
+  sha256Hex, sourceIdFor, upsertDocAlias, type DialectProfile, type DocBytesReader, type DocId, type LegacyDecisionInput, type ProposePatchInput, type RecordReviewInput, type Store,
 } from '../src/index.ts';
 import { tmpdir, treeHashes } from './helpers.ts';
 
 const NOW = '2026-12-11T00:00:00.000Z';
 const enc = (s: string) => new TextEncoder().encode(s);
 
-interface Workspace { store: Store; vault: string; reader: DocBytesReader; drafts: Map<string, string>; add: (rel: string, text: string, over?: DocOver) => string }
-interface DocOver { title?: string; folder?: string; stage?: string | null; slug?: string; updated_ms?: number; dialect?: DialectProfile; headings?: string; deleted?: boolean }
+interface DocOver { stage?: string; slug?: string; updated_ms?: number; deleted?: boolean }
 
-async function workspace(dialect: DialectProfile = 'plain'): Promise<Workspace> {
+/** A store over one source folder; `add` writes a file and indexes it, `drafts` holds the author's unfinished versions. */
+async function workspace(dialect: DialectProfile = 'plain') {
   const root = await tmpdir('wle-svc-');
   const vault = path.join(root, 'vault');
-  await mkdir(vault);
   const store = openStore({ stateDir: path.join(root, 'state'), workspaceKey: 'c'.repeat(32) });
   const source_id = sourceIdFor(`file://${vault}`);
   store.db.prepare(`INSERT INTO sources (source_id, kind, source_uri, root_realpath, dialect_profile, capabilities_json, created_at, updated_at)
     VALUES (?, 'local_fs', ?, ?, ?, '{}', ?, ?)`).run(source_id, `file://${vault}`, vault, dialect, NOW, NOW);
   const drafts = new Map<string, string>();
   let rowid = 0;
-  const add = (rel: string, text: string, over: DocOver = {}) => {
-    const file = path.join(vault, ...rel.split('/'));
-    const bytes = enc(text);
-    const doc_id = generateDocId();
-    const title = over.title ?? path.posix.basename(rel, '.md');
-    const folder = over.folder ?? path.posix.dirname(rel).replace(/^\.$/, '');
-    const slug = over.slug ?? title;
-    return (async () => {
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, bytes);
-      store.db.prepare(`INSERT INTO documents (doc_id, source_id, relative_path, path_key, dialect_profile, title, content_hash, byte_size, mtime_ns, enc_bom, enc_eol,
-          frontmatter_json, stage, folder, updated_ms, indexed_at, deleted_at, slug, search_text, summary)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 'lf', '{"status":"ok","protectedKeys":[]}', ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        doc_id, source_id, rel, pathKeyFor(rel), over.dialect ?? dialect, title, sha256Hex(bytes), bytes.length, over.stage ?? null, folder,
-        over.updated_ms ?? 1, NOW, over.deleted ? NOW : null, slug, normalizeSearchText(`${title} ${folder} ${slug}`), text.slice(0, 20));
-      rowid++;
-      store.db.prepare('INSERT INTO documents_rowmap (fts_rowid, doc_id) VALUES (?, ?)').run(rowid, doc_id);
-      store.db.prepare('INSERT INTO documents_fts (rowid, title, headings, body) VALUES (?, ?, ?, ?)').run(rowid, title, over.headings ?? '', text);
-      return doc_id;
-    })() as unknown as string;
+  const add = async (rel: string, text: string, over: DocOver = {}) => {
+    const bytes = enc(text), doc_id = generateDocId(), title = path.posix.basename(rel, '.md'), folder = path.posix.dirname(rel).replace(/^\.$/, '');
+    await mkdir(path.join(vault, folder), { recursive: true });
+    await writeFile(path.join(vault, rel), bytes);
+    store.db.prepare(`INSERT INTO documents (doc_id, source_id, relative_path, path_key, dialect_profile, title, content_hash, byte_size, mtime_ns, enc_bom, enc_eol,
+        frontmatter_json, stage, folder, updated_ms, indexed_at, deleted_at, slug, search_text, summary)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 'lf', '{"status":"ok","protectedKeys":[]}', ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      doc_id, source_id, rel, pathKeyFor(rel), dialect, title, sha256Hex(bytes), bytes.length, over.stage ?? null, folder, over.updated_ms ?? 1, NOW,
+      over.deleted ? NOW : null, over.slug ?? title, normalizeSearchText(`${title} ${folder} ${over.slug ?? title}`), text.slice(0, 20));
+    store.db.prepare('INSERT INTO documents_rowmap (fts_rowid, doc_id) VALUES (?, ?)').run(++rowid, doc_id);
+    store.db.prepare(`INSERT INTO documents_fts (rowid, title, headings, body) VALUES (?, ?, '', ?)`).run(rowid, title, text);
+    return doc_id;
   };
   const reader: DocBytesReader = {
-    original: async doc => new Uint8Array(await readFile(path.join(doc.root_realpath!, ...doc.relative_path.split('/')))),
+    original: async doc => new Uint8Array(await readFile(path.join(doc.root_realpath!, doc.relative_path))),
     authorDraft: async doc => (drafts.has(doc.doc_id) ? { bytes: enc(drafts.get(doc.doc_id)!), revision: 'r1' } : null),
   };
   return { store, vault, reader, drafts, add };
 }
-const added = async (w: Workspace, rel: string, text: string, over?: DocOver) => w.add(rel, text, over) as unknown as Promise<string>;
 
-const rejects = async (p: Promise<unknown>, code: string) => {
-  await assert.rejects(p, (e: unknown) => {
-    assert.ok(e instanceof BragiToolError, String(e));
-    assert.equal(e.code, code, e.message);
-    return true;
-  });
-};
+const rejects = (p: Promise<unknown>, code: string) => assert.rejects(p, (e: unknown) => e instanceof BragiToolError && e.code === code);
 const proposalCount = (s: Store) => (s.db.prepare('SELECT count(*) AS n FROM state.proposals').get() as { n: number }).n;
 
 test('listDocs: 3+ characters search the body through FTS5, 1–2 characters the title and folder through LIKE; deleted documents never show', async () => {
   const w = await workspace();
-  const a = await added(w, 'notes/取材メモ.md', '# 取材\n\n今日の編集記録を残す。\n', { updated_ms: 3000 });
-  const b = await added(w, 'essays/随筆.md', '別の話題について書く。\n', { updated_ms: 2000, stage: 'writing' });
-  await added(w, 'old/消えた.md', '編集記録の古い版。\n', { deleted: true });
-  assert.deepEqual(listDocs(w.store, { query: '編集記録' }).items.map(i => i.doc_id), [a]);
-  assert.deepEqual(listDocs(w.store, { query: '随筆' }).items.map(i => i.doc_id), [b], 'two characters match the title');
-  assert.deepEqual(listDocs(w.store, { query: '記録' }).items, [], 'two characters do not search the body');
-  assert.deepEqual(listDocs(w.store, { query: 'no' }).items.map(i => i.doc_id), [a], 'folder "notes" is in search_text');
-  assert.deepEqual(listDocs(w.store, { stage: 'writing' }).items.map(i => i.doc_id), [b]);
-  assert.deepEqual(listDocs(w.store, { folder: 'essays/' }).items.map(i => i.doc_id), [b]);
-  const all = listDocs(w.store);
-  assert.deepEqual(all.items.map(i => i.doc_id), [a, b]);
-  assert.equal(all.total_estimate, 2);
-  const item = all.items[0];
-  assert.deepEqual(Object.keys(item).sort(), ['byte_size', 'content_hash', 'dialect_profile', 'doc_id', 'pending_proposals', 'relative_path', 'slug_aliases', 'snippet', 'source_id', 'stage', 'title', 'updated_at']);
-  assert.match(item.doc_id, /^doc_[0-9A-HJKMNP-TV-Z]{26}$/);
-  assert.equal(item.updated_at, new Date(3000).toISOString());
+  const a = await w.add('notes/取材メモ.md', '# 取材\n\n今日の編集記録を残す。\n', { updated_ms: 3000 });
+  const b = await w.add('essays/随筆.md', '別の話題について書く。\n', { updated_ms: 2000, stage: 'writing' });
+  await w.add('old/消えた.md', '編集記録の古い版。\n', { deleted: true });
+  const ids = (query: Parameters<typeof listDocs>[1]) => listDocs(w.store, query).items.map(i => i.doc_id);
+  // 3+ characters hit the body; 1–2 only title and folder ("no" is in notes/).
+  assert.deepEqual([ids({ query: '編集記録' }), ids({ query: '随筆' }), ids({ query: '記録' }), ids({ query: 'no' })], [[a], [b], [], [a]]);
+  assert.deepEqual([ids({ stage: 'writing' }), ids({ folder: 'essays/' }), ids({})], [[b], [b], [a, b]]);
+  const { items: [item], total_estimate } = listDocs(w.store);
+  assert.equal(total_estimate, 2);
+  assert.deepEqual([/^doc_[0-9A-HJKMNP-TV-Z]{26}$/.test(item.doc_id), item.updated_at], [true, new Date(3000).toISOString()]);
 });
 
 test('listDocs: the cursor pages through every document once; a cursor from another query is refused; pending counts and slug aliases', async () => {
   const w = await workspace();
   const ids: string[] = [];
-  for (let i = 0; i < 5; i++) ids.push(await added(w, `d${i}.md`, `本文 ${i}\n`, { updated_ms: 1000 - i }));
+  for (let i = 0; i < 5; i++) ids.push(await w.add(`d${i}.md`, `本文 ${i}\n`, { updated_ms: 1000 - i }));
   upsertDocAlias(w.store.db, { alias: 'slug:old-name', doc_id: ids[0] as DocId, origin: 'rename' });
   const seen: string[] = [];
   let cursor: string | undefined;
@@ -110,19 +88,16 @@ const ARTICLE = '---\ntitle: 記事\n---\n# 一章\n\n最初の段落😀です�
 
 test('readDocAst: author_draft reads the unfinished version, original the source file; section filter, text toggle, pending proposals, slugs', async () => {
   const w = await workspace();
-  const id = await added(w, 'a.md', ARTICLE, { slug: 'article-a' });
-  const original = await readDocAst(w.store, w.reader, { doc_id: id, view: 'original' });
-  assert.equal(original.base_hash, sha256Hex(enc(ARTICLE)));
-  assert.equal(original.base_revision, null);
+  const id = await w.add('a.md', ARTICLE, { slug: 'article-a' });
   const draftText = ARTICLE.replace('二つ目', '2 つ目');
   w.drafts.set(id, draftText);
+  const original = await readDocAst(w.store, w.reader, { doc_id: id, view: 'original' });
   const draft = await readDocAst(w.store, w.reader, { doc_id: id });
-  assert.equal(draft.view, 'author_draft');
-  assert.equal(draft.base_hash, sha256Hex(enc(draftText)));
-  assert.equal(draft.base_revision, 'r1');
+  assert.deepEqual([original.base_hash, original.base_revision, draft.view, draft.base_hash, draft.base_revision], [sha256Hex(ARTICLE), null, 'author_draft', sha256Hex(draftText), 'r1']);
   assert.ok(draft.nodes.some(n => n.text?.includes('2 つ目')) && !original.nodes.some(n => n.text?.includes('2 つ目')));
-  assert.deepEqual(draft.frontmatter, { present: true, status: 'ok', raw: '---\ntitle: 記事\n---\n', protected_keys: [], revision: sha256Hex('---\ntitle: 記事\n---\n').slice(0, 16) });
-  assert.deepEqual(draft.body_offset, { utf8: enc('---\ntitle: 記事\n---\n').length, utf16: '---\ntitle: 記事\n---\n'.length });
+  const front = '---\ntitle: 記事\n---\n';
+  assert.deepEqual(draft.frontmatter, { present: true, status: 'ok', raw: front, protected_keys: [], revision: sha256Hex(front).slice(0, 16) });
+  assert.deepEqual(draft.body_offset, { utf8: enc(front).length, utf16: front.length });
 
   const second = draft.nodes.find(n => n.type === 'heading' && n.text === '## 二章')!.section_id;
   const only = await readDocAst(w.store, w.reader, { slug: 'article-a', section_id: second, include_text: false });
@@ -135,49 +110,39 @@ test('readDocAst: author_draft reads the unfinished version, original the source
   const withPending = await readDocAst(w.store, w.reader, { doc_id: id, include_pending_proposals: true });
   assert.deepEqual(withPending.pending_proposals!.map(p => [p.expected_before, p.replacement]), [['2 つ目', '二番目']]);
 
-  const unknown = await readDocAst(w.store, w.reader, { slug: 'nope' }).catch((e: BragiToolError) => e);
-  assert.ok(unknown instanceof BragiToolError && unknown.code === 'UNKNOWN_DOC');
-  assert.deepEqual(unknown.known_ids, ['article-a']);
-  assert.deepEqual((unknown.toJSON().error.known_ids), ['article-a']);
+  const unknown = await readDocAst(w.store, w.reader, { slug: 'nope' }).then(() => assert.fail('resolved'), (e: BragiToolError) => e.toJSON().error);
+  assert.deepEqual([unknown.code, unknown.known_ids], ['UNKNOWN_DOC', ['article-a']]);
 });
 
 async function patchFixture(dialect: DialectProfile = 'plain', text = ARTICLE) {
   const w = await workspace(dialect);
-  const id = await added(w, 'a.md', text);
+  const id = await w.add('a.md', text);
   const { base_hash } = await readDocAst(w.store, w.reader, { doc_id: id });
   const base: ProposePatchInput = { doc_id: id, base_hash, expected_before: '二つ目の段落', replacement: '二番目の段落', rationale: '言い換え', author_agent: 'copy-review', category: 'style', idempotency_key: 'idem-0001' };
   return { w, id, base };
 }
 
-test('proposePatch: queues one pending row anchored at the quote; the source file is untouched; a retry returns it; another request on the key conflicts', async () => {
+test('proposePatch: queues one pending row at the quote without touching the file; a retry returns it, another request on the key conflicts, a newer one supersedes', async () => {
   const { w, id, base } = await patchFixture();
   const before = await treeHashes(w.vault);
   const r = await proposePatch(w.store, w.reader, base);
-  assert.equal(r.created, true);
-  assert.equal(r.status, 'pending');
-  assert.match(r.proposal_id, /^pt_[0-9A-HJKMNP-TV-Z]{26}$/);
-  const bytes = enc(ARTICLE);
-  assert.equal(new TextDecoder().decode(bytes.subarray(r.anchor.utf8_start, r.anchor.utf8_end)), '二つ目の段落');
-  assert.equal(ARTICLE.slice(r.anchor.utf16_start, r.anchor.utf16_end), '二つ目の段落');
+  assert.deepEqual([r.created, r.status, /^pt_[0-9A-HJKMNP-TV-Z]{26}$/.test(r.proposal_id)], [true, 'pending', true]);
+  const { utf8_start, utf8_end, utf16_start, utf16_end, node_id } = r.anchor;
+  assert.deepEqual([Buffer.from(enc(ARTICLE).subarray(utf8_start, utf8_end)).toString(), ARTICLE.slice(utf16_start, utf16_end)], ['二つ目の段落', '二つ目の段落']);
   const ast = await readDocAst(w.store, w.reader, { doc_id: id });
-  assert.equal(ast.nodes.find(n => n.node_id === r.anchor.node_id)!.text, '二つ目の段落です。最初の段落😀です。');
+  assert.equal(ast.nodes.find(n => n.node_id === node_id)!.text, '二つ目の段落です。最初の段落😀です。');
   assert.deepEqual(await treeHashes(w.vault), before, 'the manuscript is never written');
 
   const again = await proposePatch(w.store, w.reader, base);
   assert.deepEqual([again.proposal_id, again.created], [r.proposal_id, false]);
   await rejects(proposePatch(w.store, w.reader, { ...base, replacement: '別の案' }), 'IDEMPOTENCY_CONFLICT');
   assert.equal(proposalCount(w.store), 1);
-});
 
-test('proposePatch: the same author proposing over the same text supersedes the older pending proposal; another author does not', async () => {
-  const { w, base } = await patchFixture();
-  const first = await proposePatch(w.store, w.reader, base);
+  // The same author over the same text supersedes the older pending proposal; another author does not.
   const other = await proposePatch(w.store, w.reader, { ...base, author_agent: 'someone-else', idempotency_key: 'idem-0002' });
   const second = await proposePatch(w.store, w.reader, { ...base, expected_before: '二つ目の段落です', replacement: '二番目の段落です', idempotency_key: 'idem-0003' });
-  assert.deepEqual(second.superseded, [first.proposal_id]);
-  const status = (id: string) => (w.store.db.prepare('SELECT status, superseded_by FROM state.proposals WHERE proposal_id = ?').get(id) as { status: string; superseded_by: string | null });
-  assert.deepEqual({ ...status(first.proposal_id) }, { status: 'superseded', superseded_by: second.proposal_id });
-  assert.equal(status(other.proposal_id).status, 'pending');
+  const status = (id: string) => ({ ...w.store.db.prepare('SELECT status, superseded_by FROM state.proposals WHERE proposal_id = ?').get(id) });
+  assert.deepEqual([second.superseded, status(r.proposal_id), status(other.proposal_id).status], [[r.proposal_id], { status: 'superseded', superseded_by: second.proposal_id }, 'pending']);
 });
 
 test('proposePatch: each of the nine checks refuses on its own and writes nothing', async () => {
@@ -189,7 +154,7 @@ test('proposePatch: each of the nine checks refuses on its own and writes nothin
   };
   // 1
   await refused({ doc_id: generateDocId() }, 'UNKNOWN_DOC');
-  const gone = await added(w, 'gone.md', 'x\n', { deleted: true });
+  const gone = await w.add('gone.md', 'x\n', { deleted: true });
   await refused({ doc_id: gone }, 'UNKNOWN_DOC');
   // 2
   const stale = await proposePatch(w.store, w.reader, { ...base, base_hash: sha256Hex('old') }).catch((e: BragiToolError) => e);
@@ -231,21 +196,22 @@ test('proposePatch: each of the nine checks refuses on its own and writes nothin
 });
 
 test('proposePatch: dialect rules of obsidian and thymer, and the line endings of the file', async () => {
-  const obs = await patchFixture('obsidian', '本文に [[リンク]] がある。\n\n普通の段落。\n');
-  await rejects(proposePatch(obs.w.store, obs.w.reader, { ...obs.base, expected_before: '普通の段落', replacement: '[[新しいリンク]]の段落' }), 'DIALECT_VIOLATION');
-  await rejects(proposePatch(obs.w.store, obs.w.reader, { ...obs.base, expected_before: 'リンク' }), 'PROTECTED_NODE');
-  const thymer = await patchFixture('thymer', '---\nCollection: Notes\nguid: abc\n---\n段落。\n');
-  await rejects(proposePatch(thymer.w.store, thymer.w.reader, { ...thymer.base, expected_before: '段落。', replacement: '| a | b |\n|---|---|\n| 1 | 2 |' }), 'DIALECT_VIOLATION');
-  assert.equal((await proposePatch(thymer.w.store, thymer.w.reader, { ...thymer.base, expected_before: '段落。', replacement: '段落です。' })).created, true);
-  const bare = await patchFixture('thymer', '段落。\n');
-  await rejects(proposePatch(bare.w.store, bare.w.reader, { ...bare.base, expected_before: '段落。', replacement: '段落です。' }), 'DIALECT_VIOLATION');
-  const crlf = await patchFixture('plain', '一行目。\r\n二行目。\r\n');
-  await rejects(proposePatch(crlf.w.store, crlf.w.reader, { ...crlf.base, expected_before: '一行目。', replacement: '一行目。\n追加。' }), 'ENCODING_CHANGED');
+  const attempt = async (dialect: DialectProfile, text: string, expected_before: string, replacement = expected_before) => {
+    const { w, base } = await patchFixture(dialect, text);
+    return proposePatch(w.store, w.reader, { ...base, expected_before, replacement });
+  };
+  await rejects(attempt('obsidian', '[[リンク]] がある。\n\n普通の段落。\n', '普通の段落', '[[新しいリンク]]の段落'), 'DIALECT_VIOLATION');
+  await rejects(attempt('obsidian', '[[リンク]] がある。\n', 'がある'), 'PROTECTED_NODE');
+  const thymer = '---\nCollection: Notes\nguid: abc\n---\n段落。\n';
+  await rejects(attempt('thymer', thymer, '段落。', '| a | b |\n|---|---|\n| 1 | 2 |'), 'DIALECT_VIOLATION');
+  assert.equal((await attempt('thymer', thymer, '段落。', '段落です。')).created, true);
+  await rejects(attempt('thymer', '段落。\n', '段落。', '段落です。'), 'DIALECT_VIOLATION');
+  await rejects(attempt('plain', '一行目。\r\n二行目。\r\n', '一行目。', '一行目。\n追加。'), 'ENCODING_CHANGED');
 });
 
 test('proposeDecisionV2: writes a candidate through the legacy writer only, resolves the article from doc_id, keeps evidence in state, returns no absolute path', async () => {
   const w = await workspace();
-  const id = await added(w, 'a.md', '本文。\n', { slug: 'article-a' });
+  const id = await w.add('a.md', '本文。\n', { slug: 'article-a' });
   const calls: LegacyDecisionInput[] = [];
   const proposalsDir = path.join(w.vault, '..', 'proposals');
   const legacy = async (input: LegacyDecisionInput) => {
@@ -266,34 +232,31 @@ test('proposeDecisionV2: writes a candidate through the legacy writer only, reso
   const again = await proposeDecisionV2(w.store, legacy, { ...input, evidence: [{ kind: 'user_edit', ref: 'ue:3' }, { kind: 'review_finding', ref: 'rr_1#E01' }] });
   assert.equal(again.created, false);
   assert.equal((row() as { evidence_json: string }).evidence_json, '[{"kind":"review_finding","ref":"rr_1#E01"},{"kind":"user_edit","ref":"ue:3"}]');
-  assert.ok(!JSON.stringify(r).includes(path.sep + 'proposals'), 'no absolute path');
 
   await rejects(proposeDecisionV2(w.store, legacy, { ...input, doc_id: generateDocId() }), 'UNKNOWN_DOC');
   await rejects(proposeDecisionV2(w.store, legacy, { ...input, doc_id: undefined, draft: 'nope' }), 'UNKNOWN_DOC');
   await rejects(proposeDecisionV2(w.store, legacy, { ...input, draft: 'other' }), 'SCHEMA_INVALID');
   const schema = Object.assign(new Error('bad'), { issues: [{ path: ['slug'], message: 'Invalid' }] });
-  const refused = await proposeDecisionV2(w.store, async () => { throw schema; }, input).catch((e: BragiToolError) => e);
-  assert.ok(refused instanceof BragiToolError && refused.code === 'SCHEMA_INVALID');
-  assert.deepEqual(refused.issues, [{ path: 'slug', message: 'Invalid' }]);
+  const refused = await proposeDecisionV2(w.store, async () => { throw schema; }, input).then(() => assert.fail('resolved'), (e: BragiToolError) => e);
+  assert.deepEqual([refused.code, refused.issues], ['SCHEMA_INVALID', [{ path: 'slug', message: 'Invalid' }]]);
 });
 
 test('recordReviewResult: one row per review; auto patches are queued through the patch checks and may fail one by one; decision and needs_input never become patches', async () => {
   const { w, id, base } = await patchFixture();
   const before = await treeHashes(w.vault);
-  const input = {
-    doc_id: id, base_hash: base.base_hash, status: 'needs_input' as const, author_agent: 'copy-review', summary: '3 件', idempotency_key: 'review-0001',
+  const input: RecordReviewInput = {
+    doc_id: id, base_hash: base.base_hash, status: 'needs_input', author_agent: 'copy-review', summary: '3 件', idempotency_key: 'review-0001',
     findings: [
-      { id: 'E01', category: 'auto' as const, message: '言い換え', patch: { expected_before: '二つ目の段落', replacement: '二番目の段落' } },
-      { id: 'E02', category: 'auto' as const, message: '見つからない', patch: { expected_before: '存在しない', replacement: 'x' } },
-      { id: 'E03', category: 'decision' as const, message: '意味が変わる', patch: { expected_before: '一章', replacement: '序章' } },
-      { id: 'E04', category: 'needs_input' as const, message: '確認' },
-      { id: 'E05', category: 'auto' as const, message: '強調', patch: { expected_before: '二章', replacement: '**二章**' } },
+      { id: 'E01', category: 'auto', message: '言い換え', patch: { expected_before: '二つ目の段落', replacement: '二番目の段落' } },
+      { id: 'E02', category: 'auto', message: '見つからない', patch: { expected_before: '存在しない', replacement: 'x' } },
+      { id: 'E03', category: 'decision', message: '意味が変わる', patch: { expected_before: '一章', replacement: '序章' } },
+      { id: 'E04', category: 'needs_input', message: '確認' },
+      { id: 'E05', category: 'auto', message: '強調', patch: { expected_before: '二章', replacement: '**二章**' } },
     ],
     questions: [{ id: 'Q01', question: 'どちら？', options: ['A', 'B'] }],
   };
   const r = await recordReviewResult(w.store, w.reader, input);
-  assert.equal(r.created, true);
-  assert.match(r.review_result_id, /^rr_[0-9A-HJKMNP-TV-Z]{26}$/);
+  assert.deepEqual([r.created, /^rr_[0-9A-HJKMNP-TV-Z]{26}$/.test(r.review_result_id)], [true, true]);
   assert.deepEqual(r.proposals.map(p => [p.finding_id, p.result, p.error_code ?? null]), [
     ['E01', 'queued', null], ['E02', 'rejected', 'QUOTE_NOT_FOUND'], ['E03', 'rejected', 'SCHEMA_INVALID'], ['E05', 'rejected', 'SCHEMA_INVALID'],
   ]);

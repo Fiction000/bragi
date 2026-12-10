@@ -501,7 +501,7 @@ test('Zenn frontmatter title without body H1 appears in the dashboard list and e
   await expect(page.locator('.q-title a.open', { hasText: zennSlug })).toHaveCount(0);
 
   await rowLink.click();
-  const topTitle = page.locator('button.doc-title');
+  const topTitle = page.locator('.top .doc-title');
   await expect(topTitle).toBeVisible();
   await expect(topTitle).toContainText(zennTitle);
   await expect(topTitle).not.toContainText(zennSlug);

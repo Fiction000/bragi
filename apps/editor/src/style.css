@@ -82,6 +82,11 @@ body {
   padding: var(--space-3) 0;
 }
 
+/* One version: the title is a name, not a way to another version. */
+span.doc-title {
+  cursor: default;
+}
+
 .save-state {
   color: var(--ink-muted);
 }
@@ -465,22 +470,35 @@ body {
   inset: 0;
   background: var(--scrim);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: start center;
-  padding-top: 18vh;
+  padding: clamp(24px, 12vh, 108px) 16px 24px;
   z-index: 10;
 }
 
+/* The dialog never outgrows the window: the head stays put and the versions scroll under it. */
 .switcher {
-  width: min(560px, calc(100% - 32px));
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: min(72dvh, calc(100dvh - 144px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--paper);
-  padding: var(--space-5) var(--space-6);
+  padding: 0 var(--space-6) var(--space-5);
 }
 
 .switcher-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  margin: 0 0 var(--space-4);
+  margin: 0;
+  padding: var(--space-5) 0 var(--space-4);
+  background: var(--paper);
 }
 
 /* ⌘O is a key cap beside the title, not part of it; a phone or a touch screen has no key to name. */
@@ -543,9 +561,12 @@ body {
 }
 
 .switcher > button {
+  flex: none;
   width: 100%;
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
   text-align: left;
   border: 0;
   border-top: 1px solid var(--border);
@@ -556,16 +577,23 @@ body {
   cursor: pointer;
 }
 
-.switcher small {
-  flex: none;
-  font: var(--text-xs) var(--font-sans);
-  color: var(--ink-muted);
-  white-space: nowrap;
+.switcher > button > span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
-.switcher > button {
+/* The medium and version sit under the title and wrap like it: a long version name never pushes past the row. */
+.switcher small {
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-4);
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  font: var(--text-xs) var(--font-sans);
+  color: var(--ink-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* The version on screen: a quiet brass word before its medium and version. */
@@ -574,20 +602,12 @@ body {
 }
 
 .switcher-current {
-  margin-right: var(--space-2);
+  flex: none;
   padding: 1px 6px;
   border: 1px solid var(--accent-border);
   border-radius: var(--radius-sm);
   color: var(--accent-text);
   font: 500 var(--text-xs)/1.5 var(--font-sans);
-}
-
-.switcher-none {
-  margin: 0;
-  padding: var(--space-3) 2px 0;
-  border-top: 1px solid var(--border);
-  color: var(--ink-muted);
-  font: var(--text-xs)/1.6 var(--font-sans);
 }
 
 .empty {
@@ -1281,9 +1301,10 @@ body {
 }
 
 
-/* Phones: the reason-note pen is a 44px target in a right gutter of its own, so it never sits over the text; a pen that is not
-   showing takes no taps. */
-@media (max-width: 760px) {
+/* Phones and narrow tablets: the reason-note pen is a 44px target in a right gutter of its own, so it never sits over the text;
+   a pen that is not showing takes no taps. The column (684px) and a pen on each side (2 × 48px) need 780px, so the gutter
+   starts below that, with a little room for a scrollbar. */
+@media (max-width: 788px) {
   .editor-shell {
     width: calc(100% - var(--space-5) - 44px);
     margin-right: 44px;

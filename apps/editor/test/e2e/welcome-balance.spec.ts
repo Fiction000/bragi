@@ -183,9 +183,8 @@ test('drafts, ledger and settings keep their gutter from the sidebar and room on
         return { left: Math.min(...boxes.map(r => r.left)) - frame.left, right: frame.right - Math.max(...boxes.map(r => r.right)) };
       });
       expect(g.left, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeGreaterThanOrEqual(24);
-      // Settings is one centred column; the drafts and the ledger hang from the sidebar.
-      if (hash === '#/settings') expect(Math.abs(g.left - g.right), `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeLessThanOrEqual(12);
-      else expect(g.left, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeLessThanOrEqual(60);
+      // Every view, Settings included (R4-F5), hangs from the sidebar.
+      expect(g.left, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeLessThanOrEqual(60);
       expect(g.right, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeGreaterThanOrEqual(24);
       await noSidewaysScroll(page);
     }

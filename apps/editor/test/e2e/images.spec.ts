@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../../server.mjs';
 import { slugFor } from '../../plain.mjs';
+import { withSecondVersion } from './second-version.ts';
 
 const fixture = path.resolve('test/fixtures/run');
 const evidence = process.env.BRAGI_EVIDENCE_DIR || path.join('test-results', 'evidence');
@@ -192,6 +193,7 @@ test('the upload notice stays while another batch is still uploading, and centre
 
 test('a failed draft switch does not leave the upload notice stuck', async ({ page }) => {
   await page.route('**/assets', route => new Promise(() => { void route; }));
+  await withSecondVersion(page);
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await loaded(page, 0);

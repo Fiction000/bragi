@@ -47,7 +47,7 @@ export const localeTag = () => LOCALES[current];
 
 export function setLang(lang: Lang) {
   current = lang;
-  if (typeof document !== 'undefined') { document.documentElement.lang = lang; document.title = t('app.title'); }
+  if (typeof document !== 'undefined') { document.documentElement.lang = lang; }
 }
 
 const fill = (text: string, params?: Params) => (params ? text.replace(/\{(\w+)\}/g, (whole, name) => (name in params ? String(params[name]) : whole)) : text);

@@ -22,6 +22,7 @@ import { confirmLeave, updateApiBase } from './base';
 import { applyTheme, getTheme } from './theme';
 import { runViewTransition, type Direction } from './view-transition';
 import { useHelp } from './help';
+import { getLang, t } from './i18n';
 import './style.css';
 import './table.css';
 import './protected.css';
@@ -56,6 +57,12 @@ function Root() {
   const [dashboardOpened, setDashboardOpened] = useState(!location.pathname.startsWith('/r/'));
   const editorRoute = pathname.startsWith('/r/');
   const view = viewOf(page, drafts?.plain ?? plain);
+  // The tab names the view on screen; an open article names itself (view.tsx).
+  const lang = getLang();
+  useEffect(() => {
+    if (editorRoute || !dashboard) return;
+    document.title = t('app.pageTitle', { name: view === 'examples' ? t('ledger.view.examples') : viewLabel(view, drafts) });
+  }, [editorRoute, dashboard, view, drafts, lang]);
   // Where each view was scrolled to when it was left, so coming back (from another view or an article) lands where it was.
   const scrolls = useRef(new Map<View, number>());
   const here = useRef({ view, editor: editorRoute });

@@ -5,7 +5,7 @@
 import { test, expect, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { openLibrary, addNotes, type Library } from './wave3-fixture.ts';
+import { openLibrary, addNotes, addVersion, type Library } from './wave3-fixture.ts';
 import { smallTargets } from './tap-audit.ts';
 
 const QA = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results/wave3');
@@ -431,6 +431,7 @@ test.describe('the editor', () => {
   });
 
   test('R2-F16 the judgments list under the chip closes with × or Escape back to the chip, and fades while more lies below', async ({ browser }) => {
+    await addVersion(lib);
     const page = await openEditor(browser, 1024);
     const chip = page.getByTestId('judgments-chip');
     await chip.click();
@@ -484,6 +485,7 @@ test.describe('the editor', () => {
   });
 
   test('R2-F20 the version switcher has its own close button; R2-F11 help sits in the ⋯ menu like every other row', async ({ browser }) => {
+    await addVersion(lib);
     const page = await openEditor(browser, 1440);
     await page.locator('.top .doc-title').click();
     const switcher = page.getByRole('dialog', { name: /原稿を開く|版/ });

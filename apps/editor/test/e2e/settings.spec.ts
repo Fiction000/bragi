@@ -311,10 +311,10 @@ test.describe('layout', () => {
       const rows = page.locator('.settings-row');
       expect(await rows.count()).toBe(6);
       if (width === 1440) {
-        // 800px column, centred in the room right of the 232px sidebar, with the label 180px wide on the left.
+        // 800px column at the same 48px inset from the 232px sidebar as every other view (R4-F5), the label 180px wide on the left.
         const column = await page.locator('main.settings').evaluate(e => { const s = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); });
         expect(Math.round(column)).toBe(800);
-        expect(Math.abs((h1!.x + h1!.width / 2) - (232 + (1440 - 232) / 2))).toBeLessThan(2);
+        expect(Math.abs(h1!.x - (232 + 48))).toBeLessThan(2);
         const cols = await rows.first().evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ')[0]);
         expect(cols).toBe('180px');
       } else {

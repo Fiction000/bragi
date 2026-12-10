@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { generateDocId, generateUlid, loadSqlite, openStore, sourceIdFor, StoreError, upsertDocAlias, type Store } from '../src/index.ts';
@@ -169,6 +169,23 @@ test('open: backupState() writes a readable VACUUM INTO copy and keeps the newes
   copy.close();
   s.backupState({ maxGenerations: 2 });
   assert.equal((await readdir(backups)).length, 2);
+  s.close();
+});
+
+test('open: a backupState() that fails part way leaves no database, journal, WAL or SHM file behind', async () => {
+  const stateDir = path.join(await tmpdir(), 'state');
+  const s = openStore({ stateDir, workspaceKey: KEY });
+  const db = s.db;
+  const prepare = db.prepare.bind(db);
+  db.prepare = ((sql: string) => {
+    if (!sql.startsWith('VACUUM')) return prepare(sql);
+    return { run(target: string) {
+      for (const suffix of ['', '-journal', '-wal', '-shm']) writeFileSync(`${target}${suffix}`, 'partial');
+      throw new Error('disk I/O error');
+    } };
+  }) as typeof db.prepare;
+  assert.throws(() => s.backupState(), /disk I\/O error/);
+  assert.deepEqual(await readdir(path.join(stateDir, 'backups')), []);
   s.close();
 });
 

@@ -446,7 +446,7 @@ test('off-screen scroll keeps selection toolbar mounted and preserves focus and 
   await expect(toolbar).toBeVisible();
   await expect(blockSelect).toBeFocused();
 
-  // 4. Open link popover anchored to the toolbar: scrolling off-screen keeps both toolbar and popover mounted/visible.
+  // 4. The link popover takes the toolbar's place (wave 12, R11-F1): scrolling off-screen keeps the popover and its focus.
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(toolbar).toBeVisible();
   await toolbar.getByRole('button', { name: 'リンク', exact: true }).click();
@@ -454,10 +454,10 @@ test('off-screen scroll keeps selection toolbar mounted and preserves focus and 
   const urlInput = linkPopover.getByLabel('URL');
   await expect(linkPopover).toBeVisible();
   await expect(urlInput).toBeFocused();
+  await expect(toolbar).toHaveCount(0);
   await page.evaluate(y => window.scrollTo(0, y), maxScrollY);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await expect(toolbar).toHaveCount(1);
-  await expect(toolbar).toBeVisible();
+  await expect(toolbar).toHaveCount(0);
   await expect(linkPopover).toBeVisible();
   await expect(urlInput).toBeFocused();
 

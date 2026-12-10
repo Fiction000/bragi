@@ -168,7 +168,7 @@ test('edited article info and the writer’s commit message arrive at the remote
   expect(errors).toEqual([]);
 });
 
-const switcherItem = (page: Page) => page.getByRole('dialog', { name: d['switcher.title'] }).getByRole('button');
+const switcherItem = (page: Page) => page.getByRole('dialog', { name: d['switcher.title'] }).locator(':scope > button');
 
 // Every article of a plain run has the id `text`, so opening “another” one can be a load of the same id.
 test('opening the same id again drops the old outcome and the open dialog, and shows what is unsent now', async ({ page }) => {
@@ -196,7 +196,7 @@ test('opening the same id again drops the old outcome and the open dialog, and s
     await route.fulfill({ response, headers: { ...response.headers(), 'x-editor-workspace': 'another-place' } });
   });
   await page.locator('button.doc-title').dispatchEvent('click');
-  await page.locator('.switcher button').dispatchEvent('click');
+  await page.locator('.switcher > button').dispatchEvent('click');
   await expect(page.locator('.finish-push code').first()).toHaveText('third-branch');
   await expect(confirmDialog(page)).toHaveCount(0);
 });
@@ -228,7 +228,7 @@ test('a push that answers after another article was opened leaves that article�
   await confirmDialog(page).getByRole('button', { name: d['push.dialog.confirm'], exact: true }).click();
   await expect(confirmDialog(page)).toHaveAttribute('aria-busy', 'true');
   await page.locator('button.doc-title').dispatchEvent('click');
-  await page.locator('.switcher button', { hasText: '記事 b' }).dispatchEvent('click');
+  await page.locator('.switcher > button', { hasText: '記事 b' }).dispatchEvent('click');
   await finishButton(page).click();
   await page.getByRole('button', { name: '確定して直し終える' }).click();
   await expect(page.locator('.git-result')).toContainText('sha-b');

@@ -140,7 +140,7 @@ test('heading jump opens from menu and Cmd+Shift+O, jumps by pointer and keyboar
   await expect(items.nth(1)).toHaveAttribute('data-level', '2');
   await expect(items.nth(2)).toHaveAttribute('data-level', '3');
 
-  await dialog.getByRole('button', { name: '第三章 帰り道' }).click();
+  await dialog.getByRole('option', { name: '第三章 帰り道' }).click();
   await expect(dialog).toHaveCount(0);
 
   const lastHeading = editor.locator('h2', { hasText: '第三章 帰り道' });
@@ -352,7 +352,7 @@ test('English UI (?lang=en) supports heading jump and diff legend in editing and
   await page.getByRole('menuitem', { name: /Jump to heading/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Jump to heading' });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: '第三章 帰り道' }).click();
+  await dialog.getByRole('option', { name: '第三章 帰り道' }).click();
   await expect(dialog).toHaveCount(0);
 
   await page.keyboard.press('Meta+Shift+o');
@@ -469,7 +469,7 @@ test('return to origin maps bookmark across edits made before the origin and scr
   await page.keyboard.press('Meta+Shift+o');
   const dialog = page.getByRole('dialog', { name: '見出しへ移動' });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: '朝の散歩' }).click();
+  await dialog.getByRole('option', { name: '朝の散歩' }).click();
   await expect(dialog).toHaveCount(0);
 
   await page.keyboard.press('End');

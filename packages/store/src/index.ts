@@ -7,3 +7,6 @@ export { INDEX_SCHEMA_VERSION, STATE_SCHEMA_VERSION, INDEX_DDL, STATE_MIGRATIONS
 export { StoreError, type StoreErrorCode } from './migrate.ts';
 export * from './open.ts';
 export * from './aliases.ts';
+export * from './encoding.ts';
+export * from './dialect.ts';
+export * from './local-fs-adapter.ts';

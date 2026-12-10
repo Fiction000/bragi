@@ -551,3 +551,104 @@ test('dashboard and editor target API expose frontmatter title instead of filena
     assert.equal(zennDraft.target.title, '終電の設計');
   } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
 });
+
+test('starting the server and reading the list copy each file once; a run opened straight away waits for that copy', async () => {
+  const { tmp, root } = await workspace({ 'a.md': '# A\n', 'sub/b.md': '# B\n' });
+  const { promises } = await import('node:fs');
+  const original = promises.readFile;
+  const reads = new Map();
+  promises.readFile = function (file, ...rest) {
+    if (typeof file === 'string' && file.startsWith(root + path.sep) && !file.includes(`${path.sep}.bragi${path.sep}`)) reads.set(file, (reads.get(file) ?? 0) + 1);
+    return original.call(this, file, ...rest);
+  };
+  try {
+    const t = await serve(root);
+    try {
+      assert.equal((await t.api(`/r/${runKey(`${slugFor('a.md')}/v1`)}/api/targets`)).status, 200, 'the run opens before the list is read');
+      const body = await (await t.api('/api/dashboard')).json();
+      assert.deepEqual(body.drafts.map(d => d.file).sort(), ['a.md', 'b.md']);
+      assert.equal(typeof body.signature, 'string');
+      assert.deepEqual([...reads.values()], [1, 1], 'each file is read once by the startup copy and the first list together');
+      await writeFile(path.join(root, 'a.md'), '# A again\n');
+      const next = await (await t.api('/api/dashboard')).json();
+      assert.notEqual(next.signature, body.signature, 'a later list syncs again');
+      assert.equal(next.drafts.find(d => d.file === 'a.md').title, 'A again');
+    } finally { await t.close(); }
+  } finally { promises.readFile = original; await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a run that is already on disk waits for the startup copy, so it never opens or keeps the copy from the last session', async () => {
+  const { tmp, root } = await workspace({ 'a.md': '# Last session\n' });
+  await syncWorkspace(root);
+  await writeFile(path.join(root, 'a.md'), '# This session\n');
+  const { promises } = await import('node:fs');
+  const original = promises.readFile;
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  promises.readFile = async function (file, ...rest) {
+    if (file === path.join(root, 'a.md')) await held;
+    return original.call(this, file, ...rest);
+  };
+  try {
+    const t = await serve(root);
+    try {
+      const key = runKey(`${slugFor('a.md')}/v1`);
+      const opened = t.api(`/r/${key}/api/drafts/text`).then(r => r.json());
+      await new Promise(resolve => setTimeout(resolve, 100));
+      release();
+      assert.equal((await opened).target.title, 'This session', 'the run opened during the copy shows the copy');
+      assert.equal((await (await t.api(`/r/${key}/api/drafts/text`)).json()).target.title, 'This session', 'and nothing older was kept');
+    } finally { release(); await t.close(); }
+  } finally { promises.readFile = original; await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a run key is opened only in its one spelling', async () => {
+  const { tmp, root } = await workspace({ 'a.md': '# A\n' });
+  const t = await serve(root);
+  try {
+    const key = (await (await t.api('/api/dashboard')).json()).drafts[0].editorRuns[0].key;
+    assert.equal((await t.api(`/r/${key}/api/targets`)).status, 200);
+    // The same bytes, spelled with other unused trailing bits: it decodes to the same folder but is not that run's key.
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const others = [...alphabet].map(c => key.slice(0, -1) + c).filter(k => k !== key && Buffer.from(k, 'base64url').equals(Buffer.from(key, 'base64url')));
+    assert.ok(others.length > 0, 'the key has another spelling');
+    for (const other of others) assert.equal((await t.api(`/r/${other}/api/targets`)).status, 404, other);
+    // Keys that decode to nothing, or to bytes that are not text, are not keys either.
+    for (const bad of ['A', 'AA', '_w', '__8']) assert.equal((await t.api(`/r/${bad}/api/targets`)).status, 404, bad);
+  } finally { await t.close(); await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a sync reads several files at once, never more than its bound, and leaves the same runs in the same order', async () => {
+  const names = Array.from({ length: 120 }, (_, i) => `d${String(i % 7)}/f${String(i).padStart(3, '0')}.md`);
+  const { tmp, root } = await workspace(Object.fromEntries(names.map((n, i) => [n, `# ${i}\n\nbody ${i}\n`])));
+  const { promises } = await import('node:fs');
+  const original = promises.readFile;
+  let inFlight = 0, most = 0;
+  promises.readFile = async function (file, ...rest) {
+    const mine = typeof file === 'string' && file.startsWith(root + path.sep) && file.endsWith('.md') && !file.includes(`${path.sep}.bragi${path.sep}`);
+    if (mine) { inFlight++; most = Math.max(most, inFlight); await new Promise(resolve => setImmediate(resolve)); }
+    try { return await original.call(this, file, ...rest); } finally { if (mine) inFlight--; }
+  };
+  try {
+    const listing = await syncWorkspace(root);
+    assert.deepEqual(listing.files, [...names].sort());
+    assert.ok(most > 1, `files were read one at a time (${most})`);
+    assert.ok(most <= 16, `${most} files were read at once`);
+    for (const name of names) {
+      const target = JSON.parse(await readFile(path.join(root, '.bragi', 'runs', slugFor(name), 'v1', 'editor-targets.json'), 'utf8')).targets[0];
+      assert.equal(target.origin, name);
+    }
+  } finally { promises.readFile = original; await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('a sync that meets a file it cannot copy stops with that error after every earlier file is copied', async () => {
+  const names = Array.from({ length: 40 }, (_, i) => `f${String(i).padStart(2, '0')}.md`);
+  const { tmp, root } = await workspace(Object.fromEntries(names.map(n => [n, `# ${n}\n`])));
+  try {
+    await mkdir(path.join(root, '.bragi', 'runs'), { recursive: true });
+    await writeFile(path.join(root, '.bragi', 'runs', slugFor('f20.md')), 'not a folder');
+    await writeFile(path.join(root, '.bragi', 'runs', slugFor('f22.md')), 'not a folder either');
+    await assert.rejects(syncWorkspace(root), e => ['EEXIST', 'ENOTDIR'].includes(e.code) && String(e.path).includes(slugFor('f20.md')));
+    for (const name of names.slice(0, 20)) await stat(path.join(root, '.bragi', 'runs', slugFor(name), 'v1', 'source.md'));
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});

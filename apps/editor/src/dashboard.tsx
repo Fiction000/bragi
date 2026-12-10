@@ -25,8 +25,10 @@ type Draft = {
 };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; limits: { files: boolean; deeper: boolean }; git?: GitState | null };
 // plain: a folder of the writer's own files. `signature` then names the state of those files when the list was read.
-type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; skippedFiles: string[]; warnings: string[]; scope?: ScanScope; plain?: boolean; signature?: string };
+// github: 'pending' while the server is still reading the PRs in the background; the list asks again until they are in.
+type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; skippedFiles: string[]; warnings: string[]; scope?: ScanScope; plain?: boolean; signature?: string; github?: 'off' | 'ok' | 'failed' | 'pending' };
 const WATCH_MS = 1000;
+const GITHUB_WAIT_MS = 1500;
 const HINT_KEY = 'bragi.hint.review.dismissed';
 const hintDismissed = () => { try { return localStorage.getItem(HINT_KEY) === '1'; } catch { return false; } };
 const SORT_KEY = 'bragi.drafts.sort';
@@ -184,6 +186,14 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     next = setTimeout(() => void watch(), WATCH_MS);
     return () => { live = false; clearTimeout(next); };
   }, [active, scan?.plain, refresh]);
+  // While GitHub is still being read, the list asks again; a read that fails is followed by the next one.
+  useEffect(() => {
+    if (!active || scan?.github !== 'pending') return;
+    let live = true, next: ReturnType<typeof setTimeout>;
+    const ask = () => { next = setTimeout(() => void refresh().catch(() => {}).finally(() => { if (live) ask(); }), GITHUB_WAIT_MS); };
+    ask();
+    return () => { live = false; clearTimeout(next); };
+  }, [active, scan?.github, refresh]);
   useEffect(() => {
     if (!openMenuSlug) return;
     const onPointerDown = (e: Event) => {

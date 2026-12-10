@@ -135,10 +135,25 @@ export function parseResponse(request: PrRequest, data: unknown): GithubResult {
   return out;
 }
 
-export function createStaleWhileRevalidate(fetchGithub: GithubClient, ttlMs: number): GithubClient {
+/** What a client in background mode throws while its first answer is still on the way. */
+export class GithubPending extends Error {
+  readonly code = 'github-pending';
+  constructor() {
+    super('GitHub の PR 情報を読み込み中');
+  }
+}
+
+const RETRY_MS = 30_000;
+
+/**
+ * Serves the last answer while a fresh one is fetched; one fetch per request at a time, none for RETRY_MS after a failure.
+ * cold: 'wait' answers the very first request when GitHub does (a CLI's one answer); 'background' never waits: with nothing
+ * cached yet it throws GithubPending, or the last failure, and the next request after the fetch gets the result.
+ */
+export function createStaleWhileRevalidate(fetchGithub: GithubClient, ttlMs: number, { cold = 'wait' }: { cold?: 'wait' | 'background' } = {}): GithubClient {
   const cache = new Map<string, { at: number; result: GithubResult }>();
   const inFlight = new Map<string, Promise<GithubResult>>();
-  const retryAfter = new Map<string, number>();
+  const failed = new Map<string, { error: Error; retryAt: number }>();
   return (request) => {
     const key = buildQuery(request);
     const hit = cache.get(key);
@@ -149,24 +164,27 @@ export function createStaleWhileRevalidate(fetchGithub: GithubClient, ttlMs: num
       if (current) return current;
       const pending = fetchGithub(request).then((result) => {
         cache.set(key, { at: Date.now(), result });
-        retryAfter.delete(key);
+        failed.delete(key);
         return result;
+      }, (error: Error) => {
+        failed.set(key, { error, retryAt: Date.now() + RETRY_MS });
+        throw error;
       }).finally(() => inFlight.delete(key));
       inFlight.set(key, pending);
       return pending;
     };
+    const failure = failed.get(key);
+    const mayAsk = !failure || failure.retryAt <= Date.now();
 
-    if (hit) {
-      if ((retryAfter.get(key) ?? 0) > Date.now()) return Promise.resolve(hit.result);
-      void refresh().catch(() => { retryAfter.set(key, Date.now() + 30_000); });
-      return Promise.resolve(hit.result);
-    }
-    return refresh();
+    if (!hit && cold === 'wait') return refresh();
+    if (mayAsk) refresh().catch(() => {});
+    if (hit) return Promise.resolve(hit.result);
+    return Promise.reject(failure?.error ?? new GithubPending());
   };
 }
 
 /** `gh api graphql`, one call for all repositories, cached for ttlMs. Throws on failure with a short message. */
-export function createGhGraphql({ ttlMs = 60_000, timeoutMs = 25_000 }: { ttlMs?: number; timeoutMs?: number } = {}): GithubClient {
+export function createGhGraphql({ ttlMs = 60_000, timeoutMs = 25_000, cold = 'wait' }: { ttlMs?: number; timeoutMs?: number; cold?: 'wait' | 'background' } = {}): GithubClient {
   const fetchGithub: GithubClient = (request) => new Promise((resolve, reject) => {
     const query = buildQuery(request);
     execFile('gh', ['api', 'graphql', '-f', `query=${query}`], { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {
@@ -176,5 +194,5 @@ export function createGhGraphql({ ttlMs = 60_000, timeoutMs = 25_000 }: { ttlMs?
       resolve(parseResponse(request, body.data));
     });
   });
-  return createStaleWhileRevalidate(fetchGithub, ttlMs);
+  return createStaleWhileRevalidate(fetchGithub, ttlMs, { cold });
 }

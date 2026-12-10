@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { buildQuery, ciOf, dueFromNotes, decodeRunKey, deriveStage, findPlaceholders, gateOf, listEditorRuns, loadTaskNotes, matchPrsByBranch, parseResponse, parseTaskNote, prCandidates, reportQuestionIds, reportStatus, resolveRecord, scanDrafts, scanResultSchema, slugBase, unresolvedReviews, type GithubClient, type PrInfo, type RawPr, type StageFacts } from '../src/index.ts';
+import { GithubPending, buildQuery, ciOf, dueFromNotes, decodeRunKey, deriveStage, findPlaceholders, gateOf, listEditorRuns, loadTaskNotes, matchPrsByBranch, parseResponse, parseTaskNote, prCandidates, reportQuestionIds, reportStatus, resolveRecord, scanDrafts, scanResultSchema, slugBase, unresolvedReviews, type GithubClient, type PrInfo, type RawPr, type StageFacts } from '../src/index.ts';
 process.env.BRAGI_TASK_IDS = String.raw`\bTASK-\d+\b|||\bjob_[0-9a-f]{8}\b`;
 
 const fixtures = path.resolve('test/fixtures');
@@ -241,6 +241,16 @@ test('scan: when GitHub fails every article is still listed, the PRs are state u
   assert.match(result.warnings.join(), /GitHub から PR の情報を取れなかった.*401/);
   const none = bySlug(await scanDrafts(fixture, { github: null }));
   assert.equal(none['pr-sample'].prs[0].state, 'unknown');
+});
+
+test('scan: while GitHub is still being read the list is whole, the PRs wait as unknown, and nothing is called a failure', async () => {
+  const loading: GithubClient = async () => { throw new GithubPending(); };
+  const result = await scanDrafts(fixture, { github: loading });
+  assert.equal(result.drafts.length, 9);
+  assert.equal(result.github, 'pending');
+  assert.ok(bySlug(result)['pr-sample'].prs.every((p) => p.state === 'unknown'));
+  assert.doesNotMatch(result.warnings.join(), /取れなかった/);
+  assert.doesNotMatch(result.drafts.flatMap((d) => d.warnings).join(), /PR #\d+:/);
 });
 
 test('GitHub fields: article.yaml is the record, and it overrides what a report says', async () => {

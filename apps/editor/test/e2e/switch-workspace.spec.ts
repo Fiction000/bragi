@@ -51,6 +51,8 @@ async function start() {
     plainRoot: a, scope, setup,
   });
   origin = `http://127.0.0.1:${server.address().port}`;
+  // The server copies the place's files while it starts answering; the first list read is where that copy is done.
+  await fetch(`${origin}/api/dashboard`);
 }
 
 test.afterEach(async () => { if (server) await new Promise(resolve => server.close(resolve)); server = null; if (tmp) await rm(tmp, { recursive: true, force: true }); });

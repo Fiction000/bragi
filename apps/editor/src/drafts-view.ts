@@ -21,27 +21,50 @@ export function queueCounts(drafts: readonly Queued[]): QueueCounts {
   return counts;
 }
 
-const collator = () => new Intl.Collator(getLang(), { numeric: true, sensitivity: 'base' });
+// One collator per language: making one costs more than a whole sort of a short list.
+const collators = new Map<string, Intl.Collator>();
+const collator = () => {
+  const lang = getLang();
+  let c = collators.get(lang);
+  if (!c) collators.set(lang, c = new Intl.Collator(lang, { numeric: true, sensitivity: 'base' }));
+  return c;
+};
 const updatedMs = (d: Listed) => (d.updatedAt ? Date.parse(d.updatedAt) || 0 : 0);
 
 /** Newest first, or by name; ties fall back to the title and then the slug, so the order never shuffles between reads. */
 export function sortDrafts<T extends Listed>(drafts: readonly T[], sort: SortKey): T[] {
   const c = collator();
   const byName = (a: T, b: T) => c.compare(a.title, b.title) || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
-  return [...drafts].sort(sort === 'updated' ? (a, b) => updatedMs(b) - updatedMs(a) || byName(a, b) : byName);
+  if (sort !== 'updated') return [...drafts].sort(byName);
+  const dated = drafts.map(d => ({ d, ms: updatedMs(d) }));
+  return dated.sort((a, b) => b.ms - a.ms || byName(a.d, b.d)).map(x => x.d);
 }
 
 export const statusOf = (d: Listed): Exclude<StatusFilter, 'all'> => (d.stage === 'finished' ? 'finished' : 'writing');
 
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
+// What a search looks through, folded once per row. A read of the list brings new row objects, so a changed title is never stale.
+const haystacks = new WeakMap<Listed, string>();
+const haystackOf = (d: Listed) => {
+  let hay = haystacks.get(d);
+  if (hay === undefined) haystacks.set(d, hay = fold(`${d.title}\n${d.folder ?? ''}\n${d.slug}`));
+  return hay;
+};
+
+// The search is the same for every row it is matched against: fold it once.
+let lastSearch = { text: '', words: [] as string[] };
+const wordsOf = (text: string) => {
+  if (text !== lastSearch.text) lastSearch = { text, words: fold(text).split(/\s+/).filter(Boolean) };
+  return lastSearch.words;
+};
 
 /** Every word of the search must appear in the title, the folder or the slug. */
 export function matches(d: Listed, q: ListQuery): boolean {
   if (q.folder !== null && (d.folder ?? '') !== q.folder) return false;
   if (q.status !== 'all' && statusOf(d) !== q.status) return false;
-  const words = fold(q.text).split(/\s+/).filter(Boolean);
+  const words = wordsOf(q.text);
   if (!words.length) return true;
-  const hay = fold(`${d.title}\n${d.folder ?? ''}\n${d.slug}`);
+  const hay = haystackOf(d);
   return words.every(w => hay.includes(w));
 }
 

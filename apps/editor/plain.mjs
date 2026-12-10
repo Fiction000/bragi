@@ -14,6 +14,7 @@ export const STATE_DIR = '.bragi';
 export const RUNS_DIR = path.join(STATE_DIR, 'runs');
 export const TARGET_ID = 'text';
 const MAX_BYTES = 2 * 1024 * 1024;
+const SYNC_AT_ONCE = 16;
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
@@ -100,15 +101,27 @@ export function serialized(fn) {
 
 // Only the files of the scope are copied (null: all of them). Returns that listing, so the caller can report a limit that cut it.
 export const syncWorkspace = (rootInput, scope = null) => serialized(() => syncNow(rootInput, scope));
+/** The same sync, with the signature taken in the queue just before it: a file written during the sync still moves the next one. */
+export const signedSync = (rootInput, scope = null) => serialized(async () => ({ signature: await workspaceSignature(rootInput, scope), listing: await syncNow(rootInput, scope) }));
 
 async function syncNow(rootInput, scope) {
   const root = await fs.realpath(rootInput);
   await fs.mkdir(path.join(root, RUNS_DIR), { recursive: true });
   const listing = await listScoped(root, scope);
-  // A file deleted or unreadable since the listing is skipped, so one file never takes the whole list down.
-  for (const relPath of listing.files) {
-    try { await syncFile(root, relPath); } catch (error) { if (!['ENOENT', 'EACCES', 'EPERM', 'EISDIR'].includes(error.code)) throw error; }
-  }
+  // Files are copied SYNC_AT_ONCE at a time; each has its own run folder, so they never touch the same files.
+  // A file deleted or unreadable since the listing is skipped, so one file never takes the whole list down. Any other
+  // failure stops the sync once the files already started are done, and the earliest one in the listing is thrown.
+  const files = listing.files;
+  const failures = [];
+  let next = 0;
+  const work = async () => {
+    while (next < files.length && failures.length === 0) {
+      const i = next++;
+      try { await syncFile(root, files[i]); } catch (error) { if (!['ENOENT', 'EACCES', 'EPERM', 'EISDIR'].includes(error.code)) failures.push([i, error]); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SYNC_AT_ONCE, files.length) }, work));
+  if (failures.length) throw failures.sort((a, b) => a[0] - b[0])[0][1];
   return listing;
 }
 

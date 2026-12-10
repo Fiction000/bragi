@@ -67,3 +67,29 @@ test('a filter holds only while its control is on screen and its folder still ex
   assert.equal(effectiveQuery(q, { toolbar: true, folders, pills: false }).status, 'all');
   assert.deepEqual(effectiveQuery({ ...q, sort: 'name' }, { toolbar: false, folders, pills: true }), EMPTY_QUERY);
 });
+
+// Typing in the search or flipping the sort runs over every row; the per-row text and the language's collator are made once.
+test('a keystroke does not fold every row again, and sorting makes one collator per language', () => {
+  const list = Array.from({ length: 2000 }, (_, i) => d(`s${i}`, `ＡＢＣ 記事 ${i}`, { folder: i % 2 ? 'Notes' : '', updatedAt: new Date(1_700_000_000_000 + i * 1000).toISOString() }));
+  const q = { ...EMPTY_QUERY, text: 'abc 記事' };
+  assert.equal(list.filter(x => matches(x, q)).length, 2000, 'NFKC and case still fold');
+  const normalize = String.prototype.normalize;
+  let folds = 0;
+  String.prototype.normalize = function (...args) { folds++; return normalize.apply(this, args); };
+  try {
+    for (const text of ['a', 'ab', 'abc', 'abc 記']) list.filter(x => matches(x, { ...q, text }));
+  } finally { String.prototype.normalize = normalize; }
+  assert.ok(folds < 100, `${folds} folds for four keystrokes over 2000 rows`);
+
+  const Collator = Intl.Collator;
+  let made = 0;
+  Intl.Collator = function (...args) { made++; return new Collator(...args); };
+  try {
+    setLang('ja');
+    for (let i = 0; i < 5; i++) { sortDrafts(list, 'name'); sortDrafts(list, 'updated'); folderCounts(list); }
+    setLang('en');
+    const en = sortDrafts([d('b', 'b'), d('a', 'B'), d('c', 'a')], 'name');
+    assert.deepEqual(titles(en), ['a', 'B', 'b']);
+  } finally { Intl.Collator = Collator; setLang('ja'); }
+  assert.ok(made <= 2, `${made} collators for one language and then another`);
+});

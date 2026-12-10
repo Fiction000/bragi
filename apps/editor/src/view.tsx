@@ -1,3 +1,5 @@
+// The heavier mincho is the editor's alone (the heading the caret is under); the list never draws it, so it loads with this file.
+import '@fontsource/shippori-mincho/600.css';
 import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type CSSProperties } from 'react';
 import { runViewTransition, type Direction } from './view-transition';
 import { EditorContent, useEditor } from '@tiptap/react';

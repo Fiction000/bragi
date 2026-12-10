@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, promises as fs, renameSync, writeFileSync } from
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { createAccessVerifier } from './access.mjs';
 import { createFinishedEvent, listPendingOutboxes, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
 import { handleReviewApi, hasActiveReviews, reviewSections } from './review.mjs';
@@ -12,7 +13,7 @@ import { handleAskApi, hasActiveAsks } from './ask.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
-import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
+import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, signedSync, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
 import { commitFile, gitStatusSummary, pushCurrentBranch, pushRefusal, pushState } from './git.mjs';
 import { FrontmatterError, frontRevision, inferWorkspaceSchema, parseFrontmatter, patchFrontmatter, splitFrontmatter } from './frontmatter.mjs';
 import { listScoped } from './scope.mjs';
@@ -24,7 +25,7 @@ import { ACCOUNTS, brokerBackend, createSecretStore, desktopChannel, useSecrets 
 import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
-import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, listEditorRuns, scanDrafts, setArchived } from '@wle/core';
+import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, setArchived } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4317);
@@ -498,7 +499,6 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     await readBody(req);
     const next = await reopen(reviewOptions.plainRoot, runDir);
     // The new version must open by its key right away, without waiting for the list to be read again.
-    reviewOptions.invalidateRuns?.();
     return response(res, 200, { key: encodeRunKey(path.relative(await fs.realpath(reviewOptions.draftsRoot), await fs.realpath(next)).split(path.sep).join('/')) });
   }
   return false;
@@ -541,20 +541,50 @@ async function withScope(scan, scope, listing, root, env) {
   return { ...scan, drafts: await placeDrafts(root, plainDrafts(scan.drafts.filter(d => slugs.has(d.slug))), listing.files), plain: true, scope: { kind: scope?.kind ?? null, folders: scope?.folders ?? null, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}), root: path.basename(root), count: listing.files.length, limits: listing.limits, git } };
 }
 
-async function serveStatic(res, pathname) {
+const STATIC_TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
+/** Whether an Accept-Encoding header takes this coding: named, or covered by `*`, and not with q=0. */
+const acceptsCoding = (header, coding) => {
+  const entries = String(header ?? '').split(',').map(part => {
+    const [name, ...params] = part.split(';').map(p => p.trim());
+    return { name: name.toLowerCase(), refused: params.some(p => /^q=0(\.0*)?$/i.test(p)) };
+  });
+  const own = entries.find(e => e.name === coding) ?? entries.find(e => e.name === '*');
+  return Boolean(own && !own.refused);
+};
+
+// Files under assets/ carry a hash of their contents in their names, so the browser keeps them; the page is asked for each time.
+// The build puts a .br and a .gz copy next to each script and stylesheet; the page is compressed here, after its language is set.
+async function serveStatic(req, res, pathname) {
   const file = pathname === '/' ? path.join(root, 'dist', 'index.html') : path.resolve(root, 'dist', `.${decodeURIComponent(pathname)}`);
   const realRoot = await fs.realpath(path.join(root, 'dist'));
   let real;
   try { real = await fs.realpath(file); } catch { return response(res, 404, { error: 'Not found' }); }
   if (!inside(realRoot, real)) return response(res, 404, { error: 'Not found' });
-  let bytes = await fs.readFile(real);
+  const accept = req.headers['accept-encoding'];
+  const coding = ['br', 'gzip'].find(c => acceptsCoding(accept, c)) ?? null;
+  let bytes, encoding = null;
   if (path.basename(real) === 'index.html') {
+    bytes = await fs.readFile(real);
     // The configured interface language reaches the page before any script runs; a bad config leaves the browser to decide.
     let lang = null;
     try { lang = loadSettings().lang; } catch { /* reported where the setting is needed */ }
     if (lang) bytes = Buffer.from(bytes.toString('utf8').replace(/<html lang="[^"]*">/, `<html lang="${lang}" data-bragi-lang="${lang}">`));
+    if (coding) { bytes = coding === 'br' ? brotliCompressSync(bytes) : gzipSync(bytes); encoding = coding; }
+  } else {
+    for (const c of ['br', 'gzip']) {
+      if (!acceptsCoding(accept, c)) continue;
+      const packed = await fs.realpath(`${real}.${c === 'br' ? 'br' : 'gz'}`).catch(() => null);
+      if (packed && inside(realRoot, packed)) { bytes = await fs.readFile(packed); encoding = c; break; }
+    }
+    bytes ??= await fs.readFile(real);
   }
-  res.writeHead(200, { 'content-type': real.endsWith('.html') ? 'text/html; charset=utf-8' : real.endsWith('.css') ? 'text/css; charset=utf-8' : real.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'application/octet-stream', 'content-length': bytes.length });
+  res.writeHead(200, {
+    'content-type': STATIC_TYPES[path.extname(real)] ?? 'application/octet-stream',
+    'content-length': bytes.length,
+    'cache-control': inside(path.join(realRoot, 'assets'), real) ? 'public, max-age=31536000, immutable' : 'no-cache',
+    vary: 'Accept-Encoding',
+    ...(encoding ? { 'content-encoding': encoding } : {}),
+  });
   return res.end(bytes);
 }
 
@@ -593,9 +623,14 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const runDir = runPath ? await fs.realpath(path.resolve(runPath)) : null;
   const targets = runDir ? await loadTargets(runDir) : null;
   let dashboard = draftsRoot !== undefined;
-  if (plainRoot) { plainRoot = await fs.realpath(plainRoot); await syncWorkspace(plainRoot, scope); }
-  // github: undefined -> `gh api graphql` (one call, cached 60 s); null -> do not ask GitHub; or a function (tests).
-  const gh = github === undefined ? createGhGraphql() : github;
+  if (plainRoot) plainRoot = await fs.realpath(plainRoot);
+  // The files are copied while the page loads, not before the server answers. It is queued at once, so a rename or a save that
+  // arrives first waits behind it, and a run opened before it is done waits for it. The first list read takes this copy
+  // instead of making its own when no file has moved since it began.
+  const startRoot = plainRoot, startScope = scope;
+  let startupSync = startRoot && signedSync(startRoot, startScope).then(done => ({ root: startRoot, scope: startScope, ...done }), () => null);
+  // github: undefined -> `gh api graphql` (one call, cached 60 s, never waited for: the list shows the PRs as loading); null -> do not ask GitHub; or a function (tests).
+  const gh = github === undefined ? createGhGraphql({ cold: 'background' }) : github;
   // taskNotesDir: undefined -> the configured TaskNotes folder (BRAGI_TASKNOTES), if any; null -> none. draftsIndex: undefined -> <root>/drafts.index.yaml if present.
   const notesDir = taskNotesDir === undefined ? defaultTaskNotesDir() : taskNotesDir;
   const slugOf = runDir => path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article';
@@ -603,7 +638,6 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     plainRoot, draftsRoot, git, activity: activityLog,
     github: githubMode(),
     gitEnv: setup?.env ?? process.env,
-    invalidateRuns: () => { runsCache = { at: 0, runs: [] }; },
     currentDraft, readBody, send: response,
     readImage: (target, src) => readImageAsset(runDir, target, src),
     saveDraft: (target, state, baseRevision) => saveDraftIfCurrent(runDir, target, state, baseRevision),
@@ -662,7 +696,6 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     scopeQueue = run.catch(() => {});
     return run;
   };
-  let runsCache = { at: 0, runs: [] };
   // What the workspace's articles put in their front matter, read from a sample of their heads and kept for a minute.
   let schemaCache = { at: 0, key: '', value: null };
   const frontmatterSchema = async (dir) => {
@@ -673,16 +706,15 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     schemaCache = { at: Date.now(), key, value };
     return value;
   };
-  const scannedRuns = async () => {
-    if (Date.now() - runsCache.at > 3000) runsCache = { at: Date.now(), runs: await listEditorRuns(draftsRoot) };
-    return runsCache.runs;
-  };
+  // A key names one run folder; it opens only what the scan would list there, checked on that one path.
   const keyedRun = async (key) => {
-    let relPath;
-    try { relPath = decodeRunKey(key); } catch { return null; }
-    const found = (await scannedRuns()).find(r => r.relPath === relPath && r.key === key);
+    const relPath = decodeRunKey(key);
+    if (encodeRunKey(relPath) !== key) return null;
+    // Until the startup copy is done, a run may be missing, or still hold what the last session copied.
+    if (startupSync) await startupSync;
+    const found = await findEditorRun(draftsRoot, relPath);
     if (!found) return null;
-    const dir = await fs.realpath(found.dir);
+    const dir = found.dir;
     if (!keyed.has(dir)) keyed.set(dir, loadTargets(dir, plainRoot).catch(error => { keyed.delete(dir); throw error; }));
     return { dir, targets: await keyed.get(dir), runId: key };
   };
@@ -693,7 +725,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     missingFolder = gone;
     dashboard = false;
     plainRoot = null; scope = null; git = null; draftsRoot = undefined; ledgerDir = null; proposalsDir = null;
-    runsCache = { at: 0, runs: [] }; keyed.clear();
+    keyed.clear();
     response(res, 409, { error: 'Setup needed', code: 'missingFolder', missingFolder });
     return true;
   };
@@ -704,7 +736,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     draftsRoot = path.join(done.root, done.settings.drafts);
     ledgerDir = path.join(done.root, done.settings.ledger);
     proposalsDir = path.join(done.root, done.settings.proposals);
-    runsCache = { at: 0, runs: [] }; keyed.clear();
+    keyed.clear();
     missingFolder = null;
   };
   const server = http.createServer(async (req, res) => {
@@ -764,7 +796,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             const done = await (setup.applyScope ?? applyScope)({ configFile: setup.configFile, root: plainRoot, scope: body?.scope });
             scope = done.scope; git = done.git;
             await syncWorkspace(plainRoot, scope);
-            runsCache = { at: 0, runs: [] }; keyed.clear();
+            keyed.clear();
             return response(res, 200, { scope });
           });
         } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
@@ -790,7 +822,6 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           ledgerDir = path.join(done.root, done.settings.ledger);
           proposalsDir = path.join(done.root, done.settings.proposals);
           await syncWorkspace(plainRoot, scope);
-          runsCache = { at: 0, runs: [] };
           dashboard = true;
           missingFolder = null; settingsReset = false;
           activityLog?.record('setup_done', { kind: done.scope?.kind ?? 'folder', agent: done.settings.agent, sample: Boolean(done.sample) });
@@ -864,9 +895,16 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       if (req.method === 'GET' && rawPath === '/api/dashboard') {
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });
         let listing = null, signature = null;
-        // Taken before the sync, so a file that changes during it still moves the next signature.
-        if (plainRoot) signature = await workspaceSignature(plainRoot, scope);
-        if (plainRoot) { listing = await syncWorkspace(plainRoot, scope); runsCache = { at: 0, runs: [] }; keyed.clear(); }
+        const started = startupSync && await startupSync;
+        startupSync = null;
+        if (plainRoot) {
+          // Taken before the sync, so a file that changes during it still moves the next signature.
+          signature = await workspaceSignature(plainRoot, scope);
+          // The startup copy stands for this read while no file has moved since it began.
+          const fresh = started?.root === plainRoot && started.scope === scope && started.signature === signature;
+          listing = fresh ? started.listing : await syncWorkspace(plainRoot, scope);
+          keyed.clear();
+        }
         try {
           const scan = await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex });
           return response(res, 200, listing ? { ...(await withScope(scan, scope, listing, plainRoot, setup?.env ?? process.env)), signature } : scan);
@@ -903,7 +941,6 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
                         throw Object.assign(new Error('Draft has active agent work or save in progress'), { status: 409, code: 'busy' });
                       }
                       const out = await proceed();
-                      runsCache = { at: 0, runs: [] };
                       keyed.clear();
                       return out;
                     } finally {
@@ -911,7 +948,6 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
                     }
                   },
                 });
-          runsCache = { at: 0, runs: [] };
           keyed.clear();
           return response(res, rawPath === '/api/drafts/create' ? 201 : 200, result);
         } catch (error) {
@@ -1000,7 +1036,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         const found = await keyedRun(keyedMatch[1]);
         if (!found) return response(res, 404, { error: 'Unknown run' });
         const rest = keyedMatch[2] ?? '/';
-        if (req.method === 'GET' && !rest.startsWith('/api/')) return rest === '/' ? await serveStatic(res, '/') : response(res, 404, { error: 'Not found' });
+        if (req.method === 'GET' && !rest.startsWith('/api/')) return rest === '/' ? await serveStatic(req, res, '/') : response(res, 404, { error: 'Not found' });
         const handled = await runTracked(found.dir, req.method, rest, res, () => handleRun({ req, res, url, apiPath: rest, runDir: found.dir, targets: found.targets, runId: found.runId, workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(found.dir) }));
         return handled === false ? response(res, 404, { error: 'Not found' }) : handled;
       }
@@ -1008,7 +1044,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         const handled = await runTracked(runDir, req.method, rawPath, res, () => handleRun({ req, res, url, apiPath: rawPath, runDir, targets, runId: path.basename(runDir), workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(runDir) }));
         if (handled !== false) return handled;
       } else if (rawPath.startsWith('/api/')) return response(res, 404, { error: 'Not found' });
-      if (req.method === 'GET') return await serveStatic(res, url.pathname);
+      if (req.method === 'GET') return await serveStatic(req, res, url.pathname);
       response(res, 404, { error: 'Not found' });
     } catch (error) {
       if (await leftForSetup(res)) return;
@@ -1019,6 +1055,9 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     const outboxRoot = draftsRoot ?? runDir;
     void listPendingOutboxes(outboxRoot).then(files => Promise.all(files.map(file => sendOutboxEvent({ file, url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch })))).catch(() => {});
   }
+  // close() answers once the startup copy is done too, so nothing still writes into the folder after it.
+  const startupCopy = startupSync, closeServer = server.close.bind(server);
+  server.close = done => { closeServer(error => { void Promise.resolve(startupCopy).then(() => done?.(error)); }); return server; };
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   return server;
 }

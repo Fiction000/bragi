@@ -245,3 +245,26 @@ test('delivery: last_error never holds the URL, its token or a secret, and is at
     assert.doesNotMatch(r.last_error!, /evil|zzz|token|:\/\//);
   }
 });
+
+test('delivery: a worker that outlived its lease cannot overwrite the attempt that reclaimed its row', async t => {
+  const d = await delivery(t, []);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const late = deliverOutboxBatch(d.store, {
+    resolveSecret: ref => SECRETS[ref], now: d.at, random: () => 0.5,
+    fetchImpl: (async () => { await held; return new Response(null, { status: 200 }); }) as unknown as typeof fetch,
+  });
+  for (let i = 0; i < 50 && d.get().status !== 'sending'; i++) await new Promise(r => setImmediate(r));
+  assert.deepEqual([d.get().status, d.get().attempts], ['sending', 1]);
+  d.advance(300_000);
+  assert.deepEqual(claimDueOutboxEvents(d.store, { now: d.at() }).map(r => r.attempts), [2], 'another worker takes the row as attempt 2');
+  release();
+  await late;
+  assert.deepEqual([d.get().status, d.get().attempts, d.get().sent_at], ['sending', 2, null], 'the late answer of attempt 1 changes nothing');
+});
+
+test('listOutboxEvents: a limit that is not a number falls back to the default', async t => {
+  const d = await delivery(t, []);
+  assert.deepEqual(listOutboxEvents(d.store, { limit: Number.NaN }).map(r => r.event_id), [d.event_id]);
+  assert.deepEqual(listOutboxEvents(d.store, { limit: Number.POSITIVE_INFINITY }).map(r => r.event_id), [d.event_id]);
+});

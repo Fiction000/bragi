@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -87,6 +87,7 @@ test('every request is checked: Host, Origin, path, bearer token and body size',
   assert.equal(await status({ headers: { ...auth(token), origin: `http://127.0.0.1:${server.port}` }, body: init }), 403, 'any Origin, even this server\'s');
   assert.equal(await status({ headers: { ...auth(token), origin: 'null' }, body: init }), 403);
   assert.equal(await status({ path: '/other', headers: auth(token), body: init }), 404);
+  assert.equal(await status({ path: '//', headers: auth(token), body: init }), 400, 'a request target that is not a path');
 
   const noToken = await raw(server.port, { headers: { 'content-type': 'application/json', accept: ACCEPT }, body: init });
   assert.deepEqual([noToken.status, noToken.headers['www-authenticate']], [401, 'Bearer']);
@@ -188,4 +189,25 @@ test('token file: 0600 in a 0700 folder, kept across starts, replaced on rotatio
   for (const header of [undefined, '', second, `Bearer ${first}`, `Bearer ${second.slice(1)}`, `Bearer ${second} `, `Token ${second}`]) {
     assert.equal(verifyBearerToken(header, second), false, String(header));
   }
+});
+
+test('token file: eight starts at once agree on one complete token, and a write that fails midway leaves no file behind', async t => {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'wle-mcp-token-race-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tokenPath = path.join(dir, 'mcp', 'token');
+  const tokens = await Promise.all(Array.from({ length: 8 }, () => ensureMcpToken(tokenPath)));
+  assert.equal(new Set(tokens).size, 1, 'every start reads the one token that was published');
+  assert.equal(await readMcpToken(tokenPath), tokens[0]);
+  assert.deepEqual(await readdir(path.dirname(tokenPath)), ['token'], 'no temporary file is left');
+
+  const broken = path.join(dir, 'broken', 'token');
+  const probe = await open(path.join(dir, 'probe'), 'w');
+  const proto = Object.getPrototypeOf(probe) as { writeFile: (...args: unknown[]) => Promise<void> };
+  await probe.close();
+  const writeFileOriginal = proto.writeFile;
+  proto.writeFile = async () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
+  try { await assert.rejects(ensureMcpToken(broken), /disk full/); } finally { proto.writeFile = writeFileOriginal; }
+  await assert.rejects(stat(broken), { code: 'ENOENT' }, 'no empty token file is published');
+  assert.deepEqual(await readdir(path.dirname(broken)), [], 'no temporary file is left');
+  assert.match(await ensureMcpToken(broken), /^[A-Za-z0-9_-]{43}$/, 'the next start makes a token');
 });

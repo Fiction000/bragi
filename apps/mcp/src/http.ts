@@ -72,6 +72,8 @@ function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
     req.on('data', onData);
     req.once('end', () => resolve(Buffer.concat(chunks)));
     req.once('error', reject);
+    // A client that disconnects mid-body never sends 'end'; settle instead of waiting forever.
+    req.once('close', () => { if (!req.complete) reject(new Refusal(400, 'The request body was cut off')); });
   });
 }
 
@@ -98,7 +100,9 @@ export async function createMcpHttpServer(options: McpHttpOptions): Promise<McpH
     const hostHeader = (req.headers.host ?? '').toLowerCase();
     if (hostHeader !== `127.0.0.1:${port}` && hostHeader !== `localhost:${port}`) throw new Refusal(403, 'This Host is not allowed');
     if (req.headers.origin !== undefined) throw new Refusal(403, 'Requests from a web page are not accepted');
-    if (new URL(req.url ?? '/', 'http://127.0.0.1').pathname !== MCP_PATH) throw new Refusal(404, 'Not found');
+    let pathname: string;
+    try { pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname; } catch { throw new Refusal(400, 'The request target is not a path'); }
+    if (pathname !== MCP_PATH) throw new Refusal(404, 'Not found');
     if (req.method !== 'POST' && req.method !== 'GET' && req.method !== 'DELETE') throw new Refusal(405, 'Method not allowed', { Allow: 'GET, POST, DELETE' });
 
     const token = await options.getToken();
@@ -131,8 +135,16 @@ export async function createMcpHttpServer(options: McpHttpOptions): Promise<McpH
       onsessionclosed: id => { void closeSession(id); },
     });
     transport.onclose = () => { if (transport.sessionId) sessions.delete(transport.sessionId); };
-    await server.connect(transport);
-    await transport.handleRequest(req, res, body);
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, body);
+    } finally {
+      // An initialize that failed before the session was registered leaves nothing open.
+      if (!transport.sessionId || !sessions.has(transport.sessionId)) {
+        await transport.close().catch(() => {});
+        await server.close().catch(() => {});
+      }
+    }
   };
 
   const http = createHttpServer((req, res) => {

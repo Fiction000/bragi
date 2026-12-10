@@ -2,7 +2,7 @@
 // once and kept across starts; rotating it replaces the file atomically, which ends every session bound to the old one.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
-import { open, readFile, rename, rm, stat, chmod } from 'node:fs/promises';
+import { chmod, link, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -30,16 +30,31 @@ export async function readMcpToken(tokenPath: string): Promise<string> {
   return token;
 }
 
-/** The existing token, or a new one written with O_EXCL so two starting servers agree on one. */
+const tempNear = (tokenPath: string) => `${tokenPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+
+/** A complete token file at a fresh temporary path next to `tokenPath`, synced and closed. */
+async function writeTemp(temp: string, token: string) {
+  const handle = await open(temp, 'wx', 0o600);
+  try { await handle.writeFile(`${token}\n`); await handle.sync(); } finally { await handle.close(); }
+}
+
+/**
+ * The existing token, or a new one. The new one is written whole to a temporary file and published with link(), which
+ * fails with EEXIST instead of replacing: a second starting server never sees an empty or half-written file, and a
+ * failed write publishes nothing.
+ */
 export async function ensureMcpToken(tokenPath: string): Promise<string> {
   privateDir(path.dirname(tokenPath));
   const token = newToken();
+  const temp = tempNear(tokenPath);
   try {
-    const handle = await open(tokenPath, 'wx', 0o600);
-    try { await handle.writeFile(`${token}\n`); await handle.sync(); } finally { await handle.close(); }
+    await writeTemp(temp, token);
+    await link(temp, tokenPath);
     return token;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  } finally {
+    await rm(temp, { force: true });
   }
   if (process.platform !== 'win32' && ((await stat(tokenPath)).mode & 0o077) !== 0) await chmod(tokenPath, 0o600);
   return readMcpToken(tokenPath);
@@ -49,10 +64,9 @@ export async function ensureMcpToken(tokenPath: string): Promise<string> {
 export async function rotateMcpToken(tokenPath: string): Promise<string> {
   privateDir(path.dirname(tokenPath));
   const token = newToken();
-  const temp = `${tokenPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  const temp = tempNear(tokenPath);
   try {
-    const handle = await open(temp, 'wx', 0o600);
-    try { await handle.writeFile(`${token}\n`); await handle.sync(); } finally { await handle.close(); }
+    await writeTemp(temp, token);
     await rename(temp, tokenPath);
   } catch (error) { await rm(temp, { force: true }); throw error; }
   return token;

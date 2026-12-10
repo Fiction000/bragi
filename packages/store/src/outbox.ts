@@ -254,13 +254,13 @@ export async function deliverOutboxBatch(store: Store, options: DeliverOptions):
   const claimed = claimDueOutboxEvents(store, { now: now(), limit: options.limit, staleSendingMs: options.staleSendingMs });
   const endpoints = new Map(listWebhookEndpoints(store).map(e => [e.endpoint_id, e]));
   const finish = store.db.prepare(`UPDATE state.webhook_outbox SET status = ?, next_retry_at = ?, last_status = ?, last_error = ?, sent_at = ?
-      WHERE event_id = ? AND status = 'sending'`);
+      WHERE event_id = ? AND status = 'sending' AND attempts = ?`);
 
   return Promise.all(claimed.map(async (row): Promise<DeliveryOutcome> => {
     const secrets: Array<string | null | undefined> = [];
     const settle = (status: DeliveryOutcome['status'], last_status: number | null, error: string | null, retryAt = now()) => {
       const at = now();
-      finish.run(status, iso(retryAt), last_status, error === null ? null : sanitizeError(error, secrets), status === 'sent' ? iso(at) : null, row.event_id);
+      finish.run(status, iso(retryAt), last_status, error === null ? null : sanitizeError(error, secrets), status === 'sent' ? iso(at) : null, row.event_id, row.attempts);
       return { event_id: row.event_id, status, last_status };
     };
     const retryOrDead = (last_status: number | null, error: string, delay: number | null) =>
@@ -314,7 +314,7 @@ export function replayDeadOutboxEvents(store: Store, { eventId, allDead = false,
 }
 
 export function listOutboxEvents(store: Store, { status, limit = 50 }: { status?: OutboxStatus; limit?: number } = {}): OutboxRow[] {
-  const n = Math.min(Math.max(Math.trunc(limit), 1), 500);
+  const n = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 500) : 50;
   return (status ? rows(store, 'SELECT * FROM state.webhook_outbox WHERE status = ? ORDER BY created_at DESC, event_id LIMIT ?', status, n)
     : rows(store, 'SELECT * FROM state.webhook_outbox ORDER BY created_at DESC, event_id LIMIT ?', n)).map(r => ({ ...r }));
 }

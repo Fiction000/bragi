@@ -1062,6 +1062,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const sel = TextSelection.near(editor.state.doc.resolve(targetPos));
     editor.view.dom.focus({ preventScroll: true });
     editor.view.dispatch(editor.state.tr.setSelection(sel).setMeta('addToHistory', false));
+    // The caret is placed now, so the next heading jump marks this heading rather than the article's start.
+    placedRef.current = true;
     const domNode = editor.view.nodeDOM(item.pos);
     const headingEl = domNode instanceof HTMLElement
       ? domNode
@@ -1884,7 +1886,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   // A hint's click puts the caret at the end of its heading, which brings up that section's pill.
   const revealSection = (el: HTMLElement) => {
     if (!editor || editor.isDestroyed) return;
-    try { editor.chain().focus().setTextSelection(editor.view.posAtDOM(el, el.childNodes.length)).run(); } catch { /* the heading moved meanwhile */ }
+    try { editor.chain().focus().setTextSelection(editor.view.posAtDOM(el, el.childNodes.length)).run(); placedRef.current = true; } catch { /* the heading moved meanwhile */ }
   };
   const shellTop = shellRef.current?.getBoundingClientRect().top ?? 0;
   const entryTop = (entry?: { el: HTMLElement }) => entry ? Math.round(entry.el.getBoundingClientRect().top - shellTop) : 0;

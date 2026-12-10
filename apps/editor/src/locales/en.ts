@@ -26,6 +26,7 @@ const en: Record<keyof typeof ja, Message> = {
   "ask.sectionShort": "Ask",
   "help.title": "How it works and shortcuts",
   "help.open": "Help & shortcuts",
+  "help.side": "Help",
   "help.flow": "The basic flow",
   "help.step.write": "Write and revise. Edit the text directly; what you changed is marked.",
   "help.step.ask": "Request (⌘K), ask (⌘⇧K) or review a section. Ask for a rewrite of the selected text, or ask about the article. Review this section, on a heading, asks for a review of that section.",

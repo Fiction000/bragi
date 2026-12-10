@@ -149,7 +149,7 @@ async function findCandidate({ draftsRoot, proposal }) {
   if (!draftsRoot) return null;
   const source = proposal.meta.source.replace(/\s*\(title:[^)]*\)\s*$/, '');
   const m = /^drafts\/(.+)\/([^/#]+)#[A-Za-z0-9,]+$/.exec(source);
-  if (!m || m[1].split('/').some(part => part === '..' || part === '.' || part === '')) return null;
+  if (!m || m[2] === '.' || m[2] === '..' || m[1].split('/').some(part => part === '..' || part === '.' || part === '')) return null;
   const root = await fs.realpath(draftsRoot).catch(() => path.resolve(draftsRoot));
   const file = path.resolve(root, m[1], '05_final', 'editor', m[2], FILE);
   const rel = path.relative(root, file);

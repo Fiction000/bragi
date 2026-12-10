@@ -6,6 +6,7 @@ import { ThreeStrings } from './brand-mark';
 import { Fold } from './fold';
 import { roving } from './roving';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
+import { afterProposalWrites, trackProposalWrite } from './proposal-writes';
 import './candidates.css';
 
 type Scope = 'draft' | 'medium' | 'global';
@@ -34,7 +35,7 @@ function send(held: Held) {
   const { p, action, scope } = held;
   const body = action === 'adopt' ? { id: p.meta.id, scope, medium: p.meta.medium, draft: p.meta.draft } : { id: p.meta.id };
   // keepalive: a choice made just before the page closes is still written.
-  return fetch(`/api/proposals/${action}`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return trackProposalWrite(fetch(`/api/proposals/${action}`, { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }));
 }
 
 /** The edits a candidate rests on, folded until asked for. */
@@ -86,7 +87,7 @@ export default function CandidateQueue({ onPending, onWritten, onLedger }: { onP
   const mounted = useRef(true);
   const load = useCallback(() => {
     const seq = ++loadSeq.current; setLoading(true);
-    return getJson<Data>('/api/proposals', b => Array.isArray(b.proposals))
+    return afterProposalWrites().then(() => getJson<Data>('/api/proposals', b => Array.isArray(b.proposals)))
       .then(b => { if (seq === loadSeq.current) { setData(b); setFailure(null); } })
       .catch(e => { if (seq === loadSeq.current) setFailure(failureOf(e)); })
       .finally(() => { if (seq === loadSeq.current) setLoading(false); });
@@ -147,6 +148,7 @@ export default function CandidateQueue({ onPending, onWritten, onLedger }: { onP
   };
 
   const choose = (p: Proposal, action: Action) => {
+    if (gone.has(p.meta.id)) return;
     const at = pending.findIndex(x => x.meta.id === p.meta.id);
     // One choice is held at a time: the one before it is written now.
     if (heldRef.current) void commit();
@@ -163,7 +165,7 @@ export default function CandidateQueue({ onPending, onWritten, onLedger }: { onP
     clearTimeout(timer.current);
     heldRef.current = null; setHeld(null);
     setGone(s => { const next = new Set(s); next.delete(h.p.meta.id); return next; });
-    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`.cand-row[data-id="${h.p.meta.id}"]`)?.focus());
+    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`.cand-row[data-id="${CSS.escape(h.p.meta.id)}"]`)?.focus());
   };
 
   const pendingRef = useRef(pending);
@@ -172,7 +174,7 @@ export default function CandidateQueue({ onPending, onWritten, onLedger }: { onP
   chooseRef.current = choose;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || typing(e.target) || document.querySelector('dialog[open]')) return;
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || typing(e.target) || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
       const at = rowIndex(document.activeElement);
       const onRow = document.activeElement?.classList.contains('cand-row') ?? false;
       if (e.key === 'j' || (onRow && e.key === 'ArrowDown')) { e.preventDefault(); focusRow(at + 1); return; }

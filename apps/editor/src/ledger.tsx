@@ -6,6 +6,7 @@ import { t, tLabel } from './i18n';
 import { formatLedgerSource, formatScope } from './display-names';
 import { sourceDraft } from './provenance.mjs';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
+import { afterProposalWrites } from './proposal-writes';
 import { useSlidingIndicator } from './view-transition';
 import { roving } from './roving';
 import { ExamplesView, type Example } from './examples';
@@ -105,7 +106,7 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
   const loadSeq = useRef(0);
   const load = useCallback(() => {
     const seq = ++loadSeq.current; setLoading(true);
-    return getJson<Ledger>('/api/ledger', b => Array.isArray(b.decisions))
+    return afterProposalWrites().then(() => getJson<Ledger>('/api/ledger', b => Array.isArray(b.decisions)))
       .then(b => { if (seq === loadSeq.current) { setLedger(b); setFailure(null); } })
       .catch(e => { if (seq === loadSeq.current) setFailure(failureOf(e)); })
       .finally(() => { if (seq === loadSeq.current) setLoading(false); });

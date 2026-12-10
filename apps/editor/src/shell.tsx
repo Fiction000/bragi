@@ -69,7 +69,7 @@ function SideItems({ view, drafts, ledger, counts, pick, places, onNew, canNew, 
       </>}
     </div>
     <div className="side-foot">
-      <ul>{foot.map(link)}{onHelp && <li><button type="button" className="side-item side-help is-quiet" aria-keyshortcuts="?" onClick={onHelp}><HelpIcon /><span className="side-label">{t('help.open')}</span><kbd className="side-help-key" aria-hidden="true">?</kbd></button></li>}</ul>
+      <ul>{foot.map(link)}{onHelp && <li><button type="button" className="side-item side-help is-quiet" aria-label={t('help.open')} aria-keyshortcuts="?" onClick={onHelp}><HelpIcon /><span className="side-label">{t('help.side')}</span><kbd className="side-help-key" aria-hidden="true">?</kbd></button></li>}</ul>
       {!drawer && <p className="side-find"><kbd aria-hidden="true">/</kbd>{t('side.findHint')}</p>}
     </div>
   </>;
@@ -116,7 +116,8 @@ function Synced({ at, loaded, reload }: { at: string; loaded: Date; reload?: () 
   const time = <time dateTime={at}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>;
   const full = t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) });
   if (!reload) return <span className="shell-synced" title={full}>{time}</span>;
-  const run = () => { if (busy) return; setBusy(true); void reload().finally(() => setBusy(false)); };
+  // The list shows its own read failure; here a rejected reload only ends the busy state.
+  const run = () => { if (busy) return; setBusy(true); void reload().catch(() => {}).finally(() => setBusy(false)); };
   return <button type="button" className="shell-synced is-button" aria-busy={busy} title={full} onClick={run}>
     <RefreshIcon />{busy ? <span>{t('dash.reloading')}</span> : time}<span className="sr-only">{t('dash.reload')}</span>
   </button>;

@@ -74,8 +74,9 @@ function useCollapsed() {
   return [collapsed, toggle] as const;
 }
 
-/** A fade at the rail's foot while more of it lies below. */
-function useMoreBelow() {
+/** A fade at the rail's foot while more of it lies below. `shape` names what decides the rail's element and its direct
+    children; the observer is set up again only when that changes. */
+function useMoreBelow(shape: readonly unknown[]) {
   const ref = useRef<HTMLElement | null>(null);
   const [more, setMore] = useState(false);
   const measure = useCallback(() => { const el = ref.current; setMore(Boolean(el && el.scrollHeight - el.scrollTop - el.clientHeight > 4)); }, []);
@@ -87,7 +88,8 @@ function useMoreBelow() {
     observer?.observe(el);
     for (const child of el.children) observer?.observe(child);
     return () => observer?.disconnect();
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measure, ...shape]);
   return { ref, more, measure };
 }
 
@@ -124,7 +126,7 @@ type Shared = { items: ActiveJudgment[]; examples?: ActiveExample[]; state: Rail
     small button for a single-column read, and comes back with one press. */
 export function JudgmentsRail({ items, examples = [], state, onLedger, onExamples, linked, onLink }: Shared) {
   const [collapsed, toggle] = useCollapsed();
-  const { ref, more, measure } = useMoreBelow();
+  const { ref, more, measure } = useMoreBelow([collapsed, items.length > 0, examples.length > 0]);
   if (!items.length && !examples.length) return null;
   const count = items.length || examples.length;
   if (collapsed) return <div className="judgments-rail-slot is-collapsed"><div className="judgments-rail is-collapsed" data-testid="judgments-rail">

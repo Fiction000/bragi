@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { changedSpan } from '../src/changed-span.mjs';
@@ -28,8 +28,9 @@ test('changedSpan counts in code points, so surrogate pairs are never split', ()
   assert.equal('𠮷野家の親子丼です'.slice(span.start, span.afterEnd), '親子');
 });
 
-test('proposalEvidence returns the Before/After pairs behind a pending proposal, and [] for anything unreadable', async () => {
+test('proposalEvidence returns the Before/After pairs behind a pending proposal, and [] for anything unreadable', async t => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'bragi-evidence-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
   const dir = path.join(root, 'essay', '05_final', 'editor', 'run1');
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, 'judgments.json'), JSON.stringify({
@@ -40,4 +41,7 @@ test('proposalEvidence returns the Before/After pairs behind a pending proposal,
   assert.deepEqual(await proposalEvidence({ draftsRoot: root, proposal: proposal('P-2') }), []);
   assert.deepEqual(await proposalEvidence({ draftsRoot: root, proposal: { meta: { id: 'P-1', source: 'drafts/../x/run1#E00' } } }), []);
   assert.deepEqual(await proposalEvidence({ draftsRoot: undefined, proposal: proposal('P-1') }), []);
+  // The run name never climbs out of 05_final/editor/, even to a judgments.json that sits one level up.
+  await writeFile(path.join(root, 'essay', '05_final', 'judgments.json'), JSON.stringify({ candidates: [{ proposalId: 'P-1', evidence: [{ before: 'a', after: 'b' }] }] }));
+  for (const run of ['..', '.']) assert.deepEqual(await proposalEvidence({ draftsRoot: root, proposal: { meta: { id: 'P-1', source: `drafts/essay/${run}#E00` } } }), [], run);
 });

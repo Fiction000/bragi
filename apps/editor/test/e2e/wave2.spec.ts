@@ -3,7 +3,7 @@
 // source, one-click candidates with Undo, Settings' split count, the masthead's reload, skipped files named, the 390px
 // toolbar, and the PR #113 cleanups (⌘S during a conflict, whitespace notes on fork, the focus trap).
 import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
-import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error a plain .mjs module without types
@@ -28,7 +28,7 @@ test.describe('the editor of one run', () => {
   });
   test.afterEach(async () => {
     for (const ctx of contexts.splice(0)) await ctx.close();
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    if (server) await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(tmp, { recursive: true, force: true });
     if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
     if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
@@ -133,6 +133,17 @@ test.describe('the editor of one run', () => {
     }
   });
 
+  test('F23 after a jump, heading jump opens on the heading it jumped to', async ({ browser }) => {
+    const page = await open(browser);
+    const jump = page.getByRole('dialog', { name: '見出しへ移動' });
+    const openJump = async () => { await page.getByRole('button', { name: '編集メニュー' }).click(); await page.getByRole('menuitem', { name: /見出しへ移動/ }).click(); await expect(jump).toBeVisible(); };
+    await openJump();
+    await jump.locator('.heading-jump-item').filter({ hasText: '帰り道' }).click();
+    await expect(jump).toHaveCount(0);
+    await openJump();
+    await expect(jump.locator('[aria-current="location"]')).toContainText('帰り道');
+  });
+
   test('F22 search: with nothing typed it asks for a word; one close button on a phone', async ({ browser }) => {
     const page = await open(browser);
     await page.locator('.ProseMirror p').first().click();
@@ -210,7 +221,7 @@ test.describe('the list, the ledger and Settings', () => {
     server = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), port: 0, github: async () => ({}), taskNotesDir: null, ledgerDir: led });
     origin = `http://127.0.0.1:${server.address().port}`;
   });
-  test.afterEach(async () => { await new Promise(r => server.close(r)); await rm(tmp, { recursive: true, force: true }); });
+  test.afterEach(async () => { if (server) await new Promise(r => server.close(r)); await rm(tmp, { recursive: true, force: true }); });
 
   test('F14 help opens from the sidebar foot and from ? on the list', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -277,6 +288,39 @@ test.describe('the list, the ledger and Settings', () => {
     expect(await readFile(path.join(led, added), 'utf8')).toContain('scope: global');
   });
 
+  // The adopt is held for Undo and sent when the queue is left; the network here holds that POST, so the next view's read
+  // races it. The read must wait for the write.
+  const slowAdopt = async (page: Page) => {
+    await page.route('**/api/proposals/adopt', async route => { await new Promise(r => setTimeout(r, 500)); await route.continue(); });
+  };
+  const adoptOnly = async (page: Page) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${origin}/#/proposals`);
+    await page.locator('li.cand-row').first().getByRole('button', { name: '採る', exact: true }).click();
+    await expect(page.locator('.cand-toast')).toBeVisible();
+  };
+
+  test('an adopt still held for Undo shows in the ledger opened right after it', async ({ page }) => {
+    await slowAdopt(page);
+    await adoptOnly(page);
+    await page.locator('.cand-empty').getByRole('link', { name: '判断台帳' }).click();
+    await expect(page.locator('tbody tr')).toHaveCount(4);
+    await expect(page.locator('.decision-table')).toContainText('範囲を選んで採る候補');
+  });
+
+  test('an adopt still held for Undo does not come back as waiting when the queue is left and opened again', async ({ page }) => {
+    await slowAdopt(page);
+    await adoptOnly(page);
+    const side = page.getByRole('navigation', { name: 'ビューの切り替え' });
+    await side.getByRole('link', { name: /判断台帳/ }).click();
+    await side.getByRole('link', { name: /採否待ち/ }).click();
+    await expect(page.locator('.cand-empty')).toBeVisible();
+    // Past the held POST: the row stays gone and the badge stays empty.
+    await page.waitForTimeout(800);
+    await expect(page.locator('li.cand-row')).toHaveCount(0);
+    await expect(side.locator('.side-badge')).toHaveCount(0);
+  });
+
   test('F27/F33 Settings splits the count; the masthead time reloads; loose files are listed with the reason', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(origin);
@@ -298,28 +342,6 @@ test.describe('the list, the ledger and Settings', () => {
     await expect(page.getByTestId('settings-split')).toHaveText(/^公開と下書き \d+ 本、片付けたもの \d+ 本$/);
   });
 
-  test('F33 at 390px the list tools wrap: the search takes a row, the folder and the order share the next, all 44px tall', async ({ page }) => {
-    await writeFile(path.join(tmp, 'drafts', 'writing-sample', 'note.txt'), '');
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${origin}/#/all`);
-    const find = page.locator('.dash-head .dash-find');
-    await expect(find).toBeVisible();
-    const tools = await page.locator('.dash-head .dash-tools').boundingBox();
-    const box = await find.boundingBox();
-    expect(box!.width).toBeGreaterThan(tools!.width - 2);
-    expect(box!.height).toBeGreaterThanOrEqual(44);
-    const folder = page.locator('.dash-head .dash-folder select');
-    if (await folder.count()) {
-      const f = await folder.boundingBox();
-      expect(f!.width).toBeGreaterThanOrEqual(140);
-      expect(f!.height).toBeGreaterThanOrEqual(44);
-    }
-    const sort = await page.locator('.dash-head .dash-sort').boundingBox();
-    expect(sort!.height).toBeGreaterThanOrEqual(44);
-    expect(sort!.y).toBeGreaterThan(box!.y + box!.height - 1);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  });
-
   test('F25 the judgments rail collapses to one button and stays collapsed after a reload', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${origin}/#/all`);
@@ -337,4 +359,39 @@ test.describe('the list, the ledger and Settings', () => {
     await expand.click();
     await expect(collapse).toBeVisible();
   });
+});
+
+// The folder select is drawn only for a plain folder with notes in two or more folders, so this one reads such a folder.
+test('F33 at 390px the list tools wrap: the search takes a row, the folder and the order share the next, all 44px tall', async ({ page }) => {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'wle-wave2-390-')));
+  let server: any;
+  try {
+    const root = path.join(tmp, 'notes');
+    for (const name of [0, 1, 2, 3].flatMap(i => [`Blog/b${i}.md`, `Notes/n${i}.md`])) {
+      await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+      await writeFile(path.join(root, name), `# ${name}\n`);
+    }
+    server = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, port: 0, github: null, taskNotesDir: null, distill: null });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`http://127.0.0.1:${server.address().port}/#/all`);
+    const find = page.locator('.dash-head .dash-find');
+    await expect(find).toBeVisible();
+    const tools = await page.locator('.dash-head .dash-tools').boundingBox();
+    const box = await find.boundingBox();
+    expect(box!.width).toBeGreaterThan(tools!.width - 2);
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    const folder = page.locator('.dash-head .dash-folder select');
+    await expect(folder).toBeVisible();
+    expect(await folder.count()).toBeGreaterThan(0);
+    const f = await folder.boundingBox();
+    expect(f!.width).toBeGreaterThanOrEqual(140);
+    expect(f!.height).toBeGreaterThanOrEqual(44);
+    const sort = await page.locator('.dash-head .dash-sort').boundingBox();
+    expect(sort!.height).toBeGreaterThanOrEqual(44);
+    expect(sort!.y).toBeGreaterThan(box!.y + box!.height - 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    if (server) await new Promise(r => server.close(r));
+    await rm(tmp, { recursive: true, force: true });
+  }
 });

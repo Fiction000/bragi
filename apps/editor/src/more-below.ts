@@ -8,7 +8,7 @@ export function useMoreBelow<T extends HTMLElement = HTMLElement>(shape: readonl
   const measure = useCallback(() => { const el = ref.current; setMore(Boolean(el && el.scrollHeight - el.scrollTop - el.clientHeight > 4)); }, []);
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el) { setMore(false); return; }
     measure();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
     observer?.observe(el);

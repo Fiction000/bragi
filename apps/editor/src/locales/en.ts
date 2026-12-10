@@ -4,6 +4,7 @@ type Message = string | { one: string; other: string };
 
 const en: Record<keyof typeof ja, Message> = {
   "app.title": "Draft",
+  "app.pageTitle": "{name} — Bragi",
   "app.noTargets": "Nothing to edit",
   "sep": ", ",
   "settings.where.split": "{active} published or in draft, {archived} put away",
@@ -373,7 +374,6 @@ const en: Record<keyof typeof ja, Message> = {
   "completion.reopenFailed": "Couldn't reopen it",
   "switcher.title": "Open a draft",
   "switcher.current": "Current",
-  "switcher.none": "No other versions available",
   "note.add": "Write a reason",
   "note.label": "Reason",
   "note.remove": "Delete this note",

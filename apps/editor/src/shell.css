@@ -1238,9 +1238,11 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 
+/* A disabled item reads in the muted ink, never faded below it (tokens.css: faded text stops being readable). */
 .top .mobile-editor-menu button:disabled {
-  opacity: 0.4;
-  cursor: default;
+  color: var(--ink-faint);
+  opacity: 1;
+  cursor: not-allowed;
 }
 
 .top .mobile-editor-menu kbd {

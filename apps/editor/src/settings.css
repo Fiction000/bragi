@@ -1,8 +1,7 @@
 /* Settings (A-3): one 800px column, a label on the left and the content on the right, rules between the rows. */
+/* Settings starts at the same inset as every other view in the sidebar frame; only its column is narrower. */
 .dash.settings {
-  max-width: calc(800px + 2 * var(--space-5));
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-5) 80px;
+  max-width: calc(800px + 96px);
 }
 
 .dash.settings h1 {

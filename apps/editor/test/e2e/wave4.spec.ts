@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error shared plain .mjs fixture
 import { stopServer } from '../fixtures/stop-server.mjs';
-import { openLibrary, ARTICLE, type Library } from './wave3-fixture.ts';
+import { openLibrary, addVersion as addLibraryVersion, type Library } from './wave3-fixture.ts';
 
 const QA = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results/wave4');
 const VIEWPORTS = { 1440: { width: 1440, height: 900 }, 390: { width: 390, height: 844 } } as const;
@@ -54,15 +54,7 @@ const openEditor = async (browser: Browser, width: Width = 1440, colorScheme: 'l
   await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
   return page;
 };
-/** A second version of the article, so the switcher has somewhere else to go. */
-const addVersion = async () => {
-  const run = path.join(lib.tmp, 'drafts/editing-sample/editor-run');
-  await writeFile(path.join(run, '05_final/f.md'), ARTICLE);
-  await writeFile(path.join(run, 'editor-targets.json'), JSON.stringify({ targets: [
-    { id: 'editing-v1', title: 'AIと一緒に書いた記事を、最後に人が読み直すための長い題名', medium: 'エッセイ', version: '第1稿', source: '05_final/e.md' },
-    { id: 'editing-v2', title: '二つ目の版', medium: 'エッセイ', version: '第2稿', source: '05_final/f.md' },
-  ] }));
-};
+const addVersion = () => addLibraryVersion(lib);
 const settled = async (page: Page) => { for (let i = 0; i < 2; i++) { await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null)))); await page.waitForTimeout(120); } };
 const shot = async (page: Page, name: string) => { await mkdir(QA, { recursive: true }); await settled(page); await page.screenshot({ path: path.join(QA, name) }); };
 const rect = async (l: Locator) => (await l.boundingBox())!;
@@ -214,35 +206,32 @@ test.describe('the ⋯ menu and what it opens', () => {
     await shot(page, 'dash-row-menu-390-light.png');
   });
 
-  test('R3-F9 with one version the switcher marks it as open and says there is nowhere else; ⋯ offers no switch; ⌘O is a key cap', async ({ browser }) => {
+  // R4-F4 (wave 5) replaced the one-row switcher: with one version nothing opens it, so none of the ways in pretends to.
+  test('R3-F9 with one version ⋯ offers no switch and ⌘O opens nothing', async ({ browser }) => {
     const page = await openEditor(browser);
     await page.getByRole('button', { name: '編集メニュー' }).click();
     await expect(page.getByRole('menuitem', { name: /別の版を開く/ })).toBeDisabled();
     await page.keyboard.press('Escape');
     await page.keyboard.press('ControlOrMeta+o');
-    const switcher = page.getByRole('dialog', { name: /原稿を開く/ });
-    await expect(switcher).toBeVisible();
-    await expect(switcher.locator('h2')).toHaveText('原稿を開く');
-    await expect(switcher.locator('kbd.switcher-kbd')).toHaveText('⌘O');
-    const current = switcher.locator('[aria-current="true"]');
-    await expect(current).toHaveCount(1);
-    await expect(current).toContainText('表示中');
-    await expect(switcher.getByText('ほかに開ける版はありません')).toBeVisible();
-    await shot(page, 'switcher-single-1440-light.png');
-    const phone = await openEditor(browser, 390);
-    await phone.locator('.doc-title').click();
-    await expect(phone.locator('kbd.switcher-kbd')).toBeHidden();
+    await page.waitForTimeout(200);
+    await expect(page.getByRole('dialog', { name: /原稿を開く/ })).toHaveCount(0);
   });
 
-  test('R3-F9 with two versions the open one is marked and the other is offered', async ({ browser }) => {
+  test('R3-F9 with two versions the open one is marked, the other is offered, and ⌘O is a key cap', async ({ browser }) => {
     await addVersion();
     const page = await openEditor(browser);
     await menu(page, /別の版を開く/);
     const switcher = page.getByRole('dialog', { name: /原稿を開く/ });
+    await expect(switcher.locator('h2')).toHaveText('原稿を開く');
+    await expect(switcher.locator('kbd.switcher-kbd')).toHaveText('⌘O');
     await expect(switcher.locator('[aria-current="true"]')).toContainText('長い題名');
+    await expect(switcher.locator('[aria-current="true"]')).toContainText('表示中');
     await expect(switcher.locator('button:not([aria-current]):not(.switcher-close)')).toContainText('二つ目の版');
-    await expect(switcher.getByText('ほかに開ける版はありません')).toHaveCount(0);
     await shot(page, 'switcher-two-1440-light.png');
+    const phone = await openEditor(browser, 390);
+    await phone.locator('.doc-title').click();
+    await expect(phone.locator('.switcher')).toBeVisible();
+    await expect(phone.locator('kbd.switcher-kbd')).toBeHidden();
   });
 });
 

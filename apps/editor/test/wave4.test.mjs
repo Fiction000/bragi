@@ -34,13 +34,11 @@ test('R3-F4 an empty replacement is named a deletion', () => {
   assert.ok(ja['search.show'] && en['search.show']);
 });
 
-test('R3-F9 the switcher title carries no key; the open version and a lone version have words', () => {
+test('R3-F9 the switcher title carries no key; the open version has a word', () => {
   assert.equal(ja['switcher.title'], '原稿を開く');
   assert.equal(en['switcher.title'], 'Open a draft');
   assert.equal(ja['switcher.current'], '表示中');
   assert.equal(en['switcher.current'], 'Current');
-  assert.equal(ja['switcher.none'], 'ほかに開ける版はありません');
-  assert.equal(en['switcher.none'], 'No other versions available');
 });
 
 test('R3-F5 the phone chip has a short word', () => {

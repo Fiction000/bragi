@@ -3,6 +3,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../../server.mjs';
+import { withSecondVersion } from './second-version.ts';
 
 const fixture = path.resolve('test/fixtures/run');
 const json = value => JSON.stringify(value);
@@ -19,6 +20,7 @@ test('inline suggestion follows an IME edit elsewhere, reloads from sidecar, and
   const server = await createEditorServer({ run, port: 0 });
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
+    await withSecondVersion(page);
     await page.goto(`${origin}/?__test=1`);
     const editor = page.locator('.ProseMirror');
     await expect(editor).toContainText('Keep this paragraph.');

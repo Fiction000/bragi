@@ -12,6 +12,7 @@ import { slugFor } from '../../plain.mjs';
 import { createActivityLog } from '../../activity.mjs';
 import ja from '../../src/locales/ja.ts';
 import en from '../../src/locales/en.ts';
+import { withSecondVersion } from './second-version.ts';
 
 const EVIDENCE = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results', 'm4-source-mode');
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
@@ -499,6 +500,7 @@ test.describe('M4 whole-article Source mode', () => {
     ['an unfinished IME conversion', async (page: Page) => { const box = page.getByTestId('source-textarea'); await box.evaluate(el => el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))); await box.fill(BROKEN); }],
   ] as const) {
     test(`regression: ${name} in Source mode is guarded against reload and draft switching`, async ({ page }) => {
+      await withSecondVersion(page);
       await page.goto(editorUrl('post.md'));
       await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
       await page.getByTestId('source-toggle').click();
@@ -657,6 +659,7 @@ test.describe('M4 whole-article Source mode', () => {
   });
 
   test('regression: a reload that fails during a backup restore leaves the restore to finish', async ({ page }) => {
+    await withSecondVersion(page);
     await leaveBackup(page);
     const reads = await holdFrontReads(page);
     await page.reload();
@@ -690,6 +693,7 @@ test.describe('M4 whole-article Source mode', () => {
   }
 
   test('regression: reopening the same article reads its front matter into the drawer again', async ({ page }) => {
+    await withSecondVersion(page);
     await page.goto(editorUrl('post.md'));
     await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
     await page.locator('.editor-shell .fm-toggle').click();

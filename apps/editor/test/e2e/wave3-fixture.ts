@@ -91,3 +91,13 @@ export async function addNotes(lib: Library, blocks: number[]) {
   const put = await fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json', origin: lib.origin }, body: JSON.stringify({ state: { markdown: md, notes }, baseRevision: first.revision }) });
   if (put.status !== 200) throw new Error(`notes not saved: ${put.status} ${await put.text()}`);
 }
+
+/** A second version of the article, so the switcher has somewhere else to go (one version offers no switcher). */
+export async function addVersion(lib: Library) {
+  const run = path.join(lib.tmp, 'drafts/editing-sample/editor-run');
+  await writeFile(path.join(run, '05_final/f.md'), ARTICLE);
+  await writeFile(path.join(run, 'editor-targets.json'), JSON.stringify({ targets: [
+    { id: 'editing-v1', title: 'AIと一緒に書いた記事を、最後に人が読み直すための長い題名', medium: 'エッセイ', version: '第1稿', source: '05_final/e.md' },
+    { id: 'editing-v2', title: '二つ目の版', medium: 'エッセイ', version: '第2稿', source: '05_final/f.md' },
+  ] }));
+}

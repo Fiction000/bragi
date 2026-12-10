@@ -1,6 +1,7 @@
 // Japanese is the source language. Keep these strings exactly as the screens have always shown them.
 export default {
   "app.title": "原稿",
+  "app.pageTitle": "{name} — Bragi",
   "app.noTargets": "直す原稿はありません",
   "sep": "　",
   "settings.where.split": "公開と下書き {active} 本、片付けたもの {archived} 本",
@@ -370,7 +371,6 @@ export default {
   "completion.reopenFailed": "再開できませんでした",
   "switcher.title": "原稿を開く",
   "switcher.current": "表示中",
-  "switcher.none": "ほかに開ける版はありません",
   "note.add": "理由を書く",
   "note.label": "理由",
   "note.remove": "このメモを消す",

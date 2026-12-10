@@ -14,6 +14,7 @@ import { slugFor } from '../../plain.mjs';
 // @ts-expect-error a plain .mjs module without types
 import { GIT_ISOLATION, git, githubClone } from '../fixtures/github-remote.mjs';
 import ja from '../../src/locales/ja.ts';
+import { withSecondVersion } from './second-version.ts';
 
 const d = ja as Record<string, any>;
 const POST = 'content/posts/終電の設計.md';
@@ -168,10 +169,11 @@ test('edited article info and the writer’s commit message arrive at the remote
   expect(errors).toEqual([]);
 });
 
-const switcherItem = (page: Page) => page.getByRole('dialog', { name: d['switcher.title'] }).locator(':scope > button');
+const switcherItem = (page: Page) => page.getByRole('dialog', { name: d['switcher.title'] }).locator(':scope > button[aria-current="true"]');
 
 // Every article of a plain run has the id `text`, so opening “another” one can be a load of the same id.
 test('opening the same id again drops the old outcome and the open dialog, and shows what is unsent now', async ({ page }) => {
+  await withSecondVersion(page);
   await start(page, BRANCH);
   await edit(page);
   await finishButton(page).click();
@@ -196,7 +198,7 @@ test('opening the same id again drops the old outcome and the open dialog, and s
     await route.fulfill({ response, headers: { ...response.headers(), 'x-editor-workspace': 'another-place' } });
   });
   await page.locator('button.doc-title').dispatchEvent('click');
-  await page.locator('.switcher > button').dispatchEvent('click');
+  await page.locator('.switcher > button[aria-current="true"]').dispatchEvent('click');
   await expect(page.locator('.finish-push code').first()).toHaveText('third-branch');
   await expect(confirmDialog(page)).toHaveCount(0);
 });
@@ -261,6 +263,7 @@ test('a commit that failed stays on screen after an earlier unsent commit is pus
 });
 
 test('loading an article again folds the commit message away', async ({ page }) => {
+  await withSecondVersion(page);
   await start(page, BRANCH);
   const note = page.locator('.commit-note');
   await note.locator('summary').click();

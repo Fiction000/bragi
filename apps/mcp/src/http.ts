@@ -58,22 +58,31 @@ function rateLimiter(perSecond: number) {
 /** The body, stopped as soon as it passes `max`: a declared length is refused before reading, a stream at the byte. */
 function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
   const tooLarge = () => new Refusal(413, `The request body is larger than ${max} bytes`, { Connection: 'close' });
+  const cutOff = () => new Refusal(400, 'The request body was cut off');
   if (Number(req.headers['content-length'] ?? 0) > max) return Promise.reject(tooLarge());
+  // The handler awaits the token and session cleanup first, so the request may have ended or died before we listen.
+  if (req.errored) return Promise.reject(req.errored);
+  if ((req.destroyed || req.closed) && !req.complete) return Promise.reject(cutOff());
+  if (req.readableEnded) return Promise.resolve(Buffer.alloc(0));
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    const cleanup = () => { req.off('data', onData); req.off('end', onEnd); req.off('error', onError); req.off('close', onClose); };
     const onData = (chunk: Buffer) => {
       size += chunk.length;
       if (size <= max) { chunks.push(chunk); return; }
-      req.off('data', onData);
+      cleanup();
       req.pause();
       reject(tooLarge());
     };
-    req.on('data', onData);
-    req.once('end', () => resolve(Buffer.concat(chunks)));
-    req.once('error', reject);
+    const onEnd = () => { cleanup(); resolve(Buffer.concat(chunks)); };
+    const onError = (error: Error) => { cleanup(); reject(error); };
     // A client that disconnects mid-body never sends 'end'; settle instead of waiting forever.
-    req.once('close', () => { if (!req.complete) reject(new Refusal(400, 'The request body was cut off')); });
+    const onClose = () => { if (!req.complete) { cleanup(); reject(cutOff()); } };
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('close', onClose);
   });
 }
 
@@ -134,9 +143,11 @@ export async function createMcpHttpServer(options: McpHttpOptions): Promise<McpH
       onsessioninitialized: id => { sessions.set(id, { transport, server, fingerprint }); },
       onsessionclosed: id => { void closeSession(id); },
     });
-    transport.onclose = () => { if (transport.sessionId) sessions.delete(transport.sessionId); };
     try {
       await server.connect(transport);
+      // connect() installs its own transport.onclose; chain onto it rather than being overwritten.
+      const serverOnClose = transport.onclose;
+      transport.onclose = () => { serverOnClose?.(); if (transport.sessionId) sessions.delete(transport.sessionId); };
       await transport.handleRequest(req, res, body);
     } finally {
       // An initialize that failed before the session was registered leaves nothing open.
@@ -147,11 +158,14 @@ export async function createMcpHttpServer(options: McpHttpOptions): Promise<McpH
     }
   };
 
+  /** Requests still being handled; close() waits for them, so a handler that never settles shows up as a close that never ends. */
+  const inFlight = new Set<Promise<void>>();
   const http = createHttpServer((req, res) => {
-    handle(req, res).catch((error: unknown) => {
+    const handled: Promise<void> = handle(req, res).catch((error: unknown) => {
       send(res, error instanceof Refusal ? error : new Refusal(500, 'Internal error'));
       if (error instanceof Refusal && error.status === 413) res.once('finish', () => req.socket.destroy());
-    });
+    }).finally(() => { inFlight.delete(handled); });
+    inFlight.add(handled);
   });
   await new Promise<void>((resolve, reject) => {
     http.once('error', reject);
@@ -166,6 +180,7 @@ export async function createMcpHttpServer(options: McpHttpOptions): Promise<McpH
     async close() {
       await Promise.all([...sessions.keys()].map(id => closeSession(id)));
       await new Promise<void>(resolve => { http.close(() => resolve()); http.closeAllConnections(); });
+      await Promise.all(inFlight);
     },
   };
 }

@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
+import { connect } from 'node:net';
 import { mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -210,4 +211,24 @@ test('token file: eight starts at once agree on one complete token, and a write 
   await assert.rejects(stat(broken), { code: 'ENOENT' }, 'no empty token file is published');
   assert.deepEqual(await readdir(path.dirname(broken)), [], 'no temporary file is left');
   assert.match(await ensureMcpToken(broken), /^[A-Za-z0-9_-]{43}$/, 'the next start makes a token');
+});
+
+test('a client that disconnects mid-body while the token is still being read leaves no request hanging, and close() ends', async t => {
+  let tokenReads = 0;
+  const { server, token } = await start(t, {});
+  const slow = await createMcpHttpServer({
+    createServer: () => { throw new Error('not reached'); },
+    getToken: async () => { tokenReads++; await new Promise(r => setTimeout(r, 100)); return token; },
+    port: 0,
+  });
+  const socket = connect(slow.port, '127.0.0.1');
+  await new Promise<void>(resolve => socket.once('connect', () => resolve()));
+  socket.write(`POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${slow.port}\r\nAuthorization: Bearer ${token}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"jsonrpc":`);
+  for (let i = 0; i < 50 && tokenReads === 0; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal(tokenReads, 1, 'the request reached the token read');
+  socket.destroy();
+  await new Promise(r => setTimeout(r, 200));
+  const closed = await Promise.race([slow.close().then(() => 'closed'), new Promise(r => setTimeout(() => r('hung'), 2000))]);
+  assert.equal(closed, 'closed', 'the cut-off request settled, so close() could finish');
+  assert.equal(server.sessionCount(), 0);
 });

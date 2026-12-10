@@ -557,8 +557,15 @@ body {
 }
 
 .switcher small {
+  flex: none;
   font: var(--text-xs) var(--font-sans);
   color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.switcher > button {
+  align-items: baseline;
+  gap: var(--space-4);
 }
 
 /* The version on screen: a quiet brass word before its medium and version. */
@@ -874,6 +881,17 @@ body {
 .search-show:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 0;
+}
+
+/* The result line under the list: it stays in the page as a live region, and takes no room until it has something to say. */
+.search-replace > .bulk-result {
+  margin: var(--space-2) 0 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.search-replace > .bulk-result:empty {
+  margin: 0;
 }
 
 /* An empty replacement deletes: each hit says so, and the action is outlined in the danger colour instead of solid ink. */

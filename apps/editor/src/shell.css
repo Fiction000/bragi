@@ -2467,7 +2467,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   }
 
   /* The ledger's two filters stack the same way: the word over a full-width track. */
-  .seg-track {
+  .ledger-filter .seg-track {
     width: 100%;
     justify-content: flex-start;
   }

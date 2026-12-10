@@ -133,7 +133,7 @@ test.describe('a wrapped heading on a phone', () => {
       for (const [i, line] of g.lines.entries()) expect(overlap(g.pill, line), `pill off line ${i}`).toBe(0);
       expect(overlap(g.pill, g.before), 'pill off the paragraph before').toBe(0);
       for (const b of g.buttons) { expect(b.right - b.left).toBeGreaterThanOrEqual(44 - 0.5); expect(b.bottom - b.top).toBeGreaterThanOrEqual(44 - 0.5); }
-      if (text === WRAPPED) await shot(page, `h2-wrapped-pill-390-${scheme}.png`);
+      if (text === WRAPPED) { await heading.evaluate(h => h.scrollIntoView({ block: 'center' })); await shot(page, `h2-wrapped-pill-390-${scheme}.png`); }
       else expect(new Set(g.lines.map(l => Math.round(l.top))).size, 'the fixture heading takes three lines').toBeGreaterThanOrEqual(3);
     });
   }

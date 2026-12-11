@@ -154,6 +154,15 @@
   font: var(--text-xs)/1.5 var(--font-sans);
 }
 
+/* The same bar saying how a request went: plain ink, not the error colour. */
+.editor-draft-notice.is-status {
+  color: var(--ink-muted);
+}
+
+.editor-draft-notice a {
+  color: var(--ink);
+}
+
 .editor-draft-notice button {
   flex: none;
   min-width: 28px;

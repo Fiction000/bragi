@@ -337,6 +337,11 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const [conflictBusy, setConflictBusy] = useState(false);
   const [conflictNotice, setConflictNotice] = useState('');
   const [conflictResolved, setConflictResolved] = useState(false);
+  // 「レビューを依頼」: what the last request came to, said quietly under the header. Cleared when another article opens.
+  const [reviewRequest, setReviewRequest] = useState<{ state: 'sending' | 'sent' | 'noEndpoint' | 'error'; text: string } | null>(null);
+  const reviewRequestBusy = useRef(false);
+  // Each conflict check is numbered: an answer to an older one (two focus events close together) never overwrites a newer one.
+  const conflictCheckSeq = useRef(0);
   const [writeBackIssue, setWriteBackIssue] = useState<{ written: boolean; reason?: string; backupWarning?: boolean } | null>(null);
   // Store proposals (agent propose_patch) the writer took or left since the last save: sent once with the next save.
   const storeDecisions = useRef(new Map<string, StoreDecision>());
@@ -686,7 +691,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (draftGenRef.current !== askedGen) return null; // a later load was asked for meanwhile
     readonlyReviewApplied.current = false;
     resetConflict(); setFinishAsk(false); setFinishError('');
-    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(null);
+    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(null); setReviewRequest(null);
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceOpenGenRef.current += 1; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; setFrontRefresh(n => n + 1); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
     const loadedTarget = { ...data.target, finished: data.finished };
@@ -1583,15 +1588,17 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   // Whether the article's file changed outside Bragi since this draft was taken from it (plain workspaces only).
   // `ok: false` is a question that went unanswered: the band and panel on screen stay as they are.
   const checkOutsideConflict = useCallback(async (): Promise<{ ok: boolean; conflict: ConflictView | null }> => {
-    const id = targetIdRef.current, gen = draftGenRef.current;
+    const id = targetIdRef.current, gen = draftGenRef.current, seq = ++conflictCheckSeq.current;
     if (!id) return { ok: false, conflict: null };
     const r = await fetch(`${apiBase}/api/drafts/${encodeURIComponent(id)}/conflict`).catch(() => null);
     const data = r?.ok ? await r.json().catch(() => null) : null;
     if (!mounted.current || targetIdRef.current !== id || draftGenRef.current !== gen) return { ok: false, conflict: null };
     const read = readConflictResponse(r?.status ?? 0, data);
-    if (!read.ok) return read;
+    if (!read.ok || seq !== conflictCheckSeq.current) return read;
     setOutsideConflict(read.conflict);
-    if (!read.conflict) setConflictPanel(false);
+    // A new change from outside: the note that the last one was settled no longer holds.
+    if (read.conflict) setConflictResolved(false);
+    else setConflictPanel(false);
     return read;
   }, [apiBase]);
   // Asked when the article opens and whenever the window comes back to the front (the file is often edited elsewhere).
@@ -1613,6 +1620,24 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       await new Promise(resolve => setTimeout(resolve, 0));
     }
     return !['dirty', 'failed', 'saving', 'conflict', 'backupFailed'].includes(status.current.save);
+  };
+  // Saves what is still on its way, then asks for a review of that version. The answer belongs to the article it was asked for.
+  const requestReview = async () => {
+    const id = targetIdRef.current, gen = draftGenRef.current;
+    const here = () => mounted.current && targetIdRef.current === id && draftGenRef.current === gen;
+    if (!id || reviewRequestBusy.current) return;
+    reviewRequestBusy.current = true;
+    setReviewRequest({ state: 'sending', text: t('review.request.sending') });
+    try {
+      const settled = await settleSave();
+      if (!here()) return;
+      if (!settled) { setReviewRequest({ state: 'error', text: t('save.failed') }); return; }
+      const r = await fetch(`${apiBase}/api/drafts/${encodeURIComponent(id)}/request-review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseRevision: base.current }) }).catch(() => null);
+      const data = r?.ok ? await r.json().catch(() => null) : null;
+      if (!here()) return;
+      if (r?.ok && data) setReviewRequest(data.activeEndpoints > 0 ? { state: 'sent', text: t('review.request.sent', { n: data.activeEndpoints }) } : { state: 'noEndpoint', text: t('review.request.noEndpoint') });
+      else setReviewRequest({ state: 'error', text: r?.status === 409 ? t('review.request.stale') : r?.status === 503 ? t('review.request.noStore') : t('review.request.failed', { status: r?.status ?? 0 }) });
+    } finally { reviewRequestBusy.current = false; }
   };
   const openConflictPanel = async () => {
     const id = targetIdRef.current, gen = draftGenRef.current;
@@ -2086,6 +2111,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; menuTriggerRef.current?.focus(); setSheet('search'); setExpanded(true); }}
       onReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); startReviewAtCaret(); }}
       onSuggestions={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('suggestions'); setExpanded(false); }}
+      onRequestReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); menuTriggerRef.current?.focus(); setSheet('none'); setExpanded(false); void requestReview(); }} requestReviewBusy={reviewRequest?.state === 'sending'}
       onAsk={askEnabled ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void openAsk('article'); } : undefined}
       onRename={plainDraft ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setDraftActionError(''); setRenameOpen(true); } : undefined}
       onDuplicate={plainDraft ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void duplicateDraftInEditor(); } : undefined}
@@ -2106,6 +2132,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     {model.finish === 'finished' && gitResult && (!pushed || !gitResult.committed) && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
     {model.finish === 'finishFailed' && <aside className="error finish-failed" role="alert"><strong>{t('finish.failed')}</strong>{finishError && <p>{finishError}</p>}<button type="button" onClick={() => void finish()}>{t('action.retry')}</button></aside>}
     {storeDecisionFailed && <aside className="editor-draft-notice" role="alert" data-testid="store-decision-failed"><span>{t('suggestion.storeRetry')}</span><button type="button" className="conflict-retry" onClick={() => { dispatch({ type: 'edit' }); planSave(); }}>{t('action.retry')}</button></aside>}
+    {reviewRequest && model.finish !== 'finished' && <aside className={`editor-draft-notice${reviewRequest.state === 'error' ? '' : ' is-status'}`} role={reviewRequest.state === 'error' ? 'alert' : 'status'} data-testid="review-request" data-state={reviewRequest.state}><span>{reviewRequest.text}{reviewRequest.state === 'noEndpoint' && <> <a href="/#/connect">{t('review.request.toSettings')}</a></>}</span>{reviewRequest.state !== 'sending' && <button type="button" aria-label={t('action.close')} onClick={() => setReviewRequest(null)}><CloseIcon /></button>}</aside>}
     {draftActionError && <aside className="editor-draft-notice" role="alert"><span>{draftActionError}</span><button type="button" aria-label={t('action.close')} onClick={() => setDraftActionError('')}><CloseIcon /></button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-column">

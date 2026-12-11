@@ -6,7 +6,8 @@
 // indexes need no schema prefix. The connection used afterwards opens index.sqlite as main and attaches state.sqlite as
 // "state". Foreign keys stay within one file; references across the two files are checked by the application.
 
-export const INDEX_SCHEMA_VERSION = 1;
+// 2: a document's title is its first level-1 heading (as the editor names it); an index of version 1 is rebuilt once.
+export const INDEX_SCHEMA_VERSION = 2;
 
 const QUEUES = `('author','agents','rest','published','archived')`;
 const DIALECTS = `('obsidian','thymer','plain')`;

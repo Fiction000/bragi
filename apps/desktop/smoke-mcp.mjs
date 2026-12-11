@@ -30,6 +30,13 @@ const configFile = path.join(home, 'app data', 'bragi.config.json');
 await mkdir(path.dirname(configFile), { recursive: true });
 await writeFile(configFile, JSON.stringify({ layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals' }));
 
+// Runs are made when an article is first opened, so the writer's first open is played before list_drafts is asked.
+// TODO(T2-C): list_drafts/get_context become read-only and index-backed, listing never-opened files too; then drop this.
+const openFirst = async origin => {
+  const draft = (await (await fetch(`${origin}/api/dashboard`)).json()).drafts[0];
+  assert.equal((await fetch(`${origin}/r/${draft.editorRuns[0].key}/api/drafts/text`)).status, 200);
+};
+
 // This machine's environment without anything that could point at the real home or settings.
 const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('BRAGI_') && k !== 'CLAUDE_CONFIG_DIR' && k !== 'CODEX_HOME' && k !== 'ELECTRON_RUN_AS_NODE'));
 const isolated = { ...clean, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming'), XDG_CONFIG_HOME: path.join(home, '.config') };
@@ -47,6 +54,7 @@ try {
   assert.deepEqual(before.clients.slice(0, 4).map(c => c.id), ['claude-code', 'claude-desktop', 'cursor', 'codex']);
   assert.ok(before.clients.slice(4).every(c => c.mode === 'ownCli'), `unexpected extra clients: ${JSON.stringify(before.clients)}`);
   for (const client of before.clients) if (client.path !== undefined) assert.ok(client.path.startsWith(home + path.sep), `refusing to write outside the temporary home: ${client.path}`);
+  await openFirst(origin);
   const registered = [];
   for (const client of ['claude-code', 'claude-desktop', 'cursor']) {
     const response = await fetch(`${origin}/api/mcp/register`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ client }) });
@@ -76,6 +84,7 @@ try {
   const after = JSON.parse(await readFile(configFile, 'utf8'));
   assert.equal(after.vault, other);
   for (const [key, value] of Object.entries(kept)) if (!['vault', 'scope', 'git'].includes(key)) assert.deepEqual(after[key], value, key);
+  await openFirst(origin);
   for (const { entry } of registered) {
     const listed = await callMcp(entry, [['tools/call', { name: 'list_drafts', arguments: {} }]], { baseEnv: isolated });
     const slugs = [...listed.results[0].content[0].text.matchAll(/"slug": "([^"]+)"/g)].map(m => m[1]);

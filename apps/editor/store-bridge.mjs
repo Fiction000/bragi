@@ -8,6 +8,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   computeBlockEditPairs,
+  createLocalFsAdapter,
+  createSyncEngine,
   DEFAULT_MAX_BATCH_SIZE,
   DEFAULT_MAX_FILE_BYTES,
   detectDialectProfile,
@@ -88,6 +90,7 @@ export function createStoreBridge({
 }) {
   if (!vaultRoot) throw new Error('createStoreBridge requires vaultRoot');
   let store = null;
+  let engine = null;
   let closed = false;
   let rootReal = null;
   let sourceId = null;
@@ -308,10 +311,47 @@ export function createStoreBridge({
       return threeWayBlockDiff({ baseText, externalText, authorText });
     },
 
+    /**
+     * The workspace index kept current by a SyncEngine on this bridge's one Store connection (never a second openStore on the
+     * same files). Started on first use: the index answers at once from what it holds, the first reconcile runs behind it.
+     */
+    syncEngine() {
+      const s = ensureOpen();
+      if (!s) return null;
+      if (!engine) {
+        const adapter = createLocalFsAdapter({ rootPath: rootReal, dialectProfile: resolvedProfile, caseInsensitivePaths: caseInsensitive });
+        engine = createSyncEngine({ store: s, sources: [{ adapter, source_uri: pathToFileURL(rootReal).href, root_realpath: rootReal }], onError: error => onWarning('sync', error) });
+        engine.start().catch(error => onWarning('sync', error));
+      }
+      return engine;
+    },
+
+    /** Every live indexed file of the workspace: path, title, write time and the 〔…〕 marks left in it. */
+    indexedDocs() {
+      const s = ensureOpen();
+      if (!s) return [];
+      return s.db.prepare('SELECT relative_path, title, updated_ms, placeholders_json FROM documents WHERE source_id = ? AND deleted_at IS NULL').all(sourceId)
+        .map(r => ({ rel: r.relative_path, title: r.title, updatedMs: Number(r.updated_ms), marks: JSON.parse(r.placeholders_json) }));
+    },
+
+    /** Where the documents an index change names are now (deleted ones left out). */
+    pathsOf(docIds) {
+      const s = ensureOpen();
+      if (!s || docIds.length === 0) return [];
+      const get = s.db.prepare('SELECT relative_path FROM documents WHERE doc_id = ? AND deleted_at IS NULL');
+      return docIds.map(id => get.get(id)?.relative_path).filter(Boolean);
+    },
+
+    store: () => ensureOpen(),
+    sourceId: () => (ensureOpen(), sourceId),
+
+    /** Stops the SyncEngine (its watcher and running step) before the store it writes to is closed. */
     close() {
       closed = true;
-      store?.close();
-      store = null;
+      const s = store, e = engine;
+      store = null; engine = null;
+      if (!e) { s?.close(); return Promise.resolve(); }
+      return e.close().catch(() => {}).finally(() => s?.close());
     },
   };
 }

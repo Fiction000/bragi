@@ -1,0 +1,110 @@
+// The plain list served from the workspace index (index.sqlite, kept current by the SyncEngine) instead of reading every
+// file on each request. Runs under .bragi/runs are made lazily: a file gets one when it is opened or acted on. The list
+// shows the runs that exist (their state: edited, finished, archived, waiting) and, for every other file in range, what
+// its run would say before anyone opened it.
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { encodeRunKey, findPlaceholders, scanDrafts } from '@wle/core';
+import { listScoped } from './scope.mjs';
+import { materialize, plainDrafts, RUNS_DIR, slugFor, TARGET_ID } from './plain.mjs';
+
+const hasRun = async dir => (await fs.readdir(dir).catch(() => [])).some(name => /^v\d+$/.test(name));
+
+/**
+ * One per workspace bridge. `bump()` after Bragi writes into the runs; `moved()` after it adds, renames or removes a file.
+ * The signature is the index version (files written outside Bragi) and the run revision (Bragi's own writes): O(1).
+ */
+export function createRunIndex({ bridge, root, draftsRoot }) {
+  const engine = bridge.syncEngine();
+  let revision = 0, listingCache = null, scanCache = null, closed = false;
+  // Documents the index saw change: a file that already has a run gets it brought up to date (as the eager sync did).
+  const changed = new Set();
+  const off = engine.onIndexChanged(event => { for (const id of event.changed) changed.add(id); });
+  const runsDir = path.join(root, RUNS_DIR);
+
+  // An index never filled before (first open of this folder) is waited for once; any other answers at once.
+  let first = (async () => {
+    await engine.ready.catch(() => {});
+    if (bridge.indexedDocs().length === 0) await engine.reconciled.catch(() => {});
+  })();
+
+  async function listing(scope) {
+    const version = engine.version();
+    if (listingCache?.version === version && listingCache.scope === scope) return listingCache;
+    const listed = await listScoped(root, scope);
+    listingCache = { version, scope, ...listed, slugs: new Map(listed.files.map(rel => [slugFor(rel), rel])) };
+    return listingCache;
+  }
+
+  async function follow() {
+    if (changed.size === 0) return;
+    const ids = [...changed];
+    changed.clear();
+    for (const rel of bridge.pathsOf(ids)) {
+      if (!(await hasRun(path.join(runsDir, slugFor(rel))))) continue;
+      await materialize(root, rel).catch(() => {});
+      revision++;
+    }
+  }
+
+  function synthesized(rel, doc, file) {
+    const slug = slugFor(rel), dir = path.posix.dirname(rel);
+    const title = doc?.title ?? path.posix.basename(rel).replace(/\.md$/i, '');
+    const placeholders = findPlaceholders((doc?.marks ?? []).join('\n'));
+    return {
+      slug, title, medium: 'article', path: path.join(file.runsReal, slug), stage: 'writing', stageLabel: '', waitingOn: 'author',
+      openDecisions: placeholders.length, placeholders, due: null, dueFrom: null, source: 'folder', prs: [],
+      editorRuns: [{ key: encodeRunKey(`${slug}/v1`), relPath: `${slug}/v1`, targets: [{ id: TARGET_ID, title, medium: 'article', finished: false, placeholders }] }],
+      overridden: false, archived: false, reasons: [], warnings: [], edited: false,
+    };
+  }
+
+  return {
+    engine,
+    bridge,
+    bump() { revision++; },
+    moved() { revision++; listingCache = null; },
+    signature: () => `i${engine.version()}.${revision}`,
+    ready: () => first,
+    listing,
+    follow,
+    /** The file a slug stands for, if it is in range. */
+    async relForSlug(slug, scope) { return (await listing(scope)).slugs.get(slug) ?? null; },
+    /** Makes a run for a file in range that has none yet; true when the slug has one afterwards. */
+    async ensure(slug, scope) {
+      if (typeof slug !== 'string' || !/^[a-z0-9][a-z0-9-]{0,120}$/.test(slug)) return false;
+      if (await hasRun(path.join(runsDir, slug))) return true;
+      const rel = await this.relForSlug(slug, scope);
+      if (!rel) return false;
+      await materialize(root, rel);
+      revision++;
+      return hasRun(path.join(runsDir, slug));
+    },
+    /** The plain list, from the index and the runs that exist. Reads no file of the folder when nothing changed. */
+    async dashboard(scope, scanOptions) {
+      await first;
+      await follow();
+      const listed = await listing(scope);
+      const key = `${revision}`;
+      if (scanCache?.key !== key) {
+        await fs.mkdir(draftsRoot, { recursive: true });
+        scanCache = { key, scan: await scanDrafts(draftsRoot, scanOptions) };
+      }
+      const { scan } = scanCache;
+      const bySlug = new Map(plainDrafts(scan.drafts).map(d => [d.slug, d]));
+      const docs = new Map(bridge.indexedDocs().map(d => [d.rel, d]));
+      const file = { runsReal: scan.root };
+      const drafts = await Promise.all(listed.files.map(async rel => {
+        const slug = slugFor(rel), doc = docs.get(rel), dir = path.posix.dirname(rel);
+        const draft = bySlug.get(slug) ?? synthesized(rel, doc, file);
+        const fileMs = doc ? doc.updatedMs : await fs.stat(path.join(root, rel)).then(s => s.mtimeMs, () => 0);
+        const editedMs = Math.max(0, ...draft.editorRuns.flatMap(r => r.targets.map(t => (Date.parse(t.editedAt ?? '') || 0))));
+        const updatedMs = Math.max(fileMs, editedMs);
+        return { ...draft, folder: dir === '.' ? '' : dir, file: path.posix.basename(rel), ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}) };
+      }));
+      drafts.sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+      return { scan, drafts, listing: listed };
+    },
+    close() { if (closed) return; closed = true; off(); },
+  };
+}

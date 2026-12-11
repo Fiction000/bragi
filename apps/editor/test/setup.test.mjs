@@ -101,7 +101,7 @@ import { execFileSync } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { inspectFolder, previewScope, applyScope } from '../setup.mjs';
 import { makeVault, VAULT_FILES } from './fixtures/vault.mjs';
-import { MAX_FILES } from '../scope.mjs';
+import { NARROW_FROM as MAX_FILES } from '../scope.mjs';
 
 // The scratch env has only the fake claude on PATH; the GitHub cases also need the real git.
 const withGit = env => ({ ...env, PATH: `${env.PATH}${path.delimiter}${process.env.PATH}` });

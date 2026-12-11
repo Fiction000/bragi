@@ -77,9 +77,10 @@ const HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t#]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /** Headings outside fenced code, and prose lines with Markdown marks taken off, in order. */
-function scan(body: string): { headings: string[]; prose: string[] } {
+function scan(body: string): { headings: string[]; prose: string[]; h1: string | null } {
   const headings: string[] = [];
   const prose: string[] = [];
+  let h1: string | null = null;
   // The open fence: a closing fence uses the same character and is at least as long (CommonMark).
   let fence: string | null = null;
   for (const line of body.split(/\r\n|\r|\n/)) {
@@ -90,7 +91,12 @@ function scan(body: string): { headings: string[]; prose: string[] } {
     }
     if (fence !== null) continue;
     const h = HEADING.exec(line);
-    if (h) { headings.push(h[2].trim()); continue; }
+    if (h) {
+      const text = h[2].trim();
+      if (text) headings.push(text);
+      if (text && h1 === null && h[1] === '#') h1 = text;
+      continue;
+    }
     const text = line
       .replace(/^ {0,3}(?:>[ \t]?)+/, '')
       .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/, '')
@@ -100,7 +106,7 @@ function scan(body: string): { headings: string[]; prose: string[] } {
       .trim();
     if (text && !/^(?:-{3,}|\*{3,}|_{3,}|\|?[ \t:|-]+\|?)$/.test(text)) prose.push(text);
   }
-  return { headings, prose };
+  return { headings, prose, h1 };
 }
 
 const isCjk = (c: number) => (c >= 0x3040 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff)
@@ -135,9 +141,10 @@ export function extractIndexedFields(bytes: Uint8Array, relativePath: string, pr
   const frontmatter = frontmatterOf(bytes);
   // byteEnd is past the BOM and the frontmatter (just past the BOM when there is no frontmatter).
   const body = lenient.decode(bytes.subarray(frontmatter.byteEnd));
-  const { headings, prose } = scan(body);
+  const { headings, prose, h1 } = scan(body);
   const file_name = path.posix.basename(rel);
-  const title = frontmatter.title ?? headings[0] ?? file_name.replace(/\.mdx?$/i, '');
+  // The editor's rule (plain.mjs titleFor): the front matter title, else the first level-1 heading, else the file name.
+  const title = frontmatter.title ?? h1 ?? file_name.replace(/\.mdx?$/i, '');
   const folder = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
   const slug = slugForPath(rel);
   const flat = prose.join(' ').replace(/\s+/g, ' ');

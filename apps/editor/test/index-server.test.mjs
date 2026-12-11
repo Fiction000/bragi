@@ -1,0 +1,207 @@
+// T2-B2: the plain list from the workspace index, runs made lazily, the O(1) signature, search, and teardown.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createEditorServer } from '../server.mjs';
+import { createStoreBridge } from '../store-bridge.mjs';
+
+async function workspace(files) {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-t2b2-')));
+  const root = path.join(tmp, 'vault');
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+    await writeFile(path.join(root, name), content);
+  }
+  return { tmp, root, storeDir: path.join(tmp, 'state'), done: () => rm(tmp, { recursive: true, force: true }) };
+}
+
+async function serve(root, storeDir) {
+  const server = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, storeDir, port: 0, github: null, taskNotesDir: null, distill: null });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body !== undefined ? { 'content-type': 'application/json', origin } : {}) } });
+  const get = async url => (await api(url)).json();
+  const send = (url, method, body) => api(url, { method, body: JSON.stringify(body) });
+  return { server, get, send, api, close: () => new Promise(resolve => server.close(resolve)) };
+}
+
+const runSlugs = async root => (await readdir(path.join(root, '.bragi', 'runs')).catch(() => [])).filter(n => !n.startsWith('.')).sort();
+async function until(check, ms = 8000) {
+  const end = Date.now() + ms;
+  while (!(await check())) { if (Date.now() > end) throw new Error('timed out waiting'); await new Promise(r => setTimeout(r, 20)); }
+}
+/** SHA-256 of every file outside .bragi: what Bragi must never change on its own. */
+async function manifest(root) {
+  const out = {};
+  for (const rel of (await readdir(root, { recursive: true })).map(String).sort()) {
+    if (rel.startsWith('.bragi')) continue;
+    const bytes = await readFile(path.join(root, rel)).catch(() => null);
+    if (bytes) out[rel] = createHash('sha256').update(bytes).digest('hex');
+  }
+  return out;
+}
+
+test('620 files are all listed from the index, no run is made until one is opened, and that one then edits and finishes into its file', async () => {
+  const files = {};
+  for (let i = 0; i < 620; i++) files[`${i % 2 ? 'essays' : 'notes'}/doc-${String(i).padStart(4, '0')}.md`] = `# Doc ${i}\n\nBody ${i}.\n`;
+  const w = await workspace(files);
+  const app = await serve(w.root, w.storeDir);
+  try {
+    const list = await app.get('/api/dashboard');
+    assert.equal(list.drafts.length, 620, 'no 500 cut');
+    assert.equal(list.scope.limits.files, false);
+    assert.deepEqual(await runSlugs(w.root), [], 'listing makes no run');
+    const one = list.drafts.find(d => d.file === 'doc-0007.md');
+    assert.equal(one.title, 'Doc 7');
+    const base = `/r/${one.editorRuns[0].key}`;
+    const draft = await app.get(`${base}/api/drafts/text`);
+    assert.deepEqual(await runSlugs(w.root), [one.slug], 'opening makes only its run');
+    assert.equal((await app.send(`${base}/api/drafts/text`, 'PUT', { state: { markdown: '# Doc 7\n\nEdited.\n', notes: [] }, baseRevision: draft.revision })).status, 200);
+    const saved = await app.get(`${base}/api/drafts/text`);
+    assert.equal((await app.send(`${base}/api/drafts/text/finish`, 'POST', { baseRevision: saved.revision })).status, 200);
+    assert.match(await readFile(path.join(w.root, 'essays/doc-0007.md'), 'utf8'), /Edited\./);
+    const after = (await app.get('/api/dashboard')).drafts.find(d => d.slug === one.slug);
+    assert.equal(after.stage, 'finished');
+  } finally { await app.close(); await w.done(); }
+});
+
+test('the index-backed list equals the list the eager copy gives for the same files', async () => {
+  const w = await workspace({
+    'a.md': '---\ntitle: Front title\n---\n\n# Heading\n',
+    'notes/b.md': '## Sub only\n\n〔要確認：日付〕 and 〔other〕\n',
+    'notes/deep/c.md': '# 日本語の題\n\n本文。\n',
+    'd.md': 'no heading at all\n',
+  });
+  try {
+    const lazy = await serve(w.root, w.storeDir);
+    const fromIndex = await lazy.get('/api/dashboard');
+    await lazy.close();
+    assert.deepEqual(await runSlugs(w.root), []);
+    const eager = await serve(w.root, null);
+    const copied = await eager.get('/api/dashboard');
+    await eager.close();
+    const strip = drafts => drafts.map(({ path: _p, ...d }) => d);
+    assert.deepEqual(strip(fromIndex.drafts), strip(copied.drafts));
+    assert.deepEqual(fromIndex.drafts.map(d => path.basename(d.path)), copied.drafts.map(d => path.basename(d.path)));
+    assert.deepEqual(fromIndex.scope, copied.scope);
+  } finally { await w.done(); }
+});
+
+test('the signature is the index version: an outside create, edit and delete move it, and so does a write Bragi answers', async () => {
+  const w = await workspace({ 'a.md': '# A\n', 'b.md': '# B\n' });
+  const app = await serve(w.root, w.storeDir);
+  try {
+    // a.md is opened first: its run must follow the outside edit below, as the eager copy did.
+    const opened = (await app.get('/api/dashboard')).drafts.find(d => d.file === 'a.md');
+    assert.equal((await app.api(`/r/${opened.editorRuns[0].key}/api/drafts/text`)).status, 200);
+    const sig = async () => (await app.get('/api/dashboard/signature')).signature;
+    let last = await sig();
+    assert.match(last, /^i\d+\.\d+$/);
+    const moved = async () => { const now = await sig(); if (now === last) return false; last = now; return true; };
+    // A list read may bring an opened run up to date (its own write): the next change is measured from there.
+    const list = async () => { const body = await app.get('/api/dashboard'); last = await sig(); return body; };
+    await writeFile(path.join(w.root, 'c.md'), '# C\n');
+    await until(moved);
+    assert.ok((await list()).drafts.some(d => d.file === 'c.md'));
+    await writeFile(path.join(w.root, 'a.md'), '# A changed\n');
+    await until(moved);
+    assert.equal((await list()).drafts.find(d => d.file === 'a.md').title, 'A changed');
+    await unlink(path.join(w.root, 'b.md'));
+    await until(moved);
+    assert.ok(!(await list()).drafts.some(d => d.file === 'b.md'));
+    const slug = (await app.get('/api/dashboard')).drafts.find(d => d.file === 'a.md').slug;
+    const before = await sig();
+    assert.equal((await app.send('/api/drafts/archive', 'POST', { slug, archived: true })).status, 200);
+    assert.notEqual(await sig(), before, 'moved by the time the write is answered');
+    assert.equal((await app.get('/api/dashboard')).drafts.find(d => d.slug === slug).archived, true);
+    const archived = await sig();
+    assert.equal((await app.send('/api/drafts/archive', 'POST', { slug, archived: false })).status, 200);
+    assert.notEqual(await sig(), archived, 'a write to a run that already exists moves it too');
+  } finally { await app.close(); await w.done(); }
+});
+
+test('Bragi\'s own create and rename show in the next list at once, and an outside delete of either is still seen', async () => {
+  const w = await workspace({ 'a.md': '# A\n' });
+  let app = await serve(w.root, w.storeDir);
+  try {
+    await app.get('/api/dashboard');
+    assert.equal((await app.send('/api/drafts/create', 'POST', { title: 'New one' })).status, 201);
+    assert.ok((await app.get('/api/dashboard')).drafts.some(d => d.title === 'New one'));
+    const slug = (await app.get('/api/dashboard')).drafts.find(d => d.file === 'a.md').slug;
+    assert.equal((await app.send('/api/drafts/rename', 'POST', { slug, newName: 'renamed.md' })).status, 200);
+    const files = (await app.get('/api/dashboard')).drafts.map(d => d.file).sort();
+    assert.deepEqual(files, ['New one.md', 'renamed.md']);
+    // macOS reports no delete of a file whose inode was hard-linked before the watcher started: Bragi's files are not made that way.
+    await app.close();
+    app = await serve(w.root, w.storeDir);
+    await app.get('/api/dashboard');
+    // The page reloads the list only when the signature moves.
+    const sig = async () => (await app.get('/api/dashboard/signature')).signature;
+    for (const name of files) {
+      const before = await sig();
+      await unlink(path.join(w.root, name));
+      await until(async () => (await sig()) !== before, 4000);
+      assert.ok(!(await app.get('/api/dashboard')).drafts.some(d => d.file === name));
+    }
+  } finally { await app.close(); await w.done(); }
+});
+
+test('a deleted or damaged index is rebuilt from the files; no file outside .bragi changes', async () => {
+  const w = await workspace({ 'a.md': '# A\n', 'notes/b.md': '# B\n\n本文\n', 'c.md': '---\ntitle: C\n---\nx\n' });
+  try {
+    const before = await manifest(w.root);
+    const titles = async () => { const app = await serve(w.root, w.storeDir); try { return (await app.get('/api/dashboard')).drafts.map(d => d.title).sort(); } finally { await app.close(); } };
+    const want = await titles();
+    assert.deepEqual(want, ['A', 'B', 'C']);
+    const indexFile = async () => path.join(w.storeDir, (await readdir(w.storeDir)).find(n => n.endsWith('.index.sqlite')));
+    await writeFile(await indexFile(), 'not a database');
+    assert.deepEqual(await titles(), want);
+    await rm(await indexFile());
+    assert.deepEqual(await titles(), want);
+    assert.deepEqual(await manifest(w.root), before);
+    assert.deepEqual(await runSlugs(w.root), []);
+  } finally { await w.done(); }
+});
+
+test('search: one or two characters (JA/EN) match titles, three and up the body; quotes and wildcards are text', async () => {
+  const w = await workspace({ 'a.md': '# Alpha 記事\n\nThe quick brown fox.\n', 'b.md': '# Beta\n\n吾輩は猫である。100% "quoted"\n', 'sub/c.md': '# Gamma\n\nnothing here\n', 'l1/l2/l3/deep.md': '# Gamma too deep for the range\n' });
+  const app = await serve(w.root, w.storeDir);
+  try {
+    await app.get('/api/dashboard');
+    const hits = async (q, extra = '') => (await app.get(`/api/search?q=${encodeURIComponent(q)}${extra}`)).results.map(r => r.path).sort();
+    assert.deepEqual(await hits('Al'), ['a.md']);
+    assert.deepEqual(await hits('記事'), ['a.md']);
+    assert.deepEqual(await hits('brown fox'), ['a.md']);
+    assert.deepEqual(await hits('吾輩は猫'), ['b.md']);
+    assert.deepEqual(await hits('100%'), ['b.md']);
+    assert.deepEqual(await hits('"quoted"'), ['b.md']);
+    assert.deepEqual(await hits('%'), []);
+    assert.deepEqual(await hits('a', '&folder=sub'), ['sub/c.md']);
+    assert.deepEqual(await hits('Gamma'), ['sub/c.md'], 'a file the list does not hold is not found either');
+    const one = (await app.get('/api/search?q=Gamma')).results[0];
+    assert.equal(one.slug, (await app.get('/api/dashboard')).drafts.find(d => d.file === 'c.md').slug);
+  } finally { await app.close(); await w.done(); }
+});
+
+test('close() stops the watcher and the index before the store closes: no watcher is left and the folders can be removed', async () => {
+  const handles = () => process._getActiveHandles().filter(h => h?.constructor?.name === 'FSWatcher').length;
+  const baseline = handles();
+  const w = await workspace({ 'a.md': '# A\n' });
+  const app = await serve(w.root, w.storeDir);
+  await app.get('/api/dashboard');
+  await until(() => handles() > baseline);
+  await app.close();
+  // A closed watcher leaves the handle list on the next turn of the loop.
+  await until(() => handles() === baseline, 1000);
+  await w.done();
+  const v = await workspace({ 'x.md': '# X\n' });
+  const bridge = createStoreBridge({ vaultRoot: v.root, storeDir: v.storeDir });
+  const engine = bridge.syncEngine();
+  await engine.ready;
+  await bridge.close();
+  await until(() => handles() === baseline, 1000);
+  await assert.rejects(engine.reconcile(), /closed/i);
+  await v.done();
+});

@@ -551,7 +551,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
     return {
       doc_id, source_id: ctx.source_id, source_uri: r.source_uri as string, relative_path: r.relative_path as string,
       dialect_profile: r.dialect_profile as CanonicalDocument['dialect_profile'], content_hash: r.content_hash as string, byte_size: Number(r.byte_size),
-      mtime_ns: BigInt(r.mtime_ns as bigint), inode: r.inode_ino === null ? null : { dev: BigInt(r.inode_dev as bigint), ino: BigInt(r.inode_ino as bigint) },
+      mtime_ns: BigInt(r.mtime_ns as bigint), inode: r.inode_dev === null || r.inode_ino === null ? null : { dev: BigInt(r.inode_dev as bigint), ino: BigInt(r.inode_ino as bigint) },
       encoding: { charset: 'utf-8', bom: Number(r.enc_bom) === 1, eol: r.enc_eol as 'lf' | 'crlf' | 'mixed', trailingNewlines: Number(r.enc_trailing_nl) },
       frontmatter_meta: JSON.parse(r.frontmatter_json as string), title: r.title as string,
       slug_aliases: [...new Set([r.slug as string, ...aliases])].filter(Boolean).sort(), indexed_at: r.indexed_at as string, deleted_at: r.deleted_at as string | null,
@@ -589,7 +589,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
   const engine: SyncEngineHandle = {
     ready,
     reconciled,
-    start() {
+    async start() {
       alive();
       starting ??= begin();
       return starting;

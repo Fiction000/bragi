@@ -3,7 +3,7 @@
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { generateDocId, openStore, pathKeyFor, proposePatch, sha256Hex, sourceIdFor, upsertWebhookEndpoint, workspaceKeyFor } from '@wle/core';
+import { extractIndexedFields, generateDocId, openStore, pathKeyFor, proposePatch, sha256Hex, sourceIdFor, upsertWebhookEndpoint, workspaceKeyFor } from '@wle/core';
 
 const caseInsensitive = process.platform === 'darwin' || process.platform === 'win32';
 
@@ -28,7 +28,7 @@ function ensureDocument(store, rootReal, rel, bytes) {
   store.db.prepare(`INSERT INTO documents (doc_id, source_id, relative_path, path_key, dialect_profile, title, content_hash, byte_size, mtime_ns, enc_bom, enc_eol,
       frontmatter_json, folder, updated_ms, indexed_at, slug, run_key, search_text, summary)
     VALUES (?, ?, ?, ?, 'plain', ?, ?, ?, 1, 0, 'lf', '{"status":"ok","protectedKeys":[]}', '', 1000, ?, '', NULL, '', '')`).run(
-    docId, sourceId, rel, pathKey, path.posix.basename(rel, '.md'), sha256Hex(bytes), bytes.length, now);
+    docId, sourceId, rel, pathKey, extractIndexedFields(bytes, rel, 'plain').title, sha256Hex(bytes), bytes.length, now);
   return docId;
 }
 

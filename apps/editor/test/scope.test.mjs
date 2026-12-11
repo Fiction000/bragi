@@ -94,19 +94,22 @@ test('suggested folders per kind: a plain folder takes everything, a repository 
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
 
-test('hitting the 500 file limit or the depth limit is reported, not silent', async () => {
+test('hitting the file limit or the depth limit is reported, not silent; the default limit no longer cuts at 500', async () => {
   const tmp = await tmpdir();
   try {
+    assert.equal(MAX_FILES, 100_000);
+    const CAP = 500;
     const many = {};
-    for (let i = 0; i < MAX_FILES + 20; i++) many[`posts/n${String(i).padStart(4, '0')}.md`] = 'x';
+    for (let i = 0; i < CAP + 20; i++) many[`posts/n${String(i).padStart(4, '0')}.md`] = 'x';
     await put(tmp, many);
-    const scoped = await listScoped(tmp, { kind: 'folder', folders: ['posts'] });
-    assert.equal(scoped.files.length, MAX_FILES);
+    const scoped = await listScoped(tmp, { kind: 'folder', folders: ['posts'] }, { maxFiles: CAP });
+    assert.equal(scoped.files.length, CAP);
     assert.equal(scoped.limits.files, true);
-    const legacy = await listScoped(tmp, null);
-    assert.equal(legacy.files.length, MAX_FILES);
+    const legacy = await listScoped(tmp, null, { maxFiles: CAP });
+    assert.equal(legacy.files.length, CAP);
     assert.equal(legacy.limits.files, true);
-    assert.equal((await listMarkdown(tmp)).length, MAX_FILES, 'listMarkdown still answers with the array alone');
+    assert.equal((await listScoped(tmp, null)).limits.files, false);
+    assert.equal((await listMarkdown(tmp)).length, CAP + 20, 'listMarkdown answers with the array alone, uncut');
 
     const deep = await tmpdir();
     await put(deep, { 'a.md': 'x', 'l1/l2/b.md': 'x', 'l1/l2/l3/hidden.md': 'x', 'l1/l2/assets/pics/none.txt': 'x' });
@@ -153,11 +156,12 @@ test('a range may name more folders than the file limit (one folder per article)
   const tmp = await tmpdir();
   try {
     const folders = [], files = {};
-    for (let i = 0; i < MAX_FILES + 1; i++) { folders.push(`post-${i}`); files[`post-${i}/index.md`] = `# n${i}\n`; }
+    const CAP = 500;
+    for (let i = 0; i < CAP + 1; i++) { folders.push(`post-${i}`); files[`post-${i}/index.md`] = `# n${i}\n`; }
     await put(tmp, files);
     const checked = await checkScope(tmp, { kind: 'folder', folders });
-    assert.equal(checked.folders.length, MAX_FILES + 1);
-    assert.equal((await listScoped(tmp, checked)).files.length, MAX_FILES, 'the list is still cut at the file limit');
+    assert.equal(checked.folders.length, CAP + 1);
+    assert.equal((await listScoped(tmp, checked, { maxFiles: CAP })).files.length, CAP, 'the list is still cut at the file limit');
     // The check on the count comes before any folder is read, so the over-limit case needs no folders on disk.
     await assert.rejects(checkScope(tmp, { kind: 'folder', folders: Array.from({ length: TREE_CAP + 1 }, (_, i) => `f${i}`) }), e => e.code === 'scope');
   } finally { await rm(tmp, { recursive: true, force: true }); }
@@ -214,17 +218,18 @@ test('with no scope the list shows every file and carries no scope line of its o
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
 
-test('a limit hit shows up in the list answer', async () => {
+test('the list answer carries the limits; 503 files are all listed (no 500 cut)', async () => {
   const tmp = await tmpdir();
   try {
     const many = {};
-    for (let i = 0; i < MAX_FILES + 3; i++) many[`posts/n${i}.md`] = `# n${i}\n`;
+    for (let i = 0; i < 503; i++) many[`posts/n${i}.md`] = `# n${i}\n`;
     await put(tmp, many);
     const s = await serve(tmp, { scope: { kind: 'folder', folders: ['posts'] } });
     try {
       const body = await s.get('/api/dashboard');
-      assert.equal(body.scope.count, MAX_FILES);
-      assert.equal(body.scope.limits.files, true);
+      assert.equal(body.scope.count, 503);
+      assert.equal(body.drafts.length, 503);
+      assert.equal(body.scope.limits.files, false);
     } finally { await s.close(); }
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });

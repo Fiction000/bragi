@@ -1,6 +1,6 @@
 // PR 2B-2 gate round: the asynchronous paths around store-proposal decisions and the outside-conflict panel.
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../../server.mjs';
@@ -166,4 +166,39 @@ test('leaving for another article while a resolve is on its way leaves that arti
   await expect(page.locator('.ProseMirror')).toContainText('A different article.');
   await expect(page.getByTestId('conflict-resolved')).toHaveCount(0);
   await expect(page.getByTestId('conflict-band')).toHaveCount(0);
+});
+
+test('a failed decision taken back with Undo leaves nothing to retry, so the next save clears the notice', async ({ page }) => {
+  await seedProposals({ root, storeDir, rel: 'story.md', patches: [{ expected_before: 'middle part stays', replacement: 'middle part moves' }] });
+  await listen();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  const store = openWorkspaceStore(root, storeDir);
+  store.db.exec('DROP TABLE state.webhook_outbox');
+  store.close();
+  await page.locator('.suggestion-list').getByRole('button', { name: ja['action.adopt'] }).click();
+  await saved(page);
+  const notice = page.getByTestId('store-decision-failed');
+  await expect(notice).toBeVisible();
+
+  await page.locator('.ProseMirror').focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('.suggestion-list [data-suggestion-id]')).toHaveCount(1);
+  // The autosave after the undo sends no decision: nothing is left to retry, so the notice goes.
+  await saved(page);
+  await expect(notice).toHaveCount(0);
+  expect(await proposalStatus()).toBe('pending');
+});
+
+test('finishing an article changed outside opens the 3-way panel instead of stopping silently', async ({ page }) => {
+  await listen();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  // Changed while the window stayed in front: no band yet; the finish is where it is found.
+  await writeFile(path.join(root, 'story.md'), ARTICLE.replace('The opening line.', 'The opening line, edited outside.'));
+  await page.getByRole('button', { name: ja['finish.button'] }).first().click();
+  await page.getByRole('button', { name: ja['finish.ask.confirm'] }).click();
+  await expect(page.getByTestId('conflict-panel')).toBeVisible();
+  await expect(page.getByRole('heading', { name: ja['completion.title'] })).toHaveCount(0);
+  expect(await readFile(path.join(root, 'story.md'), 'utf8')).toContain('edited outside');
 });

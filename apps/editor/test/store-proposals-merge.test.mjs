@@ -201,6 +201,26 @@ test('a PUT whose accepted proposal cannot be resolved (409 or 503) still logs t
   assert.equal((await readProposalState({ root, storeDir })).proposals.find(r => r.proposal_id === second).status, 'pending');
 });
 
+test('POST /proposals/:id/resolve: a malformed id is 400, and a store that cannot be read is 503, not "not pending"', async t => {
+  const { root, storeDir, api, json, base } = await setup(t);
+  const { ids: [quick] } = await seedProposals({ root, storeDir, rel: 'post.md', patches: [{ expected_before: 'quick brown', replacement: 'swift red' }] });
+  const draft = await (await api(`${base}/api/drafts/text`)).json();
+
+  const malformed = await json(`${base}/api/drafts/text/proposals/%E0%A4%A/resolve`, 'POST', { decision: 'accepted', baseRevision: draft.revision });
+  assert.equal(malformed.status, 400);
+
+  // The proposals table cannot be read: a passing store failure, so the client keeps the decision and may try again.
+  const store = openWorkspaceStore(await realpath(root), storeDir);
+  store.db.exec('ALTER TABLE state.proposals RENAME TO proposals_away');
+  store.close();
+  const unreadable = await json(`${base}/api/drafts/text/proposals/${encodeURIComponent(quick)}/resolve`, 'POST', { decision: 'rejected', baseRevision: draft.revision });
+  assert.equal(unreadable.status, 503);
+  const back = openWorkspaceStore(await realpath(root), storeDir);
+  back.db.exec('ALTER TABLE state.proposals_away RENAME TO proposals');
+  back.close();
+  assert.equal((await json(`${base}/api/drafts/text/proposals/${encodeURIComponent(quick)}/resolve`, 'POST', { decision: 'rejected', baseRevision: draft.revision })).status, 200);
+});
+
 test('without a sidecar store, suggestions.json behaves as before and the resolve endpoint is not there', async t => {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-pr2b2-nostore-')));
   const root = path.join(tmp, 'vault');

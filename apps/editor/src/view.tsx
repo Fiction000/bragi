@@ -630,7 +630,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         if (!r.ok) throw new Error();
         const result = await r.json(); base.current = result.revision;
         // Only what the server settled is forgotten; a decision it could not record now (503) goes with the next save.
-        if (decisionsSnapshot.length) setStoreDecisionFailed(settleStoreDecisions(storeDecisions.current, decisionsSnapshot, result.proposals).failed.length > 0);
+        // With nothing sent (an undo took the proposal back) there is nothing left to retry: the notice goes too.
+        setStoreDecisionFailed(decisionsSnapshot.length > 0 && settleStoreDecisions(storeDecisions.current, decisionsSnapshot, result.proposals).failed.length > 0);
         if (frontSnapshot !== null) {
           frontRef.current = frontSnapshot;
           if (typeof result.frontRevision === 'string') frontRevRef.current = result.frontRevision;
@@ -1553,7 +1554,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     // Another article or a fresh reload of this one may have opened while the save was on its way.
     if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
     // A file changed outside Bragi is settled in the 3-way panel first: finishing would not write it back.
-    if (plainDraft) { const outside = (await checkOutsideConflict()).conflict; if (outside && !outside.externalDeleted) return; }
+    // It opens on its own, so a writer at the end of a long article sees why nothing was finished.
+    if (plainDraft) { const outside = (await checkOutsideConflict()).conflict; if (outside && !outside.externalDeleted) { if (targetIdRef.current === id && draftGenRef.current === gen) setConflictPanel(true); return; } }
     if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
     // The previous article's commit result is not this one's; and an answer is only read by the article it was asked for.
     setGitResult(null); setPushable(null); setPushed(false); setFinishError(''); dispatch({ type: 'finish' });

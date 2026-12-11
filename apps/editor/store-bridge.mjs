@@ -216,10 +216,10 @@ export function createStoreBridge({
      * The document's pending text_patch proposals, shaped like the editor's own suggestions. A store that cannot be read
      * shows none: the editor's suggestions.json still works without it.
      */
-    listPendingPatchProposals({ relativePath, slug }) {
+    listPendingPatchProposals({ relativePath, slug }, { strict = false } = {}) {
       try {
         const s = ensureOpen();
-        if (!s) return [];
+        if (!s) { if (strict) throw statusError(503, "Store is closed"); return []; }
         const docId = resolveDocId(s, { relativePath, slug });
         return s.db.prepare(`SELECT proposal_id, expected_before, replacement, rationale, category, author_agent, finding_ref, review_result_id, created_at
             FROM state.proposals WHERE doc_id = ? AND kind = 'text_patch' AND status = 'pending' ORDER BY created_at, proposal_id`).all(docId)
@@ -239,6 +239,8 @@ export function createStoreBridge({
           }));
       } catch (error) {
         onWarning?.('listPendingPatchProposals', error);
+        // The editor list goes on without them; a caller about to resolve one (strict) learns the store is unavailable.
+        if (strict) throw error.status ? error : statusError(503, 'The proposal store could not be read');
         return [];
       }
     },

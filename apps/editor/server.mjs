@@ -583,7 +583,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
   if (match[2] === 'proposals') {
     if (!storeBridge) return response(res, 404, { error: 'Not found' });
     if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
-    const proposalId = decodeURIComponent(match[3]);
+    let proposalId;
+    try { proposalId = decodeURIComponent(match[3]); } catch { return response(res, 400, { error: "Invalid proposal id" }); }
     const body = await readBody(req);
     if (!['accepted', 'rejected'].includes(body?.decision)) return response(res, 400, { error: 'decision must be accepted or rejected' });
     if (typeof body.baseRevision !== 'string' || !body.baseRevision) return response(res, 400, { error: 'baseRevision is required' });
@@ -592,7 +593,11 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       const draft = await currentDraft(runDir, target);
       if (draft.finished) return response(res, 409, { error: 'Already finished' });
       if (body.baseRevision !== draft.revision) return response(res, 409, { error: 'Draft revision changed', revision: draft.revision });
-      const proposal = storeBridge.listPendingPatchProposals(editMeta()).find(item => item.id === proposalId);
+      // A store that cannot be read now is a passing failure (503), not a proposal already decided (409).
+      let pending;
+      try { pending = storeBridge.listPendingPatchProposals(editMeta(), { strict: true }); }
+      catch (error) { return response(res, error.status ?? 503, { error: error.message }); }
+      const proposal = pending.find(item => item.id === proposalId);
       if (!proposal) return response(res, 409, { error: 'Proposal is not pending' });
       const files = await draftFiles(runDir, id, { create: true });
       const beforeText = draft.front + draft.state.markdown;

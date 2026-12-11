@@ -591,3 +591,90 @@ test('a deleted row keeps no place in the order: its stale name_rank never makes
     assert.deepEqual(nameOrder(w.store, w.source_id).seen, ['A', 'C']);
   } finally { await w.done(); }
 });
+
+test('stop() while start() is opening a watcher: stop waits for it, closes it, and start, ready and reconciled reject', async () => {
+  const w = await setup({ 'a.md': '# A\n' });
+  try {
+    let open!: () => void;
+    const opened = new Promise<void>(res => { open = res; });
+    let offs = 0;
+    w.adapter.watch_or_sync = async () => { await opened; return async () => { offs++; }; };
+    const e = w.engine();
+    const start = e.start();
+    start.catch(() => {});
+    let stopped = false;
+    const stop = e.stop().then(() => { stopped = true; });
+    await new Promise(res => setTimeout(res, 20));
+    assert.equal(stopped, false, 'stop() waits for the watcher being opened');
+    open();
+    await stop;
+    assert.equal(offs, 1);
+    await assert.rejects(start, SyncEngineClosedError);
+    await assert.rejects(e.ready, SyncEngineClosedError);
+    await assert.rejects(e.reconciled, SyncEngineClosedError);
+  } finally { await w.done(); }
+});
+
+test('a watcher that fails to open on a later source closes the ones already open', async () => {
+  const w = await setup({ 'a.md': '# A\n' });
+  const vault2 = path.join(w.root, 'vault2');
+  await mkdir(vault2);
+  const second = createLocalFsAdapter({ rootPath: vault2, dialectProfile: 'plain' });
+  second.watch_or_sync = async () => { throw new Error('no watcher'); };
+  const e = createSyncEngine({ store: w.store, watch: true, sources: [
+    { adapter: w.adapter, source_uri: pathToFileURL(w.vault).href, root_realpath: w.vault },
+    { adapter: second, source_uri: pathToFileURL(vault2).href, root_realpath: vault2 }] });
+  try {
+    await assert.rejects(e.start(), /no watcher/);
+    assert.equal(w.probe.unsubscribed, 1);
+    await assert.rejects(e.ready, /no watcher/);
+  } finally { await e.close(); await w.done(); }
+});
+
+test('a write that fails while the next batch is being read: the pass settles only after those reads', async () => {
+  const w = await setup({ 'a.md': '# Boom\n', 'b.md': '# B\n', 'c.md': '# C\n', 'd.md': '# D\n' });
+  try {
+    w.store.db.exec("CREATE TEMP TRIGGER boom BEFORE INSERT ON documents WHEN NEW.title = 'Boom' BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    let release!: () => void;
+    const held = new Promise<void>(res => { release = res; });
+    let inFlight = 0;
+    const read = w.adapter.read;
+    w.adapter.read = async rel => { if (rel === 'c.md' || rel === 'd.md') { inFlight++; await held; inFlight--; } return read(rel); };
+    const e = w.engine({ batchSize: 2, watch: false, onError: () => {} });
+    let settled = false;
+    const run = e.start().then(() => e.reconciled).finally(() => { settled = true; });
+    run.catch(() => {});
+    await until(() => inFlight === 2);
+    await new Promise(res => setTimeout(res, 20));
+    assert.equal(settled, false, 'the pass waits for the reads it started');
+    release();
+    await assert.rejects(run, /boom/);
+    assert.equal(inFlight, 0);
+  } finally { await w.done(); }
+});
+
+test('a file moved onto the path of a deleted document keeps its own doc_id (no UNIQUE error, counted once)', async () => {
+  const w = await setup({ 'a.md': '# A\nbody a\n', 'b.md': '# B\nbody b\n' });
+  try {
+    const e = await started(w, { watch: false });
+    const a = idOf(w.store, 'a.md');
+    await rm(path.join(w.vault, 'b.md'));
+    await e.reconcile();
+    await rename(path.join(w.vault, 'a.md'), path.join(w.vault, 'b.md'));
+    await e.reconcile();
+    assert.deepEqual(live(w.store).map(r => [r.relative_path, r.doc_id]), [['b.md', a]]);
+    assert.deepEqual(folderCounts(w.store, w.source_id), [{ folder: '', queue: 'author', n: 1 }]);
+    assert.deepEqual(searchIndex(w.store, { query: 'body a' }).map(r => r.doc_id), [a]);
+  } finally { await w.done(); }
+});
+
+test('an engine closed before it starts rejects ready and reconciled instead of leaving them pending', async () => {
+  const w = await setup({ 'a.md': '# A\n' });
+  try {
+    const e = w.engine({ watch: false });
+    await e.close();
+    const pending = () => new Promise((_, rej) => setTimeout(() => rej(new Error('still pending')), 500));
+    await assert.rejects(Promise.race([e.ready, pending()]), SyncEngineClosedError);
+    await assert.rejects(Promise.race([e.reconciled, pending()]), SyncEngineClosedError);
+  } finally { await w.done(); }
+});

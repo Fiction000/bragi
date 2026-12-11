@@ -82,8 +82,7 @@ function scan(body: string): { headings: string[]; prose: string[] } {
   const prose: string[] = [];
   // The open fence: a closing fence uses the same character and is at least as long (CommonMark).
   let fence: string | null = null;
-  for (const raw of body.split('\n')) {
-    const line = raw.replace(/\r$/, '');
+  for (const line of body.split(/\r\n|\r|\n/)) {
     const f = FENCE.exec(line);
     if (f) {
       if (fence === null) { fence = f[1]; continue; }

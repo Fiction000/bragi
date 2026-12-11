@@ -132,14 +132,17 @@ export function indexSearchSql(q: IndexSearchQuery): { sql: string; params: Arra
   const where = ['d.deleted_at IS NULL'];
   const params: Array<string | number> = [];
   if (q.source_id !== undefined) { where.push('d.source_id = ?'); params.push(q.source_id); }
-  const like = `%${escapeLike(normalizeSearchText(text))}%`;
-  if ([...text].length < MIN_FTS_CHARS) {
+  const normalized = normalizeSearchText(text);
+  const like = `%${escapeLike(normalized)}%`;
+  // As typed and as normalized (NFKC can turn two characters into three, or three into two): each long enough goes to FTS.
+  const phrases = [...new Set([text, normalized])].filter(s => [...s].length >= MIN_FTS_CHARS);
+  if (!phrases.length) {
     // Trigrams need three characters; one or two match the title, folder and slug.
     where.push(`d.search_text LIKE ? ESCAPE '\\'`);
     params.push(like);
   } else {
     where.push(`(d.search_text LIKE ? ESCAPE '\\' OR d.doc_id IN (SELECT m.doc_id FROM documents_fts f JOIN documents_rowmap m ON m.fts_rowid = f.rowid WHERE documents_fts MATCH ?))`);
-    params.push(like, ftsPhrase(text));
+    params.push(like, phrases.map(ftsPhrase).join(' OR '));
   }
   params.push(limit);
   return { sql: `SELECT ${ROW_SQL} FROM documents d WHERE ${where.join(' AND ')} ORDER BY d.updated_ms DESC, d.rowid LIMIT ?`, params };

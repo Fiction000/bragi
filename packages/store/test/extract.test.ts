@@ -54,3 +54,7 @@ test('a fence closes only with the same character and at least the same length',
   const f = extractIndexedFields(enc('````\n```\n# inside\n````\n# Outside\n~~~\n# tilde inside\n```\n~~~\n'), 'x.md', 'plain');
   assert.equal(f.headings, 'Outside');
 });
+
+test('lines end at CR alone too (classic Mac files)', () => {
+  assert.deepEqual(extractIndexedFields(enc('# One\r## Two\rtext\r'), 'x.md', 'plain').headings.split('\n').filter(Boolean), ['One', 'Two']);
+});

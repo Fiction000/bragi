@@ -115,6 +115,7 @@ test('search: one or two characters match title, folder and slug; three and up a
     }
     assert.equal(searchIndex(w.store, { query: 'title:Note', limit: 1000 }).length, 0, 'a column filter typed as text is matched as text');
     assert.deepEqual(searchIndex(w.store, { query: '   ' }), []);
+    assert.equal(searchIndex(w.store, { query: '\u2469\u0030', limit: 1000 }).length, 120, 'two characters that NFKC makes three (\u2469 is 10) reach the body');
     const hits = searchIndex(w.store, { query: 'body-11', limit: 2 });
     assert.deepEqual(hits.map(h => h.title), ['記事 119', 'Note 118'], 'newest first');
   } finally { await w.done(); }

@@ -70,7 +70,7 @@ interface Seen { rel: string; key: string; stat?: FileStat }
 interface Read { rel: string; key: string; result: ReadResult; fields: IndexedFields }
 
 type Op =
-  | { kind: 'write'; row: Row | null; doc_id: DocId; read: Read; actor: DocumentChange['actor'] }
+  | { kind: 'write'; row: Row | null; doc_id: DocId; read: Read; actor: DocumentChange['actor']; evict?: DocId }
   | { kind: 'stat'; row: Row; stat: FileStat }
   | { kind: 'delete'; row: Row };
 
@@ -115,7 +115,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
   const indexListeners = new Set<(e: { version: number; changed: DocId[] }) => void>();
   const emit = <E>(listeners: Set<(e: E) => void>, e: E) => { for (const l of [...listeners]) { try { l(e); } catch (error) { onError(error); } } };
 
-  let started = false;
+  let starting: Promise<void> | null = null;
   let closed = false;
   let stopping: Promise<void> | null = null;
   let tail: Promise<unknown> = Promise.resolve();
@@ -214,6 +214,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
       return true;
     }
     const { row, doc_id, read } = op;
+    // The deleted document that held this path gives it up (UNIQUE path_key); its FTS row went when it was deleted.
+    if (op.evict) sql('DELETE FROM documents WHERE doc_id = ? AND deleted_at IS NOT NULL').run(op.evict);
     const f = read.fields, st = read.result.stat, enc = read.result.encoding ?? f.encoding;
     const queue: DocumentQueue = row?.queue ?? 'author';
     const values = [
@@ -356,7 +358,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
       }
       doc_id ??= generateDocId();
       taken.add(doc_id);
-      return { kind: 'write', row: moved ?? null, doc_id, read, actor: actorOf(read) };
+      const dead = rows.get(read.key);
+      return { kind: 'write', row: moved ?? null, doc_id, read, actor: actorOf(read), evict: dead && dead.doc_id !== doc_id ? dead.doc_id : undefined };
     };
 
     let hashed = 0;
@@ -367,27 +370,34 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
       return p;
     };
     let next = readBatch(0);
-    for (let i = 0; next; i += batchSize) {
-      const results = await next;
-      alive();
-      next = readBatch(i + batchSize);
-      const ops: Op[] = [];
-      results.forEach((r, j) => {
-        const key = toRead[i + j].key;
-        if (r === 'unreadable') return;
-        if (r === 'missing') { const row = rows.get(key); if (row && !row.deleted_at) pool.add(row); return; }
-        hashed++;
-        const row = rows.get(key);
-        if (!row) { if (pool.size) deferred.push(r); else ops.push(fresh(r)); return; }
-        // The same bytes: only the stat is kept, unless a full pass rewrites the derived fields (reporting no document change).
-        if (!row.deleted_at && row.content_hash === r.result.content_hash && row.relative_path === r.rel && !opts.full) {
-          if (row.mtime_ns !== r.result.stat.mtime_ns || row.byte_size !== r.result.stat.size) ops.push({ kind: 'stat', row, stat: r.result.stat });
-          return;
-        }
-        taken.add(row.doc_id);
-        ops.push({ kind: 'write', row, doc_id: row.doc_id, read: r, actor: actorOf(r) });
-      });
-      write(ops, false);
+    try {
+      for (let i = 0; next; i += batchSize) {
+        const results = await next;
+        alive();
+        next = readBatch(i + batchSize);
+        const ops: Op[] = [];
+        results.forEach((r, j) => {
+          const key = toRead[i + j].key;
+          if (r === 'unreadable') return;
+          if (r === 'missing') { const row = rows.get(key); if (row && !row.deleted_at) pool.add(row); return; }
+          hashed++;
+          const row = rows.get(key);
+          // A path held only by a deleted document is new too: a live document moved here keeps its own doc_id.
+          if (!row || row.deleted_at) { if (pool.size) deferred.push(r); else ops.push(fresh(r)); return; }
+          // The same bytes: only the stat is kept, unless a full pass rewrites the derived fields (reporting no document change).
+          if (!row.deleted_at && row.content_hash === r.result.content_hash && row.relative_path === r.rel && !opts.full) {
+            if (row.mtime_ns !== r.result.stat.mtime_ns || row.byte_size !== r.result.stat.size) ops.push({ kind: 'stat', row, stat: r.result.stat });
+            return;
+          }
+          taken.add(row.doc_id);
+          ops.push({ kind: 'write', row, doc_id: row.doc_id, read: r, actor: actorOf(r) });
+        });
+        write(ops, false);
+      }
+    } catch (error) {
+      // The batch read ahead is still running: let it finish, so no read outlives this pass (or a rebuild or stop after it).
+      await next?.catch(() => {});
+      throw error;
     }
     const ops = deferred.map(fresh);
     for (const row of pool) ops.push({ kind: 'delete', row });
@@ -548,48 +558,53 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
     };
   }
 
+  /** start()'s one run: register the sources, open the watchers, then queue the first reconcile. */
+  async function begin() {
+    const t0 = performance.now();
+    try {
+      registerSources();
+      const documents = Number((sql('SELECT count(*) AS n FROM documents WHERE deleted_at IS NULL').get() as { n: bigint }).n);
+      if (options.watch ?? true) {
+        for (const ctx of ctxs.values()) {
+          if (!ctx.source.adapter.capabilities.supports_watch) continue;
+          unsubscribes.push(await ctx.source.adapter.watch_or_sync(deltas => onDeltas(ctx.source_id, deltas)));
+          if (closed) throw new SyncEngineClosedError();
+        }
+      }
+      resolveReady({ documents, elapsedMs: performance.now() - t0 });
+    } catch (error) {
+      // No watcher outlives a start that failed or was stopped part way.
+      await Promise.allSettled(unsubscribes.splice(0).map(off => off()));
+      rejectReady(error);
+      rejectReconciled(error);
+      throw error;
+    }
+    // The lists answer from the index meanwhile; the first comparison with the sources runs behind them.
+    enqueue(() => guarded(() => reconcileNow(false), rebuilt => rebuilt)).then(resolveReconciled, error => {
+      rejectReconciled(error);
+      if (!(error instanceof SyncEngineClosedError)) onError(error);
+    });
+  }
+
   const engine: SyncEngineHandle = {
     ready,
     reconciled,
-    async start() {
+    start() {
       alive();
-      if (started) return ready.then(() => {});
-      started = true;
-      const t0 = performance.now();
-      try {
-        registerSources();
-        const documents = Number((sql('SELECT count(*) AS n FROM documents WHERE deleted_at IS NULL').get() as { n: bigint }).n);
-        if (options.watch ?? true) {
-          for (const ctx of ctxs.values()) {
-            if (!ctx.source.adapter.capabilities.supports_watch) continue;
-            const off = await ctx.source.adapter.watch_or_sync(deltas => onDeltas(ctx.source_id, deltas));
-            if (closed) { await off(); throw new SyncEngineClosedError(); }
-            unsubscribes.push(off);
-          }
-        }
-        resolveReady({ documents, elapsedMs: performance.now() - t0 });
-      } catch (error) {
-        rejectReady(error);
-        rejectReconciled(error);
-        throw error;
-      }
-      // The lists answer from the index meanwhile; the first comparison with the sources runs behind them.
-      enqueue(() => guarded(() => reconcileNow(false), rebuilt => rebuilt)).then(resolveReconciled, error => {
-        rejectReconciled(error);
-        if (!(error instanceof SyncEngineClosedError)) onError(error);
-      });
+      starting ??= begin();
+      return starting;
     },
     stop() {
-      // Every caller, first or later, waits for the same shutdown: watchers closed and the running step finished.
+      // Every caller, first or later, waits for the same shutdown: start() settled, watchers closed and the running step finished.
       stopping ??= (async () => {
         closed = true;
         pendingDeltas.clear();
         overflowed.clear();
-        const offs = unsubscribes.splice(0);
-        await Promise.allSettled(offs.map(off => off()));
+        await starting?.catch(() => {});
+        await Promise.allSettled(unsubscribes.splice(0).map(off => off()));
         // A task already running stops at its next check; wait for it so nothing writes after stop() returns.
         await tail;
-        if (!started) rejectReady(new SyncEngineClosedError());
+        rejectReady(new SyncEngineClosedError());
         rejectReconciled(new SyncEngineClosedError());
       })();
       return stopping;

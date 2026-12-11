@@ -9,10 +9,12 @@ import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { GitBadge, type GitState } from './workspaces';
-import { EMPTY_QUERY, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, queueCounts, queueOf, relativeTime, sortDrafts, type ListQuery, type SortKey } from './drafts-view';
+import { EMPTY_QUERY, MAX_ROWS, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, queueCounts, queueOf, relativeTime, sortDrafts, type ListQuery, type SortKey } from './drafts-view';
 import { QUEUES, viewCount, viewLabel, type DraftsSummary, type ListView, type QueueId } from './routes';
 import { CreateDraftDialog, RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
 import ConfirmDialog from './confirm-dialog';
+import { COMPACT_HEADERS, expandRow } from './compact-rows.mjs';
+import { VirtualRows } from './virtual-rows';
 
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
 type Gate = { verdict: 'MERGE_OK' | 'NEEDS_AUTHOR' | 'MANUAL_CHECK' | 'BLOCKED'; headSha: string | null; stale: boolean; at: string; url: string | null };
@@ -46,6 +48,9 @@ const PR_STATE: Record<Pr['state'], MessageKey> = { open: 'dash.pr.open', merged
 const byTitle = (a: Draft, b: Draft) => a.title.localeCompare(b.title, getLang());
 // Inside the agents and CI section, CI comes first (closest to done), then the agent.
 const AGENT_ORDER = { ci: 0, agent: 1, author: 2, none: 3 } as const;
+const slugOf = (d: Draft) => d.slug;
+// A pause in typing before the text search is asked: one read per word, not per key.
+const SEARCH_WAIT_MS = 80;
 const openRun = (d: Draft) => d.editorRuns.find(r => r.targets.some(t => !t.finished)) ?? d.editorRuns[0];
 
 // Archiving only flags the article; the same call with false brings it back.
@@ -143,7 +148,9 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
         readAgain.current = false;
         const seen = changes.current;
         try {
-          const body = await getJson<Scan>('/api/dashboard', b => Array.isArray(b.drafts));
+          // Unopened files of a plain folder come compact (a fifth of the bytes) and are filled in here.
+          const read = await getJson<Scan>('/api/dashboard', b => Array.isArray(b.drafts), { headers: COMPACT_HEADERS });
+          const body = { ...read, drafts: read.drafts.map(d => expandRow<Draft>(d)) };
           if (!mounted.current) return;
           if (seen !== changes.current) readAgain.current = true;
           else { setScan(body); setFailure(null); }
@@ -212,6 +219,20 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   useEffect(() => () => onCreatable?.(false), [onCreatable]);
   // A press of New draft clears the last notice, as the dialog's own button did.
   useEffect(() => { if (creating) { setActionError(''); setLifecycleNotice(''); } }, [creating]);
+  // The words are also looked for in the files' text, by the server's index. Each change of the words cancels the read
+  // before it, and an answer is kept with the words it was for, so a late answer to old words never narrows the list.
+  const [bodyHits, setBodyHits] = useState<{ words: string; slugs: Set<string> } | null>(null);
+  const words = text.trim();
+  useEffect(() => {
+    if (!scan?.plain || !words) return;
+    const ctrl = new AbortController();
+    const due = setTimeout(() => {
+      getJson<{ results: { slug: string }[] }>(`/api/search?q=${encodeURIComponent(words)}&limit=1000`, b => Array.isArray(b.results), { signal: ctrl.signal })
+        .then(b => { if (!ctrl.signal.aborted) setBodyHits({ words, slugs: new Set(b.results.map(r => r.slug)) }); })
+        .catch(() => { /* the list still narrows by title, folder and name */ });
+    }, SEARCH_WAIT_MS);
+    return () => { clearTimeout(due); ctrl.abort(); };
+  }, [words, scan?.plain]);
   const heading = viewLabel(shownView, scan && { plain: Boolean(scan.plain), author: authorOf(scan.author) });
   if (!scan && failure) return <main className="dash"><h1 className="dash-view-title">{heading}</h1><LoadError what={t('dash.what')} failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /></main>;
   if (!scan) return <main className="dash" aria-busy="true"><h1 className="dash-view-title">{heading}</h1><Loading /></main>;
@@ -251,7 +272,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const q: ListQuery = effectiveQuery({ ...query, text }, { toolbar: tools, folders, pills: false });
   const narrowed = isNarrowed(q);
   const inQueue = (id: QueueId) => {
-    const items = sortDrafts(scan.drafts.filter(d => queueOf(d) === id && matches(d, q)), q.sort);
+    const inBody = bodyHits && bodyHits.words === q.text.trim() ? bodyHits.slugs : null;
+    const items = sortDrafts(scan.drafts.filter(d => queueOf(d) === id && (matches(d, q) || (inBody?.has(d.slug) && matches(d, { ...q, text: '' })))), q.sort);
     return id === 'agents' ? items.sort((a, b) => AGENT_ORDER[a.waitingOn] - AGENT_ORDER[b.waitingOn]) : items;
   };
   const sections = QUEUES[shownView].map(id => ({ id, items: inQueue(id) }));
@@ -325,7 +347,10 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     const limit = limits[key] ?? PAGE;
     const left = items.length - limit;
     return <>
-      <ul className={stagger ? 'stagger' : undefined}>{items.slice(0, limit).map(row)}</ul>
+      {/* More rows than fit at once: only those near the screen are in the page (no stagger: rows come and go on scroll). */}
+      {found > MAX_ROWS
+        ? <VirtualRows items={items.slice(0, limit)} keyOf={slugOf} row={row} />
+        : <ul className={stagger ? 'stagger' : undefined}>{items.slice(0, limit).map(row)}</ul>}
       {left > 0 && <p className="q-more">
         <button type="button" onClick={() => setLimits(l => ({ ...l, [key]: limit + PAGE }))}>{t('dash.more', { n: left })}</button>
         <button type="button" className="q-more-all" onClick={() => setLimits(l => ({ ...l, [key]: Infinity }))}>{t('dash.moreAll')}</button>

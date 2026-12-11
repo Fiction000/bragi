@@ -72,6 +72,27 @@ test('two lists at once after an outside edit both wait for the opened run to be
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('a pass that outlives its index writes no further run: the files after the close are left alone', async () => {
+  const root = await folder({ 'a.md': '# A\n', 'b.md': '# B\n' });
+  try {
+    const s = standIn(root);
+    await materialize(root, 'a.md');
+    await materialize(root, 'b.md');
+    const index = createRunIndex({ bridge: s.bridge, root, draftsRoot: s.draftsRoot });
+    await writeFile(path.join(root, 'a.md'), '# A edited\n');
+    await writeFile(path.join(root, 'b.md'), '# B edited\n');
+    s.emit(['a.md', 'b.md']);
+    let release;
+    void serialized(() => new Promise(r => { release = r; }));
+    const pass = index.follow();
+    await turns();
+    index.close();
+    release();
+    await pass;
+    assert.match(index.signature(), /\.1$/, 'the write already under way finishes; b is not written');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('an index change that leaves an opened run as it was does not move the revision', async () => {
   const root = await folder({ 'a.md': '# A\n' });
   try {

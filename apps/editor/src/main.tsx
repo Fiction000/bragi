@@ -43,6 +43,7 @@ import './protected.css';
 import './brand-mark.css';
 import './shell.css';
 import './motion.css';
+import { COMPACT_HEADERS, expandRow } from './compact-rows.mjs';
 
 // Each view puts its own scroll back (below), so the browser must not move the page on back and forward.
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
@@ -183,7 +184,7 @@ function Root() {
   useEffect(() => {
     if (!showShell || dashboardOpened || drafts) return;
     let live = true;
-    fetch('/api/dashboard').then(r => (r.ok ? r.json() : Promise.reject())).then(b => { if (live) setDrafts(d => d ?? { plain: Boolean(b.plain), author: authorOf(b.author), counts: queueCounts(b.drafts), scannedAt: b.scannedAt }); }).catch(() => {});
+    fetch('/api/dashboard', { headers: COMPACT_HEADERS }).then(r => (r.ok ? r.json() : Promise.reject())).then(b => { if (live) setDrafts(d => d ?? { plain: Boolean(b.plain), author: authorOf(b.author), counts: queueCounts(b.drafts.map(expandRow)), scannedAt: b.scannedAt }); }).catch(() => {});
     return () => { live = false; };
   }, [showShell, dashboardOpened, drafts]);
   useEffect(() => {

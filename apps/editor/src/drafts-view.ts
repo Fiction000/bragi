@@ -12,6 +12,29 @@ export type Listed = { slug: string; title: string; stage: string; folder?: stri
 
 export const PAGE = 40;
 
+/** Never more rows than this in the page at once, whatever the list's length. */
+export const MAX_ROWS = 30;
+const GUESS_PX = 72;
+
+export type RowWindow = { start: number; end: number; top: number; bottom: number };
+
+/** The rows of `heights` (null: not seen yet) that meet the band [from, to), and the space above and below them. */
+export function windowOf(heights: readonly (number | null)[], from: number, to: number, max = MAX_ROWS): RowWindow {
+  const seen = heights.filter((h): h is number => h !== null);
+  const guess = seen.length ? seen.reduce((a, b) => a + b, 0) / seen.length : GUESS_PX;
+  let y = 0, start = -1, end = heights.length, top = 0;
+  for (let i = 0; i < heights.length; i++) {
+    const h = heights[i] ?? guess;
+    if (start < 0 && y + h > from) { start = i; top = y; }
+    if (start >= 0 && (y >= to || i - start >= max)) { end = i; break; }
+    y += h;
+  }
+  if (start < 0) return { start: heights.length, end: heights.length, top: y, bottom: 0 };
+  let bottom = 0;
+  for (let i = end; i < heights.length; i++) bottom += heights[i] ?? guess;
+  return { start, end, top, bottom };
+}
+
 export type Queued = Listed & { waitingOn: 'agent' | 'author' | 'ci' | 'none'; archived?: boolean };
 /** The one queue an article stands in: put away, published, the author's turn, nobody's (or finished), or an agent's and CI's. */
 export const queueOf = (d: Queued): QueueId => (d.archived ? 'archived' : d.stage === 'published' ? 'published' : d.waitingOn === 'author' ? 'author' : d.waitingOn === 'none' ? 'rest' : 'agents');

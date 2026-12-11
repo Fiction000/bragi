@@ -55,6 +55,7 @@ import { copyTextToClipboard } from './clipboard';
 import { findPlaceholders, placeholderItems } from './placeholders.mjs';
 import { useFocusTrap } from './focus-trap';
 import { getJson, failureOf, loadFailure, Loading, LoadError, type LoadFailure } from './load-state';
+import { COMPACT_HEADERS, expandRow } from './compact-rows.mjs';
 
 // What the first-use tip must never cover (see its placement in the editor).
 const TIP_OBSTACLES = '.editor-shell, .ProseMirror, .judgments-rail, .notes-layer .note, .review-cluster, .ask-card, .diff-legend-popover, .judgments-pop, .mobile-editor-menu, .save-notice';
@@ -1845,8 +1846,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   useEffect(() => {
     if (model.finish !== 'finished' || nextTarget || !apiBase) { setNextDraft(null); return; }
     let live = true;
-    fetch('/api/dashboard').then(r => (r.ok ? r.json() : Promise.reject())).then((scan: { drafts: Parameters<typeof pickNextDraft>[0] }) => {
-      if (live) setNextDraft(pickNextDraft(scan.drafts, apiBase));
+    fetch('/api/dashboard', { headers: COMPACT_HEADERS }).then(r => (r.ok ? r.json() : Promise.reject())).then((scan: { drafts: Parameters<typeof pickNextDraft>[0] }) => {
+      if (live) setNextDraft(pickNextDraft(scan.drafts.map(d => expandRow(d)), apiBase));
     }).catch(() => { if (live) setNextDraft(null); });
     return () => { live = false; };
   }, [model.finish, nextTarget, apiBase]);

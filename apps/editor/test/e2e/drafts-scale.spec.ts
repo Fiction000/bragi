@@ -52,6 +52,14 @@ test.afterEach(async () => { await stopServer(server); server = null; await rm(h
 
 const settled = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
 const titles = (page: Page) => page.locator('[data-section="writing"] .q-title').allInnerTexts();
+// Fork A: a long list keeps at most 30 rows in the page at once; the counts on screen say how many there are.
+const MAX_DOM_ROWS = 30;
+const fewRows = async (page: Page) => {
+  await expect(page.locator('[data-section="writing"] .q-row').first()).toBeVisible();
+  const n = await page.locator('.q-row').count();
+  expect(n, 'rows in the page').toBeLessThanOrEqual(MAX_DOM_ROWS);
+  return n;
+};
 
 test('120 drafts: newest first, a first page with the rest one press away, and quiet rows', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -59,7 +67,8 @@ test('120 drafts: newest first, a first page with the rest one press away, and q
   await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   const writing = page.locator('[data-section="writing"]');
   await expect(page.locator('.dash-view-count')).toHaveText('120');
-  await expect(writing.locator('.q-row')).toHaveCount(40);
+  await fewRows(page);
+  await expect(writing.getByRole('button', { name: 'さらに表示（残り 80 件）' })).toBeVisible();
   expect((await titles(page))[0]).toBe(NEWEST);
   await expect(writing.locator('.q-row').first().locator('.q-folder')).toHaveText('Blog');
   await expect(writing.locator('.q-row').first().locator('.q-time')).toHaveText('5 分前');
@@ -76,10 +85,23 @@ test('120 drafts: newest first, a first page with the rest one press away, and q
   await expect(card.getByRole('button', { name: '対象フォルダを絞る' })).toBeVisible();
 
   await writing.getByRole('button', { name: 'さらに表示（残り 80 件）' }).click();
-  await expect(writing.locator('.q-row')).toHaveCount(80);
+  await expect(writing.getByRole('button', { name: 'さらに表示（残り 40 件）' })).toBeVisible();
+  await fewRows(page);
   await writing.getByRole('button', { name: 'すべて表示' }).click();
-  await expect(writing.locator('.q-row')).toHaveCount(120);
+  await expect(writing.locator('.q-more')).toHaveCount(0);
+  await fewRows(page);
+  // Scrolling brings the rows below into the page: the oldest is the last, and the page still holds no more than 30.
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await expect(writing.locator('.q-title', { hasText: BURIED })).toBeInViewport();
   expect((await titles(page)).at(-1)).toBe(BURIED);
+  expect(await titles(page)).not.toContain(NEWEST);
+  await fewRows(page);
+  // Half way down is drawn too, not a gap: the row on screen there is one of the list's.
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight / 2));
+  await expect.poll(() => page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('.q-row') !== null)).toBe(true);
+  await fewRows(page);
+  await page.evaluate(() => scrollTo(0, 0));
+  await expect(writing.locator('.q-title').first()).toHaveText(NEWEST);
 
   await card.getByRole('link', { name: '最近の記事を開く' }).click();
   await expect(page.locator('.doc-title')).toContainText(NEWEST);
@@ -89,7 +111,7 @@ test('search, folder and order narrow the whole list, not only the page on scree
   await page.setViewportSize({ width: 1180, height: 780 });
   await page.goto(origin);
   const writing = page.locator('[data-section="writing"]');
-  await expect(writing.locator('.q-row')).toHaveCount(40);
+  await fewRows(page);
 
   await page.keyboard.press('/');
   const find = page.getByRole('searchbox', { name: '記事を探す' });
@@ -100,7 +122,8 @@ test('search, folder and order narrow the whole list, not only the page on scree
   await expect(page.locator('.dash-find-count')).toHaveText('120 件中 1 件');
   await page.keyboard.press('Escape');
   await expect(find).toHaveValue('');
-  await expect(writing.locator('.q-row')).toHaveCount(40);
+  await fewRows(page);
+  await expect(writing.getByRole('button', { name: 'さらに表示（残り 80 件）' })).toBeVisible();
 
   await find.fill('notes 102a');
   const notes102 = await writing.locator('.q-row').count();
@@ -123,7 +146,8 @@ test('search, folder and order narrow the whole list, not only the page on scree
   await page.getByRole('button', { name: '絞り込みを戻す' }).click();
   await expect(find).toHaveValue('');
   await expect(folder).toHaveValue('*');
-  await expect(writing.locator('.q-row')).toHaveCount(40);
+  await fewRows(page);
+  await expect(writing.getByRole('button', { name: 'さらに表示（残り 80 件）' })).toBeVisible();
 
   const sort = page.getByRole('group', { name: '並べ方' });
   await expect(sort.getByRole('button', { name: '更新順' })).toHaveAttribute('aria-pressed', 'true');
@@ -135,6 +159,39 @@ test('search, folder and order narrow the whole list, not only the page on scree
   await expect(page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '名前順' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '更新順' }).click();
   expect((await titles(page))[0]).toBe(NEWEST);
+});
+
+test('the search box also finds words in the text, and an answer to words no longer in the box never narrows the list', async ({ page }) => {
+  await writeFile(path.join(vault, 'Inbox', 'bones.md'), '# 博物館の記録\n\n骨格標本の写真を撮った。\n');
+  await expect.poll(async () => (await (await page.request.get(`${origin}/api/search?q=${encodeURIComponent('骨格標本')}`)).json()).results.length, { timeout: 10_000 }).toBe(1);
+  // Answers for the words the test names are held until it lets them go.
+  const held = new Map<string, () => void>();
+  await page.route('**/api/search?*', async route => {
+    const q = new URL(route.request().url()).searchParams.get('q') ?? '';
+    if (q === '102a' || q === '骨格標本の写真ではない') await new Promise<void>(r => held.set(q, r));
+    await route.continue().catch(() => { /* the page gave up on it */ });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin);
+  const writing = page.locator('[data-section="writing"]');
+  await fewRows(page);
+  const find = page.getByRole('searchbox', { name: '記事を探す' });
+  await find.fill('骨格標本');
+  await expect(writing.locator('.q-title')).toHaveText(['博物館の記録']);
+  // New words: until their own answer comes, the old answer does not stand for them.
+  await find.fill('骨格標本の写真ではない');
+  await expect(page.locator('.dash-nomatch')).toBeVisible();
+  await expect.poll(() => held.has('骨格標本の写真ではない')).toBe(true);
+  held.get('骨格標本の写真ではない')!();
+  await expect(page.locator('.dash-nomatch')).toBeVisible();
+  // An answer that arrives after the words changed again is not used.
+  await find.fill('102a');
+  await expect.poll(() => held.has('102a')).toBe(true);
+  await find.fill('骨格標本');
+  await expect(writing.locator('.q-title')).toHaveText(['博物館の記録']);
+  held.get('102a')!();
+  await page.waitForTimeout(300);
+  await expect(writing.locator('.q-title')).toHaveText(['博物館の記録']);
 });
 
 test('work started in Bragi says so, the first-step card steps aside, and 確定済み is its own view', async ({ page }) => {
@@ -158,7 +215,7 @@ test('work started in Bragi says so, the first-step card steps aside, and 確定
 test('the masthead owns the top edge: nothing else paints in its top 8px, at rest or scrolled, in the desktop frame', async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 780 });
   await page.goto(origin);
-  await expect(page.locator('[data-section="writing"] .q-row')).toHaveCount(40);
+  await fewRows(page);
   const topStrip = () => page.evaluate(() => {
     const hits: string[] = [];
     for (let y = 0; y <= 8; y += 2) for (let x = 2; x < innerWidth; x += 37) {
@@ -182,7 +239,7 @@ for (const [width, height] of [[1440, 900], [1180, 780], [820, 1180], [390, 844]
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(origin);
-      await expect(page.locator('[data-section="writing"] .q-row')).toHaveCount(40);
+      await fewRows(page);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${scheme} ${width}`).toBe(true);
       const wide = await page.evaluate(() => [...document.querySelectorAll('.dash-tools *, .dash-orient *, .q-meta *')].filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().right > innerWidth + 0.5).map(el => el.className));
       expect(wide, `${scheme} ${width}`).toEqual([]);

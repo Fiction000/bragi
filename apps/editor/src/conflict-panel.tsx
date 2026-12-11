@@ -70,7 +70,7 @@ export function ConflictPanel({ conflict, busy, notice, onResolve, onClose }: {
         <textarea id={`${titleId}-merge`} value={manual} disabled={busy} spellCheck={false} onChange={e => setManual(e.target.value)} />
         <div className="conflict-actions">
           <button type="button" className="btn-quiet" disabled={busy} onClick={() => setManual(null)}>{t('conflict.back')}</button>
-          <button type="button" className="btn-ink" disabled={busy || !manual.trim()} onClick={() => onResolve('manual', manual)}>{t('conflict.manualApply')}</button>
+          <button type="button" className="btn-ink" disabled={busy} onClick={() => onResolve('manual', manual)}>{t('conflict.manualApply')}</button>
         </div>
       </div>}
     </div>

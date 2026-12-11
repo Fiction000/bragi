@@ -65,7 +65,10 @@ export async function readProposalState({ root, storeDir }) {
     return {
       proposals: store.db.prepare('SELECT proposal_id, status, resolved_by, resolved_at, applied_hash FROM state.proposals ORDER BY created_at, proposal_id').all().map(r => ({ ...r })),
       events: store.db.prepare('SELECT kind, proposal_id, before_hash, after_hash, pairs_count FROM state.user_edit_events ORDER BY seq').all().map(r => ({ ...r })),
-      outbox: store.db.prepare('SELECT event_type, idempotency_key, payload_json FROM state.webhook_outbox ORDER BY created_at, event_id').all().map(r => ({ ...r, payload: JSON.parse(r.payload_json) })),
+      // A test may drop the outbox to make resolutions fail; then there is none to read.
+      outbox: store.db.prepare(`SELECT name FROM state.sqlite_schema WHERE name = 'webhook_outbox'`).get()
+        ? store.db.prepare('SELECT event_type, idempotency_key, payload_json FROM state.webhook_outbox ORDER BY created_at, event_id').all().map(r => ({ ...r, payload: JSON.parse(r.payload_json) }))
+        : [],
     };
   } finally {
     store.close();

@@ -561,15 +561,17 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       const beforeText = beforeFront + beforeBody;
       const afterText = afterFront + afterBody;
       const durableRef = durableRefFor(files.markdown);
-      // An accepted proposal's words are the change this save carries: it is logged once, as accept_patch.
-      let carried = decisions.some(item => item.status === 'accepted') && bodyChanged;
+      // The change this save carries is logged once: as the accept_patch of the first accepted proposal that really
+      // resolves, else (none did, or none was accepted) as the save it is. A refused resolution never loses the edit.
+      let carried = false;
+      for (const item of decisions) {
+        const offer = item.status === 'accepted' && bodyChanged && !carried;
+        const outcome = resolveStoreProposal({ storeBridge, target, editMeta, proposalId: item.id, decision: item.status, beforeText: offer ? beforeText : afterText, afterText, durableRef });
+        if (offer && outcome.resolved) carried = true;
+        resolved.push(outcome);
+      }
       if ((frontChanged || bodyChanged) && !carried) {
         storeBridge.recordEdit({ ...editMeta(), kind: frontChanged && !bodyChanged ? 'frontmatter' : 'save', beforeText, afterText, durableRef });
-      }
-      for (const item of decisions) {
-        const takesChange = item.status === 'accepted' && carried;
-        if (takesChange) carried = false;
-        resolved.push(resolveStoreProposal({ storeBridge, target, editMeta, proposalId: item.id, decision: item.status, beforeText: takesChange ? beforeText : afterText, afterText, durableRef }));
       }
     } : null;
     let saved;

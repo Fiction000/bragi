@@ -195,6 +195,7 @@ export default {
   "suggestion.editing": "直しています",
   "suggestion.edit": "直す",
   "suggestion.reset": "案に戻す",
+  "suggestion.storeRetry": "エージェントの提案を採る／外す記録を保存できませんでした。次の保存でもう一度送ります。",
   "suggestion.fromAgent": "{name} の提案",
   "conflict.band.title": "外で変更されました",
   "conflict.band.note": "この記事のファイルが Bragi の外で書き換えられました。どの版を残すか選んでください。",

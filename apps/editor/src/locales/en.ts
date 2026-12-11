@@ -198,6 +198,7 @@ const en: Record<keyof typeof ja, Message> = {
   "suggestion.editing": "Editing",
   "suggestion.edit": "Edit",
   "suggestion.reset": "Back to suggestion",
+  "suggestion.storeRetry": "Could not record your decision on an agent's proposal. It will be sent again with the next save.",
   "suggestion.fromAgent": "Proposed by {name}",
   "conflict.band.title": "Modified outside Bragi",
   "conflict.band.note": "This article's file was changed outside Bragi. Choose which version to keep.",

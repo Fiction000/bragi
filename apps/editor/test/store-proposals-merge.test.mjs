@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
 import { slugFor } from '../plain.mjs';
-import { readProposalState, seedProposals } from './store-proposal-seed.mjs';
+import { openWorkspaceStore, readProposalState, seedProposals } from './store-proposal-seed.mjs';
 
 const runKey = rel => Buffer.from(rel, 'utf8').toString('base64url');
 const sha256 = data => createHash('sha256').update(data).digest('hex');
@@ -163,6 +163,42 @@ test('POST /proposals/:id/resolve applies or drops a store proposal, enforces ba
   assert.deepEqual(rows.events.map(e => [e.kind, e.proposal_id]), [['accept_patch', quick], ['reject_patch', second]]);
   assert.deepEqual(rows.outbox.map(e => e.event_type), ['proposal.accepted', 'proposal.rejected']);
   assert.equal(rows.outbox[1].payload.data.reason, 'Keep my words.');
+});
+
+test('a PUT whose accepted proposal cannot be resolved (409 or 503) still logs the writer\'s edit as a save', async t => {
+  const { root, storeDir, api, json, base } = await setup(t);
+  const { ids: [quick, second] } = await seedProposals({ root, storeDir, rel: 'post.md', patches: [
+    { expected_before: 'quick brown', replacement: 'swift red' },
+    { expected_before: 'second paragraph', replacement: 'middle paragraph' },
+  ] });
+  const draft = await (await api(`${base}/api/drafts/text`)).json();
+  const item = id => draft.suggestions.find(s => s.id === id);
+  const saves = async () => (await readProposalState({ root, storeDir })).events.filter(e => e.kind === 'save');
+
+  // 409: the proposal was resolved elsewhere first. The body still changed, and that edit must be in the log.
+  const resolveUrl = `${base}/api/drafts/text/proposals/${encodeURIComponent(quick)}/resolve`;
+  assert.equal((await json(resolveUrl, 'POST', { decision: 'rejected', baseRevision: draft.revision })).status, 200);
+  const edited = draft.state.markdown.replace('The last line', 'The final line');
+  const conflictPut = await json(`${base}/api/drafts/text`, 'PUT', { state: { markdown: edited, notes: [] }, baseRevision: draft.revision, suggestions: [{ ...item(quick), status: 'accepted' }, item(second)] });
+  assert.equal(conflictPut.status, 200);
+  assert.equal((await conflictPut.json()).proposals[0].status, 409);
+  let events = await saves();
+  assert.equal(events.length, 1, 'the edit is logged even though its proposal was not resolved');
+  assert.equal(events[0].after_hash, sha256(edited));
+
+  // 503: the store cannot take the resolution (its outbox is gone). The proposal stays pending; the save is logged.
+  const store = openWorkspaceStore(await realpath(root), storeDir);
+  store.db.exec('DROP TABLE state.webhook_outbox');
+  store.close();
+  const now = await (await api(`${base}/api/drafts/text`)).json();
+  const accepted = now.state.markdown.replace('second paragraph', 'middle paragraph');
+  const failingPut = await json(`${base}/api/drafts/text`, 'PUT', { state: { markdown: accepted, notes: [] }, baseRevision: now.revision, suggestions: [{ ...now.suggestions.find(s => s.id === second), status: 'accepted' }] });
+  assert.equal(failingPut.status, 200);
+  assert.deepEqual((await failingPut.json()).proposals.map(p => [p.id, p.resolved, p.status]), [[second, false, 503]]);
+  events = await saves();
+  assert.equal(events.length, 2);
+  assert.equal(events[1].after_hash, sha256(accepted));
+  assert.equal((await readProposalState({ root, storeDir })).proposals.find(r => r.proposal_id === second).status, 'pending');
 });
 
 test('without a sidecar store, suggestions.json behaves as before and the resolve endpoint is not there', async t => {

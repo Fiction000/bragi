@@ -15,6 +15,10 @@ export type ProposalRecord = {
   author?: string;
   created_at?: string;
   judgments?: number;
+  /** An agent proposal from the sidecar store (MCP propose_patch), resolved there rather than in suggestions.json. */
+  source?: 'store_proposal';
+  category?: string;
+  author_agent?: string;
 };
 
 /** A proposal as it shows now, read from the marks in the document. */

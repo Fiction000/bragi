@@ -444,6 +444,27 @@ async function readLiveOrigin(plainRoot, relPath, scope) {
 
 const HASH_HEX_RE = /^[0-9a-f]{64}$/;
 
+// A text_patch proposal from the sidecar store, as GET lists it and the editor sends it back.
+const isStoreProposal = item => Boolean(item) && typeof item === 'object' && item.source === 'store_proposal';
+const STORE_ITEM_STATUSES = ['pending', 'adopted', 'invalid', 'accepted', 'rejected'];
+const validStoreItem = item => typeof item.id === 'string' && item.id.trim() !== '' && item.id.length <= 200 && STORE_ITEM_STATUSES.includes(item.status);
+
+/** Resolves one store proposal for this draft; a refusal (409: not pending) or a store error is reported, never thrown. */
+function resolveStoreProposal({ storeBridge, target, editMeta, proposalId, decision, reason, beforeText, afterText, durableRef }) {
+  const meta = editMeta();
+  try {
+    storeBridge.resolvePatchProposal({
+      ...meta, proposalId, decision, reason, beforeText, afterText, durableRef,
+      appliedHash: decision === 'accepted' ? sha256Hex(afterText) : null,
+      docMeta: { title: target.title, slug: meta.slug },
+    });
+    return { id: proposalId, decision, resolved: true };
+  } catch (error) {
+    if (error?.status !== 409) console.warn(`store proposal ${proposalId}: ${error?.message ?? error}`);
+    return { id: proposalId, decision, resolved: false, status: error?.status === 409 ? 409 : 503, error: error?.status === 409 ? error.message : 'Store unavailable' };
+  }
+}
+
 // One run's API (everything under /api/targets and /api/drafts). `apiPath` is the path with any /r/<key> prefix removed.
 async function handleRun({ req, res, url, apiPath, runDir, targets, runId, workspace, webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions }) {
   const edits = await handleEditsApi({ req, res, apiPath, runDir, targets, ...reviewOptions });
@@ -472,9 +493,11 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     }
     return response(res, 404, { error: 'Not found' });
   }
-  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|active-judgments|reopen|frontmatter|conflict|resolve-conflict))?$/);
+  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|active-judgments|reopen|frontmatter|conflict|resolve-conflict|proposals)(?:\/([^/]+)\/resolve)?)?$/);
   if (apiPath.startsWith('/api/') && !match && req.method === 'GET') return response(res, 404, { error: 'Not found' });
   if (!match) return false;
+  // proposals/<id>/resolve is the only path with a third part.
+  if ((match[2] === 'proposals') !== (match[3] !== undefined)) return response(res, 404, { error: 'Not found' });
   const id = decodeURIComponent(match[1]);
   const target = targetById(targets, id);
   if (!target) return response(res, 404, { error: 'Unknown target' });
@@ -515,30 +538,83 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     const plainDraft = reviewOptions.plainRoot && target.origin ? { slug: slugFor(target.origin), origin: target.origin, filename: path.posix.basename(target.origin), folder: path.posix.dirname(target.origin) === '.' ? '' : path.posix.dirname(target.origin) } : null;
     // In a GitHub range: an unfinished text may be given a commit message, and a finished one says what has not been sent.
     const github = reviewOptions.github && Boolean(target.origin);
-    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: src.body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }), ...(github && (draft.finished ? { git: await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }) } : { commitNote: true })) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
+    // Pending text_patch proposals from the sidecar store wait beside the editor's own; suggestions.json keeps an id first.
+    let suggestions = draft.suggestions;
+    if (storeBridge && !draft.finished) {
+      const known = new Set(suggestions.map(item => item.id));
+      suggestions = [...suggestions, ...storeBridge.listPendingPatchProposals(editMeta()).filter(item => !known.has(item.id))];
+    }
+    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: src.body, state: draft.state, suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }), ...(github && (draft.finished ? { git: await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }) } : { commitNote: true })) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
   }
   if (req.method === 'PUT' && !match[2]) {
     const body = await readBody(req);
-    if (!await validateState(body.state) || typeof body.baseRevision !== 'string' || (body.suggestions !== undefined && !validateSuggestions(body.suggestions)) || (body.front !== undefined && typeof body.front !== 'string') || (body.baseFrontRevision !== undefined && typeof body.baseFrontRevision !== 'string')) return response(res, 400, { error: 'Invalid state' });
+    // Store proposals ride in the same list as the editor's suggestions but live in SQLite: they are never written to
+    // suggestions.json, and the ones the writer took or left are resolved there once the save has landed.
+    const incoming = Array.isArray(body.suggestions) ? body.suggestions : null;
+    const storeItems = incoming ? incoming.filter(isStoreProposal) : [];
+    const fileSuggestions = incoming ? incoming.filter(item => !isStoreProposal(item)) : body.suggestions;
+    const decisions = storeItems.filter(item => item.status === 'accepted' || item.status === 'rejected');
+    if (!await validateState(body.state) || typeof body.baseRevision !== 'string' || (fileSuggestions !== undefined && !validateSuggestions(fileSuggestions)) || !storeItems.every(validStoreItem) || (body.front !== undefined && typeof body.front !== 'string') || (body.baseFrontRevision !== undefined && typeof body.baseFrontRevision !== 'string')) return response(res, 400, { error: 'Invalid state' });
     const frontUpdate = body.front !== undefined ? { front: body.front, baseFrontRevision: body.baseFrontRevision } : undefined;
+    const resolved = [];
     const onSaved = storeBridge ? ({ files, beforeFront, beforeBody, afterFront, afterBody, frontChanged, bodyChanged }) => {
-      if (!frontChanged && !bodyChanged) return;
       const beforeText = beforeFront + beforeBody;
       const afterText = afterFront + afterBody;
-      const kind = frontChanged && !bodyChanged ? 'frontmatter' : 'save';
-      storeBridge.recordEdit({
-        ...editMeta(),
-        kind,
-        beforeText,
-        afterText,
-        durableRef: durableRefFor(files.markdown),
-      });
+      const durableRef = durableRefFor(files.markdown);
+      // An accepted proposal's words are the change this save carries: it is logged once, as accept_patch.
+      let carried = decisions.some(item => item.status === 'accepted') && bodyChanged;
+      if ((frontChanged || bodyChanged) && !carried) {
+        storeBridge.recordEdit({ ...editMeta(), kind: frontChanged && !bodyChanged ? 'frontmatter' : 'save', beforeText, afterText, durableRef });
+      }
+      for (const item of decisions) {
+        const takesChange = item.status === 'accepted' && carried;
+        if (takesChange) carried = false;
+        resolved.push(resolveStoreProposal({ storeBridge, target, editMeta, proposalId: item.id, decision: item.status, beforeText: takesChange ? beforeText : afterText, afterText, durableRef }));
+      }
     } : null;
     let saved;
-    try { saved = await saveDraftIfCurrent(runDir, target, body.state, body.baseRevision, body.suggestions, frontUpdate, onSaved); }
+    try { saved = await saveDraftIfCurrent(runDir, target, body.state, body.baseRevision, fileSuggestions, frontUpdate, onSaved); }
     catch (error) { if (error instanceof FrontmatterError) return response(res, error.status, { error: error.message, code: 'invalid_frontmatter' }); throw error; }
     if (!saved.saved) return response(res, 409, { revision: saved.revision, ...(saved.frontRevision !== undefined && { frontRevision: saved.frontRevision }) });
-    return response(res, 200, { revision: saved.revision, ...(saved.frontRevision !== undefined && { frontRevision: saved.frontRevision }) });
+    return response(res, 200, { revision: saved.revision, ...(saved.frontRevision !== undefined && { frontRevision: saved.frontRevision }), ...(resolved.length > 0 && { proposals: resolved }) });
+  }
+  if (match[2] === 'proposals') {
+    if (!storeBridge) return response(res, 404, { error: 'Not found' });
+    if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+    const proposalId = decodeURIComponent(match[3]);
+    const body = await readBody(req);
+    if (!['accepted', 'rejected'].includes(body?.decision)) return response(res, 400, { error: 'decision must be accepted or rejected' });
+    if (typeof body.baseRevision !== 'string' || !body.baseRevision) return response(res, 400, { error: 'baseRevision is required' });
+    if (body.reason !== undefined && (typeof body.reason !== 'string' || body.reason.length > 1000)) return response(res, 400, { error: 'Invalid reason' });
+    return serialized(async () => {
+      const draft = await currentDraft(runDir, target);
+      if (draft.finished) return response(res, 409, { error: 'Already finished' });
+      if (body.baseRevision !== draft.revision) return response(res, 409, { error: 'Draft revision changed', revision: draft.revision });
+      const proposal = storeBridge.listPendingPatchProposals(editMeta()).find(item => item.id === proposalId);
+      if (!proposal) return response(res, 409, { error: 'Proposal is not pending' });
+      const files = await draftFiles(runDir, id, { create: true });
+      const beforeText = draft.front + draft.state.markdown;
+      if (body.decision === 'rejected') {
+        const outcome = resolveStoreProposal({ storeBridge, target, editMeta, proposalId, decision: 'rejected', reason: body.reason, beforeText, afterText: beforeText, durableRef: durableRefFor(files.markdown) });
+        return response(res, outcome.resolved ? 200 : outcome.status, { ...outcome, revision: draft.revision });
+      }
+      // The proposal's words go in where its quote is, in the text only (a proposal never reaches the front matter).
+      const at = draft.state.markdown.indexOf(proposal.quote);
+      if (at === -1) return response(res, 409, { error: 'The quoted words are no longer in the text', code: 'quote_missing' });
+      if (draft.state.markdown.indexOf(proposal.quote, at + 1) !== -1) return response(res, 409, { error: 'The quoted words occur more than once', code: 'quote_not_unique' });
+      const nextState = { ...draft.state, markdown: draft.state.markdown.slice(0, at) + proposal.replacement + draft.state.markdown.slice(at + proposal.quote.length) };
+      const afterText = draft.front + nextState.markdown;
+      const hadDraft = await exists(files.markdown);
+      await writeState(files, nextState, draft.front, draft.suggestions);
+      const outcome = resolveStoreProposal({ storeBridge, target, editMeta, proposalId, decision: 'accepted', reason: body.reason, beforeText, afterText, durableRef: durableRefFor(files.markdown) });
+      if (!outcome.resolved) {
+        // Not resolved after all (another writer got there first): the text goes back to what it was.
+        if (hadDraft) await writeState(files, draft.state, draft.front, draft.suggestions);
+        else for (const file of [files.markdown, files.notes, files.split, ...(draft.suggestions.length ? [] : [files.suggestions])]) await fs.rm(file, { force: true });
+        return response(res, outcome.status, { ...outcome, revision: draft.revision });
+      }
+      return response(res, 200, { ...outcome, revision: revisionFor(nextState, draft.suggestions), appliedHash: sha256Hex(afterText) });
+    });
   }
   if (req.method === 'POST' && match[2] === 'fork') {
     const body = await readBody(req);

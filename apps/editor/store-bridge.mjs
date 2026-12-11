@@ -11,6 +11,7 @@ import {
   DEFAULT_MAX_BATCH_SIZE,
   DEFAULT_MAX_FILE_BYTES,
   detectDialectProfile,
+  enqueueWebhookEvent,
   generateDocId,
   openStore,
   pathKeyFor,
@@ -20,9 +21,16 @@ import {
   sha256Hex,
   sourceIdFor,
   threeWayBlockDiff,
+  transaction,
   upsertDocAlias,
+  webhookIdempotencyKey,
   workspaceKeyFor,
 } from '@wle/core';
+
+const DECISION_KIND = { accepted: 'accept_patch', rejected: 'reject_patch' };
+// The webhook envelope refuses anything that reads like a path; a title with a slash is simply left out.
+const pathLike = value => typeof value !== 'string' || value === '' || /[/\\]/.test(value) || /^[A-Za-z]:/.test(value) || value === '.' || value === '..' || value.startsWith('~');
+const statusError = (status, message) => Object.assign(new Error(message), { status });
 
 const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
 
@@ -83,6 +91,7 @@ export function createStoreBridge({
   let closed = false;
   let rootReal = null;
   let sourceId = null;
+  let workspaceKey = null;
   let resolvedProfile = null;
   const caseInsensitive = process.platform === 'darwin' || process.platform === 'win32';
 
@@ -94,7 +103,7 @@ export function createStoreBridge({
     if (inside(rootReal, realpathAllowMissingSync(stateDir))) {
       throw new Error('Refusing to place SQLite store inside the manuscript folder');
     }
-    const workspaceKey = workspaceKeyFor(rootReal);
+    workspaceKey = workspaceKeyFor(rootReal);
     const opened = openStore({
       stateDir,
       workspaceKey,
@@ -201,6 +210,96 @@ export function createStoreBridge({
         onWarning?.('reconcileEditLog', error);
         return undefined;
       }
+    },
+
+    /**
+     * The document's pending text_patch proposals, shaped like the editor's own suggestions. A store that cannot be read
+     * shows none: the editor's suggestions.json still works without it.
+     */
+    listPendingPatchProposals({ relativePath, slug }) {
+      try {
+        const s = ensureOpen();
+        if (!s) return [];
+        const docId = resolveDocId(s, { relativePath, slug });
+        return s.db.prepare(`SELECT proposal_id, expected_before, replacement, rationale, category, author_agent, finding_ref, review_result_id, created_at
+            FROM state.proposals WHERE doc_id = ? AND kind = 'text_patch' AND status = 'pending' ORDER BY created_at, proposal_id`).all(docId)
+          .map(row => ({
+            id: row.proposal_id,
+            quote: row.expected_before,
+            replacement: row.replacement,
+            rationale: row.rationale,
+            category: row.category,
+            author_agent: row.author_agent,
+            author: row.author_agent,
+            status: 'pending',
+            source: 'store_proposal',
+            created_at: row.created_at,
+            ...(row.finding_ref ? { finding_ref: row.finding_ref } : {}),
+            ...(row.review_result_id ? { review_result_id: row.review_result_id } : {}),
+          }));
+      } catch (error) {
+        onWarning?.('listPendingPatchProposals', error);
+        return [];
+      }
+    },
+
+    /**
+     * Accepts or rejects one pending text_patch proposal of this document. One IMMEDIATE transaction moves the proposal,
+     * logs the author's accept_patch / reject_patch edit and queues the proposal.accepted / proposal.rejected webhook, so
+     * none of them exists without the others. Throws { status: 409 } when the proposal is not pending (any more).
+     */
+    resolvePatchProposal({ proposalId, decision, resolvedBy = 'author', appliedHash = null, reason, workspaceName, docMeta, relativePath, slug, runRef, beforeText = '', afterText = '', beforeHash, afterHash, durableRef }) {
+      if (!DECISION_KIND[decision]) throw statusError(400, 'decision must be accepted or rejected');
+      const s = ensureOpen();
+      if (!s) throw statusError(503, 'Store is closed');
+      const docId = resolveDocId(s, { relativePath, slug });
+      const now = new Date().toISOString();
+      let event = null;
+      transaction(s.db, () => {
+        const row = s.db.prepare(`SELECT author_agent, category, finding_ref FROM state.proposals WHERE proposal_id = ? AND doc_id = ? AND kind = 'text_patch'`).get(proposalId, docId);
+        if (!row) throw statusError(409, 'No such proposal for this document');
+        const { changes } = s.db.prepare(`UPDATE state.proposals SET status = ?, resolved_by = ?, resolved_at = ?, applied_hash = ?, updated_at = ?
+            WHERE proposal_id = ? AND kind = 'text_patch' AND status = 'pending'`)
+          .run(decision, resolvedBy, now, decision === 'accepted' ? appliedHash : null, now, proposalId);
+        if (changes === 0) throw statusError(409, 'Proposal is no longer pending');
+        event = recordUserEdit(s, {
+          doc_id: docId,
+          run_ref: runRef,
+          kind: DECISION_KIND[decision],
+          before_hash: beforeHash ?? sha256Hex(beforeText),
+          after_hash: afterHash ?? sha256Hex(afterText),
+          pairs: computeBlockEditPairs(beforeText, afterText),
+          proposal_id: proposalId,
+          actor: 'author',
+          durable_ref: durableRef,
+          occurred_at: now,
+        });
+        const name = pathLike(workspaceName) ? path.basename(rootReal) : workspaceName;
+        const doc = {
+          ...(!pathLike(docMeta?.title) ? { title: docMeta.title } : {}),
+          ...(!pathLike(docMeta?.slug) ? { slug: docMeta.slug } : {}),
+        };
+        const event_type = `proposal.${decision}`;
+        enqueueWebhookEvent(s, {
+          event: event_type,
+          doc_id: docId,
+          workspace: { id: workspaceKey, name },
+          ...(Object.keys(doc).length ? { doc } : {}),
+          actor: 'author',
+          occurred_at: now,
+          idempotency_key: webhookIdempotencyKey({ event: event_type, proposal_id: proposalId }),
+          data: {
+            proposal_id: proposalId,
+            decision,
+            author_agent: row.author_agent,
+            category: row.category,
+            ...(row.finding_ref ? { finding_ref: row.finding_ref } : {}),
+            ...(decision === 'accepted' && appliedHash ? { applied_hash: appliedHash } : {}),
+            ...(typeof reason === 'string' && reason.trim() ? { reason: reason.trim().slice(0, 1000) } : {}),
+          },
+        });
+      });
+      return { proposal_id: proposalId, status: decision, doc_id: docId, event };
     },
 
     buildConflictDiff({ baseText, externalText, authorText }) {

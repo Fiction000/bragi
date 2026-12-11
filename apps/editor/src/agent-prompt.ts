@@ -1,5 +1,5 @@
 // Builds the portable agent instructions prompt for external MCP clients (Claude Code, Codex, Cursor, etc.).
-// Never includes machine paths, usernames, API keys, or secrets; tool names match apps/mcp/src/server.ts strictly.
+// Never includes machine paths, usernames, API keys, or secrets; tool names match the tools apps/mcp registers (src/server.ts and src/tools.ts) strictly.
 import type { Lang } from './i18n.ts';
 import ja from './locales/ja.ts';
 import en from './locales/en.ts';
@@ -11,6 +11,12 @@ export const BRAGI_MCP_TOOLS = [
   'get_candidates',
   'get_recurrence',
   'propose_decision',
+  'list_docs',
+  'read_doc_ast',
+  'propose_patch',
+  'propose_decision_v2',
+  'get_user_edits_since',
+  'record_review_result',
 ] as const;
 
 export type BragiMcpTool = (typeof BRAGI_MCP_TOOLS)[number];

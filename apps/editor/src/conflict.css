@@ -1,0 +1,278 @@
+/* The file changed outside Bragi: a plain bordered line above the text, and the 3-way panel it opens. */
+.conflict-band {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: var(--space-2) var(--frame-pad) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.conflict-band-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.conflict-band-text strong {
+  font-weight: 500;
+}
+
+.conflict-band-text span {
+  color: var(--ink-muted);
+}
+
+.conflict-band.is-resolved {
+  color: var(--ink-muted);
+}
+
+.conflict-band .btn-secondary {
+  flex: none;
+}
+
+.conflict-dialog {
+  width: min(1120px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--paper-elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+}
+
+.conflict-dialog::backdrop {
+  background: var(--scrim);
+}
+
+.conflict-box {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+  padding: var(--space-5);
+  box-sizing: border-box;
+}
+
+.conflict-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.conflict-head h2 {
+  margin: 0;
+  font: 500 var(--text-lg)/1.5 var(--font-display);
+}
+
+.conflict-meta,
+.conflict-kept {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.conflict-kept {
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.conflict-notice {
+  margin: var(--space-3) 0 0;
+  color: var(--danger);
+  font: var(--text-sm)/1.5 var(--font-sans);
+}
+
+.conflict-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.conflict-close:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--sunken);
+}
+
+.conflict-close:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.conflict-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: var(--space-4);
+  overflow: auto;
+  border-block: 1px solid var(--rule);
+}
+
+.conflict-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.conflict-row:last-child {
+  border-bottom: 0;
+}
+
+.conflict-row-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-2) 0;
+  background: var(--paper-elevated);
+  color: var(--ink-muted);
+  font: 500 var(--text-xs)/1.5 var(--font-sans);
+}
+
+.conflict-cell {
+  min-width: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+.conflict-cell p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--text-sm)/1.7 var(--font-serif);
+}
+
+.conflict-row.is-unchanged .conflict-cell p {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.conflict-cell.is-changed {
+  background: var(--sunken);
+}
+
+.conflict-row.is-conflict .conflict-cell.is-changed {
+  background: var(--hold);
+}
+
+.conflict-cell-label {
+  display: none;
+}
+
+.conflict-row.is-conflict .conflict-state {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+.conflict-empty {
+  color: var(--ink-muted);
+}
+
+.conflict-state {
+  grid-column: 1 / -1;
+  color: var(--ink-muted);
+  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.conflict-manual {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  margin-top: var(--space-4);
+}
+
+.conflict-manual label {
+  color: var(--ink-muted);
+  font: var(--text-sm)/1.5 var(--font-sans);
+}
+
+.conflict-manual textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40dvh;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--text-sm)/1.7 var(--font-mono);
+  resize: vertical;
+}
+
+.conflict-manual textarea:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+@media (max-width: 760px) {
+  .conflict-band {
+    flex-wrap: wrap;
+  }
+
+  .conflict-box {
+    padding: var(--space-4);
+  }
+
+  .conflict-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .conflict-row-head {
+    display: none;
+  }
+
+  /* A passage nobody changed reads once on a phone. */
+  .conflict-row.is-unchanged .conflict-cell:not([data-side="author"]),
+  .conflict-row.is-unchanged .conflict-cell-label {
+    display: none;
+  }
+
+  .conflict-row:not(.is-unchanged) .conflict-cell-label {
+    display: block;
+    margin-bottom: var(--space-1);
+    color: var(--ink-muted);
+    font: var(--text-xs)/1.5 var(--font-sans);
+  }
+
+  .conflict-actions button {
+    flex: 1 1 100%;
+  }
+}
+
+/* The finish screen says plainly when the file was not written back, or its previous copy could not be kept. */
+.completion .completion-head .writeback-notice {
+  max-width: 62ch;
+  color: var(--danger);
+}
+
+.completion .completion-head .writeback-notice[role="status"] {
+  color: var(--ink-muted);
+}

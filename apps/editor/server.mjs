@@ -13,7 +13,8 @@ import { handleAskApi, hasActiveAsks } from './ask.mjs';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { judgmentBrief } from './brief.mjs';
 import { createActivityLog } from './activity.mjs';
-import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, signedSync, slugFor, syncWorkspace, workspaceSignature, writeBack } from './plain.mjs';
+import { checkOrigin, createDraft, duplicateDraft, isLatestVersion, originPath, placeDrafts, plainDrafts, renameDraft, reopen, serialized, signedSync, slugFor, syncWorkspace, titleFor, workspaceSignature, writeBack } from './plain.mjs';
+import { createStoreBridge, resolveStoreDir } from './store-bridge.mjs';
 import { commitFile, gitStatusSummary, pushCurrentBranch, pushRefusal, pushState } from './git.mjs';
 import { FrontmatterError, frontRevision, inferWorkspaceSchema, parseFrontmatter, patchFrontmatter, splitFrontmatter } from './frontmatter.mjs';
 import { listScoped } from './scope.mjs';
@@ -25,7 +26,7 @@ import { ACCOUNTS, brokerBackend, createSecretStore, desktopChannel, useSecrets 
 import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
-import { createGhGraphql, decodeRunKey, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, setArchived } from '@wle/core';
+import { createGhGraphql, createLocalFsAdapter, decodeRunKey, detectDialectProfile, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4317);
@@ -185,11 +186,11 @@ async function writeState(files, state, front = '', suggestions = []) {
 }
 
 // Saving and finishing share one queue, so a save never lands under a finish record that names other text.
-export async function saveDraftIfCurrent(runDir, target, state, baseRevision, suggestions, frontUpdate) {
-  return serialized(() => saveNow(runDir, target, state, baseRevision, suggestions, frontUpdate));
+export async function saveDraftIfCurrent(runDir, target, state, baseRevision, suggestions, frontUpdate, onSaved = null) {
+  return serialized(() => saveNow(runDir, target, state, baseRevision, suggestions, frontUpdate, onSaved));
 }
 
-async function saveNow(runDir, target, state, baseRevision, suggestions, frontUpdate) {
+async function saveNow(runDir, target, state, baseRevision, suggestions, frontUpdate, onSaved = null) {
   const current = await currentDraft(runDir, target);
   if (current.finished) throw Object.assign(new Error('Already finished'), { status: 409 });
   if (baseRevision !== current.revision) return frontUpdate ? { saved: false, revision: current.revision, frontRevision: frontRevision(current.front) } : { saved: false, revision: current.revision };
@@ -212,6 +213,17 @@ async function saveNow(runDir, target, state, baseRevision, suggestions, frontUp
   }
   const files = await draftFiles(runDir, target.id, { create: true });
   await writeState(files, state, nextFront, nextSuggestions);
+  if (typeof onSaved === 'function') {
+    await onSaved({
+      files,
+      beforeFront: current.front,
+      beforeBody: current.state.markdown,
+      afterFront: nextFront,
+      afterBody: state.markdown,
+      frontChanged: nextFront !== current.front,
+      bodyChanged: state.markdown !== current.state.markdown,
+    });
+  }
   const revision = revisionFor(state, nextSuggestions);
   return frontUpdate ? { saved: true, revision, frontRevision: frontRevision(nextFront) } : { saved: true, revision };
 }
@@ -375,6 +387,57 @@ async function saveAsset(runDir, target, body) {
   throw new Error('Could not name the image');
 }
 
+async function writeStashFile(dir, runDir, prefix, content, notes = null) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  let markdownFile = `${prefix}-${stamp}.md`;
+  while (await exists(path.join(dir, markdownFile))) {
+    markdownFile = `${prefix}-${stamp}-${randomUUID().slice(0, 8)}.md`;
+  }
+  const full = path.join(dir, markdownFile);
+  await atomicWrite(full, content);
+  const paths = [path.relative(runDir, full).split(path.sep).join('/')];
+  if (notes !== null) {
+    const notesFile = markdownFile.replace(/\.md$/, '.notes.json');
+    const notesFull = path.join(dir, notesFile);
+    await atomicWrite(notesFull, JSON.stringify(notes, null, 2) + '\n');
+    paths.push(path.relative(runDir, notesFull).split(path.sep).join('/'));
+  }
+  return paths;
+}
+
+async function updateRunOrigin(runDir, targetId, originSha256, title) {
+  const targetsFile = path.join(runDir, 'editor-targets.json');
+  const listing = JSON.parse(await fs.readFile(targetsFile, 'utf8'));
+  if (!Array.isArray(listing.targets)) throw new Error('Invalid editor-targets.json');
+  for (const item of listing.targets) {
+    if (item && item.id === targetId) {
+      item.originSha256 = originSha256;
+      if (title !== undefined) item.title = title;
+    }
+  }
+  await atomicWrite(targetsFile, JSON.stringify(listing, null, 2) + '\n');
+}
+
+async function readLiveOrigin(plainRoot, relPath, scope) {
+  const dialectProfile = scope?.kind === 'obsidian' ? 'obsidian' : detectDialectProfile(plainRoot);
+  const adapter = createLocalFsAdapter({
+    rootPath: plainRoot,
+    dialectProfile,
+    scope: scope?.folders != null ? { folders: scope.folders } : undefined,
+  });
+  try {
+    const read = await adapter.read(relPath);
+    return { exists: true, bytes: read.bytes, text: Buffer.from(read.bytes).toString('utf8'), hash: read.content_hash };
+  } catch (error) {
+    if (error instanceof SourceError && error.code === 'NOT_FOUND') {
+      return { exists: false, bytes: null, text: '', hash: null };
+    }
+    throw error;
+  }
+}
+
+const HASH_HEX_RE = /^[0-9a-f]{64}$/;
+
 // One run's API (everything under /api/targets and /api/drafts). `apiPath` is the path with any /r/<key> prefix removed.
 async function handleRun({ req, res, url, apiPath, runDir, targets, runId, workspace, webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions }) {
   const edits = await handleEditsApi({ req, res, apiPath, runDir, targets, ...reviewOptions });
@@ -403,26 +466,61 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     }
     return response(res, 404, { error: 'Not found' });
   }
-  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|active-judgments|reopen|frontmatter))?$/);
+  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|active-judgments|reopen|frontmatter|conflict|resolve-conflict))?$/);
   if (apiPath.startsWith('/api/') && !match && req.method === 'GET') return response(res, 404, { error: 'Not found' });
   if (!match) return false;
   const id = decodeURIComponent(match[1]);
   const target = targetById(targets, id);
   if (!target) return response(res, 404, { error: 'Unknown target' });
+  const storeBridge = reviewOptions.storeBridge ?? null;
+  const bridgeBase = reviewOptions.draftsRoot ?? path.dirname(runDir);
+  const durableRefFor = file => path.relative(bridgeBase, file).split(path.sep).join('/');
+  const editMeta = () => ({
+    relativePath: target.origin ?? path.relative(reviewOptions.bridgeRoot ?? bridgeBase, target.source).split(path.sep).join('/'),
+    slug: target.origin ? slugFor(target.origin) : reviewOptions.slug,
+    runRef: `${runId}:${target.id}`,
+  });
   if (req.method === 'GET' && !match[2]) {
     const draft = await currentDraft(runDir, target);
+    const src = await readSource(target);
+    if (storeBridge && await exists(draft.files.markdown)) {
+      const reconcileKey = `${runDir}:${target.id}`;
+      if (!reviewOptions.reconciledRuns.has(reconcileKey)) {
+        const rawDraft = await fs.readFile(draft.files.markdown);
+        const rec = storeBridge.reconcileEditLog({
+          ...editMeta(),
+          durableRef: durableRefFor(draft.files.markdown),
+          currentText: rawDraft.toString('utf8'),
+          currentHash: sha256Hex(rawDraft),
+          previousText: src.raw,
+        });
+        if (rec !== undefined) reviewOptions.reconciledRuns.add(reconcileKey);
+      }
+    }
     const reopenable = draft.finished && Boolean(reviewOptions.plainRoot && target.origin) && await isLatestVersion(runDir);
     const plainDraft = reviewOptions.plainRoot && target.origin ? { slug: slugFor(target.origin), origin: target.origin, filename: path.posix.basename(target.origin), folder: path.posix.dirname(target.origin) === '.' ? '' : path.posix.dirname(target.origin) } : null;
     // In a GitHub range: an unfinished text may be given a commit message, and a finished one says what has not been sent.
     const github = reviewOptions.github && Boolean(target.origin);
-    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: (await readSource(target)).body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }), ...(github && (draft.finished ? { git: await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }) } : { commitNote: true })) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
+    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: src.body, state: draft.state, suggestions: draft.suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }), ...(github && (draft.finished ? { git: await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }) } : { commitNote: true })) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
   }
   if (req.method === 'PUT' && !match[2]) {
     const body = await readBody(req);
     if (!await validateState(body.state) || typeof body.baseRevision !== 'string' || (body.suggestions !== undefined && !validateSuggestions(body.suggestions)) || (body.front !== undefined && typeof body.front !== 'string') || (body.baseFrontRevision !== undefined && typeof body.baseFrontRevision !== 'string')) return response(res, 400, { error: 'Invalid state' });
     const frontUpdate = body.front !== undefined ? { front: body.front, baseFrontRevision: body.baseFrontRevision } : undefined;
+    const onSaved = storeBridge ? ({ files, beforeFront, beforeBody, afterFront, afterBody, frontChanged, bodyChanged }) => {
+      const beforeText = beforeFront + beforeBody;
+      const afterText = afterFront + afterBody;
+      const kind = frontChanged && !bodyChanged ? 'frontmatter' : 'save';
+      storeBridge.recordEdit({
+        ...editMeta(),
+        kind,
+        beforeText,
+        afterText,
+        durableRef: durableRefFor(files.markdown),
+      });
+    } : null;
     let saved;
-    try { saved = await saveDraftIfCurrent(runDir, target, body.state, body.baseRevision, body.suggestions, frontUpdate); }
+    try { saved = await saveDraftIfCurrent(runDir, target, body.state, body.baseRevision, body.suggestions, frontUpdate, onSaved); }
     catch (error) { if (error instanceof FrontmatterError) return response(res, error.status, { error: error.message, code: 'invalid_frontmatter' }); throw error; }
     if (!saved.saved) return response(res, 409, { revision: saved.revision, ...(saved.frontRevision !== undefined && { frontRevision: saved.frontRevision }) });
     return response(res, 200, { revision: saved.revision, ...(saved.frontRevision !== undefined && { frontRevision: saved.frontRevision }) });
@@ -430,15 +528,139 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
   if (req.method === 'POST' && match[2] === 'fork') {
     const body = await readBody(req);
     if (!await validateState(body.state)) return response(res, 400, { error: 'Invalid state' });
-    const files = await draftFiles(runDir, id, { create: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    let markdownFile = `nat-final.conflict-${stamp}.md`, notesFile = markdownFile.replace('.md', '.notes.json');
-    while (await exists(path.join(files.dir, markdownFile))) {
-      const suffix = randomUUID().slice(0, 8); markdownFile = `nat-final.conflict-${stamp}-${suffix}.md`; notesFile = markdownFile.replace('.md', '.notes.json');
+    return serialized(async () => {
+      const files = await draftFiles(runDir, id, { create: true });
+      const draft = await currentDraft(runDir, target);
+      const beforeText = draft.front + draft.state.markdown;
+      const afterText = draft.front + body.state.markdown;
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      let markdownFile = `nat-final.conflict-${stamp}.md`, notesFile = markdownFile.replace('.md', '.notes.json');
+      while (await exists(path.join(files.dir, markdownFile))) {
+        const suffix = randomUUID().slice(0, 8); markdownFile = `nat-final.conflict-${stamp}-${suffix}.md`; notesFile = markdownFile.replace('.md', '.notes.json');
+      }
+      const markdownPath = path.join(files.dir, markdownFile);
+      await atomicWrite(markdownPath, afterText);
+      await atomicWrite(path.join(files.dir, notesFile), JSON.stringify(body.state.notes, null, 2) + '\n');
+      storeBridge?.recordEdit({
+        ...editMeta(),
+        kind: 'fork',
+        beforeText,
+        afterText,
+        durableRef: durableRefFor(markdownPath),
+      });
+      return response(res, 200, { paths: [path.relative(runDir, markdownPath), path.relative(runDir, path.join(files.dir, notesFile))] });
+    });
+  }
+  if (match[2] === 'conflict') {
+    if (!reviewOptions.plainRoot || !target.origin) return response(res, 404, { error: 'Not found' });
+    if (req.method !== 'GET') return response(res, 405, { error: 'Method not allowed' });
+    const draft = await currentDraft(runDir, target);
+    const src = await readSource(target);
+    const originHash = target.originSha256;
+    const live = await readLiveOrigin(reviewOptions.plainRoot, target.origin, reviewOptions.scope);
+    if (live.exists && live.hash === originHash) {
+      return response(res, 200, { conflicted: false, originHash, currentHash: live.hash });
     }
-    await atomicWrite(path.join(files.dir, markdownFile), (await currentDraft(runDir, target)).front + body.state.markdown);
-    await atomicWrite(path.join(files.dir, notesFile), JSON.stringify(body.state.notes, null, 2) + '\n');
-    return response(res, 200, { paths: [path.relative(runDir, path.join(files.dir, markdownFile)), path.relative(runDir, path.join(files.dir, notesFile))] });
+    const baseText = src.raw;
+    const authorText = draft.front + draft.state.markdown;
+    const externalText = live.exists ? live.text : '';
+    const diff = storeBridge
+      ? storeBridge.buildConflictDiff({ baseText, externalText, authorText })
+      : threeWayBlockDiff({ baseText, externalText, authorText });
+    return response(res, 200, {
+      conflicted: true,
+      externalDeleted: !live.exists,
+      originHash,
+      currentHash: live.hash,
+      revision: draft.revision,
+      baseText,
+      externalText,
+      authorText,
+      diff,
+    });
+  }
+  if (match[2] === 'resolve-conflict') {
+    if (!reviewOptions.plainRoot || !target.origin) return response(res, 404, { error: 'Not found' });
+    if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+    const body = await readBody(req);
+    const resolution = body?.resolution;
+    if (!['adopt_external', 'keep_author', 'manual'].includes(resolution)) return response(res, 400, { error: 'Invalid resolution' });
+    if (typeof body?.baseRevision !== 'string' || !body.baseRevision) return response(res, 400, { error: 'baseRevision is required' });
+    if (typeof body?.expectedExternalHash !== 'string' || !HASH_HEX_RE.test(body.expectedExternalHash)) return response(res, 400, { error: 'expectedExternalHash must be a 64-char sha256 hex string' });
+    if (resolution === 'manual' && (typeof body.mergedMarkdown !== 'string' || Buffer.byteLength(body.mergedMarkdown, 'utf8') > MAX_BODY)) {
+      return response(res, 400, { error: 'mergedMarkdown is required for manual resolution' });
+    }
+    return serialized(async () => {
+      const draft = await currentDraft(runDir, target);
+      if (draft.finished) return response(res, 409, { error: 'Already finished' });
+      if (body.baseRevision !== draft.revision) return response(res, 409, { error: 'Draft revision changed', revision: draft.revision });
+      const live = await readLiveOrigin(reviewOptions.plainRoot, target.origin, reviewOptions.scope);
+      if (!live.exists || live.hash !== body.expectedExternalHash) {
+        return response(res, 409, { error: 'External file changed', currentHash: live.hash });
+      }
+      if (live.hash === target.originSha256) {
+        return response(res, 409, { error: 'No external conflict', currentHash: live.hash });
+      }
+      const files = await draftFiles(runDir, id, { create: true });
+      const authorFull = draft.front + draft.state.markdown;
+      const stashPaths = [];
+      let nextRevision = draft.revision;
+
+      if (resolution === 'adopt_external') {
+        stashPaths.push(...await writeStashFile(files.dir, runDir, 'nat-final.conflict', authorFull, draft.state.notes));
+        await atomicWrite(path.join(runDir, 'source.md'), live.bytes);
+        const nextTitle = titleFor(target.origin, live.text);
+        await updateRunOrigin(runDir, target.id, body.expectedExternalHash, nextTitle);
+        target.originSha256 = body.expectedExternalHash;
+        target.title = nextTitle;
+        const extSplit = splitFront(live.text);
+        const nextState = { markdown: extSplit.body, notes: [] };
+        await writeState(files, nextState, extSplit.front, []);
+        nextRevision = revisionFor(nextState, []);
+        reviewOptions.invalidateRun?.();
+        storeBridge?.recordEdit({
+          ...editMeta(),
+          kind: 'fork',
+          beforeText: authorFull,
+          afterText: live.text,
+          durableRef: durableRefFor(files.markdown),
+        });
+      } else if (resolution === 'keep_author') {
+        stashPaths.push(...await writeStashFile(files.dir, runDir, 'nat-final.external', live.bytes));
+        if (!(await exists(files.markdown))) {
+          await writeState(files, draft.state, draft.front, draft.suggestions);
+          nextRevision = revisionFor(draft.state, draft.suggestions);
+        }
+        await updateRunOrigin(runDir, target.id, body.expectedExternalHash);
+        target.originSha256 = body.expectedExternalHash;
+        reviewOptions.invalidateRun?.();
+        storeBridge?.recordEdit({
+          ...editMeta(),
+          kind: 'fork',
+          beforeText: live.text,
+          afterText: authorFull,
+          durableRef: durableRefFor(files.markdown),
+        });
+      } else {
+        stashPaths.push(...await writeStashFile(files.dir, runDir, 'nat-final.conflict', authorFull, draft.state.notes));
+        stashPaths.push(...await writeStashFile(files.dir, runDir, 'nat-final.external', live.bytes));
+        const mergedSplit = splitFront(body.mergedMarkdown);
+        const nextState = { markdown: mergedSplit.body, notes: draft.state.notes };
+        await writeState(files, nextState, mergedSplit.front, draft.suggestions);
+        nextRevision = revisionFor(nextState, draft.suggestions);
+        await updateRunOrigin(runDir, target.id, body.expectedExternalHash);
+        target.originSha256 = body.expectedExternalHash;
+        reviewOptions.invalidateRun?.();
+        storeBridge?.recordEdit({
+          ...editMeta(),
+          kind: 'save',
+          beforeText: authorFull,
+          afterText: body.mergedMarkdown,
+          durableRef: durableRefFor(files.markdown),
+        });
+      }
+      return response(res, 200, { resolved: true, resolution, originHash: body.expectedExternalHash, revision: nextRevision, stashPaths });
+    });
   }
   // The judgments in force for this article (the editor's margin): the same ones its review prompt carries, one short line each.
   // With golden examples on (a list and a ledger), also the examples the prompt carries and the article's slug, which an example
@@ -476,7 +698,18 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       if (!await atomicWriteOnce(finishFiles.finished, JSON.stringify(record, null, 2) + '\n')) return response(res, 409, { error: 'Already finished' });
       reviewOptions.activity?.record('finish');
       // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
-      const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, draft.front + draft.state.markdown).catch(error => ({ written: false, reason: error.message })) : null;
+      const finalFull = draft.front + draft.state.markdown;
+      const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, finalFull, { scope: reviewOptions.scope }).catch(error => ({ written: false, reason: error.message })) : null;
+      const durableFinishPath = await exists(finishFiles.markdown) ? finishFiles.markdown : finishFiles.finished;
+      storeBridge?.recordEdit({
+        ...editMeta(),
+        kind: 'finish',
+        beforeText: src.raw,
+        afterText: finalFull,
+        beforeHash: record.sourceSha256,
+        afterHash: record.finalSha256,
+        durableRef: durableRefFor(durableFinishPath),
+      });
       // A GitHub clone also gets one commit of that file. It can fail for reasons outside Bragi; the finish stands either way.
       if (writeBackResult?.written && reviewOptions.git?.commit) {
         writeBackResult.git = await commitFile(reviewOptions.plainRoot, writeBackResult.path, { env: reviewOptions.gitEnv, message: body.commitMessage }).catch(() => ({ committed: false, reason: 'failed', message: 'git failed' }));
@@ -493,7 +726,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult, reopenable: true } : record);
     });
   }
-  if (match[2] === 'frontmatter') return handleFrontmatter({ req, res, url, runDir, target, reviewOptions });
+  if (match[2] === 'frontmatter') return handleFrontmatter({ req, res, url, runDir, target, reviewOptions, storeBridge, editMeta, durableRefFor });
   if (req.method === 'POST' && match[2] === 'reopen') {
     if (!reviewOptions.plainRoot || !target.origin) return response(res, 404, { error: 'Not found' });
     await readBody(req);
@@ -507,7 +740,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
 // Front matter without a schema file: GET reads it (with ?workspace=1, also what the workspace's other articles use, which
 // costs a read of their heads and is only asked for once the drawer is opened); POST changes only the fields it names, in
 // the same queue as saving, and leaves the text and every other byte of the block as they were.
-async function handleFrontmatter({ req, res, url, runDir, target, reviewOptions }) {
+async function handleFrontmatter({ req, res, url, runDir, target, reviewOptions, storeBridge, editMeta, durableRefFor }) {
   const view = async (draft, withWorkspace = true) => {
     const schema = withWorkspace ? await reviewOptions.frontmatterSchema().catch(() => ({ sampled: 0, keys: [], values: {} })) : null;
     const hints = Object.fromEntries((schema?.keys ?? []).map(entry => [entry.key, entry.kind]));
@@ -526,6 +759,13 @@ async function handleFrontmatter({ req, res, url, runDir, target, reviewOptions 
     if (next !== draft.front) {
       const files = await draftFiles(runDir, target.id, { create: true });
       await writeDraftText(files, next, draft.state.markdown);
+      storeBridge?.recordEdit({
+        ...editMeta(),
+        kind: 'frontmatter',
+        beforeText: draft.front + draft.state.markdown,
+        afterText: next + draft.state.markdown,
+        durableRef: durableRefFor(files.markdown),
+      });
     }
     return response(res, 200, await view({ ...draft, front: next }));
   });
@@ -612,7 +852,7 @@ function exampleRequest(body) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false, storeDir = undefined, storeBusyTimeoutMs = undefined }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   // distill: undefined -> the chosen agent, read at each finish so a change in Settings applies at once; null -> none.
@@ -634,8 +874,49 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   // taskNotesDir: undefined -> the configured TaskNotes folder (BRAGI_TASKNOTES), if any; null -> none. draftsIndex: undefined -> <root>/drafts.index.yaml if present.
   const notesDir = taskNotesDir === undefined ? defaultTaskNotesDir() : taskNotesDir;
   const slugOf = runDir => path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article';
+  const serverEnv = setup?.env ?? process.env;
+  const effectiveStoreDir = storeDir === null || storeDir === false
+    ? null
+    : typeof storeDir === 'string' && storeDir.trim()
+      ? path.resolve(storeDir)
+      : typeof serverEnv.BRAGI_STORE_DIR === 'string' && serverEnv.BRAGI_STORE_DIR.trim()
+        ? path.resolve(serverEnv.BRAGI_STORE_DIR)
+        : setup?.home
+          ? resolveStoreDir({ env: serverEnv, home: setup.home })
+          : setup?.configFile
+            ? path.join(path.dirname(setup.configFile), 'state')
+            : null;
+  const storeBridges = new Map();
+  const reconciledRuns = new Set();
+  const closeStoreBridges = () => {
+    for (const bridge of storeBridges.values()) bridge.close();
+    storeBridges.clear();
+    reconciledRuns.clear();
+  };
+  const bridgeForCurrent = () => {
+    if (!effectiveStoreDir) return null;
+    const bridgeRoot = plainRoot ?? draftsRoot ?? runDir;
+    if (!bridgeRoot) return null;
+    let bridge = storeBridges.get(bridgeRoot);
+    if (!bridge) {
+      bridge = createStoreBridge({
+        vaultRoot: bridgeRoot,
+        scope,
+        storeDir: effectiveStoreDir,
+        env: serverEnv,
+        home: setup?.home,
+        busyTimeoutMs: storeBusyTimeoutMs,
+      });
+      storeBridges.set(bridgeRoot, bridge);
+    }
+    return bridge;
+  };
   const reviewOptions = (runDir) => ({
-    plainRoot, draftsRoot, git, activity: activityLog,
+    plainRoot, draftsRoot, scope, git, activity: activityLog,
+    bridgeRoot: plainRoot ?? draftsRoot ?? runDir,
+    storeBridge: bridgeForCurrent(),
+    reconciledRuns,
+    invalidateRun: () => keyed.delete(runDir),
     github: githubMode(),
     gitEnv: setup?.env ?? process.env,
     currentDraft, readBody, send: response,
@@ -726,12 +1007,14 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     dashboard = false;
     plainRoot = null; scope = null; git = null; draftsRoot = undefined; ledgerDir = null; proposalsDir = null;
     keyed.clear();
+    closeStoreBridges();
     response(res, 409, { error: 'Setup needed', code: 'missingFolder', missingFolder });
     return true;
   };
   // The one way the server moves to another place, whether it was chosen anew or picked from the recent ones.
   // From here on every read is of the new place: the lists, the ledger, the examples and each article.
   const moveTo = done => {
+    closeStoreBridges();
     plainRoot = done.root; scope = done.scope; git = done.git;
     draftsRoot = path.join(done.root, done.settings.drafts);
     ledgerDir = path.join(done.root, done.settings.ledger);
@@ -1048,6 +1331,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       response(res, 404, { error: 'Not found' });
     } catch (error) {
       if (await leftForSetup(res)) return;
+      if (error instanceof SourceError) return response(res, SOURCE_ERROR_STATUS[error.code] ?? 500, { error: error.message, code: error.code });
       response(res, error.status ?? 500, error instanceof ProviderError ? failureFields(error) : { error: error.message });
     }
   });
@@ -1057,7 +1341,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   }
   // close() answers once the startup copy is done too, so nothing still writes into the folder after it.
   const startupCopy = startupSync, closeServer = server.close.bind(server);
-  server.close = done => { closeServer(error => { void Promise.resolve(startupCopy).then(() => done?.(error)); }); return server; };
+  server.close = done => { closeServer(error => { void Promise.resolve(startupCopy).then(() => { closeStoreBridges(); done?.(error); }); }); return server; };
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   return server;
 }
@@ -1100,7 +1384,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         await secrets.get(ACCOUNTS.anthropic);
       }
       // A choice made on screen is checked with the provider itself (probe) before it is saved.
-      const common = { port, github: null, taskNotesDir: null, setup: { configFile, probe: registry.probe }, activityLog, settingsReset };
+      const common = { port, github: null, taskNotesDir: null, setup: { configFile, probe: registry.probe }, activityLog, settingsReset, storeDir: resolveStoreDir({ env: process.env }) };
       // A saved folder that is gone leaves the settings file as it is: a drive mounted again opens as before on the next start.
       const missingFolder = settings.vault ? await savedFolderProblem(settings.vault) : null;
       return settings.vault && !missingFolder
@@ -1122,7 +1406,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // A server logs nothing unless it is told where to.
     const activityPath = option('--activity-log');
     if (args.includes('--activity-log') && (!activityPath || activityPath.startsWith('--'))) started = Promise.reject(new Error('--activity-log needs a file path'));
-    else started = createEditorServer({ run, draftsRoot, port, prRepos, ledgerDir, proposalsDir: option('--proposals') ?? null, draftsIndex: option('--drafts-index') ?? undefined, taskNotesDir: option('--tasknotes') ?? undefined, publicHost, verifyAccess, activityLog: createActivityLog(activityPath && path.resolve(activityPath)) });
+    else started = createEditorServer({ run, draftsRoot, port, prRepos, ledgerDir, proposalsDir: option('--proposals') ?? null, draftsIndex: option('--drafts-index') ?? undefined, taskNotesDir: option('--tasknotes') ?? undefined, publicHost, verifyAccess, activityLog: createActivityLog(activityPath && path.resolve(activityPath)), storeDir: resolveStoreDir({ env: process.env }) });
   }
   started.then(server => {
     process.stdout.write(`Local Editor listening at http://127.0.0.1:${server.address().port}\n`);

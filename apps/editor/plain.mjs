@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { atomicWrite, atomicWriteOnce, syncDir } from './atomic.mjs';
 import { extractFrontmatterTitle, splitFrontmatter } from './frontmatter.mjs';
 import { frontMatches, listScoped, TREE_CAP } from './scope.mjs';
-import { encodeRunKey } from '@wle/core';
+import { createLocalFsAdapter, detectDialectProfile, encodeRunKey, SourceError } from '@wle/core';
 import { filenameFromTitle, normalizeFilenameKey, stemOfFilename, validateExplicitFilename } from './src/draft-filename.mjs';
 
 export const STATE_DIR = '.bragi';
@@ -196,9 +196,7 @@ export async function originPath(rootInput, relPath) {
   return real;
 }
 
-// Finishing writes the text back to the writer's file, but only over the version the run started from: if the file was
-// changed elsewhere meanwhile, it is left as it is and the finished text stays in the run. The old file is kept in .bragi/backups.
-export async function writeBack(rootInput, runDir, contents) {
+async function legacyWriteBack(rootInput, runDir, contents) {
   const root = await fs.realpath(rootInput);
   const target = await readRun(runDir);
   if (!target) throw new Error('Not a plain workspace run');
@@ -213,6 +211,65 @@ export async function writeBack(rootInput, runDir, contents) {
   await atomicWrite(file, contents);
   await fs.chmod(file, mode & 0o777);
   return { written: true, path: target.origin };
+}
+
+// Finishing writes the text back to the writer's file, but only over the version the run started from: if the file was
+// changed elsewhere meanwhile, it is left as it is and the finished text stays in the run. The old file is kept in .bragi/backups.
+export async function writeBack(rootInput, runDir, contents, options = {}) {
+  if (process.env.BRAGI_WRITE_PATH === 'legacy') {
+    return legacyWriteBack(rootInput, runDir, contents);
+  }
+  const root = await fs.realpath(rootInput);
+  const target = await readRun(runDir);
+  if (!target) throw new Error('Not a plain workspace run');
+  const dialectProfile = options.dialectProfile
+    ?? (options.scope?.kind === 'obsidian' ? 'obsidian' : detectDialectProfile(root));
+  const externalBackupDir = options.backupDir ? path.resolve(options.backupDir) : null;
+  const stageBackupDir = externalBackupDir ?? path.join(root, STATE_DIR, '.backups-stage');
+  const finalBytes = typeof contents === 'string'
+    ? Buffer.from(contents, 'utf8')
+    : contents instanceof Uint8Array
+      ? contents
+      : Buffer.from(contents);
+  const adapter = createLocalFsAdapter({
+    rootPath: root,
+    dialectProfile,
+    scope: options.scope?.folders != null ? { folders: options.scope.folders } : undefined,
+    backupDir: stageBackupDir,
+    ...(typeof options.onBeforeRename === 'function' ? { onBeforeRename: options.onBeforeRename } : {}),
+  });
+  try {
+    const result = await adapter.write_atomic(target.origin, finalBytes, target.originSha256, { backup: true, actor: 'author' });
+    if (result.backup_ref) {
+      const backups = path.join(root, STATE_DIR, 'backups');
+      await fs.mkdir(backups, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      let backupFile = path.join(backups, `${slugFor(target.origin)}-${target.version}-${stamp}.md`);
+      if (await exists(backupFile)) {
+        backupFile = path.join(backups, `${slugFor(target.origin)}-${target.version}-${stamp}-${randomUUID().slice(0, 8)}.md`);
+      }
+      if (externalBackupDir) {
+        await atomicWrite(backupFile, await fs.readFile(result.backup_ref));
+      } else {
+        const generationName = path.relative(stageBackupDir, result.backup_ref).split(path.sep)[0];
+        const generationDir = path.join(stageBackupDir, generationName);
+        await fs.rename(result.backup_ref, backupFile);
+        await fs.rm(generationDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+    return { written: true, path: target.origin };
+  } catch (error) {
+    if (error instanceof SourceError) {
+      if (error.code === 'STALE_BASE_HASH') return { written: false, reason: 'changed' };
+      if (error.code === 'NOT_FOUND') return { written: false, reason: 'missing' };
+      if (error.code === 'DIALECT_VIOLATION') return { written: false, reason: 'dialect_violation', message: error.message, code: error.code };
+      if (error.code === 'ENCODING_CHANGED') return { written: false, reason: 'encoding_changed', message: error.message, code: error.code };
+      return { written: false, reason: error.message, code: error.code };
+    }
+    throw error;
+  } finally {
+    if (!externalBackupDir) await fs.rmdir(stageBackupDir).catch(() => {});
+  }
 }
 
 // --- Draft lifecycle operations (plain workspaces only; never deletes user files) ---

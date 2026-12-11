@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { isAlias, isMap, isPair, isScalar, isSeq, parseDocument } from 'yaml';
 
-const FRONT = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n)+/;
+const FRONT = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n)+/;
 const FRONT_HEAD = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 // A key starts with a letter, digit or underscore, so it can never begin a list item or a `---` line.
 const SAFE_KEY = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
@@ -57,8 +57,10 @@ export const frontRevision = front => createHash('sha256').update(front).digest(
 function anatomy(front) {
   const m = FRONT.exec(front);
   if (!m || m[0] !== front) return null;
-  const eol = front.startsWith('---\r\n') ? '\r\n' : '\n';
-  const open = front.slice(0, front.indexOf('\n') + 1);
+  const bom = front.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const rest = bom ? front.slice(1) : front;
+  const eol = rest.startsWith('---\r\n') ? '\r\n' : '\n';
+  const open = bom + rest.slice(0, rest.indexOf('\n') + 1);
   const inner = m[1];
   return { eol, open, inner, close: front.slice(open.length + inner.length), text: inner + eol };
 }

@@ -171,6 +171,15 @@ export function createStoreBridge({
     return docId;
   };
 
+  // Who the event is about, by name only: the workspace's key and folder name, the document's title and slug.
+  const envelopeNames = (workspaceName, docMeta) => {
+    const doc = {
+      ...(!pathLike(docMeta?.title) ? { title: docMeta.title } : {}),
+      ...(!pathLike(docMeta?.slug) ? { slug: docMeta.slug } : {}),
+    };
+    return { workspace: { id: workspaceKey, name: pathLike(workspaceName) ? path.basename(rootReal) : workspaceName }, ...(Object.keys(doc).length ? { doc } : {}) };
+  };
+
   return {
     recordEdit({ relativePath, slug, runRef, kind, beforeText = '', afterText = '', beforeHash, afterHash, proposalId = null, actor = 'author', durableRef }) {
       try {
@@ -281,17 +290,11 @@ export function createStoreBridge({
           durable_ref: durableRef,
           occurred_at: now,
         });
-        const name = pathLike(workspaceName) ? path.basename(rootReal) : workspaceName;
-        const doc = {
-          ...(!pathLike(docMeta?.title) ? { title: docMeta.title } : {}),
-          ...(!pathLike(docMeta?.slug) ? { slug: docMeta.slug } : {}),
-        };
         const event_type = `proposal.${decision}`;
         enqueueWebhookEvent(s, {
           event: event_type,
           doc_id: docId,
-          workspace: { id: workspaceKey, name },
-          ...(Object.keys(doc).length ? { doc } : {}),
+          ...envelopeNames(workspaceName, docMeta),
           actor: 'author',
           occurred_at: now,
           idempotency_key: webhookIdempotencyKey({ event: event_type, proposal_id: proposalId }),
@@ -307,6 +310,49 @@ export function createStoreBridge({
         });
       });
       return { proposal_id: proposalId, status: decision, doc_id: docId, event };
+    },
+
+    /**
+     * Queues one webhook event about a document of this workspace, for every endpoint that subscribes (or `endpointId`
+     * only). `idempotency(doc_id)` names the happening (webhookIdempotencyKey's input), so asking twice queues it once.
+     * Throws { status: 503 } when the store is closed.
+     */
+    enqueueDocEvent({ relativePath, slug, event, idempotency, data, docMeta, workspaceName, mcp, actor = 'author', endpointId }) {
+      const s = ensureOpen();
+      if (!s) throw statusError(503, 'Store is closed');
+      let out;
+      transaction(s.db, () => {
+        const doc_id = resolveDocId(s, { relativePath, slug });
+        out = { doc_id, ...enqueueWebhookEvent(s, {
+          event, doc_id, ...envelopeNames(workspaceName, docMeta), actor, ...(mcp ? { mcp } : {}),
+          idempotency_key: webhookIdempotencyKey(idempotency(doc_id)), data, ...(endpointId ? { endpoint_id: endpointId } : {}),
+        }) };
+      });
+      return out;
+    },
+
+    /**
+     * Every recorded review (state.review_results) by the slug of the article it is about: the slug the editor filed the
+     * document under, else `slugForPath` of its indexed path. Shaped as scanDrafts and getRecurrence take them. A store
+     * that cannot be read gives none, so the list is never lost for it.
+     */
+    listReviewResults({ slugForPath = null } = {}) {
+      const out = new Map();
+      try {
+        const s = ensureOpen();
+        if (!s) return out;
+        const rows = s.db.prepare(`SELECT r.review_result_id, r.status, r.created_at, r.findings_json, r.questions_json, d.relative_path,
+            (SELECT substr(a.alias, 6) FROM state.doc_aliases a WHERE a.doc_id = r.doc_id AND a.alias LIKE 'slug:%' ORDER BY a.created_at DESC LIMIT 1) AS slug
+          FROM state.review_results r LEFT JOIN documents d ON d.doc_id = r.doc_id ORDER BY r.created_at, r.review_result_id`).all();
+        for (const row of rows) {
+          const slug = row.slug ?? (row.relative_path && slugForPath ? slugForPath(row.relative_path) : null);
+          if (!slug) continue;
+          const list = out.get(slug) ?? [];
+          list.push({ review_result_id: row.review_result_id, status: row.status, created_at: row.created_at, findings: JSON.parse(row.findings_json), questions: JSON.parse(row.questions_json) });
+          out.set(slug, list);
+        }
+      } catch (error) { onWarning?.('listReviewResults', error); }
+      return out;
     },
 
     buildConflictDiff({ baseText, externalText, authorText }) {
@@ -346,6 +392,7 @@ export function createStoreBridge({
 
     store: () => ensureOpen(),
     sourceId: () => (ensureOpen(), sourceId),
+    workspaceKey: () => (ensureOpen(), workspaceKey),
 
     /** Stops the SyncEngine (its watcher and running step) before the store it writes to is closed. */
     close() {

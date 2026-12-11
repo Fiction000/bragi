@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { createAccessVerifier } from './access.mjs';
-import { createFinishedEvent, listPendingOutboxes, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
+import { createFinishedEvent, createOutboxWorker, createSecretResolver, describeWebhooks, ensureLegacyEnvEndpoint, importLegacyOutboxes, listPendingOutboxes, saveWebhookEndpoint, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
 import { handleReviewApi, hasActiveReviews, reviewSections } from './review.mjs';
 import { handleEditsApi, hasActiveEdits } from './edits.mjs';
 import { handleAskApi, hasActiveAsks } from './ask.mjs';
@@ -23,12 +23,16 @@ import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register
 import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, applyWorkspace, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
 import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
 import { registry, resolveDistill } from './providers/registry.mjs';
-import { ACCOUNTS, brokerBackend, createSecretStore, desktopChannel, useSecrets } from './secrets.mjs';
+import { ACCOUNTS, brokerBackend, createSecretStore, defaultSecrets, desktopChannel, useSecrets } from './secrets.mjs';
 import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { compactRow } from './src/compact-rows.mjs';
 import { createGhGraphql, createLocalFsAdapter, decodeRunKey, detectDialectProfile, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff } from '@wle/core';
+import { BragiToolError, generateUlid, replayDeadOutboxEvents, setWebhookEndpointEnabled } from '@wle/core';
+// Where an agent woken by review.requested reads the article back: Bragi's Streamable HTTP MCP (apps/mcp --http). No token.
+const MCP_HTTP = { http_url: 'http://127.0.0.1:4328/mcp', server_name: 'writing-local-editor' };
+const REVIEW_KINDS = ['copy-review', 'fact-check', 'section-review'];
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 4317);
@@ -495,7 +499,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     }
     return response(res, 404, { error: 'Not found' });
   }
-  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|active-judgments|reopen|frontmatter|conflict|resolve-conflict|proposals)(?:\/([^/]+)\/resolve)?)?$/);
+  const match = apiPath.match(/^\/api\/drafts\/([^/]+)(?:\/(fork|finish|judgments|active-judgments|reopen|frontmatter|conflict|resolve-conflict|proposals|request-review)(?:\/([^/]+)\/resolve)?)?$/);
   if (apiPath.startsWith('/api/') && !match && req.method === 'GET') return response(res, 404, { error: 'Not found' });
   if (!match) return false;
   // proposals/<id>/resolve is the only path with a third part.
@@ -824,11 +828,58 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       const jo = reviewOptions.judgments;
       // The finish is already saved; distilling is extra and must never turn it into an error.
       if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
-      if (webhookEnabled) {
+      // With the sidecar store the finish is a doc.finalized row of the outbox v2 (BRAGI_WEBHOOK_URL is its legacy_v1
+      // endpoint); the finished-event.json file stays the way only when there is no store, or it could not be written.
+      let queued = false;
+      if (storeBridge) {
+        const wb = writeBackResult, git = wb?.git;
+        try {
+          storeBridge.enqueueDocEvent({
+            ...editMeta(), event: 'doc.finalized', docMeta: { title: target.title, slug: editMeta().slug },
+            idempotency: doc_id => ({ event: 'doc.finalized', doc_id, final_hash: record.finalSha256 }),
+            data: {
+              final_hash: record.finalSha256, source_hash: record.sourceSha256, finished_at: record.finishedAt, changed_blocks: record.changedBlocks,
+              write_back: !wb ? 'not_applicable' : wb.written ? 'written' : wb.reason === 'changed' ? 'changed_elsewhere' : 'failed',
+              ...(git ? { git: { committed: Boolean(git.committed), sha: git.sha ?? null, branch: git.branch ?? null, ahead: Number.isInteger(git.ahead) ? git.ahead : null } } : {}),
+              legacy: { editor_run: { key: runId, target_id: id, version: target.version } },
+            },
+          });
+          queued = true;
+          reviewOptions.kickOutbox?.();
+        } catch (error) { console.warn(`outbox: doc.finalized not queued: ${error.message}`); }
+      }
+      if (webhookEnabled && !queued) {
         const outbox = await createFinishedEvent({ runDir, target, runId, record, eventId: randomUUID() });
         void sendOutboxEvent({ file: outbox.file ?? path.join(finishFiles.dir, 'finished-event.json'), url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch }).catch(() => {});
       }
       return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult, reopenable: true } : record);
+    });
+  }
+  // 「レビューを依頼」: one review.requested for the version on screen, for every endpoint that subscribes. Nothing is
+  // queued when the draft moved on (409) or there is no store to queue in (503).
+  if (match[2] === 'request-review') {
+    if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+    const body = await readBody(req);
+    const kind = body?.kind ?? 'copy-review';
+    const sectionIds = body?.sectionIds ?? [];
+    if (typeof body?.baseRevision !== 'string' || !REVIEW_KINDS.includes(kind) || (body.instructions !== undefined && (typeof body.instructions !== 'string' || body.instructions.length > 2000))
+      || !Array.isArray(sectionIds) || sectionIds.length > 100 || !sectionIds.every(s => typeof s === 'string' && s.length > 0 && s.length <= 200)) return response(res, 400, { error: 'Expected { baseRevision, kind?, instructions?, sectionIds? }' });
+    if (!storeBridge) return response(res, 503, { error: 'Review requests need the sidecar store', code: 'noStore' });
+    return serialized(async () => {
+      const draft = await currentDraft(runDir, target);
+      if (draft.finished) return response(res, 409, { error: 'Already finished' });
+      if (body.baseRevision !== draft.revision) return response(res, 409, { revision: draft.revision });
+      const base_hash = sha256Hex(draft.front + draft.state.markdown), request_id = generateUlid('rq_'), meta = editMeta();
+      let out;
+      try {
+        out = storeBridge.enqueueDocEvent({
+          ...meta, event: 'review.requested', docMeta: { title: target.title, slug: meta.slug }, mcp: MCP_HTTP,
+          idempotency: doc_id => ({ event: 'review.requested', doc_id, base_hash, request_id }),
+          data: { request_id, base_hash, base_revision: draft.revision, kind, section_ids: sectionIds, ...(body.instructions?.trim() ? { instructions: body.instructions.trim() } : {}), requested_by: 'author', context_hint: meta.slug },
+        });
+      } catch (error) { console.warn(`outbox: review.requested not queued: ${error.message}`); return response(res, 503, { error: 'Store unavailable' }); }
+      reviewOptions.kickOutbox?.();
+      return response(res, 200, { requestId: request_id, queued: out.enqueued.length, skipped: out.skipped.length, activeEndpoints: out.enqueued.length + out.skipped.length });
     });
   }
   if (match[2] === 'frontmatter') return handleFrontmatter({ req, res, url, runDir, target, reviewOptions, storeBridge, editMeta, durableRefFor });
@@ -957,7 +1008,7 @@ function exampleRequest(body) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false, storeDir = undefined, storeBusyTimeoutMs = undefined, storeBridgeFactory = createStoreBridge }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false, storeDir = undefined, storeBusyTimeoutMs = undefined, storeBridgeFactory = createStoreBridge, secretStore = undefined, outboxIntervalMs = 15_000 }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   // distill: undefined -> the chosen agent, read at each finish so a change in Settings applies at once; null -> none.
@@ -997,12 +1048,15 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const reconciledRuns = new Set();
   // Each bridge stops its SyncEngine (watcher and running step) before its store closes; close() waits for all of them.
   // workspaceEpoch moves with every close: a request that waited across one answers 503 rather than mix two places.
-  let bridgesClosed = Promise.resolve(), closingNow = 0, workspaceEpoch = 0;
+  let bridgesClosed = Promise.resolve(), closingNow = 0, workspaceEpoch = 0, startupImport = null;
   const closeStoreBridges = () => {
     workspaceEpoch++;
     for (const index of runIndexes.values()) index.close();
     runIndexes.clear();
-    const closing = [...storeBridges.values()].map(bridge => bridge.close());
+    // A delivery in flight writes its outcome to this store: it is stopped (and recorded as a retry) before the store closes.
+    // The startup import of finished-event.json files writes to it too: it ends first.
+    const importing = startupImport?.catch(() => {});
+    const closing = [...storeBridges.values()].map(bridge => Promise.all([importing, outbox?.interrupt()]).then(() => bridge.close()));
     storeBridges.clear();
     reconciledRuns.clear();
     // Settled, not all: one store that fails to close must not keep every later open waiting on a rejection.
@@ -1050,6 +1104,12 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     return index;
   };
   const bridgeForCurrent = async () => { await settled(); return bridgeNow(); };
+  // Webhook URLs and signing secrets live in the secret store (setup's in the desktop app); state.sqlite names them only.
+  const secrets = () => secretStore ?? setup?.secrets ?? defaultSecrets();
+  // Read at each use: the desktop app puts its broker's store in place after this server is made.
+  const resolver = createSecretResolver({ secrets: { get: account => secrets().get(account) }, envUrl: webhookEnabled ? webhookUrl : null, envSigning: webhookEnabled ? webhookSecret : null });
+  // The outbox v2 worker: kicked when an event is queued, and every outboxIntervalMs. It never opens a store that is closing.
+  const outbox = effectiveStoreDir ? createOutboxWorker({ storeNow: () => (closingNow ? null : bridgeNow()?.store() ?? null), resolver, fetchImpl: webhookFetch, intervalMs: outboxIntervalMs }) : null;
   const runIndexForCurrent = async () => { await settled(); return indexNow(); };
   // Before setup saves a place: the eager copy, or (with an index) only proof that the range can be listed.
   const prepareRoot = (root, range) => (effectiveStoreDir ? listScoped(root, range) : syncWorkspace(root, range));
@@ -1057,6 +1117,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     plainRoot, draftsRoot, scope, git, activity: activityLog,
     bridgeRoot: plainRoot ?? draftsRoot ?? runDir,
     storeBridge: await bridgeForCurrent(),
+    kickOutbox: () => void outbox?.kick(),
     reconciledRuns,
     invalidateRun: () => keyed.delete(runDir),
     github: githubMode(),
@@ -1315,6 +1376,33 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         try { return response(res, 200, await post(body?.client, options)); }
         catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
       }
+      // Webhook endpoints of this workspace's outbox v2. No answer ever carries a URL or a secret: only whether one is kept.
+      if (rawPath === '/api/webhooks' || rawPath.startsWith('/api/webhooks/')) {
+        const bridge = outbox ? await bridgeForCurrent() : null;
+        const store = bridge?.store();
+        if (!store) return response(res, 404, { error: 'Not found' });
+        const toggle = rawPath.match(/^\/api\/webhooks\/([A-Za-z0-9_]+)\/toggle$/);
+        if (rawPath !== '/api/webhooks' && rawPath !== '/api/webhooks/replay' && !toggle) return response(res, 404, { error: 'Not found' });
+        if (!(rawPath === '/api/webhooks' ? ['GET', 'POST'] : ['POST']).includes(req.method)) return response(res, 405, { error: 'Method not allowed' });
+        if (req.method === 'GET') return response(res, 200, await describeWebhooks(store, resolver));
+        const body = await readBody(req);
+        try {
+          if (toggle) {
+            if (typeof body?.enabled !== 'boolean') return response(res, 400, { error: 'Expected { enabled }' });
+            setWebhookEndpointEnabled(store, toggle[1], body.enabled);
+          } else if (rawPath === '/api/webhooks/replay') {
+            if (!(typeof body?.eventId === 'string' || body?.allDead === true)) return response(res, 400, { error: 'Expected { eventId } or { allDead: true }' });
+            const replayed = replayDeadOutboxEvents(store, typeof body.eventId === 'string' ? { eventId: body.eventId } : { allDead: true });
+            void outbox.kick();
+            return response(res, 200, { replayed, ...(await describeWebhooks(store, resolver)) });
+          } else await saveWebhookEndpoint(store, { secrets: secrets(), workspaceKey: bridge.workspaceKey() }, body ?? {});
+        } catch (error) {
+          if (error instanceof BragiToolError) return response(res, error.code === 'NOT_FOUND' ? 404 : 400, { error: error.message, code: error.code });
+          if (error.status) return response(res, error.status, { error: error.message, ...(error.code ? { code: error.code } : {}) });
+          throw error;
+        }
+        return response(res, 200, await describeWebhooks(store, resolver));
+      }
       // The only request that sends anything off this machine, made by the confirm button of the finish screen.
       if (rawPath === '/api/git/push') {
         if (!githubMode()) return response(res, 404, { error: 'Not found' });
@@ -1341,7 +1429,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             await index.ready();
             await index.follow();
             const signature = index.signature();
-            const { scan, drafts, listing } = await index.dashboard(range, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex });
+            const { scan, drafts, listing } = await index.dashboard(range, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex, reviewResults: index.bridge.listReviewResults({ slugForPath: slugFor }) });
             const body = { ...(await withScope(scan, range, listing, root, setup?.env ?? process.env, drafts)), signature };
             if (moved()) return response(res, 503, { error: 'The writing folder is changing' });
             keyed.clear();
@@ -1366,7 +1454,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           keyed.clear();
         }
         try {
-          const scan = await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex });
+          const reviewResults = (await bridgeForCurrent())?.listReviewResults({ slugForPath: slugFor });
+          const scan = await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex, reviewResults });
           return response(res, 200, listing ? { ...(await withScope(scan, scope, listing, plainRoot, setup?.env ?? process.env)), signature } : scan);
         } catch (error) { if (await leftForSetup(res)) return; return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
       }
@@ -1545,13 +1634,15 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       response(res, error.status ?? 500, error instanceof ProviderError ? failureFields(error) : { error: error.message });
     }
   });
-  if (webhookEnabled) {
+  if (webhookEnabled && !outbox) {
     const outboxRoot = draftsRoot ?? runDir;
     void listPendingOutboxes(outboxRoot).then(files => Promise.all(files.map(file => sendOutboxEvent({ file, url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch })))).catch(() => {});
   }
-  // close() answers once the startup copy is done too, so nothing still writes into the folder after it.
+  // close() answers once the startup copy is done too, so nothing still writes into the folder after it. The outbox
+  // worker stops first: its timer is cleared and a delivery in flight is aborted before the store under it closes. The
+  // startup import of finished-event.json files ends before the store closes too.
   const startupCopy = startupSync, closeServer = server.close.bind(server);
-  server.close = done => { closeServer(error => { void Promise.resolve(startupCopy).then(() => closeStoreBridges()).then(() => done?.(error)); }); return server; };
+  server.close = done => { const stopping = outbox?.close(); closeServer(error => { void Promise.all([stopping, startupCopy, server.outboxStartup]).then(() => closeStoreBridges()).then(() => done?.(error)); }); return server; };
   // The index opens now (it answers from what it holds) and its first reconcile starts behind the listening server.
   await runIndexForCurrent();
   try {
@@ -1561,6 +1652,19 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     await closeStoreBridges();
     throw error;
   }
+  // With a store, BRAGI_WEBHOOK_URL becomes the legacy_v1 endpoint and the old pending finished-event.json files are
+  // taken into the outbox once; then whatever is due is sent. server.outboxStartup settles when that is done.
+  server.outboxStartup = outbox ? (async () => {
+    const bridge = await bridgeForCurrent(), store = bridge?.store();
+    if (!store) return;
+    if (webhookEnabled) ensureLegacyEnvEndpoint(store);
+    const outboxRoot = draftsRoot ?? runDir;
+    if (outboxRoot) {
+      startupImport = importLegacyOutboxes({ root: outboxRoot, bridge });
+      try { await startupImport; } finally { startupImport = null; }
+    }
+    await outbox.kick();
+  })().catch(error => console.warn(`outbox: ${error.message}`)) : Promise.resolve();
   return server;
 }
 

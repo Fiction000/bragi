@@ -4,10 +4,10 @@ import { loadLedger } from './ledger.ts';
 import { examplesDirFor, loadExamples } from './examples.ts';
 import { defaultDraftsRoot, defaultLedgerDir, defaultTaskNotesDir, today } from './config.ts';
 import { renderContext } from './context.ts';
-import { scanDrafts } from './scan.ts';
+import { scanDrafts, type ReviewResultSummary } from './scan.ts';
 import { listReportFiles, readReports } from './reports.ts';
 import { buildCandidates, renderCandidates } from './candidates.ts';
-import { countRecurrence, renderRecurrence } from './recurrence.ts';
+import { countRecurrence, renderRecurrence, reviewResultReports } from './recurrence.ts';
 import { proposalsDirFor, proposeDecision, type ProposalInput } from './proposals.ts';
 import type { GithubClient } from './github.ts';
 import type { Draft } from './schema.ts';
@@ -28,6 +28,8 @@ export type ServiceOptions = {
    * nothing is written under the drafts folder; a file opened later shows from its run instead.
    */
   unopened?: () => Promise<UnopenedDoc[]>;
+  /** Reviews recorded in the sidecar store, by article slug: they count in the stage and in recurrence like reports. */
+  reviewResults?: ReadonlyMap<string, readonly ReviewResultSummary[]>;
 };
 
 export type UnopenedDoc = { slug: string; title: string; folder: string; placeholders: string[]; updatedMs: number };
@@ -40,7 +42,7 @@ const unopenedDraft = (u: UnopenedDoc, draftsRoot: string): Draft => ({
 });
 
 const scan = async (o: ServiceOptions) => {
-  const s = await scanDrafts(o.draftsRoot ?? defaultDraftsRoot(), { github: o.github ?? null, prRepos: o.prRepos ?? [], taskNotesDir: o.taskNotesDir === undefined ? defaultTaskNotesDir() : o.taskNotesDir, indexFile: o.draftsIndex });
+  const s = await scanDrafts(o.draftsRoot ?? defaultDraftsRoot(), { github: o.github ?? null, prRepos: o.prRepos ?? [], taskNotesDir: o.taskNotesDir === undefined ? defaultTaskNotesDir() : o.taskNotesDir, indexFile: o.draftsIndex, reviewResults: o.reviewResults });
   if (!o.unopened) return s;
   // A run, once made, speaks for its file; the index adds only the files nobody has opened yet.
   const seen = new Set(s.drafts.map((d) => d.slug));
@@ -107,11 +109,12 @@ export async function getCandidates(o: ServiceOptions, slug: string) {
 /** How many articles each active decision recurs in, across every report (or only those the article's findings fall under). */
 export async function getRecurrence(o: ServiceOptions, slug?: string) {
   const { parsed, decisions, warnings, unowned } = await reportsAndLedger(o);
-  if (slug && !parsed.some((r) => r.slug === slug)) throw new UnknownDraft(slug, [...new Set(parsed.map((r) => r.slug))].sort());
-  const rows = countRecurrence(parsed, decisions, slug);
+  const all = [...parsed, ...reviewResultReports(o.reviewResults)];
+  if (slug && !all.some((r) => r.slug === slug)) throw new UnknownDraft(slug, [...new Set(all.map((r) => r.slug))].sort());
+  const rows = countRecurrence(parsed, decisions, slug, o.reviewResults);
   const notes = [...warnings, ...unowned.map((n) => `フォルダのない報告は数えていない（drafts.index.yaml に登録されていない）: ${n}`)];
-  const text = renderRecurrence(rows, parsed, slug) + (notes.length ? `\n${notes.map((n) => `> ${n}`).join('\n')}\n` : '');
-  return { slug: slug ?? null, rows, articles: [...new Set(parsed.map((r) => r.slug))].sort(), warnings: notes, text };
+  const text = renderRecurrence(rows, all, slug) + (notes.length ? `\n${notes.map((n) => `> ${n}`).join('\n')}\n` : '');
+  return { slug: slug ?? null, rows, articles: [...new Set(all.map((r) => r.slug))].sort(), warnings: notes, text };
 }
 
 const TODAY = () => today();

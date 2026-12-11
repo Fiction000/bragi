@@ -18,6 +18,7 @@ import { roving } from './roving';
 import { GitBadge, useWorkspaces, WorkspaceRows, type GitState } from './workspaces';
 import { initialAgent, probeFailureText, SettingsAgentPicker, type AgentOption } from './agent-picker';
 import type { AgentFailure } from './agent-error';
+import { HttpMcpSection, WebhooksSection } from './webhooks-settings';
 
 type AgentAnswer = { agent: { mode: string | null }; agents: AgentOption[] };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; git?: GitState | null };
@@ -183,6 +184,7 @@ function McpRow() {
       </div>
     </div>
     {!status.blocked && <McpSnippets snippets={status.snippets} />}
+    <HttpMcpSection />
   </Row>;
 }
 
@@ -246,6 +248,7 @@ export default function Settings({ desktop, activity, onRescope, onRelocate, onL
       : failure ? <Row id="where" title={t('settings.where.title')}><LoadError what={t('settings.where.title')} failure={failure} onRetry={() => setAttempt(n => n + 1)} /></Row> : null}
     {desktop && <AgentRow />}
     {desktop && <McpRow />}
+    {desktop && <WebhooksSection Row={Row} />}
     <LanguageRow onLang={onLang} />
     <ThemeRow />
     {desktop && activity && <ActivityRow />}

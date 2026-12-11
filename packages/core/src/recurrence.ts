@@ -8,6 +8,7 @@
 // The article a decision came from is not counted: a recurrence is the same ruling being needed again elsewhere.
 import type { Decision } from './ledger.ts';
 import type { Finding, ParsedReport } from './reports.ts';
+import type { ReviewResultSummary } from './scan.ts';
 
 /**
  * Topic tags, written down from the decisions the ledger holds and the reports they came from. A tag fits a decision when
@@ -61,8 +62,24 @@ export function matchFinding(d: Decision, f: Finding): { rule: Rule; via: string
   return null;
 }
 
-/** `only`: keep the decisions that this article's findings fall under (the "new report" view). */
-export function countRecurrence(reports: ParsedReport[], decisions: Decision[], only?: string): RecurrenceRow[] {
+/**
+ * Reviews recorded through record_review_result, as reports: decision_ref stands where a report names the decision, the
+ * patch's expected_before (else the message) is the 旧 a check pattern is tried on, and needs_input counts as decision.
+ */
+export function reviewResultReports(results?: ReadonlyMap<string, readonly ReviewResultSummary[]>): ParsedReport[] {
+  return [...(results ?? [])].flatMap(([slug, list]) => list.map((r) => {
+    const report = `review_results/${r.review_result_id}`;
+    const findings: Finding[] = r.findings.map((f) => ({
+      slug, report, id: f.id, place: f.decision_ref ?? '', old: f.patch?.expected_before ?? f.message, next: f.patch?.replacement ?? '',
+      reason: f.message, klass: f.category === 'auto' ? 'auto' : 'decision', questionIds: [],
+    }));
+    return { slug, report, status: r.status, findings, questions: [] };
+  }));
+}
+
+/** `only`: keep the decisions that this article's findings fall under (the "new report" view). `reviewResults` count as reports too. */
+export function countRecurrence(parsed: ParsedReport[], decisions: Decision[], only?: string, reviewResults?: ReadonlyMap<string, readonly ReviewResultSummary[]>): RecurrenceRow[] {
+  const reports = [...parsed, ...reviewResultReports(reviewResults)];
   const rows: RecurrenceRow[] = [];
   for (const d of decisions) {
     if (d.meta.status !== 'active') continue;

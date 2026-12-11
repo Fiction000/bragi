@@ -14,9 +14,9 @@ export function loadFailure(error: unknown, status?: number): LoadFailure {
 
 // GET a JSON page and keep the failure kind. Anything that is not the expected JSON (a proxy or login page, a cut-off body)
 // counts as the server answering badly, so the caller shows a load error instead of crashing on a half value.
-export async function getJson<T>(url: string, valid: (body: any) => boolean): Promise<T> {
+export async function getJson<T>(url: string, valid: (body: any) => boolean, init?: RequestInit): Promise<T> {
   let r: Response;
-  try { r = await fetch(url); } catch (e) { throw Object.assign(new Error((e as Error).message), { failure: loadFailure(e) }); }
+  try { r = await fetch(url, init); } catch (e) { throw Object.assign(new Error((e as Error).message), { failure: loadFailure(e) }); }
   const text = await r.text().catch(() => '');
   let body: any = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }

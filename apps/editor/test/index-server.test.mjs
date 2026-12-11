@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createStaleWhileRevalidate, setArchived } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
 import { createStoreBridge } from '../store-bridge.mjs';
+import { expandRow } from '../src/compact-rows.mjs';
 
 async function workspace(files) {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-t2b2-')));
@@ -66,6 +67,31 @@ test('620 files are all listed from the index, no run is made until one is opene
     assert.match(await readFile(path.join(w.root, 'essays/doc-0007.md'), 'utf8'), /Edited\./);
     const after = (await app.get('/api/dashboard')).drafts.find(d => d.slug === one.slug);
     assert.equal(after.stage, 'finished');
+  } finally { await app.close(); await w.done(); }
+});
+
+test('a compact list is the full list row for row, under half the size; an opened or marked row goes whole', async () => {
+  const files = { 'marked.md': '# Marked\n\n〔要確認：日付〕\n' };
+  for (let i = 0; i < 60; i++) files[`notes/doc-${i}.md`] = `# Doc ${i}\n\nBody.\n`;
+  const w = await workspace(files);
+  const app = await serve(w.root, w.storeDir);
+  try {
+    const opened = (await app.get('/api/dashboard')).drafts.find(d => d.file === 'doc-3.md');
+    const text = await app.get(`/r/${opened.editorRuns[0].key}/api/drafts/text`);
+    assert.equal((await app.send(`/r/${opened.editorRuns[0].key}/api/drafts/text`, 'PUT', { state: { markdown: '# Doc 3\n\nEdited.\n', notes: [] }, baseRevision: text.revision })).status, 200);
+    const fullRes = await app.api('/api/dashboard'), compactRes = await app.api('/api/dashboard?compact=1');
+    const fullText = await fullRes.text(), compactText = await compactRes.text();
+    const full = JSON.parse(fullText), compact = JSON.parse(compactText);
+    assert.equal(compact.drafts.length, 61);
+    assert.deepEqual(compact.drafts.map(expandRow), full.drafts.map(d => (compact.drafts.find(c => c.slug === d.slug).c ? { ...d, path: undefined } : d)).map(d => JSON.parse(JSON.stringify(d))));
+    const edited = compact.drafts.find(d => d.slug === opened.slug);
+    assert.equal(edited.c, undefined, 'an edited row is sent whole');
+    assert.equal(edited.edited, true);
+    assert.deepEqual(expandRow(compact.drafts.find(d => d.file === 'marked.md')).placeholders, ['要確認：日付']);
+    assert.ok(compactText.length < fullText.length / 2, `${compactText.length} vs ${fullText.length}`);
+    const byHeader = await (await fetch(`http://127.0.0.1:${app.server.address().port}/api/dashboard`, { headers: { 'x-bragi-rows': 'compact' } })).json();
+    assert.deepEqual(byHeader.drafts, compact.drafts, 'the page asks by header, at the same address');
+    assert.deepEqual({ ...compact, drafts: null, scannedAt: null }, { ...full, drafts: null, scannedAt: null });
   } finally { await app.close(); await w.done(); }
 });
 
@@ -245,6 +271,25 @@ function slowBridges() {
 }
 const place = root => ({ root, scope: null, git: null, settings: { drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals' }, sample: null });
 const movable = (w, extra) => serve(w.root, w.storeDir, { setup: { configFile: path.join(w.tmp, 'bragi.config.json'), home: w.tmp, applyLocation: async ({ folder }) => place(folder) }, ...extra });
+
+test('a store that fails to close does not keep the next place from opening', async () => {
+  const a = await workspace({ 'a.md': '# A\n' }), b = await workspace({ 'b.md': '# B\n' });
+  let first = true;
+  const factory = options => {
+    const bridge = createStoreBridge(options);
+    if (!first) return bridge;
+    first = false;
+    return { ...bridge, close: () => bridge.close().then(() => { throw new Error('close failed'); }) };
+  };
+  const app = await movable(a, { storeBridgeFactory: factory });
+  try {
+    await app.get('/api/dashboard');
+    assert.equal((await app.send('/api/setup/location', 'POST', { folder: b.root })).status, 200);
+    assert.deepEqual((await app.get('/api/dashboard')).drafts.map(d => d.file), ['b.md']);
+    assert.equal((await app.send('/api/setup/location', 'POST', { folder: a.root })).status, 200);
+    assert.deepEqual((await app.get('/api/dashboard')).drafts.map(d => d.file), ['a.md']);
+  } finally { await app.close(); await a.done(); await b.done(); }
+});
 
 test('moving to another place and back waits for the old index to close before the same store opens again', async () => {
   const a = await workspace({ 'a.md': '# A\n' }), b = await workspace({ 'b.md': '# B\n' });

@@ -4,7 +4,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { decodeRunKey, defaultDraftsRoot, loadSettings } from '@wle/core';
+import { decodeRunKey, defaultDraftsRoot, findPlaceholders, loadSettings, type UnopenedDoc } from '@wle/core';
 import {
   assertNoSymlinkSegments, BragiToolError, DEFAULT_MAX_FILE_BYTES, openStore, sha256Hex, SourceError, splitFrontmatterBytes, workspaceKeyFor,
   type DocBytesReader, type DocRecord, type Store,
@@ -105,5 +105,36 @@ export function createReadOnlyReader(draftsRootOption?: string): DocBytesReader 
       const bytes = body.frontmatter ? saved : Buffer.concat([original.subarray(0, splitFrontmatterBytes(original).end), body.body]);
       return { bytes: new Uint8Array(bytes), revision: sha256Hex(saved).slice(0, 16) };
     },
+  };
+}
+
+/** Folders deep the list reaches when no range is set: the editor lists every .md up to this many levels. */
+const LIST_DEPTH = 3;
+
+/**
+ * A plain folder's files as the editor lists them, from the workspace index: list_drafts, get_draft and get_context then
+ * know a file nobody has opened yet. Only SELECTs on the store; no run or other file is made. A range that picks files
+ * by their front matter is not in the index, so such a folder lists its opened files only.
+ */
+export function unopenedFromIndex(access: StoreAccess, env: NodeJS.ProcessEnv): () => Promise<UnopenedDoc[]> {
+  return async () => {
+    let settings;
+    try { settings = loadSettings(env); } catch { return []; }
+    if (settings.layout !== 'plain' || !settings.vault || !access.enabled || settings.scope?.frontmatter) return [];
+    let session: StoreSession, root: string;
+    try { session = await access.open(); root = realpathSync(settings.vault); } catch { return []; }
+    const folders = settings.scope ? new Set(settings.scope.folders) : null;
+    const rows = session.store.db.prepare(`SELECT d.relative_path, d.title, d.slug, d.placeholders_json, d.updated_ms FROM documents d
+      JOIN sources s ON s.source_id = d.source_id WHERE d.deleted_at IS NULL AND s.root_realpath = ?`).all(root) as { relative_path: string; title: string; slug: string; placeholders_json: string; updated_ms: number }[];
+    const out: UnopenedDoc[] = [];
+    for (const r of rows) {
+      const parts = r.relative_path.split('/');
+      if (!/\.md$/i.test(r.relative_path) || parts.some(p => p.startsWith('.') || p === 'node_modules')) continue;
+      const folder = parts.slice(0, -1).join('/');
+      if (folders ? !folders.has(folder) : parts.length > LIST_DEPTH) continue;
+      const marks = JSON.parse(r.placeholders_json) as string[];
+      out.push({ slug: r.slug, title: r.title, folder, placeholders: marks.length ? findPlaceholders(marks.join('\n'), settings.author) : [], updatedMs: Number(r.updated_ms) });
+    }
+    return out;
   };
 }

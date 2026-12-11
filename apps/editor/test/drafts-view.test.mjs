@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setLang } from '../src/i18n.ts';
-import { EMPTY_QUERY, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusCounts, statusOf } from '../src/drafts-view.ts';
+import { EMPTY_QUERY, MAX_ROWS, folderCounts, folderLabel, isNarrowed, matches, relativeTime, sortDrafts, statusCounts, statusOf, windowOf } from '../src/drafts-view.ts';
 
 const d = (slug, title, over = {}) => ({ slug, title, stage: 'writing', ...over });
 const titles = list => list.map(x => x.title);
@@ -92,4 +92,18 @@ test('a keystroke does not fold every row again, and sorting makes one collator 
     assert.deepEqual(titles(en), ['a', 'B', 'b']);
   } finally { Intl.Collator = Collator; setLang('ja'); }
   assert.ok(made <= 2, `${made} collators for one language and then another`);
+});
+
+test('a long list draws only the rows that meet the screen band, never more than 30, with the rest as space of their height', () => {
+  const rows = n => Array.from({ length: n }, () => 50);
+  // 10,000 rows of 50px, the band 1,000..1,900: rows 20..37, spacers for the 20 above and the 9,962 below.
+  assert.deepEqual(windowOf(rows(10_000), 1000, 1900), { start: 20, end: 38, top: 1000, bottom: 9_962 * 50 });
+  // Rows of 5px cannot fill the page with more than 30 rows: the cap holds whatever the band.
+  const tiny = windowOf(Array.from({ length: 500 }, () => 5), 0, 900);
+  assert.equal(tiny.end - tiny.start, MAX_ROWS);
+  assert.equal(tiny.top + (tiny.end - tiny.start) * 5 + tiny.bottom, 2500, 'heights add up to the whole list');
+  // Rows not yet seen count as the average of those that were.
+  assert.deepEqual(windowOf([100, null, null, null], 150, 250), { start: 1, end: 3, top: 100, bottom: 100 });
+  // A band past the end (the list scrolled out above) draws nothing and keeps the whole height above.
+  assert.deepEqual(windowOf(rows(10), 900, 1000), { start: 10, end: 10, top: 500, bottom: 0 });
 });

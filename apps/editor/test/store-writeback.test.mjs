@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { promises as fsPromises, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, readdir, rm, realpath, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,6 @@ import { getUserEditsSince, loadSqlite, openStore, sha256Hex, workspaceKeyFor } 
 import { createEditorServer } from '../server.mjs';
 import { slugFor, syncWorkspace, writeBack } from '../plain.mjs';
 import { splitFrontmatter } from '../frontmatter.mjs';
-import * as storeBridgeModule from '../store-bridge.mjs';
 import { createStoreBridge, resolveStoreDir } from '../store-bridge.mjs';
 import { extractFrontmatterTitle } from '../frontmatter.mjs';
 
@@ -544,8 +543,103 @@ test('resolve-conflict stashes draft.suggestions on adopt_external, keeps source
   }
 });
 
-test('BOM frontmatter title extraction and store-bridge short default busyTimeoutMs', () => {
+test('BOM frontmatter title extraction and default busyTimeoutMs keeps locked PUT fast and durable', async () => {
   const bomText = '\uFEFF---\ntitle: "BOM タイトル"\n---\n\n本文\n';
   assert.deepEqual(extractFrontmatterTitle(bomText), { title: 'BOM タイトル', body: '\n本文\n' });
-  assert.equal(storeBridgeModule.DEFAULT_BRIDGE_BUSY_TIMEOUT_MS, 250);
+
+  // Behavioral check without overriding storeBusyTimeoutMs: default timeout must return quickly (< 1500ms) while saving the file.
+  const { tmp, root, storeDir } = await workspace({ 'lock.md': '# Lock\n\nInitial.\n' });
+  const key = workspaceKeyFor(root);
+  const { api, json, close } = await serve(root, { storeDir });
+  let blocker = null;
+  try {
+    await api('/api/dashboard');
+    const base = `/r/${runKey(`${slugFor('lock.md')}/v1`)}`;
+    const draft = await (await api(`${base}/api/drafts/text`)).json();
+    const first = await json(`${base}/api/drafts/text`, 'PUT', { state: { markdown: '# Lock\n\nWarmup.\n', notes: [] }, baseRevision: draft.revision });
+    assert.equal(first.status, 200);
+    const { revision } = await first.json();
+
+    blocker = new (loadSqlite().DatabaseSync)(path.join(storeDir, `${key}.state.sqlite`));
+    blocker.exec('BEGIN EXCLUSIVE');
+    const startedAt = Date.now();
+    const lockedPut = await json(`${base}/api/drafts/text`, 'PUT', { state: { markdown: '# Lock\n\nSaved under lock.\n', notes: [] }, baseRevision: revision });
+    const elapsedMs = Date.now() - startedAt;
+    blocker.exec('ROLLBACK');
+    assert.equal(lockedPut.status, 200, 'file save succeeds under SQLite exclusive lock');
+    assert.ok(elapsedMs < 1500, `locked PUT took ${elapsedMs}ms (expected < 1500ms)`);
+    const savedFile = path.join(root, '.bragi', 'runs', slugFor('lock.md'), 'v1', '05_final', 'editor', 'text', 'nat-final.md');
+    assert.equal(await readFile(savedFile, 'utf8'), '# Lock\n\nSaved under lock.\n');
+  } finally {
+    try { blocker?.close(); } catch { /* ignore */ }
+    await close();
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('concurrent first GET reconcile and PUT record exactly one save event; suggestions-only PUT records no empty save event', async () => {
+  const initial = '# Race\n\nBefore.\n';
+  const edited = '# Race\n\nAfter concurrent save.\n';
+  const { tmp, root, storeDir } = await workspace({ 'race.md': initial });
+  const key = workspaceKeyFor(root);
+  await syncWorkspace(root);
+  const base = `/r/${runKey(`${slugFor('race.md')}/v1`)}`;
+  // Plain unedited sourceRevision so we can issue PUT before any GET has populated reconciledRuns on this server.
+  const initialRev = `source:${sha256(initial).slice(0, 16)}`;
+
+  const { api, json, close } = await serve(root, { storeDir });
+  const origRename = fsPromises.rename;
+  let notesBarrierReached;
+  const atNotesBarrier = new Promise(resolve => { notesBarrierReached = resolve; });
+  let releaseNotes;
+  const holdNotes = new Promise(resolve => { releaseNotes = resolve; });
+  let sawMarkdownRename = false;
+  fsPromises.rename = async function (oldPath, newPath, ...rest) {
+    const dest = String(newPath);
+    if (sawMarkdownRename && dest.endsWith('nat-notes.json')) {
+      notesBarrierReached();
+      await holdNotes;
+    }
+    const out = await origRename.call(this, oldPath, newPath, ...rest);
+    if (dest.endsWith('nat-final.md')) sawMarkdownRename = true;
+    return out;
+  };
+  try {
+    const putPromise = json(`${base}/api/drafts/text`, 'PUT', {
+      state: { markdown: edited, notes: [] },
+      baseRevision: initialRev,
+    });
+    await atNotesBarrier;
+    // Now nat-final.md is already on disk, but PUT has not yet reached onSaved/recordEdit.
+    // Fire first GET concurrently and give it a brief window before releasing PUT.
+    const getPromise = api(`${base}/api/drafts/text`);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    releaseNotes();
+    const [putRes, getRes] = await Promise.all([putPromise, getPromise]);
+    assert.equal(putRes.status, 200);
+    assert.equal(getRes.status, 200);
+    const { revision } = await putRes.json();
+
+    // Suggestions-only PUT (body & frontmatter unchanged) must not record an empty save event.
+    const sugPut = await json(`${base}/api/drafts/text`, 'PUT', {
+      state: { markdown: edited, notes: [] },
+      suggestions: [{ id: 's1', quote: 'After concurrent save.', replacement: 'After edit.', status: 'pending' }],
+      baseRevision: revision,
+    });
+    assert.equal(sugPut.status, 200);
+  } finally {
+    releaseNotes();
+    fsPromises.rename = origRename;
+    await close();
+  }
+
+  const store = openStore({ stateDir: storeDir, workspaceKey: key });
+  try {
+    const { events } = getUserEditsSince(store, { limit: 50 });
+    const matching = events.filter(e => e.after_hash === sha256Hex(edited));
+    assert.equal(matching.length, 1, `expected exactly 1 save event, got ${matching.length}: ${JSON.stringify(matching.map(e => ({ kind: e.kind, pairs: e.pairs.length })))}`);
+  } finally {
+    store.close();
+    await rm(tmp, { recursive: true, force: true });
+  }
 });

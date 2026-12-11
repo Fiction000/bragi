@@ -487,22 +487,30 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     runRef: `${runId}:${target.id}`,
   });
   if (req.method === 'GET' && !match[2]) {
-    const draft = await currentDraft(runDir, target);
-    const src = await readSource(target);
-    if (storeBridge && await exists(draft.files.markdown)) {
+    if (storeBridge) {
       const reconcileKey = `${runDir}:${target.id}`;
       if (!reviewOptions.reconciledRuns.has(reconcileKey)) {
-        const rawDraft = await fs.readFile(draft.files.markdown);
-        const rec = storeBridge.reconcileEditLog({
-          ...editMeta(),
-          durableRef: durableRefFor(draft.files.markdown),
-          currentText: rawDraft.toString('utf8'),
-          currentHash: sha256Hex(rawDraft),
-          previousText: src.raw,
-        });
-        if (rec !== undefined) reviewOptions.reconciledRuns.add(reconcileKey);
+        const files = await draftFiles(runDir, target.id);
+        if (await exists(files.markdown)) {
+          await serialized(async () => {
+            if (reviewOptions.reconciledRuns.has(reconcileKey)) return;
+            if (!(await exists(files.markdown))) return;
+            if (!inside(runDir, await fs.realpath(files.markdown))) throw new Error('Draft path outside run');
+            const [rawDraft, latestSrc] = await Promise.all([fs.readFile(files.markdown), readSource(target)]);
+            const rec = storeBridge.reconcileEditLog({
+              ...editMeta(),
+              durableRef: durableRefFor(files.markdown),
+              currentText: rawDraft.toString('utf8'),
+              currentHash: sha256Hex(rawDraft),
+              previousText: latestSrc.raw,
+            });
+            if (rec !== undefined) reviewOptions.reconciledRuns.add(reconcileKey);
+          });
+        }
       }
     }
+    const draft = await currentDraft(runDir, target);
+    const src = await readSource(target);
     const reopenable = draft.finished && Boolean(reviewOptions.plainRoot && target.origin) && await isLatestVersion(runDir);
     const plainDraft = reviewOptions.plainRoot && target.origin ? { slug: slugFor(target.origin), origin: target.origin, filename: path.posix.basename(target.origin), folder: path.posix.dirname(target.origin) === '.' ? '' : path.posix.dirname(target.origin) } : null;
     // In a GitHub range: an unfinished text may be given a commit message, and a finished one says what has not been sent.
@@ -514,6 +522,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     if (!await validateState(body.state) || typeof body.baseRevision !== 'string' || (body.suggestions !== undefined && !validateSuggestions(body.suggestions)) || (body.front !== undefined && typeof body.front !== 'string') || (body.baseFrontRevision !== undefined && typeof body.baseFrontRevision !== 'string')) return response(res, 400, { error: 'Invalid state' });
     const frontUpdate = body.front !== undefined ? { front: body.front, baseFrontRevision: body.baseFrontRevision } : undefined;
     const onSaved = storeBridge ? ({ files, beforeFront, beforeBody, afterFront, afterBody, frontChanged, bodyChanged }) => {
+      if (!frontChanged && !bodyChanged) return;
       const beforeText = beforeFront + beforeBody;
       const afterText = afterFront + afterBody;
       const kind = frontChanged && !bodyChanged ? 'frontmatter' : 'save';

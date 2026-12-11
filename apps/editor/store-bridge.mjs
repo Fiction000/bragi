@@ -65,6 +65,9 @@ function sourceKindOf(scope) {
  * Every write-side call (`recordEdit`, `reconcileEditLog`) catches SQLite/busy errors and warns
  * instead of throwing, so durable Markdown writes are never rolled back.
  */
+/** Short default busy timeout so synchronous SQLite writes never stall HTTP handlers for seconds; edits stay durable in files. */
+export const DEFAULT_BRIDGE_BUSY_TIMEOUT_MS = 250;
+
 export function createStoreBridge({
   vaultRoot,
   dialectProfile = null,
@@ -72,7 +75,7 @@ export function createStoreBridge({
   storeDir = undefined,
   env = process.env,
   home = undefined,
-  busyTimeoutMs = undefined,
+  busyTimeoutMs = DEFAULT_BRIDGE_BUSY_TIMEOUT_MS,
   onWarning = (label, error) => console.warn(`store-bridge(${label}): ${error?.message ?? error}`),
 }) {
   if (!vaultRoot) throw new Error('createStoreBridge requires vaultRoot');
@@ -96,7 +99,7 @@ export function createStoreBridge({
       stateDir,
       workspaceKey,
       workspaceMeta: { root_display: path.basename(rootReal), last_root: rootReal },
-      ...(busyTimeoutMs !== undefined ? { busyTimeoutMs } : {}),
+      busyTimeoutMs,
     });
     try {
       resolvedProfile = dialectProfile ?? (scope?.kind === 'obsidian' ? 'obsidian' : detectDialectProfile(rootReal));

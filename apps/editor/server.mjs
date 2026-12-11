@@ -387,7 +387,7 @@ async function saveAsset(runDir, target, body) {
   throw new Error('Could not name the image');
 }
 
-async function writeStashFile(dir, runDir, prefix, content, notes = null) {
+async function writeStashFile(dir, runDir, prefix, content, notes = null, suggestions = null) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   let markdownFile = `${prefix}-${stamp}.md`;
   while (await exists(path.join(dir, markdownFile))) {
@@ -401,6 +401,12 @@ async function writeStashFile(dir, runDir, prefix, content, notes = null) {
     const notesFull = path.join(dir, notesFile);
     await atomicWrite(notesFull, JSON.stringify(notes, null, 2) + '\n');
     paths.push(path.relative(runDir, notesFull).split(path.sep).join('/'));
+  }
+  if (Array.isArray(suggestions) && suggestions.length > 0) {
+    const suggestionsFile = markdownFile.replace(/\.md$/, '.suggestions.json');
+    const suggestionsFull = path.join(dir, suggestionsFile);
+    await atomicWrite(suggestionsFull, JSON.stringify(suggestions, null, 2) + '\n');
+    paths.push(path.relative(runDir, suggestionsFull).split(path.sep).join('/'));
   }
   return paths;
 }
@@ -595,7 +601,10 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       if (draft.finished) return response(res, 409, { error: 'Already finished' });
       if (body.baseRevision !== draft.revision) return response(res, 409, { error: 'Draft revision changed', revision: draft.revision });
       const live = await readLiveOrigin(reviewOptions.plainRoot, target.origin, reviewOptions.scope);
-      if (!live.exists || live.hash !== body.expectedExternalHash) {
+      if (!live.exists) {
+        return response(res, 409, { error: 'origin file was deleted; fork or save a new copy instead', currentHash: null });
+      }
+      if (live.hash !== body.expectedExternalHash) {
         return response(res, 409, { error: 'External file changed', currentHash: live.hash });
       }
       if (live.hash === target.originSha256) {
@@ -607,16 +616,16 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       let nextRevision = draft.revision;
 
       if (resolution === 'adopt_external') {
-        stashPaths.push(...await writeStashFile(files.dir, runDir, 'nat-final.conflict', authorFull, draft.state.notes));
+        stashPaths.push(...await writeStashFile(files.dir, runDir, 'nat-final.conflict', authorFull, draft.state.notes, draft.suggestions));
         await atomicWrite(path.join(runDir, 'source.md'), live.bytes);
-        const nextTitle = titleFor(target.origin, live.text);
-        await updateRunOrigin(runDir, target.id, body.expectedExternalHash, nextTitle);
-        target.originSha256 = body.expectedExternalHash;
-        target.title = nextTitle;
         const extSplit = splitFront(live.text);
         const nextState = { markdown: extSplit.body, notes: [] };
         await writeState(files, nextState, extSplit.front, []);
         nextRevision = revisionFor(nextState, []);
+        const nextTitle = titleFor(target.origin, live.text);
+        await updateRunOrigin(runDir, target.id, body.expectedExternalHash, nextTitle);
+        target.originSha256 = body.expectedExternalHash;
+        target.title = nextTitle;
         reviewOptions.invalidateRun?.();
         storeBridge?.recordEdit({
           ...editMeta(),
@@ -631,6 +640,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
           await writeState(files, draft.state, draft.front, draft.suggestions);
           nextRevision = revisionFor(draft.state, draft.suggestions);
         }
+        await atomicWrite(path.join(runDir, 'source.md'), live.bytes);
         await updateRunOrigin(runDir, target.id, body.expectedExternalHash);
         target.originSha256 = body.expectedExternalHash;
         reviewOptions.invalidateRun?.();
@@ -644,6 +654,7 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       } else {
         stashPaths.push(...await writeStashFile(files.dir, runDir, 'nat-final.conflict', authorFull, draft.state.notes));
         stashPaths.push(...await writeStashFile(files.dir, runDir, 'nat-final.external', live.bytes));
+        await atomicWrite(path.join(runDir, 'source.md'), live.bytes);
         const mergedSplit = splitFront(body.mergedMarkdown);
         const nextState = { markdown: mergedSplit.body, notes: draft.state.notes };
         await writeState(files, nextState, mergedSplit.front, draft.suggestions);

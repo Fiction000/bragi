@@ -7,7 +7,7 @@ import path from 'node:path';
 import { isAlias, isMap, isPair, isScalar, isSeq, parseDocument } from 'yaml';
 
 const FRONT = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n)+/;
-const FRONT_HEAD = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
+const FRONT_HEAD = /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 // A key starts with a letter, digit or underscore, so it can never begin a list item or a `---` line.
 const SAFE_KEY = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
 export const safeKey = key => typeof key === 'string' && SAFE_KEY.test(key) && key !== '__proto__';

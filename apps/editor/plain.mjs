@@ -238,9 +238,23 @@ export async function writeBack(rootInput, runDir, contents, options = {}) {
     backupDir: stageBackupDir,
     ...(typeof options.onBeforeRename === 'function' ? { onBeforeRename: options.onBeforeRename } : {}),
   });
+  let result;
   try {
-    const result = await adapter.write_atomic(target.origin, finalBytes, target.originSha256, { backup: true, actor: 'author' });
-    if (result.backup_ref) {
+    result = await adapter.write_atomic(target.origin, finalBytes, target.originSha256, { backup: true, actor: 'author' });
+  } catch (error) {
+    if (!externalBackupDir) await fs.rmdir(stageBackupDir).catch(() => {});
+    if (error instanceof SourceError) {
+      if (error.code === 'STALE_BASE_HASH') return { written: false, reason: 'changed' };
+      if (error.code === 'NOT_FOUND') return { written: false, reason: 'missing' };
+      if (error.code === 'DIALECT_VIOLATION') return { written: false, reason: 'dialect_violation', message: error.message, code: error.code };
+      if (error.code === 'ENCODING_CHANGED') return { written: false, reason: 'encoding_changed', message: error.message, code: error.code };
+      return { written: false, reason: error.message, code: error.code };
+    }
+    throw error;
+  }
+  let backupWarning = null;
+  if (result.backup_ref) {
+    try {
       const backups = path.join(root, STATE_DIR, 'backups');
       await fs.mkdir(backups, { recursive: true });
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -251,25 +265,35 @@ export async function writeBack(rootInput, runDir, contents, options = {}) {
       if (externalBackupDir) {
         await atomicWrite(backupFile, await fs.readFile(result.backup_ref));
       } else {
-        const generationName = path.relative(stageBackupDir, result.backup_ref).split(path.sep)[0];
-        const generationDir = path.join(stageBackupDir, generationName);
+        const stageRoot = path.resolve(stageBackupDir);
+        const rel = path.relative(stageRoot, result.backup_ref);
+        const generationName = rel.split(path.sep)[0];
+        const generationDir = path.resolve(stageRoot, generationName);
+        if (
+          rel.startsWith('..')
+          || path.isAbsolute(rel)
+          || !generationName
+          || generationName === '.'
+          || generationName === '..'
+          || generationDir === stageRoot
+          || !inside(stageRoot, generationDir)
+        ) {
+          throw new Error('Refusing to remove backup directory outside staging root');
+        }
         await fs.rename(result.backup_ref, backupFile);
         await fs.rm(generationDir, { recursive: true, force: true }).catch(() => {});
       }
+    } catch (backupError) {
+      backupWarning = backupError?.message ?? String(backupError);
+    } finally {
+      if (!externalBackupDir) await fs.rmdir(stageBackupDir).catch(() => {});
     }
-    return { written: true, path: target.origin };
-  } catch (error) {
-    if (error instanceof SourceError) {
-      if (error.code === 'STALE_BASE_HASH') return { written: false, reason: 'changed' };
-      if (error.code === 'NOT_FOUND') return { written: false, reason: 'missing' };
-      if (error.code === 'DIALECT_VIOLATION') return { written: false, reason: 'dialect_violation', message: error.message, code: error.code };
-      if (error.code === 'ENCODING_CHANGED') return { written: false, reason: 'encoding_changed', message: error.message, code: error.code };
-      return { written: false, reason: error.message, code: error.code };
-    }
-    throw error;
-  } finally {
-    if (!externalBackupDir) await fs.rmdir(stageBackupDir).catch(() => {});
+  } else if (!externalBackupDir) {
+    await fs.rmdir(stageBackupDir).catch(() => {});
   }
+  return backupWarning
+    ? { written: true, path: target.origin, backupWarning }
+    : { written: true, path: target.origin };
 }
 
 // --- Draft lifecycle operations (plain workspaces only; never deletes user files) ---

@@ -9,7 +9,9 @@ import { getUserEditsSince, loadSqlite, openStore, sha256Hex, workspaceKeyFor } 
 import { createEditorServer } from '../server.mjs';
 import { slugFor, syncWorkspace, writeBack } from '../plain.mjs';
 import { splitFrontmatter } from '../frontmatter.mjs';
+import * as storeBridgeModule from '../store-bridge.mjs';
 import { createStoreBridge, resolveStoreDir } from '../store-bridge.mjs';
+import { extractFrontmatterTitle } from '../frontmatter.mjs';
 
 const runKey = rel => Buffer.from(rel, 'utf8').toString('base64url');
 const sha256 = data => createHash('sha256').update(data).digest('hex');
@@ -433,4 +435,117 @@ test('conflict endpoints enforce desktop cookie and Origin protection, refuse no
     await new Promise(resolve => cmsServer.close(resolve));
     await rm(cmsTmp, { recursive: true, force: true });
   }
+});
+
+test('writeBack still reports written:true with backupWarning when backup transfer fails after write_atomic succeeds', async () => {
+  const { tmp, root } = await workspace({ 'post.md': '# T\n\nOriginal.\n' });
+  try {
+    await syncWorkspace(root);
+    const runDir = path.join(root, '.bragi', 'runs', slugFor('post.md'), 'v1');
+    // Block .bragi/backups with a regular file so mkdir/rename fails AFTER write_atomic has replaced post.md.
+    await writeFile(path.join(root, '.bragi', 'backups'), 'blocking-file');
+    const res = await writeBack(root, runDir, '# T\n\nUpdated.\n', { dialectProfile: 'plain' });
+    assert.equal(res.written, true, 'origin was already replaced, must not report written:false');
+    assert.equal(res.path, 'post.md');
+    assert.equal(typeof res.backupWarning, 'string');
+    assert.ok(res.backupWarning.length > 0);
+    assert.equal(await readFile(path.join(root, 'post.md'), 'utf8'), '# T\n\nUpdated.\n');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('resolve-conflict stashes draft.suggestions on adopt_external, keeps source.md synced with originSha256 on keep_author/manual, invalidates keyed cache, and returns clear 409 on deleted origin', async () => {
+  const baseText = '# Base Title\n\nIntro.\n\nOriginal ending.\n';
+  const authorText = '# Base Title\n\nIntro.\n\nAuthor ending.\n';
+  const ext1Text = '# External Title\n\nIntro.\n\nExternal 1 ending.\n';
+  const ext2Text = '# External Title\n\nIntro.\n\nExternal 2 ending.\n';
+  const mergedText = '# Base Title\n\nIntro.\n\nMerged ending.\n';
+  const suggestions = [{ id: 'sug-1', quote: 'Author ending.', replacement: 'Polished ending.', status: 'pending' }];
+
+  const { tmp, root, storeDir } = await workspace({
+    'adopt.md': baseText,
+    'keep.md': baseText,
+    'manual.md': baseText,
+    'gone.md': baseText,
+  });
+  const { api, json, close } = await serve(root, { storeDir });
+  try {
+    await api('/api/dashboard');
+
+    // 1) adopt_external must stash draft.suggestions alongside author markdown and reload updated target.title from disk.
+    const adoptBase = `/r/${runKey(`${slugFor('adopt.md')}/v1`)}`;
+    const adoptDraft = await (await api(`${adoptBase}/api/drafts/text`)).json();
+    const putAdopt = await json(`${adoptBase}/api/drafts/text`, 'PUT', {
+      state: { markdown: authorText, notes: [] },
+      suggestions,
+      baseRevision: adoptDraft.revision,
+    });
+    assert.equal(putAdopt.status, 200);
+    const adoptRev = (await putAdopt.json()).revision;
+    await writeFile(path.join(root, 'adopt.md'), ext1Text);
+    const adoptRes = await json(`${adoptBase}/api/drafts/text/resolve-conflict`, 'POST', {
+      resolution: 'adopt_external',
+      baseRevision: adoptRev,
+      expectedExternalHash: sha256(ext1Text),
+    });
+    assert.equal(adoptRes.status, 200);
+    const adoptEditorDir = path.join(root, '.bragi', 'runs', slugFor('adopt.md'), 'v1', '05_final', 'editor', 'text');
+    const sugStash = (await readdir(adoptEditorDir)).find(f => /^nat-final\.conflict-.*\.suggestions\.json$/.test(f));
+    assert.ok(sugStash, 'adopt_external must stash non-empty draft.suggestions');
+    assert.deepEqual(JSON.parse(await readFile(path.join(adoptEditorDir, sugStash), 'utf8')), suggestions);
+    // Subsequent GET (without calling /api/dashboard) must observe invalidated keyed cache with updated title.
+    const reloaded = await (await api(`${adoptBase}/api/drafts/text`)).json();
+    assert.equal(reloaded.target.title, 'External Title');
+
+    // 2) keep_author and manual must advance source.md to ext1Text so sha256(source.md) === originSha256 and next conflict baseText is ext1Text.
+    for (const [rel, resolution] of [['keep.md', 'keep_author'], ['manual.md', 'manual']]) {
+      const base = `/r/${runKey(`${slugFor(rel)}/v1`)}`;
+      const draft = await (await api(`${base}/api/drafts/text`)).json();
+      const { revision } = await (await json(`${base}/api/drafts/text`, 'PUT', { state: { markdown: authorText, notes: [] }, baseRevision: draft.revision })).json();
+      await writeFile(path.join(root, rel), ext1Text);
+      const res = await json(`${base}/api/drafts/text/resolve-conflict`, 'POST', {
+        resolution,
+        baseRevision: revision,
+        expectedExternalHash: sha256(ext1Text),
+        ...(resolution === 'manual' ? { mergedMarkdown: mergedText } : {}),
+      });
+      assert.equal(res.status, 200, rel);
+      const runDir = path.join(root, '.bragi', 'runs', slugFor(rel), 'v1');
+      const sourceBytes = await readFile(path.join(runDir, 'source.md'));
+      const targets = JSON.parse(await readFile(path.join(runDir, 'editor-targets.json'), 'utf8'));
+      assert.equal(sha256(sourceBytes), sha256(ext1Text), `${rel}: source.md hash must equal expectedExternalHash`);
+      assert.equal(targets.targets[0].originSha256, sha256(sourceBytes), `${rel}: originSha256 must match source.md`);
+
+      // Second external edit: GET /conflict must report baseText === ext1Text.
+      await writeFile(path.join(root, rel), ext2Text);
+      const conf2 = await (await api(`${base}/api/drafts/text/conflict`)).json();
+      assert.equal(conf2.conflicted, true, rel);
+      assert.equal(conf2.baseText, ext1Text, `${rel}: second conflict baseText must be the first external version`);
+      assert.equal(conf2.externalText, ext2Text, rel);
+    }
+
+    // 3) Deleted origin returns 409 with clear message naming deletion/fork guidance.
+    const goneBase = `/r/${runKey(`${slugFor('gone.md')}/v1`)}`;
+    const goneDraft = await (await api(`${goneBase}/api/drafts/text`)).json();
+    await rm(path.join(root, 'gone.md'));
+    const goneRes = await json(`${goneBase}/api/drafts/text/resolve-conflict`, 'POST', {
+      resolution: 'keep_author',
+      baseRevision: goneDraft.revision,
+      expectedExternalHash: sha256(baseText),
+    });
+    assert.equal(goneRes.status, 409);
+    const goneBody = await goneRes.json();
+    assert.match(goneBody.error, /deleted/i);
+    assert.equal(goneBody.currentHash, null);
+  } finally {
+    await close();
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('BOM frontmatter title extraction and store-bridge short default busyTimeoutMs', () => {
+  const bomText = '\uFEFF---\ntitle: "BOM タイトル"\n---\n\n本文\n';
+  assert.deepEqual(extractFrontmatterTitle(bomText), { title: 'BOM タイトル', body: '\n本文\n' });
+  assert.equal(storeBridgeModule.DEFAULT_BRIDGE_BUSY_TIMEOUT_MS, 250);
 });

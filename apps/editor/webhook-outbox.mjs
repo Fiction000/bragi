@@ -255,7 +255,7 @@ export async function importLegacyOutboxes({ root, bridge }) {
     let record;
     // A file that no longer reads is left as it is; the others are still taken.
     try { record = JSON.parse(await fs.readFile(file, 'utf8')); } catch { continue; }
-    const event = record.event;
+    const event = record?.event;
     const final = event?.revision?.sha256;
     if (event?.event_type !== 'bragi.editor.finished' || !/^[0-9a-f]{64}$/.test(final ?? '')) continue;
     const slug = typeof event.article?.slug === 'string' ? event.article.slug : undefined;
@@ -278,7 +278,8 @@ export async function importLegacyOutboxes({ root, bridge }) {
  * are recorded as retries) and waits for the batch, before its store is closed; `close()` also stops the timer.
  */
 export function createOutboxWorker({ storeNow, resolver, fetchImpl = fetch, intervalMs = 15_000, onWarning = error => console.warn(`outbox: ${error?.message ?? error}`) }) {
-  // `interrupting`: abort() until a new controller. Checked just before sending, so no batch uses an aborted signal.
+  // `interrupting`: abort() until a new controller. No batch starts meanwhile, and one already started checks it just
+  // before sending, so none uses an aborted signal or outlives interrupt().
   let stopped = false, interrupting = false, running = null, again = false, controller = new AbortController();
   const fetchWith = (url, init = {}) => fetchImpl(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal });
   const pass = async () => {
@@ -292,9 +293,9 @@ export function createOutboxWorker({ storeNow, resolver, fetchImpl = fetch, inte
     } while (again && !stopped);
   };
   const kick = () => {
-    if (stopped) return Promise.resolve();
+    if (stopped || interrupting) return running ?? Promise.resolve();
     if (running) { again = true; return running; }
-    running = pass().catch(error => onWarning(error)).finally(() => { running = null; if (again && !stopped) void kick(); });
+    running = pass().catch(error => onWarning(error)).finally(() => { running = null; if (again && !stopped && !interrupting) void kick(); });
     return running;
   };
   const timer = setInterval(kick, intervalMs);
@@ -304,7 +305,7 @@ export function createOutboxWorker({ storeNow, resolver, fetchImpl = fetch, inte
     async interrupt() {
       interrupting = true; again = false;
       controller.abort();
-      try { await running; } finally { if (!stopped) controller = new AbortController(); interrupting = false; }
+      try { while (running) await running; } finally { if (!stopped) controller = new AbortController(); interrupting = false; }
     },
     async close() { stopped = true; clearInterval(timer); controller.abort(); await running; },
   };

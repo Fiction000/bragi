@@ -44,7 +44,15 @@ const pendingFile = async (drafts, slug, hash) => {
 
 test('interrupt() mid-batch with kicks waiting: nothing is sent with the aborted signal; the next kick uses a fresh one', async t => {
   const { bridge } = await bridgeIn(t);
-  const resolver = createSecretResolver({ secrets: { get: async () => null }, envUrl: 'http://127.0.0.1:9/hooks', envSigning: 'signing-for-the-test-1' });
+  const base = createSecretResolver({ secrets: { get: async () => null }, envUrl: 'http://127.0.0.1:9/hooks', envSigning: 'signing-for-the-test-1' });
+  // The hosts lookup takes a while. One made after interrupt() began kicks again inside that wait (the gate's window).
+  let reads = 0, interrupted = false, worker;
+  const resolver = { resolveSecret: base.resolveSecret, read: async ref => {
+    reads++;
+    if (interrupted) { interrupted = false; void worker.kick(); }
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return base.read(ref);
+  } };
   const calls = [];
   const fetchImpl = (url, init) => {
     calls.push({ aborted: init.signal.aborted, body: JSON.parse(init.body) });
@@ -52,7 +60,7 @@ test('interrupt() mid-batch with kicks waiting: nothing is sent with the aborted
     // The first hangs until aborted.
     return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
   };
-  const worker = createOutboxWorker({ storeNow: () => bridge.store(), resolver, fetchImpl, intervalMs: 3_600_000, onWarning: () => {} });
+  worker = createOutboxWorker({ storeNow: () => bridge.store(), resolver, fetchImpl, intervalMs: 3_600_000, onWarning: () => {} });
   t.after(() => worker.close());
   finalized(bridge, 'first', 'a'.repeat(64));
   void worker.kick();
@@ -61,16 +69,27 @@ test('interrupt() mid-batch with kicks waiting: nothing is sent with the aborted
   finalized(bridge, 'second', 'c'.repeat(64));
   void worker.kick();
   const stopping = worker.interrupt();
+  interrupted = true;
   // And a kick while interrupt() waits (the 15 s timer, say).
   void worker.kick();
   await stopping;
-  assert.deepEqual(calls.map(c => c.aborted), [false], 'no batch started with the aborted signal');
+  // Long enough for a batch begun in the window to have sent (on 4d89747 it sends to the store being closed).
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.deepEqual(calls.map(c => c.aborted), [false], 'nothing is sent with the aborted signal or after interrupt()');
+  assert.equal(reads, 1, 'no batch starts while interrupting');
   const statuses = () => Object.fromEntries(bridge.store().db.prepare('SELECT status, COUNT(*) AS n FROM state.webhook_outbox GROUP BY status').all().map(r => [r.status, Number(r.n)]));
   assert.deepEqual(statuses(), { pending: 1, retry: 1 }, 'the second event is still waiting, not failed');
   await worker.kick();
   assert.deepEqual(calls.map(c => c.aborted), [false, false]);
   assert.equal(calls[1].body.data.final_hash, 'c'.repeat(64));
   assert.deepEqual(statuses(), { retry: 1, sent: 1 });
+  // An interrupt while a batch is still looking up its hosts: that batch sends nothing.
+  finalized(bridge, 'third', 'd'.repeat(64));
+  void worker.kick();
+  await worker.interrupt();
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(calls.length, 2);
+  assert.deepEqual(statuses(), { pending: 1, retry: 1, sent: 1 });
 });
 
 test('a URL or signing secret that grows past 300 characters once packed is refused (400) and nothing is written', async t => {
@@ -91,7 +110,7 @@ test('a URL or signing secret that grows past 300 characters once packed is refu
   for (const [, value] of written) assert.match(value, /^[A-Za-z0-9_-]{20,300}$/);
 });
 
-test('a finished-event.json that no longer reads is left as it is; the files after it are still taken', async t => {
+for (const bad of ['{broken', 'null']) test(`a finished-event.json that no longer reads (${bad}) is left as it is; the rest are taken`, async t => {
   const { drafts, bridge } = await bridgeIn(t);
   const files = { a: await pendingFile(drafts, 'kiji-a', 'a'.repeat(64)), b: await pendingFile(drafts, 'kiji-b', 'b'.repeat(64)), c: await pendingFile(drafts, 'kiji-c', 'c'.repeat(64)) };
   // Listed while whole; taking the first breaks another before it is read.
@@ -99,13 +118,13 @@ test('a finished-event.json that no longer reads is left as it is; the files aft
   const wrapped = {
     store: () => bridge.store(),
     enqueueDocEvent: args => {
-      if (!broken) { broken = Object.keys(files).find(k => `kiji-${k}` !== args.slug); writeFileSync(files[broken], '{broken'); }
+      if (!broken) { broken = Object.keys(files).find(k => `kiji-${k}` !== args.slug); writeFileSync(files[broken], bad); }
       return bridge.enqueueDocEvent(args);
     },
   };
   const taken = await importLegacyOutboxes({ root: drafts, bridge: wrapped });
   assert.equal(taken, 2);
-  assert.equal(await readFile(files[broken], 'utf8'), '{broken');
+  assert.equal(await readFile(files[broken], 'utf8'), bad);
   for (const [key, file] of Object.entries(files)) if (key !== broken) assert.equal(JSON.parse(await readFile(file, 'utf8')).status, 'imported');
 });
 

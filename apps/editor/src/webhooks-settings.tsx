@@ -17,9 +17,11 @@ type Webhooks = { endpoints: Endpoint[]; outbox: Outbox };
 export function HttpMcpSection() {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; clearTimeout(timer.current); }, []);
   const onCopy = async () => {
     const ok = await copyTextToClipboard(SNIPPET);
+    if (!mounted.current) return;
     clearTimeout(timer.current);
     setCopy(ok ? 'copied' : 'failed');
     timer.current = setTimeout(() => setCopy('idle'), 2500);
@@ -50,7 +52,7 @@ export function WebhooksSection({ Row }: { Row: (p: { id: string; title: string;
   const [form, setForm] = useState({ name: 'orca', url: '', signingSecret: '', allowHttpsHost: false, eventTypes: ['review.requested'] as string[] });
   useEffect(() => {
     let live = true;
-    fetch('/api/webhooks').then(async r => { if (!live) return; if (r.status === 404) setAbsent(true); else if (r.ok) setData(await r.json()); }).catch(() => {});
+    fetch('/api/webhooks').then(async r => { if (!live) return; if (r.status === 404) setAbsent(true); else if (r.ok) { const answer = await r.json(); if (live) setData(answer); } }).catch(() => {});
     return () => { live = false; };
   }, []);
   if (absent || !data) return null;

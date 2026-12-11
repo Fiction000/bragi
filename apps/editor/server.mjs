@@ -1048,13 +1048,15 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const reconciledRuns = new Set();
   // Each bridge stops its SyncEngine (watcher and running step) before its store closes; close() waits for all of them.
   // workspaceEpoch moves with every close: a request that waited across one answers 503 rather than mix two places.
-  let bridgesClosed = Promise.resolve(), closingNow = 0, workspaceEpoch = 0;
+  let bridgesClosed = Promise.resolve(), closingNow = 0, workspaceEpoch = 0, startupImport = null;
   const closeStoreBridges = () => {
     workspaceEpoch++;
     for (const index of runIndexes.values()) index.close();
     runIndexes.clear();
     // A delivery in flight writes its outcome to this store: it is stopped (and recorded as a retry) before the store closes.
-    const closing = [...storeBridges.values()].map(bridge => (outbox ? outbox.interrupt() : Promise.resolve()).then(() => bridge.close()));
+    // The startup import of finished-event.json files writes to it too: it ends first.
+    const importing = startupImport?.catch(() => {});
+    const closing = [...storeBridges.values()].map(bridge => Promise.all([importing, outbox?.interrupt()]).then(() => bridge.close()));
     storeBridges.clear();
     reconciledRuns.clear();
     // Settled, not all: one store that fails to close must not keep every later open waiting on a rejection.
@@ -1657,7 +1659,10 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     if (!store) return;
     if (webhookEnabled) ensureLegacyEnvEndpoint(store);
     const outboxRoot = draftsRoot ?? runDir;
-    if (outboxRoot) await importLegacyOutboxes({ root: outboxRoot, bridge });
+    if (outboxRoot) {
+      startupImport = importLegacyOutboxes({ root: outboxRoot, bridge });
+      try { await startupImport; } finally { startupImport = null; }
+    }
     await outbox.kick();
   })().catch(error => console.warn(`outbox: ${error.message}`)) : Promise.resolve();
   return server;

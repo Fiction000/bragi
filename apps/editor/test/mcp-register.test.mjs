@@ -415,19 +415,26 @@ for (const client of CLIENTS) {
         assert.ok(done.path.startsWith(home), done.path);
         const entry = (await json(done.path)).mcpServers.bragi;
         assert.deepEqual(Object.keys(entry.env), ['BRAGI_CONFIG']);
-        // Runs are made when an article is first opened: list_drafts shows the one the writer opened.
-        // TODO(T2-C): list_drafts/get_context become read-only and index-backed, listing never-opened files too; then drop this open.
-        const opened = (await (await fetch(`${origin}/api/dashboard`)).json()).drafts[0];
-        assert.equal((await fetch(`${origin}/r/${opened.editorRuns[0].key}/api/drafts/text`)).status, 200);
+        // Nobody opened the article: list_drafts and get_context read it from the index and make no run for it.
+        const listed = (await (await fetch(`${origin}/api/dashboard`)).json()).drafts[0];
+        const runs = path.join(home, 'notes', '.bragi', 'runs');
+        const runsNow = async () => (await readdir(runs).catch(() => [])).filter(n => !n.startsWith('.'));
+        assert.deepEqual(await runsNow(), []);
         // Started from exactly what was written, with nothing of this process's Bragi settings in the environment.
         const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('BRAGI_')));
         const first = await callMcp(entry, [['tools/list', {}], ['tools/call', { name: 'list_drafts', arguments: {} }]], { baseEnv: { ...baseEnv, HOME: home, USERPROFILE: home, APPDATA: env.APPDATA } });
         // The editor indexed the folder on start, so the store exists and the agent tools are offered beside the six.
         assert.deepEqual(first.results[0].tools.map(t => t.name).sort(), ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'get_user_edits_since', 'list_docs', 'list_drafts', 'propose_decision', 'propose_decision_v2', 'propose_patch', 'read_doc_ast', 'record_review_result']);
         const slug = /"slug": "([^"]+)"/.exec(first.results[1].content[0].text)[1];
+        assert.equal(slug, listed.slug, 'the same name the list gives the file');
         const { results: [context] } = await callMcp(entry, [['tools/call', { name: 'get_context', arguments: { slug } }]], { baseEnv: { ...baseEnv, HOME: home, USERPROFILE: home, APPDATA: env.APPDATA } });
         assert.ok(!context.isError, context.content[0].text);
         assert.match(context.content[0].text, /SMOKE-DECISION/);
+        assert.deepEqual(await runsNow(), [], 'reading through MCP wrote nothing under .bragi/runs');
+        // Once opened, the file is listed once, from its run.
+        assert.equal((await fetch(`${origin}/r/${listed.editorRuns[0].key}/api/drafts/text`)).status, 200);
+        const again = await callMcp(entry, [['tools/call', { name: 'list_drafts', arguments: {} }]], { baseEnv: { ...baseEnv, HOME: home, USERPROFILE: home, APPDATA: env.APPDATA } });
+        assert.deepEqual([...again.results[0].content[0].text.matchAll(/"slug": "([^"]+)"/g)].map(m => m[1]), [slug]);
       });
     });
   });

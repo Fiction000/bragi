@@ -1,4 +1,5 @@
 // The three reads shared by the CLI (bragi) and the MCP server. Read-only.
+import path from 'node:path';
 import { loadLedger } from './ledger.ts';
 import { examplesDirFor, loadExamples } from './examples.ts';
 import { defaultDraftsRoot, defaultLedgerDir, defaultTaskNotesDir, today } from './config.ts';
@@ -22,10 +23,30 @@ export type ServiceOptions = {
   prRepos?: string[];
   /** null: do not ask GitHub (PRs show as state unknown). */
   github?: GithubClient | null;
+  /**
+   * A plain folder's files that have no run yet (never opened in the editor), read from the workspace index. Read-only:
+   * nothing is written under the drafts folder; a file opened later shows from its run instead.
+   */
+  unopened?: () => Promise<UnopenedDoc[]>;
 };
 
-const scan = (o: ServiceOptions) =>
-  scanDrafts(o.draftsRoot ?? defaultDraftsRoot(), { github: o.github ?? null, prRepos: o.prRepos ?? [], taskNotesDir: o.taskNotesDir === undefined ? defaultTaskNotesDir() : o.taskNotesDir, indexFile: o.draftsIndex });
+export type UnopenedDoc = { slug: string; title: string; folder: string; placeholders: string[]; updatedMs: number };
+
+/** The row a never-opened file stands as: the author's turn, writing, nothing decided yet. */
+const unopenedDraft = (u: UnopenedDoc, draftsRoot: string): Draft => ({
+  slug: u.slug, title: u.title, medium: 'article', path: path.join(draftsRoot, u.slug), stage: 'writing', stageLabel: '', waitingOn: 'author',
+  openDecisions: u.placeholders.length, placeholders: u.placeholders, due: null, dueFrom: null, source: 'folder', prs: [], editorRuns: [],
+  overridden: false, archived: false, reasons: [], warnings: [], folder: u.folder, ...(u.updatedMs > 0 ? { updatedAt: new Date(u.updatedMs).toISOString() } : {}),
+});
+
+const scan = async (o: ServiceOptions) => {
+  const s = await scanDrafts(o.draftsRoot ?? defaultDraftsRoot(), { github: o.github ?? null, prRepos: o.prRepos ?? [], taskNotesDir: o.taskNotesDir === undefined ? defaultTaskNotesDir() : o.taskNotesDir, indexFile: o.draftsIndex });
+  if (!o.unopened) return s;
+  // A run, once made, speaks for its file; the index adds only the files nobody has opened yet.
+  const seen = new Set(s.drafts.map((d) => d.slug));
+  const more = (await o.unopened()).filter((u) => !seen.has(u.slug)).sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  return more.length ? { ...s, drafts: [...s.drafts, ...more.map((u) => unopenedDraft(u, s.root))] } : s;
+};
 
 export async function listDrafts(o: ServiceOptions = {}) {
   const s = await scan(o);

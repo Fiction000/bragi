@@ -47,6 +47,8 @@ export function createRunIndex({ bridge, root, draftsRoot, list = listScoped }) 
       const ids = [...changed];
       changed.clear();
       for (const rel of bridge.pathsOf(ids)) {
+        // A pass that outlives its index (a move, a close) writes no further run.
+        if (closed) return;
         if (!(await hasRun(path.join(runsDir, slugFor(rel))))) continue;
         // Only a pass that wrote a version moves the revision (a run equal to its file, as after a save, stays put).
         if (await materialize(root, rel).catch(() => false)) revision++;
@@ -56,10 +58,10 @@ export function createRunIndex({ bridge, root, draftsRoot, list = listScoped }) 
   // finally() runs on a later turn, so `following` is always cleared after it is set.
   const follow = () => (following ??= pass().finally(() => { following = null; }));
 
-  function synthesized(rel, doc, file) {
-    const slug = slugFor(rel);
+  function synthesized(rel, slug, doc, file) {
     const title = doc?.title ?? path.posix.basename(rel).replace(/\.md$/i, '');
-    const placeholders = findPlaceholders((doc?.marks ?? []).join('\n'));
+    // The author comes with the list (one settings read), not from a read of the settings file per row.
+    const placeholders = doc?.marks?.length ? findPlaceholders(doc.marks.join('\n'), file.author) : [];
     return {
       slug, title, medium: 'article', path: path.join(file.runsReal, slug), stage: 'writing', stageLabel: '', waitingOn: 'author',
       openDecisions: placeholders.length, placeholders, due: null, dueFrom: null, source: 'folder', prs: [],
@@ -101,10 +103,11 @@ export function createRunIndex({ bridge, root, draftsRoot, list = listScoped }) 
       const scan = await scanDrafts(draftsRoot, scanOptions);
       const bySlug = new Map(plainDrafts(scan.drafts).map(d => [d.slug, d]));
       const docs = new Map(bridge.indexedDocs().map(d => [d.rel, d]));
-      const file = { runsReal: scan.root };
-      const drafts = await Promise.all(listed.files.map(async rel => {
-        const slug = slugFor(rel), doc = docs.get(rel), dir = path.posix.dirname(rel);
-        const draft = bySlug.get(slug) ?? synthesized(rel, doc, file);
+      const file = { runsReal: scan.root, author: scan.author };
+      // The listing already holds each file's slug (a hash): it is not worked out again per list.
+      const drafts = await Promise.all([...listed.slugs].map(async ([slug, rel]) => {
+        const doc = docs.get(rel), dir = path.posix.dirname(rel);
+        const draft = bySlug.get(slug) ?? synthesized(rel, slug, doc, file);
         const fileMs = doc ? doc.updatedMs : await fs.stat(path.join(root, rel)).then(s => s.mtimeMs, () => 0);
         const editedMs = Math.max(0, ...draft.editorRuns.flatMap(r => r.targets.map(t => (Date.parse(t.editedAt ?? '') || 0))));
         const updatedMs = Math.max(fileMs, editedMs);

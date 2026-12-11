@@ -27,6 +27,7 @@ import { ACCOUNTS, brokerBackend, createSecretStore, desktopChannel, useSecrets 
 import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalEvidence, readJudgments, startDistill } from './judgments.mjs';
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
+import { compactRow } from './src/compact-rows.mjs';
 import { createGhGraphql, createLocalFsAdapter, decodeRunKey, detectDialectProfile, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff } from '@wle/core';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -1004,7 +1005,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     const closing = [...storeBridges.values()].map(bridge => bridge.close());
     storeBridges.clear();
     reconciledRuns.clear();
-    const all = Promise.all([bridgesClosed, ...closing]).then(() => {});
+    // Settled, not all: one store that fails to close must not keep every later open waiting on a rejection.
+    const all = Promise.allSettled([bridgesClosed, ...closing]).then(() => {});
     closingNow++;
     void all.finally(() => { closingNow--; });
     bridgesClosed = all;
@@ -1343,6 +1345,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             const body = { ...(await withScope(scan, range, listing, root, setup?.env ?? process.env, drafts)), signature };
             if (moved()) return response(res, 503, { error: 'The writing folder is changing' });
             keyed.clear();
+            // The page asks by header, so the address (and anything that matches on it) stays /api/dashboard.
+            if (url.searchParams.get('compact') === '1' || req.headers['x-bragi-rows'] === 'compact') body.drafts = body.drafts.map(compactRow);
             return response(res, 200, body);
           } catch (error) {
             if (moved()) return response(res, 503, { error: 'The writing folder is changing' });

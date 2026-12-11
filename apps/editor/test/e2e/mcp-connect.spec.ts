@@ -4,7 +4,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parse as parseToml } from 'smol-toml';
@@ -109,14 +109,15 @@ for (const lang of ['ja', 'en'] as const) {
       expect(cursorSaved.mcpServers.bragi.command).toBe(saved.mcpServers.bragi.command);
       expect(cursorSaved.mcpServers.bragi.args).toEqual(saved.mcpServers.bragi.args);
 
-      // Runs are made when an article is first opened: list_drafts shows the one the writer opened.
-      // TODO(T2-C): list_drafts/get_context become read-only and index-backed, listing never-opened files too; then drop this open.
-      const opened = (await (await page.request.get(`${origin}/api/dashboard`)).json()).drafts[0];
-      expect((await page.request.get(`${origin}/r/${opened.editorRuns[0].key}/api/drafts/text`)).status()).toBe(200);
+      // Nobody opened the article: list_drafts and get_context find it in the index and make no run for it.
+      const runs = path.join(home, 'notes', '.bragi', 'runs');
+      const runsNow = async () => (await readdir(runs).catch(() => [] as string[])).filter(n => !n.startsWith('.'));
+      expect((await page.request.get(`${origin}/api/dashboard`)).status()).toBe(200);
       const { results: [listed] } = await callMcp(saved.mcpServers.bragi, [['tools/call', { name: 'list_drafts', arguments: {} }]], { baseEnv: env });
       const slug = /"slug": "([^"]+)"/.exec(listed.content[0].text)![1];
       const { results: [context] } = await callMcp(saved.mcpServers.bragi, [['tools/call', { name: 'get_context', arguments: { slug } }]], { baseEnv: env });
       expect(context.content[0].text).toContain('E2E-DECISION');
+      expect(await runsNow()).toEqual([]);
 
       await page.getByText(d['connect.manual'], { exact: true }).click();
       expect(JSON.parse(await page.locator('.connect-manual pre').innerText()).mcpServers.bragi.args).toEqual(saved.mcpServers.bragi.args);

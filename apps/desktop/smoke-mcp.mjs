@@ -8,7 +8,7 @@
 //   --keep <empty dir>                                               use this as the home and leave it there
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { callMcp } from '../editor/test/fixtures/mcp-call.mjs';
@@ -30,12 +30,10 @@ const configFile = path.join(home, 'app data', 'bragi.config.json');
 await mkdir(path.dirname(configFile), { recursive: true });
 await writeFile(configFile, JSON.stringify({ layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals' }));
 
-// Runs are made when an article is first opened, so the writer's first open is played before list_drafts is asked.
-// TODO(T2-C): list_drafts/get_context become read-only and index-backed, listing never-opened files too; then drop this.
-const openFirst = async origin => {
-  const draft = (await (await fetch(`${origin}/api/dashboard`)).json()).drafts[0];
-  assert.equal((await fetch(`${origin}/r/${draft.editorRuns[0].key}/api/drafts/text`)).status, 200);
-};
+// Nobody opens an article here: list_drafts and get_context read never-opened files from the index the editor keeps, and
+// make no run for them. The list is read once first only so the index has finished its first fill.
+const listedOnce = async origin => assert.equal((await fetch(`${origin}/api/dashboard`)).status, 200);
+const noRuns = async folder => assert.deepEqual((await readdir(path.join(folder, '.bragi', 'runs')).catch(() => [])).filter(n => !n.startsWith('.')), [], `no run in ${folder}`);
 
 // This machine's environment without anything that could point at the real home or settings.
 const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('BRAGI_') && k !== 'CLAUDE_CONFIG_DIR' && k !== 'CODEX_HOME' && k !== 'ELECTRON_RUN_AS_NODE'));
@@ -54,7 +52,7 @@ try {
   assert.deepEqual(before.clients.slice(0, 4).map(c => c.id), ['claude-code', 'claude-desktop', 'cursor', 'codex']);
   assert.ok(before.clients.slice(4).every(c => c.mode === 'ownCli'), `unexpected extra clients: ${JSON.stringify(before.clients)}`);
   for (const client of before.clients) if (client.path !== undefined) assert.ok(client.path.startsWith(home + path.sep), `refusing to write outside the temporary home: ${client.path}`);
-  await openFirst(origin);
+  await listedOnce(origin);
   const registered = [];
   for (const client of ['claude-code', 'claude-desktop', 'cursor']) {
     const response = await fetch(`${origin}/api/mcp/register`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ client }) });
@@ -71,12 +69,16 @@ try {
     assert.ok(!context.isError, context.content[0].text);
     assert.match(context.content[0].text, /SMOKE-DECISION/);
     registered.push({ client, path: done.path, entry, server: initialized.serverInfo.name, slug });
+    await noRuns(vault);
   }
   // Settings → open another place, as the page asks for it: the same registered entries now answer about the new place, and
   // every other saved choice is still in the settings file.
   const other = path.join(home, 'other notes');
   await mkdir(path.join(other, '.bragi', 'ledger'), { recursive: true });
   await writeFile(path.join(other, 'moved.md'), '# Moved article\n\nText.\n');
+  // Outside the range picked below (the folder itself only): never listed.
+  await mkdir(path.join(other, 'elsewhere'), { recursive: true });
+  await writeFile(path.join(other, 'elsewhere', 'outside.md'), '# Outside the range\n');
   await writeFile(path.join(other, '.bragi', 'ledger', 'D-2026-12-08-moved.md'), '---\nid: D-2026-12-08-moved\nscope: global\nkind: fact-policy\nstatus: active\ndecided_by: Sam\ndecided_at: 2026-12-08\nsource: written by hand\n---\n\nSWITCHED-DECISION: name the button first.\n');
   const kept = JSON.parse(await readFile(configFile, 'utf8'));
   const moved = await fetch(`${origin}/api/setup/location`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ folder: other, scope: { kind: 'folder', folders: [''] } }) });
@@ -84,7 +86,7 @@ try {
   const after = JSON.parse(await readFile(configFile, 'utf8'));
   assert.equal(after.vault, other);
   for (const [key, value] of Object.entries(kept)) if (!['vault', 'scope', 'git'].includes(key)) assert.deepEqual(after[key], value, key);
-  await openFirst(origin);
+  await listedOnce(origin);
   for (const { entry } of registered) {
     const listed = await callMcp(entry, [['tools/call', { name: 'list_drafts', arguments: {} }]], { baseEnv: isolated });
     const slugs = [...listed.results[0].content[0].text.matchAll(/"slug": "([^"]+)"/g)].map(m => m[1]);
@@ -93,6 +95,7 @@ try {
     assert.ok(!context.isError, context.content[0].text);
     assert.match(context.content[0].text, /SWITCHED-DECISION/);
     assert.doesNotMatch(context.content[0].text, /SMOKE-DECISION/);
+    await noRuns(other);
   }
   console.log(JSON.stringify({ ok: true, runtime, home, registered }, null, 2));
 } finally {

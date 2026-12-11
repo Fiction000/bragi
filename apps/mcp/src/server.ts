@@ -18,7 +18,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { createGhGraphql, getCandidates, getContext, getDraft, getRecurrence, listDrafts, proposeDecisionFor, KINDS, SCOPES, summarizeError, loadSettings, type ServiceOptions } from '@wle/core';
 import { createMcpHttpServer, DEFAULT_MCP_PORT } from './http.ts';
-import { createStoreAccess } from './store-access.ts';
+import { createStoreAccess, unopenedFromIndex } from './store-access.ts';
 import { defaultTokenPath, ensureMcpToken, readMcpToken, rotateMcpToken } from './token.ts';
 import { registerTools, type ToolDeps } from './tools.ts';
 
@@ -107,6 +107,8 @@ async function main() {
     prRepos: values['pr-repo'], github: values.github ? createGhGraphql() : null,
   };
   const store = createStoreAccess({ env: process.env, storeDir: values['store-dir'], workspaceRoot: values['workspace-root'], draftsRoot: values['drafts-root'] });
+  // A plain folder set in the settings (not an explicit --drafts-root) also lists the files nobody has opened, from the index.
+  if (!values['drafts-root']) options.unopened = unopenedFromIndex(store, process.env);
   if (!values.http) {
     await createBragiMcpServer({ options, store }).connect(new StdioServerTransport());
     return;

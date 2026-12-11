@@ -4,21 +4,21 @@ import { mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from 'node
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  createLocalFsAdapter, createSyncEngine, folderCounts, listIndexPage, openStore, searchIndex, sha256Hex, SyncEngineClosedError,
+  createLocalFsAdapter, createSyncEngine, folderCounts, listIndexPage, openStore, searchIndex, sha256Hex, slugForPath, SyncEngineClosedError,
   type DialectProfile, type DocumentChange, type FileDelta, type SourceAdapter, type Store, type SyncEngineHandle,
 } from '../src/index.ts';
 import { tmpdir, treeHashes } from './helpers.ts';
 
 const KEY = 'e'.repeat(32);
 
-interface Probe { reads: string[]; waiting: number; lists: number; unsubscribed: number; emit: (deltas: FileDelta[]) => void; hold: Promise<void> | null }
+interface Probe { reads: string[]; waiting: number; lists: number; listHold: Promise<void> | null; unsubscribed: number; emit: (deltas: FileDelta[]) => void; hold: Promise<void> | null }
 
 /** The Local FS adapter with its reads counted, its watcher replaced by `probe.emit`, and reads optionally held. */
 function probed(inner: SourceAdapter): { adapter: SourceAdapter; probe: Probe } {
-  const probe: Probe = { reads: [], waiting: 0, lists: 0, unsubscribed: 0, emit: () => { throw new Error('not watching'); }, hold: null };
+  const probe: Probe = { reads: [], waiting: 0, lists: 0, listHold: null, unsubscribed: 0, emit: () => { throw new Error('not watching'); }, hold: null };
   const adapter: SourceAdapter = {
     source_id: inner.source_id, kind: inner.kind, capabilities: inner.capabilities,
-    list: (...a) => { probe.lists++; return inner.list(...a); },
+    list: async (...a) => { probe.lists++; const page = await inner.list(...a); if (probe.listHold) await probe.listHold; return page; },
     read: async rel => { if (probe.hold) { probe.waiting++; await probe.hold; } probe.reads.push(rel); return inner.read(rel); },
     write_atomic: (...a) => inner.write_atomic(...a),
     watch_or_sync: async onDelta => { probe.emit = onDelta; return async () => { probe.unsubscribed++; }; },
@@ -26,7 +26,7 @@ function probed(inner: SourceAdapter): { adapter: SourceAdapter; probe: Probe } 
   return { adapter, probe };
 }
 
-async function setup(files: Record<string, string>, { dialect = 'plain' as DialectProfile, stateDir }: { dialect?: DialectProfile; stateDir?: string } = {}) {
+async function setup(files: Record<string, string>, { dialect = 'plain' as DialectProfile, stateDir, caseInsensitive }: { dialect?: DialectProfile; stateDir?: string; caseInsensitive?: boolean } = {}) {
   const root = await tmpdir('wle-sync-');
   const vault = path.join(root, 'vault');
   await mkdir(vault);
@@ -36,11 +36,11 @@ async function setup(files: Record<string, string>, { dialect = 'plain' as Diale
   }
   const state = stateDir ?? path.join(root, 'state');
   const store = openStore({ stateDir: state, workspaceKey: KEY });
-  const inner = createLocalFsAdapter({ rootPath: vault, dialectProfile: dialect });
+  const inner = createLocalFsAdapter({ rootPath: vault, dialectProfile: dialect, caseInsensitivePaths: caseInsensitive });
   const { adapter, probe } = probed(inner);
   const engines: SyncEngineHandle[] = [];
-  const engine = (opts: { batchSize?: number; watch?: boolean; s?: Store } = {}) => {
-    const e = createSyncEngine({ store: opts.s ?? store, sources: [{ adapter, source_uri: pathToFileURL(vault).href, root_realpath: vault }], watch: opts.watch ?? true, batchSize: opts.batchSize });
+  const engine = (opts: { batchSize?: number; watch?: boolean; s?: Store; onError?: (e: unknown) => void } = {}) => {
+    const e = createSyncEngine({ store: opts.s ?? store, sources: [{ adapter, source_uri: pathToFileURL(vault).href, root_realpath: vault }], watch: opts.watch ?? true, batchSize: opts.batchSize, onError: opts.onError });
     engines.push(e);
     return e;
   };
@@ -186,7 +186,12 @@ test('ADR-003: doc_id follows a moved file by content hash, an edited move by in
 });
 
 /** The facts a list shows, keyed by path: what must match between an index kept up to date and one built from nothing. */
-const facts = (store: Store) => Object.fromEntries(live(store).map(d => [d.relative_path, [d.doc_id, d.title, d.content_hash, d.folder, d.summary, d.word_count, d.name_rank]]));
+const facts = (store: Store) => {
+  // name_rank is compared as a place in the order: only the order of the numbers means anything.
+  const rows = live(store);
+  const place = new Map([...rows].sort((x, y) => Number(x.name_rank) - Number(y.name_rank)).map((d, i) => [d.doc_id, i]));
+  return Object.fromEntries(rows.map(d => [d.relative_path, [d.doc_id, d.title, d.content_hash, d.folder, d.summary, d.word_count, place.get(d.doc_id)]]));
+};
 
 for (const damage of ['deleted', 'corrupted'] as const) {
   test(`an index file ${damage} while closed is rebuilt from the sources with the same doc_ids, and no source file changes`, async () => {
@@ -358,21 +363,23 @@ test('close() during a reconcile: it waits for the running step, nothing is writ
   } finally { await w.done(); }
 });
 
-test('a delta arriving while a reconcile runs is applied after it, never interleaved', async () => {
+test('a delta arriving while a reconcile runs is applied after it, never dropped and never interleaved', async () => {
   const w = await setup({ 'a.md': '# A\n' });
   try {
     const e = await started(w);
     let release!: () => void;
-    w.probe.hold = new Promise(res => { release = res; });
+    // The reconcile lists the old stat, then waits; the file changes and its delta arrives while it waits.
+    w.probe.listHold = new Promise(res => { release = res; });
+    const running = e.reconcile();
+    await until(() => w.probe.lists >= 2);
     await writeFile(path.join(w.vault, 'a.md'), '# A late\n');
     await bump(path.join(w.vault, 'a.md'));
-    const running = e.reconcile({ full: true });
     w.probe.emit([{ source_id: w.source_id, relative_path: 'a.md', change: 'modified' }]);
+    w.probe.listHold = null;
     release();
-    w.probe.hold = null;
-    await running;
-    await e.reconcile();
-    assert.equal(live(w.store)[0].title, 'A late');
+    assert.equal((await running).hashed, 0, 'the reconcile saw the old stat and read nothing');
+    // No second reconcile: only the queued delta can bring the new title in.
+    await until(() => live(w.store)[0].title === 'A late');
   } finally { await w.done(); }
 });
 
@@ -422,5 +429,165 @@ test('re-indexing after FTS5 has merged its segments: rowids past 2^53 never bre
     assert.equal((await e.reconcile({ full: true })).hashed, 1200);
     assert.equal((await e.reconcile({ full: true })).hashed, 1200);
     assert.equal(searchIndex(w.store, { query: 'body 1199', limit: 10 }).length, 1);
+  } finally { await w.done(); }
+});
+
+/** Titles in name_asc order as a reader sees them, and the same titles as the collator orders them. */
+function nameOrder(store: Store, source_id: string) {
+  const titles = listIndexPage(store, { source_id: source_id as any, order: 'name_asc', limit: 1000 }).rows.map(r => r.title);
+  return { seen: titles, want: [...titles].sort(new Intl.Collator('ja', { numeric: true }).compare) };
+}
+
+test('onIndexChanged: every listener, in every batch of a reconcile, sees name_asc already in its final order, and the last event carries the final version', async () => {
+  const files: Record<string, string> = {};
+  for (let i = 0; i < 30; i++) files[`n${String(i).padStart(2, '0')}.md`] = `# 第${30 - i}章\n`;
+  const w = await setup(files);
+  try {
+    const e = w.engine({ batchSize: 4, watch: false });
+    const wrong: unknown[] = [];
+    let last = -1;
+    e.onIndexChanged(ev => { last = ev.version; const o = nameOrder(w.store, w.source_id); if (JSON.stringify(o.seen) !== JSON.stringify(o.want)) wrong.push(o.seen); });
+    await e.start();
+    await e.reconciled;
+    assert.deepEqual(wrong, []);
+    assert.equal(last, e.version(), 'nothing changed the order after the last event');
+    // One retitled file: the event that announces it already has it in its place.
+    await writeFile(path.join(w.vault, 'n29.md'), '# 第99章\n');
+    await bump(path.join(w.vault, 'n29.md'));
+    await e.reconcile();
+    assert.deepEqual(wrong, []);
+    assert.equal(last, e.version());
+    assert.equal(nameOrder(w.store, w.source_id).seen.at(-1), '第99章');
+  } finally { await w.done(); }
+});
+
+test('an index whose name_rank does not follow the titles is put right by the next full listing, with a version bump', async () => {
+  const w = await setup({ 'a.md': '# B\n', 'b.md': '# A\n' });
+  try {
+    const e = await started(w, { watch: false });
+    w.store.db.exec('UPDATE documents SET name_rank = 0');
+    const v = e.version();
+    await e.reconcile();
+    assert.deepEqual(nameOrder(w.store, w.source_id).seen, ['A', 'B']);
+    assert.ok(e.version() > v);
+  } finally { await w.done(); }
+});
+
+test('case-insensitive source: deltas for Foo.md and foo.md are one change (no UNIQUE error, counted once)', async () => {
+  const w = await setup({ 'a.md': '# A\n' }, { caseInsensitive: true });
+  try {
+    const errors: unknown[] = [];
+    const e = await started(w, { onError: err => errors.push(err) });
+    await writeFile(path.join(w.vault, 'bar.md'), '# Bar\n');
+    w.probe.emit([{ source_id: w.source_id, relative_path: 'Bar.md', change: 'added' }, { source_id: w.source_id, relative_path: 'bar.md', change: 'added' }]);
+    await until(() => live(w.store).length === 2 || errors.length > 0);
+    await e.reconcile();
+    assert.deepEqual(errors, []);
+    assert.deepEqual(live(w.store).map(r => r.relative_path), ['a.md', 'bar.md']);
+    assert.deepEqual(folderCounts(w.store, w.source_id), [{ folder: '', queue: 'author', n: 2 }]);
+  } finally { await w.done(); }
+});
+
+test('case-insensitive source: a case-only rename with the same bytes and stat updates the path, file name, slug and search text', async () => {
+  const w = await setup({ 'Foo.md': '# Same\n' }, { caseInsensitive: true });
+  try {
+    const e = await started(w, { watch: false });
+    const id = idOf(w.store, 'Foo.md');
+    await rename(path.join(w.vault, 'Foo.md'), path.join(w.vault, 'tmp-name.md'));
+    await rename(path.join(w.vault, 'tmp-name.md'), path.join(w.vault, 'foo.md'));
+    await e.reconcile();
+    const row = w.store.db.prepare('SELECT doc_id, relative_path, file_name, slug, search_text FROM documents WHERE deleted_at IS NULL').get() as Record<string, string>;
+    assert.equal(row.doc_id, id);
+    assert.equal(row.relative_path, 'foo.md');
+    assert.equal(row.file_name, 'foo.md');
+    assert.equal(row.slug, slugForPath('foo.md'));
+    assert.ok(row.search_text.includes(slugForPath('foo.md')));
+  } finally { await w.done(); }
+});
+
+test('stop() and close() called together both wait for the step that is running', async () => {
+  const w = await setup({ 'a.md': '# A\n', 'b.md': '# B\n' });
+  try {
+    let release!: () => void;
+    w.probe.hold = new Promise(res => { release = res; });
+    const e = w.engine({ watch: false });
+    await e.start();
+    await until(() => w.probe.waiting > 0);
+    const done = [false, false];
+    const calls = [e.stop(), e.close()];
+    calls.forEach((p, i) => { void p.then(() => { done[i] = true; }); });
+    await new Promise(res => setTimeout(res, 30));
+    assert.deepEqual(done, [false, false], 'neither returns while a read is in flight');
+    release();
+    await Promise.all(calls);
+    assert.deepEqual(done, [true, true]);
+    await e.close();
+  } finally { await w.done(); }
+});
+
+test('a moved document leaves its old path: a new file created there before a rebuild gets a doc_id of its own', async () => {
+  const w = await setup({ 'a.md': '# A\nunique body\n', 'z.md': '# Z\n' });
+  try {
+    const e = await started(w, { watch: false });
+    const id = idOf(w.store, 'a.md');
+    await rename(path.join(w.vault, 'a.md'), path.join(w.vault, 'moved.md'));
+    await e.reconcile();
+    assert.equal(idOf(w.store, 'moved.md'), id);
+    await e.close();
+    w.store.close();
+    await rm(path.join(w.state, `${KEY}.index.sqlite`));
+    await writeFile(path.join(w.vault, 'a.md'), '# A new file\n');
+    const store = openStore({ stateDir: w.state, workspaceKey: KEY });
+    try {
+      const e2 = await started(w, { s: store, watch: false });
+      assert.equal(idOf(store, 'moved.md'), id, 'the moved document keeps its doc_id');
+      assert.notEqual(idOf(store, 'a.md'), id, 'the new file at the old path is another document');
+      await e2.close();
+    } finally { store.close(); }
+  } finally { await rm(w.root, { recursive: true, force: true }); }
+});
+
+test('name_rank: titles that keep landing between the same two neighbours use up the gap and are renumbered, still in order', async () => {
+  const w = await setup({ 'a.md': '# A\n', 'c.md': '# C\n' });
+  try {
+    const e = await started(w, { watch: false });
+    // Each title sorts between A and the one before it (AZ, AY, …), halving the same gap every time.
+    for (let i = 0; i < 24; i++) await writeFile(path.join(w.vault, `p${String(i).padStart(2, '0')}.md`), `# A${String.fromCharCode(90 - i)}\n`);
+    await e.reconcile();
+    const o = nameOrder(w.store, w.source_id);
+    assert.deepEqual(o.seen, o.want);
+    const ranks = w.store.db.prepare('SELECT name_rank FROM documents WHERE deleted_at IS NULL ORDER BY name_rank').all().map(r => r.name_rank);
+    assert.equal(new Set(ranks.map(String)).size, ranks.length, 'no two documents share a rank');
+  } finally { await w.done(); }
+});
+
+test('a listing that names one file twice indexes it once', async () => {
+  const w = await setup({ 'a.md': '# A\n', 'b.md': '# B\n' });
+  try {
+    const list = w.adapter.list;
+    w.adapter.list = async (...a) => { const page = await list(...a); return { ...page, items: [...page.items, ...page.items] }; };
+    const errors: unknown[] = [];
+    await started(w, { watch: false, onError: err => errors.push(err) });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(live(w.store).map(r => r.relative_path), ['a.md', 'b.md']);
+    assert.deepEqual(folderCounts(w.store, w.source_id), [{ folder: '', queue: 'author', n: 2 }]);
+  } finally { await w.done(); }
+});
+
+test('a deleted row keeps no place in the order: its stale name_rank never makes a quiet reconcile renumber or announce', async () => {
+  const w = await setup({ 'a.md': '# A\n', 'b.md': '# B\n', 'c.md': '# C\n' });
+  try {
+    const e = await started(w, { watch: false });
+    await rm(path.join(w.vault, 'b.md'));
+    await e.reconcile();
+    // An index from before kept ranks on deleted rows that clash with live ones.
+    w.store.db.exec("UPDATE documents SET name_rank = (SELECT name_rank FROM documents WHERE title = 'C') WHERE deleted_at IS NOT NULL");
+    const v = e.version();
+    let events = 0;
+    e.onIndexChanged(() => { events++; });
+    await e.reconcile();
+    assert.equal(e.version(), v);
+    assert.equal(events, 0);
+    assert.deepEqual(nameOrder(w.store, w.source_id).seen, ['A', 'C']);
   } finally { await w.done(); }
 });

@@ -60,12 +60,13 @@ const unquote = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, '$2');
 function frontmatterOf(bytes: Uint8Array): FrontmatterMeta {
   const split = splitFrontmatterBytes(bytes);
   const lines = frontmatterLines(bytes);
-  const values: Record<string, unknown> = {};
+  // No prototype: keys such as constructor or __proto__ are ordinary keys here.
+  const values: Record<string, unknown> = Object.create(null);
   for (const line of lines ?? []) {
     const m = /^([A-Za-z0-9_][A-Za-z0-9_-]*)[ \t]*:[ \t]*(.*?)\r?$/.exec(line);
-    if (m && m[2] !== '' && !(m[1] in values)) values[m[1]] = unquote(m[2]);
+    if (m && m[2] !== '' && !Object.hasOwn(values, m[1])) values[m[1]] = unquote(m[2]);
   }
-  const title = typeof values.title === 'string' && values.title.trim() ? values.title.replace(/\s+/g, ' ').trim() : null;
+  const title = Object.hasOwn(values, 'title') && typeof values.title === 'string' && values.title.trim() ? values.title.replace(/\s+/g, ' ').trim() : null;
   return {
     present: split.frontmatter !== null, byteStart: 0, byteEnd: split.end, status: 'ok', protectedKeys: [], title, values,
     revision: sha256Hex(split.frontmatter ?? new Uint8Array()).slice(0, 16),
@@ -79,11 +80,15 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 function scan(body: string): { headings: string[]; prose: string[] } {
   const headings: string[] = [];
   const prose: string[] = [];
+  // The open fence: a closing fence uses the same character and is at least as long (CommonMark).
   let fence: string | null = null;
   for (const raw of body.split('\n')) {
     const line = raw.replace(/\r$/, '');
     const f = FENCE.exec(line);
-    if (f) { if (fence === null) fence = f[1][0]; else if (f[1][0] === fence) fence = null; continue; }
+    if (f) {
+      if (fence === null) { fence = f[1]; continue; }
+      if (f[1][0] === fence[0] && f[1].length >= fence.length && line.slice(line.indexOf(f[1]) + f[1].length).trim() === '') { fence = null; continue; }
+    }
     if (fence !== null) continue;
     const h = HEADING.exec(line);
     if (h) { headings.push(h[2].trim()); continue; }

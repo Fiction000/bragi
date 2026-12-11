@@ -46,6 +46,8 @@ export class SyncEngineClosedError extends Error {
 export const DEFAULT_SYNC_BATCH_SIZE = 500;
 export const DEFAULT_READ_CONCURRENCY = 16;
 const FTS_HASH_SIZE = 16 * 1024 * 1024;
+/** Room between neighbouring name_rank values. */
+const RANK_SPACING = 1 << 16;
 
 interface Row {
   doc_id: DocId;
@@ -115,6 +117,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
 
   let started = false;
   let closed = false;
+  let stopping: Promise<void> | null = null;
   let tail: Promise<unknown> = Promise.resolve();
   const unsubscribes: Array<() => Promise<void>> = [];
   // Deltas waiting for the queue, latest change per path; one drain task applies them all.
@@ -233,6 +236,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
     adjustCount(source_id, f.folder, queue, 1);
     // A document new to the index has no FTS row to drop.
     putFts(doc_id, f, row !== null);
+    // A moved document no longer answers for its old path: a new file there later must not inherit its doc_id.
+    if (row && row.path_key !== read.key) sql('DELETE FROM state.doc_aliases WHERE alias = ? AND doc_id = ?').run(`path:${source_id}:${row.path_key}`, doc_id);
     // So a rebuilt index gives this file the same doc_id again (state.sqlite outlives index.sqlite).
     sql(`INSERT INTO state.doc_aliases (alias, doc_id, origin, created_at) VALUES (?, ?, ?, ?)
       ON CONFLICT (alias) DO UPDATE SET doc_id = excluded.doc_id WHERE doc_aliases.doc_id <> excluded.doc_id`)
@@ -240,19 +245,62 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
     return true;
   }
 
-  /** name_rank: each document's place under Intl.Collator('ja', { numeric: true }); only rows whose place moved are written. */
-  function rerank(source_id: SourceId) {
-    const rows = sql('SELECT doc_id, title, relative_path, name_rank FROM documents WHERE source_id = ? AND deleted_at IS NULL').all(source_id) as Array<{ doc_id: string; title: string; relative_path: string; name_rank: number }>;
-    rows.sort((a, b) => collator.compare(a.title, b.title) || (a.relative_path < b.relative_path ? -1 : a.relative_path > b.relative_path ? 1 : 0));
-    const set = sql('UPDATE documents SET name_rank = ? WHERE doc_id = ?');
-    rows.forEach((r, i) => { if (Number(r.name_rank) !== i + 1) set.run(i + 1, r.doc_id); });
+  /**
+   * name_rank, kept inside the same transaction as the rows it orders: each live document's place under
+   * Intl.Collator('ja', { numeric: true }), ties broken by path. Ranks are spaced apart, so a new or retitled document
+   * takes a number between its neighbours and only its own row is written; when two neighbours have no number left
+   * between them, every rank is written again. Only the order of the numbers means anything.
+   */
+  function ranker(source_id: SourceId) {
+    interface Ranked { doc_id: string; title: string; path: string; rank: number }
+    const order = (a: Ranked, b: Ranked) => collator.compare(a.title, b.title) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    let list: Ranked[] | null = null;
+    const byId = new Map<string, Ranked>();
+    const set = () => sql('UPDATE documents SET name_rank = ? WHERE doc_id = ?');
+    const at = (e: Ranked) => { let lo = 0, hi = list!.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (order(list![mid], e) < 0) lo = mid + 1; else hi = mid; } return lo; };
+    const renumber = () => { list!.forEach((r, i) => { const want = (i + 1) * RANK_SPACING; if (r.rank !== want) { r.rank = want; set().run(want, r.doc_id); } }); };
+    return {
+      /** Reads the live order once; an order the numbers do not follow (an index from before, or damage) is renumbered. Returns whether it wrote. */
+      load(): boolean {
+        if (list) return false;
+        list = (sql('SELECT doc_id, title, relative_path, name_rank FROM documents WHERE source_id = ? AND deleted_at IS NULL').all(source_id) as Array<Record<string, unknown>>)
+          .map(r => ({ doc_id: r.doc_id as string, title: r.title as string, path: r.relative_path as string, rank: Number(r.name_rank) }));
+        list.sort(order);
+        for (const r of list) byId.set(r.doc_id, r);
+        if (list.every((r, i) => i === 0 || list![i - 1].rank < r.rank)) return false;
+        renumber();
+        return true;
+      },
+      remove(doc_id: string) {
+        const e = byId.get(doc_id);
+        if (!list || !e) return;
+        list.splice(at(e), 1);
+        byId.delete(doc_id);
+      },
+      place(doc_id: string, title: string, path: string) {
+        this.remove(doc_id);
+        const e: Ranked = { doc_id, title, path, rank: 0 };
+        const i = at(e);
+        const prev = list![i - 1]?.rank, next = list![i]?.rank;
+        list!.splice(i, 0, e);
+        byId.set(doc_id, e);
+        if (prev !== undefined && next !== undefined && next - prev < 2) { renumber(); return; }
+        e.rank = prev === undefined ? (next === undefined ? RANK_SPACING : next - RANK_SPACING) : next === undefined ? prev + RANK_SPACING : Math.floor((prev + next) / 2);
+        set().run(e.rank, doc_id);
+      },
+    };
   }
 
   /** folder_counts for one source, recounted from documents. */
-  function recount(source_id: SourceId) {
+  function recount(source_id: SourceId): boolean {
+    const key = (rows: unknown[]) => JSON.stringify(rows, (_, v) => (typeof v === 'bigint' ? Number(v) : v));
+    const want = sql('SELECT folder, queue, count(*) AS n FROM documents WHERE source_id = ? AND deleted_at IS NULL GROUP BY folder, queue ORDER BY folder, queue').all(source_id);
+    const have = sql('SELECT folder, queue, n FROM folder_counts WHERE source_id = ? ORDER BY folder, queue').all(source_id);
+    if (key(want) === key(have)) return false;
     sql('DELETE FROM folder_counts WHERE source_id = ?').run(source_id);
     sql(`INSERT INTO folder_counts (source_id, folder, queue, n)
       SELECT source_id, folder, queue, count(*) FROM documents WHERE source_id = ? AND deleted_at IS NULL GROUP BY folder, queue`).run(source_id);
+    return true;
   }
 
   /**
@@ -263,13 +311,17 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
    * written at once unless some document vanished in this pass (it may be that document moved); those wait for the end.
    */
   async function syncSeen(ctx: Ctx, present: Seen[], absent: string[] | null, opts: { full: boolean; bragi?: Map<string, Sha256Hex>; recount: boolean }) {
+    // One entry per path_key (the last seen wins): on a case-insensitive source Foo.md and foo.md are one document.
+    present = [...new Map(present.map(p => [p.key, p])).values()];
     const rows = loadRows(ctx, absent === null ? null : [...present.map(p => p.key), ...absent]);
     const toRead: Seen[] = [];
     const presentKeys = new Set<string>();
     for (const seen of present) {
       presentKeys.add(seen.key);
       const row = rows.get(seen.key);
-      if (!opts.full && row && !row.deleted_at && seen.stat && row.mtime_ns === seen.stat.mtime_ns && row.byte_size === seen.stat.size) continue;
+      // Unchanged only if the spelling of the path is the same too: a case-only rename keeps the key and the stat.
+      if (!opts.full && row && !row.deleted_at && row.relative_path === seen.rel && seen.stat
+        && row.mtime_ns === seen.stat.mtime_ns && row.byte_size === seen.stat.size) continue;
       toRead.push(seen);
     }
     // Live documents whose file is not there: candidates for a move, deleted if nothing takes them.
@@ -328,7 +380,7 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
         const row = rows.get(key);
         if (!row) { if (pool.size) deferred.push(r); else ops.push(fresh(r)); return; }
         // The same bytes: only the stat is kept, unless a full pass rewrites the derived fields (reporting no document change).
-        if (!row.deleted_at && row.content_hash === r.result.content_hash && !opts.full) {
+        if (!row.deleted_at && row.content_hash === r.result.content_hash && row.relative_path === r.rel && !opts.full) {
           if (row.mtime_ns !== r.result.stat.mtime_ns || row.byte_size !== r.result.stat.size) ops.push({ kind: 'stat', row, stat: r.result.stat });
           return;
         }
@@ -344,32 +396,37 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
   }
 
   /**
-   * Writes ops in transactions of `batchSize`, bumping index_version once per transaction that changed the list. The
-   * final call also re-ranks names (when a title came, went or changed) and, for a full listing, recounts folders.
+   * Writes ops in transactions of `batchSize`. Each transaction places the names it changed in name_rank (and the final
+   * one of a full listing checks the order and recounts the folders) before it bumps index_version, so a listener of
+   * onIndexChanged never sees a row that is not yet in its place.
    */
   function writer(ctx: Ctx, recountAll: boolean) {
-    let titles = false;
     const stamp = now().toISOString();
+    const ranks = ranker(ctx.source_id);
+    const reorders = (op: Op) => op.kind === 'delete'
+      || (op.kind === 'write' && (!op.row || op.row.deleted_at !== null || op.row.title !== op.read.fields.title || op.row.relative_path !== op.read.rel));
     return (ops: Op[], final: boolean) => {
       for (let i = 0; i < ops.length || (i === 0 && final); i += batchSize) {
         alive();
         const chunk = ops.slice(i, i + batchSize);
         const last = final && i + batchSize >= ops.length;
         const changed: DocId[] = [];
+        let moved = false;
         let version = 0;
         transaction(store.db, () => {
+          // Read before this chunk's rows change, so the order loaded is the one the numbers were given for.
+          if ((last && recountAll) || chunk.some(reorders)) moved = ranks.load();
           for (const op of chunk) {
             if (!apply(ctx, op, stamp)) continue;
-            if (op.kind === 'delete') { changed.push(op.row.doc_id); titles = true; continue; }
+            if (op.kind === 'delete') { changed.push(op.row.doc_id); ranks.remove(op.row.doc_id); continue; }
             if (op.kind !== 'write') continue;
             changed.push(op.doc_id);
-            if (!op.row || op.row.title !== op.read.fields.title || op.row.deleted_at) titles = true;
+            if (reorders(op)) ranks.place(op.doc_id, op.read.fields.title, op.read.rel);
           }
-          if (last && (titles || recountAll)) rerank(ctx.source_id);
-          if (last && recountAll) recount(ctx.source_id);
-          if (changed.length) version = store.bumpIndexVersion();
+          if (last && recountAll && recount(ctx.source_id)) moved = true;
+          if (changed.length || moved) version = store.bumpIndexVersion();
         });
-        if (!changed.length) continue;
+        if (!changed.length && !moved) continue;
         emit(indexListeners, { version, changed });
         for (const op of chunk) {
           if (op.kind === 'delete') emit(docListeners, { doc_id: op.row.doc_id, before_hash: op.row.content_hash, after_hash: null, actor: 'external' });
@@ -409,14 +466,13 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
   }
 
   /** Runs `work`; when the index file turns out to be damaged, rebuilds it empty and compares everything again. */
-  async function guarded<T>(work: () => Promise<T>): Promise<T> {
+  async function guarded<T>(work: () => Promise<T>, afterRebuild: (rebuilt: ReconcileResult) => T | Promise<T> = work): Promise<T> {
     try { return await work(); }
     catch (error) {
       if (!isCorruption(error) || closed) throw error;
       store.rebuildIndex();
       registerSources();
-      await reconcileNow(true);
-      return work();
+      return afterRebuild(await reconcileNow(true));
     }
   }
 
@@ -444,14 +500,17 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
   }
 
   function onDeltas(source_id: SourceId, deltas: FileDelta[]) {
-    if (closed) return;
+    const ctx = ctxs.get(source_id);
+    if (closed || !ctx) return;
     for (const d of deltas) {
       if (d.change === 'overflow') { overflowed.add(source_id); pendingDeltas.delete(source_id); continue; }
       if (overflowed.has(source_id)) continue;
       const map = pendingDeltas.get(source_id) ?? new Map<string, FileDelta>();
       pendingDeltas.set(source_id, map);
-      if (d.change === 'renamed' && d.previous_path) map.set(d.previous_path.normalize('NFC'), { source_id, relative_path: d.previous_path, change: 'removed' });
-      map.set(d.relative_path.normalize('NFC'), d);
+      // Keyed as the index keys paths, so two spellings of one file on a case-insensitive source are one change.
+      const keyOf = (rel: string) => pathKeyFor(rel, { caseInsensitive: ctx.caseInsensitive });
+      if (d.change === 'renamed' && d.previous_path) map.set(keyOf(d.previous_path), { source_id, relative_path: d.previous_path, change: 'removed' });
+      map.set(keyOf(d.relative_path), d);
     }
     if (drainQueued) return;
     drainQueued = true;
@@ -515,22 +574,25 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
         throw error;
       }
       // The lists answer from the index meanwhile; the first comparison with the sources runs behind them.
-      enqueue(() => guarded(() => reconcileNow(false))).then(resolveReconciled, error => {
+      enqueue(() => guarded(() => reconcileNow(false), rebuilt => rebuilt)).then(resolveReconciled, error => {
         rejectReconciled(error);
         if (!(error instanceof SyncEngineClosedError)) onError(error);
       });
     },
-    async stop() {
-      if (closed) return;
-      closed = true;
-      pendingDeltas.clear();
-      overflowed.clear();
-      const offs = unsubscribes.splice(0);
-      await Promise.allSettled(offs.map(off => off()));
-      // A task already running stops at its next check; wait for it so nothing writes after stop() returns.
-      await tail;
-      if (!started) { rejectReady(new SyncEngineClosedError()); }
-      rejectReconciled(new SyncEngineClosedError());
+    stop() {
+      // Every caller, first or later, waits for the same shutdown: watchers closed and the running step finished.
+      stopping ??= (async () => {
+        closed = true;
+        pendingDeltas.clear();
+        overflowed.clear();
+        const offs = unsubscribes.splice(0);
+        await Promise.allSettled(offs.map(off => off()));
+        // A task already running stops at its next check; wait for it so nothing writes after stop() returns.
+        await tail;
+        if (!started) rejectReady(new SyncEngineClosedError());
+        rejectReconciled(new SyncEngineClosedError());
+      })();
+      return stopping;
     },
     close() { return engine.stop(); },
     refresh({ source_id, relative_path, expected_hash }) {
@@ -547,7 +609,8 @@ export function createSyncEngine(options: SyncEngineOptions): SyncEngineHandle {
       }));
     },
     reconcile(opts) {
-      return enqueue(() => guarded(() => reconcileNow(Boolean(opts?.full))));
+      // After a rebuild the full comparison just run is the answer; running it again would only repeat it.
+      return enqueue(() => guarded(() => reconcileNow(Boolean(opts?.full)), rebuilt => rebuilt));
     },
     version: () => store.getIndexVersion(),
     onDocumentChanged(listener) { docListeners.add(listener); return () => { docListeners.delete(listener); }; },

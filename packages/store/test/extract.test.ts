@@ -41,3 +41,16 @@ test('extractIndexedFields: invalid UTF-8 is read with U+FFFD and never throws; 
   assert.equal(f.title, 'bad');
   assert.match(f.body, /�/);
 });
+
+test('frontmatter keys such as constructor or __proto__ are ordinary keys', () => {
+  const f = extractIndexedFields(enc('---\nconstructor: c\n__proto__: p\ntoString: t\n---\nbody\n'), 'x.md', 'plain');
+  assert.equal(f.frontmatter.values.constructor, 'c');
+  assert.equal(f.frontmatter.values.toString, 't');
+  assert.equal(Object.getPrototypeOf(f.frontmatter.values), null);
+  assert.equal(f.title, 'x', 'no title key: an inherited property is never read as one');
+});
+
+test('a fence closes only with the same character and at least the same length', () => {
+  const f = extractIndexedFields(enc('````\n```\n# inside\n````\n# Outside\n~~~\n# tilde inside\n```\n~~~\n'), 'x.md', 'plain');
+  assert.equal(f.headings, 'Outside');
+});

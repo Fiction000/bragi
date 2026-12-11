@@ -292,12 +292,13 @@ test('claimDueOutboxEvents: a negative or NaN limit never reaches SQLite (where 
 test('enqueue: an event is due and dated at its occurred_at, whatever the wall clock says', async t => {
   const store = await fresh(t);
   upsertWebhookEndpoint(store, { name: 'a', url_secret_ref: 'ref', event_types: ['review.requested'] });
-  // Oldest first, so each claim sees only its own row. The offset form must be stored as UTC: due times compare as text.
+  // The offset form must be stored as UTC: due times compare as text.
   for (const occurred_at of ['2001-01-01T00:00:00.000Z', '2027-12-11T09:00:00+09:00', '2099-01-01T00:00:00.000Z']) {
     const at = Date.parse(occurred_at);
     const [{ event_id }] = enqueueWebhookEvent(store, base({ occurred_at, idempotency_key: occurred_at })).enqueued;
     assert.deepEqual([row(store, event_id).next_retry_at, row(store, event_id).created_at], Array(2).fill(new Date(at).toISOString()));
     assert.equal(claimDueOutboxEvents(store, { now: at - 1 }).length, 0, occurred_at);
     assert.deepEqual(claimDueOutboxEvents(store, { now: at }).map(r => r.event_id), [event_id], occurred_at);
+    store.db.exec('DELETE FROM state.webhook_outbox');
   }
 });

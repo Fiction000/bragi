@@ -56,6 +56,13 @@
   font-size: var(--text-xs);
 }
 
+/* An agent proposal from the sidecar store: who made it, in the same quiet line as the editing state. */
+.suggestion-source {
+  display: block;
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+}
+
 .suggestion-list .suggestion-actions {
   display: flex;
   flex-wrap: wrap;

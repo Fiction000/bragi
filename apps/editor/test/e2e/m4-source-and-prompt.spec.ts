@@ -943,7 +943,7 @@ test.describe('M4 Settings MCP agent instructions copy', () => {
 
       const copied: string = await page.evaluate(() => (window as any).__copied[0]);
       expect(copied).toBeTruthy();
-      for (const tool of ['list_drafts', 'get_draft', 'get_context', 'get_candidates', 'get_recurrence', 'propose_decision']) {
+      for (const tool of ['list_drafts', 'get_draft', 'get_context', 'get_candidates', 'get_recurrence', 'propose_decision', 'list_docs', 'read_doc_ast', 'propose_patch', 'propose_decision_v2', 'get_user_edits_since', 'record_review_result']) {
         expect(copied).toContain(`\`${tool}\``);
       }
       expect(copied).not.toContain(tmp);

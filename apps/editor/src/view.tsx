@@ -48,6 +48,9 @@ import { acceptSuggestion, addSuggestion, adoptedAtSelection, createSuggestionPl
 import { backupKey, takeBackup } from './local-backup.mjs';
 import { cancelAgentRun, startAgentRun } from './agent-run';
 import ConfirmDialog from './confirm-dialog';
+import { ConflictBand, ConflictPanel } from './conflict-panel';
+import { resolveConflictBody, type ConflictResolution, type ConflictView } from './conflict-resolve.mjs';
+import { pendingStoreDecisions as pendingDecisionsFor, readConflictResponse, settleStoreDecisions, type StoreDecision } from './store-decisions.mjs';
 import { copyTextToClipboard } from './clipboard';
 import { findPlaceholders, placeholderItems } from './placeholders.mjs';
 import { useFocusTrap } from './focus-trap';
@@ -62,6 +65,9 @@ type Save = 'clean' | 'dirty' | 'saving' | 'saved' | 'failed' | 'conflict' | 'ba
 type Finish = 'idle' | 'finishing' | 'finished' | 'finishFailed';
 type Model = { save: Save; finish: Finish };
 type Event = { type: 'edit' | 'saving' | 'saved' | 'failed' | 'conflict' | 'backupFailed' | 'finish' | 'finished' | 'finishFailed' | 'reset' };
+// Why the finished text did not reach the file, in words; an unknown reason is quoted as the server gave it.
+const WRITE_BACK_REASONS = ['changed', 'dialect_violation', 'encoding_changed', 'missing'];
+const writeBackKey = (reason?: string) => (WRITE_BACK_REASONS.includes(reason ?? '') ? `writeBack.${reason}` : 'writeBack.other') as MessageKey;
 const gitReason = (g: { reason?: string; message?: string }) => { const key = `finish.git.reason.${g.reason}` as MessageKey; return t(key) !== key ? t(key) : g.message ?? ''; };
 const reducer = (m: Model, e: Event): Model => {
   if (e.type === 'reset') return { save: 'clean', finish: 'idle' };
@@ -324,6 +330,17 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const [renameOpen, setRenameOpen] = useState(false);
   const [draftActionBusy, setDraftActionBusy] = useState(false);
   const [draftActionError, setDraftActionError] = useState('');
+  // The article's file changed outside Bragi (plain workspaces): the band, the 3-way panel, and what the last finish
+  // reported about writing the file back.
+  const [outsideConflict, setOutsideConflict] = useState<ConflictView | null>(null);
+  const [conflictPanel, setConflictPanel] = useState(false);
+  const [conflictBusy, setConflictBusy] = useState(false);
+  const [conflictNotice, setConflictNotice] = useState('');
+  const [conflictResolved, setConflictResolved] = useState(false);
+  const [writeBackIssue, setWriteBackIssue] = useState<{ written: boolean; reason?: string; backupWarning?: boolean } | null>(null);
+  // Store proposals (agent propose_patch) the writer took or left since the last save: sent once with the next save.
+  const storeDecisions = useRef(new Map<string, StoreDecision>());
+  const [storeDecisionFailed, setStoreDecisionFailed] = useState(false);
   const draftActionBusyRef = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -585,6 +602,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       return { ...rest, status: 'invalid' as const };
     });
   }, [editor]);
+  // Decided store proposals not on the page now; one an undo brought back waits (a redo sends it again).
+  const pendingStoreDecisions = useCallback(() => pendingDecisionsFor(storeDecisions.current, editor ? suggestionsFor(editor).map(item => item.id) : []), [editor]);
   const save = useCallback(async () => {
     if (saveInFlight.current) return saveInFlight.current;
     const operation = (async () => {
@@ -604,11 +623,15 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       catch { dispatch({ type: 'backupFailed' }); return false; }
       dispatch({ type: 'saving' });
       try {
-        const payload = { state: written, suggestions: suggestionsSnapshot, baseRevision: base.current, ...(frontSnapshot !== null ? { front: frontSnapshot, ...(baseFrontRev ? { baseFrontRevision: baseFrontRev } : {}) } : {}) };
+        const decisionsSnapshot = pendingStoreDecisions();
+        const payload = { state: written, suggestions: [...suggestionsSnapshot, ...decisionsSnapshot], baseRevision: base.current, ...(frontSnapshot !== null ? { front: frontSnapshot, ...(baseFrontRev ? { baseFrontRevision: baseFrontRev } : {}) } : {}) };
         const r = await fetch(`${apiBase}/api/drafts/${t.id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
         if (r.status === 409) { if (status.current.save !== 'conflict') resetConflict(); dispatch({ type: 'conflict' }); return false; }
         if (!r.ok) throw new Error();
         const result = await r.json(); base.current = result.revision;
+        // Only what the server settled is forgotten; a decision it could not record now (503) goes with the next save.
+        // With nothing sent (an undo took the proposal back) there is nothing left to retry: the notice goes too.
+        setStoreDecisionFailed(decisionsSnapshot.length > 0 && settleStoreDecisions(storeDecisions.current, decisionsSnapshot, result.proposals).failed.length > 0);
         if (frontSnapshot !== null) {
           frontRef.current = frontSnapshot;
           if (typeof result.frontRevision === 'string') frontRevRef.current = result.frontRevision;
@@ -641,7 +664,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     saveInFlight.current = operation;
     try { return await operation; }
     finally { if (saveInFlight.current === operation) saveInFlight.current = null; }
-  }, [apiBase, editor, suggestionsForSave]);
+  }, [apiBase, editor, suggestionsForSave, pendingStoreDecisions]);
   const saveNow = () => {
     // Mid-conversion, or with Source text that cannot be read, nothing can be saved: the pending save stays planned.
     if (composing.current || sourceComposing.current || editor?.view.composing || sourceSessionRef.current?.error) return;
@@ -663,6 +686,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (draftGenRef.current !== askedGen) return null; // a later load was asked for meanwhile
     readonlyReviewApplied.current = false;
     resetConflict(); setFinishAsk(false); setFinishError('');
+    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(null);
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceOpenGenRef.current += 1; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; setFrontRefresh(n => n + 1); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
     const loadedTarget = { ...data.target, finished: data.finished };
@@ -1309,15 +1333,21 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   // Not while ⌘K waits either: its answer is placed by the text it was asked about.
   const canDecide = () => Boolean(editor) && !editor!.isDestroyed && !readonlyRef.current && status.current.finish !== 'finished' && !reviewApplyBusyRef.current && !inlineBusyRef.current && !composing.current && !editor!.view.composing;
   proposalGate.canOpen = canDecide;
+  const noteStoreDecision = (id: string, status: 'accepted' | 'rejected') => {
+    const item = suggestionsFor(editor!).find(entry => entry.id === id);
+    return item?.source === 'store_proposal' ? () => storeDecisions.current.set(id, { quote: item.quote, replacement: item.replacement, status }) : () => {};
+  };
   const acceptSuggestionFromPanel = (id: string) => {
     if (!canDecide()) return;
-    acceptSuggestion(editor!, id);
+    const note = noteStoreDecision(id, 'accepted');
+    if (acceptSuggestion(editor!, id)) note();
     setFocusedSuggestion('');
   };
   acceptInText.current = acceptSuggestionFromPanel;
   const rejectSuggestionFromPanel = (id: string) => {
     if (!canDecide()) return;
-    rejectSuggestion(editor!, id);
+    const note = noteStoreDecision(id, 'rejected');
+    if (rejectSuggestion(editor!, id)) note();
     if (focusedSuggestion === id) setFocusedSuggestion('');
   };
   const resetSuggestionFromPanel = (id: string) => { if (canDecide() && resetSuggestion(editor!, id)) editor!.view.focus(); };
@@ -1523,6 +1553,10 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (frontmatterFlush.current && !await frontmatterFlush.current()) return;
     // Another article or a fresh reload of this one may have opened while the save was on its way.
     if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
+    // A file changed outside Bragi is settled in the 3-way panel first: finishing would not write it back.
+    // It opens on its own, so a writer at the end of a long article sees why nothing was finished.
+    if (plainDraft) { const outside = (await checkOutsideConflict()).conflict; if (outside && !outside.externalDeleted) { if (targetIdRef.current === id && draftGenRef.current === gen) setConflictPanel(true); return; } }
+    if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
     // The previous article's commit result is not this one's; and an answer is only read by the article it was asked for.
     setGitResult(null); setPushable(null); setPushed(false); setFinishError(''); dispatch({ type: 'finish' });
     try {
@@ -1531,6 +1565,12 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (!r.ok) { const body = await r.json().catch(() => null); throw new Error(t(r.status === 409 ? 'finish.reason.conflict' : 'finish.reason.server', { status: r.status, message: typeof body?.error === 'string' ? body.error : '' }).trim()); }
       const result = await r.json();
       setTargets(xs => xs.map(x => x.id === id ? { ...x, finished: true } : x));
+      // Never silent: a file left as it was (or a backup that could not be kept) is said on the finish screen.
+      const wb = result.writeBack;
+      if (targetIdRef.current === id && draftGenRef.current === gen) {
+        setWriteBackIssue(wb && (wb.written === false || wb.backupWarning) ? { written: wb.written !== false, reason: typeof wb.reason === 'string' ? wb.reason : undefined, backupWarning: Boolean(wb.backupWarning) } : null);
+        if (wb?.written === false && wb.reason === 'changed') void checkOutsideConflict();
+      }
       if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
       runViewTransition(() => {
         // The transition draws a frame later; another article may have opened in between.
@@ -1539,6 +1579,81 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         const git = result.writeBack?.git; setPushable(git && 'canPush' in git ? git : null);
         setGitResult(git ?? null); setReopenable(Boolean(result.reopenable)); setReopening('idle'); dispatch({ type: 'finished' }); }, 'forward');
     } catch (error) { if (targetIdRef.current === id && draftGenRef.current === gen) { setFinishError(error instanceof Error ? error.message : ''); dispatch({ type: 'finishFailed' }); } }
+  };
+  // Whether the article's file changed outside Bragi since this draft was taken from it (plain workspaces only).
+  // `ok: false` is a question that went unanswered: the band and panel on screen stay as they are.
+  const checkOutsideConflict = useCallback(async (): Promise<{ ok: boolean; conflict: ConflictView | null }> => {
+    const id = targetIdRef.current, gen = draftGenRef.current;
+    if (!id) return { ok: false, conflict: null };
+    const r = await fetch(`${apiBase}/api/drafts/${encodeURIComponent(id)}/conflict`).catch(() => null);
+    const data = r?.ok ? await r.json().catch(() => null) : null;
+    if (!mounted.current || targetIdRef.current !== id || draftGenRef.current !== gen) return { ok: false, conflict: null };
+    const read = readConflictResponse(r?.status ?? 0, data);
+    if (!read.ok) return read;
+    setOutsideConflict(read.conflict);
+    if (!read.conflict) setConflictPanel(false);
+    return read;
+  }, [apiBase]);
+  // Asked when the article opens and whenever the window comes back to the front (the file is often edited elsewhere).
+  const plainOrigin = plainDraft?.origin ?? null;
+  useEffect(() => {
+    if (!plainOrigin) return;
+    if (status.current.finish !== 'finished') void checkOutsideConflict();
+    const onFocus = () => { if (status.current.finish !== 'finished' && !conflictPanelRef.current) void checkOutsideConflict(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [plainOrigin, draftGen, checkOutsideConflict]);
+  const conflictPanelRef = useRef(false); conflictPanelRef.current = conflictPanel;
+  // Waits for the text on its way (a save in flight, or edits not sent yet) to land. False when it cannot.
+  const settleSave = async () => {
+    for (let round = 0; round < 3; round++) {
+      if (!['dirty', 'failed', 'saving'].includes(status.current.save)) break;
+      await save();
+      // The save state is read from the last render: give the one the save asked for a turn to land.
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    return !['dirty', 'failed', 'saving', 'conflict', 'backupFailed'].includes(status.current.save);
+  };
+  const openConflictPanel = async () => {
+    const id = targetIdRef.current, gen = draftGenRef.current;
+    const here = () => mounted.current && targetIdRef.current === id && draftGenRef.current === gen;
+    setConflictNotice('');
+    // The panel shows the saved draft as "your version": what is still on its way is written first.
+    if (!await settleSave() || !here()) return;
+    const read = await checkOutsideConflict();
+    if (!here()) return;
+    if (read.conflict) setConflictPanel(true);
+    else if (!read.ok) setDraftActionError(t('conflict.failed', { status: 0 }));
+  };
+  const resolveOutsideConflict = async (resolution: ConflictResolution, mergedMarkdown?: string) => {
+    const id = targetIdRef.current, gen = draftGenRef.current;
+    const here = () => mounted.current && targetIdRef.current === id && draftGenRef.current === gen;
+    if (!id || conflictBusy) return;
+    setConflictBusy(true); setConflictNotice('');
+    try {
+      const settled = await settleSave();
+      if (!here()) return;
+      if (!settled) { setConflictNotice(t('save.failed')); return; }
+      const body = resolveConflictBody(outsideConflict, resolution, base.current, mergedMarkdown);
+      if (!body) { setConflictNotice(t('conflict.deleted')); return; }
+      const r = await fetch(`${apiBase}/api/drafts/${encodeURIComponent(id)}/resolve-conflict`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+      if (!here()) return;
+      // Refused because the file (or the draft) moved on: show the latest differences and let the writer choose again.
+      // If even that cannot be read, the panel stays open with what it had and says so.
+      if (r?.status === 409) {
+        const read = await checkOutsideConflict();
+        if (!here()) return;
+        if (read.conflict) setConflictNotice(t('conflict.retry'));
+        else if (!read.ok) setConflictNotice(t('conflict.failed', { status: 409 }));
+        return;
+      }
+      if (!r?.ok) { setConflictNotice(t('conflict.failed', { status: r?.status ?? 0 })); return; }
+      setConflictPanel(false); setOutsideConflict(null);
+      // load() moves the generation twice (its request and its showing): the resolved note belongs to that load only.
+      const loadStart = draftGenRef.current;
+      const failure = await load(id);
+      if (failure === null && mounted.current && targetIdRef.current === id && draftGenRef.current === loadStart + 2 && shownGenRef.current === loadStart + 2) setConflictResolved(true);
+    } finally { if (mounted.current) setConflictBusy(false); }
   };
   const reopen = async () => {
     if (reopeningRef.current) return;
@@ -1983,15 +2098,20 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     </header>
     {/* The bar stays out of the main landmark; .app still holds both, which the editor's caret keys depend on. */}
     <main className="app-main">
+    {outsideConflict && model.finish !== 'finished' && <ConflictBand deleted={outsideConflict.externalDeleted} onReview={() => void openConflictPanel()} />}
+    {conflictResolved && !outsideConflict && model.finish !== 'finished' && <aside className="conflict-band is-resolved" role="status" data-testid="conflict-resolved"><span>{t('conflict.resolved')}</span><button type="button" className="conflict-close" aria-label={t('action.close')} onClick={() => setConflictResolved(false)}><CloseIcon /></button></aside>}
+    {conflictPanel && outsideConflict && model.finish !== 'finished' && <ConflictPanel conflict={outsideConflict} busy={conflictBusy} notice={conflictNotice} onResolve={(resolution, merged) => void resolveOutsideConflict(resolution, merged)} onClose={() => { setConflictPanel(false); setConflictNotice(''); }} />}
     {protectedCount > 0 && !sourceSession && <p className="protected-strip" role="status"><ProtectedLock />{t('protected.notice', { n: protectedCount })}</p>}
     {readonly && <p className="unsupported">{t('doc.unsupported')}</p>}
     {model.finish === 'finished' && gitResult && (!pushed || !gitResult.committed) && <aside className="git-result" role="status" data-committed={gitResult.committed}>{gitResult.committed ? t('finish.git.done', { sha: gitResult.sha ?? '' }) : t('finish.git.failed', { reason: gitReason(gitResult) })}</aside>}
     {model.finish === 'finishFailed' && <aside className="error finish-failed" role="alert"><strong>{t('finish.failed')}</strong>{finishError && <p>{finishError}</p>}<button type="button" onClick={() => void finish()}>{t('action.retry')}</button></aside>}
+    {storeDecisionFailed && <aside className="editor-draft-notice" role="alert" data-testid="store-decision-failed"><span>{t('suggestion.storeRetry')}</span><button type="button" className="conflict-retry" onClick={() => { dispatch({ type: 'edit' }); planSave(); }}>{t('action.retry')}</button></aside>}
     {draftActionError && <aside className="editor-draft-notice" role="alert"><span>{draftActionError}</span><button type="button" aria-label={t('action.close')} onClick={() => setDraftActionError('')}><CloseIcon /></button></aside>}
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-column">
         {askCard}
-        <header className="completion-head"><h1>{t('completion.title')}</h1><p>{t('completion.written')}</p>
+        <header className="completion-head"><h1>{t('completion.title')}</h1>{!(writeBackIssue && !writeBackIssue.written) && <p>{t('completion.written')}</p>}
+          {writeBackIssue && <p className="writeback-notice" role={writeBackIssue.written ? 'status' : 'alert'} data-testid="writeback-notice" data-reason={writeBackIssue.reason ?? (writeBackIssue.backupWarning ? 'backup' : undefined)}>{t(writeBackIssue.written ? 'writeBack.backupWarning' : writeBackKey(writeBackIssue.reason), { reason: writeBackIssue.reason ?? '' })}</p>}
           {/* In the header, which spans both columns of a wide finish screen. */}
           {pushable && <FinishPush key={`push-${target.id}-${draftGen}-${workspace.current}`} initial={pushable} workspace={workspace.current} onSent={() => { if (targetIdRef.current === target.id && draftGenRef.current === draftGen) setPushed(true); }} />}</header>
         <FrontmatterDrawer key={`fm-done-${target.id}`} apiBase={apiBase} targetId={target.id} readonly />
@@ -2009,7 +2129,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
       </div></section> : <>
       <div className={`review-layout${!sourceSession && reviewView?.hostKey ? ' is-reviewing' : ''}${!sourceSession && (activeJudgments.length > 0 || activeBrief.examples.length > 0) ? ' has-rail' : ''}`}><div className="review-editor"><section className="editor-shell" ref={shellRef}>
-      {!sourceSession && suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status !== 'invalid').length })}</span><button type="button" disabled={!suggestions.some(item => item.status !== 'invalid')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id} data-suggestion-id={suggestion.id}><p>{suggestion.status === 'adopted' && <span className="suggestion-state">{t('suggestion.editing')}</span>}<del>{suggestion.quote}</del><ins>{suggestion.status === 'adopted' ? suggestion.current : suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.quoteChanged')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><div className="suggestion-actions"><button type="button" className="btn-secondary" disabled={reviewApplyBusy || inlineBusy || suggestion.status === 'invalid' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" className="btn-quiet" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || inlineBusy || readonly}>{t('action.reject')}</button>{suggestion.status === 'pending' && !suggestion.formatted && suggestion.replacement !== '' && <button type="button" className="btn-quiet" disabled={reviewApplyBusy || readonly || inlineBusy} onClick={() => editSuggestionFromPanel(suggestion.id)}>{t('suggestion.edit')}</button>}{suggestion.status === 'adopted' && <button type="button" className="btn-quiet" disabled={reviewApplyBusy || inlineBusy || readonly || !suggestion.touched} onClick={() => resetSuggestionFromPanel(suggestion.id)}>{t('suggestion.reset')}</button>}</div></article>)}</div>}
+      {!sourceSession && suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status !== 'invalid').length })}</span><button type="button" disabled={!suggestions.some(item => item.status !== 'invalid')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id} data-suggestion-id={suggestion.id}><p>{suggestion.source === 'store_proposal' && <small className="suggestion-source" data-testid="store-proposal">{t('suggestion.fromAgent', { name: suggestion.author_agent ?? suggestion.author ?? '' })}</small>}{suggestion.status === 'adopted' && <span className="suggestion-state">{t('suggestion.editing')}</span>}<del>{suggestion.quote}</del><ins>{suggestion.status === 'adopted' ? suggestion.current : suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.quoteChanged')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><div className="suggestion-actions"><button type="button" className="btn-secondary" disabled={reviewApplyBusy || inlineBusy || suggestion.status === 'invalid' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" className="btn-quiet" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || inlineBusy || readonly}>{t('action.reject')}</button>{suggestion.status === 'pending' && !suggestion.formatted && suggestion.replacement !== '' && <button type="button" className="btn-quiet" disabled={reviewApplyBusy || readonly || inlineBusy} onClick={() => editSuggestionFromPanel(suggestion.id)}>{t('suggestion.edit')}</button>}{suggestion.status === 'adopted' && <button type="button" className="btn-quiet" disabled={reviewApplyBusy || inlineBusy || readonly || !suggestion.touched} onClick={() => resetSuggestionFromPanel(suggestion.id)}>{t('suggestion.reset')}</button>}</div></article>)}</div>}
       {sourceSession && <SourceView
         value={sourceSession.text}
         readonly={readonly || reviewApplyBusy}

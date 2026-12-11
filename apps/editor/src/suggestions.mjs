@@ -31,7 +31,8 @@ export const ProposalAdopted = Mark.create({
 
 export const suggestionKey = new PluginKey('inlineSuggestions');
 const EMPTY = { records: new Map(), detached: new Set(), resolved: new Set(), undone: new Set(), fresh: null, items: [], decorations: DecorationSet.empty };
-const RECORD_FIELDS = ['id', 'origin', 'request', 'base_revision', 'quote', 'replacement', 'rationale', 'author', 'created_at', 'judgments'];
+// `source: 'store_proposal'` marks an agent proposal kept in the sidecar store; the server resolves it there, never in the sidecar file.
+const RECORD_FIELDS = ['id', 'origin', 'request', 'base_revision', 'quote', 'replacement', 'rationale', 'author', 'created_at', 'judgments', 'source', 'category', 'author_agent'];
 const toRecord = item => Object.fromEntries(RECORD_FIELDS.filter(field => item[field] !== undefined).map(field => [field, item[field]]));
 const validRecord = item => item && typeof item.id === 'string' && item.id.trim() !== '' && typeof item.quote === 'string' && item.quote.length > 0 && typeof item.replacement === 'string';
 const validSaved = item => validRecord(item) && (item.status === 'pending' || item.status === 'invalid' || (item.status === 'adopted' && typeof item.current === 'string' && item.current.length > 0));
@@ -491,8 +492,8 @@ export function serializeSuggestions(state) {
     const status = item.status === 'adopted' ? (edited ? 'adopted' : 'pending') : item.status;
     const at = free.mapping.map(item.from, -1);
     const occurrence = 1 + matches(free.doc, edited ? item.current : item.quote).filter(range => range.from < at).length;
-    const { id, origin, request, base_revision, quote, replacement, rationale, author, created_at, judgments } = item;
-    return { id, origin, request, base_revision, quote, occurrence, replacement, ...(edited ? { current: item.current } : {}), rationale, author, status, created_at, ...(judgments ? { judgments } : {}) };
+    const { id, origin, request, base_revision, quote, replacement, rationale, author, created_at, judgments, source } = item;
+    return { id, origin, request, base_revision, quote, occurrence, replacement, ...(edited ? { current: item.current } : {}), rationale, author, status, created_at, ...(judgments ? { judgments } : {}), ...(source ? { source } : {}) };
   });
 }
 

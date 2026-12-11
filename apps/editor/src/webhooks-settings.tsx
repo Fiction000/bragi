@@ -79,8 +79,8 @@ export function WebhooksSection({ Row }: { Row: (p: { id: string; title: string;
         <div className="settings-client-line">
           <span className="settings-webhook-main">
             <span className="settings-client-name">{e.name}</span>
-            <span className="settings-sub settings-webhook-meta"><span data-testid="webhook-url-mask">{e.has_url ? MASK : '—'}</span>{' · '}{t(e.enabled ? 'settings.webhooks.on' : 'settings.webhooks.off')}{e.has_signing_secret && <>{' · '}{t('settings.webhooks.signed')}</>}{e.allowed_host && <>{' · '}{t('settings.webhooks.host', { host: e.allowed_host })}</>}</span>
-            <span className="settings-sub">{e.event_types.map(ev => t(`settings.webhooks.event.${ev}` as MessageKey)).join(' · ')}</span>
+            <span className="settings-sub settings-webhook-meta"><span data-testid="webhook-url-mask">{e.has_url ? MASK : '—'}</span><span>{t(e.enabled ? 'settings.webhooks.on' : 'settings.webhooks.off')}</span>{e.has_signing_secret && <span>{t('settings.webhooks.signed')}</span>}{e.allowed_host && <span>{t('settings.webhooks.host', { host: e.allowed_host })}</span>}</span>
+            <span className="settings-sub settings-webhook-meta">{e.event_types.map(ev => <span key={ev}>{t(`settings.webhooks.event.${ev}` as MessageKey)}</span>)}</span>
           </span>
           <span className="settings-client-actions"><button type="button" className="btn-quiet" disabled={busy} onClick={() => void send(`/api/webhooks/${e.endpoint_id}/toggle`, { enabled: !e.enabled })}>{t(e.enabled ? 'settings.webhooks.turnOff' : 'settings.webhooks.turnOn')}</button></span>
         </div>

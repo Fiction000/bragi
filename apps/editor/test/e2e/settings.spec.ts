@@ -309,7 +309,7 @@ test.describe('layout', () => {
       expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).fontSize)).toBe('30px');
       expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).borderBottomColor)).toBe('rgb(28, 25, 22)');
       const rows = page.locator('.settings-row');
-      expect(await rows.count()).toBe(6);
+      expect(await rows.count()).toBe(7); // the Webhooks row (item 121 PR 4B)
       if (width === 1440) {
         // 800px column at the same 48px inset from the 232px sidebar as every other view (R4-F5), the label 180px wide on the left.
         const column = await page.locator('main.settings').evaluate(e => { const s = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); });

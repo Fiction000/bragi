@@ -13,7 +13,7 @@ import ja from '../../src/locales/ja.ts';
 import en from '../../src/locales/en.ts';
 
 const EVIDENCE = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results');
-const TOKEN = 'HOOKTOKEN5e2c8a1f7b3d';
+const HOOK_MARK = 'HOOKMARK5e2c8a1f7b3d';
 let tmp: string, server: any, origin: string, receiver: http.Server, hookUrl: string;
 let received: { headers: http.IncomingHttpHeaders; body: any }[];
 
@@ -34,7 +34,7 @@ test.beforeEach(async () => {
     req.on('end', () => { received.push({ headers: req.headers, body: JSON.parse(raw) }); res.writeHead(204).end(); });
   });
   await new Promise<void>(resolve => receiver.listen(0, '127.0.0.1', resolve));
-  hookUrl = `http://127.0.0.1:${(receiver.address() as any).port}/hooks/${TOKEN}`;
+  hookUrl = `http://127.0.0.1:${(receiver.address() as any).port}/hooks/${HOOK_MARK}`;
   const env = { PATH: path.join(tmp, 'bin'), APPDATA: path.join(tmp, 'AppData'), BRAGI_AGENT: 'claude' };
   const setup = { configFile, home: tmp, env, secrets: testSecrets(), lookup: { home: tmp, systemDirs: [] } };
   server = await createEditorServer({
@@ -85,9 +85,9 @@ for (const [lang, d, viewport] of [['ja', ja, { width: 1440, height: 900 }], ['e
     await expect(page.getByTestId('webhook-url-mask')).toHaveText('••••••••');
     await expect(url).toHaveValue('');
     // Neither the page nor the API answer carries the URL.
-    expect(await page.content()).not.toContain(TOKEN);
+    expect(await page.content()).not.toContain(HOOK_MARK);
     const listed = await (await page.request.get(`${origin}/api/webhooks`)).text();
-    expect(listed).not.toContain(TOKEN);
+    expect(listed).not.toContain(HOOK_MARK);
     expect(JSON.parse(listed).endpoints[0]).toMatchObject({ name: 'orca', has_url: true, enabled: true });
     await page.locator('[data-section="webhooks"]').screenshot({ path: path.join(EVIDENCE, `pr4b-webhooks-${lang}-${viewport.width}.png`) });
     await page.getByTestId('http-mcp').screenshot({ path: path.join(EVIDENCE, `pr4b-http-mcp-${lang}-${viewport.width}.png`) });

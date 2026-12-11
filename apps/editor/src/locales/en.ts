@@ -941,7 +941,7 @@ const en: Record<keyof typeof ja, Message> = {
   "settings.webhooks.event.doc.finalized": "Finished",
   "settings.webhooks.event.proposal.accepted": "Proposal accepted",
   "settings.webhooks.event.proposal.rejected": "Proposal rejected",
-  "settings.webhooks.save": "Save",
+  "settings.webhooks.save": "Register webhook",
   "settings.webhooks.saved": "Saved",
   "settings.activity.title": "Activity log",
   "settings.activity.note": "Your usage record stays on this Mac. It is never sent anywhere.",

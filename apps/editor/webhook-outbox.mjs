@@ -156,10 +156,10 @@ const hostOf = url => { try { return new URL(url).hostname.toLowerCase(); } catc
 const accountFor = (workspaceKey, name, part) => `webhook-${createHash('sha256').update(`${workspaceKey}\0${name}`).digest('hex').slice(0, 16)}-${part}`;
 
 /** Reads what an endpoint's references name. `resolveSecret` is deliverOutboxBatch's: the URL or secret itself, or null. */
-export function createSecretResolver({ secrets, envUrl = null, envSecret = null }) {
+export function createSecretResolver({ secrets, envUrl = null, envSigningKey = null }) {
   const read = async ref => {
     if (ref === ENV_URL_REF) return envUrl ? { url: envUrl, allowHttps: false } : null;
-    if (ref === ENV_SECRET_REF) return envSecret ? { secret: envSecret } : null;
+    if (ref === ENV_SECRET_REF) return envSigningKey ? { secret: envSigningKey } : null;
     if (typeof ref !== 'string' || !ref.startsWith('secret:')) return null;
     const raw = await secrets.get(ref.slice('secret:'.length)).catch(() => null);
     return raw ? unpack(raw) : null;

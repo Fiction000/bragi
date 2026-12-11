@@ -414,6 +414,9 @@
 }
 
 .settings-webhook-meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
   overflow-wrap: anywhere;
 }
 

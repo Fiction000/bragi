@@ -1102,7 +1102,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   // Webhook URLs and signing secrets live in the secret store (setup's in the desktop app); state.sqlite names them only.
   const secrets = () => secretStore ?? setup?.secrets ?? defaultSecrets();
   // Read at each use: the desktop app puts its broker's store in place after this server is made.
-  const resolver = createSecretResolver({ secrets: { get: account => secrets().get(account) }, envUrl: webhookEnabled ? webhookUrl : null, envSecret: webhookEnabled ? webhookSecret : null });
+  const resolver = createSecretResolver({ secrets: { get: account => secrets().get(account) }, envUrl: webhookEnabled ? webhookUrl : null, envSigningKey: webhookEnabled ? webhookSecret : null });
   // The outbox v2 worker: kicked when an event is queued, and every outboxIntervalMs. It never opens a store that is closing.
   const outbox = effectiveStoreDir ? createOutboxWorker({ storeNow: () => (closingNow ? null : bridgeNow()?.store() ?? null), resolver, fetchImpl: webhookFetch, intervalMs: outboxIntervalMs }) : null;
   const runIndexForCurrent = async () => { await settled(); return indexNow(); };

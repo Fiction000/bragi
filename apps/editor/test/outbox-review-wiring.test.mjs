@@ -14,7 +14,7 @@ import { testSecrets } from './fixtures/secret-store.mjs';
 
 const runKey = rel => Buffer.from(rel, 'utf8').toString('base64url');
 const ARTICLE = '# Title\n\nThe quick brown fox jumps.\n';
-const HOOK_TOKEN = 'HOOKTOKEN7f3a9c2e5d1b8';
+const HOOK_MARK = 'HOOKMARK7f3a9c2e5d1b8';
 const SIGNING = 'signing-SECRET-4b8e1f6a9c';
 
 async function until(check, ms = 5000) {
@@ -70,14 +70,14 @@ const hooks = async api => (await api('/api/webhooks')).json();
 
 test('a registered URL and signing secret reach neither state.sqlite nor any answer: only that they are kept', async t => {
   const { api, post, storeDir, stored, close } = await setup(t);
-  const url = `http://127.0.0.1:9/hooks/${HOOK_TOKEN}`;
+  const url = `http://127.0.0.1:9/hooks/${HOOK_MARK}`;
   const saved = await post('/api/webhooks', { name: 'orca', url, signingSecret: SIGNING, eventTypes: ['review.requested'] });
   const savedText = await saved.text();
   assert.equal(saved.status, 200, savedText);
   const listed = await api('/api/webhooks');
   const listedText = await listed.text();
   for (const text of [savedText, listedText]) {
-    assert.ok(!text.includes(HOOK_TOKEN) && !text.includes(SIGNING) && !text.includes('127.0.0.1:9'), 'no answer repeats the URL or the secret');
+    assert.ok(!text.includes(HOOK_MARK) && !text.includes(SIGNING) && !text.includes('127.0.0.1:9'), 'no answer repeats the URL or the secret');
   }
   const { endpoints, outbox } = JSON.parse(listedText);
   assert.equal(endpoints.length, 1);
@@ -87,16 +87,16 @@ test('a registered URL and signing secret reach neither state.sqlite nor any ans
   await close();
   const files = await filesUnder(storeDir);
   assert.ok(files.length > 0);
-  for (const bytes of files) assert.ok(!bytes.includes(HOOK_TOKEN) && !bytes.includes(SIGNING), 'the store files never hold the URL or the secret');
+  for (const bytes of files) assert.ok(!bytes.includes(HOOK_MARK) && !bytes.includes(SIGNING), 'the store files never hold the URL or the secret');
   assert.ok(files.some(bytes => bytes.includes('secret:webhook-')), 'the row names where they are kept');
 });
 
 test('a host other than this computer needs https and the explicit allowance; then it is delivered to', async t => {
   const { api, post, base, draft, sent } = await setup(t);
-  const remote = `https://hooks.example.test/h/${HOOK_TOKEN}`;
+  const remote = `https://hooks.example.test/h/${HOOK_MARK}`;
   const refused = await post('/api/webhooks', { name: 'remote', url: remote, eventTypes: ['review.requested'] });
   assert.equal(refused.status, 400);
-  assert.ok(!(await refused.text()).includes(HOOK_TOKEN));
+  assert.ok(!(await refused.text()).includes(HOOK_MARK));
   assert.equal((await post('/api/webhooks', { name: 'remote', url: remote.replace('https:', 'http:'), allowHttpsHost: true, eventTypes: ['review.requested'] })).status, 400);
   assert.deepEqual((await hooks(api)).endpoints, [], 'nothing was registered by a refusal');
   assert.equal((await post('/api/webhooks', { name: 'remote', url: remote, allowHttpsHost: true, eventTypes: ['review.requested'] })).status, 200);
@@ -109,7 +109,7 @@ test('a host other than this computer needs https and the explicit allowance; th
 
 test('request-review: a stale revision queues nothing (409); the current one is delivered as review.requested with the MCP address', async t => {
   const { api, post, base, draft, sent } = await setup(t);
-  assert.equal((await post('/api/webhooks', { name: 'orca', url: `http://127.0.0.1:9/hooks/${HOOK_TOKEN}`, signingSecret: SIGNING, eventTypes: ['review.requested'] })).status, 200);
+  assert.equal((await post('/api/webhooks', { name: 'orca', url: `http://127.0.0.1:9/hooks/${HOOK_MARK}`, signingSecret: SIGNING, eventTypes: ['review.requested'] })).status, 200);
   const d = await draft();
   const stale = await post(`${base}/api/drafts/text/request-review`, { baseRevision: 'not-the-revision' });
   assert.equal(stale.status, 409);
@@ -145,7 +145,7 @@ test('request-review without the sidecar store answers 503 and queues nothing', 
 
 test('finishing queues doc.finalized with the final hash and delivers it', async t => {
   const { post, base, draft, sent } = await setup(t);
-  assert.equal((await post('/api/webhooks', { name: 'orca', url: `http://127.0.0.1:9/hooks/${HOOK_TOKEN}`, eventTypes: ['doc.finalized'] })).status, 200);
+  assert.equal((await post('/api/webhooks', { name: 'orca', url: `http://127.0.0.1:9/hooks/${HOOK_MARK}`, eventTypes: ['doc.finalized'] })).status, 200);
   const d = await draft();
   const finished = await post(`${base}/api/drafts/text/finish`, { baseRevision: d.revision });
   assert.equal(finished.status, 200);
@@ -192,7 +192,7 @@ test('at startup a pending finished-event.json is taken into the outbox once, fo
 
 test('replay puts dead events back and they are sent', async t => {
   const { api, post, base, draft, sent, receiver } = await setup(t);
-  assert.equal((await post('/api/webhooks', { name: 'orca', url: `http://127.0.0.1:9/hooks/${HOOK_TOKEN}`, eventTypes: ['review.requested'] })).status, 200);
+  assert.equal((await post('/api/webhooks', { name: 'orca', url: `http://127.0.0.1:9/hooks/${HOOK_MARK}`, eventTypes: ['review.requested'] })).status, 200);
   receiver.status = 404;
   const d = await draft();
   assert.equal((await post(`${base}/api/drafts/text/request-review`, { baseRevision: d.revision })).status, 200);
@@ -221,7 +221,7 @@ test('listReviewResults files each recorded review under the slug its document w
 
 test('toggle turns an endpoint off: nothing is queued for it', async t => {
   const { api, post, base, draft } = await setup(t);
-  assert.equal((await post('/api/webhooks', { name: 'orca', url: `http://127.0.0.1:9/hooks/${HOOK_TOKEN}`, eventTypes: ['review.requested'] })).status, 200);
+  assert.equal((await post('/api/webhooks', { name: 'orca', url: `http://127.0.0.1:9/hooks/${HOOK_MARK}`, eventTypes: ['review.requested'] })).status, 200);
   const [{ endpoint_id }] = (await hooks(api)).endpoints;
   assert.equal((await post(`/api/webhooks/${endpoint_id}/toggle`, { enabled: false })).status, 200);
   assert.equal((await post('/api/webhooks/we_00000000000000000000000000/toggle', { enabled: false })).status, 404);

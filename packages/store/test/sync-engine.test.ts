@@ -1,0 +1,426 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  createLocalFsAdapter, createSyncEngine, folderCounts, listIndexPage, openStore, searchIndex, sha256Hex, SyncEngineClosedError,
+  type DialectProfile, type DocumentChange, type FileDelta, type SourceAdapter, type Store, type SyncEngineHandle,
+} from '../src/index.ts';
+import { tmpdir, treeHashes } from './helpers.ts';
+
+const KEY = 'e'.repeat(32);
+
+interface Probe { reads: string[]; waiting: number; lists: number; unsubscribed: number; emit: (deltas: FileDelta[]) => void; hold: Promise<void> | null }
+
+/** The Local FS adapter with its reads counted, its watcher replaced by `probe.emit`, and reads optionally held. */
+function probed(inner: SourceAdapter): { adapter: SourceAdapter; probe: Probe } {
+  const probe: Probe = { reads: [], waiting: 0, lists: 0, unsubscribed: 0, emit: () => { throw new Error('not watching'); }, hold: null };
+  const adapter: SourceAdapter = {
+    source_id: inner.source_id, kind: inner.kind, capabilities: inner.capabilities,
+    list: (...a) => { probe.lists++; return inner.list(...a); },
+    read: async rel => { if (probe.hold) { probe.waiting++; await probe.hold; } probe.reads.push(rel); return inner.read(rel); },
+    write_atomic: (...a) => inner.write_atomic(...a),
+    watch_or_sync: async onDelta => { probe.emit = onDelta; return async () => { probe.unsubscribed++; }; },
+  };
+  return { adapter, probe };
+}
+
+async function setup(files: Record<string, string>, { dialect = 'plain' as DialectProfile, stateDir }: { dialect?: DialectProfile; stateDir?: string } = {}) {
+  const root = await tmpdir('wle-sync-');
+  const vault = path.join(root, 'vault');
+  await mkdir(vault);
+  for (const [rel, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(vault, rel)), { recursive: true });
+    await writeFile(path.join(vault, rel), text);
+  }
+  const state = stateDir ?? path.join(root, 'state');
+  const store = openStore({ stateDir: state, workspaceKey: KEY });
+  const inner = createLocalFsAdapter({ rootPath: vault, dialectProfile: dialect });
+  const { adapter, probe } = probed(inner);
+  const engines: SyncEngineHandle[] = [];
+  const engine = (opts: { batchSize?: number; watch?: boolean; s?: Store } = {}) => {
+    const e = createSyncEngine({ store: opts.s ?? store, sources: [{ adapter, source_uri: pathToFileURL(vault).href, root_realpath: vault }], watch: opts.watch ?? true, batchSize: opts.batchSize });
+    engines.push(e);
+    return e;
+  };
+  const done = async () => { for (const e of engines) await e.close(); store.close(); await rm(root, { recursive: true, force: true }); };
+  return { root, vault, state, store, adapter, inner, probe, engine, done, source_id: adapter.source_id };
+}
+
+type Ws = Awaited<ReturnType<typeof setup>>;
+const docs = (store: Store) => store.db.prepare(`SELECT doc_id, relative_path, title, content_hash, folder, summary, word_count, placeholders_json, slug, deleted_at, name_rank
+  FROM documents ORDER BY relative_path`).all() as Array<Record<string, any>>;
+const live = (store: Store) => docs(store).filter(d => d.deleted_at === null);
+const idOf = (store: Store, rel: string) => docs(store).find(d => d.relative_path === rel)?.doc_id as string | undefined;
+const countsByGroup = (store: Store, source_id: string) => store.db.prepare(`SELECT folder, queue, count(*) AS n FROM documents WHERE source_id = ? AND deleted_at IS NULL
+  GROUP BY folder, queue ORDER BY folder, queue`).all(source_id).map(r => ({ folder: r.folder, queue: r.queue, n: Number(r.n) }));
+/** Resolves when `check` holds, polling briefly; fails after `ms` so a missed event never hangs the run. */
+async function until(check: () => boolean, ms = 5000) {
+  const end = Date.now() + ms;
+  while (!check()) { if (Date.now() > end) throw new Error('timed out waiting'); await new Promise(res => setTimeout(res, 5)); }
+}
+const started = async (w: Ws, opts?: Parameters<Ws['engine']>[0]) => { const e = w.engine(opts); await e.start(); await e.reconciled; return e; };
+/** Moves a file's mtime by `s` seconds, so a write in the same clock tick still differs. */
+const bump = async (file: string, s = 10) => { const st = await stat(file); await utimes(file, st.atime, new Date(st.mtimeMs + s * 1000)); };
+
+test('the first reconcile indexes every file: title, folder, summary, words, placeholders, slug, search and counts; the sources are untouched', async () => {
+  const w = await setup({
+    'a.md': '---\ntitle: "Front Title"\n---\n# Heading A\n\nFirst **para** with [link](http://x) and 〔著者の確認〕.\n',
+    'notes/b.md': '# 第2章\n\n本文です。english words here\n```\n# not a heading\n```\n',
+    'notes/deep/c.md': 'no heading at all\n',
+  });
+  try {
+    const before = await treeHashes(w.vault);
+    const e = w.engine();
+    await e.start();
+    assert.deepEqual(await e.ready.then(r => r.documents), 0);
+    const r = await e.reconciled;
+    assert.equal(r.scanned, 3);
+    assert.equal(r.hashed, 3);
+    const rows = live(w.store);
+    assert.deepEqual(rows.map(d => [d.relative_path, d.title, d.folder]), [
+      ['a.md', 'Front Title', ''], ['notes/b.md', '第2章', 'notes'], ['notes/deep/c.md', 'c', 'notes/deep']]);
+    const a = rows[0];
+    assert.equal(a.content_hash, sha256Hex(await readFile(path.join(w.vault, 'a.md'))));
+    assert.match(a.summary, /^First para with link and 〔著者の確認〕\.$/);
+    assert.deepEqual(JSON.parse(a.placeholders_json), ['〔著者の確認〕']);
+    assert.match(a.slug, /^a-[0-9a-f]{8}$/);
+    assert.equal(rows[1].word_count, 2 + 5 + 3, 'Han and kana count one each, English runs one each');
+    assert.deepEqual(folderCounts(w.store, w.source_id), countsByGroup(w.store, w.source_id));
+    assert.equal(searchIndex(w.store, { query: 'english' }).length, 1, 'the body is searchable');
+    assert.equal(searchIndex(w.store, { query: 'not a heading' }).length, 1, 'fenced code is body text');
+    assert.ok(e.version() > 0);
+    assert.deepEqual(await treeHashes(w.vault), before, 'no source file changed');
+  } finally { await w.done(); }
+});
+
+test('a later reconcile hashes only files whose mtime or size changed; a touch is read once and then skipped; full rehashes all', async () => {
+  const w = await setup({ 'a.md': '# A\n', 'b.md': '# B\n', 'c.md': '# C\n' });
+  try {
+    const e = await started(w, { watch: false });
+    const v0 = e.version();
+    assert.deepEqual((await e.reconcile()).hashed, 0, 'nothing changed: nothing is read');
+    assert.equal(e.version(), v0, 'nothing written');
+    await writeFile(path.join(w.vault, 'b.md'), '# B two\n');
+    await bump(path.join(w.vault, 'b.md'));
+    const changes: DocumentChange[] = [];
+    e.onDocumentChanged(c => changes.push(c));
+    assert.equal((await e.reconcile()).hashed, 1);
+    assert.equal(live(w.store).find(d => d.relative_path === 'b.md')!.title, 'B two');
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].actor, 'external');
+    assert.ok(e.version() > v0);
+    // Same bytes, new mtime: read once to find nothing changed, then trusted again.
+    await bump(path.join(w.vault, 'c.md'));
+    const v1 = e.version();
+    assert.equal((await e.reconcile()).hashed, 1);
+    assert.equal(e.version(), v1, 'a touch changes nothing a list shows');
+    assert.equal((await e.reconcile()).hashed, 0);
+    assert.equal(changes.length, 1);
+    const full = await e.reconcile({ full: true });
+    assert.equal(full.hashed, 3);
+    assert.equal(changes.length, 1, 'a full pass over unchanged files reports no document change');
+  } finally { await w.done(); }
+});
+
+test('a file of the same size and a new mtime is rehashed (size alone is not trusted)', async () => {
+  const w = await setup({ 'a.md': '# AAAA\n' });
+  try {
+    const e = await started(w, { watch: false });
+    await writeFile(path.join(w.vault, 'a.md'), '# BBBB\n');
+    await bump(path.join(w.vault, 'a.md'));
+    assert.equal((await e.reconcile()).hashed, 1);
+    assert.equal(live(w.store)[0].title, 'BBBB');
+  } finally { await w.done(); }
+});
+
+test('a deleted file is soft-deleted (off lists, search and counts) and keeps its doc_id when it comes back', async () => {
+  const w = await setup({ 'a.md': '# Alpha\n\nunique-body-word\n', 'b.md': '# B\n' });
+  try {
+    const e = await started(w, { watch: false });
+    const id = idOf(w.store, 'a.md');
+    await rm(path.join(w.vault, 'a.md'));
+    await e.reconcile();
+    const gone = docs(w.store).find(d => d.doc_id === id)!;
+    assert.ok(gone.deleted_at, 'the row stays, marked deleted');
+    assert.equal(searchIndex(w.store, { query: 'unique-body-word' }).length, 0);
+    assert.equal(searchIndex(w.store, { query: 'al' }).length, 0);
+    assert.equal(listIndexPage(w.store, { source_id: w.source_id }).rows.length, 1);
+    assert.deepEqual(folderCounts(w.store, w.source_id), [{ folder: '', queue: 'author', n: 1 }]);
+    await writeFile(path.join(w.vault, 'a.md'), '# Alpha again\n');
+    await e.reconcile();
+    assert.equal(idOf(w.store, 'a.md'), id);
+    assert.equal(docs(w.store).find(d => d.doc_id === id)!.deleted_at, null);
+    assert.deepEqual(folderCounts(w.store, w.source_id), [{ folder: '', queue: 'author', n: 2 }]);
+  } finally { await w.done(); }
+});
+
+test('ADR-003: doc_id follows a moved file by content hash, an edited move by inode, and a Thymer note by its guid', async () => {
+  const w = await setup({ 'Notes/a.md': '# A\nsame\n', 'Notes/b.md': '# B\n', 'Notes/g.md': '---\nguid: G-1\n---\n# G\n', 'Notes/x.md': '# X\n' }, { dialect: 'thymer' });
+  try {
+    const e = await started(w, { watch: false });
+    const [a, b, g, x] = ['Notes/a.md', 'Notes/b.md', 'Notes/g.md', 'Notes/x.md'].map(r => idOf(w.store, r));
+    const v = (r: string) => path.join(w.vault, r);
+    await mkdir(v('Notes/moved'));
+    // Copied and the original deleted: a new inode, so only the content hash ties them.
+    await writeFile(v('Notes/moved/a2.md'), await readFile(v('Notes/a.md')));
+    await rm(v('Notes/a.md'));
+    await rename(v('Notes/b.md'), v('Notes/b2.md'));
+    await writeFile(v('Notes/b2.md'), '# B edited while moving\n');
+    // A copy with the same guid but new bytes and a new inode, the original removed.
+    await writeFile(v('Notes/g2.md'), '---\nguid: G-1\n---\n# G edited\n');
+    await rm(v('Notes/g.md'));
+    // An unrelated file appears as another goes: a new document, the old one deleted.
+    await rm(v('Notes/x.md'));
+    await writeFile(v('Notes/y.md'), '# Y\n');
+    await e.reconcile();
+    assert.equal(idOf(w.store, 'Notes/moved/a2.md'), a);
+    assert.equal(idOf(w.store, 'Notes/b2.md'), b);
+    assert.equal(idOf(w.store, 'Notes/g2.md'), g);
+    assert.notEqual(idOf(w.store, 'Notes/y.md'), x);
+    assert.ok(docs(w.store).find(d => d.doc_id === x)!.deleted_at);
+    assert.equal(live(w.store).length, 4);
+    assert.deepEqual(folderCounts(w.store, w.source_id), countsByGroup(w.store, w.source_id));
+  } finally { await w.done(); }
+});
+
+/** The facts a list shows, keyed by path: what must match between an index kept up to date and one built from nothing. */
+const facts = (store: Store) => Object.fromEntries(live(store).map(d => [d.relative_path, [d.doc_id, d.title, d.content_hash, d.folder, d.summary, d.word_count, d.name_rank]]));
+
+for (const damage of ['deleted', 'corrupted'] as const) {
+  test(`an index file ${damage} while closed is rebuilt from the sources with the same doc_ids, and no source file changes`, async () => {
+    const w = await setup({ 'a.md': '# A\n', 'f/b.md': '# B\nbody\n', 'f/g/c.md': '# 第10章\n', 'd.md': '# 第2章\n' });
+    try {
+      const e = await started(w, { watch: false });
+      const before = facts(w.store);
+      const sources = await treeHashes(w.vault);
+      await e.close();
+      w.store.close();
+      const file = path.join(w.state, `${KEY}.index.sqlite`);
+      if (damage === 'deleted') await rm(file);
+      else {
+        // Garbage over the middle of the file: pages the header still points at.
+        const size = (await stat(file)).size;
+        const fh = await open(file, 'r+');
+        await fh.write(Buffer.alloc(8192, 0xa5), 0, 8192, Math.floor(size / 2) - 4096);
+        await fh.write(Buffer.alloc(100, 0x5a), 0, 100, 0);
+        await fh.close();
+      }
+      const store = openStore({ stateDir: w.state, workspaceKey: KEY });
+      try {
+        assert.equal(store.indexRebuilt, true);
+        const e2 = await started(w, { s: store, watch: false });
+        assert.deepEqual(facts(store), before);
+        assert.deepEqual(folderCounts(store, w.source_id), countsByGroup(store, w.source_id));
+        await e2.close();
+      } finally { store.close(); }
+      assert.deepEqual(await treeHashes(w.vault), sources);
+    } finally { await rm(w.root, { recursive: true, force: true }); }
+  });
+}
+
+test('external create, edit, rename and delete while Bragi was closed: the reconciled index equals one built from nothing', async () => {
+  const w = await setup({ 'a.md': '# A\n', 'b.md': '# B\n', 'c.md': '# C\n', 'sub/d.md': '# D\n' });
+  try {
+    const e = await started(w, { watch: false });
+    await e.close();
+    await writeFile(path.join(w.vault, 'new.md'), '# New\n');
+    await writeFile(path.join(w.vault, 'a.md'), '# A edited, longer\n');
+    await rename(path.join(w.vault, 'b.md'), path.join(w.vault, 'sub/b-renamed.md'));
+    await rm(path.join(w.vault, 'c.md'));
+    const sources = await treeHashes(w.vault);
+    await started(w, { watch: false });
+    const fresh = await setup({});
+    try {
+      await rm(fresh.vault, { recursive: true });
+      const store = openStore({ stateDir: path.join(fresh.root, 'state2'), workspaceKey: KEY });
+      try {
+        const scratch = createSyncEngine({ store, sources: [{ adapter: w.inner, source_uri: pathToFileURL(w.vault).href }], watch: false });
+        await scratch.start();
+        await scratch.reconciled;
+        await scratch.close();
+        const strip = (f: Record<string, unknown[]>) => Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v.slice(1)]));
+        assert.deepEqual(strip(facts(w.store)), strip(facts(store)));
+        assert.deepEqual(folderCounts(w.store, w.source_id), folderCounts(store, w.source_id));
+      } finally { store.close(); }
+    } finally { await fresh.done(); }
+    assert.deepEqual(await treeHashes(w.vault), sources);
+  } finally { await w.done(); }
+});
+
+test('watcher deltas: repeats of one path in a batch are read once, a rename moves the doc_id, a removal soft-deletes', async () => {
+  const w = await setup({ 'a.md': '# A\n', 'b.md': '# B\n' });
+  try {
+    const e = await started(w);
+    const id = idOf(w.store, 'a.md');
+    const changed = new Promise<{ version: number; changed: string[] }>(res => { const off = e.onIndexChanged(ev => { off(); res(ev); }); });
+    await writeFile(path.join(w.vault, 'a.md'), '# A2\n');
+    await bump(path.join(w.vault, 'a.md'));
+    const st = await w.inner.read('a.md');
+    w.probe.reads.length = 0;
+    const d: FileDelta = { source_id: w.source_id, relative_path: 'a.md', change: 'modified', stat: st.stat };
+    w.probe.emit([d, d, d]);
+    w.probe.emit([d]);
+    const ev = await Promise.race([changed, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('no index change')), 5000))]);
+    assert.deepEqual(ev.changed, [id]);
+    await e.reconcile();
+    assert.deepEqual(w.probe.reads, ['a.md'], 'one read for four deltas of one path');
+    await rename(path.join(w.vault, 'a.md'), path.join(w.vault, 'z.md'));
+    const zs = await w.inner.read('z.md');
+    w.probe.emit([{ source_id: w.source_id, relative_path: 'z.md', previous_path: 'a.md', change: 'renamed', stat: zs.stat }]);
+    await rm(path.join(w.vault, 'b.md'));
+    w.probe.emit([{ source_id: w.source_id, relative_path: 'b.md', change: 'removed' }]);
+    // No reconcile: the deltas alone keep the counts (a reconcile would recount them from the documents).
+    await until(() => live(w.store).length === 1 && idOf(w.store, 'z.md') !== undefined);
+    assert.deepEqual(folderCounts(w.store, w.source_id), [{ folder: '', queue: 'author', n: 1 }]);
+    await e.reconcile();
+    assert.equal(idOf(w.store, 'z.md'), id);
+    assert.deepEqual(live(w.store).map(r => r.relative_path), ['z.md']);
+    assert.deepEqual(folderCounts(w.store, w.source_id), [{ folder: '', queue: 'author', n: 1 }]);
+  } finally { await w.done(); }
+});
+
+test('an overflow delta lists the whole source again, so changes the OS dropped are still found', async () => {
+  const w = await setup({ 'a.md': '# A\n' });
+  try {
+    const e = await started(w);
+    const lists = w.probe.lists;
+    await writeFile(path.join(w.vault, 'dropped.md'), '# Never announced\n');
+    const changed = new Promise<void>(res => { const off = e.onIndexChanged(() => { off(); res(); }); });
+    w.probe.emit([{ source_id: w.source_id, relative_path: 'a.md', change: 'modified' }, { source_id: w.source_id, relative_path: '', change: 'overflow' }]);
+    await Promise.race([changed, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('the dropped file was never found')), 5000))]);
+    assert.ok(w.probe.lists > lists, 'the source was listed again');
+    assert.deepEqual(live(w.store).map(r => r.relative_path), ['a.md', 'dropped.md']);
+  } finally { await w.done(); }
+});
+
+test('refresh() indexes Bragi\'s own write at once; the OS event for the same write is then skipped without a read', async () => {
+  const w = await setup({ 'a.md': '# A\n' });
+  try {
+    const e = await started(w);
+    const before = await w.inner.read('a.md');
+    const changes: DocumentChange[] = [];
+    e.onDocumentChanged(c => changes.push(c));
+    const written = await w.inner.write_atomic('a.md', new TextEncoder().encode('# A by Bragi\n'), before.content_hash, { actor: 'author' });
+    const doc = await e.refresh({ source_id: w.source_id, relative_path: 'a.md', expected_hash: written.content_hash });
+    assert.equal(doc.title, 'A by Bragi');
+    assert.equal(doc.content_hash, written.content_hash);
+    assert.deepEqual(changes.map(c => c.actor), ['bragi']);
+    const v = e.version();
+    w.probe.reads.length = 0;
+    const st = (await w.inner.read('a.md')).stat;
+    w.probe.emit([{ source_id: w.source_id, relative_path: 'a.md', change: 'modified', stat: st }]);
+    await e.reconcile();
+    assert.deepEqual(w.probe.reads, [], 'the echo of our own write is not read again');
+    assert.equal(e.version(), v);
+    assert.equal(changes.length, 1);
+    const created = await w.inner.write_atomic('new.md', new TextEncoder().encode('# Created by Bragi\n'), null, { actor: 'author' });
+    const fresh = await e.refresh({ source_id: w.source_id, relative_path: 'new.md', expected_hash: created.content_hash });
+    assert.equal(fresh.title, 'Created by Bragi');
+    assert.deepEqual(changes.map(c => [c.actor, c.before_hash]), [['bragi', before.content_hash], ['bragi', null]]);
+    await assert.rejects(e.refresh({ source_id: w.source_id, relative_path: 'missing.md', expected_hash: written.content_hash }), { code: 'NOT_FOUND' });
+    // A file that was indexed and is gone by the time it is read is taken off the lists, not left live.
+    const newId = idOf(w.store, 'new.md');
+    await rm(path.join(w.vault, 'new.md'));
+    await assert.rejects(e.refresh({ source_id: w.source_id, relative_path: 'new.md', expected_hash: created.content_hash }), { code: 'NOT_FOUND' });
+    assert.ok(docs(w.store).find(d => d.doc_id === newId)!.deleted_at);
+    assert.deepEqual(folderCounts(w.store, w.source_id), [{ folder: '', queue: 'author', n: 1 }]);
+  } finally { await w.done(); }
+});
+
+test('close() during a reconcile: it waits for the running step, nothing is written afterwards, and the watcher is unsubscribed', async () => {
+  const files: Record<string, string> = {};
+  for (let i = 0; i < 40; i++) files[`n${i}.md`] = `# N${i}\n`;
+  const w = await setup(files);
+  try {
+    let release!: () => void;
+    w.probe.hold = new Promise(res => { release = res; });
+    const e = w.engine({ batchSize: 5 });
+    await e.start();
+    await until(() => w.probe.waiting > 0);
+    const closing = e.close();
+    let closedEarly = false;
+    void closing.then(() => { closedEarly = true; });
+    await new Promise(res => setTimeout(res, 30));
+    assert.equal(closedEarly, false, 'close() waits for the step that is reading');
+    release();
+    await closing;
+    await assert.rejects(e.reconciled, SyncEngineClosedError);
+    assert.equal(w.probe.unsubscribed, 1);
+    const v = w.store.getIndexVersion();
+    w.probe.emit([{ source_id: w.source_id, relative_path: 'n1.md', change: 'modified' }]);
+    await new Promise(res => setTimeout(res, 50));
+    assert.equal(w.store.getIndexVersion(), v, 'nothing is written after close() returns');
+    assert.equal(v, 0, 'the held reconcile stopped before its first write');
+    await assert.rejects(e.reconcile(), SyncEngineClosedError);
+    await assert.rejects(e.refresh({ source_id: w.source_id, relative_path: 'n1.md', expected_hash: '0'.repeat(64) }), SyncEngineClosedError);
+  } finally { await w.done(); }
+});
+
+test('a delta arriving while a reconcile runs is applied after it, never interleaved', async () => {
+  const w = await setup({ 'a.md': '# A\n' });
+  try {
+    const e = await started(w);
+    let release!: () => void;
+    w.probe.hold = new Promise(res => { release = res; });
+    await writeFile(path.join(w.vault, 'a.md'), '# A late\n');
+    await bump(path.join(w.vault, 'a.md'));
+    const running = e.reconcile({ full: true });
+    w.probe.emit([{ source_id: w.source_id, relative_path: 'a.md', change: 'modified' }]);
+    release();
+    w.probe.hold = null;
+    await running;
+    await e.reconcile();
+    assert.equal(live(w.store)[0].title, 'A late');
+  } finally { await w.done(); }
+});
+
+test('the real watcher: a file written outside Bragi shows up in the index without a reconcile', async () => {
+  const root = await tmpdir('wle-sync-watch-');
+  const vault = path.join(root, 'vault');
+  await mkdir(vault);
+  const store = openStore({ stateDir: path.join(root, 'state'), workspaceKey: KEY });
+  const adapter = createLocalFsAdapter({ rootPath: vault, dialectProfile: 'plain', watchDebounceMs: 30 });
+  const e = createSyncEngine({ store, sources: [{ adapter, source_uri: pathToFileURL(vault).href }] });
+  try {
+    await e.start();
+    await e.reconciled;
+    const seen = new Promise<void>(res => { const off = e.onIndexChanged(() => { off(); res(); }); });
+    await writeFile(path.join(vault, 'outside.md'), '# Outside\n');
+    await seen;
+    assert.deepEqual(live(store).map(r => r.title), ['Outside']);
+  } finally {
+    await e.close();
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('name_rank follows Intl.Collator("ja", { numeric: true }), and a renamed title moves only as far as it must', async () => {
+  const w = await setup({ '1.md': '# 第10章\n', '2.md': '# 第2章\n', '3.md': '# b\n', '4.md': '# A\n', '5.md': '# あ\n' });
+  try {
+    const e = await started(w, { watch: false });
+    const order = () => listIndexPage(w.store, { source_id: w.source_id, order: 'name_asc' }).rows.map(r => r.title);
+    const collator = new Intl.Collator('ja', { numeric: true });
+    const expected = ['第10章', '第2章', 'b', 'A', 'あ'].sort(collator.compare);
+    assert.deepEqual(order(), expected);
+    await writeFile(path.join(w.vault, '3.md'), '# 第1章\n');
+    await bump(path.join(w.vault, '3.md'));
+    await e.reconcile();
+    assert.deepEqual(order(), ['第1章', '第10章', '第2章', 'A', 'あ'].sort(collator.compare));
+  } finally { await w.done(); }
+});
+
+test('re-indexing after FTS5 has merged its segments: rowids past 2^53 never break a write', async () => {
+  const files: Record<string, string> = {};
+  for (let i = 0; i < 1200; i++) files[`f${i % 12}/n${i}.md`] = `# N${i}\n\nbody ${i} ${'text '.repeat(20)}\n`;
+  const w = await setup(files);
+  try {
+    const e = await started(w, { watch: false });
+    // Every document is dropped from FTS5 and written again; deletes on a contentless_delete table report huge rowids.
+    assert.equal((await e.reconcile({ full: true })).hashed, 1200);
+    assert.equal((await e.reconcile({ full: true })).hashed, 1200);
+    assert.equal(searchIndex(w.store, { query: 'body 1199', limit: 10 }).length, 1);
+  } finally { await w.done(); }
+});

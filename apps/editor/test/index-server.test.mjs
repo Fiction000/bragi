@@ -325,6 +325,17 @@ test('a search whose store goes away after the list was read answers 503, not a 
   } finally { await app.close(); await a.done(); }
 });
 
+test('a signature asked for after its store closed answers 503, not a 500', async () => {
+  const a = await workspace({ 'a.md': '# A\n' });
+  const t = slowBridges();
+  const app = await serve(a.root, a.storeDir, { storeBridgeFactory: t.factory });
+  try {
+    await app.get('/api/dashboard');
+    await t.made[0].close();
+    assert.equal((await app.api('/api/dashboard/signature')).status, 503);
+  } finally { await app.close(); await a.done(); }
+});
+
 // The first index (place a) waits for its engine, which the test holds. Kept, its version outlives the close, so every
 // read after the move succeeds and only the server can tell the answer is for a place it has left; not kept, the
 // reads fail on the closed store.

@@ -1370,9 +1370,13 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       if (req.method === 'GET' && rawPath === '/api/dashboard/signature') {
         if (!dashboard || !plainRoot) return response(res, 404, { error: 'Not found' });
         const index = await runIndexForCurrent();
+        if (!index) return response(res, 200, { signature: await workspaceSignature(plainRoot, scope) });
         // One stat: a folder that went away sends an open list back to the notice, as the file scan did by failing.
-        if (index && await leftForSetup(res)) return;
-        return response(res, 200, { signature: index ? index.signature() : await workspaceSignature(plainRoot, scope) });
+        const epoch = workspaceEpoch, gone = () => epoch !== workspaceEpoch || !index.bridge.store();
+        if (await leftForSetup(res)) return;
+        // Checked in the same turn as the read: a store open here is still open for signature().
+        if (gone()) return response(res, 503, { error: 'The writing folder is changing' });
+        return response(res, 200, { signature: index.signature() });
       }
       // Search over the plain range from the index: trigram FTS5 from three characters, title, folder and slug below that.
       if (req.method === 'GET' && rawPath === '/api/search') {
@@ -1381,7 +1385,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         const query = url.searchParams.get('q') ?? '', folder = url.searchParams.get('folder'), queue = url.searchParams.get('queue');
         const limit = Math.min(Math.max(Number.parseInt(url.searchParams.get('limit') ?? '50', 10) || 50, 1), 1000);
         // The place may have been left (or the server closed) while this waited: its store is gone, so say so (503).
-        const range = scope, hits = [];
+        const epoch = workspaceEpoch, range = scope, hits = [];
         try {
           await index.ready();
           const { slugs } = await index.listing(range);
@@ -1393,7 +1397,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             for (const row of page) { const slug = slugFor(row.relative_path); if (slugs.has(slug) && hits.length < limit) hits.push({ ...row, slug }); }
             if (page.length < 1000) break;
           }
-        } catch (error) { if (!index.bridge.store()) return response(res, 503, { error: 'The writing folder is changing' }); throw error; }
+        } catch (error) { if (epoch !== workspaceEpoch || !index.bridge.store()) return response(res, 503, { error: 'The writing folder is changing' }); throw error; }
         return response(res, 200, { query, results: hits.map(({ slug, relative_path, title, folder: dir, summary, updated_ms }) => ({ slug, path: relative_path, title, folder: dir, summary, updatedAt: new Date(updated_ms).toISOString() })) });
       }
       // 片付け: the one write the list makes. It flags the article (status.override.json or its drafts.index.yaml entry); nothing is moved or deleted.

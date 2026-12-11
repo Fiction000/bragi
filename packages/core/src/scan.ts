@@ -250,8 +250,23 @@ export type ScanOptions = {
   taskNotesDir?: string | null;
   /** drafts.index.yaml. undefined: <root>/drafts.index.yaml when it exists. null: none. */
   indexFile?: string | null;
+  /** Reviews an agent recorded in the sidecar store (state.review_results), by article slug. Each counts as one more copy-review report. */
+  reviewResults?: ReadonlyMap<string, readonly ReviewResultSummary[]>;
   now?: Date;
 };
+
+/** One row of state.review_results, its JSON columns parsed. */
+export type ReviewResultSummary = {
+  review_result_id: string;
+  status: 'ok' | 'needs_input' | 'blocked';
+  created_at: string;
+  findings: { id: string; category: 'auto' | 'decision' | 'needs_input'; message: string; decision_ref?: string; patch?: { expected_before: string; replacement: string } }[];
+  questions: { id: string }[];
+};
+
+/** A recorded review as the stage reads a report: its status, when it was made and the questions it leaves open. */
+export const reviewResultFacts = (results: readonly ReviewResultSummary[] = []): ReportFact[] =>
+  results.map((r) => ({ file: `review_results/${r.review_result_id}`, status: r.status, mtimeMs: Date.parse(r.created_at) || 0, questionIds: r.questions.map((q) => q.id) }));
 
 export async function scanDrafts(rootInput: string, options: ScanOptions = {}): Promise<ScanResult> {
   const { github = null, prRepos = [], taskNotesDir = null, now = new Date() } = options;
@@ -286,6 +301,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
   }
 
   const evidence = await Promise.all(materials.map((m) => readEvidence(m.files, taskIdPatterns)));
+  for (const [i, m] of materials.entries()) evidence[i].reports.push(...reviewResultFacts(options.reviewResults?.get(m.slug)));
   // Which PRs each article is about. A record wins; without one the reports are mined (a guess).
   const refs: { ref: PrRef; via: 'record' | 'report' }[][] = materials.map((m, i) =>
     hasRecord(m.record) ? m.record.prs.map((ref) => ({ ref, via: 'record' as const })) : prCandidates(evidence[i].prTexts).map((ref) => ({ ref, via: 'report' as const })));

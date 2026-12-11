@@ -12,10 +12,11 @@ export function ConflictBand({ deleted, onReview }: { deleted: boolean; onReview
   </aside>;
 }
 
-const SIDES = ['base', 'external', 'author'] as const;
+// Outside version on the left, the common original between, the writer's on the right (design §2.4).
+const SIDES = ['external', 'base', 'author'] as const;
 const sideLabel = { base: 'conflict.base', external: 'conflict.external', author: 'conflict.author' } as const;
 
-// The three versions block by block: the common original, the version changed outside and the writer's. Three columns on
+// The three versions block by block: the version changed outside, the common original and the writer's. Three columns on
 // a wide screen, one stack per block on a narrow one. Resolving always names the outside version shown here.
 export function ConflictPanel({ conflict, busy, notice, onResolve, onClose }: {
   conflict: ConflictView; busy: boolean; notice: string;

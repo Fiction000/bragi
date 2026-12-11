@@ -337,7 +337,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const [conflictBusy, setConflictBusy] = useState(false);
   const [conflictNotice, setConflictNotice] = useState('');
   const [conflictResolved, setConflictResolved] = useState(false);
-  // 「レビューを依頼」: what the last request came to, said quietly under the header. Cleared when another article opens.
+  // Request review: what the last request came to, said quietly under the header. Cleared when another article opens.
   const [reviewRequest, setReviewRequest] = useState<{ state: 'sending' | 'sent' | 'noEndpoint' | 'error'; text: string } | null>(null);
   const reviewRequestBusy = useRef(false);
   // Each conflict check is numbered: an answer to an older one (two focus events close together) never overwrites a newer one.

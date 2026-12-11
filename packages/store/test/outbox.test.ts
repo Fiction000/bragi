@@ -21,7 +21,7 @@ async function fresh(t: { after: (fn: () => void) => void }): Promise<Store> {
 }
 
 const base = (over: Partial<EnqueueInput> = {}): EnqueueInput => ({
-  event: 'review.requested', doc_id: 'doc_01', workspace: { id: 'ws_1', name: 'Notes' }, actor: 'author', data: { note: 'x' },
+  event: 'review.requested', doc_id: 'doc_01', workspace: { id: 'ws_1', name: 'Notes' }, actor: 'author', data: { note: 'x' }, occurred_at: new Date(T0).toISOString(),
   idempotency_key: webhookIdempotencyKey({ event: 'review.requested', doc_id: 'doc_01', base_hash: 'h1', request_id: 'rq_1' }), ...over,
 });
 
@@ -284,7 +284,21 @@ test('claimDueOutboxEvents: a negative or NaN limit never reaches SQLite (where 
   const store = await fresh(t);
   upsertWebhookEndpoint(store, { name: 'a', url_secret_ref: 'ref', event_types: ['review.requested'] });
   for (const k of ['k1', 'k2', 'k3']) enqueueWebhookEvent(store, base({ idempotency_key: k }));
-  const later = Date.now() + 1000;
+  const later = T0 + 1000;
   assert.equal(claimDueOutboxEvents(store, { now: later, limit: -1 }).length, 1, '-1 is clamped to 1');
   assert.equal(claimDueOutboxEvents(store, { now: later, limit: Number.NaN }).length, 2, 'NaN is the default of 20');
+});
+
+test('enqueue: an event is due and dated at its occurred_at, whatever the wall clock says', async t => {
+  const store = await fresh(t);
+  upsertWebhookEndpoint(store, { name: 'a', url_secret_ref: 'ref', event_types: ['review.requested'] });
+  // The offset form must be stored as UTC: due times compare as text.
+  for (const occurred_at of ['2001-01-01T00:00:00.000Z', '2027-12-11T09:00:00+09:00', '2099-01-01T00:00:00.000Z']) {
+    const at = Date.parse(occurred_at);
+    const [{ event_id }] = enqueueWebhookEvent(store, base({ occurred_at, idempotency_key: occurred_at })).enqueued;
+    assert.deepEqual([row(store, event_id).next_retry_at, row(store, event_id).created_at], Array(2).fill(new Date(at).toISOString()));
+    assert.equal(claimDueOutboxEvents(store, { now: at - 1 }).length, 0, occurred_at);
+    assert.deepEqual(claimDueOutboxEvents(store, { now: at }).map(r => r.event_id), [event_id], occurred_at);
+    store.db.exec('DELETE FROM state.webhook_outbox');
+  }
 });

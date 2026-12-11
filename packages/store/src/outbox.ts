@@ -157,6 +157,8 @@ function checkEnvelope(input: EnqueueInput) {
 export function enqueueWebhookEvent(store: Store, input: EnqueueInput): EnqueueResult {
   checkEnvelope(input);
   const now = new Date().toISOString();
+  // The row is dated and due at occurred_at, rewritten as UTC because the claim compares these columns as text.
+  const at = input.occurred_at === undefined ? now : new Date(input.occurred_at).toISOString();
   const payloadOf = (event_id: string) => JSON.stringify({
     schema_version: 2, event: input.event, event_id, occurred_at: input.occurred_at ?? now, doc_id: input.doc_id,
     workspace: { id: input.workspace.id, name: input.workspace.name }, ...(input.doc && { doc: input.doc }), actor: input.actor,
@@ -172,7 +174,7 @@ export function enqueueWebhookEvent(store: Store, input: EnqueueInput): EnqueueR
         VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) ON CONFLICT (endpoint_id, idempotency_key) DO NOTHING`);
     for (const endpoint of endpoints) {
       const event_id = randomUUID();
-      const { changes } = insert.run(event_id, endpoint.endpoint_id, input.event, input.doc_id, payloadOf(event_id), input.idempotency_key, now, now);
+      const { changes } = insert.run(event_id, endpoint.endpoint_id, input.event, input.doc_id, payloadOf(event_id), input.idempotency_key, at, at);
       if (changes === 0) result.skipped.push(endpoint.endpoint_id);
       else result.enqueued.push({ endpoint_id: endpoint.endpoint_id, event_id });
     }

@@ -995,8 +995,10 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const runIndexes = new Map();
   const reconciledRuns = new Set();
   // Each bridge stops its SyncEngine (watcher and running step) before its store closes; close() waits for all of them.
-  let bridgesClosed = Promise.resolve(), closingNow = 0;
+  // workspaceEpoch moves with every close: a request that waited across one answers 503 rather than mix two places.
+  let bridgesClosed = Promise.resolve(), closingNow = 0, workspaceEpoch = 0;
   const closeStoreBridges = () => {
+    workspaceEpoch++;
     for (const index of runIndexes.values()) index.close();
     runIndexes.clear();
     const closing = [...storeBridges.values()].map(bridge => bridge.close());
@@ -1329,16 +1331,24 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });
         const index = plainRoot ? await runIndexForCurrent() : null;
         if (index) {
+          const epoch = workspaceEpoch, moved = () => epoch !== workspaceEpoch;
           // The list itself is the index's; only whether the folder is still there is asked of the disk.
           if (await leftForSetup(res)) return;
+          const root = plainRoot, range = scope, runs = draftsRoot;
           try {
             await index.ready();
             await index.follow();
             const signature = index.signature();
-            const { scan, drafts, listing } = await index.dashboard(scope, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex });
+            const { scan, drafts, listing } = await index.dashboard(range, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex });
+            const body = { ...(await withScope(scan, range, listing, root, setup?.env ?? process.env, drafts)), signature };
+            if (moved()) return response(res, 503, { error: 'The writing folder is changing' });
             keyed.clear();
-            return response(res, 200, { ...(await withScope(scan, scope, listing, plainRoot, setup?.env ?? process.env, drafts)), signature });
-          } catch (error) { if (await leftForSetup(res)) return; return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
+            return response(res, 200, body);
+          } catch (error) {
+            if (moved()) return response(res, 503, { error: 'The writing folder is changing' });
+            if (await leftForSetup(res)) return;
+            return response(res, 500, { error: `Cannot read ${runs}: ${error.message}` });
+          }
         }
         let listing = null, signature = null;
         const started = startupSync && await startupSync;
@@ -1370,19 +1380,20 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!index) return response(res, 404, { error: 'Not found' });
         const query = url.searchParams.get('q') ?? '', folder = url.searchParams.get('folder'), queue = url.searchParams.get('queue');
         const limit = Math.min(Math.max(Number.parseInt(url.searchParams.get('limit') ?? '50', 10) || 50, 1), 1000);
-        // The place may have been left (or the server closed) while this waited: its store is gone, so say so.
-        const gone = () => response(res, 503, { error: 'The writing folder is changing' });
-        let slugs;
-        try { await index.ready(); ({ slugs } = await index.listing(scope)); } catch (error) { if (!index.bridge.store()) return gone(); throw error; }
-        const store = index.bridge.store();
-        // Folder and queue are asked of SQL; the range is kept here, a page at a time, so matches out of range never
-        // crowd out the ones in it.
-        const hits = [];
-        for (let offset = 0; hits.length < limit; offset += 1000) {
-          const page = searchIndex(store, { query, source_id: index.bridge.sourceId(), limit: 1000, offset, ...(folder !== null && { folder }), ...(queue !== null && { queue }) });
-          for (const row of page) { const slug = slugFor(row.relative_path); if (slugs.has(slug) && hits.length < limit) hits.push({ ...row, slug }); }
-          if (page.length < 1000) break;
-        }
+        // The place may have been left (or the server closed) while this waited: its store is gone, so say so (503).
+        const range = scope, hits = [];
+        try {
+          await index.ready();
+          const { slugs } = await index.listing(range);
+          const store = index.bridge.store();
+          // Folder and queue are asked of SQL; the range is kept here, a page at a time, so matches out of range never
+          // crowd out the ones in it.
+          for (let offset = 0; hits.length < limit; offset += 1000) {
+            const page = searchIndex(store, { query, source_id: index.bridge.sourceId(), limit: 1000, offset, ...(folder !== null && { folder }), ...(queue !== null && { queue }) });
+            for (const row of page) { const slug = slugFor(row.relative_path); if (slugs.has(slug) && hits.length < limit) hits.push({ ...row, slug }); }
+            if (page.length < 1000) break;
+          }
+        } catch (error) { if (!index.bridge.store()) return response(res, 503, { error: 'The writing folder is changing' }); throw error; }
         return response(res, 200, { query, results: hits.map(({ slug, relative_path, title, folder: dir, summary, updated_ms }) => ({ slug, path: relative_path, title, folder: dir, summary, updatedAt: new Date(updated_ms).toISOString() })) });
       }
       // 片付け: the one write the list makes. It flags the article (status.override.json or its drafts.index.yaml entry); nothing is moved or deleted.
@@ -1535,7 +1546,13 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   server.close = done => { closeServer(error => { void Promise.resolve(startupCopy).then(() => closeStoreBridges()).then(() => done?.(error)); }); return server; };
   // The index opens now (it answers from what it holds) and its first reconcile starts behind the listening server.
   await runIndexForCurrent();
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+  try {
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+  } catch (error) {
+    // A port already taken: the index opened above (its store and watcher) is closed before the error is passed on.
+    await closeStoreBridges();
+    throw error;
+  }
   return server;
 }
 

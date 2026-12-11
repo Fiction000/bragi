@@ -304,6 +304,69 @@ test('a search whose index closes while it waits answers 503, not a 500 from a c
   } finally { await app.close(); await a.done(); }
 });
 
+test('a search whose store goes away after the list was read answers 503, not a 500', async () => {
+  const a = await workspace({ 'a.md': '# A needle\n' });
+  const t = slowBridges();
+  // An engine whose version is kept in memory: the list is read, then the store closes before the query.
+  const factory = options => {
+    const bridge = t.factory(options);
+    return { ...bridge, syncEngine: () => {
+      const e = bridge.syncEngine();
+      if (!e) return e;
+      let last = 0;
+      return Object.assign(Object.create(e), { version: () => { try { last = e.version(); } catch { /* closed: the last one */ } return last; } });
+    } };
+  };
+  const app = await serve(a.root, a.storeDir, { storeBridgeFactory: factory });
+  try {
+    await app.get('/api/dashboard');
+    await t.made[0].close();
+    assert.equal((await app.api('/api/search?q=needle')).status, 503);
+  } finally { await app.close(); await a.done(); }
+});
+
+// The first index (place a) waits for its engine, which the test holds. Kept, its version outlives the close, so every
+// read after the move succeeds and only the server can tell the answer is for a place it has left; not kept, the
+// reads fail on the closed store.
+for (const kept of [true, false]) test(`a list asked for just before a move answers for one place or not at all, never a mix (version ${kept ? 'kept' : 'closed'})`, async () => {
+  const a = await workspace({ 'a.md': '# A\n' }), b = await workspace({ 'b.md': '# B\n' });
+  let release, last = 0;
+  const held = new Promise(r => { release = r; });
+  const t = slowBridges();
+  const version = e => () => { try { last = e.version(); } catch (error) { if (!kept) throw error; } return last; };
+  const factory = options => {
+    const bridge = t.factory(options);
+    if (t.made.length > 1) return bridge;
+    return { ...bridge, syncEngine: () => { const e = bridge.syncEngine(); return e && Object.assign(Object.create(e), { ready: held, version: version(e) }); } };
+  };
+  const app = await movable(a, { storeBridgeFactory: factory });
+  try {
+    const listing = app.api('/api/dashboard');
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal((await app.send('/api/setup/location', 'POST', { folder: b.root })).status, 200);
+    release();
+    const answer = await listing;
+    assert.equal(answer.status, 503, 'the place changed under it');
+    assert.deepEqual((await app.get('/api/dashboard')).drafts.map(d => d.file), ['b.md']);
+  } finally { await app.close(); await a.done(); await b.done(); }
+});
+
+test('a server that cannot listen closes the index it opened: no watcher or store is left', async () => {
+  const handles = () => process._getActiveHandles().filter(h => h?.constructor?.name === 'FSWatcher').length;
+  const baseline = handles();
+  const taken = http.createServer();
+  await new Promise(r => taken.listen(0, '127.0.0.1', r));
+  const w = await workspace({ 'a.md': '# A\n' });
+  try {
+    await assert.rejects(createEditorServer({ draftsRoot: path.join(w.root, '.bragi', 'runs'), plainRoot: w.root, storeDir: w.storeDir, port: taken.address().port, github: null, taskNotesDir: null, distill: null }), { code: 'EADDRINUSE' });
+    await until(() => handles() === baseline, 2000);
+    // The store is closed too: it opens again at once from here.
+    const bridge = createStoreBridge({ vaultRoot: w.root, storeDir: w.storeDir, busyTimeoutMs: 0 });
+    await bridge.syncEngine().ready;
+    await bridge.close();
+  } finally { await new Promise(r => taken.close(r)); await w.done(); }
+});
+
 test('two closes of one bridge are one close', async () => {
   const v = await workspace({ 'x.md': '# X\n' });
   const bridge = createStoreBridge({ vaultRoot: v.root, storeDir: v.storeDir });

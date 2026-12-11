@@ -58,3 +58,11 @@ test('a fence closes only with the same character and at least the same length',
 test('lines end at CR alone too (classic Mac files)', () => {
   assert.deepEqual(extractIndexedFields(enc('# One\r## Two\rtext\r'), 'x.md', 'plain').headings.split('\n').filter(Boolean), ['One', 'Two']);
 });
+
+test('title: the front matter title, else the first level-1 heading (an empty one skipped), else the file name, as the editor names a draft', () => {
+  const t = (text: string) => extractIndexedFields(enc(text), 'dir/name.md', 'plain').title;
+  assert.equal(t('## Sub\n# Main\n'), 'Main');
+  assert.equal(t('#   \n# Real\n'), 'Real');
+  assert.equal(t('## Only a subheading\n'), 'name');
+  assert.deepEqual(extractIndexedFields(enc('#   \n## Kept\n'), 'x.md', 'plain').headings, 'Kept');
+});

@@ -109,6 +109,10 @@ for (const lang of ['ja', 'en'] as const) {
       expect(cursorSaved.mcpServers.bragi.command).toBe(saved.mcpServers.bragi.command);
       expect(cursorSaved.mcpServers.bragi.args).toEqual(saved.mcpServers.bragi.args);
 
+      // Runs are made when an article is first opened: list_drafts shows the one the writer opened.
+      // TODO(T2-C): list_drafts/get_context become read-only and index-backed, listing never-opened files too; then drop this open.
+      const opened = (await (await page.request.get(`${origin}/api/dashboard`)).json()).drafts[0];
+      expect((await page.request.get(`${origin}/r/${opened.editorRuns[0].key}/api/drafts/text`)).status()).toBe(200);
       const { results: [listed] } = await callMcp(saved.mcpServers.bragi, [['tools/call', { name: 'list_drafts', arguments: {} }]], { baseEnv: env });
       const slug = /"slug": "([^"]+)"/.exec(listed.content[0].text)![1];
       const { results: [context] } = await callMcp(saved.mcpServers.bragi, [['tools/call', { name: 'get_context', arguments: { slug } }]], { baseEnv: env });

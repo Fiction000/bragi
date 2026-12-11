@@ -31,23 +31,14 @@ export async function atomicWrite(file, contents, { mode = null, beforeRename } 
   await syncDir(path.dirname(file));
 }
 
+// The name is claimed empty, then the full file is renamed over the claim. Not a hard link: macOS reports no delete of a
+// file whose inode was once linked, so the index would keep a file removed outside Bragi.
+export async function claimName(file) {
+  try { await (await fs.open(file, 'wx', 0o600)).close(); return true; } catch (error) { if (error.code === 'EEXIST') return false; throw error; }
+}
+
 export async function atomicWriteOnce(file, contents) {
-  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  const handle = await fs.open(temp, 'wx', 0o600);
-  try {
-    await handle.writeFile(contents);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
-    await fs.link(temp, file);
-  } catch (error) {
-    await fs.unlink(temp);
-    if (error.code === 'EEXIST') return false;
-    throw error;
-  }
-  await fs.unlink(temp);
-  await syncDir(path.dirname(file));
+  if (!(await claimName(file))) return false;
+  try { await atomicWrite(file, contents); } catch (error) { await fs.rm(file, { force: true }); throw error; }
   return true;
 }

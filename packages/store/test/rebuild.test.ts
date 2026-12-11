@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { generateDocId, loadSqlite, openStore, sourceIdFor, StoreError, upsertDocAlias, type Store } from '../src/index.ts';
+import { generateDocId, INDEX_SCHEMA_VERSION, loadSqlite, openStore, sourceIdFor, StoreError, upsertDocAlias, type Store } from '../src/index.ts';
 import { tmpdir } from './helpers.ts';
 
 const KEY = 'f'.repeat(32);
@@ -69,7 +69,7 @@ test('rebuildIndex: empties the index in place (same file, version 0) and leaves
   assert.equal(count(s, 'state.doc_aliases'), 1);
   assert.deepEqual(
     Object.fromEntries((s.db.prepare('SELECT key, value FROM schema_meta').all() as { key: string; value: string }[]).map(r => [r.key, r.value])),
-    { kind: 'index', schema_version: '1', workspace_key: KEY },
+    { kind: 'index', schema_version: String(INDEX_SCHEMA_VERSION), workspace_key: KEY },
   );
   s.bumpIndexVersion();
   s.close();
@@ -118,4 +118,17 @@ test('backupState: a lock on state.sqlite is STORE_BUSY, no backup file is left,
   assert.deepEqual(readdirSync(s.paths.backups), []);
   assertUntouched(s);
   s.close();
+});
+
+test('an index written before titles followed the first level-1 heading (schema 1) is rebuilt once on open', async () => {
+  const dir = await tmpdir('wle-v1-');
+  const s = openStore({ stateDir: dir, workspaceKey: KEY });
+  s.db.prepare("UPDATE schema_meta SET value = '1' WHERE key = 'schema_version'").run();
+  s.close();
+  const again = openStore({ stateDir: dir, workspaceKey: KEY });
+  assert.equal(again.indexRebuilt, true);
+  again.close();
+  const third = openStore({ stateDir: dir, workspaceKey: KEY });
+  assert.equal(third.indexRebuilt, false);
+  third.close();
 });

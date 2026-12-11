@@ -678,3 +678,17 @@ test('an engine closed before it starts rejects ready and reconciled instead of 
     await assert.rejects(Promise.race([e.reconciled, pending()]), SyncEngineClosedError);
   } finally { await w.done(); }
 });
+
+test('start() on a closed engine rejects instead of throwing; a row with half an inode is reported without one', async () => {
+  const w = await setup({ 'a.md': '# A\n' });
+  try {
+    const e = await started(w, { watch: false });
+    w.store.db.exec('UPDATE documents SET inode_dev = NULL');
+    const doc = await e.refresh({ source_id: w.source_id, relative_path: 'a.md', expected_hash: '' as any });
+    assert.equal(doc.inode, null);
+    await e.close();
+    let p!: Promise<void>;
+    assert.doesNotThrow(() => { p = e.start(); });
+    await assert.rejects(p, SyncEngineClosedError);
+  } finally { await w.done(); }
+});

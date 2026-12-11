@@ -4,7 +4,7 @@ import { promises as fs, constants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
-import { checkScope, folderTree, hasObsidian, listScoped, MAX_FILES, obsidianFolders, suggestedFolders } from './scope.mjs';
+import { checkScope, folderTree, hasObsidian, listScoped, NARROW_FROM, obsidianFolders, suggestedFolders } from './scope.mjs';
 import { detectGit, excludeBragi } from './git.mjs';
 import { defaultSecrets, KEY_SHAPE } from './secrets.mjs';
 import { DESCRIPTORS, descriptorFor } from './providers/descriptors.mjs';
@@ -143,7 +143,7 @@ export async function inspectFolder(folder, { home = os.homedir(), env = process
   const root = await resolveFolder(folder, { home });
   const [obsidian, folders, tree, git, listing, canWrite] = await Promise.all([hasObsidian(root), obsidianFolders(root), folderTree(root), detectGit(root, { env }), listScoped(root, null), writable(root)]);
   return {
-    root, name: path.basename(root), obsidian, obsidianFolders: folders, total: tree.total, over: tree.total > MAX_FILES, capped: tree.capped, deeper: tree.deeper,
+    root, name: path.basename(root), obsidian, obsidianFolders: folders, total: tree.total, over: tree.total > NARROW_FROM, capped: tree.capped, deeper: tree.deeper,
     folders: tree.folders, top: tree.top, writable: canWrite, git,
     suggested: { obsidian: suggestedFolders('obsidian', tree), github: suggestedFolders('github', tree), folder: suggestedFolders('folder', tree) },
     preview: await titlesOf(root, listing.files.slice(0, 5)),

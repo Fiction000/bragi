@@ -4,9 +4,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { atomicWrite, atomicWriteOnce, syncDir } from './atomic.mjs';
+import { atomicWrite, atomicWriteOnce, claimName, syncDir } from './atomic.mjs';
 import { extractFrontmatterTitle, splitFrontmatter } from './frontmatter.mjs';
-import { frontMatches, listScoped, TREE_CAP } from './scope.mjs';
+import { frontMatches, listScoped } from './scope.mjs';
 import { createLocalFsAdapter, detectDialectProfile, encodeRunKey, SourceError } from '@wle/core';
 import { filenameFromTitle, normalizeFilenameKey, stemOfFilename, validateExplicitFilename } from './src/draft-filename.mjs';
 
@@ -71,23 +71,26 @@ async function createVersion(articleDir, n, relPath, bytes) {
 async function syncFile(root, relPath) {
   const file = path.join(root, relPath);
   const stat = await fs.stat(file);
-  if (stat.size > MAX_BYTES) return;
+  if (stat.size > MAX_BYTES) return false;
   const bytes = await fs.readFile(file);
   const articleDir = path.join(root, RUNS_DIR, slugFor(relPath));
   const list = await versions(articleDir);
-  if (list.length === 0) return void await createVersion(articleDir, 1, relPath, bytes);
+  if (list.length === 0) { await createVersion(articleDir, 1, relPath, bytes); return true; }
   const latest = list.at(-1), runDir = path.join(articleDir, `v${latest}`);
   const target = await readRun(runDir);
   const sha = sha256(bytes);
-  if (!target) return void await createVersion(articleDir, latest + 1, relPath, bytes);
+  if (!target) { await createVersion(articleDir, latest + 1, relPath, bytes); return true; }
   // Finished first: a file put back to the text the version started from is still a change from the finished text.
   const finished = await readFinished(runDir);
   if (finished) {
-    if (sha !== finished.finalSha256) await createVersion(articleDir, latest + 1, relPath, bytes);
-    return;
+    if (sha === finished.finalSha256) return false;
+    await createVersion(articleDir, latest + 1, relPath, bytes);
+    return true;
   }
-  if (sha === target.originSha256) return;
-  if (!(await exists(path.join(runDir, '05_final', 'editor', TARGET_ID, 'nat-final.md')))) await createVersion(articleDir, latest, relPath, bytes);
+  if (sha === target.originSha256) return false;
+  if (await exists(path.join(runDir, '05_final', 'editor', TARGET_ID, 'nat-final.md'))) return false;
+  await createVersion(articleDir, latest, relPath, bytes);
+  return true;
 }
 
 // Syncing, saving a plain draft and reopening all go through one queue, so a sync never refreshes a snapshot between a
@@ -103,6 +106,20 @@ export function serialized(fn) {
 export const syncWorkspace = (rootInput, scope = null) => serialized(() => syncNow(rootInput, scope));
 /** The same sync, with the signature taken in the queue just before it: a file written during the sync still moves the next one. */
 export const signedSync = (rootInput, scope = null) => serialized(async () => ({ signature: await workspaceSignature(rootInput, scope), listing: await syncNow(rootInput, scope) }));
+
+/**
+ * Lazy runs (a workspace with an index): one file's run is made or brought up to date when the file is opened or acted on,
+ * never the whole folder at once. Serialized with saves and every other sync.
+ */
+export const materialize = (rootInput, relPath) => serialized(async () => syncFile(await fs.realpath(rootInput), relPath));
+
+// After a write that adds a file: the whole range copied (eager), or only that file's run made when the range holds it (lazy).
+async function syncAdded(root, scope, relPath, lazy) {
+  if (!lazy) return syncNow(root, scope);
+  const listing = await listScoped(root, scope);
+  if (listing.files.includes(relPath)) await syncFile(root, relPath);
+  return listing;
+}
 
 async function syncNow(rootInput, scope) {
   const root = await fs.realpath(rootInput);
@@ -129,7 +146,7 @@ async function syncNow(rootInput, scope) {
 export async function workspaceSignature(rootInput, scope = null) {
   const root = await fs.realpath(rootInput);
   // The front matter condition is left out: reading every file's head each second costs more than one extra list read.
-  const { files } = await listScoped(root, scope && { ...scope, frontmatter: undefined }, { maxFiles: TREE_CAP });
+  const { files } = await listScoped(root, scope && { ...scope, frontmatter: undefined });
   const facts = await Promise.all(files.map(rel => fs.stat(path.join(root, rel)).then(s => `${rel}\0${s.size}\0${s.mtimeMs}`, () => rel)));
   return sha256(facts.join('\n'));
 }
@@ -450,9 +467,9 @@ async function buildInitialMarkdown(cleanTitle, realDir, { useTemplate, scope })
 }
 
 /** Creates a new Markdown draft in a plain workspace (or scoped folder) and syncs its initial run. */
-export const createDraft = (rootInput, input, scope = null) => serialized(() => createDraftNow(rootInput, input, scope));
+export const createDraft = (rootInput, input, scope = null, { lazy = false } = {}) => serialized(() => createDraftNow(rootInput, input, scope, lazy));
 
-async function createDraftNow(rootInput, input, scope) {
+async function createDraftNow(rootInput, input, scope, lazy) {
   const root = await fs.realpath(rootInput);
   if (!input || typeof input !== 'object') throw fail('Invalid request body', 'invalidBody', 400);
   const rawTitle = typeof input.title === 'string' ? input.title.replace(/[\r\n]+/g, ' ').trim() : '';
@@ -480,7 +497,7 @@ async function createDraftNow(rootInput, input, scope) {
     if (!chosenName) throw fail('Could not allocate a unique file name', 'exists', 409);
   }
   const relPath = folder === '' ? chosenName : `${folder}/${chosenName}`;
-  await syncNow(root, scope);
+  await syncAdded(root, scope, relPath, lazy);
   const slug = slugFor(relPath);
   const latest = (await versions(path.join(root, RUNS_DIR, slug))).at(-1);
   if (latest === undefined) {
@@ -491,9 +508,9 @@ async function createDraftNow(rootInput, input, scope) {
 }
 
 /** Duplicates an existing plain draft in the same folder without touching the original file, run, or ledger. */
-export const duplicateDraft = (rootInput, slug, scope = null) => serialized(() => duplicateDraftNow(rootInput, slug, scope));
+export const duplicateDraft = (rootInput, slug, scope = null, { lazy = false } = {}) => serialized(() => duplicateDraftNow(rootInput, slug, scope, lazy));
 
-async function duplicateDraftNow(rootInput, slug, scope) {
+async function duplicateDraftNow(rootInput, slug, scope, lazy) {
   const root = await fs.realpath(rootInput);
   const info = await resolveArticleBySlug(root, slug, scope);
   const diskBytes = await fs.readFile(info.originFile);
@@ -515,7 +532,7 @@ async function duplicateDraftNow(rootInput, slug, scope) {
   }
   if (!copyName) throw fail('Could not allocate a copy file name', 'exists', 409);
   const newRel = info.folder === '' ? copyName : `${info.folder}/${copyName}`;
-  const listing = await syncNow(root, scope);
+  const listing = await syncAdded(root, scope, newRel, lazy);
   const newSlug = slugFor(newRel);
   const scopedFolders = scope == null || scope.folders == null ? null : scope.folders;
   const inNestedScopeFolder = Array.isArray(scopedFolders) && !scopedFolders.includes(info.folder);
@@ -541,19 +558,10 @@ async function moveFileSafely(src, dst) {
     await fs.rename(src, dst);
     return;
   }
+  // The destination is claimed empty, then renamed over (not hard-linked: see claimName).
+  if (!(await claimName(dst))) throw fail('A file with that name already exists', 'exists', 409);
   try {
-    await fs.link(src, dst);
-  } catch (error) {
-    if (error.code === 'EEXIST') throw fail('A file with that name already exists', 'exists', 409);
-    if (['EXDEV', 'EPERM', 'ENOTSUP', 'ENOSYS', 'EACCES'].includes(error.code)) {
-      if (await exists(dst)) throw fail('A file with that name already exists', 'exists', 409);
-      await fs.rename(src, dst);
-      return;
-    }
-    throw error;
-  }
-  try {
-    await fs.unlink(src);
+    await fs.rename(src, dst);
   } catch (error) {
     await fs.unlink(dst).catch(() => {});
     throw error;

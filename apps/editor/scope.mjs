@@ -4,7 +4,10 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
-export const MAX_FILES = 500;
+// A guard against walking / or an endless tree, far above any real writing folder (the list itself is served from the index).
+export const MAX_FILES = 100_000;
+// Above this many files the first-launch screen asks the writer to narrow the range: a suggestion, never a cut.
+export const NARROW_FROM = 500;
 export const MAX_DEPTH = 3;
 export const TREE_CAP = 5000;
 const FRONT_HEAD_BYTES = 16 * 1024;
@@ -35,7 +38,7 @@ async function hasMarkdown(dir, budget = { left: 2000 }) {
   return false;
 }
 
-async function walkAll(root) {
+async function walkAll(root, maxFiles = MAX_FILES) {
   const files = [], limits = { files: false, deeper: false };
   const walk = async (dir, depth) => {
     for (const entry of await entriesOf(dir)) {
@@ -45,7 +48,7 @@ async function walkAll(root) {
         if (depth < MAX_DEPTH) await walk(full, depth + 1);
         else if (!limits.deeper && await hasMarkdown(full)) limits.deeper = true;
       } else if (entry.isFile() && isMd(entry.name)) {
-        if (files.length >= MAX_FILES) limits.files = true; else files.push(toPosix(path.relative(root, full)));
+        if (files.length >= maxFiles) limits.files = true; else files.push(toPosix(path.relative(root, full)));
       }
     }
   };
@@ -102,7 +105,7 @@ async function hasDeeper(dir, depth, budget = { left: 2000 }) {
 /** The scope's files as forward-slash paths relative to the root, sorted, with whether a limit cut the list. */
 export async function listScoped(rootInput, scope, { maxFiles = MAX_FILES } = {}) {
   if (!scope || scope.folders == null) {
-    const walked = await walkAll(rootInput);
+    const walked = await walkAll(rootInput, maxFiles);
     if (!scope?.frontmatter) return walked;
     const root = await fs.realpath(rootInput);
     const files = [];

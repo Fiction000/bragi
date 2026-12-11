@@ -118,5 +118,16 @@ test('search: one or two characters match title, folder and slug; three and up a
     assert.equal(searchIndex(w.store, { query: '\u2469\u0030', limit: 1000 }).length, 120, 'two characters that NFKC makes three (\u2469 is 10) reach the body');
     const hits = searchIndex(w.store, { query: 'body-11', limit: 2 });
     assert.deepEqual(hits.map(h => h.title), ['記事 119', 'Note 118'], 'newest first');
+    // Folder and queue are filtered in SQL, before the limit; offset gives the next page in the same order.
+    const inLong = searchIndex(w.store, { query: '記', limit: 1000, folder: 'essays/long' });
+    assert.ok(inLong.length > 0 && inLong.every(h => h.folder === 'essays/long'));
+    assert.deepEqual(searchIndex(w.store, { query: '記', limit: 1, folder: 'essays/long' }).map(h => h.folder), ['essays/long'], 'one row and in the folder, however many newer rows are elsewhere');
+    const queue = searchIndex(w.store, { query: '記', limit: 1000 })[0].queue;
+    assert.ok(searchIndex(w.store, { query: '記', limit: 1000, queue }).every(h => h.queue === queue));
+    assert.equal(searchIndex(w.store, { query: '記', limit: 1000, queue: queue === 'archived' ? 'published' : 'archived' }).length, 0, 'a queue nobody is in has no hits');
+    const all = searchIndex(w.store, { query: '記', limit: 1000 }).map(h => h.doc_id);
+    const paged = [...searchIndex(w.store, { query: '記', limit: 25 }), ...searchIndex(w.store, { query: '記', limit: 25, offset: 25 }), ...searchIndex(w.store, { query: '記', limit: 25, offset: 50 })].map(h => h.doc_id);
+    assert.deepEqual(paged, all);
+    assert.throws(() => searchIndex(w.store, { query: '記', offset: -1 }), RangeError);
   } finally { await w.done(); }
 });

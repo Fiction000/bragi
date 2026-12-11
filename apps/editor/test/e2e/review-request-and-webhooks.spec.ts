@@ -3,7 +3,7 @@
 // The server runs here with a temporary home and an in-memory secret store: no Keychain, no real Bragi files.
 import { test, expect, type Page } from '@playwright/test';
 import http from 'node:http';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error a plain .mjs module without types
@@ -117,3 +117,61 @@ for (const [lang, d, viewport] of [['ja', ja, { width: 1440, height: 900 }], ['e
     expect(body.data.base_revision).toBe(draft.revision);
   });
 }
+
+// Gate on #139: one save per press; a URL typed during the save stays.
+test('webhook save: a double press sends once; a URL typed meanwhile stays, the sent secret is cleared', async ({ page }) => {
+  let posts = 0, release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/webhooks', async route => { if (route.request().method() !== 'POST') return route.continue(); posts++; await held; await route.continue(); });
+  await page.goto(`${origin}/?lang=ja#/connect`);
+  const form = page.getByTestId('webhook-form');
+  await form.locator('input[name="url"]').fill(hookUrl);
+  await form.locator('input[name="signingSecret"]').fill('signing-secret-for-e2e-01');
+  const save = form.getByRole('button', { name: ja['settings.webhooks.save'] });
+  await save.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await form.locator('input[name="url"]').fill(`${hookUrl}/again`);
+  release();
+  await expect(page.getByTestId('webhook-said')).toHaveText(ja['settings.webhooks.saved']);
+  expect(posts).toBe(1);
+  await expect(form.locator('input[name="url"]')).toHaveValue(`${hookUrl}/again`);
+  await expect(form.locator('input[name="signingSecret"]')).toHaveValue('');
+});
+
+// Gate on #139: a request waiting for one article never blocks the next; source mode turns the item off.
+test('a request waiting for article A does not block article B; the item is off in source mode', async ({ page }) => {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-pr4b-switch-')));
+  const run = path.join(dir, 'run');
+  await cp(path.resolve('test/fixtures/run'), run, { recursive: true });
+  const app = await createEditorServer({ run, storeDir: path.join(dir, 'state'), port: 0, github: null, taskNotesDir: null, distill: null, desktopToken: null, webhookUrl: undefined });
+  try {
+    const base = `http://127.0.0.1:${app.address().port}`;
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/drafts/kawazoi/request-review', async route => { await held; await route.continue(); });
+    await page.goto(`${base}/?lang=ja`);
+    await expect(page.locator('.ProseMirror')).toBeVisible();
+    const ask = async () => { await page.getByRole('button', { name: ja['menu.aria'] }).click(); await page.getByRole('menuitem', { name: ja['review.request.menu'] }).click(); };
+    await ask();
+    await expect(page.getByTestId('review-request')).toHaveAttribute('data-state', 'sending');
+    await page.keyboard.press('Meta+o');
+    await page.getByRole('dialog', { name: ja['switcher.title'] }).getByText('市場のひとこと').first().click();
+    await expect(page.getByTestId('review-request')).toHaveCount(0);
+    const sentB = page.waitForRequest(r => r.url().endsWith('/api/drafts/market-note/request-review') && r.method() === 'POST', { timeout: 5000 });
+    await ask();
+    await sentB;
+    // No endpoint here: B is answered, with where to add one.
+    await expect(page.getByTestId('review-request')).toHaveAttribute('data-state', 'noEndpoint');
+    // A's late answer leaves B's note.
+    release();
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId('review-request')).toHaveAttribute('data-state', 'noEndpoint');
+    await page.getByRole('button', { name: ja['menu.aria'] }).click();
+    await page.getByRole('menuitem', { name: ja['source.open'] }).click();
+    await page.getByRole('button', { name: ja['menu.aria'] }).click();
+    await expect(page.getByRole('menuitem', { name: ja['review.request.menu'] })).toBeDisabled();
+  } finally {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await new Promise(resolve => app.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
+});

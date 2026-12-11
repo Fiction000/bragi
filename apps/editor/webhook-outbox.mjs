@@ -137,7 +137,7 @@ export async function listPendingOutboxes(root) {
   return output;
 }
 
-// ---- Outbox v2 (state.webhook_outbox) ------------------------------------------------------------------------------------
+// ---- Outbox v2 (state.webhook_outbox) ----
 // An endpoint row holds only the names its URL and signing secret are kept under. `secret:<account>` is an account of the
 // secret store (Keychain, or the desktop broker), holding base64url JSON so it fits KEY_SHAPE: { url, allowHttps } or
 // { secret }. `env:` names the BRAGI_WEBHOOK_URL / BRAGI_WEBHOOK_SECRET this server was started with (legacy_v1).
@@ -147,7 +147,7 @@ export const ENV_SECRET_REF = 'env:webhook-secret';
 export const LEGACY_ENV_ENDPOINT = 'legacy-env';
 const OUTBOX_STATES = ['pending', 'sending', 'retry', 'sent', 'dead'];
 // What fits one secret-store entry once packed (KEY_SHAPE allows 300 characters).
-const MAX_URL = 190, MIN_SECRET = 16, MAX_SECRET = 200;
+const MAX_URL = 190, MIN_SECRET = 16, MAX_SECRET = 200, MAX_PACKED = 300;
 const fail = (status, message, code) => Object.assign(new Error(message), { status, code });
 const pack = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 const unpack = text => { try { return JSON.parse(Buffer.from(text, 'base64url').toString('utf8')); } catch { return null; } };
@@ -213,14 +213,18 @@ export async function saveWebhookEndpoint(store, { secrets, workspaceKey }, body
     let url;
     try { url = validateOutboxUrl(body.url, { allowedHttpsHosts: body.allowHttpsHost === true && hostOf(body.url) ? [hostOf(body.url)] : [] }); }
     catch (error) { throw fail(400, error.message, 'badUrl'); }
-    const account = accountFor(workspaceKey, name, 'url');
-    writes.push([account, pack({ url: url.href, allowHttps: body.allowHttpsHost === true })]);
+    const account = accountFor(workspaceKey, name, 'url'), packed = pack({ url: url.href, allowHttps: body.allowHttpsHost === true });
+    // Checked once packed: percent-encoding can make a short URL long.
+    if (packed.length > MAX_PACKED) throw fail(400, 'The URL is too long once encoded', 'badUrl');
+    writes.push([account, packed]);
     urlRef = `secret:${account}`;
   }
   if (body.signingSecret !== undefined && body.signingSecret !== '') {
     if (typeof body.signingSecret !== 'string' || body.signingSecret.length < MIN_SECRET || body.signingSecret.length > MAX_SECRET || /\s/.test(body.signingSecret)) throw fail(400, `The signing secret must be ${MIN_SECRET} to ${MAX_SECRET} characters without spaces`, 'badSecret');
-    const account = accountFor(workspaceKey, name, 'sign');
-    writes.push([account, pack({ secret: body.signingSecret })]);
+    const account = accountFor(workspaceKey, name, 'sign'), packed = pack({ secret: body.signingSecret });
+    // Quotes, backslashes and letters outside ASCII take more room once packed.
+    if (packed.length > MAX_PACKED) throw fail(400, 'The signing secret is too long once encoded', 'badSecret');
+    writes.push([account, packed]);
     signRef = `secret:${account}`;
   }
   if (!urlRef) throw fail(400, 'A new endpoint needs a URL', 'badUrl');
@@ -248,7 +252,9 @@ export async function importLegacyOutboxes({ root, bridge }) {
   if (targets.length === 0) return 0;
   let taken = 0;
   for (const file of await listPendingOutboxes(root)) {
-    const record = JSON.parse(await fs.readFile(file, 'utf8'));
+    let record;
+    // A file that no longer reads is left as it is; the others are still taken.
+    try { record = JSON.parse(await fs.readFile(file, 'utf8')); } catch { continue; }
     const event = record.event;
     const final = event?.revision?.sha256;
     if (event?.event_type !== 'bragi.editor.finished' || !/^[0-9a-f]{64}$/.test(final ?? '')) continue;
@@ -272,14 +278,17 @@ export async function importLegacyOutboxes({ root, bridge }) {
  * are recorded as retries) and waits for the batch, before its store is closed; `close()` also stops the timer.
  */
 export function createOutboxWorker({ storeNow, resolver, fetchImpl = fetch, intervalMs = 15_000, onWarning = error => console.warn(`outbox: ${error?.message ?? error}`) }) {
-  let stopped = false, running = null, again = false, controller = new AbortController();
+  // `interrupting`: abort() until a new controller. Checked just before sending, so no batch uses an aborted signal.
+  let stopped = false, interrupting = false, running = null, again = false, controller = new AbortController();
   const fetchWith = (url, init = {}) => fetchImpl(url, { ...init, signal: init.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal });
   const pass = async () => {
     do {
       again = false;
       const store = storeNow();
       if (!store) return;
-      await deliverOutboxBatch(store, { resolveSecret: resolver.resolveSecret, fetchImpl: fetchWith, allowedHttpsHosts: await allowedHttpsHosts(store, resolver) });
+      const hosts = await allowedHttpsHosts(store, resolver);
+      if (interrupting) return;
+      await deliverOutboxBatch(store, { resolveSecret: resolver.resolveSecret, fetchImpl: fetchWith, allowedHttpsHosts: hosts });
     } while (again && !stopped);
   };
   const kick = () => {
@@ -292,7 +301,11 @@ export function createOutboxWorker({ storeNow, resolver, fetchImpl = fetch, inte
   timer.unref?.();
   return {
     kick,
-    async interrupt() { controller.abort(); await running; controller = new AbortController(); },
+    async interrupt() {
+      interrupting = true; again = false;
+      controller.abort();
+      try { await running; } finally { if (!stopped) controller = new AbortController(); interrupting = false; }
+    },
     async close() { stopped = true; clearInterval(timer); controller.abort(); await running; },
   };
 }

@@ -28,7 +28,8 @@ import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalE
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { compactRow } from './src/compact-rows.mjs';
-import { createGhGraphql, createLocalFsAdapter, decodeRunKey, detectDialectProfile, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff, generateUlid, replayDeadOutboxEvents, setWebhookEndpointEnabled, BragiToolError } from '@wle/core';
+import { createGhGraphql, createLocalFsAdapter, decodeRunKey, detectDialectProfile, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff } from '@wle/core';
+import { BragiToolError, generateUlid, replayDeadOutboxEvents, setWebhookEndpointEnabled } from '@wle/core';
 // Where an agent woken by review.requested reads the article back: Bragi's Streamable HTTP MCP (apps/mcp --http). No token.
 const MCP_HTTP = { http_url: 'http://127.0.0.1:4328/mcp', server_name: 'writing-local-editor' };
 const REVIEW_KINDS = ['copy-review', 'fact-check', 'section-review'];
@@ -1636,9 +1637,10 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     void listPendingOutboxes(outboxRoot).then(files => Promise.all(files.map(file => sendOutboxEvent({ file, url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch })))).catch(() => {});
   }
   // close() answers once the startup copy is done too, so nothing still writes into the folder after it. The outbox
-  // worker stops first: its timer is cleared and a delivery in flight is aborted before the store under it closes.
+  // worker stops first: its timer is cleared and a delivery in flight is aborted before the store under it closes. The
+  // startup import of finished-event.json files ends before the store closes too.
   const startupCopy = startupSync, closeServer = server.close.bind(server);
-  server.close = done => { const stopping = outbox?.close(); closeServer(error => { void Promise.all([stopping, startupCopy]).then(() => closeStoreBridges()).then(() => done?.(error)); }); return server; };
+  server.close = done => { const stopping = outbox?.close(); closeServer(error => { void Promise.all([stopping, startupCopy, server.outboxStartup]).then(() => closeStoreBridges()).then(() => done?.(error)); }); return server; };
   // The index opens now (it answers from what it holds) and its first reconcile starts behind the listening server.
   await runIndexForCurrent();
   try {

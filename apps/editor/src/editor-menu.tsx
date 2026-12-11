@@ -80,7 +80,7 @@ export default function EditorMenu(p: EditorMenuProps) {
     ] },
     { key: 'agent', label: t('menu.group.agent'), entries: [
       { key: 'review', label: t('menu.review'), disabled: p.finished || p.sourceMode, onSelect: p.onReview },
-      ...(p.onRequestReview ? [{ key: 'request-review', label: t('review.request.menu'), disabled: p.finished || p.readonly || p.requestReviewBusy, onSelect: p.onRequestReview }] : []),
+      ...(p.onRequestReview ? [{ key: 'request-review', label: t('review.request.menu'), disabled: p.finished || p.readonly || p.sourceMode || p.requestReviewBusy, onSelect: p.onRequestReview }] : []),
       ...(p.onAsk ? [{ key: 'ask', label: t('menu.askArticle'), kbd: '⌘⇧K', disabled: p.sourceMode, onSelect: p.onAsk }] : []),
       ...(p.pendingSuggestions !== null ? [{ key: 'suggestions', label: t('suggestion.count', { n: p.pendingSuggestions }), disabled: p.finished || p.sourceMode, onSelect: p.onSuggestions }] : []),
     ] },

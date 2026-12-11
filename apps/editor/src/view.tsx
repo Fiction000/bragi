@@ -340,7 +340,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const [conflictResolved, setConflictResolved] = useState(false);
   // Request review: what the last request came to, said quietly under the header. Cleared when another article opens.
   const [reviewRequest, setReviewRequest] = useState<{ state: 'sending' | 'sent' | 'noEndpoint' | 'error'; text: string } | null>(null);
-  const reviewRequestBusy = useRef(false);
+  // The load generation whose request is on its way: another article opened meanwhile can ask at once.
+  const reviewRequestBusy = useRef<number | null>(null);
   // Each conflict check is numbered: an answer to an older one (two focus events close together) never overwrites a newer one.
   const conflictCheckSeq = useRef(0);
   const [writeBackIssue, setWriteBackIssue] = useState<{ written: boolean; reason?: string; backupWarning?: boolean } | null>(null);
@@ -692,7 +693,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (draftGenRef.current !== askedGen) return null; // a later load was asked for meanwhile
     readonlyReviewApplied.current = false;
     resetConflict(); setFinishAsk(false); setFinishError('');
-    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(null); setReviewRequest(null);
+    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(null);
+    setReviewRequest(null);
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceOpenGenRef.current += 1; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; setFrontRefresh(n => n + 1); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
     const loadedTarget = { ...data.target, finished: data.finished };
@@ -1626,8 +1628,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const requestReview = async () => {
     const id = targetIdRef.current, gen = draftGenRef.current;
     const here = () => mounted.current && targetIdRef.current === id && draftGenRef.current === gen;
-    if (!id || reviewRequestBusy.current) return;
-    reviewRequestBusy.current = true;
+    if (!id || reviewRequestBusy.current === gen) return;
+    reviewRequestBusy.current = gen;
     setReviewRequest({ state: 'sending', text: t('review.request.sending') });
     try {
       const settled = await settleSave();
@@ -1638,7 +1640,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (!here()) return;
       if (r?.ok && data) setReviewRequest(data.activeEndpoints > 0 ? { state: 'sent', text: t('review.request.sent', { n: data.activeEndpoints }) } : { state: 'noEndpoint', text: t('review.request.noEndpoint') });
       else setReviewRequest({ state: 'error', text: r?.status === 409 ? t('review.request.stale') : r?.status === 503 ? t('review.request.noStore') : t('review.request.failed', { status: r?.status ?? 0 }) });
-    } finally { reviewRequestBusy.current = false; }
+    } finally { if (reviewRequestBusy.current === gen) reviewRequestBusy.current = null; }
   };
   const openConflictPanel = async () => {
     const id = targetIdRef.current, gen = draftGenRef.current;

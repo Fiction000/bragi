@@ -44,6 +44,8 @@ export function WebhooksSection({ Row }: { Row: (p: { id: string; title: string;
   const [data, setData] = useState<Webhooks | null>(null);
   const [absent, setAbsent] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Set before the first await: a second click in the same moment (before `busy` renders) sends nothing.
+  const sending = useRef(false);
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
   const [form, setForm] = useState({ name: 'orca', url: '', signingSecret: '', allowHttpsHost: false, eventTypes: ['review.requested'] as string[] });
   useEffect(() => {
@@ -53,7 +55,8 @@ export function WebhooksSection({ Row }: { Row: (p: { id: string; title: string;
   }, []);
   if (absent || !data) return null;
   const send = async (url: string, body: unknown, done?: (answer: Webhooks & { replayed?: number }) => string) => {
-    setBusy(true); setSaid(null);
+    if (sending.current) return false;
+    sending.current = true; setBusy(true); setSaid(null);
     try {
       const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const answer = await r.json().catch(() => ({}));
@@ -62,12 +65,15 @@ export function WebhooksSection({ Row }: { Row: (p: { id: string; title: string;
       if (done) setSaid({ ok: true, text: done(answer) });
       return true;
     } catch (e) { setSaid({ ok: false, text: (e as Error).message }); return false; }
-    finally { setBusy(false); }
+    finally { sending.current = false; setBusy(false); }
   };
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const { url, signingSecret, ...rest } = form;
-    if (await send('/api/webhooks', { ...rest, ...(url ? { url } : {}), ...(signingSecret ? { signingSecret } : {}) }, () => t('settings.webhooks.saved'))) setForm(f => ({ ...f, url: '', signingSecret: '' }));
+    // Only what was sent is cleared: a URL or secret typed again while saving stays in its field.
+    if (await send('/api/webhooks', { ...rest, ...(url ? { url } : {}), ...(signingSecret ? { signingSecret } : {}) }, () => t('settings.webhooks.saved'))) {
+      setForm(f => ({ ...f, url: f.url === url ? '' : f.url, signingSecret: f.signingSecret === signingSecret ? '' : f.signingSecret }));
+    }
   };
   const toggleEvent = (event: string) => setForm(f => ({ ...f, eventTypes: f.eventTypes.includes(event) ? f.eventTypes.filter(x => x !== event) : [...f.eventTypes, event] }));
   const waiting = data.outbox.pending + data.outbox.retry + data.outbox.sending;

@@ -50,6 +50,7 @@ export function createRunIndex({ bridge, root, draftsRoot, list = listScoped }) 
         // A pass that outlives its index (a move, a close) writes no further run.
         if (closed) return;
         if (!(await hasRun(path.join(runsDir, slugFor(rel))))) continue;
+        if (closed) return;
         // Only a pass that wrote a version moves the revision (a run equal to its file, as after a save, stays put).
         if (await materialize(root, rel).catch(() => false)) revision++;
       }

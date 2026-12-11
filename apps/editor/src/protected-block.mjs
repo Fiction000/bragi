@@ -57,6 +57,21 @@ function htmlElement(src) {
 
 export const normalizeRaw = raw => String(raw ?? '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
 
+// A kept text longer than this is drawn in parts of whole lines, each laid out only as it scrolls into view (a whole
+// file the editor cannot rewrite can run to thousands of lines). Joined, the parts are the text exactly; null: one part.
+const LONG_RAW = 50_000;
+const PART_LINES = 200;
+export function rawParts(raw) {
+  if (raw.length <= LONG_RAW) return null;
+  const lines = raw.split('\n');
+  const parts = [];
+  for (let at = 0; at < lines.length; at += PART_LINES) {
+    const slice = lines.slice(at, at + PART_LINES);
+    parts.push({ text: slice.join('\n') + (at + PART_LINES < lines.length ? '\n' : ''), lines: slice.length });
+  }
+  return parts;
+}
+
 export const ProtectedBlock = Node.create({
   name: 'protectedBlock',
   group: 'block',

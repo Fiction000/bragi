@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { getSchema } from '@tiptap/core';
 import { MarkdownManager } from '@tiptap/markdown';
 import { splitFront } from '../server.mjs';
-import { createMarkdownManager, fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, withFileStyle } from '../src/markdown.mjs';
+import { createMarkdownManager, fileStyle, isEditableMarkdown, markdownExtensions, readSource, serializeBlocks, serializeMarkdown, withFileStyle } from '../src/markdown.mjs';
 import { editorDoc } from './editor-doc.mjs';
 
 const dir = new URL('./fixtures/corpus/', import.meta.url);
@@ -58,6 +58,25 @@ test('the document the editability check reads is the one setContent gives the e
     assert.doesNotThrow(() => checked.check(), id);
     assert.deepEqual(checked.toJSON(), editorDoc(manager, schema, body).toJSON(), id);
   }
+});
+
+// Opening reads the file once: that one reading is the document shown, the blocks the changed-block mark compares,
+// and the editability answer, each what reading the file on its own for it would give.
+test('one reading of a file opens it as the separate readings would', () => {
+  const parse = manager.parse;
+  for (const { id } of manifest) {
+    const body = bodyOf(id);
+    let parses = 0;
+    manager.parse = source => (parses++, parse(source));
+    let read;
+    try { read = readSource(manager, schema, body); } finally { manager.parse = parse; }
+    assert.equal(parses, 1, id);
+    assert.deepEqual(editorDoc(manager, schema, body).toJSON(), schema.nodeFromJSON(read.doc).toJSON(), id);
+    assert.deepEqual(read.blocks, serializeBlocks(manager, schema.nodeFromJSON(manager.parse(body)).toJSON()).blocks, id);
+    assert.equal(read.editable, true, id);
+  }
+  const broken = readSource(manager, schema, '<div>\n\n*a\n\n</div>\n');
+  assert.equal(broken.editable, isEditableMarkdown(manager, schema, '<div>\n\n*a\n\n</div>\n'));
 });
 
 test('every corpus file is listed once in the manifest', () => {

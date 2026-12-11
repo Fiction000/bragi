@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
 import { NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from '@tiptap/react';
-import { FootnoteRef, ProtectedBlock, normalizeRaw, protectedKind } from './protected-block.mjs';
+import { FootnoteRef, ProtectedBlock, normalizeRaw, protectedKind, rawParts } from './protected-block.mjs';
 import { canMutateAt } from './mutation-guard.mjs';
 import { t, tLabel } from './i18n';
 
@@ -24,7 +24,8 @@ function fitField(el: HTMLTextAreaElement | null) {
 
 function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos }: ReactNodeViewProps) {
   const raw = String(node.attrs.raw ?? '');
-  const kind = protectedKind(raw);
+  const kind = useMemo(() => protectedKind(raw), [raw]);
+  const parts = useMemo(() => rawParts(raw), [raw]);
   const label = tLabel('protected.kind', kind);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(raw);
@@ -78,7 +79,9 @@ function ProtectedBlockView({ node, updateAttributes, deleteNode, editor, getPos
           <button type="button" className="protected-apply" disabled={!canEdit} onClick={apply}>{t('protected.apply')}</button>
         </div>
       </>
-      : <pre className="protected-body">{raw}</pre>}
+      : parts
+        ? <pre className="protected-body is-long">{parts.map((part, index) => <span key={index} className="protected-part" style={{ '--part-lines': part.lines } as CSSProperties}>{part.text}</span>)}</pre>
+        : <pre className="protected-body">{raw}</pre>}
     </div>
   </NodeViewWrapper>;
 }

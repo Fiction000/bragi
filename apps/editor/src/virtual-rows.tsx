@@ -11,36 +11,44 @@ export function VirtualRows<T>({ items, keyOf, row, className }: { items: readon
   const list = useRef<HTMLUListElement>(null);
   const heights = useRef(new Map<string, number>());
   const [win, setWin] = useState<RowWindow>(() => windowOf(items.map(() => null), 0, typeof innerHeight === 'number' ? innerHeight + OVERSCAN_PX : 900));
+  // The latest rows, read by one placing function that never changes: the listeners are added once, not on every render.
+  const latest = useRef({ items, keyOf });
+  const placedFor = useRef<readonly T[] | null>(null);
+  latest.current = { items, keyOf };
   const place = useCallback(() => {
     const ul = list.current;
     if (!ul) return;
+    const { items: all, keyOf: key } = latest.current;
     const top = ul.getBoundingClientRect().top;
-    const next = windowOf(items.map(item => heights.current.get(keyOf(item)) ?? null), -top - OVERSCAN_PX, -top + innerHeight + OVERSCAN_PX);
+    const next = windowOf(all.map(item => heights.current.get(key(item)) ?? null), -top - OVERSCAN_PX, -top + innerHeight + OVERSCAN_PX);
     setWin(w => (w.start === next.start && w.end === next.end && w.top === next.top && w.bottom === next.bottom ? w : next));
-  }, [items, keyOf]);
-  // Each row drawn is measured; a height that differs from what was assumed moves the window again.
+  }, []);
+  const end = Math.min(win.end, items.length), start = Math.min(win.start, end);
+  // Each row drawn is measured under its own key; a height that differs from what was assumed moves the window again.
   useLayoutEffect(() => {
     const ul = list.current;
     if (!ul) return;
+    const drawn = [...ul.children].filter(el => !el.classList.contains('q-pad'));
     let changed = false;
-    for (const el of ul.children) {
-      const key = (el as HTMLElement).dataset.slug;
-      if (key === undefined) continue;
-      const h = el.getBoundingClientRect().height;
+    drawn.forEach((el, i) => {
+      const item = items[start + i];
+      if (item === undefined) return;
+      const key = keyOf(item), h = el.getBoundingClientRect().height;
       if (h > 0 && heights.current.get(key) !== h) { heights.current.set(key, h); changed = true; }
-    }
-    if (changed) place();
+    });
+    // New rows (a search, a page more) are placed again even when no height changed.
+    if (changed || placedFor.current !== items) { placedFor.current = items; place(); }
   });
-  useLayoutEffect(place, [place]);
   useEffect(() => {
-    let frame = 0;
+    let frame = 0, width = innerWidth;
     const later = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
+    // A new width wraps rows differently: heights measured at the old one no longer hold.
+    const resized = () => { if (innerWidth !== width) { width = innerWidth; heights.current.clear(); } later(); };
     // Captured, so a scroll of whichever box holds the list (the page, or the shell's main column) is heard.
     document.addEventListener('scroll', later, { capture: true, passive: true });
-    window.addEventListener('resize', later);
-    return () => { cancelAnimationFrame(frame); document.removeEventListener('scroll', later, { capture: true }); window.removeEventListener('resize', later); };
+    window.addEventListener('resize', resized);
+    return () => { cancelAnimationFrame(frame); document.removeEventListener('scroll', later, { capture: true }); window.removeEventListener('resize', resized); };
   }, [place]);
-  const end = Math.min(win.end, items.length), start = Math.min(win.start, end);
   return <ul ref={list} className={className}>
     {win.top > 0 && <li className="q-pad" aria-hidden="true" style={{ height: win.top }} />}
     {items.slice(start, end).map(row)}

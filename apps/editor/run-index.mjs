@@ -14,9 +14,11 @@ const hasRun = async dir => (await fs.readdir(dir).catch(() => [])).some(name =>
  * One per workspace bridge. `bump()` after Bragi writes into the runs; `moved()` after it adds, renames or removes a file.
  * The signature is the index version (files written outside Bragi) and the run revision (Bragi's own writes): O(1).
  */
-export function createRunIndex({ bridge, root, draftsRoot }) {
+export function createRunIndex({ bridge, root, draftsRoot, list = listScoped }) {
   const engine = bridge.syncEngine();
-  let revision = 0, listingCache = null, scanCache = null, closed = false;
+  if (!engine) throw new Error('The workspace store is closed');
+  // listingGen moves with every moved(): a listing read before it is never cached after it.
+  let revision = 0, listingCache = null, listingGen = 0, following = null, closed = false;
   // Documents the index saw change: a file that already has a run gets it brought up to date (as the eager sync did).
   const changed = new Set();
   const off = engine.onIndexChanged(event => { for (const id of event.changed) changed.add(id); });
@@ -31,24 +33,31 @@ export function createRunIndex({ bridge, root, draftsRoot }) {
   async function listing(scope) {
     const version = engine.version();
     if (listingCache?.version === version && listingCache.scope === scope) return listingCache;
-    const listed = await listScoped(root, scope);
-    listingCache = { version, scope, ...listed, slugs: new Map(listed.files.map(rel => [slugFor(rel), rel])) };
-    return listingCache;
+    const gen = listingGen;
+    const listed = await list(root, scope);
+    const fresh = { version, scope, ...listed, slugs: new Map(listed.files.map(rel => [slugFor(rel), rel])) };
+    if (gen === listingGen && version === engine.version()) listingCache = fresh;
+    return fresh;
   }
 
-  async function follow() {
-    if (changed.size === 0) return;
-    const ids = [...changed];
-    changed.clear();
-    for (const rel of bridge.pathsOf(ids)) {
-      if (!(await hasRun(path.join(runsDir, slugFor(rel))))) continue;
-      await materialize(root, rel).catch(() => {});
-      revision++;
+  // One pass at a time: a caller that arrives while runs are being brought up to date waits for that pass (and any
+  // change that came in during it) instead of reading the runs half done.
+  async function pass() {
+    while (changed.size) {
+      const ids = [...changed];
+      changed.clear();
+      for (const rel of bridge.pathsOf(ids)) {
+        if (!(await hasRun(path.join(runsDir, slugFor(rel))))) continue;
+        await materialize(root, rel).catch(() => {});
+        revision++;
+      }
     }
   }
+  // finally() runs on a later turn, so `following` is always cleared after it is set.
+  const follow = () => (following ??= pass().finally(() => { following = null; }));
 
   function synthesized(rel, doc, file) {
-    const slug = slugFor(rel), dir = path.posix.dirname(rel);
+    const slug = slugFor(rel);
     const title = doc?.title ?? path.posix.basename(rel).replace(/\.md$/i, '');
     const placeholders = findPlaceholders((doc?.marks ?? []).join('\n'));
     return {
@@ -63,7 +72,7 @@ export function createRunIndex({ bridge, root, draftsRoot }) {
     engine,
     bridge,
     bump() { revision++; },
-    moved() { revision++; listingCache = null; },
+    moved() { revision++; listingGen++; listingCache = null; },
     signature: () => `i${engine.version()}.${revision}`,
     ready: () => first,
     listing,
@@ -80,17 +89,15 @@ export function createRunIndex({ bridge, root, draftsRoot }) {
       revision++;
       return hasRun(path.join(runsDir, slug));
     },
-    /** The plain list, from the index and the runs that exist. Reads no file of the folder when nothing changed. */
+    /** The plain list, from the index and the runs that exist. Reads no file outside .bragi when nothing changed. */
     async dashboard(scope, scanOptions) {
       await first;
       await follow();
       const listed = await listing(scope);
-      const key = `${revision}`;
-      if (scanCache?.key !== key) {
-        await fs.mkdir(draftsRoot, { recursive: true });
-        scanCache = { key, scan: await scanDrafts(draftsRoot, scanOptions) };
-      }
-      const { scan } = scanCache;
+      // The runs are read on every list: only opened files have one, and GitHub, TaskNotes or another process
+      // (an agent through MCP) may have changed what they say without this server writing anything.
+      await fs.mkdir(draftsRoot, { recursive: true });
+      const scan = await scanDrafts(draftsRoot, scanOptions);
       const bySlug = new Map(plainDrafts(scan.drafts).map(d => [d.slug, d]));
       const docs = new Map(bridge.indexedDocs().map(d => [d.rel, d]));
       const file = { runsReal: scan.root };

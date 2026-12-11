@@ -2,9 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, unlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createStaleWhileRevalidate, setArchived } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
 import { createStoreBridge } from '../store-bridge.mjs';
 
@@ -18,8 +19,8 @@ async function workspace(files) {
   return { tmp, root, storeDir: path.join(tmp, 'state'), done: () => rm(tmp, { recursive: true, force: true }) };
 }
 
-async function serve(root, storeDir) {
-  const server = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, storeDir, port: 0, github: null, taskNotesDir: null, distill: null });
+async function serve(root, storeDir, extra = {}) {
+  const server = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, storeDir, port: 0, github: null, taskNotesDir: null, distill: null, ...extra });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body !== undefined ? { 'content-type': 'application/json', origin } : {}) } });
   const get = async url => (await api(url)).json();
@@ -204,4 +205,69 @@ test('close() stops the watcher and the index before the store closes: no watche
   await until(() => handles() === baseline, 1000);
   await assert.rejects(engine.reconcile(), /closed/i);
   await v.done();
+});
+
+test('the list is read afresh: a GitHub answer that lands later, and a run written outside the server, are in the next list', async () => {
+  let finish;
+  const github = createStaleWhileRevalidate(() => new Promise(resolve => { finish = resolve; }), 60_000, { cold: 'background' });
+  const w = await workspace({ 'a.md': '# A\n' });
+  const app = await serve(w.root, w.storeDir, { github, prRepos: ['example/site'] });
+  try {
+    const first = await app.get('/api/dashboard');
+    assert.equal(first.github, 'pending');
+    finish({});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await app.get('/api/dashboard')).github, 'ok', 'no write in between, still the new GitHub state');
+    const slug = first.drafts[0].slug;
+    assert.equal((await app.api(`/r/${first.drafts[0].editorRuns[0].key}/api/drafts/text`)).status, 200);
+    await app.get('/api/dashboard');
+    // Another process (an agent, the MCP server) writes into the run, not through this server.
+    await setArchived(path.join(w.root, '.bragi', 'runs'), slug, true);
+    assert.equal((await app.get('/api/dashboard')).drafts.find(d => d.slug === slug).archived, true);
+  } finally { await app.close(); await w.done(); }
+});
+
+test('moving to another place and back waits for the old index to close before the same store opens again', async () => {
+  const a = await workspace({ 'a.md': '# A\n' }), b = await workspace({ 'b.md': '# B\n' });
+  const events = [], open = new Map();
+  let overlap = false;
+  // Each close takes a while, as a SyncEngine finishing a step does.
+  const storeBridgeFactory = options => {
+    const bridge = createStoreBridge(options), name = path.basename(path.dirname(options.vaultRoot));
+    open.set(name, (open.get(name) ?? 0) + 1);
+    if (open.get(name) > 1) overlap = true;
+    events.push(`open ${name}`);
+    return { ...bridge, close: () => new Promise(r => setTimeout(r, 150)).then(() => bridge.close()).then(() => { open.set(name, open.get(name) - 1); events.push(`closed ${name}`); }) };
+  };
+  const place = root => ({ root, scope: null, git: null, settings: { drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals' }, sample: null });
+  const app = await serve(a.root, a.storeDir, { storeBridgeFactory, setup: { configFile: path.join(a.tmp, 'bragi.config.json'), home: a.tmp, applyLocation: async ({ folder }) => place(folder) } });
+  try {
+    await app.get('/api/dashboard');
+    assert.equal((await app.send('/api/setup/location', 'POST', { folder: b.root })).status, 200);
+    assert.equal((await app.send('/api/setup/location', 'POST', { folder: a.root })).status, 200);
+    assert.equal((await app.get('/api/dashboard')).drafts[0].file, 'a.md');
+    // The same place again, with a list asked for while the old index is still closing.
+    const again = app.send('/api/setup/location', 'POST', { folder: a.root });
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal((await app.get('/api/dashboard')).drafts[0].file, 'a.md');
+    assert.equal((await again).status, 200);
+    assert.equal(overlap, false, events.join(', '));
+  } finally { await app.close(); await a.done(); await b.done(); }
+});
+
+test('search waits for a first index, and a narrow folder or range is not crowded out by a thousand other matches', async () => {
+  const files = { 'want/needle.md': '# needle wanted\n' };
+  for (let i = 0; i < 10; i++) files[`other/n-${i}.md`] = `# needle ${i}\n`;
+  for (let i = 0; i < 1005; i++) files[`l1/l2/l3/deep-${i}.md`] = `# needle deep ${i}\n`;
+  const w = await workspace(files);
+  // The wanted one is the oldest, so it sorts after every other match.
+  await utimes(path.join(w.root, 'want/needle.md'), new Date(1e12), new Date(1e12));
+  const app = await serve(w.root, w.storeDir);
+  try {
+    const fresh = await app.get('/api/search?q=needle&folder=want');
+    assert.deepEqual(fresh.results.map(r => r.path), ['want/needle.md'], 'the first search waits for the index and finds it in its folder');
+    const all = await app.get('/api/search?q=needle&limit=1000');
+    assert.ok(all.results.every(r => !r.path.startsWith('l1/')), 'nothing out of range');
+    assert.ok(all.results.some(r => r.path === 'want/needle.md'), 'the in-range match after 1,005 newer out-of-range ones');
+  } finally { await app.close(); await w.done(); }
 });

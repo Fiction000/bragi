@@ -116,7 +116,10 @@ export function queueCounts(store: Store, source_id: SourceId): Record<DocumentQ
   return out;
 }
 
-export interface IndexSearchQuery { query: string; source_id?: SourceId; /** 1–1000. Default 100. */ limit?: number }
+export interface IndexSearchQuery {
+  query: string; source_id?: SourceId; /** 1–1000. Default 100. */ limit?: number;
+  /** Documents directly in this folder ('' is the root). */ folder?: string; queue?: DocumentQueue; /** Rows to skip, for the next page. */ offset?: number;
+}
 
 export const MIN_FTS_CHARS = 3;
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, c => `\\${c}`);
@@ -132,6 +135,10 @@ export function indexSearchSql(q: IndexSearchQuery): { sql: string; params: Arra
   const where = ['d.deleted_at IS NULL'];
   const params: Array<string | number> = [];
   if (q.source_id !== undefined) { where.push('d.source_id = ?'); params.push(q.source_id); }
+  if (q.folder !== undefined) { where.push('d.folder = ?'); params.push(q.folder); }
+  if (q.queue !== undefined) { where.push('d.queue = ?'); params.push(q.queue); }
+  const offset = q.offset ?? 0;
+  if (!Number.isInteger(offset) || offset < 0) throw new RangeError('offset must be a whole number');
   const normalized = normalizeSearchText(text);
   const like = `%${escapeLike(normalized)}%`;
   // As typed and as normalized (NFKC can turn two characters into three, or three into two): each long enough goes to FTS.
@@ -144,8 +151,8 @@ export function indexSearchSql(q: IndexSearchQuery): { sql: string; params: Arra
     where.push(`(d.search_text LIKE ? ESCAPE '\\' OR d.doc_id IN (SELECT m.doc_id FROM documents_fts f JOIN documents_rowmap m ON m.fts_rowid = f.rowid WHERE documents_fts MATCH ?))`);
     params.push(like, phrases.map(ftsPhrase).join(' OR '));
   }
-  params.push(limit);
-  return { sql: `SELECT ${ROW_SQL} FROM documents d WHERE ${where.join(' AND ')} ORDER BY d.updated_ms DESC, d.rowid LIMIT ?`, params };
+  params.push(limit, offset);
+  return { sql: `SELECT ${ROW_SQL} FROM documents d WHERE ${where.join(' AND ')} ORDER BY d.updated_ms DESC, d.rowid LIMIT ? OFFSET ?`, params };
 }
 
 /** Documents whose title, folder or slug contains the text, or (three characters and up) whose body does. Newest first. */

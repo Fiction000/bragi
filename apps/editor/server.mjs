@@ -956,7 +956,7 @@ function exampleRequest(body) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false, storeDir = undefined, storeBusyTimeoutMs = undefined }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false, storeDir = undefined, storeBusyTimeoutMs = undefined, storeBridgeFactory = createStoreBridge }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   // distill: undefined -> the chosen agent, read at each finish so a change in Settings applies at once; null -> none.
@@ -1011,7 +1011,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     if (!bridgeRoot) return null;
     let bridge = storeBridges.get(bridgeRoot);
     if (!bridge) {
-      bridge = createStoreBridge({
+      bridge = storeBridgeFactory({
         vaultRoot: bridgeRoot,
         scope,
         storeDir: effectiveStoreDir,
@@ -1149,19 +1149,23 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   };
   // The one way the server moves to another place, whether it was chosen anew or picked from the recent ones.
   // From here on every read is of the new place: the lists, the ledger, the examples and each article.
-  const moveTo = done => {
-    void closeStoreBridges();
+  const moveTo = async done => {
+    const closing = closeStoreBridges();
     plainRoot = done.root; scope = done.scope; git = done.git;
     draftsRoot = path.join(done.root, done.settings.drafts);
     ledgerDir = path.join(done.root, done.settings.ledger);
     proposalsDir = path.join(done.root, done.settings.proposals);
     keyed.clear();
     missingFolder = null;
+    // The old SyncEngine and Store are shut before one opens again: going back to the same place reuses its files.
+    await closing;
     runIndexForCurrent();
   };
   const server = http.createServer(async (req, res) => {
     // After close(), each answer ends its connection: a list asking every second would otherwise keep the server open.
     if (!server.listening) res.shouldKeepAlive = false;
+    // A place being left is shut before any request may open its store again.
+    await bridgesClosed;
     const actualPort = server.address()?.port ?? port;
     const host = req.headers.host;
     const isPublic = Boolean(publicHost) && host === publicHost;
@@ -1177,7 +1181,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     }
     // Any write may change a run; the list's signature moves before it starts and again once it is answered.
     const writing = req.method !== 'GET' && plainRoot ? runIndexes.get(plainRoot) : null;
-    if (writing) { writing.bump(); res.once('finish', () => writing.bump()); }
+    if (writing) { writing.bump(); res.once('close', () => writing.bump()); }
     try {
       const rawPath = req.url.split('?')[0];
       if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(setup && dashboard ? { mcp: true } : {}), ...(setup && plainRoot ? { rescope: true } : {}), ...(plainRoot ? { plain: true } : {}), ...(setup && activityLog ? { activity: true } : {}) });
@@ -1212,7 +1216,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
               configFile: setup.configFile, folder: body?.folder, scope: body?.scope, sample: body?.sample === true, lang: body?.lang, home: setup.home, env: setup.env ?? process.env,
               beforeSave: placed => prepareRoot(placed.root, placed.scope),
             });
-            moveTo(done);
+            await moveTo(done);
             return response(res, 200, { scope, sample: done.sample, previous });
           });
           return await serializeScope(async () => {
@@ -1267,7 +1271,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             if (rawPath !== '/api/workspaces/switch') return response(res, 200, { workspaces: await listWorkspaces({ configFile }) });
             const previous = workspaceTag();
             const done = await applyWorkspace({ configFile, id: body?.id, home, env: setup.env ?? process.env, beforeSave: placed => prepareRoot(placed.root, placed.scope) });
-            if (done) moveTo(done);
+            if (done) await moveTo(done);
             return response(res, 200, { previous });
           });
         } catch (error) {
@@ -1362,11 +1366,16 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!index) return response(res, 404, { error: 'Not found' });
         const query = url.searchParams.get('q') ?? '', folder = url.searchParams.get('folder'), queue = url.searchParams.get('queue');
         const limit = Math.min(Math.max(Number.parseInt(url.searchParams.get('limit') ?? '50', 10) || 50, 1), 1000);
+        await index.ready();
         const { slugs } = await index.listing(scope);
-        const hits = searchIndex(index.bridge.store(), { query, source_id: index.bridge.sourceId(), limit: 1000 })
-          .map(row => ({ ...row, slug: slugFor(row.relative_path) }))
-          .filter(row => slugs.has(row.slug) && (folder === null || row.folder === folder) && (queue === null || row.queue === queue))
-          .slice(0, limit);
+        // Folder and queue are asked of SQL; the range is kept here, a page at a time, so matches out of range never
+        // crowd out the ones in it.
+        const hits = [];
+        for (let offset = 0; hits.length < limit; offset += 1000) {
+          const page = searchIndex(index.bridge.store(), { query, source_id: index.bridge.sourceId(), limit: 1000, offset, ...(folder !== null && { folder }), ...(queue !== null && { queue }) });
+          for (const row of page) { const slug = slugFor(row.relative_path); if (slugs.has(slug) && hits.length < limit) hits.push({ ...row, slug }); }
+          if (page.length < 1000) break;
+        }
         return response(res, 200, { query, results: hits.map(({ slug, relative_path, title, folder: dir, summary, updated_ms }) => ({ slug, path: relative_path, title, folder: dir, summary, updatedAt: new Date(updated_ms).toISOString() })) });
       }
       // 片付け: the one write the list makes. It flags the article (status.override.json or its drafts.index.yaml entry); nothing is moved or deleted.

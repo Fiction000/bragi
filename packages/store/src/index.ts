@@ -20,3 +20,6 @@ export * from './review-service.ts';
 export * from './outbox.ts';
 export * from './github-remote.ts';
 export * from './apple-notes/index.ts';
+export * from './extract.ts';
+export * from './sync-engine.ts';
+export * from './queries.ts';

@@ -93,6 +93,22 @@ test('a pass that outlives its index writes no further run: the files after the 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('an index closed while a pass looks for the run writes nothing for it', async () => {
+  const root = await folder({ 'a.md': '# A\n' });
+  try {
+    const s = standIn(root);
+    await materialize(root, 'a.md');
+    const index = createRunIndex({ bridge: s.bridge, root, draftsRoot: s.draftsRoot });
+    await writeFile(path.join(root, 'a.md'), '# A edited\n');
+    s.emit(['a.md']);
+    // The pass has started and waits on the look for a.md's run; the close lands in that wait.
+    const pass = index.follow();
+    index.close();
+    await pass;
+    assert.match(index.signature(), /\.0$/, 'no run was written after the close');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('an index change that leaves an opened run as it was does not move the revision', async () => {
   const root = await folder({ 'a.md': '# A\n' });
   try {

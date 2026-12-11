@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getSchema } from '@tiptap/core';
 import { createMarkdownManager, fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, withFileStyle } from '../src/markdown.mjs';
-import { protectedKind } from '../src/protected-block.mjs';
+import { protectedKind, rawParts } from '../src/protected-block.mjs';
 
 const extensions = markdownExtensions();
 const manager = createMarkdownManager(extensions);
@@ -264,4 +264,18 @@ test('bold around a link stays byte for byte, and a one-character edit changes o
   const source = '**[資料](https://example.com/doc)** を読む。';
   assert.equal(roundTrip(source), source);
   assert.equal(save(type(open(source), '資料', '資科')), source.replace('資料', '資科'));
+});
+
+// A long kept text is drawn a few hundred lines at a time as it scrolls into view; the parts are the text itself.
+test('a long kept text splits into parts of whole lines that join back to it exactly', () => {
+  assert.equal(rawParts('<div>\n短い\n</div>'), null);
+  const lines = Array.from({ length: 4677 }, (_, i) => (i % 7 ? `- 項目 ${i} の説明が続く行` : ''));
+  for (const raw of [lines.join('\n'), lines.join('\n') + '\n', '\n' + lines.join('\n')]) {
+    const parts = rawParts(raw);
+    assert.ok(parts && parts.length > 1);
+    assert.equal(parts.map(part => part.text).join(''), raw);
+    assert.equal(parts.reduce((sum, part) => sum + part.lines, 0), raw.split('\n').length);
+    for (const part of parts) assert.ok(part.lines <= 200 && part.lines > 0);
+    for (const part of parts.slice(0, -1)) assert.ok(part.text.endsWith('\n'));
+  }
 });

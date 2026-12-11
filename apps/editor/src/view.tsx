@@ -8,7 +8,8 @@ import { LanguageCodeBlockExtension } from './code-block';
 import { ImageExtension } from './image-view';
 import { imageUrlFor } from './image-node.mjs';
 import { imageDropExtension, uploadAndInsert, uploadImage } from './images';
-import { blockMarkdown, fileStyle, isEditableMarkdown, markdownExtensions, serializeMarkdown, ShieldedMarkdown, sourceBlocks, withFileStyle } from './markdown.mjs';
+import { blockMarkdown, fileStyle, markdownExtensions, readSource, serializeMarkdown, ShieldedMarkdown, sourceBlocks, withFileStyle } from './markdown.mjs';
+import { idleWriter, type IdleWriter } from './idle-write.mjs';
 import { countProtected, FootnoteRefExtension, ProtectedBlockExtension, ProtectedLock } from './protected-block-view';
 import { getLang, t, type MessageKey } from './i18n';
 import { mediumLabel } from './display-names';
@@ -72,13 +73,16 @@ const writeBackKey = (reason?: string) => (WRITE_BACK_REASONS.includes(reason ??
 const gitReason = (g: { reason?: string; message?: string }) => { const key = `finish.git.reason.${g.reason}` as MessageKey; return t(key) !== key ? t(key) : g.message ?? ''; };
 const reducer = (m: Model, e: Event): Model => {
   if (e.type === 'reset') return { save: 'clean', finish: 'idle' };
-  if (e.type === 'edit') return { save: 'dirty', finish: 'idle' };
+  // Each keystroke reports an edit: once the text is unsaved it is the same model, and nothing is drawn again for it.
+  if (e.type === 'edit') return m.save === 'dirty' && m.finish === 'idle' ? m : { save: 'dirty', finish: 'idle' };
   if (e.type === 'saving') return { ...m, save: 'saving' };
   if (e.type === 'saved') return { ...m, save: 'saved' };
   if (e.type === 'failed' || e.type === 'conflict' || e.type === 'backupFailed') return { ...m, save: e.type };
   if (e.type === 'finish') return { ...m, finish: 'finishing' };
   return { ...m, finish: e.type };
 };
+// How long typing pauses before the text is written out as Markdown (a save comes later still, at 800 ms).
+const WRITE_PAUSE_MS = 300;
 const STATUS_KEY: Record<Save, MessageKey | null> = { clean: 'save.saved', dirty: 'save.dirty', saving: 'save.saving', saved: 'save.saved', failed: 'save.failed', conflict: 'save.conflict', backupFailed: 'save.backupFailed' };
 const statusText = (save: Save) => { const key = STATUS_KEY[save]; return key ? t(key) : ''; };
 const searchQuote = (value: string) => value.replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/(\*\*|__|~~)(.+?)\1/g, '$2').replace(/(`+)(.+?)\1/g, '$2').replace(/(^|\s)([*_~])([^*_~]+)\2(?=$|\s)/g, '$1$3').replace(/^#{1,6}\s+|^>\s+/gm, '');
@@ -521,6 +525,20 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const workspace = useRef('');
   const storageKey = (id: string) => backupKey(workspace.current, runId.current, id);
   const readEditorMarkdown = () => withFileStyle(editor?.markdown ? serializeMarkdown(editor.markdown, proposalFreeDoc(editor.state).toJSON()) : '', savedStyle.current);
+  // Typing marks the text unsaved at once; its Markdown is written out when the writer pauses, and before anything
+  // reads it (a save, a shortcut, a click outside the text).
+  const writeMarkdown = () => { writer.current.flush(); };
+  const writeOut = () => {
+    const markdown = readEditorMarkdown();
+    if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined;
+    if (markdown === state.current.markdown) return;
+    state.current = { ...state.current, markdown }; setDraft(state.current);
+  };
+  const writeRef = useRef(writeOut); writeRef.current = writeOut;
+  const writer = useRef<IdleWriter>(null as unknown as IdleWriter);
+  writer.current ??= idleWriter({ run: () => writeRef.current(), pause: WRITE_PAUSE_MS, ready: () => !composing.current && !editorRef.current?.view.composing });
+  // The text was replaced as a whole (another article, a backup, an applied review): nothing typed is left to write.
+  const forgetUnwritten = () => writer.current.forget();
   const editor = useEditor({
     extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, changedMarker, reviewAnchorMarker, settledMarker, ProposalQuote, ProposalAdopted, suggestionExtension, askTargetExtension],
     content: '',
@@ -546,8 +564,9 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (!loading.current && transaction.getMeta(suggestionKey) !== undefined && !isViewOnly(transaction)) { dispatch({ type: 'edit' }); planSave(); }
     },
     // Opening a proposal, or closing it again untouched, leaves the file as it was: nothing to mark or save.
-    onUpdate: ({ editor: e, transaction, appendedTransactions }) => { const changes = [transaction, ...appendedTransactions].filter(tr => tr.docChanged); if (loading.current || e.view.composing || changes.length > 0 && changes.every(isViewOnly)) return; composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; markChanged(e, source); state.current = { ...state.current, markdown }; setDraft(state.current); dispatch({ type: 'edit' }); planSave(); },
+    onUpdate: ({ editor: e, transaction, appendedTransactions }) => { const changes = [transaction, ...appendedTransactions].filter(tr => tr.docChanged); if (loading.current || e.view.composing || changes.length > 0 && changes.every(isViewOnly)) return; composing.current = false; writer.current.touch(); markChanged(e, source); dispatch({ type: 'edit' }); planSave(); },
   });
+  const editorRef = useRef(editor); editorRef.current = editor;
   const tipRef = useRef<HTMLParagraphElement>(null);
   // The tip's last measured height: while it waits it has no box, and guessing a different one could flip it back and forth.
   const tipHeight = useRef(120);
@@ -613,6 +632,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (!t || !editor || readonlyRef.current || !['dirty', 'failed', 'conflict'].includes(status.current.save)) return status.current.save === 'saved' || status.current.save === 'clean';
       if (composing.current || sourceComposing.current || editor.view.composing) return false;
       if (sourceSessionRef.current?.error) return false;
+      writeMarkdown();
       const snapshot = structuredClone(state.current);
       // A margin note being retyped is empty for a moment; it stays on screen but is not written.
       const written = { ...snapshot, notes: snapshot.notes.filter(note => note.body.trim()) };
@@ -655,6 +675,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         }
         const session = sourceSessionRef.current;
         const unreadSource = Boolean(session && (session.error || sourceComposing.current && session.text !== session.committedDisplay));
+        writeMarkdown();
         const latestSuggestions = JSON.stringify(suggestionsForSave(state.current.markdown));
         if (JSON.stringify(state.current) === JSON.stringify(snapshot) && latestSuggestions === encodedSuggestions && pendingFrontRef.current === null && !unreadSource) { localStorage.removeItem(storageKey(t.id)); dispatch({ type: 'reset' }); dispatch({ type: 'saved' }); return true; }
         dispatch({ type: 'edit' });
@@ -693,12 +714,15 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const loadedTarget = { ...data.target, finished: data.finished };
     targetIdRef.current = data.target.id; currentTarget.current = loadedTarget; draftGenRef.current += 1; const loadGen = draftGenRef.current; shownGenRef.current = loadGen; setDraftGen(loadGen); setImageStatus(''); setGitResult(null);
     setCommitNote(data.commitNote ? '' : null); setPushable(data.git ?? null); setPushed(false);
-    setTarget(loadedTarget); setSource(data.sourceMarkdown); state.current = data.state; setDraft(data.state); dispatch({ type: 'reset' });
+    setTarget(loadedTarget); setSource(data.sourceMarkdown); forgetUnwritten(); state.current = data.state; setDraft(data.state); dispatch({ type: 'reset' });
     if (data.finished) dispatch({ type: 'finished' });
     setReopenable(Boolean(data.reopenable)); setReopening('idle');
     setPlainDraft(data.plainDraft ?? null); setRenameOpen(false); setDraftActionError('');
-    const unsupported = !!editor?.markdown && !isEditableMarkdown(editor.markdown, editor.schema, data.sourceMarkdown); setReadonly(unsupported); readonlyRef.current = unsupported;
-    editor?.setEditable(!unsupported); editor?.commands.setContent(data.state.markdown, { contentType: 'markdown' });
+    // The file is read once: the reading that tells whether it is editable is the document shown and the blocks marked.
+    const read = editor?.markdown ? readSource(editor.markdown, editor.schema, data.sourceMarkdown) : null;
+    if (read) Object.assign(sourceCache, { source: data.sourceMarkdown, blocks: read.blocks });
+    const unsupported = !!read && !read.editable; setReadonly(unsupported); readonlyRef.current = unsupported;
+    editor?.setEditable(!unsupported); editor?.commands.setContent(read?.doc && data.state.markdown === data.sourceMarkdown ? read.doc : data.state.markdown, { contentType: 'markdown' });
     if (editor) {
       resetHistory(editor);
       markChanged(editor, data.sourceMarkdown);
@@ -736,7 +760,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
             pendingFrontRef.current = backup.front;
             if (typeof backup.baseFrontRevision === 'string' && backup.baseFrontRevision) frontRevRef.current = backup.baseFrontRevision;
           }
-          state.current = backup.state;
+          forgetUnwritten(); state.current = backup.state;
           setDraft(backup.state);
           base.current = backup.baseRevision;
           editor?.commands.setContent(backup.state.markdown, { contentType: 'markdown' });
@@ -784,7 +808,17 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       document.documentElement.style.removeProperty('--writer-keyboard-inset');
     };
   }, []);
-  useEffect(() => { if (!editor) return; const dom = editor.view.dom; const start = () => { composing.current = true; clearTimeout(timer.current); if (!readonlyRef.current) dispatch({ type: 'edit' }); }; const end = () => { composing.current = false; const markdown = readEditorMarkdown(); if (bulkUndo.current !== undefined && markdown !== bulkUndoApplied.current) bulkUndo.current = undefined; if (markdown !== state.current.markdown && !readonlyRef.current) { setDraft(s => ({ ...s, markdown })); dispatch({ type: 'edit' }); } if (!readonlyRef.current) planSave(); }; dom.addEventListener('compositionstart', start); dom.addEventListener('compositionend', end); return () => { dom.removeEventListener('compositionstart', start); dom.removeEventListener('compositionend', end); }; }, [editor, planSave]);
+  useEffect(() => { if (!editor) return; const dom = editor.view.dom; const start = () => { composing.current = true; clearTimeout(timer.current); if (!readonlyRef.current) dispatch({ type: 'edit' }); }; const end = () => { composing.current = false; if (readonlyRef.current) return; const before = state.current.markdown; writer.current.touch(); writeMarkdown(); if (state.current.markdown !== before) dispatch({ type: 'edit' }); planSave(); }; dom.addEventListener('compositionstart', start); dom.addEventListener('compositionend', end); return () => { dom.removeEventListener('compositionstart', start); dom.removeEventListener('compositionend', end); }; }, [editor, planSave]);
+  // Whatever the writer does besides typing in the text may read it: it is written out first. A shortcut, Tab, Enter
+  // or Escape, a press anywhere outside the text (Save, Finish, a review, a proposal, a link away), or leaving the page.
+  useEffect(() => {
+    const write = () => writeMarkdown();
+    const onKey = (e: KeyboardEvent) => { if (e.metaKey || e.ctrlKey || e.altKey || ['Tab', 'Enter', 'Escape'].includes(e.key)) write(); };
+    const onPointer = (e: PointerEvent) => { if (!(e.target instanceof Node && editor?.view.dom.contains(e.target))) write(); };
+    document.addEventListener('keydown', onKey, true); document.addEventListener('pointerdown', onPointer, true);
+    window.addEventListener('beforeunload', write); window.addEventListener('pagehide', write);
+    return () => { document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', onPointer, true); window.removeEventListener('beforeunload', write); window.removeEventListener('pagehide', write); };
+  }, [editor]);
   useEffect(() => { const fn = (e: BeforeUnloadEvent) => { if (['dirty', 'saving', 'failed', 'conflict', 'backupFailed'].includes(model.save)) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', fn); return () => window.removeEventListener('beforeunload', fn); }, [model.save]);
   const toggleSourceRef = useRef<() => void>(() => {});
   useEffect(() => {
@@ -1358,7 +1392,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const updateNote = (id: string, body: string) => setNotes(state.current.notes.map(n => n.id === id ? { ...n, body } : n));
   const pruneNote = (id: string) => { if (state.current.notes.some(n => n.id === id && !n.body.trim())) setNotes(state.current.notes.filter(n => n.id !== id)); };
   const removeNote = (id: string) => setNotes(state.current.notes.filter(n => n.id !== id));
-  const addNote = (index: number) => { readonlyReviewApplied.current = false; const list = blocks(state.current.markdown); const note = { id: randomUUID(), anchor: { blockIndex: index, text: list[index] ?? '' }, body: '' }; setDraft(s => ({ ...s, notes: [...s.notes, note] })); dispatch({ type: 'edit' }); planSave(); setTimeout(() => document.querySelector<HTMLElement>(`[data-note="${note.id}"]`)?.focus(), 0); };
+  const addNote = (index: number) => { readonlyReviewApplied.current = false; writeMarkdown(); const list = blocks(state.current.markdown); const note = { id: randomUUID(), anchor: { blockIndex: index, text: list[index] ?? '' }, body: '' }; setDraft(s => ({ ...s, notes: [...s.notes, note] })); dispatch({ type: 'edit' }); planSave(); setTimeout(() => document.querySelector<HTMLElement>(`[data-note="${note.id}"]`)?.focus(), 0); };
   // The save state is read from the last render, so a save just awaited needs one more turn to show there.
   const afterSave = async () => { if (saveInFlight.current) { await saveInFlight.current; await new Promise(resolve => setTimeout(resolve, 0)); } };
   const switchTo = async (id: string) => {
@@ -1421,6 +1455,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       setDraftActionError('');
       cancelInlineRequest(); closeAsk(false); headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); setSourceSchemaError(false);
       hadDirtyBeforeSourceRef.current = ['dirty', 'failed', 'conflict', 'backupFailed'].includes(status.current.save);
+      writeMarkdown();
       const session = createSourceSession(frontRef.current, state.current.markdown, pendingFrontRef.current);
       sourceSessionRef.current = session;
       setSourceSession(session);
@@ -1518,7 +1553,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       editor.view.dispatch(closeHistory(editor.state.tr));
       restoreSuggestions(editor, proposals, { keep: true });
       markChanged(editor, source);
-      state.current = { ...state.current, markdown: nextBody };
+      forgetUnwritten(); state.current = { ...state.current, markdown: nextBody };
       setDraft(state.current);
     }
     if (parsed.changed) {
@@ -1721,7 +1756,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     forkInFlight.current = false; setForkBusy(false);
     setForkError(t('save.forkFailed', { reason: r ? `${r.status}${typeof body?.error === 'string' ? ` ${body.error}` : ''}` : t('finish.reason.offline') }));
   };
-  const copyConflicted = () => { const gen = conflictGen.current; void copyTextToClipboard(state.current.markdown).then(ok => { if (conflictGen.current === gen) setConflictCopy(ok ? 'copied' : 'failed'); }); };
+  const copyConflicted = () => { const gen = conflictGen.current; writeMarkdown(); void copyTextToClipboard(state.current.markdown).then(ok => { if (conflictGen.current === gen) setConflictCopy(ok ? 'copied' : 'failed'); }); };
 
   // Align each note to the real top of its anchored block; stack downward so notes never overlap.
   useLayoutEffect(() => {
@@ -1862,6 +1897,9 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (readonlyRef.current) return;
     const count = checkedHits.filter(Boolean).length;
     if (!count) return;
+    // The matches shown were found in the text as last written out; text typed since shows them again first.
+    writeMarkdown();
+    if (state.current.markdown !== draft.markdown) return;
     const previous = state.current.markdown;
     const previousUndo = bulkUndo.current;
     const previousUndoApplied = bulkUndoApplied.current;
@@ -1881,6 +1919,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     setSelectedHits([]);
   };
   const undoBulk = () => {
+    writeMarkdown();
     if (readonlyRef.current || bulkUndo.current === undefined) return;
     const previous = bulkUndo.current;
     bulkUndo.current = undefined;
@@ -2197,7 +2236,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       {!sourceSession && <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} title={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}><NoteIcon /></button>)}</div>}
       {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <div className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim() && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }} /><button type="button" className="note-remove" aria-label={t('note.remove')} disabled={reviewApplyBusy || readonly} onClick={() => removeNote(note.id)} onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }}><CloseIcon /></button></div>)}</div>}</section>
       </div>
-      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const rebased = createSourceSession(frontRef.current, markdown, pendingFrontRef.current); sourceSessionRef.current = rebased; setSourceSession(rebased); } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); forgetUnwritten(); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const rebased = createSourceSession(frontRef.current, markdown, pendingFrontRef.current); sourceSessionRef.current = rebased; setSourceSession(rebased); } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><DialogSection className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><header className="switcher-head"><h2>{t('switcher.title')}</h2><kbd className="switcher-kbd" aria-hidden="true">⌘O</kbd><button type="button" className="switcher-close" aria-label={t('action.close')} onClick={() => setSwitcher(false)}><CloseIcon /></button></header>{targets.map((item, i) => { const current = item.id === target.id; return <button key={item.id} aria-current={current || undefined} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>(':scope > button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{current && <span className="switcher-current">{t('switcher.current')}</span>}{t('doc.version', { medium: mediumLabel(item.medium), version: item.version })}</small></button>; })}</DialogSection></div>}

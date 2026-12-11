@@ -16,5 +16,6 @@ export function blockMarkdown(manager: MarkdownManager, node: JSONContent): stri
 export function sourceBlocks(manager: MarkdownManager, schema: Schema, source: string): string[] | null;
 export const TOP_LEVEL_BLOCKS: string[];
 export function isEditableMarkdown(manager: MarkdownManager, schema: Schema, source: string): boolean;
+export function readSource(manager: MarkdownManager, schema: Schema, source: string): { doc: JSONContent | null; blocks: string[] | null; editable: boolean };
 export function fileStyle(markdown: string): FileStyle;
 export function withFileStyle(markdown: string, style: FileStyle): string;

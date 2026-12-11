@@ -12,7 +12,10 @@ const plain = '# 注釈なし\n\n一つ目の段落。\n\n末尾の段落\n';
 // marked drops a second definition of the same reference, so the file could not be written back.
 const stuck = '# 読めない\n\n本文です。\n\n[参考]: https://example.com/a\n[参考]: https://example.com/b\n';
 const other = '# 別の記事\n\n本文です。\n\n<div>別のブロック</div>\n\n末尾の段落\n';
-const sources = { station, plain, stuck, other };
+// One HTML block of 3,000 lines (about 80 KB): kept as written, and drawn a part at a time as it scrolls into view.
+const longBlock = ['<div>', ...Array.from({ length: 3000 }, (_, i) => `  <p>行 ${i + 1}：保存された原文のまま残す長い表の一行です。</p>`), '</div>'].join('\n');
+const long = `# 長い記事\n\n最初の段落。\n\n${longBlock}\n\n最後の段落。\n`;
+const sources = { station, plain, stuck, other, long };
 type Id = keyof typeof sources;
 let temp: string, run: string, server: Awaited<ReturnType<typeof createEditorServer>>;
 
@@ -36,7 +39,7 @@ async function open(page: Page, id: Id, query = '') {
   await writeFile(path.join(run, 'editor-targets.json'), JSON.stringify({ targets: [{ id, title: id === 'station' ? '駅そばの経済学' : id, medium: 'note', version: 'draft', source: `05_final/${id}.md` }] }));
   server = await createEditorServer({ run, port: 0 });
   await page.goto(`http://127.0.0.1:${server.address().port}/${query}`);
-  await expect(editor(page)).toContainText({ station: '値段を上げない店', plain: '末尾の段落', stuck: '本文です' }[id]);
+  await expect(editor(page)).toContainText({ station: '値段を上げない店', plain: '末尾の段落', stuck: '本文です', long: '最後の段落' }[id]);
 }
 
 test('an article with HTML and a footnote stays editable and says how many blocks are kept as written', async ({ page }) => {
@@ -177,4 +180,23 @@ test('undoing a raw-text edit while another edit is open closes it and shows the
   await page.keyboard.press('Meta+z');
   await expect(block.locator('.protected-body')).toHaveText('[^1]: 1986 年の国鉄の構内営業の資料による。');
   await expect(block.getByRole('textbox')).toHaveCount(0);
+});
+
+test('a kept block of thousands of lines shows exactly its text, laid out a part at a time', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, 'long');
+  const body = page.locator('.protected-block .protected-body');
+  await expect(body).toHaveClass(/is-long/);
+  expect(await body.evaluate(el => el.textContent)).toBe(longBlock);
+  const parts = body.locator('.protected-part');
+  expect(await parts.count()).toBe(Math.ceil(3002 / 200));
+  expect(await parts.last().evaluate(el => getComputedStyle(el).contentVisibility)).toBe('auto');
+  // Its lines are still found and selected where they are.
+  await parts.last().scrollIntoViewIfNeeded();
+  await expect(page.getByText('行 3000：保存された原文のまま残す長い表の一行です。')).toBeVisible();
+  await editor(page).locator('p').last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('追記');
+  await settled(page);
+  expect(await saved('long')).toBe(long.replace('最後の段落。', '最後の段落。追記'));
 });

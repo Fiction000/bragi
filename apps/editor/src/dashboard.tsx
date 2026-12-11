@@ -232,7 +232,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
         .catch(() => { /* the list still narrows by title, folder and name */ });
     }, SEARCH_WAIT_MS);
     return () => { clearTimeout(due); ctrl.abort(); };
-  }, [words, scan?.plain]);
+    // A new read of the list (another place, a file changed) asks again: the text may now be found in other files.
+  }, [words, scan?.plain, scan?.root, scan?.signature]);
   const heading = viewLabel(shownView, scan && { plain: Boolean(scan.plain), author: authorOf(scan.author) });
   if (!scan && failure) return <main className="dash"><h1 className="dash-view-title">{heading}</h1><LoadError what={t('dash.what')} failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /></main>;
   if (!scan) return <main className="dash" aria-busy="true"><h1 className="dash-view-title">{heading}</h1><Loading /></main>;
@@ -272,7 +273,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const q: ListQuery = effectiveQuery({ ...query, text }, { toolbar: tools, folders, pills: false });
   const narrowed = isNarrowed(q);
   const inQueue = (id: QueueId) => {
-    const inBody = bodyHits && bodyHits.words === q.text.trim() ? bodyHits.slugs : null;
+    const inBody = scan.plain && bodyHits && bodyHits.words === q.text.trim() ? bodyHits.slugs : null;
     const items = sortDrafts(scan.drafts.filter(d => queueOf(d) === id && (matches(d, q) || (inBody?.has(d.slug) && matches(d, { ...q, text: '' })))), q.sort);
     return id === 'agents' ? items.sort((a, b) => AGENT_ORDER[a.waitingOn] - AGENT_ORDER[b.waitingOn]) : items;
   };

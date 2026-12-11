@@ -3,6 +3,9 @@
 const FIXED_PORT = 43170;
 const READY = /Local Editor listening at http:\/\/127\.0\.0\.1:(\d+)\r?\n/;
 const NODE_NOTICE = /^\(node:\d+\) |^\(Use `/;
+// The first list of thousands of files grows V8's young generation, and an idle server never gives it back: a small
+// one keeps the server's idle memory near what it holds (about 60 MB less at 5,000 files).
+const SERVER_EXEC_ARGV = ['--max-semi-space-size=4'];
 
 // fork has the shape of utilityProcess.fork (child_process.fork in tests): it returns an object with stdout, stderr, on('exit') and kill().
 // The server prints its error to stderr and then sets process.exitCode, but a utility process does not exit by itself.
@@ -11,6 +14,7 @@ function attempt({ fork, entry, configFile, token, appExecutable, baseEnv, timeo
   return new Promise((resolve, reject) => {
     const child = fork(entry, ['--desktop', '--port', String(port)], {
       env: { ...baseEnv, BRAGI_CONFIG: configFile, BRAGI_DESKTOP_TOKEN: token, ...(appExecutable ? { BRAGI_APP_EXECUTABLE: appExecutable } : {}) },
+      execArgv: SERVER_EXEC_ARGV,
       stdio: 'pipe',
       serviceName: 'Bragi server',
     });

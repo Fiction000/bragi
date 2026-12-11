@@ -194,6 +194,24 @@ test('the search box also finds words in the text, and an answer to words no lon
   await expect(writing.locator('.q-title')).toHaveText(['博物館の記録']);
 });
 
+test('a search held while the list is read again also finds the words in a file that came in meanwhile', async ({ page }) => {
+  const indexed = (n: number) => expect.poll(async () => (await (await page.request.get(`${origin}/api/search?q=${encodeURIComponent('骨格標本')}`)).json()).results.length, { timeout: 10_000 }).toBe(n);
+  await writeFile(path.join(vault, 'Inbox', 'bones.md'), '# 博物館の記録\n\n骨格標本の写真を撮った。\n');
+  await indexed(1);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin);
+  const writing = page.locator('[data-section="writing"]');
+  const find = page.getByRole('searchbox', { name: '記事を探す' });
+  await find.fill('骨格標本');
+  await expect(writing.locator('.q-title')).toHaveText(['博物館の記録']);
+  await writeFile(path.join(vault, 'Blog', 'more-bones.md'), '# 展示の裏側\n\n骨格標本をもう一つ見た。\n');
+  await indexed(2);
+  // Coming back to the window reads the list again; the words stay in the box and are looked for again.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(writing.locator('.q-title')).toHaveCount(2, { timeout: 10_000 });
+  expect((await writing.locator('.q-title').allInnerTexts()).sort()).toEqual(['博物館の記録', '展示の裏側'].sort());
+});
+
 test('work started in Bragi says so, the first-step card steps aside, and 確定済み is its own view', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const dash = await (await page.request.get(`${origin}/api/dashboard`)).json();

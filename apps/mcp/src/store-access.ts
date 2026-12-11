@@ -121,8 +121,10 @@ export function unopenedFromIndex(access: StoreAccess, env: NodeJS.ProcessEnv): 
     let settings;
     try { settings = loadSettings(env); } catch { return []; }
     if (settings.layout !== 'plain' || !settings.vault || !access.enabled || settings.scope?.frontmatter) return [];
+    // The folder is resolved before the store opens: a folder that is gone leaves no session open behind it.
     let session: StoreSession, root: string;
-    try { session = await access.open(); root = realpathSync(settings.vault); } catch { return []; }
+    try { root = realpathSync(settings.vault); } catch { return []; }
+    try { session = await access.open(); } catch { return []; }
     const folders = settings.scope ? new Set(settings.scope.folders) : null;
     const rows = session.store.db.prepare(`SELECT d.relative_path, d.title, d.slug, d.placeholders_json, d.updated_ms FROM documents d
       JOIN sources s ON s.source_id = d.source_id WHERE d.deleted_at IS NULL AND s.root_realpath = ?`).all(root) as { relative_path: string; title: string; slug: string; placeholders_json: string; updated_ms: number }[];
@@ -132,7 +134,8 @@ export function unopenedFromIndex(access: StoreAccess, env: NodeJS.ProcessEnv): 
       if (!/\.md$/i.test(r.relative_path) || parts.some(p => p.startsWith('.') || p === 'node_modules')) continue;
       const folder = parts.slice(0, -1).join('/');
       if (folders ? !folders.has(folder) : parts.length > LIST_DEPTH) continue;
-      const marks = JSON.parse(r.placeholders_json) as string[];
+      let marks: string[] = [];
+      try { const parsed: unknown = JSON.parse(r.placeholders_json ?? '[]'); if (Array.isArray(parsed)) marks = parsed.filter((m): m is string => typeof m === 'string'); } catch { /* an unreadable list counts as none */ }
       out.push({ slug: r.slug, title: r.title, folder, placeholders: marks.length ? findPlaceholders(marks.join('\n'), settings.author) : [], updatedMs: Number(r.updated_ms) });
     }
     return out;

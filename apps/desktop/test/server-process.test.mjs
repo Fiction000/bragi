@@ -34,6 +34,21 @@ ${listening('port')}`);
   } finally { child.kill(); await fake.done(); }
 });
 
+// A burst (the first list of thousands of files) grows V8's young generation, and an idle server never gives it back:
+// a small one keeps the server's idle memory near what it holds.
+test('starts the server with a small young generation', async () => {
+  const fake = await fakeServer(`import { writeFileSync } from 'node:fs';
+writeFileSync(process.env.SEEN, JSON.stringify({ execArgv: process.execArgv }));
+${listening('process.argv[process.argv.indexOf(\'--port\') + 1]')}`);
+  const seen = path.join(fake.dir, 'seen.json');
+  const forkWithArgv = (entry, args, options) => fork(entry, args, { env: options.env, execArgv: options.execArgv, silent: true });
+  const { child } = await startServer({ fork: forkWithArgv, entry: fake.entry, configFile: 'c', token: 't', baseEnv: { ...process.env, SEEN: seen } });
+  try {
+    const { execArgv } = JSON.parse(await readFile(seen, 'utf8'));
+    assert.ok(execArgv.includes('--max-semi-space-size=4'), JSON.stringify(execArgv));
+  } finally { child.kill(); await fake.done(); }
+});
+
 test('falls back to port 0 when the fixed port is busy, even if the server stays alive after reporting it, and reads the port it reports', async () => {
   const fake = await fakeServer(`const port = process.argv[process.argv.indexOf('--port') + 1];
 if (port === '43170') { process.stderr.write('listen EADDRINUSE: address already in use 127.0.0.1:43170\\n'); setInterval(() => {}, 1000); }

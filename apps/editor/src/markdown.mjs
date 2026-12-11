@@ -76,13 +76,7 @@ export function blockMarkdown(manager, node) {
 // The top-level blocks of a file as the changed-block mark compares them, or null for a file the schema cannot hold
 // (it opens read-only, and nothing in it is marked).
 export function sourceBlocks(manager, schema, source) {
-  try {
-    const doc = schema.nodeFromJSON(manager.parse(source));
-    doc.check();
-    return serializeBlocks(manager, doc.toJSON()).blocks;
-  } catch {
-    return null;
-  }
+  return readSource(manager, schema, source).blocks;
 }
 
 // Writes text with only the backslashes it needs; text a paragraph could not be read back from plainly is `strict`.
@@ -185,12 +179,20 @@ export function createMarkdownManager(extensions) {
 // A file is editable only when what the editor would write back for it is the text it already holds, from a
 // document the schema accepts as it is (the editor would otherwise rearrange it on load).
 export function isEditableMarkdown(manager, schema, source) {
+  return readSource(manager, schema, source).editable;
+}
+
+// One reading of a file for opening it: the document to show (null when the schema cannot hold it), its top-level
+// blocks as the changed-block mark compares them, and whether it is editable.
+export function readSource(manager, schema, source) {
   try {
-    const doc = schema.nodeFromJSON(manager.parse(source));
-    doc.check();
-    return norm(serializeMarkdown(manager, doc.toJSON())) === norm(source);
+    const node = schema.nodeFromJSON(manager.parse(source));
+    node.check();
+    const doc = node.toJSON();
+    const { blocks, markdown } = serializeBlocks(manager, doc);
+    return { doc, blocks, editable: norm(markdown) === norm(source) };
   } catch {
-    return false;
+    return { doc: null, blocks: null, editable: false };
   }
 }
 

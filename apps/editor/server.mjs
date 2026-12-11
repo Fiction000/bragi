@@ -995,17 +995,22 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const runIndexes = new Map();
   const reconciledRuns = new Set();
   // Each bridge stops its SyncEngine (watcher and running step) before its store closes; close() waits for all of them.
-  let bridgesClosed = Promise.resolve();
+  let bridgesClosed = Promise.resolve(), closingNow = 0;
   const closeStoreBridges = () => {
     for (const index of runIndexes.values()) index.close();
     runIndexes.clear();
     const closing = [...storeBridges.values()].map(bridge => bridge.close());
     storeBridges.clear();
     reconciledRuns.clear();
-    bridgesClosed = Promise.all([bridgesClosed, ...closing]).then(() => {});
-    return bridgesClosed;
+    const all = Promise.all([bridgesClosed, ...closing]).then(() => {});
+    closingNow++;
+    void all.finally(() => { closingNow--; });
+    bridgesClosed = all;
+    return all;
   };
-  const bridgeForCurrent = () => {
+  // No store opens while one is closing: every way in waits here, and opens in the same turn the wait ends.
+  const settled = async () => { while (closingNow) await bridgesClosed; };
+  const bridgeNow = () => {
     if (!effectiveStoreDir) return null;
     const bridgeRoot = plainRoot ?? draftsRoot ?? runDir;
     if (!bridgeRoot) return null;
@@ -1024,12 +1029,12 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     return bridge;
   };
   // The plain workspace's index-backed list, or null (no store: the eager copy and the file signature, as before).
-  const runIndexForCurrent = () => {
+  const indexNow = () => {
     if (!effectiveStoreDir || !plainRoot || !draftsRoot) return null;
     let index = runIndexes.get(plainRoot);
     if (!index) {
       try {
-        const bridge = bridgeForCurrent();
+        const bridge = bridgeNow();
         if (!bridge) return null;
         index = createRunIndex({ bridge, root: plainRoot, draftsRoot });
       } catch (error) {
@@ -1040,12 +1045,14 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     }
     return index;
   };
+  const bridgeForCurrent = async () => { await settled(); return bridgeNow(); };
+  const runIndexForCurrent = async () => { await settled(); return indexNow(); };
   // Before setup saves a place: the eager copy, or (with an index) only proof that the range can be listed.
   const prepareRoot = (root, range) => (effectiveStoreDir ? listScoped(root, range) : syncWorkspace(root, range));
-  const reviewOptions = (runDir) => ({
+  const reviewOptions = async (runDir) => ({
     plainRoot, draftsRoot, scope, git, activity: activityLog,
     bridgeRoot: plainRoot ?? draftsRoot ?? runDir,
-    storeBridge: bridgeForCurrent(),
+    storeBridge: await bridgeForCurrent(),
     reconciledRuns,
     invalidateRun: () => keyed.delete(runDir),
     github: githubMode(),
@@ -1125,7 +1132,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     // Until the startup copy is done, a run may be missing, or still hold what the last session copied.
     if (startupSync) await startupSync;
     // Outside edits reach an opened run on the next list read (follow()), as the eager copy did: never mid-session here.
-    const index = runIndexForCurrent();
+    const index = await runIndexForCurrent();
     let found = await findEditorRun(draftsRoot, relPath);
     // A file nobody opened yet has no run: its first version is made now, from the file as it is.
     const unopened = !found && index && /^([a-z0-9][a-z0-9-]*)\/v1$/.exec(relPath);
@@ -1150,22 +1157,19 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   // The one way the server moves to another place, whether it was chosen anew or picked from the recent ones.
   // From here on every read is of the new place: the lists, the ledger, the examples and each article.
   const moveTo = async done => {
-    const closing = closeStoreBridges();
+    void closeStoreBridges();
     plainRoot = done.root; scope = done.scope; git = done.git;
     draftsRoot = path.join(done.root, done.settings.drafts);
     ledgerDir = path.join(done.root, done.settings.ledger);
     proposalsDir = path.join(done.root, done.settings.proposals);
     keyed.clear();
     missingFolder = null;
-    // The old SyncEngine and Store are shut before one opens again: going back to the same place reuses its files.
-    await closing;
-    runIndexForCurrent();
+    // Opens only once the old SyncEngine and Store are shut (settled()): going back to the same place reuses its files.
+    await runIndexForCurrent();
   };
   const server = http.createServer(async (req, res) => {
     // After close(), each answer ends its connection: a list asking every second would otherwise keep the server open.
     if (!server.listening) res.shouldKeepAlive = false;
-    // A place being left is shut before any request may open its store again.
-    await bridgesClosed;
     const actualPort = server.address()?.port ?? port;
     const host = req.headers.host;
     const isPublic = Boolean(publicHost) && host === publicHost;
@@ -1251,7 +1255,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           proposalsDir = path.join(done.root, done.settings.proposals);
           await prepareRoot(plainRoot, scope);
           dashboard = true;
-          runIndexForCurrent();
+          await runIndexForCurrent();
           missingFolder = null; settingsReset = false;
           activityLog?.record('setup_done', { kind: done.scope?.kind ?? 'folder', agent: done.settings.agent, sample: Boolean(done.sample) });
           return response(res, 200, { folder: done.root, sample: done.sample, scope: done.scope });
@@ -1323,7 +1327,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       }
       if (req.method === 'GET' && rawPath === '/api/dashboard') {
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });
-        const index = plainRoot ? runIndexForCurrent() : null;
+        const index = plainRoot ? await runIndexForCurrent() : null;
         if (index) {
           // The list itself is the index's; only whether the folder is still there is asked of the disk.
           if (await leftForSetup(res)) return;
@@ -1355,24 +1359,27 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       // What an open plain list asks every second: has any file been added, removed or written since it was read?
       if (req.method === 'GET' && rawPath === '/api/dashboard/signature') {
         if (!dashboard || !plainRoot) return response(res, 404, { error: 'Not found' });
-        const index = runIndexForCurrent();
+        const index = await runIndexForCurrent();
         // One stat: a folder that went away sends an open list back to the notice, as the file scan did by failing.
         if (index && await leftForSetup(res)) return;
         return response(res, 200, { signature: index ? index.signature() : await workspaceSignature(plainRoot, scope) });
       }
       // Search over the plain range from the index: trigram FTS5 from three characters, title, folder and slug below that.
       if (req.method === 'GET' && rawPath === '/api/search') {
-        const index = dashboard && plainRoot ? runIndexForCurrent() : null;
+        const index = dashboard && plainRoot ? await runIndexForCurrent() : null;
         if (!index) return response(res, 404, { error: 'Not found' });
         const query = url.searchParams.get('q') ?? '', folder = url.searchParams.get('folder'), queue = url.searchParams.get('queue');
         const limit = Math.min(Math.max(Number.parseInt(url.searchParams.get('limit') ?? '50', 10) || 50, 1), 1000);
-        await index.ready();
-        const { slugs } = await index.listing(scope);
+        // The place may have been left (or the server closed) while this waited: its store is gone, so say so.
+        const gone = () => response(res, 503, { error: 'The writing folder is changing' });
+        let slugs;
+        try { await index.ready(); ({ slugs } = await index.listing(scope)); } catch (error) { if (!index.bridge.store()) return gone(); throw error; }
+        const store = index.bridge.store();
         // Folder and queue are asked of SQL; the range is kept here, a page at a time, so matches out of range never
         // crowd out the ones in it.
         const hits = [];
         for (let offset = 0; hits.length < limit; offset += 1000) {
-          const page = searchIndex(index.bridge.store(), { query, source_id: index.bridge.sourceId(), limit: 1000, offset, ...(folder !== null && { folder }), ...(queue !== null && { queue }) });
+          const page = searchIndex(store, { query, source_id: index.bridge.sourceId(), limit: 1000, offset, ...(folder !== null && { folder }), ...(queue !== null && { queue }) });
           for (const row of page) { const slug = slugFor(row.relative_path); if (slugs.has(slug) && hits.length < limit) hits.push({ ...row, slug }); }
           if (page.length < 1000) break;
         }
@@ -1383,7 +1390,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!dashboard || req.method !== 'POST') return response(res, 404, { error: 'Not found' });
         const body = await readBody(req);
         if (typeof body?.slug !== 'string' || typeof body?.archived !== 'boolean') return response(res, 400, { error: 'Expected { slug, archived }' });
-        if (plainRoot) await runIndexForCurrent()?.ensure(body.slug, scope);
+        if (plainRoot) await (await runIndexForCurrent())?.ensure(body.slug, scope);
         await setArchived(draftsRoot, body.slug, body.archived, { indexFile: draftsIndex });
         return response(res, 200, { slug: body.slug, archived: body.archived });
       }
@@ -1392,7 +1399,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!dashboard || !plainRoot) return response(res, 404, { error: 'Not found' });
         if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
         const body = await readBody(req);
-        const index = runIndexForCurrent(), lazy = Boolean(index);
+        const index = await runIndexForCurrent(), lazy = Boolean(index);
         try {
           if (index && rawPath !== '/api/drafts/create') await index.ensure(body?.slug, scope);
           const result = rawPath === '/api/drafts/create'
@@ -1504,11 +1511,11 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!found) return response(res, 404, { error: 'Unknown run' });
         const rest = keyedMatch[2] ?? '/';
         if (req.method === 'GET' && !rest.startsWith('/api/')) return rest === '/' ? await serveStatic(req, res, '/') : response(res, 404, { error: 'Not found' });
-        const handled = await runTracked(found.dir, req.method, rest, res, () => handleRun({ req, res, url, apiPath: rest, runDir: found.dir, targets: found.targets, runId: found.runId, workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(found.dir) }));
+        const handled = await runTracked(found.dir, req.method, rest, res, async () => handleRun({ req, res, url, apiPath: rest, runDir: found.dir, targets: found.targets, runId: found.runId, workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: await reviewOptions(found.dir) }));
         return handled === false ? response(res, 404, { error: 'Not found' }) : handled;
       }
       if (runDir) {
-        const handled = await runTracked(runDir, req.method, rawPath, res, () => handleRun({ req, res, url, apiPath: rawPath, runDir, targets, runId: path.basename(runDir), workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: reviewOptions(runDir) }));
+        const handled = await runTracked(runDir, req.method, rawPath, res, async () => handleRun({ req, res, url, apiPath: rawPath, runDir, targets, runId: path.basename(runDir), workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: await reviewOptions(runDir) }));
         if (handled !== false) return handled;
       } else if (rawPath.startsWith('/api/')) return response(res, 404, { error: 'Not found' });
       if (req.method === 'GET') return await serveStatic(req, res, url.pathname);
@@ -1527,7 +1534,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const startupCopy = startupSync, closeServer = server.close.bind(server);
   server.close = done => { closeServer(error => { void Promise.resolve(startupCopy).then(() => closeStoreBridges()).then(() => done?.(error)); }); return server; };
   // The index opens now (it answers from what it holds) and its first reconcile starts behind the listening server.
-  runIndexForCurrent();
+  await runIndexForCurrent();
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   return server;
 }

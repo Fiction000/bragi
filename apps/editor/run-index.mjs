@@ -48,8 +48,8 @@ export function createRunIndex({ bridge, root, draftsRoot, list = listScoped }) 
       changed.clear();
       for (const rel of bridge.pathsOf(ids)) {
         if (!(await hasRun(path.join(runsDir, slugFor(rel))))) continue;
-        await materialize(root, rel).catch(() => {});
-        revision++;
+        // Only a pass that wrote a version moves the revision (a run equal to its file, as after a save, stays put).
+        if (await materialize(root, rel).catch(() => false)) revision++;
       }
     }
   }
@@ -85,7 +85,8 @@ export function createRunIndex({ bridge, root, draftsRoot, list = listScoped }) 
       if (await hasRun(path.join(runsDir, slug))) return true;
       const rel = await this.relForSlug(slug, scope);
       if (!rel) return false;
-      await materialize(root, rel);
+      // The cached list may still hold a file removed a moment ago: that is not found, not an error.
+      try { await materialize(root, rel); } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
       revision++;
       return hasRun(path.join(runsDir, slug));
     },

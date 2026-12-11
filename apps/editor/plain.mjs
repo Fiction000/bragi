@@ -71,23 +71,26 @@ async function createVersion(articleDir, n, relPath, bytes) {
 async function syncFile(root, relPath) {
   const file = path.join(root, relPath);
   const stat = await fs.stat(file);
-  if (stat.size > MAX_BYTES) return;
+  if (stat.size > MAX_BYTES) return false;
   const bytes = await fs.readFile(file);
   const articleDir = path.join(root, RUNS_DIR, slugFor(relPath));
   const list = await versions(articleDir);
-  if (list.length === 0) return void await createVersion(articleDir, 1, relPath, bytes);
+  if (list.length === 0) { await createVersion(articleDir, 1, relPath, bytes); return true; }
   const latest = list.at(-1), runDir = path.join(articleDir, `v${latest}`);
   const target = await readRun(runDir);
   const sha = sha256(bytes);
-  if (!target) return void await createVersion(articleDir, latest + 1, relPath, bytes);
+  if (!target) { await createVersion(articleDir, latest + 1, relPath, bytes); return true; }
   // Finished first: a file put back to the text the version started from is still a change from the finished text.
   const finished = await readFinished(runDir);
   if (finished) {
-    if (sha !== finished.finalSha256) await createVersion(articleDir, latest + 1, relPath, bytes);
-    return;
+    if (sha === finished.finalSha256) return false;
+    await createVersion(articleDir, latest + 1, relPath, bytes);
+    return true;
   }
-  if (sha === target.originSha256) return;
-  if (!(await exists(path.join(runDir, '05_final', 'editor', TARGET_ID, 'nat-final.md')))) await createVersion(articleDir, latest, relPath, bytes);
+  if (sha === target.originSha256) return false;
+  if (await exists(path.join(runDir, '05_final', 'editor', TARGET_ID, 'nat-final.md'))) return false;
+  await createVersion(articleDir, latest, relPath, bytes);
+  return true;
 }
 
 // Syncing, saving a plain draft and reopening all go through one queue, so a sync never refreshes a snapshot between a

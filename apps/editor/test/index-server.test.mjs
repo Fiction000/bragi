@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, unlink, utimes, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createStaleWhileRevalidate, setArchived } from '@wle/core';
@@ -227,20 +228,28 @@ test('the list is read afresh: a GitHub answer that lands later, and a run writt
   } finally { await app.close(); await w.done(); }
 });
 
-test('moving to another place and back waits for the old index to close before the same store opens again', async () => {
-  const a = await workspace({ 'a.md': '# A\n' }), b = await workspace({ 'b.md': '# B\n' });
-  const events = [], open = new Map();
-  let overlap = false;
-  // Each close takes a while, as a SyncEngine finishing a step does.
-  const storeBridgeFactory = options => {
+/** Store bridges whose close takes a while (as a SyncEngine finishing a step does), counting how many are open per place. */
+function slowBridges() {
+  const events = [], open = new Map(), made = [];
+  const t = { events, made, overlap: false };
+  t.factory = options => {
     const bridge = createStoreBridge(options), name = path.basename(path.dirname(options.vaultRoot));
     open.set(name, (open.get(name) ?? 0) + 1);
-    if (open.get(name) > 1) overlap = true;
+    if (open.get(name) > 1) t.overlap = true;
     events.push(`open ${name}`);
-    return { ...bridge, close: () => new Promise(r => setTimeout(r, 150)).then(() => bridge.close()).then(() => { open.set(name, open.get(name) - 1); events.push(`closed ${name}`); }) };
+    const slow = { ...bridge, close: () => new Promise(r => setTimeout(r, 150)).then(() => bridge.close()).then(() => { open.set(name, open.get(name) - 1); events.push(`closed ${name}`); }) };
+    made.push(slow);
+    return slow;
   };
-  const place = root => ({ root, scope: null, git: null, settings: { drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals' }, sample: null });
-  const app = await serve(a.root, a.storeDir, { storeBridgeFactory, setup: { configFile: path.join(a.tmp, 'bragi.config.json'), home: a.tmp, applyLocation: async ({ folder }) => place(folder) } });
+  return t;
+}
+const place = root => ({ root, scope: null, git: null, settings: { drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals' }, sample: null });
+const movable = (w, extra) => serve(w.root, w.storeDir, { setup: { configFile: path.join(w.tmp, 'bragi.config.json'), home: w.tmp, applyLocation: async ({ folder }) => place(folder) }, ...extra });
+
+test('moving to another place and back waits for the old index to close before the same store opens again', async () => {
+  const a = await workspace({ 'a.md': '# A\n' }), b = await workspace({ 'b.md': '# B\n' });
+  const t = slowBridges();
+  const app = await movable(a, { storeBridgeFactory: t.factory });
   try {
     await app.get('/api/dashboard');
     assert.equal((await app.send('/api/setup/location', 'POST', { folder: b.root })).status, 200);
@@ -251,8 +260,58 @@ test('moving to another place and back waits for the old index to close before t
     await new Promise(r => setTimeout(r, 40));
     assert.equal((await app.get('/api/dashboard')).drafts[0].file, 'a.md');
     assert.equal((await again).status, 200);
-    assert.equal(overlap, false, events.join(', '));
+    assert.equal(t.overlap, false, t.events.join(', '));
   } finally { await app.close(); await a.done(); await b.done(); }
+});
+
+test('a write whose body is still arriving when the place starts to close opens no store until the close is done', async () => {
+  const a = await workspace({ 'a.md': '# A\n' });
+  const t = slowBridges();
+  const app = await movable(a, { storeBridgeFactory: t.factory });
+  try {
+    await app.get('/api/dashboard');
+    const { port } = app.server.address();
+    // A create whose body is sent only after the move has begun closing the index.
+    const body = JSON.stringify({ title: 'Late one' });
+    let answered;
+    const created = new Promise(resolve => { answered = resolve; });
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/drafts/create', headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${port}`, 'content-length': Buffer.byteLength(body) } }, res => { res.resume(); res.on('end', () => answered(res.statusCode)); });
+    req.flushHeaders();
+    await new Promise(r => setTimeout(r, 30));
+    const moved = app.send('/api/setup/location', 'POST', { folder: a.root });
+    await new Promise(r => setTimeout(r, 30));
+    req.end(body);
+    assert.equal(await created, 201);
+    assert.equal((await moved).status, 200);
+    assert.equal(t.overlap, false, t.events.join(', '));
+  } finally { await app.close(); await a.done(); }
+});
+
+test('a search whose index closes while it waits answers 503, not a 500 from a closed store', async () => {
+  const a = await workspace({ 'a.md': '# A needle\n' });
+  let release;
+  const held = new Promise(r => { release = r; });
+  const t = slowBridges();
+  // The first index of this place waits for its engine, which the test holds.
+  const factory = options => { const bridge = t.factory(options); return { ...bridge, syncEngine: () => { const e = bridge.syncEngine(); return e && Object.assign(Object.create(e), { ready: held }); } }; };
+  const app = await serve(a.root, a.storeDir, { storeBridgeFactory: factory });
+  try {
+    const searching = app.api('/api/search?q=needle');
+    await new Promise(r => setTimeout(r, 30));
+    await t.made[0].close();
+    release();
+    assert.equal((await searching).status, 503);
+  } finally { await app.close(); await a.done(); }
+});
+
+test('two closes of one bridge are one close', async () => {
+  const v = await workspace({ 'x.md': '# X\n' });
+  const bridge = createStoreBridge({ vaultRoot: v.root, storeDir: v.storeDir });
+  await bridge.syncEngine().ready;
+  const first = bridge.close(), second = bridge.close();
+  assert.equal(second, first);
+  await first;
+  await v.done();
 });
 
 test('search waits for a first index, and a narrow folder or range is not crowded out by a thousand other matches', async () => {

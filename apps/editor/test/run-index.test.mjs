@@ -46,10 +46,11 @@ test('a listing still in flight when a file is added does not become the cached 
 });
 
 test('two lists at once after an outside edit both wait for the opened run to be brought up to date', async () => {
-  const root = await folder({ 'a.md': '# A\n' });
+  const root = await folder({ 'a.md': '# A\n', 'b.md': '# B\n' });
   try {
     const s = standIn(root);
     await materialize(root, 'a.md');
+    await materialize(root, 'b.md');
     const index = createRunIndex({ bridge: s.bridge, root, draftsRoot: s.draftsRoot });
     await writeFile(path.join(root, 'a.md'), '# A edited\n');
     s.emit(['a.md']);
@@ -61,13 +62,36 @@ test('two lists at once after an outside edit both wait for the opened run to be
     const second = index.follow().then(() => { secondDone = true; });
     await turns();
     assert.equal(secondDone, false, 'the second caller waits for the pass already running');
-    // A second edit while the first pass is held is followed by the same pass.
-    await writeFile(path.join(root, 'a.md'), '# A edited twice\n');
-    s.emit(['a.md']);
+    // Another file changes while the first pass is held: the same pass follows it too.
+    await writeFile(path.join(root, 'b.md'), '# B edited\n');
+    s.emit(['b.md']);
     release();
     await second;
     assert.match(index.signature(), /\.2$/, 'and sees both revisions');
     await first;
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('an index change that leaves an opened run as it was does not move the revision', async () => {
+  const root = await folder({ 'a.md': '# A\n' });
+  try {
+    const s = standIn(root);
+    await materialize(root, 'a.md');
+    const index = createRunIndex({ bridge: s.bridge, root, draftsRoot: s.draftsRoot });
+    s.emit(['a.md']);
+    await index.follow();
+    assert.match(index.signature(), /\.0$/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('opening a file the cached list still has but that was just deleted is not found, not an error', async () => {
+  const root = await folder({ 'a.md': '# A\n', 'gone.md': '# Gone\n' });
+  try {
+    const s = standIn(root);
+    const index = createRunIndex({ bridge: s.bridge, root, draftsRoot: s.draftsRoot });
+    const slug = [...(await index.listing(null)).slugs].find(([, rel]) => rel === 'gone.md')[0];
+    await rm(path.join(root, 'gone.md'));
+    assert.equal(await index.ensure(slug, null), false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

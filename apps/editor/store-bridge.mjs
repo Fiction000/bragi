@@ -92,6 +92,8 @@ export function createStoreBridge({
   let store = null;
   let engine = null;
   let closed = false;
+  // One close for every caller: a second close() waits for the first instead of answering before it is done.
+  let closing = null;
   let rootReal = null;
   let sourceId = null;
   let workspaceKey = null;
@@ -347,11 +349,12 @@ export function createStoreBridge({
 
     /** Stops the SyncEngine (its watcher and running step) before the store it writes to is closed. */
     close() {
+      if (closing) return closing;
       closed = true;
       const s = store, e = engine;
       store = null; engine = null;
-      if (!e) { s?.close(); return Promise.resolve(); }
-      return e.close().catch(() => {}).finally(() => s?.close());
+      closing = e ? e.close().catch(() => {}).finally(() => s?.close()) : Promise.resolve(s?.close());
+      return closing;
     },
   };
 }

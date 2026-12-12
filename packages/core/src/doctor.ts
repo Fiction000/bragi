@@ -172,7 +172,35 @@ async function pingMcpServer(
     } catch {
       // ignore
     }
-    await exited;
+    let settled = false;
+    void exited.then(() => {
+      settled = true;
+    });
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      exited,
+      new Promise<void>((resolve) => {
+        killTimer = setTimeout(resolve, 1_500);
+        killTimer.unref?.();
+      }),
+    ]);
+    if (killTimer) clearTimeout(killTimer);
+    if (!settled) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      let hardTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        exited,
+        new Promise<void>((resolve) => {
+          hardTimer = setTimeout(resolve, 500);
+          hardTimer.unref?.();
+        }),
+      ]);
+      if (hardTimer) clearTimeout(hardTimer);
+    }
   }
 }
 
@@ -354,13 +382,33 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   }
 
   // 4. mcp_server
-  const launch = opts.launch ?? cliMcpLaunch({ configPath: opts.configPath, editorUrl: opts.editorUrl, env: effectiveEnv, platform });
+  const safeLaunchEnv = editorUrlError ? { ...effectiveEnv, BRAGI_EDITOR_URL: undefined } : effectiveEnv;
+  const safeEditorUrlArg = editorUrlError ? undefined : opts.editorUrl;
+  let launch: LaunchSpec;
+  let launchError: string | null = null;
+  if (opts.launch) {
+    launch = opts.launch;
+  } else {
+    try {
+      launch = cliMcpLaunch({ configPath: opts.configPath, editorUrl: safeEditorUrlArg, env: safeLaunchEnv, platform });
+    } catch (e) {
+      launchError = (e as Error).message;
+      launch = { command: process.execPath, args: [], env: {}, blocked: 'noServer' };
+    }
+  }
   if (opts.noMcpPing) {
     checks.push({
       id: 'mcp_server',
       status: 'skip',
       summary: 'Skipped (--no-mcp-ping)',
       fix: null,
+    });
+  } else if (launchError) {
+    checks.push({
+      id: 'mcp_server',
+      status: 'fail',
+      summary: `MCP server launch failed: ${launchError}`,
+      fix: 'Verify Bragi configuration and --editor-url / BRAGI_EDITOR_URL',
     });
   } else if (launch.blocked) {
     checks.push({
@@ -420,9 +468,9 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   const inspected = await inspectConnectClients({
     clients: opts.clients,
     configPath: opts.configPath,
-    editorUrl: opts.editorUrl,
+    editorUrl: safeEditorUrlArg,
     home,
-    env: effectiveEnv,
+    env: safeLaunchEnv,
     platform,
     systemDirs: opts.systemDirs,
     checkSystemApps: opts.checkSystemApps,
@@ -531,19 +579,26 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   }
 
   // 7. editor_http
-  if (opts.noHttp) {
+  const cancelBody = async (res: Response) => {
+    try {
+      await res.body?.cancel();
+    } catch {
+      // ignore
+    }
+  };
+  if (editorUrlError || !editorUrl) {
+    checks.push({
+      id: 'editor_http',
+      status: 'fail',
+      summary: editorUrlError ?? 'Invalid editor URL',
+      fix: 'Pass a valid --editor-url (https://... or http://127.0.0.1:<port>) or fix BRAGI_EDITOR_URL',
+    });
+  } else if (opts.noHttp) {
     checks.push({
       id: 'editor_http',
       status: 'skip',
       summary: 'Skipped (--no-http)',
       fix: null,
-    });
-  } else if (!editorUrl) {
-    checks.push({
-      id: 'editor_http',
-      status: 'fail',
-      summary: editorUrlError ?? 'Invalid editor URL',
-      fix: 'Pass a valid --editor-url (https://... or http://127.0.0.1:<port>)',
     });
   } else {
     const httpTimeout = Math.min(timeoutMs, 2_000);
@@ -551,6 +606,7 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
       const modeRes = await fetchImpl(`${editorUrl}/api/mode`, { signal: AbortSignal.timeout(httpTimeout) });
       const dashRes = await fetchImpl(`${editorUrl}/api/dashboard`, { signal: AbortSignal.timeout(httpTimeout) });
       if (modeRes.status === 403 || dashRes.status === 403) {
+        await Promise.all([cancelBody(modeRes), cancelBody(dashRes)]);
         checks.push({
           id: 'editor_http',
           status: 'warn',
@@ -559,16 +615,33 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
           fix: 'Desktop cookie or Cloudflare Access auth is active; open in the browser/app to verify',
         });
       } else if (modeRes.status === 200 && dashRes.status === 200) {
-        await modeRes.json();
-        await dashRes.json();
-        checks.push({
-          id: 'editor_http',
-          status: 'pass',
-          summary: `${editorUrl}/api/dashboard -> 200`,
-          detail: { modeStatus: modeRes.status, dashboardStatus: dashRes.status },
-          fix: null,
-        });
+        let jsonOk = true;
+        try {
+          await modeRes.json();
+          await dashRes.json();
+        } catch {
+          jsonOk = false;
+          await Promise.all([cancelBody(modeRes), cancelBody(dashRes)]);
+        }
+        if (!jsonOk) {
+          checks.push({
+            id: 'editor_http',
+            status: 'fail',
+            summary: `${editorUrl} returned invalid JSON response`,
+            detail: { modeStatus: modeRes.status, dashboardStatus: dashRes.status, reason: 'invalid_json' },
+            fix: 'Verify the URL points to a running Bragi editor server (not an HTML proxy or login page)',
+          });
+        } else {
+          checks.push({
+            id: 'editor_http',
+            status: 'pass',
+            summary: `${editorUrl}/api/dashboard -> 200`,
+            detail: { modeStatus: modeRes.status, dashboardStatus: dashRes.status },
+            fix: null,
+          });
+        }
       } else {
+        await Promise.all([cancelBody(modeRes), cancelBody(dashRes)]);
         checks.push({
           id: 'editor_http',
           status: 'fail',

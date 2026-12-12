@@ -50,14 +50,21 @@ export function registerSubmitTool(server: McpServer, options: ServiceOptions): 
     description: 'Submit an inline Markdown draft (and optional copy-review report) into Bragi and return a clickable editor URL. Refuses by default when the active run holds uncommitted human edits (UNCOMMITTED_EDITS_EXIST) so nothing is overwritten. Never writes the ledger or finishes a draft.',
     inputSchema: {
       slug: SLUG.describe('article slug, e.g. my-post-20261212'),
-      content: str.min(1).max(MAX_SUBMIT_CONTENT_BYTES).describe('inline UTF-8 Markdown content (max 2 MiB; file paths are not accepted)'),
+      content: str
+        .min(1)
+        .max(MAX_SUBMIT_CONTENT_BYTES)
+        .refine((s) => Buffer.byteLength(s, 'utf8') <= MAX_SUBMIT_CONTENT_BYTES, `content exceeds ${MAX_SUBMIT_CONTENT_BYTES} UTF-8 bytes`)
+        .describe('inline UTF-8 Markdown content (max 2 MiB; file paths are not accepted)'),
       title: str.min(1).max(200).optional().describe('article title; inferred from frontmatter/H1/slug when omitted'),
       medium: str.trim().min(1).max(80).optional().describe('channel / medium name, e.g. newsletter, blog, zenn, x'),
       channel: str.trim().min(1).max(80).optional().describe('alias of medium'),
       target_id: TARGET_ID.default('main').describe('editor target id (default: main)'),
       version: str.min(1).max(64).refine((v) => !/[\r\n]/.test(v), 'single line only').optional().describe('version label shown in the editor (default: v<N>)'),
       review_report: z.object({
-        markdown: str.min(1).max(MAX_REVIEW_REPORT_BYTES),
+        markdown: str
+          .min(1)
+          .max(MAX_REVIEW_REPORT_BYTES)
+          .refine((s) => Buffer.byteLength(s, 'utf8') <= MAX_REVIEW_REPORT_BYTES, `review_report.markdown exceeds ${MAX_REVIEW_REPORT_BYTES} UTF-8 bytes`),
         filename: str.max(120).optional(),
       }).strict().optional().describe('optional inline copy-review report Markdown linked to this article'),
       article: z.object({

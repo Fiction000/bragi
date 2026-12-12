@@ -175,9 +175,12 @@ function assertValidSlug(slug: string): void {
 }
 
 function normalizeReviewFilename(raw: string | undefined, runName: string): string {
-  if (raw === undefined || raw.trim() === '') return `copy-review-report-${runName}.md`;
+  const MAX_LEN = 120;
+  const EXT = '.md';
+  const PREFIX = 'copy-review-report-';
+  if (raw === undefined || raw.trim() === '') return `${PREFIX}${runName}${EXT}`;
   const trimmed = raw.trim();
-  if (trimmed.length > 120 || trimmed.includes('\0') || /[/\\]/.test(trimmed) || trimmed.includes('..') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+  if (trimmed.length > MAX_LEN || trimmed.includes('\0') || /[/\\]/.test(trimmed) || trimmed.includes('..') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
     schemaInvalid('review_report.filename', 'must be a plain filename without path separators or control characters');
   }
   let sanitized = trimmed
@@ -187,14 +190,20 @@ function normalizeReviewFilename(raw: string | undefined, runName: string): stri
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '');
   if (!sanitized) sanitized = runName;
-  if (!/\.md$/i.test(sanitized)) sanitized = `${sanitized}.md`;
+  if (!/\.md$/i.test(sanitized)) sanitized = `${sanitized}${EXT}`;
   if (!isCopyReviewReport(sanitized)) {
-    sanitized = `copy-review-report-${sanitized.replace(/\.md$/i, '')}.md`;
+    const rawStem = sanitized.replace(/\.md$/i, '');
+    const maxStem = MAX_LEN - PREFIX.length - EXT.length;
+    const clippedStem = rawStem.slice(0, maxStem).replace(/-+$/, '') || runName;
+    sanitized = `${PREFIX}${clippedStem}${EXT}`;
+  } else if (sanitized.length > MAX_LEN) {
+    const clippedStem = sanitized.replace(/\.md$/i, '').slice(0, MAX_LEN - EXT.length).replace(/-+$/, '');
+    sanitized = `${clippedStem}${EXT}`;
   }
   if (!isCopyReviewReport(sanitized)) {
-    return `copy-review-report-${runName}.md`;
+    return `${PREFIX}${runName}${EXT}`;
   }
-  return sanitized.slice(0, 120);
+  return sanitized;
 }
 
 /** Walks `segments` under `realRoot`, allowing dot-prefixed internal Bragi dirs, while forbidding any symlink or escape. */
@@ -253,16 +262,56 @@ async function atomicWriteFile(file: string, data: Uint8Array | string, mode = 0
   await fsyncDir(path.dirname(file));
 }
 
+async function isLockFileStale(file: string, info: { mtimeMs: number }): Promise<boolean> {
+  let stale = Date.now() - info.mtimeMs > LOCK_STALE_MS;
+  try {
+    const pid = Number((await fs.readFile(file, 'utf8')).split(':')[0]);
+    if (Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, 0);
+        stale = false;
+      } catch (e) {
+        stale = (e as NodeJS.ErrnoException).code === 'ESRCH';
+      }
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') stale = Date.now() - info.mtimeMs > LOCK_STALE_MS;
+  }
+  return stale;
+}
+
+async function openRecoveryLock(recoveryFile: string): Promise<fs.FileHandle | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await fs.open(recoveryFile, 'wx', 0o600);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+    if (attempt === 1) return null;
+    let recInfo;
+    try {
+      recInfo = await fs.lstat(recoveryFile);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw e;
+    }
+    if (recInfo.isSymbolicLink()) throw new SourceError('SYMLINK_FORBIDDEN', 'Submit recovery lock is a symlink');
+    const ageExpired = Date.now() - recInfo.mtimeMs > LOCK_STALE_MS;
+    if (!ageExpired && !(await isLockFileStale(recoveryFile, recInfo))) return null;
+    try {
+      await fs.unlink(recoveryFile);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
+  }
+  return null;
+}
+
 async function removeStaleLock(file: string, observed: { dev: number; ino: number }): Promise<boolean> {
   const recoveryFile = `${file}.recovery`;
   const token = `${process.pid}:${randomBytes(6).toString('hex')}`;
-  let recovery;
-  try {
-    recovery = await fs.open(recoveryFile, 'wx', 0o600);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
-    throw e;
-  }
+  const recovery = await openRecoveryLock(recoveryFile);
+  if (!recovery) return false;
   try {
     await recovery.writeFile(token);
     let current;
@@ -273,21 +322,7 @@ async function removeStaleLock(file: string, observed: { dev: number; ino: numbe
       throw e;
     }
     if (current.isSymbolicLink() || current.dev !== observed.dev || current.ino !== observed.ino) return false;
-    let stale = Date.now() - current.mtimeMs > LOCK_STALE_MS;
-    try {
-      const pid = Number((await fs.readFile(file, 'utf8')).split(':')[0]);
-      if (Number.isInteger(pid) && pid > 0) {
-        try {
-          process.kill(pid, 0);
-          stale = false;
-        } catch (e) {
-          stale = (e as NodeJS.ErrnoException).code === 'ESRCH';
-        }
-      }
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') stale = Date.now() - current.mtimeMs > LOCK_STALE_MS;
-    }
-    if (!stale) return false;
+    if (!(await isLockFileStale(file, current))) return false;
     try {
       await fs.unlink(file);
     } catch (e) {
@@ -334,20 +369,7 @@ async function acquireSubmitLock(lockDir: string, name: string): Promise<() => P
       throw e;
     }
     if (info.isSymbolicLink()) throw new SourceError('SYMLINK_FORBIDDEN', 'Submit lock is a symlink');
-    let stale = Date.now() - info.mtimeMs > LOCK_STALE_MS;
-    try {
-      const pid = Number((await fs.readFile(file, 'utf8')).split(':')[0]);
-      if (Number.isInteger(pid) && pid > 0) {
-        try {
-          process.kill(pid, 0);
-          stale = false;
-        } catch (e) {
-          stale = (e as NodeJS.ErrnoException).code === 'ESRCH';
-        }
-      }
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') stale = Date.now() - info.mtimeMs > LOCK_STALE_MS;
-    }
+    const stale = await isLockFileStale(file, info);
     if (stale && (await removeStaleLock(file, info))) continue;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
@@ -943,17 +965,7 @@ async function submitPlain(vaultRootInput: string, scope: Scope | null, parsed: 
       if (latest > 0 && !latestFinished) {
         throw new BragiToolError('EXISTS', `Plain draft "${relFile}" has an unfinished version v${latest}; finish it first before replacing`);
       }
-      if (existingOriginBytes !== null) {
-        const backupsDir = await assertNoSymlinkChain(realVault, ['.bragi', 'backups']);
-        await fs.mkdir(backupsDir, { recursive: true });
-        const stamp = now.toISOString().replace(/[:.]/g, '-');
-        const backupFile = path.join(backupsDir, `${plainSlug}-v${latest}-${stamp}-${randomUUID().slice(0, 6)}.md`);
-        await atomicWriteFile(backupFile, existingOriginBytes, 0o644);
-      }
     }
-
-    await fs.mkdir(path.dirname(originFile), { recursive: true });
-    await atomicWriteFile(originFile, parsed.contentBytes, 0o644);
 
     const nextVersion = latest + 1;
     const runName = `v${nextVersion}`;
@@ -962,6 +974,10 @@ async function submitPlain(vaultRootInput: string, scope: Scope | null, parsed: 
     const stagingDir = path.join(runsBase, `.submit-${randomUUID()}.tmp`);
     const warnings: string[] = [];
 
+    let resultCore: Omit<SubmitDraftResult, 'created' | 'editor_url'>;
+    let editorPath: string;
+
+    // Stage and commit the run folder BEFORE touching originFile or backups so a staging/rename failure leaves originFile untouched.
     await fs.mkdir(stagingDir, { mode: 0o700 });
     try {
       await atomicWriteFile(path.join(stagingDir, 'source.md'), parsed.contentBytes, 0o644);
@@ -987,8 +1003,8 @@ async function submitPlain(vaultRootInput: string, scope: Scope | null, parsed: 
 
       const relPath = `${plainSlug}/${runName}`;
       const runKey = encodeRunKey(relPath);
-      const editorPath = `/r/${runKey}/`;
-      const resultCore: Omit<SubmitDraftResult, 'created' | 'editor_url'> = {
+      editorPath = `/r/${runKey}/`;
+      resultCore = {
         slug: plainSlug,
         title: parsed.title,
         medium: resolvedMedium,
@@ -1016,12 +1032,30 @@ async function submitPlain(vaultRootInput: string, scope: Scope | null, parsed: 
       if (process.platform !== 'win32') await fs.chmod(stagingDir, 0o755);
       await fs.rename(stagingDir, runDir);
       await fsyncDir(runsBase);
-
-      return { ...resultCore, created: true, editor_url: `${baseUrl}${editorPath}` };
     } catch (e) {
       await fs.rm(stagingDir, { recursive: true, force: true });
       throw e;
     }
+
+    // Write backup (if replacing) and originFile; roll back runDir if this step fails so retries stay idempotent.
+    let backupFile: string | null = null;
+    try {
+      if (originExists && existingOriginBytes !== null) {
+        const backupsDir = await assertNoSymlinkChain(realVault, ['.bragi', 'backups']);
+        await fs.mkdir(backupsDir, { recursive: true });
+        const stamp = now.toISOString().replace(/[:.]/g, '-');
+        backupFile = path.join(backupsDir, `${plainSlug}-v${latest}-${stamp}-${randomUUID().slice(0, 6)}.md`);
+        await atomicWriteFile(backupFile, existingOriginBytes, 0o644);
+      }
+      await fs.mkdir(path.dirname(originFile), { recursive: true });
+      await atomicWriteFile(originFile, parsed.contentBytes, 0o644);
+    } catch (e) {
+      await fs.rm(runDir, { recursive: true, force: true });
+      if (backupFile) await fs.rm(backupFile, { force: true });
+      throw e;
+    }
+
+    return { ...resultCore, created: true, editor_url: `${baseUrl}${editorPath}` };
   } finally {
     await release();
   }

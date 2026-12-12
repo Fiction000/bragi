@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { sha256Hex } from '@wle/store';
 import {
   BragiToolError,
   ConfigError,
@@ -376,5 +377,64 @@ test('12. plain workspace mode protects uncommitted edits, refuses overwrite by 
     const backups = await readdir(path.join(vault, '.bragi', 'backups'));
     assert.equal(backups.length, 1);
     assert.equal(await readFile(path.join(vault, '.bragi', 'backups', backups[0]), 'utf8'), '# Plain V1\n\nBody.\n');
+  });
+});
+
+test('13. plain mode regression: run rename failure does not leave orphan originFile and allows idempotent retry', async () => {
+  await withTmp(async (dir) => {
+    const vault = path.join(dir, 'vault');
+    await mkdir(vault, { recursive: true });
+    const relFile = 'retry-plain.md';
+    const plainSlug = `retry-plain-${sha256Hex(relFile).slice(0, 8)}`;
+    // Pre-create a non-empty blocking file at `.bragi/runs/<plainSlug>/v1` (not matching directory `v1`) so rename(stagingDir, runDir) fails.
+    const runsBase = path.join(vault, '.bragi', 'runs', plainSlug);
+    const blockingPath = path.join(runsBase, 'v1');
+    await mkdir(runsBase, { recursive: true });
+    await writeFile(blockingPath, 'blocker');
+
+    await assert.rejects(
+      submitDraft({ vault, layout: 'plain', env: {} }, { slug: 'retry-plain', content: '# Retry Plain\n\nBody.\n' }),
+    );
+    // originFile must NOT have been created when run creation failed.
+    await assert.rejects(readFile(path.join(vault, relFile), 'utf8'), { code: 'ENOENT' });
+
+    // Once blocker is removed, retrying with identical arguments (allow_new_version: false) succeeds.
+    await rm(blockingPath, { force: true });
+    const retried = await submitDraft({ vault, layout: 'plain', env: {} }, { slug: 'retry-plain', content: '# Retry Plain\n\nBody.\n' });
+    assert.equal(retried.created, true);
+    assert.equal(retried.run_name, 'v1');
+    assert.equal(await readFile(path.join(vault, relFile), 'utf8'), '# Retry Plain\n\nBody.\n');
+  });
+});
+
+test('14. long review_report filename preserves .md suffix within 120 chars and stale lock.recovery is reclaimed', async () => {
+  await withTmp(async (dir) => {
+    const drafts = path.join(dir, 'drafts');
+    const ledger = path.join(dir, 'ledger');
+    await mkdir(ledger, { recursive: true });
+
+    // Pre-seed a stale lock + crashed stale .recovery file with a dead PID and old mtime.
+    const lockDir = path.join(drafts, '.bragi-submit-locks');
+    await mkdir(lockDir, { recursive: true });
+    const staleLock = path.join(lockDir, 'slug-long-report.lock');
+    const staleRecovery = `${staleLock}.recovery`;
+    const oldTime = new Date(Date.now() - 60_000);
+    await writeFile(staleLock, '999999:dead');
+    await writeFile(staleRecovery, '999999:crashed');
+    await utimes(staleLock, oldTime, oldTime);
+    await utimes(staleRecovery, oldTime, oldTime);
+
+    const longName = `${'a'.repeat(110)}.md`;
+    const reportMd = 'status: needs_input\n\n- **Q01（表現）: テスト。** 根拠: 確認 選択肢: A（推奨）案1 B 案2\n';
+    const res = await submitDraft(
+      { draftsRoot: drafts, env: {} },
+      { slug: 'long-report', content: '# Long Report\n\nBody.\n', review_report: { markdown: reportMd, filename: longName } },
+    );
+    assert.ok(res.review_report_file);
+    assert.ok(res.review_report_file.length <= 120, `length=${res.review_report_file.length}`);
+    assert.ok(res.review_report_file.endsWith('.md'), res.review_report_file);
+    assert.ok(res.review_report_file.startsWith('copy-review-report-'), res.review_report_file);
+    const candidates = await getCandidates({ draftsRoot: drafts, ledgerDir: ledger }, 'long-report');
+    assert.equal(candidates.candidates.length, 1);
   });
 });

@@ -144,6 +144,21 @@ test('submit_draft over stdio WITH store AND over Streamable HTTP', async t => {
   assert.ok(!stdioSubmit.isError, stdioSubmit.content[0].text);
   assert.equal(stdioSubmit.structuredContent?.run_name, 'editor-run-v1');
 
+  // Multibyte Japanese content/report whose UTF-16 length is below limit but UTF-8 byte length exceeds limit is rejected by Zod schema.
+  const tooBigContent = (await stdioClient.callTool({
+    name: 'submit_draft',
+    arguments: { slug: 'multibyte-big-body', content: 'あ'.repeat(700_000) },
+  })) as ToolResult;
+  assert.equal(tooBigContent.isError, true);
+  assert.match(tooBigContent.content[0].text, /UTF-8 bytes/i);
+
+  const tooBigReport = (await stdioClient.callTool({
+    name: 'submit_draft',
+    arguments: { slug: 'multibyte-big-report', content: '# Ok\n', review_report: { markdown: 'あ'.repeat(700_000) } },
+  })) as ToolResult;
+  assert.equal(tooBigReport.isError, true);
+  assert.match(tooBigReport.content[0].text, /UTF-8 bytes/i);
+
   // Streamable HTTP transport.
   const tokenPath = path.join(w.dir, 'mcp', 'token');
   const token = await ensureMcpToken(tokenPath);

@@ -260,3 +260,87 @@ test('bragi doctor CLI: --json, exit codes 0/1/2, and missing config failure', a
     }
   });
 });
+
+test('bragi doctor regression: invalid editorUrl returns structured fail report (never crashes), even with --json --no-mcp-ping --no-http', async () => {
+  await withWorkspace(async ({ home, configFile, env }) => {
+    for (const [label, opts, cliArgs, cliEnv] of [
+      [
+        'flag http://example.com',
+        { configPath: configFile, editorUrl: 'http://example.com', noMcpPing: true, noHttp: true, home, env, systemDirs: [], checkSystemApps: false },
+        ['doctor', '--config', configFile, '--editor-url', 'http://example.com', '--no-mcp-ping', '--no-http', '--json'],
+        env,
+      ],
+      [
+        'env BRAGI_EDITOR_URL=ftp://bad',
+        { configPath: configFile, noMcpPing: true, noHttp: true, home, env: { ...env, BRAGI_EDITOR_URL: 'ftp://bad' }, systemDirs: [], checkSystemApps: false },
+        ['doctor', '--config', configFile, '--no-mcp-ping', '--no-http', '--json'],
+        { ...env, BRAGI_EDITOR_URL: 'ftp://bad' },
+      ],
+    ] as const) {
+      const report = await runDoctor({ ...opts, systemDirs: [...opts.systemDirs] });
+      assert.equal(report.ok, false, label);
+      assert.equal(report.exit_code, 1, label);
+      assert.equal(report.editor_url, null, label);
+      const httpCheck = report.checks.find((c) => c.id === 'editor_http');
+      assert.equal(httpCheck?.status, 'fail', `${label}: ${JSON.stringify(report.checks)}`);
+      assert.ok(httpCheck?.fix, label);
+
+      const cli = await runDoctorCli([...cliArgs], cliEnv);
+      assert.equal(cli.code, 1, `${label}: ${cli.out} ${cli.err}`);
+      const parsed = cli.json();
+      assert.equal(parsed.ok, false, label);
+      assert.equal(parsed.exit_code, 1, label);
+      assert.equal(parsed.checks.find((c: { id: string }) => c.id === 'editor_http')?.status, 'fail', label);
+    }
+  });
+});
+
+test('bragi doctor: HTTP 200 non-JSON response reports invalid JSON rather than unreachable', async () => {
+  await withWorkspace(async ({ home, configFile, env }) => {
+    const htmlServer = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<html>login page</html>');
+    });
+    await new Promise<void>((resolve) => htmlServer.listen(0, '127.0.0.1', resolve));
+    const port = (htmlServer.address() as { port: number }).port;
+    try {
+      const report = await runDoctor({
+        configPath: configFile,
+        editorUrl: `http://127.0.0.1:${port}`,
+        noMcpPing: true,
+        home,
+        env,
+        systemDirs: [],
+        checkSystemApps: false,
+      });
+      const httpCheck = report.checks.find((c) => c.id === 'editor_http');
+      assert.equal(httpCheck?.status, 'fail');
+      assert.match(httpCheck?.summary ?? '', /invalid JSON/i);
+      assert.doesNotMatch(httpCheck?.summary ?? '', /unreachable/i);
+    } finally {
+      await new Promise<void>((resolve) => htmlServer.close(() => resolve()));
+    }
+  });
+});
+
+test('bragi doctor: MCP server ignoring SIGTERM is force-killed cleanly without hanging', { skip: process.platform === 'win32' }, async () => {
+  await withWorkspace(async ({ home, configFile, env }) => {
+    const stubbornScript = path.join(home, 'stubborn-mcp.mjs');
+    await writeFile(stubbornScript, 'process.on("SIGTERM", () => {}); setInterval(() => {}, 10000);\n');
+    const started = Date.now();
+    const report = await runDoctor({
+      configPath: configFile,
+      noHttp: true,
+      timeoutMs: 200,
+      clients: ['claude-code'],
+      launch: { command: process.execPath, args: [stubbornScript], env: {}, blocked: null },
+      home,
+      env,
+      systemDirs: [],
+      checkSystemApps: false,
+    });
+    const elapsed = Date.now() - started;
+    assert.equal(report.checks.find((c) => c.id === 'mcp_server')?.status, 'fail');
+    assert.ok(elapsed < 5_000, `expected SIGKILL fallback to finish quickly, took ${elapsed}ms`);
+  });
+});

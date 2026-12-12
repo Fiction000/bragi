@@ -709,6 +709,61 @@ test('copy-api: GET /api/copy/shots/:shotId enforces symlink rejection, SVG reje
   assert.equal(missingShot.status, 404);
 });
 
+test('copy-api: GET /api/copy/catalogs/:id exposes safe basename name on shots without leaking rel_path or slashes', async (t) => {
+  const env = await setupCopyEnv(t, { mode: 'cms', withGitRemote: false });
+  await env.req('GET', '/api/copy/catalogs');
+  const wsKey = workspaceKeyFor(await realpath(env.draftsRoot));
+  const nestedShotId = `shot_${'d'.repeat(16)}`;
+  const flatShotId = `shot_${'e'.repeat(16)}`;
+  const snapShotId = `shot_${'f'.repeat(16)}`;
+
+  const store = openStore({ stateDir: env.storeDir, workspaceKey: wsKey });
+  try {
+    upsertCopyShot(store, {
+      shot_id: nestedShotId,
+      catalog_id: env.catalogId,
+      origin: 'repo',
+      rel_path: 'iphone/v2/settings@en-dark.png',
+      mime: 'image/png',
+      byte_size: TINY_PNG.byteLength,
+      sha256: sha256Hex(TINY_PNG),
+    });
+    upsertCopyShot(store, {
+      shot_id: flatShotId,
+      catalog_id: env.catalogId,
+      origin: 'repo',
+      rel_path: 'settings@ja-light.png',
+      mime: 'image/png',
+      byte_size: TINY_PNG.byteLength,
+      sha256: sha256Hex(TINY_PNG),
+    });
+    upsertCopyShot(store, {
+      shot_id: snapShotId,
+      catalog_id: env.catalogId,
+      origin: 'snapshot',
+      blob_ref: sha256Hex(TINY_PNG),
+      mime: 'image/png',
+      byte_size: TINY_PNG.byteLength,
+      sha256: sha256Hex(TINY_PNG),
+    });
+  } finally {
+    store.close();
+  }
+
+  const res = await env.req('GET', `/api/copy/catalogs/${env.catalogId}`);
+  assert.equal(res.status, 200);
+  const byId = new Map(res.json.shots.map((s) => [s.shot_id, s]));
+  assert.equal(byId.get(nestedShotId)?.name, 'settings@en-dark.png');
+  assert.equal(byId.get(flatShotId)?.name, 'settings@ja-light.png');
+  assert.equal(byId.get(snapShotId)?.name, null);
+  for (const s of res.json.shots) {
+    assert.equal('rel_path' in s, false, 'rel_path must not be exposed');
+    if (s.name !== null) {
+      assert.equal(/[\\/]/.test(s.name), false, `shot name must never contain path separators: ${s.name}`);
+    }
+  }
+});
+
 test('copy-api: conflicts/resolve supports adopt_external and keep_author, and webhook truncates payloads > 256 KiB', async (t) => {
   const env = await setupCopyEnv(t, { mode: 'cms', withGitRemote: false });
   const catRes = await env.req('GET', `/api/copy/catalogs/${env.catalogId}`);

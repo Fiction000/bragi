@@ -2,13 +2,11 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
 } from 'react';
 import { t, type MessageKey } from './i18n';
 import { setConfirmLeave } from './base';
@@ -18,12 +16,14 @@ import { ConflictPanel } from './conflict-panel';
 import { useFocusTrap } from './focus-trap';
 import type { ConflictResolution, ConflictView } from './conflict-resolve.mjs';
 import CopyConfirm from './copy-confirm';
+import CopySpreadView from './copy-spread';
+import { EditableCopyLine, renderStaticWithPlaceholders, type DraftEdit } from './copy-line';
+import { extractShotAnchor } from './copy-anchor';
 import {
   PLURAL_CATEGORIES,
   buildScreenBuckets,
   countCopyCharsClient,
   deleteCopyChange,
-  findPlaceholderSample,
   isEntryReadonly,
   makeChangeKey,
   pinPositionForRect,
@@ -32,7 +32,6 @@ import {
   readDisplayBaseline,
   readEntryValue,
   saveCopyChange,
-  scanPlaceholders,
   secondaryLocaleOf,
   validateCopyEditClient,
   type CopyCatalog,
@@ -42,7 +41,6 @@ import {
   type CopyDiagnostic,
   type CopyEntry,
   type CopyEntryMetaRow,
-  type CopyPlaceholder,
   type CopyPlanResponse,
   type CopyShotRow,
   type CopyValidationResult,
@@ -50,17 +48,6 @@ import {
   type ScreenEntry,
 } from './copy-client';
 import './copy-proof.css';
-
-interface DraftEdit {
-  entry_id: string;
-  locale: string;
-  form: string;
-  before: string | null;
-  after: string;
-  check: CopyValidationResult;
-  saving?: boolean;
-  saveError?: boolean;
-}
 
 interface PendingSavePayload {
   catalogId: string;
@@ -102,197 +89,6 @@ function safeHttpUrl(raw: string | undefined): string | null {
   } catch {
     return null;
   }
-}
-
-function serializeEditableNode(root: HTMLElement): string {
-  let out = '';
-  const walk = (node: Node) => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      out += node.textContent ?? '';
-      return;
-    }
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      const el = node as HTMLElement;
-      const phToken = el.dataset.phToken;
-      if (phToken !== undefined) {
-        out += phToken;
-        return;
-      }
-      if (el.tagName === 'BR') {
-        out += '\n';
-        return;
-      }
-      for (const child of el.childNodes) walk(child);
-    }
-  };
-  for (const child of root.childNodes) walk(child);
-  return out;
-}
-
-function populateEditableDom(el: HTMLElement, value: string, placeholders: readonly CopyPlaceholder[]) {
-  const { spans } = scanPlaceholders(value);
-  const frag = document.createDocumentFragment();
-  let cursor = 0;
-  for (const span of spans) {
-    if (span.start > cursor) {
-      frag.appendChild(document.createTextNode(value.slice(cursor, span.start)));
-    }
-    const tokenEl = document.createElement('span');
-    tokenEl.className = 'cp-ph';
-    tokenEl.contentEditable = 'false';
-    tokenEl.dataset.phToken = span.placeholder.token;
-    const sample = findPlaceholderSample(span.placeholder, placeholders);
-    tokenEl.textContent = sample ?? span.placeholder.token;
-    frag.appendChild(tokenEl);
-    cursor = span.end;
-  }
-  if (cursor < value.length) {
-    frag.appendChild(document.createTextNode(value.slice(cursor)));
-  }
-  el.replaceChildren(frag);
-}
-
-function renderStaticWithPlaceholders(value: string, placeholders: readonly CopyPlaceholder[]) {
-  const { spans } = scanPlaceholders(value);
-  if (!spans.length) return value;
-  const parts: ReactNode[] = [];
-  let cursor = 0;
-  spans.forEach((span, idx) => {
-    if (span.start > cursor) parts.push(value.slice(cursor, span.start));
-    const sample = findPlaceholderSample(span.placeholder, placeholders);
-    parts.push(<span key={idx} className="cp-ph">{sample ?? span.placeholder.token}</span>);
-    cursor = span.end;
-  });
-  if (cursor < value.length) parts.push(value.slice(cursor));
-  return parts;
-}
-
-function EditableCopyLine({
-  value,
-  placeholders,
-  className,
-  ariaLabel,
-  readOnly,
-  allowMultiline,
-  focusRef,
-  onFocus,
-  onBlur,
-  onChange,
-  onCommit,
-  onCancel,
-}: {
-  value: string;
-  placeholders: readonly CopyPlaceholder[];
-  className: string;
-  ariaLabel: string;
-  readOnly: boolean;
-  allowMultiline: boolean;
-  focusRef?: (el: HTMLSpanElement | null) => void;
-  onFocus: () => void;
-  onBlur: () => void;
-  onChange: (next: string) => void;
-  onCommit: () => void;
-  onCancel?: (restoreValue: string) => void;
-}) {
-  const elRef = useRef<HTMLSpanElement | null>(null);
-  const composingRef = useRef(false);
-  const initialValueRef = useRef(value);
-  const escapedRef = useRef(false);
-
-  const setRef = useCallback((node: HTMLSpanElement | null) => {
-    elRef.current = node;
-    focusRef?.(node);
-  }, [focusRef]);
-
-  useLayoutEffect(() => {
-    const el = elRef.current;
-    if (!el || composingRef.current) return;
-    if (serializeEditableNode(el) !== value) {
-      populateEditableDom(el, value, placeholders);
-    }
-  }, [value, placeholders]);
-
-  const emitChange = () => {
-    const el = elRef.current;
-    if (!el) return;
-    onChange(serializeEditableNode(el));
-  };
-
-  return (
-    <span
-      ref={setRef}
-      className={className}
-      role="textbox"
-      aria-label={ariaLabel}
-      aria-readonly={readOnly || undefined}
-      data-readonly={readOnly ? 'true' : undefined}
-      contentEditable={!readOnly}
-      suppressContentEditableWarning
-      spellCheck={false}
-      tabIndex={0}
-      onFocus={() => {
-        initialValueRef.current = value;
-        escapedRef.current = false;
-        onFocus();
-      }}
-      onBlur={() => {
-        if (escapedRef.current) {
-          escapedRef.current = false;
-          composingRef.current = false;
-          return;
-        }
-        if (composingRef.current) {
-          composingRef.current = false;
-          emitChange();
-        }
-        onBlur();
-      }}
-      onCompositionStart={() => { composingRef.current = true; }}
-      onCompositionEnd={() => {
-        composingRef.current = false;
-        emitChange();
-      }}
-      onInput={() => {
-        if (composingRef.current) return;
-        emitChange();
-      }}
-      onPaste={e => {
-        if (readOnly) { e.preventDefault(); return; }
-        e.preventDefault();
-        const raw = e.clipboardData.getData('text/plain');
-        const cleaned = allowMultiline ? raw : raw.replace(/\r?\n/g, ' ');
-        const sel = window.getSelection();
-        if (sel && sel.rangeCount > 0) {
-          const range = sel.getRangeAt(0);
-          range.deleteContents();
-          const textNode = document.createTextNode(cleaned);
-          range.insertNode(textNode);
-          range.setStartAfter(textNode);
-          range.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(range);
-        }
-        emitChange();
-      }}
-      onKeyDown={e => {
-        if (e.nativeEvent.isComposing || composingRef.current) return;
-        if (e.key === 'Enter' && (!allowMultiline || !e.shiftKey)) {
-          e.preventDefault();
-          onCommit();
-          elRef.current?.blur();
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          escapedRef.current = true;
-          const restore = initialValueRef.current;
-          if (elRef.current) {
-            populateEditableDom(elRef.current, restore, placeholders);
-          }
-          onCancel?.(restore);
-          elRef.current?.blur();
-        }
-      }}
-    />
-  );
 }
 
 interface SearchHit {
@@ -499,6 +295,7 @@ export default function CopyProof({
   const [currentForm, setCurrentForm] = useState<string>('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [spreadFocusTick, setSpreadFocusTick] = useState(0);
 
   // Confirm sheet state
   const [plan, setPlan] = useState<CopyPlanResponse | null>(null);
@@ -1129,7 +926,7 @@ export default function CopyProof({
 
   const { screens, unscreened } = useMemo(() => {
     if (!catalog) {
-      return { screens: [] as ScreenBucket[], unscreened: { id: '~', label: t('copy.screen.unscreened'), shotId: null, entries: [], groups: [] } as ScreenBucket };
+      return { screens: [] as ScreenBucket[], unscreened: { id: '~', label: t('copy.screen.unscreened'), shotId: null, shotVariants: [], entries: [], groups: [] } as ScreenBucket };
     }
     return buildScreenBuckets(catalog, metaRows, shots);
   }, [catalog, metaRows, shots]);
@@ -1144,6 +941,21 @@ export default function CopyProof({
   }, [screen, screens, unscreened]);
 
   const isUnscreenedView = activeBucket.id === '~' || !activeBucket.shotId;
+  const forceProof = useMemo(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'proof',
+    [],
+  );
+  const hasSpreadAnchors = useMemo(() => {
+    if (isUnscreenedView || !activeBucket.shotId) return false;
+    return activeBucket.entries.some(item => {
+      if (item.rect) return true;
+      for (const v of activeBucket.shotVariants) {
+        if (extractShotAnchor(item.meta?.shot_rect_json, v.shot_id, item.entry.screenshot)) return true;
+      }
+      return false;
+    });
+  }, [activeBucket, isUnscreenedView]);
+  const useSpread = !forceProof && hasSpreadAnchors;
   const primaryLocale = catalog ? primaryLocaleOf(catalog) : 'ja';
   const secondaryLocale = catalog ? secondaryLocaleOf(catalog) : null;
 
@@ -1151,6 +963,14 @@ export default function CopyProof({
   useEffect(() => {
     const targetId = pendingFocusRef.current;
     if (!targetId) return;
+    if (useSpread) {
+      if (activeBucket.entries.some(e => e.entry.id === targetId)) {
+        pendingFocusRef.current = null;
+        setCurrentEntryId(targetId);
+        setSpreadFocusTick(n => n + 1);
+      }
+      return;
+    }
     const node = lineRefs.current.get(targetId);
     if (node) {
       pendingFocusRef.current = null;
@@ -1158,7 +978,7 @@ export default function CopyProof({
       node.focus();
       setCurrentEntryId(targetId);
     }
-  }, [activeBucket.id, catalog]);
+  }, [activeBucket.id, activeBucket.entries, catalog, useSpread]);
 
   // Global keyboard shortcuts: `/` or `Cmd/Ctrl+K` opens search overlay.
   useEffect(() => {
@@ -1507,14 +1327,20 @@ export default function CopyProof({
   const jumpToEntry = (screenId: string, entryId: string) => {
     setSearchOpen(false);
     if (screenId === activeBucket.id) {
-      const node = lineRefs.current.get(entryId);
-      if (node) {
-        node.scrollIntoView({ block: 'center' });
-        node.focus();
+      if (useSpread) {
+        setCurrentEntryId(entryId);
+        setSpreadFocusTick(n => n + 1);
+      } else {
+        const node = lineRefs.current.get(entryId);
+        if (node) {
+          node.scrollIntoView({ block: 'center' });
+          node.focus();
+        }
+        setCurrentEntryId(entryId);
       }
-      setCurrentEntryId(entryId);
     } else if (catalogId) {
       pendingFocusRef.current = entryId;
+      setCurrentEntryId(entryId);
       onNavigate(copyHashOf(catalogId, screenId));
     }
   };
@@ -1589,96 +1415,129 @@ export default function CopyProof({
     );
   }
 
-  return (
-    <div className={`cp-root${confirmOpen ? ' is-confirming' : ''}`} data-testid="copy-proof">
-      <header className="cp-mast">
-        <button type="button" className="cp-mast-back" onClick={() => void handleBack()}>← {t('copy.back')}</button>
-        <span className="cp-mast-sep" aria-hidden="true" />
-        <p className="cp-mast-title">{catalog?.label ?? t('side.group.copy')}</p>
-        <span className="cp-mast-space" />
-        {secondaryLocale && (
-          <button
-            type="button"
-            className="cp-mast-chip"
-            aria-pressed={showEn}
-            onClick={() => setShowEn(v => !v)}
-          >
-            {t('copy.showEn')}
-          </button>
-        )}
-        <span className="cp-mast-count" data-testid="copy-count">
-          {changedCount > 0 ? (
+  const bannerNode = banner ? (() => {
+    const safeBannerUrl = safeHttpUrl(banner.url);
+    return (
+      <aside className={`cp-banner${banner.kind === 'error' ? ' is-error' : ''}`} role={banner.kind === 'error' ? 'alert' : 'status'}>
+        <span>{banner.text}</span>
+        <span className="cp-banner-actions">
+          {safeBannerUrl && <a href={safeBannerUrl} target="_blank" rel="noreferrer">{t('copy.done.prOpen')}</a>}
+          {banner.kind === 'error' && banner.saveFailed && (
             <>
-              <strong className="figures">{changedCount}</strong> {t('copy.changedUnit', { n: changedCount })}
-              {blockingCount > 0 && (
-                <span className="cp-mast-block-hint">{t('copy.blockingHint', { n: blockingCount })}</span>
+              <button type="button" className="cp-link-btn" onClick={() => void retryFailedSaves()}>{t('copy.retrySave')}</button>
+              {banner.pendingBack && (
+                <button
+                  type="button"
+                  className="cp-link-btn"
+                  onClick={() => {
+                    discardFailedEdits();
+                    setBanner(null);
+                    onBack();
+                  }}
+                >
+                  {t('copy.discardAndBack')}
+                </button>
+              )}
+              {catalogId && (
+                <button type="button" className="cp-link-btn" onClick={() => void loadCatalog(catalogId, { discardUnsaved: true })}>
+                  {t('copy.discardAndReload')}
+                </button>
               )}
             </>
-          ) : t('copy.noChanges')}
+          )}
+          {banner.kind === 'error' && !banner.saveFailed && catalogId && (
+            <button type="button" className="cp-link-btn" onClick={() => void loadCatalog(catalogId)}>{t('copy.reload')}</button>
+          )}
+          <button type="button" className="cp-search-close" aria-label={t('action.close')} onClick={() => setBanner(null)}>
+            <CloseIcon />
+          </button>
         </span>
-        <button
-          type="button"
-          className="cp-mast-primary"
-          disabled={submitDisabled}
-          onClick={() => void openConfirmSheet()}
-        >
-          {t(isSnapshot ? 'copy.submit.webhook' : 'copy.submit.pr')}
-        </button>
-      </header>
+      </aside>
+    );
+  })() : null;
 
-      <header className="cp-mhead">
-        <button type="button" className="cp-mast-back" aria-label={t('copy.back')} onClick={() => void handleBack()}>←</button>
-        <p className="cp-mast-title">{activeBucket.label || catalog?.label || t('side.group.copy')}</p>
-        <span className="cp-mast-space" />
-        <span className="cp-mast-count">
-          {changedCount > 0 ? (
-            <><strong className="figures">{changedCount}</strong> {t('copy.changedUnit', { n: changedCount })}</>
-          ) : t('copy.noChanges')}
-        </span>
-      </header>
-
-      {banner && (() => {
-        const safeBannerUrl = safeHttpUrl(banner.url);
-        return (
-          <aside className={`cp-banner${banner.kind === 'error' ? ' is-error' : ''}`} role={banner.kind === 'error' ? 'alert' : 'status'}>
-            <span>{banner.text}</span>
-            <span className="cp-banner-actions">
-              {safeBannerUrl && <a href={safeBannerUrl} target="_blank" rel="noreferrer">{t('copy.done.prOpen')}</a>}
-              {banner.kind === 'error' && banner.saveFailed && (
+  return (
+    <div
+      className={`cp-root${confirmOpen ? ' is-confirming' : ''}`}
+      data-testid="copy-proof"
+      data-copy-mode={useSpread ? 'spread' : 'proof'}
+    >
+      {!loading && catalog && useSpread ? (
+        <CopySpreadView
+          catalog={catalog}
+          activeBucket={activeBucket}
+          primaryLocale={primaryLocale}
+          secondaryLocale={secondaryLocale}
+          drafts={drafts}
+          currentEntryId={currentEntryId}
+          onSelectEntry={setCurrentEntryId}
+          allNavScreens={allNavScreens}
+          onStepScreen={stepScreen}
+          onBack={() => void handleBack()}
+          changedCount={changedCount}
+          blockingCount={blockingCount}
+          submitDisabled={submitDisabled}
+          confirmOpen={confirmOpen}
+          onOpenConfirm={() => void openConfirmSheet()}
+          onOpenSearch={() => setSearchOpen(true)}
+          onEditChange={handleEditChange}
+          onEditCommit={handleEditCommit}
+          onEditCancel={handleEditCancel}
+          onDeleteEdit={(entryId, locale, form) => void deleteEditNow(entryId, locale, form)}
+          focusRequestTick={spreadFocusTick}
+          bannerNode={bannerNode}
+        />
+      ) : (
+        <>
+          <header className="cp-mast">
+            <button type="button" className="cp-mast-back" onClick={() => void handleBack()}>← {t('copy.back')}</button>
+            <span className="cp-mast-sep" aria-hidden="true" />
+            <p className="cp-mast-title">{catalog?.label ?? t('side.group.copy')}</p>
+            <span className="cp-mast-space" />
+            {secondaryLocale && (
+              <button
+                type="button"
+                className="cp-mast-chip"
+                aria-pressed={showEn}
+                onClick={() => setShowEn(v => !v)}
+              >
+                {t('copy.showEn')}
+              </button>
+            )}
+            <span className="cp-mast-count" data-testid="copy-count">
+              {changedCount > 0 ? (
                 <>
-                  <button type="button" className="cp-link-btn" onClick={() => void retryFailedSaves()}>{t('copy.retrySave')}</button>
-                  {banner.pendingBack && (
-                    <button
-                      type="button"
-                      className="cp-link-btn"
-                      onClick={() => {
-                        discardFailedEdits();
-                        setBanner(null);
-                        onBack();
-                      }}
-                    >
-                      {t('copy.discardAndBack')}
-                    </button>
-                  )}
-                  {catalogId && (
-                    <button type="button" className="cp-link-btn" onClick={() => void loadCatalog(catalogId, { discardUnsaved: true })}>
-                      {t('copy.discardAndReload')}
-                    </button>
+                  <strong className="figures">{changedCount}</strong> {t('copy.changedUnit', { n: changedCount })}
+                  {blockingCount > 0 && (
+                    <span className="cp-mast-block-hint">{t('copy.blockingHint', { n: blockingCount })}</span>
                   )}
                 </>
-              )}
-              {banner.kind === 'error' && !banner.saveFailed && catalogId && (
-                <button type="button" className="cp-link-btn" onClick={() => void loadCatalog(catalogId)}>{t('copy.reload')}</button>
-              )}
-              <button type="button" className="cp-search-close" aria-label={t('action.close')} onClick={() => setBanner(null)}>
-                <CloseIcon />
-              </button>
+              ) : t('copy.noChanges')}
             </span>
-          </aside>
-        );
-      })()}
+            <button
+              type="button"
+              className="cp-mast-primary"
+              disabled={submitDisabled}
+              onClick={() => void openConfirmSheet()}
+            >
+              {t(isSnapshot ? 'copy.submit.webhook' : 'copy.submit.pr')}
+            </button>
+          </header>
 
-      {!loading && catalog && (
+          <header className="cp-mhead">
+            <button type="button" className="cp-mast-back" aria-label={t('copy.back')} onClick={() => void handleBack()}>←</button>
+            <p className="cp-mast-title">{activeBucket.label || catalog?.label || t('side.group.copy')}</p>
+            <span className="cp-mast-space" />
+            <span className="cp-mast-count">
+              {changedCount > 0 ? (
+                <><strong className="figures">{changedCount}</strong> {t('copy.changedUnit', { n: changedCount })}</>
+              ) : t('copy.noChanges')}
+            </span>
+          </header>
+
+          {bannerNode}
+
+          {!loading && catalog && (
         <>
           {!isUnscreenedView && activeBucket.shotId && (
             <section className="cp-band" aria-label={t('copy.stage.aria')}>
@@ -2076,6 +1935,8 @@ export default function CopyProof({
                 : t(isSnapshot ? 'copy.submit.webhook' : 'copy.submit.pr')}
             </button>
           </div>
+        </>
+          )}
         </>
       )}
 

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildScreenBuckets,
   deleteCopyChange,
   extractShotRect,
   saveCopyChange,
@@ -95,4 +96,74 @@ test('saveCopyChange and deleteCopyChange forward optional keepalive and signal 
   assert.equal(calls[1].init.signal, acDelete.signal);
   assert.equal(calls[2].init.keepalive, undefined);
   assert.equal(calls[2].init.signal, undefined);
+});
+
+test('buildScreenBuckets resolves each entry rect against bucket.shotId rather than another variant shot', () => {
+  const shotJa = 'shot_aaaaaaaaaaaaaaaa';
+  const shotEn = 'shot_bbbbbbbbbbbbbbbb';
+  const catalog = {
+    schema: 'bragi.copy-catalog/1',
+    catalog_id: 'cat_1',
+    label: 'Sample',
+    adapter: 'xcstrings',
+    source_language: 'en',
+    locales: ['ja', 'en'],
+    base: { kind: 'file', content_hash: 'h', git_sha: null, branch: null },
+    groups: [{ id: 'settings', label: '設定', order: 0 }],
+    entries: [
+      sampleEntry({ id: 'entry_both', label: 'Both' }),
+      sampleEntry({ id: 'entry_en_only', label: 'EnOnly' }),
+      sampleEntry({ id: 'entry_legacy_en', label: 'LegacyEn' }),
+    ],
+  };
+  const shots = [
+    { shot_id: shotJa, catalog_id: 'cat_1', origin: 'repo', name: 'settings@ja-light.png', mime: 'image/png', byte_size: 10, sha256: 'a', created_at: '2026-12-12T00:00:00Z' },
+    { shot_id: shotEn, catalog_id: 'cat_1', origin: 'repo', name: 'settings@en-light.png', mime: 'image/png', byte_size: 10, sha256: 'b', created_at: '2026-12-12T00:00:00Z' },
+  ];
+  const metaRows = [
+    {
+      catalog_id: 'cat_1',
+      entry_id: 'entry_both',
+      group_id: 'settings',
+      max_chars_json: null,
+      shot_id: shotEn,
+      shot_rect_json: JSON.stringify({
+        [shotJa]: { rect: [0.1, 0.2, 0.3, 0.05] },
+        [shotEn]: { rect: [0.5, 0.6, 0.2, 0.05] },
+      }),
+      note: null,
+      updated_at: '2026-12-12T00:00:00Z',
+    },
+    {
+      catalog_id: 'cat_1',
+      entry_id: 'entry_en_only',
+      group_id: 'settings',
+      max_chars_json: null,
+      shot_id: shotEn,
+      shot_rect_json: JSON.stringify({
+        [shotEn]: { rect: [0.2, 0.4, 0.3, 0.05] },
+      }),
+      note: null,
+      updated_at: '2026-12-12T00:00:00Z',
+    },
+    {
+      catalog_id: 'cat_1',
+      entry_id: 'entry_legacy_en',
+      group_id: 'settings',
+      max_chars_json: null,
+      shot_id: shotEn,
+      shot_rect_json: JSON.stringify([0.3, 0.5, 0.2, 0.05]),
+      note: null,
+      updated_at: '2026-12-12T00:00:00Z',
+    },
+  ];
+
+  const { screens } = buildScreenBuckets(catalog, metaRows, shots);
+  assert.equal(screens.length, 1);
+  assert.equal(screens[0].shotId, shotJa);
+
+  const byId = new Map(screens[0].entries.map(e => [e.entry.id, e]));
+  assert.deepEqual(byId.get('entry_both')?.rect, { x: 0.1, y: 0.2, w: 0.3, h: 0.05 });
+  assert.equal(byId.get('entry_en_only')?.rect, null);
+  assert.equal(byId.get('entry_legacy_en')?.rect, null);
 });

@@ -7,7 +7,7 @@ import { test as base, expect, type Page } from '@playwright/test';
 import { chmod, cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createDecision, deriveCatalogId, proposeDecision } from '@wle/core';
+import { createDecision, deriveCatalogId, openStore, proposeDecision, sha256Hex, upsertCopyShot, workspaceKeyFor } from '@wle/core';
 // @ts-expect-error a plain .mjs module without types
 import { createEditorServer } from '../../server.mjs';
 import { testSecrets } from '../fixtures/secret-store.mjs';
@@ -21,10 +21,17 @@ const DISTILL_ANSWER = {
   recurrence: [],
 };
 
+// Minimal valid 1x1 PNG bytes (used to register synthetic Light/Dark screenshots in single-black-cta without real app shots)
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+);
+
 type AppHandle = {
   origin: string;
   editorBase: string;
   copyCatalogId: string;
+  copySpreadCatalogId: string;
   close: () => Promise<void>;
 };
 
@@ -86,19 +93,38 @@ async function startFixture(): Promise<AppHandle> {
 
   const copyRepo = path.join(tmp, 'copy-repo');
   await mkdir(path.join(copyRepo, 'App'), { recursive: true });
+  await mkdir(path.join(copyRepo, 'docs', 'copy-shots'), { recursive: true });
   await cp(
     path.resolve(import.meta.dirname, '../../../../packages/store/test/fixtures/copy/sample-app.xcstrings'),
     path.join(copyRepo, 'App', 'Localizable.xcstrings'),
   );
+  await cp(
+    path.resolve(import.meta.dirname, '../../../../packages/store/test/fixtures/copy/sample-app.xcstrings'),
+    path.join(copyRepo, 'App', 'Spread.xcstrings'),
+  );
+  await writeFile(path.join(copyRepo, 'docs', 'copy-shots', 'settings@ja-light.png'), TINY_PNG);
+  await writeFile(path.join(copyRepo, 'docs', 'copy-shots', 'settings@ja-dark.png'), TINY_PNG);
   const copyCatalogId = deriveCatalogId('sample-app', 'App/Localizable.xcstrings');
-  const copySources = [{
-    id: 'sample-app',
-    label: 'サンプル アプリ',
-    adapter: 'xcstrings',
-    repo: copyRepo,
-    files: ['App/Localizable.xcstrings'],
-    locales: ['ja', 'en'],
-  }];
+  const copySpreadCatalogId = deriveCatalogId('sample-spread', 'App/Spread.xcstrings');
+  const copySources = [
+    {
+      id: 'sample-app',
+      label: 'サンプル アプリ',
+      adapter: 'xcstrings',
+      repo: copyRepo,
+      files: ['App/Localizable.xcstrings'],
+      locales: ['ja', 'en'],
+    },
+    {
+      id: 'sample-spread',
+      label: '見開き サンプル',
+      adapter: 'xcstrings',
+      repo: copyRepo,
+      files: ['App/Spread.xcstrings'],
+      screenshots: 'docs/copy-shots',
+      locales: ['ja', 'en'],
+    },
+  ];
 
   const server = await createEditorServer({
     port: 0,
@@ -135,10 +161,57 @@ async function startFixture(): Promise<AppHandle> {
   });
   if (put.status !== 200) throw new Error(`PUT failed: ${put.status}`);
 
+  // Register synthetic Light/Dark shots + one anchored entry on copySpreadCatalogId for Direction B checks.
+  const spreadCatRes = await (await fetch(`${origin}/api/copy/catalogs/${copySpreadCatalogId}`)).json();
+  const wsKey = workspaceKeyFor(vault);
+  const lightShotSha = sha256Hex(TINY_PNG);
+  const lightShotId = `shot_${lightShotSha.slice(0, 16)}`;
+  const darkShotId = `shot_${sha256Hex(Buffer.concat([TINY_PNG, Buffer.from('d')])).slice(0, 16)}`;
+  const store = openStore({ stateDir: path.join(tmp, 'state'), workspaceKey: wsKey });
+  try {
+    upsertCopyShot(store, {
+      shot_id: lightShotId,
+      catalog_id: copySpreadCatalogId,
+      origin: 'repo',
+      rel_path: 'settings@ja-light.png',
+      mime: 'image/png',
+      byte_size: TINY_PNG.byteLength,
+      sha256: lightShotSha,
+    });
+    // darkShot intentionally reuses the 1x1 TINY_PNG bytes (same sha256) with a distinct shot_id
+    // so Light/Dark variant resolution is exercised without shipping extra binary fixtures.
+    upsertCopyShot(store, {
+      shot_id: darkShotId,
+      catalog_id: copySpreadCatalogId,
+      origin: 'repo',
+      rel_path: 'settings@ja-dark.png',
+      mime: 'image/png',
+      byte_size: TINY_PNG.byteLength,
+      sha256: lightShotSha,
+    });
+  } finally {
+    store.close();
+  }
+  const spreadEntry = spreadCatRes.catalog.entries.find((e: { label: string }) => e.label === 'Theme');
+  const metaPut = await fetch(`${origin}/api/copy/catalogs/${copySpreadCatalogId}/meta/${spreadEntry.id}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', origin },
+    body: JSON.stringify({
+      group_id: '設定:表示',
+      shot_id: lightShotId,
+      shot_rect_json: JSON.stringify({
+        [lightShotId]: { rect: [0.1, 0.2, 0.4, 0.08], fill: [0.4, 0] },
+        [darkShotId]: { rect: [0.1, 0.2, 0.4, 0.08], fill: [0.4, 0] },
+      }),
+    }),
+  });
+  if (metaPut.status !== 200) throw new Error(`spreadEntry meta PUT failed: ${metaPut.status}`);
+
   return {
     origin,
     editorBase,
     copyCatalogId,
+    copySpreadCatalogId,
     close: async () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
       await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -422,6 +495,57 @@ for (const scheme of ['light', 'dark'] as const) {
       await settled(page);
       expect(await countCopyPrimaries(), `Copy confirm (${scheme}) primary CTA count`).toBe(0);
       await noOverflow(page, `copy-confirm ${scheme} 1440`);
+    });
+
+    test('copy spread (Direction B): <= 1 primary CTA across 1440/390, 0 while confirm sheet is open, no overflow', async ({ page, app }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      const countCopyPrimaries = async () => {
+        const accent = await visibleAccentElements(page);
+        const mastPaperPrimary = await page.evaluate(() => {
+          const btn = document.querySelector<HTMLButtonElement>('header.cp-mast .cp-mast-primary');
+          if (!btn || btn.disabled) return 0;
+          const s = getComputedStyle(btn);
+          const r = btn.getBoundingClientRect();
+          if (s.display === 'none' || s.visibility === 'hidden' || r.width <= 0 || r.height <= 0) return 0;
+          if (s.backgroundColor === 'rgba(0, 0, 0, 0)' || s.backgroundColor === 'transparent') return 0;
+          return 1;
+        });
+        return accent.hits.length + mastPaperPrimary;
+      };
+
+      const catRes = await (await fetch(`${app.origin}/api/copy/catalogs/${app.copySpreadCatalogId}`)).json();
+      const target = catRes.catalog.entries.find((e: { label: string }) => e.label === 'Theme');
+      const putRes = await fetch(`${app.origin}/api/copy/catalogs/${app.copySpreadCatalogId}/changes`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', origin: app.origin },
+        body: JSON.stringify({
+          entry_id: target.id,
+          locale: 'ja',
+          before: 'テーマ',
+          after: '背景の色',
+          base_entry_hash: target.entry_hash,
+        }),
+      });
+      expect(putRes.status).toBe(200);
+
+      for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
+        await page.setViewportSize(vp);
+        await page.goto(`${app.origin}/?lang=ja#/copy/${app.copySpreadCatalogId}`);
+        await expect(page.getByTestId('copy-proof')).toHaveAttribute('data-copy-mode', 'spread');
+        await expect(page.locator(vp.width >= 1024 ? 'header.cp-mast .cp-mast-primary' : '.cp-dock-primary')).toBeEnabled();
+        await settled(page);
+
+        const total = await countCopyPrimaries();
+        expect(total, `Copy spread (${scheme} ${vp.width}) should have 1 active primary CTA`).toBe(1);
+        await noOverflow(page, `copy-spread ${scheme} ${vp.width}`);
+      }
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.locator('header.cp-mast .cp-mast-primary').click();
+      await expect(page.locator('dialog.copy-confirm[open]')).toBeVisible();
+      await settled(page);
+      expect(await countCopyPrimaries(), `Copy spread confirm (${scheme}) primary CTA count`).toBe(0);
+      await noOverflow(page, `copy-spread-confirm ${scheme} 1440`);
     });
   });
 }

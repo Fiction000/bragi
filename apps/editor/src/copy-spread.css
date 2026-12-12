@@ -1,0 +1,613 @@
+/* Direction B "screen spread" (PR-6b). Uses only var(--*) tokens from tokens.css.
+   No raw colors, no left accent bars, no top accent bands, no 999px pills, no drop shadows on paper,
+   no transition: all, no centered/right-aligned Japanese text, no bare outline: none. */
+
+/* ---- Masthead extensions for screen flipper & language segmented control ---- */
+.cs-mast-flip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--bar-text);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+  white-space: nowrap;
+}
+
+.cs-mast-flip button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--bar-quiet);
+  font: 400 var(--text-base)/1 var(--font-sans);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.cs-mast-flip button:hover:not(:disabled) {
+  background: var(--bar-tint);
+  color: var(--on-masthead);
+}
+
+.cs-mast-flip button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.cs-mast-flip button:focus-visible {
+  outline: var(--focus-ring-inverse);
+  outline-offset: var(--focus-offset);
+}
+
+.cs-mast-flip-label {
+  padding: 0 var(--space-1);
+}
+
+.cs-mast-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--bar-tint);
+}
+
+.cs-mast-seg button {
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--bar-quiet);
+  font: 500 var(--text-xs)/1 var(--font-sans);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.cs-mast-seg button:hover:not([aria-pressed="true"]) {
+  color: var(--on-masthead);
+}
+
+.cs-mast-seg button[aria-pressed="true"] {
+  background: var(--bar-tint-on);
+  color: var(--on-masthead);
+}
+
+.cs-mast-seg button:focus-visible {
+  outline: var(--focus-ring-inverse);
+  outline-offset: var(--focus-offset);
+}
+
+/* ---- Desktop full-width quiet desk ---- */
+.cs-main {
+  min-height: calc(100dvh - 60px);
+  background: var(--paper);
+}
+
+.cs-shot-fallback {
+  background: var(--paper);
+  padding: var(--space-5) var(--space-5) var(--space-3);
+}
+
+.cs-shot-fallback-note {
+  width: min(560px, 100%);
+  margin: 0 auto;
+  color: var(--ink-muted);
+  font: 400 var(--text-sm)/1.6 var(--font-sans);
+}
+
+.cs-desk {
+  position: relative;
+  height: calc(100dvh - 60px);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.cs-view {
+  position: absolute;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  scrollbar-width: thin;
+}
+
+.cs-shot-canvas {
+  position: relative;
+  width: 100%;
+}
+
+.cs-shot-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+/* Transparent hit targets positioned over every anchored copy entry */
+.cs-hotspot {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.cs-hotspot:hover {
+  outline: 1px solid var(--border-strong);
+  outline-offset: 2px;
+}
+
+.cs-hotspot:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* Live replacement overlay: background strip sampled from the same screenshot, new text drawn live */
+.cs-patch {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+.cs-patch-text {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-bottom: 2px;
+  font-family: -apple-system, 'Hiragino Sans', var(--font-sans);
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  color: var(--ink-strong);
+}
+
+.cs-patch.is-applied .cs-patch-text {
+  text-decoration: underline;
+  text-decoration-color: var(--accent-mark);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  text-decoration-skip-ink: none;
+}
+
+.cs-patch.is-blocked .cs-patch-text {
+  color: var(--danger);
+  text-decoration: underline;
+  text-decoration-color: var(--danger);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  text-decoration-skip-ink: none;
+}
+
+/* Selected word brass frame and hairline leader */
+.cs-target {
+  position: absolute;
+  z-index: 3;
+  border-radius: var(--radius-sm);
+  outline: 1px solid var(--accent-mark);
+  outline-offset: 3px;
+  pointer-events: none;
+}
+
+.cs-target.is-blocked {
+  outline-color: var(--danger);
+}
+
+.cs-leader {
+  position: absolute;
+  z-index: 3;
+  height: 1px;
+  background: var(--rule);
+  pointer-events: none;
+}
+
+/* ---- Minimal typographic proofing slip (no card, no shadow, top/bottom 1px rules only) ---- */
+.cs-slip {
+  position: absolute;
+  z-index: 4;
+  width: 380px;
+  padding: var(--space-4) 0 var(--space-3);
+  border-block: 1px solid var(--rule);
+  background: var(--paper);
+}
+
+.cs-slip-ja {
+  display: block;
+  margin: 0;
+  min-height: 1.6em;
+  color: var(--ink-strong);
+  font: 500 var(--text-lg)/1.6 var(--font-serif);
+  caret-color: var(--ink-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.cs-slip-ja:focus {
+  outline-style: solid;
+  outline-width: 0;
+}
+
+.cs-slip-ja[data-readonly="true"] {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.cs-slip-was {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-muted);
+  font: 400 13px/1.5 var(--font-sans);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.cs-slip-was .cp-ph {
+  text-decoration-line: none;
+}
+
+.cs-slip-label {
+  display: block;
+  margin: var(--space-4) 0 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.4 var(--font-sans);
+}
+
+.cs-slip-en {
+  display: block;
+  margin: 2px 0 0;
+  min-height: 1.6em;
+  color: var(--ink-muted);
+  font: 400 15px/1.6 var(--font-sans);
+  caret-color: var(--ink-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.cs-slip-en:focus {
+  outline-style: solid;
+  outline-width: 0;
+  color: var(--ink);
+}
+
+.cs-slip-en[data-readonly="true"] {
+  cursor: default;
+}
+
+.cs-slip-plural-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-top: 2px;
+}
+
+.cs-slip-plural-row .cs-slip-ja,
+.cs-slip-plural-row .cs-slip-en {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.cs-slip-hint-sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-muted);
+  font: 400 11px/1.5 var(--font-sans);
+}
+
+.cs-slip-note {
+  margin: var(--space-3) 0 0;
+  font: 400 var(--text-xs)/1.7 var(--font-sans);
+}
+
+.cs-slip-note.is-warn {
+  color: var(--accent-text);
+}
+
+.cs-slip-note.is-block {
+  color: var(--danger);
+}
+
+.cs-slip-revert-row {
+  margin: var(--space-2) 0 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+}
+
+.cs-slip-revert-row .cp-link-btn {
+  margin-left: 0;
+}
+
+.cs-slip-nav-rule {
+  height: 1px;
+  margin: var(--space-4) 0 0;
+  background: var(--border);
+}
+
+.cs-slip-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3) 0 0;
+  color: var(--ink);
+  font: 400 var(--text-sm)/1.4 var(--font-sans);
+}
+
+.cs-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: 400 var(--text-sm)/1.4 var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cs-nav-btn:hover:not(:disabled) {
+  color: var(--ink-strong);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.cs-nav-btn:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.cs-nav-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.cs-nav-hint {
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.4 var(--font-sans);
+  white-space: nowrap;
+}
+
+.cs-nav-hint kbd,
+.cs-corner kbd {
+  font: 500 var(--text-xs)/1 var(--font-mono);
+  color: var(--ink);
+}
+
+/* ---- Bottom-left two-line corner summary ---- */
+.cs-corner {
+  position: absolute;
+  left: var(--space-5);
+  bottom: var(--space-5);
+  z-index: 2;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.8 var(--font-sans);
+}
+
+.cs-corner strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.cs-corner-find {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cs-corner-find:hover {
+  color: var(--ink);
+}
+
+.cs-corner-find:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* ---- Quiet single-column fallback for unanchored / other-variant-only screen copy ---- */
+.cs-unanchored {
+  background: var(--paper);
+  padding: 0 var(--space-5) var(--space-6);
+}
+
+.cs-unanchored-inner {
+  width: min(560px, 100%);
+  margin: 0 auto;
+}
+
+.cs-unanchored-rule {
+  height: 1px;
+  background: var(--rule);
+  margin: 0 0 var(--space-5);
+}
+
+.cs-unanchored-head {
+  margin: 0 0 var(--space-4);
+  color: var(--ink-muted);
+  font: 500 var(--text-xs)/1.5 var(--font-sans);
+  letter-spacing: 0.04em;
+}
+
+.cs-unanchored-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.cs-unanchored-item {
+  padding: var(--space-2) 0;
+}
+
+.cs-unanchored-item.is-changed {
+  margin: 0 calc(var(--space-3) * -1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--hold);
+}
+
+.cs-unanchored-ja {
+  display: block;
+  margin: 0;
+  min-height: 1.75em;
+  color: var(--ink-strong);
+  font: 400 var(--text-base)/1.75 var(--font-serif);
+  caret-color: var(--ink-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.cs-unanchored-ja:focus,
+.cs-unanchored-en:focus {
+  outline-style: solid;
+  outline-width: 0;
+}
+
+.cs-unanchored-ja[data-readonly="true"],
+.cs-unanchored-en[data-readonly="true"] {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.cs-unanchored-ja.is-changed,
+.cs-unanchored-en.is-changed {
+  text-decoration: underline;
+  text-decoration-color: var(--accent-mark);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+
+.cs-unanchored-sec {
+  margin-top: var(--space-1);
+}
+
+.cs-unanchored-sec .cs-slip-label {
+  margin-top: var(--space-1);
+}
+
+.cs-unanchored-en {
+  display: block;
+  margin: 2px 0 0;
+  min-height: 1.6em;
+  color: var(--ink-muted);
+  font: 400 15px/1.6 var(--font-sans);
+  caret-color: var(--ink-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.cs-unanchored-en:focus {
+  color: var(--ink);
+}
+
+/* ---- Narrow screen (< 1024px, including 390px) ---- */
+.cs-mobile {
+  display: none;
+}
+
+.cs-preview {
+  position: relative;
+  width: 100%;
+  height: clamp(280px, 48dvh, 470px);
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.cs-preview-stage {
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+
+.cs-sheet {
+  padding: var(--space-4) var(--space-4) 112px;
+  background: var(--paper);
+}
+
+.cs-sheet:has(+ .cs-unanchored) {
+  padding-bottom: var(--space-5);
+}
+
+.cs-sheet .cs-slip-ja {
+  font-size: var(--text-lg);
+}
+
+.cs-sheet .cs-slip-en {
+  font-size: var(--text-base);
+}
+
+.cs-sheet-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: var(--space-3);
+}
+
+.cs-sheet-nav .cs-nav-btn {
+  min-height: 44px;
+  padding: 0 var(--space-1);
+}
+
+@media (max-width: 1023px) {
+  .cs-desk {
+    display: none;
+  }
+
+  .cs-mobile {
+    display: block;
+    min-height: calc(100dvh - 56px);
+    background: var(--paper);
+  }
+
+  .cs-mobile .cs-shot-fallback {
+    padding: var(--space-4) var(--space-4) var(--space-2);
+  }
+
+  .cs-mobile .cs-unanchored {
+    padding: var(--space-2) var(--space-4) 128px;
+  }
+
+  .cs-mobile .cs-unanchored-ja {
+    font-size: 17px;
+  }
+
+  .cs-mobile .cs-unanchored-en {
+    font-size: var(--text-base);
+  }
+
+  .cp-mhead .cs-mast-flip {
+    font-size: var(--text-sm);
+    gap: 2px;
+  }
+
+  .cp-mhead .cs-mast-flip button {
+    width: 32px;
+    height: 36px;
+  }
+}

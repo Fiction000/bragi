@@ -494,9 +494,12 @@ function summarizeChangeCounts(changes) {
 
 function listCatalogShots(store, catalogId) {
   return store.db
-    .prepare('SELECT shot_id, catalog_id, origin, mime, byte_size, sha256, created_at FROM state.copy_shots WHERE catalog_id = ? ORDER BY created_at, shot_id')
+    .prepare('SELECT shot_id, catalog_id, origin, rel_path, mime, byte_size, sha256, created_at FROM state.copy_shots WHERE catalog_id = ? ORDER BY created_at, shot_id')
     .all(catalogId)
-    .map((r) => ({ ...r }));
+    .map(({ rel_path, ...r }) => ({
+      ...r,
+      name: rel_path ? path.posix.basename(rel_path.replace(/\\/g, '/')) : null,
+    }));
 }
 
 function getDraftChangeSet(store, catalogId) {

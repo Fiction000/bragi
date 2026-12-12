@@ -2,12 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://bragi.local/contracts/distill.schema.json",
   "title": "distill",
-  "description": "Finish-time distillation: at most 3 judgment candidates and the known judgments the edits repeat. Checked by parseDistillOutput (packages/core/src/judgments.ts).",
+  "description": "Finish-time distillation: at most 3 atomic single-layer judgment candidates (voice / style / audience; mixed edits must be split into 2+ atomic rules with no cross-layer duplication) and the known judgments the edits repeat. Checked by parseDistillOutput (packages/core/src/judgments.ts).",
   "type": "object",
   "properties": {
     "candidates": {
       "type": "array",
       "maxItems": 3,
+      "description": "Atomic single-layer rule candidates (1 rule = 1 layer). If one edit mixes voice, style, or audience, split it into separate candidates referencing the same evidence id with zero duplication across layers.",
       "items": {
         "type": "object",
         "properties": {
@@ -28,6 +29,15 @@
               "tag-policy"
             ]
           },
+          "layer": {
+            "type": "string",
+            "enum": [
+              "voice",
+              "style",
+              "audience"
+            ],
+            "description": "Exactly one layer per candidate: voice (how to write: diction, rhythm, punctuation, cadence, tone), style (what to write/omit: claims, evidence, structure, disclosure/spoiler boundaries, fact discipline), or audience (who it is for: prior knowledge, friction, resistance, expectations)."
+          },
           "rule": {
             "type": "string",
             "minLength": 1
@@ -41,14 +51,45 @@
               "type": "string"
             },
             "minItems": 1
+          },
+          "evidence_status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "observed",
+              "inferred",
+              null
+            ],
+            "description": "Required ('observed' or 'inferred') when layer is 'audience'; null for 'voice' and 'style'. Inferences from draft edits must stay 'inferred' and must never be promoted to 'observed'."
+          },
+          "evidence_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Concrete reader-observation source (e.g. survey, interview, reader comment) when layer is 'audience' and evidence_status is 'observed'; otherwise null."
+          },
+          "evidence_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Observation date (YYYY-MM-DD) when layer is 'audience' and evidence_status is 'observed'; otherwise null."
           }
         },
         "required": [
           "scope",
           "kind",
+          "layer",
           "rule",
           "why",
-          "evidence"
+          "evidence",
+          "evidence_status",
+          "evidence_source",
+          "evidence_date"
         ],
         "additionalProperties": false
       }

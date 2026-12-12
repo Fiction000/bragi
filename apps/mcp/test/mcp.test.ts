@@ -159,3 +159,47 @@ test('get_context over stdio: golden examples for the article follow the decisio
     } finally { await client.close(); }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('MCP get_context & propose_decision: 3-layer output with Audience observed/inferred distinction and promotion guard', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wle-mcp-3layer-'));
+  try {
+    await cp(fixtureDrafts, path.join(dir, 'drafts'), { recursive: true });
+    const L = path.join(dir, 'ledger');
+    await createDecision(L, { id: 'D-2026-12-12-v1', scope: 'global', draft: null, medium: null, kind: 'phrasing', layer: 'voice', status: 'active', decided_by: '著者', decided_at: '2026-12-12', source: 's', body: '文末は言い切る。' } as never);
+    await createDecision(L, { id: 'D-2026-12-12-s1', scope: 'global', draft: null, medium: null, kind: 'fact-policy', layer: 'style', status: 'active', decided_by: '著者', decided_at: '2026-12-12', source: 's', body: '根拠のない比較は書かない。' } as never);
+    await createDecision(L, { id: 'D-2026-12-12-a1', scope: 'global', draft: null, medium: null, kind: 'structure', layer: 'audience', evidence_status: 'observed', evidence_source: '読者アンケート 2026-12', evidence_date: '2026-12-10', status: 'active', decided_by: '著者', decided_at: '2026-12-12', source: 's', body: '読者は設定例を先に見たがる。' } as never);
+    await createDecision(L, { id: 'D-2026-12-12-a2', scope: 'global', draft: null, medium: null, kind: 'structure', layer: 'audience', evidence_status: 'inferred', status: 'active', decided_by: '著者', decided_at: '2026-12-12', source: 'drafts/deciding-sample/run/v1#E00', body: '初学者は専門用語に詰まりやすい想定。' } as never);
+
+    const client = await connect(['--drafts-root', path.join(dir, 'drafts'), '--ledger', L, '--tasknotes', path.join(dir, 'none')]);
+    try {
+      const ctx = text(await client.callTool({ name: 'get_context', arguments: { slug: 'deciding-sample' } }));
+      assert.match(ctx, /層別: Voice 1・Style 1・Audience 2/);
+      assert.match(ctx, /## Voice（/);
+      assert.match(ctx, /## Style（/);
+      assert.match(ctx, /## Audience（/);
+      assert.match(ctx, /D-2026-12-12-a1[^]*観測事実 \/ observed[^]*出典: 読者アンケート 2026-12　観測日: 2026-12-10/);
+      assert.match(ctx, /D-2026-12-12-a2[^]*推測 \/ inferred/);
+
+      // Proposing an unbacked observed audience rule over MCP is refused.
+      const refused = await client.callTool({
+        name: 'propose_decision',
+        arguments: {
+          slug: 'bad-observed', proposed_by: 'mcp-agent', scope: 'global', kind: 'structure', layer: 'audience',
+          evidence_status: 'observed', evidence_source: '推測', evidence_date: '2026-12-12',
+          source: 'drafts/deciding-sample/run/v1#E00', body: '読者は長い前置きを嫌う。',
+        },
+      });
+      assert.equal((refused as any).isError, true);
+
+      // Proposing an inferred audience rule over MCP succeeds.
+      const ok = await client.callTool({
+        name: 'propose_decision',
+        arguments: {
+          slug: 'ok-inferred', proposed_by: 'mcp-agent', scope: 'global', kind: 'structure', layer: 'audience',
+          evidence_status: 'inferred', source: 'drafts/deciding-sample/run/v1#E00', body: '読者は長い前置きを嫌う想定。',
+        },
+      });
+      assert.ok(!(ok as any).isError, text(ok));
+    } finally { await client.close(); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

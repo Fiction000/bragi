@@ -6,8 +6,10 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
+  AUDIENCE_EVIDENCE_STATUSES,
   getCopyChangesService,
   KINDS,
+  LAYERS,
   listCopyCatalogsService,
   proposeDecisionFor,
   readCopyCatalogService,
@@ -161,6 +163,7 @@ export function registerTools(server: McpServer, { options, store }: ToolDeps): 
     description: 'Create one candidate decision (structured propose_decision) in the proposals folder, never the ledger; it becomes a decision only if the author adopts it in Bragi. doc_id names the article for scope=draft; evidence records where it came from.',
     inputSchema: {
       slug: str.regex(/^[a-z0-9][a-z0-9-]{0,80}$/), proposed_by: str.min(1).max(80), body: str.min(1).max(2000), kind: z.enum(KINDS), source: str.min(1).max(500),
+      layer: z.enum(LAYERS).optional(), evidence_status: z.enum(AUDIENCE_EVIDENCE_STATUSES).optional(), evidence_source: str.min(1).max(500).optional(), evidence_date: str.regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       scope: z.enum(SCOPES), doc_id: DOC_ID.optional(), draft: str.optional(), medium: str.optional(),
       check: z.object({ type: z.enum(['none', 'regex']), pattern: str.max(500).optional(), message: str.max(300).optional() }).strict().optional(),
       evidence: z.array(z.object({ kind: z.enum(['proposal', 'review_finding', 'user_edit', 'report_question']), ref: str.max(200) }).strict()).max(10).optional(),

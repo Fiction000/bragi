@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Ajv2020 from 'ajv/dist/2020.js';
-import { KINDS, parseDistillOutput } from '@wle/core';
+import { KINDS, LAYERS, parseDistillOutput, STRUCTURAL_OVERCOMPLETION_KINDS } from '@wle/core';
 import editSingle from '@wle/core/contracts/edit-single.schema.json' with { type: 'json' };
 import editMulti from '@wle/core/contracts/edit-multi.schema.json' with { type: 'json' };
 import editImage from '@wle/core/contracts/edit-image.schema.json' with { type: 'json' };
@@ -49,14 +49,14 @@ const CONTRACTS = {
   },
   review: {
     schema: review,
-    good: { findings: [{ finding_id: 'f1', section_id: section.section_id, base_revision: section.section_sha, anchor: { quote: QUOTE, occurrence: 1 }, category: 'auto', rationale: '文を簡潔にします。', proposal: '夕方、川沿いを歩きました。', decision_required: false, source_refs: [] }] },
-    bad: { findings: [{ finding_id: 'f1', section_id: section.section_id, base_revision: section.section_sha, anchor: { quote: QUOTE, occurrence: 2 }, category: 'auto', rationale: 'r', proposal: 'p', decision_required: false, source_refs: [] }] },
+    good: { findings: [{ finding_id: 'f1', section_id: section.section_id, base_revision: section.section_sha, anchor: { quote: QUOTE, occurrence: 1 }, category: 'auto', structural_kind: null, rationale: '文を簡潔にします。', proposal: '夕方、川沿いを歩きました。', decision_required: false, source_refs: [] }] },
+    bad: { findings: [{ finding_id: 'f1', section_id: section.section_id, base_revision: section.section_sha, anchor: { quote: QUOTE, occurrence: 2 }, category: 'auto', structural_kind: null, rationale: 'r', proposal: 'p', decision_required: false, source_refs: [] }] },
     parse: value => validateReviewResult(value, section).valid,
   },
   distill: {
     schema: distill,
-    good: { candidates: [{ scope: 'global', kind: 'phrasing', rule: '寄り道の説明は一文で済ませる。', why: '書き手が寄り道の説明を短くしていた。', evidence: ['E00'] }], recurrence: [{ id: 'D-2026-12-01-x', evidence: ['E00'] }] },
-    bad: { candidates: [{ scope: 'draft', kind: 'phrasing', rule: 'r', why: 'w', evidence: ['E00'] }], recurrence: [] },
+    good: { candidates: [{ scope: 'global', kind: 'phrasing', layer: 'voice', rule: '寄り道の説明は一文で済ませる。', why: '書き手が寄り道の説明を短くしていた。', evidence: ['E00'], evidence_status: null, evidence_source: null, evidence_date: null }], recurrence: [{ id: 'D-2026-12-01-x', evidence: ['E00'] }] },
+    bad: { candidates: [{ scope: 'draft', kind: 'phrasing', layer: 'voice', rule: 'r', why: 'w', evidence: ['E00'], evidence_status: null, evidence_source: null, evidence_date: null }], recurrence: [] },
     parse: value => {
       const out = parseDistillOutput(JSON.stringify(value), { pairIds: ['E00'], knownIds: ['D-2026-12-01-x'] });
       return out.candidates.length === value.candidates.length && out.recurrence.length === value.recurrence.length;
@@ -103,6 +103,22 @@ test('the parsers stay stricter than the schema where the schema cannot say it: 
   assert.equal(validateReviewResult(elsewhere, section).valid, false);
 });
 
-test('the distillation contract names the same kinds as the ledger', () => {
+test('the distillation contract names the same kinds and layers as the ledger', () => {
   assert.deepEqual(distill.properties.candidates.items.properties.kind.enum, [...KINDS]);
+  assert.deepEqual(distill.properties.candidates.items.properties.layer.enum, [...LAYERS]);
+});
+
+test('the review contract accepts all 5 structural overcompletion kinds and refuses unknown ones', () => {
+  assert.deepEqual(review.properties.findings.items.properties.structural_kind.enum, [...STRUCTURAL_OVERCOMPLETION_KINDS, null]);
+  const validate = ajv.compile(review);
+  for (const kind of STRUCTURAL_OVERCOMPLETION_KINDS) {
+    const sample = structuredClone(CONTRACTS.review.good);
+    sample.findings[0].structural_kind = kind;
+    assert.equal(validate(sample), true, `schema must accept ${kind}`);
+    assert.equal(validateReviewResult(sample, section).valid, true, `parser must accept ${kind}`);
+  }
+  const invalid = structuredClone(CONTRACTS.review.good);
+  invalid.findings[0].structural_kind = 'not_a_structural_kind';
+  assert.equal(validate(invalid), false);
+  assert.equal(validateReviewResult(invalid, section).valid, false);
 });

@@ -126,3 +126,21 @@ test('brief: golden examples follow the decisions as Before → After samples, c
     assert.ok(!alone.text.includes('あ'.repeat(500)), 'a long text is cut');
   } finally { await rm(base, { recursive: true, force: true }); }
 });
+
+test('brief: 3-layer decisions group into Voice / Style / Audience with observed vs inferred annotations', async () => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'wle-ex-brief-3layer-'));
+  const led = path.join(base, 'ledger');
+  try {
+    await createDecision(led, { id: 'D-2026-12-12-v', scope: 'global', kind: 'phrasing', layer: 'voice', status: 'active', decided_by: '著者', decided_at: '2026-12-12', source: 's', body: '文末は言い切る。' });
+    await createDecision(led, { id: 'D-2026-12-12-s', scope: 'global', kind: 'fact-policy', layer: 'style', status: 'active', decided_by: '著者', decided_at: '2026-12-12', source: 's', body: '出典のない断定は避ける。' });
+    await createDecision(led, { id: 'D-2026-12-12-a1', scope: 'global', kind: 'structure', layer: 'audience', evidence_status: 'observed', evidence_source: '読者アンケート #1', evidence_date: '2026-12-10', status: 'active', decided_by: '著者', decided_at: '2026-12-12', source: 's', body: '具体例を先に置く。' });
+    await createDecision(led, { id: 'D-2026-12-12-a2', scope: 'global', kind: 'structure', layer: 'audience', evidence_status: 'inferred', status: 'active', decided_by: '著者', decided_at: '2026-12-12', source: 'drafts/x#E00', body: '専門用語に補足を置く。' });
+    const brief = await judgmentBrief(led, { draft: 'sample', medium: 'エッセイ' });
+    assert.equal(brief.count, 4);
+    assert.match(brief.text, /\[Voice\]\n- D-2026-12-12-v: 文末は言い切る。/);
+    assert.match(brief.text, /\[Style\]\n- D-2026-12-12-s: 出典のない断定は避ける。/);
+    assert.match(brief.text, /\[Audience — distinguish observed facts from inferred hypotheses\]/);
+    assert.match(brief.text, /D-2026-12-12-a1 \[observed \| source: 読者アンケート #1 \| date: 2026-12-10\]/);
+    assert.match(brief.text, /D-2026-12-12-a2 \[inferred — hypothesis only, do not treat as confirmed reader fact/);
+  } finally { await rm(base, { recursive: true, force: true }); }
+});

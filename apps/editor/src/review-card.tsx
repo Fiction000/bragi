@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { compactSegments } from './finish-summary.mjs';
 import { readableDiff } from './review-diff.mjs';
-import { t } from './i18n';
+import { t, tOptional } from './i18n';
 import { statementFor } from './judgment-rail.mjs';
 import { ThreeStrings } from './brand-mark';
 import { cardEditKey } from './card-edit.mjs';
 
-export type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
+export type StructuralKind = 'unsupported_connective_tissue' | 'epistemic_inflation' | 'argument_self_commentary' | 'performed_voice' | 'over_resolved_endings';
+export type Finding = { finding_id: string; section_id: string; base_revision: string; anchor: { quote: string; occurrence: number }; category: 'auto' | 'decision'; structural_kind?: StructuralKind | null; rationale: string; proposal: string; decision_required: boolean; source_refs: string[] };
 export const NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
 export const numberOf = (index: number) => NUMBERS[index] ?? `#${index + 1}`;
 
@@ -41,12 +42,13 @@ export function ProposalCard({ nodeRef, finding, index, total, position, section
   const pair = paragraphPair(sectionContent, finding, proposal);
   const adopt = () => { if (proposal.trim()) onAdopt(proposal === finding.proposal ? undefined : proposal); };
   const decision = effectiveDecision(finding);
+  const structuralLabel = finding.structural_kind ? tOptional(`review.structural.${finding.structural_kind}`) : null;
   const id = `review-compare-${finding.finding_id}`;
   // A card folding away is no longer under the pointer, whatever the last mouse event said.
   useEffect(() => { if (ghost) onLink?.(null); }, [ghost, onLink]);
   const link = ghost ? {} : { onMouseEnter: () => onLink?.([index + 1]), onMouseLeave: () => onLink?.(null), onFocus: () => onLink?.([index + 1]), onBlur: () => onLink?.(null) };
   return <article className={ghost ? 'review-card-ghost' : `review-finding review-card${focused ? ' focused' : ''}${linked ? ' is-linked' : ''}`} data-finding-id={ghost ? undefined : finding.finding_id} aria-label={ghost ? undefined : t('review.cardAria', { n: position })} aria-hidden={ghost || undefined} inert={ghost} tabIndex={ghost ? undefined : -1} ref={ghost ? undefined : nodeRef} {...link}>
-    <header className="review-card-head"><span className="review-card-number" aria-hidden="true">{numberOf(index)}</span><span className="review-card-category">{t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</span><span className="review-card-counter figures">{t('review.counter', { n: position, total })}</span></header>
+    <header className="review-card-head"><span className="review-card-number" aria-hidden="true">{numberOf(index)}</span><span className="review-card-category">{t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</span>{structuralLabel && <span className="review-card-structural" data-structural-kind={finding.structural_kind ?? undefined}>{structuralLabel}</span>}<span className="review-card-counter figures">{t('review.counter', { n: position, total })}</span></header>
     <p className="review-card-reason">{finding.rationale}</p>
     <div className="review-diff" data-compare={compare ? 'paragraph' : 'sentence'}><Diff before={compare ? pair.before : finding.anchor.quote} after={compare ? pair.after : proposal} compact={compare} /></div>
     {edit !== null && <textarea className="review-edit-input" aria-label={t('review.editLabel')} autoFocus value={edit} maxLength={4000} disabled={busy} onChange={event => setEdit(event.target.value)} onKeyDown={event => { const action = cardEditKey(event.nativeEvent); if (!action) return; event.preventDefault(); if (action === 'close') setEdit(null); else if (!busy && !notice) adopt(); }} />}

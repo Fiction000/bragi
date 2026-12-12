@@ -216,6 +216,15 @@ test('decision propose / list: proposeDecisionV2 writes one P-*.md (a retry is c
   assert.equal((await w.cli(['decision', 'list', '--scope', 'planet', ...ledger])).code, 2);
   const unconfigured = await w.cli(['decision', 'list', '--json']);
   assert.deepEqual([unconfigured.code, unconfigured.json().error.code], [1, 'CONFIG_MISSING'], 'no ledger is the existing exit 1');
+
+  // 3-layer CLI flags: propose audience (inferred ok, observed without source refused), list --layer filters cleanly.
+  const audBad = await w.cli(['decision', 'propose', '--slug', 'aud-bad', '--by', 'a', '--kind', 'structure', '--layer', 'audience', '--evidence-status', 'observed', '--scope', 'global', '--source', 'drafts/x#E00', '--body', '推測。', '--json', ...ledger, ...w.common]);
+  assert.deepEqual([audBad.code, audBad.json().error.code], [5, 'SCHEMA_INVALID']);
+  const audOk = await w.cli(['decision', 'propose', '--slug', 'aud-ok', '--by', 'a', '--kind', 'structure', '--layer', 'audience', '--evidence-status', 'inferred', '--scope', 'global', '--source', 'drafts/x#E00', '--body', '初学者は専門用語に詰まる想定。', '--json', ...ledger, ...w.common]);
+  assert.equal(audOk.code, 0, audOk.err);
+  const onlyAud = await w.cli(['decision', 'list', '--layer', 'audience', '--json', ...ledger]);
+  assert.equal(onlyAud.code, 0, onlyAud.err);
+  assert.deepEqual(onlyAud.json().decisions.map((d: { id: string; layer: string; evidence_status?: string }) => [d.id, d.layer, d.evidence_status]), [[audOk.json().proposal_id, 'audience', 'inferred']]);
 });
 
 test('review record: the MCP input as a file; all queued is 0, some patches rejected is 10, a bad file 2 or 5', async t => {

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { hermesApiConfig, proxyRunsEvents as proxyAgentEvents } from '../providers/adapters/hermes-runs.mjs';
-import { applyFinding, rebaseFindings, readReviewSession, reviewSections, updateReviewSession, validateReviewResult, writeReviewSession } from '../review.mjs';
+import { applyFinding, rebaseFindings, readReviewSession, REVIEW_INSTRUCTION, reviewSections, STRUCTURAL_OVERCOMPLETION_KINDS, updateReviewSession, validateReviewResult, writeReviewSession } from '../review.mjs';
 
 const FAKE_KEY = 'fake-test-key';
 
@@ -125,4 +125,29 @@ test('a proposal the writer edited before accepting replaces the quote with thei
   const finding = { section_id: section.section_id, base_revision: section.section_sha, anchor: { quote: 'Current wording.', occurrence: 1 }, proposal: 'Clear wording.' };
   assert.equal(applyFinding(markdown, finding, 'My own wording.').markdown, '# One\nMy own wording.\n\n# Two\nOther paragraph.');
   assert.equal(applyFinding(markdown, finding, undefined).markdown, '# One\nClear wording.\n\n# Two\nOther paragraph.');
+});
+
+test('structural overcompletion: review prompt checks all 5 aspects first, and validator accepts 5 kinds, null, and legacy findings without structural_kind', () => {
+  for (const kind of STRUCTURAL_OVERCOMPLETION_KINDS) assert.ok(REVIEW_INSTRUCTION.includes(kind), `prompt missing ${kind}`);
+  assert.ok(REVIEW_INSTRUCTION.indexOf('Step 1') < REVIEW_INSTRUCTION.indexOf('Step 2'));
+
+  const section = reviewSections('# One\nここが重要なポイントです。')[0];
+  const base = {
+    finding_id: 'f1', section_id: section.section_id, base_revision: section.section_sha,
+    anchor: { quote: 'ここが重要なポイントです。', occurrence: 1 },
+    category: 'auto', rationale: '議論のメタ実況を削ります。', proposal: '結論だけを書きます。',
+    decision_required: false, source_refs: [],
+  };
+  // Legacy finding omitting structural_kind stays valid and untouched.
+  assert.deepEqual(validateReviewResult({ findings: [base] }, section), { valid: true, findings: [base] });
+  // Explicit null is valid.
+  assert.equal(validateReviewResult({ findings: [{ ...base, structural_kind: null }] }, section).valid, true);
+  // Every one of the 5 structural overcompletion kinds is valid.
+  for (const kind of STRUCTURAL_OVERCOMPLETION_KINDS) {
+    assert.equal(validateReviewResult({ findings: [{ ...base, structural_kind: kind }] }, section).valid, true, kind);
+  }
+  // Invalid structural_kind values are refused.
+  for (const bad of ['made_up', '', 123, ['argument_self_commentary']]) {
+    assert.equal(validateReviewResult({ findings: [{ ...base, structural_kind: bad }] }, section).valid, false, JSON.stringify(bad));
+  }
 });

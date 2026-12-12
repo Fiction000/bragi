@@ -5,7 +5,7 @@ import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { createDecision, decisionsFor, getContext, getDraft, listDrafts, loadLedger, renderContext, retireDecision, UnknownDraft, type DecisionInput } from '../src/index.ts';
+import { createDecision, decisionsByLayer, decisionsFor, getContext, getDraft, listDrafts, loadLedger, renderContext, retireDecision, UnknownDraft, type Decision, type DecisionInput } from '../src/index.ts';
 
 const run = promisify(execFile);
 const drafts = path.resolve('test/fixtures/drafts');
@@ -83,5 +83,58 @@ test('service: context reads a ledger with Vault metadata, and a refused file is
     await writeFile(path.join(L, 'D-2026-11-16-bad.md'), '---\nid: D-2026-11-16-bad\nsurprise: 1\n---\nx\n');
     const bad = await getContext(o, 'deciding-sample');
     assert.match(bad, /読めなかった台帳ファイル 1件\n> - D-2026-11-16-bad\.md：.*unknown key surprise/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('context: organizes active decisions into Voice / Style / Audience layers, handles legacy fallback, and distinguishes observed vs inferred audience entries', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wle-ctx-3layer-'));
+  const L = path.join(dir, 'ledger');
+  try {
+    // Legacy entries (no `layer`): phrasing -> voice, fact-policy -> style
+    await createDecision(L, mk('D-2026-12-10-legacy-phrasing', { scope: 'global', draft: null, kind: 'phrasing', body: 'レガシー言い回しルール。' }));
+    await createDecision(L, mk('D-2026-12-10-legacy-fact', { scope: 'global', draft: null, kind: 'fact-policy', body: 'レガシー事実規律ルール。' }));
+    // Explicit 3-layer entries
+    await createDecision(L, mk('D-2026-12-12-voice', { scope: 'medium', draft: null, medium: '解説記事', kind: 'phrasing', layer: 'voice', body: '語尾を言い切る。' }));
+    await createDecision(L, mk('D-2026-12-12-style', { scope: 'draft', draft: 'deciding-sample', kind: 'structure', layer: 'style', body: 'ネタバレ境界を冒頭で明示する。' }));
+    await createDecision(L, mk('D-2026-12-12-aud-obs', {
+      scope: 'global', draft: null, kind: 'structure', layer: 'audience',
+      evidence_status: 'observed', evidence_source: '読者アンケート 2026-12', evidence_date: '2026-12-10',
+      body: '読者は設定例を先に求める。',
+    }));
+    await createDecision(L, mk('D-2026-12-12-aud-inf', {
+      scope: 'global', draft: null, kind: 'structure', layer: 'audience',
+      evidence_status: 'inferred', source: 'drafts/deciding-sample/editor-run/v1#E00',
+      body: '読者は用語の前提がないかもしれない。',
+    }));
+
+    const { decisions } = await loadLedger(L);
+    const byLayer = decisionsByLayer(decisions, { draft: 'deciding-sample', medium: '解説記事' });
+    assert.deepEqual(byLayer.voice.map(d => d.meta.id), ['D-2026-12-10-legacy-phrasing', 'D-2026-12-12-voice']);
+    assert.deepEqual(byLayer.style.map(d => d.meta.id), ['D-2026-12-10-legacy-fact', 'D-2026-12-12-style']);
+    assert.deepEqual(byLayer.audience.map(d => d.meta.id), ['D-2026-12-12-aud-inf', 'D-2026-12-12-aud-obs']);
+
+    const md = renderContext(decisions, { draft: 'deciding-sample', medium: '解説記事' });
+    assert.match(md, /層別: Voice 2・Style 2・Audience 2/);
+    const vPos = md.indexOf('## Voice（');
+    const sPos = md.indexOf('## Style（');
+    const aPos = md.indexOf('## Audience（');
+    assert.ok(vPos > 0 && sPos > vPos && aPos > sPos, 'sections must appear in Voice -> Style -> Audience order');
+    assert.match(md, /観測事実（observed）と推測（inferred）を区別して扱うこと/);
+    assert.match(md, /D-2026-12-12-aud-obs[^]*観測事実 \/ observed[^]*出典: 読者アンケート 2026-12　観測日: 2026-12-10/);
+    assert.match(md, /D-2026-12-12-aud-inf[^]*推測 \/ inferred[^]*推測（inferred・未観測の仮説。確定事実として扱わない）/);
+
+    // Defense-in-depth: even a tampered Decision bypassing schema validation cannot render as observed without valid source + date.
+    const tampered: Decision = {
+      file: '/x/D-2026-12-12-tampered.md',
+      body: '未検証の推測。',
+      meta: {
+        id: 'D-2026-12-12-tampered', scope: 'global', medium: null, draft: null, kind: 'structure', layer: 'audience',
+        evidence_status: 'observed', evidence_source: 'E00', evidence_date: '2026-12-12',
+        status: 'active', decided_by: '著者', decided_at: '2026-12-12', source: 'drafts/x#E00', check: { type: 'none' },
+      },
+    };
+    const tamperedMd = renderContext([tampered], { draft: 'deciding-sample', medium: '解説記事' });
+    assert.match(tamperedMd, /D-2026-12-12-tampered（全体・structure・推測 \/ inferred）/);
+    assert.doesNotMatch(tamperedMd, /D-2026-12-12-tampered（[^）]*観測事実/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createDecision, loadLedger, parseDecision, retireDecision, serializeDecision, type DecisionInput } from '../src/index.ts';
+import {
+  createDecision, effectiveAudienceStatus, isValidObservedAudienceEvidence, isValidObservedAudienceSource,
+  loadLedger, parseDecision, resolveDecisionLayer, retireDecision, serializeDecision, type DecisionInput,
+} from '../src/index.ts';
 
 const sample = (over: Partial<DecisionInput> = {}): DecisionInput => ({
   id: 'D-2026-11-16-sample-q02', scope: 'medium', medium: '合成の媒体', draft: null, kind: 'fact-policy', status: 'active',
@@ -151,4 +154,90 @@ test('ledger: retiring a CRLF file keeps every line ending CRLF', async () => {
     assert.equal(written, text.replace('status: active\r\n', 'status: retired\r\nretired_at: 2026-11-19\r\n'));
     assert.doesNotMatch(written, /[^\r]\n/);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('ledger: 3-layer classification (voice / style / audience) round-trips and preserves legacy compatibility', async () => {
+  const dir = await tmpdir();
+  try {
+    // Legacy entries without layer parse and map deterministically.
+    assert.equal(resolveDecisionLayer({ kind: 'phrasing' }), 'voice');
+    for (const kind of ['structure', 'fact', 'fact-policy', 'tag-policy'] as const) {
+      assert.equal(resolveDecisionLayer({ kind }), 'style');
+    }
+    const legacy = parseDecision(serializeDecision(sample()), '/x/D-2026-11-16-sample-q02.md');
+    assert.equal(legacy.meta.layer, undefined);
+    assert.equal(resolveDecisionLayer(legacy.meta), 'style');
+
+    const voice = await createDecision(dir, sample({
+      id: 'D-2026-12-12-voice-01', scope: 'global', medium: null, kind: 'phrasing', layer: 'voice',
+      body: '文末の「〜だと思います」を削り、言い切る。',
+    }));
+    const style = await createDecision(dir, sample({
+      id: 'D-2026-12-12-style-01', scope: 'global', medium: null, kind: 'fact-policy', layer: 'style',
+      body: '出典が確認できない比較数値は本文に書かない。',
+    }));
+    const audienceObserved = await createDecision(dir, sample({
+      id: 'D-2026-12-12-aud-obs', scope: 'global', medium: null, kind: 'structure', layer: 'audience',
+      evidence_status: 'observed', evidence_source: '読者アンケート 2026-12（回答 42 件）', evidence_date: '2026-12-10',
+      body: 'Docker の基本コマンドは前提知識として省略せず 1 行補足を置く。',
+    }));
+    const audienceInferred = await createDecision(dir, sample({
+      id: 'D-2026-12-12-aud-inf', scope: 'global', medium: null, kind: 'structure', layer: 'audience',
+      evidence_status: 'inferred',
+      body: '導入の背景説明が長いと離脱しやすい想定のため、先に結論を書く。',
+    }));
+
+    assert.equal(voice.meta.layer, 'voice');
+    assert.equal(style.meta.layer, 'style');
+    assert.deepEqual(
+      [audienceObserved.meta.layer, audienceObserved.meta.evidence_status, audienceObserved.meta.evidence_source, audienceObserved.meta.evidence_date],
+      ['audience', 'observed', '読者アンケート 2026-12（回答 42 件）', '2026-12-10'],
+    );
+    assert.deepEqual([audienceInferred.meta.layer, audienceInferred.meta.evidence_status], ['audience', 'inferred']);
+
+    const { decisions, problems } = await loadLedger(dir);
+    assert.deepEqual(problems, []);
+    assert.equal(decisions.length, 4);
+
+    // Retiring an audience decision preserves its layer/evidence frontmatter byte-for-byte.
+    const retired = await retireDecision(dir, 'D-2026-12-12-aud-obs', '2026-12-12');
+    assert.equal(retired.meta.status, 'retired');
+    assert.equal(retired.meta.evidence_status, 'observed');
+    assert.equal(retired.meta.evidence_source, '読者アンケート 2026-12（回答 42 件）');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('ledger: audience observation guard refuses missing provenance, bad date, inferred/edit-only sources, and non-audience evidence fields', () => {
+  const bad = (over: Partial<DecisionInput>) => () => serializeDecision(sample({
+    id: 'D-2026-12-12-aud-bad', scope: 'global', medium: null, kind: 'structure', ...over,
+  }));
+
+  // Audience layer requires explicit observed/inferred status.
+  assert.throws(bad({ layer: 'audience' }), /evidence_status/);
+  // Observed audience rule MUST have both concrete evidence_source and YYYY-MM-DD evidence_date.
+  assert.throws(bad({ layer: 'audience', evidence_status: 'observed' }), /evidence_source/);
+  assert.throws(bad({ layer: 'audience', evidence_status: 'observed', evidence_source: '読者インタビュー #3' }), /evidence_date/);
+  assert.throws(bad({ layer: 'audience', evidence_status: 'observed', evidence_date: '2026-12-10' }), /evidence_source/);
+  assert.throws(bad({ layer: 'audience', evidence_status: 'observed', evidence_source: '読者インタビュー #3', evidence_date: '2026/12/10' }), /YYYY-MM-DD/);
+
+  // Inferred/placeholder/edit-diff sources must never pass as observed reader facts.
+  for (const fakeSource of ['推測', '仮説', 'inferred', 'guess', 'unknown', 'none', 'E00', 'R01', 'E00,E01', 'drafts/my-article/run/v1#E00', 'drafts/my-article/run/v1#R02']) {
+    assert.equal(isValidObservedAudienceSource(fakeSource), false, `should reject ${fakeSource}`);
+    assert.equal(isValidObservedAudienceEvidence(fakeSource, '2026-12-10'), false, `should reject evidence ${fakeSource}`);
+    assert.throws(
+      bad({ layer: 'audience', evidence_status: 'observed', evidence_source: fakeSource, evidence_date: '2026-12-10' }),
+      /evidence_source/,
+      `ledger must refuse observed audience with fake source "${fakeSource}"`,
+    );
+  }
+
+  // Non-audience layers cannot carry audience evidence fields.
+  assert.throws(bad({ layer: 'voice', evidence_status: 'inferred' }), /layer=audience/);
+  assert.throws(bad({ layer: 'style', evidence_source: '読者アンケート' }), /layer=audience/);
+  assert.throws(bad({ evidence_date: '2026-12-10' }), /layer=audience/);
+
+  // Defense-in-depth status check refuses unbacked observed claims.
+  assert.equal(effectiveAudienceStatus({ evidence_status: 'observed', evidence_source: 'E00', evidence_date: '2026-12-10' }), 'inferred');
+  assert.equal(effectiveAudienceStatus({ evidence_status: 'observed', evidence_source: '読者アンケート', evidence_date: undefined }), 'inferred');
+  assert.equal(effectiveAudienceStatus({ evidence_status: 'observed', evidence_source: '読者アンケート', evidence_date: '2026-12-10' }), 'observed');
 });

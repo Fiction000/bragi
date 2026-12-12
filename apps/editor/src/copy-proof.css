@@ -1,0 +1,1075 @@
+/* Direction A proof sheet (PR-6a). Uses only var(--*) tokens from tokens.css.
+   No raw colors, no left accent bars, no top accent bands, no 999px pills, no drop shadows on paper,
+   no transition: all, no centered/right-aligned Japanese text. */
+
+.cp-root {
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--text-sm)/1.5 var(--font-sans);
+}
+
+.cp-root button,
+.confirm-dialog.copy-confirm button {
+  text-align: start;
+}
+
+.cp-mono {
+  font-family: var(--font-mono);
+}
+
+/* ---- Desktop 60px obsidian masthead ---- */
+.cp-mast {
+  --ink-inverse: var(--on-masthead);
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 60px;
+  padding: 0 var(--space-5);
+  background: var(--masthead);
+  border-bottom: 1px solid var(--masthead-rule);
+  color: var(--on-masthead);
+}
+
+.cp-mhead {
+  --ink-inverse: var(--on-masthead);
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: 56px;
+  padding: 0 var(--space-3) 0 var(--space-1);
+  background: var(--masthead);
+  border-bottom: 1px solid var(--masthead-rule);
+  color: var(--on-masthead);
+}
+
+html[data-desktop-platform="darwin"] .cp-mast,
+html[data-desktop-platform="darwin"] .cp-mhead {
+  padding-left: 84px;
+  -webkit-app-region: drag;
+}
+
+html[data-desktop-platform] :is(.cp-mast, .cp-mhead) :is(a, button) {
+  -webkit-app-region: no-drag;
+}
+
+.cp-mast-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-2) 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--bar-text);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+  text-align: start;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.cp-mast-back:hover {
+  color: var(--on-masthead);
+}
+
+.cp-mast-back:focus-visible,
+.cp-mast-chip:focus-visible,
+.cp-mast-primary:focus-visible {
+  outline: var(--focus-ring-inverse);
+  outline-offset: var(--focus-offset);
+}
+
+.cp-mast-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--masthead-rule);
+  flex: none;
+}
+
+.cp-mast-title {
+  margin: 0;
+  color: var(--on-masthead);
+  font: 500 var(--text-base)/1 var(--font-serif);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cp-mast-space {
+  flex: 1;
+  min-width: 0;
+}
+
+.cp-mast-chip {
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--bar-tint);
+  color: var(--bar-text);
+  font: 500 var(--text-xs)/1 var(--font-sans);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.cp-mast-chip:hover:not([aria-pressed="true"]) {
+  background: var(--bar-tint-hover);
+  color: var(--on-masthead);
+}
+
+.cp-mast-chip[aria-pressed="true"] {
+  background: var(--bar-tint-on);
+  color: var(--on-masthead);
+}
+
+.cp-mast-count {
+  color: var(--bar-quiet);
+  font: 400 var(--text-xs)/1.4 var(--font-sans);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.cp-mast-count strong {
+  color: var(--on-masthead);
+  font-weight: 500;
+}
+
+.cp-mast-block-hint {
+  margin-left: var(--space-3);
+  color: var(--bar-text);
+}
+
+/* Primary on obsidian is paper (matching .top .finish-primary in shell.css). */
+.cp-mast-primary {
+  flex: none;
+  height: 32px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--ink-inverse);
+  box-shadow: var(--bar-primary-lift);
+  color: var(--masthead);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.cp-mast-primary:hover:not(:disabled) {
+  background: var(--bar-primary-hover);
+}
+
+.cp-mast-primary:disabled {
+  background: var(--bar-tint);
+  box-shadow: inset 0 0 0 1px var(--masthead-rule);
+  color: var(--bar-quiet);
+  cursor: default;
+}
+
+/* While the confirm sheet is open, the primary behind it steps down to an outline. */
+.cp-root.is-confirming .cp-mast-primary,
+.cp-root:has(dialog[open]) .cp-mast-primary {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--masthead-rule);
+  color: var(--bar-text);
+}
+
+/* ---- Status / error banner ---- */
+.cp-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-5);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--ink);
+  font: 400 var(--text-sm)/1.5 var(--font-sans);
+}
+
+.cp-banner.is-error {
+  color: var(--danger);
+}
+
+.cp-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.cp-banner a {
+  color: var(--ink-strong);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---- Main two-column proof sheet ---- */
+.cp-proof {
+  display: grid;
+  grid-template-columns: clamp(440px, 41.6vw, 600px) minmax(0, 1fr);
+  min-height: calc(100dvh - 60px);
+}
+
+.cp-proof.is-unscreened {
+  display: block;
+}
+
+.cp-proof.is-unscreened .cp-ms {
+  display: flex;
+  justify-content: center;
+  padding: 36px var(--space-5) var(--space-6);
+}
+
+.cp-proof.is-unscreened .cp-ms-col {
+  width: min(520px, calc(100% - 196px));
+}
+
+/* ---- Left stage (screenshot + pins + screen switcher) ---- */
+.cp-stage {
+  position: sticky;
+  top: 60px;
+  height: calc(100dvh - 60px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: var(--space-5) var(--space-5) var(--space-6);
+  background: var(--sunken);
+  border-right: 1px solid var(--border);
+}
+
+.cp-stage-inner {
+  width: min(352px, 100%);
+}
+
+.cp-shot {
+  position: relative;
+}
+
+.cp-shot > img {
+  display: block;
+  width: 100%;
+  height: auto;
+  outline: 1px solid var(--border);
+}
+
+/* Type-number pins: hairline circle beside the real words, never a badge. */
+.cp-pin {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  margin: -8.5px 0 0 -8.5px;
+  padding: 0;
+  border: 1px solid var(--ink-muted);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink-muted);
+  font: 500 9px/1 var(--font-mono);
+  cursor: pointer;
+  transition: border-color var(--dur-instant) var(--ease-out), color var(--dur-instant) var(--ease-out), background-color var(--dur-instant) var(--ease-out);
+}
+
+.cp-pin.is-changed {
+  border-color: var(--accent-mark);
+  background: var(--accent-wash);
+  color: var(--accent-text);
+}
+
+.cp-pin.is-current {
+  border-width: 1.5px;
+  border-color: var(--ink-strong);
+  color: var(--ink-strong);
+  font-weight: 700;
+}
+
+.cp-pin.is-blocked,
+.cp-pin.is-current.is-blocked {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.cp-pin:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.cp-screens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+  font: 400 var(--text-sm)/1.6 var(--font-sans);
+}
+
+.cp-screens-inline {
+  margin: 0 0 var(--space-5);
+}
+
+.cp-screens a {
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+
+.cp-screens a:hover {
+  color: var(--ink);
+}
+
+.cp-screens a[aria-current="page"] {
+  color: var(--ink-strong);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 6px;
+}
+
+/* ---- Right manuscript ---- */
+.cp-ms {
+  padding: 36px 210px var(--space-6) 76px;
+  min-width: 0;
+}
+
+.cp-ms-col {
+  position: relative;
+  width: min(520px, 100%);
+}
+
+.cp-ms-head h1 {
+  margin: 0;
+  color: var(--ink-strong);
+  font: 500 var(--text-xl)/1.3 var(--font-display);
+}
+
+.cp-ms-head p {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
+}
+
+.cp-ms-group {
+  margin: 20px 0 0;
+}
+
+.cp-line {
+  position: relative;
+  padding: 2px 0;
+  color: var(--ink);
+  font: 400 var(--text-base)/1.75 var(--font-serif);
+}
+
+.cp-line-no {
+  position: absolute;
+  left: -44px;
+  top: 10px;
+  width: 28px;
+  color: var(--ink-muted);
+  font: 400 11px/1 var(--font-mono);
+}
+
+.cp-line.is-changed {
+  margin: 6px -14px;
+  padding: 6px 14px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--hold);
+}
+
+.cp-line.is-changed .cp-line-no {
+  left: -30px;
+  top: 13px;
+  color: var(--accent-text);
+}
+
+.cp-line.is-blocked .cp-line-no {
+  color: var(--danger);
+}
+
+.cp-was {
+  display: block;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.cp-was .cp-ph {
+  text-decoration-line: none;
+}
+
+.cp-now {
+  display: block;
+  min-height: 1.75em;
+  color: var(--ink);
+  font: 400 var(--text-base)/1.75 var(--font-serif);
+  caret-color: var(--ink-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.cp-now:focus {
+  outline-style: solid;
+  outline-width: 0;
+}
+
+.cp-now[data-readonly="true"] {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+/* Placeholder token: sample value with dotted brass rule; non-editable atomic span. */
+.cp-ph {
+  display: inline;
+  text-decoration: underline dotted var(--accent-mark);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 5px;
+  user-select: all;
+}
+
+/* Primary plural sub-rows when primary locale has multiple plural categories without a plain unit */
+.cp-primary-plural-block {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.cp-primary-plural-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.cp-primary-plural-row .cp-now {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Secondary (English) sub-line shown when "Show English" is pressed. */
+.cp-en-block {
+  margin-top: var(--space-1);
+}
+
+.cp-en-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.cp-en-form {
+  flex: none;
+  color: var(--ink-muted);
+  font: 400 11px/1.6 var(--font-sans);
+}
+
+.cp-en-now {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  min-height: 1.6em;
+  color: var(--ink-muted);
+  font: 400 15px/1.6 var(--font-sans);
+  caret-color: var(--ink-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.cp-en-now:focus {
+  outline-style: solid;
+  outline-width: 0;
+  color: var(--ink);
+}
+
+/* ---- Margin notes (rendered ONLY for current line or diagnostic lines) ---- */
+.cp-note-stack {
+  position: absolute;
+  left: calc(100% + 30px);
+  top: 8px;
+  display: grid;
+  gap: var(--space-3);
+  width: 156px;
+}
+
+.cp-note-stack.is-up {
+  top: auto;
+  bottom: 8px;
+}
+
+.cp-note {
+  margin: 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
+}
+
+.cp-note.is-warn {
+  color: var(--accent-text);
+}
+
+.cp-note.is-block {
+  color: var(--danger);
+}
+
+.cp-note-key {
+  display: block;
+  margin: 2px 0 var(--space-1);
+  color: var(--ink);
+  font: 400 11px/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.cp-note-ph {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink-muted);
+  font: 400 11px/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.cp-note-meta {
+  display: block;
+  margin-top: 2px;
+}
+
+.cp-note-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-muted);
+  font: 400 11px/1.5 var(--font-sans);
+}
+
+.cp-link-btn {
+  display: inline;
+  margin-left: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.cp-link-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* ---- Manuscript footer ---- */
+.cp-rule {
+  height: 1px;
+  margin: var(--space-6) 0 var(--space-3);
+  background: var(--rule);
+}
+
+.cp-ms-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-sm)/1.5 var(--font-sans);
+}
+
+.cp-ms-foot strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.cp-ms-foot kbd {
+  font: 500 var(--text-xs)/1 var(--font-mono);
+  color: var(--ink);
+}
+
+.cp-foot-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.cp-foot-btn:hover {
+  color: var(--ink);
+}
+
+.cp-foot-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* ---- Narrow screen band & dock (< 1024px) ---- */
+.cp-band {
+  display: none;
+  padding: var(--space-3) var(--space-4) var(--space-2);
+  background: var(--sunken);
+  border-bottom: 1px solid var(--border);
+}
+
+.cp-band-crop {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 176px;
+  padding: 0;
+  border: 0;
+  background: var(--surface);
+  overflow: hidden;
+  outline: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.cp-band-crop .cp-shot {
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+
+.cp-band-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  color: var(--ink-muted);
+  font: 400 var(--text-sm)/1.4 var(--font-sans);
+}
+
+.cp-band-flip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+}
+
+.cp-band-flip button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 400 var(--text-base)/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.cp-band-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.cp-dock {
+  display: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  padding: var(--space-3) var(--space-4) var(--space-5);
+  background: var(--sunken);
+  border-block: 1px solid var(--rule);
+}
+
+.cp-dock-primary {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--ink-inverse);
+  font: 500 var(--text-base)/1 var(--font-sans);
+  text-align: start;
+  cursor: pointer;
+}
+
+.cp-dock-primary:disabled {
+  border-color: var(--border);
+  background: var(--sunken);
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.cp-root.is-confirming .cp-dock-primary,
+.cp-root:has(dialog[open]) .cp-dock-primary {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-strong);
+}
+
+.cp-dock-block {
+  margin: 0 0 var(--space-2);
+  color: var(--danger);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+}
+
+/* ---- C1: 1-click confirm sheet (ConfirmDialog with className="copy-confirm") ---- */
+.confirm-dialog.copy-confirm,
+.confirm-dialog.copy-confirm[open] {
+  width: min(600px, calc(100vw - 32px));
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  opacity: 1;
+  box-shadow: none;
+  animation: none;
+}
+
+.confirm-dialog.copy-confirm .confirm-box {
+  padding: var(--space-6) var(--space-6) var(--space-5);
+  background: var(--surface);
+}
+
+.cp-confirm-lead {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
+}
+
+.cp-changes {
+  margin: var(--space-5) 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 42dvh;
+  overflow-y: auto;
+  border-block: 1px solid var(--rule);
+}
+
+.cp-changes li {
+  padding: var(--space-3) 0;
+}
+
+.cp-changes li:not(:last-child) {
+  border-bottom: 1px solid var(--border);
+}
+
+.cp-changes .cp-was {
+  font-size: 13px;
+}
+
+.cp-changes-now {
+  margin: 2px 0 0;
+  color: var(--ink-strong);
+  font: 400 var(--text-base)/1.7 var(--font-serif);
+}
+
+.cp-changes-note {
+  margin: 2px 0 0;
+  color: var(--accent-text);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
+}
+
+.cp-confirm-details {
+  margin: var(--space-4) 0 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
+}
+
+.cp-confirm-details summary {
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.cp-confirm-details-body {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-3);
+}
+
+.cp-confirm-details-body p {
+  margin: 2px 0;
+}
+
+.cp-confirm-promise {
+  margin: var(--space-3) 0 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
+}
+
+.cp-confirm-warn {
+  margin: var(--space-2) 0 0;
+  color: var(--accent-text);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
+}
+
+.cp-confirm-error {
+  margin: var(--space-3) 0 0;
+  color: var(--danger);
+  font: 400 var(--text-sm)/1.5 var(--font-sans);
+}
+
+/* ---- Global search overlay (/ or Cmd+K) ---- */
+.cp-search-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 84px var(--space-4) var(--space-4);
+  background: var(--scrim);
+}
+
+.cp-search-panel {
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 120px);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.cp-search-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.cp-search-head h2 {
+  margin: 0;
+  color: var(--ink-strong);
+  font: 500 var(--text-base)/1.4 var(--font-serif);
+}
+
+.cp-search-close {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.cp-search-field {
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 var(--text-base)/1.5 var(--font-sans);
+  width: 100%;
+}
+
+.cp-search-list {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  border-block: 1px solid var(--rule);
+}
+
+.cp-search-list li:not(:last-child) {
+  border-bottom: 1px solid var(--border);
+}
+
+.cp-search-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-2) var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
+  cursor: pointer;
+}
+
+.cp-search-item[data-active="true"],
+.cp-search-item:hover {
+  background: var(--hold);
+}
+
+.cp-search-text {
+  font: 400 var(--text-base)/1.5 var(--font-serif);
+  color: var(--ink-strong);
+}
+
+.cp-search-meta {
+  display: flex;
+  gap: var(--space-3);
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.4 var(--font-sans);
+}
+
+.cp-search-empty {
+  margin: var(--space-4) 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-sm)/1.5 var(--font-sans);
+}
+
+/* ---- Narrow screenshot lightbox dialog ---- */
+.cp-lightbox {
+  width: min(480px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  padding: var(--space-4);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: none;
+}
+
+.cp-lightbox::backdrop {
+  background: var(--scrim);
+}
+
+.cp-lightbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-3);
+}
+
+.cp-lightbox-head h2 {
+  margin: 0;
+  font: 500 var(--text-base)/1.4 var(--font-serif);
+}
+
+.cp-empty {
+  max-width: 520px;
+  margin: var(--space-6) auto;
+  padding: 0 var(--space-4);
+}
+
+.cp-empty p {
+  margin: 0 0 var(--space-4);
+  color: var(--ink-muted);
+}
+
+/* ---- Responsive breakpoints ---- */
+@media (max-width: 1279px) and (min-width: 1024px) {
+  .cp-ms {
+    padding: 32px 190px var(--space-6) 56px;
+  }
+}
+
+@media (max-width: 1023px) {
+  .cp-mast {
+    display: none;
+  }
+
+  .cp-mhead {
+    display: flex;
+  }
+
+  .cp-mhead .cp-mast-back {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+    font-size: var(--text-lg);
+  }
+
+  .cp-stage {
+    display: none;
+  }
+
+  .cp-band {
+    display: block;
+  }
+
+  .cp-proof {
+    display: block;
+    min-height: calc(100dvh - 56px);
+  }
+
+  .cp-proof.is-unscreened .cp-ms,
+  .cp-ms {
+    display: block;
+    padding: var(--space-2) var(--space-4) 128px 44px;
+  }
+
+  .cp-proof.is-unscreened .cp-ms-col,
+  .cp-ms-col {
+    width: 100%;
+  }
+
+  .cp-ms-head {
+    display: none;
+  }
+
+  .cp-ms-group {
+    margin: var(--space-3) 0 0;
+  }
+
+  .cp-ms-group:first-of-type {
+    margin-top: var(--space-2);
+  }
+
+  .cp-line-no {
+    left: -28px;
+  }
+
+  .cp-line.is-changed {
+    margin: 6px 0 6px -12px;
+    padding: 6px 12px 8px;
+  }
+
+  .cp-line.is-changed .cp-line-no {
+    left: -16px;
+  }
+
+  .cp-now {
+    font-size: 17px;
+  }
+
+  .cp-en-now {
+    font-size: 16px;
+  }
+
+  .cp-note-stack,
+  .cp-note-stack.is-up {
+    position: static;
+    width: auto;
+    gap: var(--space-1);
+    margin: var(--space-1) 0 0;
+  }
+
+  .cp-note-key,
+  .cp-note-meta {
+    display: inline;
+    margin: 0 var(--space-2) 0 var(--space-1);
+  }
+
+  .cp-dock {
+    display: block;
+  }
+
+  .confirm-dialog.copy-confirm .confirm-box {
+    padding: var(--space-5) var(--space-4) var(--space-4);
+  }
+}

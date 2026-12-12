@@ -28,9 +28,10 @@ import CandidateQueue from './candidates';
 import Ledger from './ledger';
 import Settings from './settings';
 import Setup, { type Scope } from './setup';
+import CopyProof from './copy-proof';
 import { startOverInNewPlace } from './workspaces';
-import Shell, { type JudgmentCounts } from './shell';
-import { hashOf, isListView, viewLabel, viewOf, type DraftsSummary, type View } from './routes';
+import Shell, { type CopyCatalogSummary, type JudgmentCounts } from './shell';
+import { copyHashOf, hashOf, isListView, parseCopyHash, viewLabel, viewOf, type DraftsSummary, type View } from './routes';
 import { queueCounts } from './drafts-view';
 import { confirmLeave, updateApiBase } from './base';
 import { applyTheme, getTheme } from './theme';
@@ -86,18 +87,21 @@ function Root() {
   const [activityLog, setActivityLog] = useState(false);
   const [drafts, setDrafts] = useState<DraftsSummary>();
   const [counts, setCounts] = useState<JudgmentCounts>({});
+  const [copyCatalogs, setCopyCatalogs] = useState<CopyCatalogSummary[]>([]);
   const help = useHelp();
   const [page, setPage] = useState(location.hash);
   const [pathname, setPathname] = useState(location.pathname);
   const [dashboardOpened, setDashboardOpened] = useState(!location.pathname.startsWith('/r/'));
   const editorRoute = pathname.startsWith('/r/');
   const view = viewOf(page, drafts?.plain ?? plain);
-  // The tab names the view on screen; an open article names itself (view.tsx).
+  const copyRoute = !editorRoute && view === 'copy';
+  const copyParsed = copyRoute ? parseCopyHash(page) : null;
+  // The tab names the view on screen; an open article or copy proof names itself.
   const lang = getLang();
   useEffect(() => {
-    if (editorRoute || !dashboard) return;
+    if (editorRoute || copyRoute || !dashboard) return;
     document.title = t('app.pageTitle', { name: view === 'examples' ? t('ledger.view.examples') : viewLabel(view, drafts) });
-  }, [editorRoute, dashboard, view, drafts, lang]);
+  }, [editorRoute, copyRoute, dashboard, view, drafts, lang]);
   // Where each view was scrolled to when it was left, so coming back (from another view or an article) lands where it was.
   const scrolls = useRef(new Map<View, number>());
   const here = useRef({ view, editor: editorRoute });
@@ -106,6 +110,7 @@ function Root() {
   // Each history entry this page adds carries its position, so a cancelled back/forward can return exactly where it was.
   const position = () => (typeof history.state?.bragi === 'number' ? history.state.bragi : 0);
   const shown = useRef(position());
+  const shownHash = useRef(location.hash);
   const restoring = useRef(false);
   // A hash the sidebar set and a view transition is about to draw; until it does, the hash events must not draw it early.
   const drawing = useRef('');
@@ -114,16 +119,56 @@ function Root() {
   // Each move to another page takes the next number; an opening still waiting for the editor file draws only if it is the latest.
   const moves = useRef(0);
   useEffect(() => {
-    const onHash = () => { if (drawing.current && drawing.current === location.hash) return; remember(); setPage(location.hash); };
+    const onHash = () => {
+      if (restoring.current) return;
+      if (drawing.current && drawing.current === location.hash) return;
+      if (location.hash === shownHash.current) return;
+      const asked = leaving.current;
+      leaving.current = false;
+      const prevHash = shownHash.current;
+      const nextHash = location.hash;
+      if (!asked && confirmLeave) {
+        const proceed = () => {
+          leaving.current = true;
+          location.hash = nextHash;
+        };
+        if (!confirmLeave(proceed, nextHash)) {
+          history.replaceState(history.state, '', prevHash || '#/');
+          return;
+        }
+      }
+      shownHash.current = location.hash;
+      remember();
+      setPage(location.hash);
+    };
     const onPop = () => {
       moves.current += 1;
       if (restoring.current) { restoring.current = false; return; }
-      if (drawing.current && drawing.current === location.hash) { shown.current = position(); return; }
+      if (drawing.current && drawing.current === location.hash) { shown.current = position(); shownHash.current = location.hash; return; }
       const to = position();
+      const hashChanged = location.hash !== shownHash.current;
       const asked = leaving.current;
       leaving.current = false;
-      if (!asked && to !== shown.current && confirmLeave && !confirmLeave(() => { leaving.current = true; history.go(to - shown.current); })) { restoring.current = true; history.go(shown.current - to); return; }
+      if (!asked && (to !== shown.current || hashChanged) && confirmLeave) {
+        const prevHash = shownHash.current;
+        const nextHash = location.hash;
+        const proceed = () => {
+          leaving.current = true;
+          if (to !== shown.current) history.go(to - shown.current);
+          else location.hash = nextHash;
+        };
+        if (!confirmLeave(proceed, nextHash)) {
+          if (to !== shown.current) {
+            restoring.current = true;
+            history.go(shown.current - to);
+          } else {
+            history.pushState(history.state, '', prevHash || '#/');
+          }
+          return;
+        }
+      }
       shown.current = to;
+      shownHash.current = location.hash;
       remember();
       updateApiBase(location.pathname);
       setPathname(location.pathname);
@@ -134,10 +179,10 @@ function Root() {
     return () => { removeEventListener('hashchange', onHash); removeEventListener('popstate', onPop); };
   }, []);
   // A view drawn again goes back to where it was left; one never seen starts at the top. The editor keeps its own scroll.
-  useLayoutEffect(() => { if (!editorRoute) scrollTo(0, scrolls.current.get(view) ?? 0); }, [view, editorRoute]);
-  // The view an article was opened from, for the editor's way back (an article opened by its address goes back to the first view).
+  useLayoutEffect(() => { if (!editorRoute && !copyRoute) scrollTo(0, scrolls.current.get(view) ?? 0); }, [view, editorRoute, copyRoute]);
+  // The view an article or copy proof was opened from, for the way back.
   const [backView, setBackView] = useState<View>('mine');
-  useEffect(() => { if (!editorRoute) setBackView(view); }, [view, editorRoute]);
+  useEffect(() => { if (!editorRoute && !copyRoute) setBackView(view); }, [view, editorRoute, copyRoute]);
   const readMode = () => fetch('/api/mode').then(r => (r.ok ? r.json() : { dashboard: false })).catch(() => { location.reload(); return new Promise<never>(() => {}); });
   const applyMode = (m: any) => { setDashboard(Boolean(m.dashboard)); setLedger(Boolean(m.ledger)); setPlain(Boolean(m.plain)); setSetup(Boolean(m.setup)); setCanRescope(Boolean(m.rescope)); setMcp(Boolean(m.mcp)); setActivityLog(Boolean(m.activity)); };
   useEffect(() => {
@@ -163,6 +208,24 @@ function Root() {
   const queueOpen = useRef(false);
   queueOpen.current = view === 'proposals';
   const refreshCounts = useCallback(() => setCountTick(t => t + 1), []);
+  useEffect(() => {
+    if (editorRoute) return;
+    let live = true;
+    fetch('/api/copy/catalogs')
+      .then(r => (r.ok ? r.json() : r.text().then(() => null)))
+      .then((b: { catalogs?: CopyCatalogSummary[] } | null) => {
+        if (live && b && Array.isArray(b.catalogs)) setCopyCatalogs(b.catalogs);
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [editorRoute, countTick, page]);
+  useEffect(() => {
+    if (!copyRoute || !copyParsed || copyParsed.catalogId || copyCatalogs.length === 0) return;
+    const nextHash = copyHashOf(copyCatalogs[0].catalog_id);
+    history.replaceState(history.state, '', nextHash);
+    shownHash.current = nextHash;
+    setPage(nextHash);
+  }, [copyRoute, copyParsed, copyCatalogs]);
   useEffect(() => {
     if (!ledgerOn) return;
     let live = true;
@@ -197,6 +260,7 @@ function Root() {
       shown.current = position() + 1;
       history.pushState({ bragi: shown.current }, '', path);
     }
+    shownHash.current = location.hash;
     updateApiBase(path);
   };
   // The address changes at the press; only the drawing of the new page waits for the transition.
@@ -225,13 +289,17 @@ function Root() {
       // so the address and a reload show the view and not the article.
       const opening = location.pathname.startsWith('/r/');
       if (!opening && (location.hash === hash || (hash === '#/' && !location.hash))) return;
-      remember();
-      moves.current += 1;
-      // The address changes at the press, so a second press during the transition sees it and does nothing.
-      // The hash events that follow are left to the transition, which draws the new page itself.
-      drawing.current = hash;
-      if (opening) pushPath(`/${hash}`, true); else location.hash = hash;
-      runViewTransition(() => { drawing.current = ''; setPage(location.hash); }, 'fade');
+      const navigate = () => {
+        remember();
+        moves.current += 1;
+        // The address changes at the press, so a second press during the transition sees it and does nothing.
+        // The hash events that follow are left to the transition, which draws the new page itself.
+        drawing.current = hash;
+        shownHash.current = hash;
+        if (opening) pushPath(`/${hash}`, true); else location.hash = hash;
+        runViewTransition(() => { drawing.current = ''; setPage(location.hash); }, 'fade');
+      };
+      if (!confirmLeave || confirmLeave(navigate, hash)) navigate();
       return;
     }
     const leave = () => {
@@ -239,7 +307,7 @@ function Root() {
       pushPath(`/${hash}`);
       runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, 'back');
     };
-    if (!confirmLeave || confirmLeave(leave)) leave();
+    if (!confirmLeave || confirmLeave(leave, hash)) leave();
   }, []);
   const findAll = useCallback(() => go(hashOf('all')), [go]);
   // New draft opens the new-draft dialog over the list, so from another view it first goes to the writing view.
@@ -260,19 +328,29 @@ function Root() {
   if (relocating && !editorRoute) return <Setup relocate onCancel={() => setRelocating(false)} onDone={startOverInNewPlace} />;
   // The workspace's mode is read before the welcome screen gives way, so the transition lands on the list and not on a blank page.
   if (setup && !editorRoute) return <Setup onDone={() => readMode().then(m => runViewTransition(() => applyMode(m), 'forward'))} />;
-  if (dashboard === false && !editorRoute) return <><App onHelp={help.show} />{help.dialog}</>;
+  const activeCopyCatalogId = copyParsed?.catalogId ?? copyCatalogs[0]?.catalog_id ?? null;
+  if (dashboard === false && !editorRoute) {
+    if (copyRoute) {
+      return <>
+        <CopyProof key={activeCopyCatalogId ?? ''} catalogId={activeCopyCatalogId} screen={copyParsed?.screen ?? null} onNavigate={go} onBack={() => go('#/')} onChanged={refreshCounts} />
+        {help.dialog}
+      </>;
+    }
+    return <><App onHelp={help.show} />{help.dialog}</>;
+  }
   const list = isListView(view) ? view : null;
-  const other = !editorRoute && dashboard;
+  const other = !editorRoute && !copyRoute && dashboard;
   const content = <>
-    {dashboard && dashboardOpened && <div className="shell-list" style={list && !editorRoute ? undefined : { display: 'none' }}><Dashboard key={refresh} view={list} editor={editorRoute} onOpen={navigateWith} onSummary={onSummary} onFindAll={findAll} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} creating={creating} onCreateClose={createClosed} onCreatable={setCanCreate} /></div>}
+    {dashboard && dashboardOpened && <div className="shell-list" style={list && !editorRoute && !copyRoute ? undefined : { display: 'none' }}><Dashboard key={refresh} view={list} editor={editorRoute || copyRoute} onOpen={navigateWith} onSummary={onSummary} onFindAll={findAll} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} creating={creating} onCreateClose={createClosed} onCreatable={setCanCreate} /></div>}
     {other && view === 'proposals' && <CandidateQueue onPending={onPending} onWritten={refreshCounts} onLedger={() => go(hashOf('ledger'))} />}
     {/* #/ledger/examples is the same view opened on its examples; switching there only rewrites the address. */}
-    {other && (view === 'ledger' || view === 'examples') && <Ledger onChanged={refreshCounts} view={view === 'examples' ? 'examples' : 'rules'} onView={v => { const hash = hashOf(v === 'examples' ? 'examples' : 'ledger'); history.replaceState(history.state, '', hash); setPage(hash); }} />}
+    {other && (view === 'ledger' || view === 'examples') && <Ledger onChanged={refreshCounts} view={view === 'examples' ? 'examples' : 'rules'} onView={v => { const hash = hashOf(v === 'examples' ? 'examples' : 'ledger'); history.replaceState(history.state, '', hash); shownHash.current = hash; setPage(hash); }} />}
     {/* `mcp` is set exactly when this is the desktop app with a folder chosen: the parts of Settings that change this machine are drawn only then. */}
     {other && view === 'settings' && <Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onRelocate={canRescope ? () => setRelocating(true) : undefined} onLang={() => setLangTick(n => n + 1)} />}
   </>;
   return <>
-    {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} go={go} onNew={newDraft} onHelp={help.show} canNew={canCreate} switchable={canRescope} hidden={editorRoute}>{content}</Shell> : content}
+    {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} copyCatalogs={copyCatalogs} go={go} onNew={newDraft} onHelp={help.show} canNew={canCreate} switchable={canRescope} hidden={editorRoute || copyRoute}>{content}</Shell> : content}
+    {copyRoute && <CopyProof key={activeCopyCatalogId ?? ''} catalogId={activeCopyCatalogId} screen={copyParsed?.screen ?? null} onNavigate={go} onBack={() => go(hashOf(backView))} onChanged={refreshCounts} />}
     {editorRoute && <App key={pathname} onBack={backToList} backLabel={showShell ? viewLabel(backView, drafts) : undefined} backHref={`/${hashOf(backView)}`} onOpen={navigateWith} onLedger={ledgerOn ? () => go('#/ledger') : undefined} onExamples={ledgerOn ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} onHelp={help.show} />}
     {help.dialog}
   </>;

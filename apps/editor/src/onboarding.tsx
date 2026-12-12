@@ -38,11 +38,11 @@ export default function Onboarding({ initial }: { initial: boolean }) {
   const pending = useRef(false);
   const [message, setMessage] = useState({ section: '', error: false, text: '' });
   const copy = ['json', 'xcstrings'].includes(form.kind);
-  const run = async (section: string, work: () => Promise<string | void>) => {
+  const run = async (section: string, work: () => Promise<string | void>, progress = t('hub.busy')) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
-    setMessage({ section, error: false, text: t('hub.busy') });
+    setMessage({ section, error: false, text: progress });
     try { setMessage({ section, error: false, text: await work() || '' }); }
     catch (error) { setMessage({ section, error: true, text: error instanceof Error && !(error instanceof TypeError) ? error.message : t('hub.invalid') }); }
     finally { pending.current = false; setBusy(false); }
@@ -51,7 +51,7 @@ export default function Onboarding({ initial }: { initial: boolean }) {
   const reload = async (resetReturn = false) => {
     const list = await request<Places>('list');
     setPlaces(list);
-    if (resetReturn) setCommit(list.commit);
+    if (resetReturn || !list.branch) setCommit(Boolean(list.branch && list.commit));
     return list.workspace;
   };
   const load = () => run('load', async () => {
@@ -67,9 +67,9 @@ export default function Onboarding({ initial }: { initial: boolean }) {
     if (row) {
       const ready = row.delegates ? row.delegates.length && row.delegates.every(d => d.state === 'current') : row.mcp === 'current';
       if (!ready || row.skill !== 'current') throw new Error(t('hub.partial'));
-      return t('hub.connected');
+      return t('hub.connected', { name: row.name });
     }
-  });
+  }, client ? t('hub.connecting') : t('hub.busy'));
   const remove = (id: string, name: string, isCopy = false) => {
     if (window.confirm(t('hub.confirm', { name }))) void run('channels', async () => { await action(isCopy ? 'removeCopy' : 'remove', { id }); await reload(); });
   };
@@ -102,7 +102,7 @@ export default function Onboarding({ initial }: { initial: boolean }) {
           <form onSubmit={e => { e.preventDefault(); void run('channels', async () => {
             await action('add', { ...form, folder: form.folder.trim(), file: form.file.trim() });
             setForm(fresh); await reload(); return t('hub.saved');
-          }); }}>
+          }, t('save.saving')); }}>
             <fieldset disabled={busy}>
               <label>{t('hub.kind')}<select value={form.kind} onChange={e => setForm({ ...fresh, kind: e.target.value })}>
                 {['notes', 'blog', 'xcstrings', 'json'].map(k => <option key={k} value={k}>{label(k)}</option>)}
@@ -133,10 +133,10 @@ export default function Onboarding({ initial }: { initial: boolean }) {
         <h2>{t('hub.finish')}</h2>
         <fieldset disabled={busy}>
           <label className="hub-choice"><input type="radio" name="commit" checked={!commit} onChange={() => setCommit(false)} />{t('hub.write')}</label>
-          {places.branch || commit ? <label className="hub-choice"><input type="radio" name="commit" checked={commit} disabled={!places.branch} onChange={() => setCommit(true)} />{t('hub.git', { branch: places.branch ?? '—' })}</label> : <p>{t('hub.gitNote')}</p>}
+          {places.branch ? <label className="hub-choice"><input type="radio" name="commit" checked={commit} onChange={() => setCommit(true)} />{t('hub.git', { branch: places.branch })}</label> : <p>{t('hub.gitNote')}</p>}
           <div className="hub-actions">
             <button className="btn-secondary" onClick={() => run('finish', async () => { await action('test', { commit }); return t('hub.tested'); })}>{t('hub.test')}</button>
-            <button className="btn-secondary" disabled={commit === places.commit} onClick={() => run('finish', async () => { await action('return', { commit }); await reload(); return t('hub.saved'); })}>{t('hub.save')}</button>
+            <button className="btn-secondary" disabled={commit === places.commit} onClick={() => run('finish', async () => { await action('return', { commit }); await reload(); return t('hub.saved'); }, t('save.saving'))}>{t('hub.save')}</button>
           </div>
         </fieldset>{status('finish')}
         <WebhooksSection finishWorkspace={places.workspace} Row={FinishRow} />

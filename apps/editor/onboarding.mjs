@@ -112,13 +112,13 @@ export async function changeChannel({ configFile, root, ledger, env, home }, bod
 export const lessons = {
   ja: {
     title: 'お知らせの一文を直す',
-    body: '明日の読書会は、午後三時より開始いたします。\n\n## 試してみる\n\n「開始いたします」を「始めます」に直して、「直し終えた」を押してください。次のお知らせにも使いたい書き方なら、確定後に「採る」を押すと台帳に残ります。\n',
-    before: '開始いたします', after: '始めます', rule: '読書会のお知らせでは、「開始いたします」を「始めます」にする。',
+    body: '明日の読書会は、午後三時に開始いたします。\n\n## 試してみる\n\n「開始いたします」を「始めます」に直して、「直し終えた」を押してください。次のお知らせにも使いたい書き方なら、確定後に「採る」を押すと台帳に残ります。\n',
+    before: '開始いたします', after: '始めます', rule: 'お知らせでは、「開始いたします」を「始めます」にする。',
   },
   en: {
     title: 'Edit a reading group notice',
-    body: 'Tomorrow’s reading group will commence at three.\n\n## Try it\n\nReplace “commence” with “start” and choose “Finish editing”. After confirming, adopt the suggestion if you want to keep it for future notices.\n',
-    before: 'commence', after: 'start', rule: 'Use “start” instead of “commence” in reading group notices.',
+    body: 'Tomorrow’s reading group will commence at three.\n\n## Try it\n\nReplace “commence” with “start”. Choose “Finish editing”, then “Confirm and finish”. To keep the decision for future notices, choose “Accept”.\n',
+    before: 'commence', after: 'start', rule: 'Use “start” instead of “commence” in notices.',
   },
 };
 

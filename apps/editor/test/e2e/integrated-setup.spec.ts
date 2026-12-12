@@ -82,7 +82,15 @@ test('local setup, channels, MCP, return checks and a human-approved decision', 
     await expect(page.getByRole('status').filter({ hasText: ja['finish.git.done'].split('{sha}')[0] })).toBeVisible();
     const files = execFileSync('git', ['-C', repo, '-c', 'core.quotepath=off', 'show', '--name-only', '--format=', 'HEAD'], { encoding: 'utf8' });
     expect(files.trim()).toBe('posts/お知らせの一文を直す.md');
+    // The saved commit preference survives a detached HEAD, but the unavailable option must disappear.
+    execFileSync('git', ['-C', repo, 'checkout', '-q', '--detach']);
     await page.goto(origin + '/#/setup');
+    await expect(page.getByText(ja['hub.gitNote'])).toBeVisible();
+    await expect(page.getByRole('radio', { name: ja['hub.write'] })).toBeChecked();
+    await expect(page.getByRole('radio', { name: /コミット/ })).toHaveCount(0);
+    await button(ja['hub.test']).click();
+    await expect(page.getByText(ja['hub.tested'])).toBeVisible();
+    expect(JSON.parse(await readFile(configFile, 'utf8')).git.commit).toBe(true);
     await page.locator('.hub-line').filter({ hasText: 'ワークスペース' }).getByRole('button', { name: ja['hub.open'] }).click();
     await expect(page.getByText(ja['hub.gitNote'])).toBeVisible();
     for (const name of ['Claude Code', 'Antigravity', 'Codex', 'Cursor', 'Orca']) await expect(page.locator('.hub-line strong').filter({ hasText: name })).toBeVisible();
@@ -90,6 +98,7 @@ test('local setup, channels, MCP, return checks and a human-approved decision', 
     await cursor.getByRole('button').click();
     await expect(cursor).toContainText('MCP · 設定済み');
     await expect(cursor).toContainText('スキル · 設定済み');
+    await expect(page.getByText('設定を確認しました。Cursor を再起動してください。')).toBeVisible();
     expect(await readFile(path.join(home, '.cursor/skills/bragi-workflow/SKILL.md'), 'utf8')).toContain('submit_draft');
     await button(ja['hub.doctor']).click();
     await expect(page.locator('.hub-checks')).toContainText('MCP サーバー · 正常', { timeout: 15000 });
@@ -110,12 +119,12 @@ test('local setup, channels, MCP, return checks and a human-approved decision', 
     await line.click();
     await page.keyboard.press('Home');
     await page.keyboard.press('Shift+End');
-    await page.keyboard.insertText('明日の読書会は、午後三時より始めます。');
+    await page.keyboard.insertText('明日の読書会は、午後三時に始めます。');
     await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
     await button('直し終えた').click();
     await button('確定して直し終える').click();
     const judgment = page.locator('article.judgment').first();
-    await expect(judgment).toContainText('始めます');
+    await expect(judgment).toContainText('お知らせでは、「開始いたします」を「始めます」にする。');
     const ledger = path.join(home, 'Documents/Bragi/.bragi/ledger');
     expect((await readdir(ledger)).filter(f => f.endsWith('.md'))).toHaveLength(0);
     await judgment.getByRole('button', { name: '採る' }).click();
@@ -140,6 +149,8 @@ test('one click from the first screen opens the exercise without an agent or an 
     await page.goto('http://127.0.0.1:' + server.address().port + '/?lang=en');
     await page.getByRole('button', { name: 'Try one edit without an agent' }).click();
     await expect(page.locator('.ProseMirror > p').first()).toContainText('will commence at three');
+    await expect(page.locator('.ProseMirror')).toContainText('Choose “Finish editing”, then “Confirm and finish”.');
+    await expect(page.locator('.ProseMirror')).toContainText('choose “Accept”.');
     expect(JSON.parse(await readFile(configFile, 'utf8')).agent).toBeUndefined();
   } finally {
     await new Promise(resolve => server.close(resolve));

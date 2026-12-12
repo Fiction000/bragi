@@ -424,7 +424,11 @@ for (const client of CLIENTS) {
         const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('BRAGI_')));
         const first = await callMcp(entry, [['tools/list', {}], ['tools/call', { name: 'list_drafts', arguments: {} }]], { baseEnv: { ...baseEnv, HOME: home, USERPROFILE: home, APPDATA: env.APPDATA } });
         // The editor indexed the folder on start, so the store exists and the agent tools are offered beside the six.
-        assert.deepEqual(first.results[0].tools.map(t => t.name).sort(), ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'get_user_edits_since', 'list_docs', 'list_drafts', 'propose_decision', 'propose_decision_v2', 'propose_patch', 'read_doc_ast', 'record_review_result']);
+        assert.deepEqual(first.results[0].tools.map(t => t.name).sort(), [
+          'get_candidates', 'get_context', 'get_copy_changes', 'get_draft', 'get_recurrence', 'get_user_edits_since',
+          'list_copy_catalogs', 'list_docs', 'list_drafts', 'propose_decision', 'propose_decision_v2', 'propose_patch',
+          'read_copy_catalog', 'read_doc_ast', 'record_review_result', 'report_copy_writeback', 'submit_copy_snapshot',
+        ]);
         const slug = /"slug": "([^"]+)"/.exec(first.results[1].content[0].text)[1];
         assert.equal(slug, listed.slug, 'the same name the list gives the file');
         const { results: [context] } = await callMcp(entry, [['tools/call', { name: 'get_context', arguments: { slug } }]], { baseEnv: { ...baseEnv, HOME: home, USERPROFILE: home, APPDATA: env.APPDATA } });

@@ -17,6 +17,11 @@ export const BRAGI_MCP_TOOLS = [
   'propose_decision_v2',
   'get_user_edits_since',
   'record_review_result',
+  'list_copy_catalogs',
+  'read_copy_catalog',
+  'submit_copy_snapshot',
+  'get_copy_changes',
+  'report_copy_writeback',
 ] as const;
 
 export type BragiMcpTool = (typeof BRAGI_MCP_TOOLS)[number];

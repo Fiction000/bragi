@@ -12,6 +12,14 @@ import {
   type WebhookEvent,
 } from '@wle/store';
 import { ConfigError, loadSettings } from './config.ts';
+import {
+  getCopyChangesService,
+  listCopyCatalogsService,
+  readCopyCatalogService,
+  reportCopyWritebackService,
+  submitCopySnapshotService,
+  type SnapshotScreenshotInput,
+} from './copy-service.ts';
 import { KINDS, loadLedger, SCOPES } from './ledger.ts';
 import { loadProposals, proposalsDirFor } from './proposals.ts';
 import { proposeDecisionFor, UnknownDraft } from './service.ts';
@@ -42,7 +50,7 @@ export const EXIT_CODES: Readonly<Record<string, number>> = {
 export const EXIT_PARTIAL = 10;
 
 /** Both `bragi docs` and the dispatch in bragi.ts read this: a first word here is a new-style command. */
-export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webhook', 'index', 'mcp', 'import']);
+export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webhook', 'index', 'mcp', 'import', 'copy']);
 
 class UsageError extends Error {}
 
@@ -365,6 +373,111 @@ const COMMANDS: Record<string, Command> = {
       const r = action === 'show' ? await showMcpToken(token_path) : { token: await rotateMcpToken(token_path), created: true };
       if (action === 'rotate') io.stderr.write('bragi: the old token no longer works; restart MCP clients with the new one\n');
       return { value: { token_path, token: r.token, created: r.created, rotated: action === 'rotate' }, text: `${r.token}\n` };
+    },
+  },
+  'copy list': {
+    usage: 'bragi copy list [--source key] [--adapter xcstrings|json|snapshot] [--limit n] [--cursor c] [--json]',
+    options: { source: s, adapter: s, limit: s, cursor: s },
+    run({ flags, session }) {
+      const r = listCopyCatalogsService(session().store, {
+        source_key: str(flags, 'source'),
+        adapter: oneOf(flags, 'adapter', ['xcstrings', 'json', 'snapshot'] as const),
+        limit: intFlag(flags, 'limit'),
+        cursor: str(flags, 'cursor'),
+      });
+      const lines = r.items.map(i => `${i.catalog_id}\t${i.adapter}\t${visible(i.label)}\t${i.entry_count}\t${i.locales.join(',')}`);
+      return { value: r, text: [...lines, ...(r.next_cursor ? [`# more: --cursor ${r.next_cursor}`] : [])].join('\n') + (lines.length || r.next_cursor ? '\n' : '') };
+    },
+  },
+  'copy read': {
+    usage: 'bragi copy read <catalog_id> [--group g] [--query q] [--only changed|untranslated|stale] [--limit n] [--cursor c] [--json]',
+    options: { group: s, query: s, only: s, limit: s, cursor: s },
+    positionals: [1, 1],
+    run({ flags, args: [catalogId], session }) {
+      const r = readCopyCatalogService(session().store, {
+        catalog_id: catalogId,
+        group: str(flags, 'group'),
+        query: str(flags, 'query'),
+        only: oneOf(flags, 'only', ['changed', 'untranslated', 'stale'] as const),
+        limit: intFlag(flags, 'limit'),
+        cursor: str(flags, 'cursor'),
+      });
+      const lines = r.catalog.entries.map(e => `${e.id}\t${visible(e.group)}\t${visible(e.label)}`);
+      const header = `# ${r.catalog.catalog_id} ${visible(r.catalog.label)} (${r.catalog.adapter}, ${r.catalog.entries.length} entries)`;
+      return { value: r, text: [header, ...lines, ...(r.next_cursor ? [`# more: --cursor ${r.next_cursor}`] : [])].join('\n') + '\n' };
+    },
+  },
+  'copy snapshot': {
+    usage: 'bragi copy snapshot submit --file <path> --source <key> --repo-sha <sha> --agent <name> --idempotency-key <key> [--screenshots <path>] [--json]',
+    options: { file: s, source: s, 'repo-sha': s, agent: s, 'idempotency-key': s, screenshots: s },
+    positionals: [1, 1],
+    async run({ flags, args: [action], session }) {
+      if (action !== 'submit') throw new UsageError('copy snapshot takes submit');
+      const file = need(flags, 'file');
+      let raw: Uint8Array;
+      try { raw = new Uint8Array(await readFile(file)); } catch { throw new UsageError(`--file cannot be read: ${file}`); }
+      let screenshots: SnapshotScreenshotInput[] | undefined;
+      const shotsFile = str(flags, 'screenshots');
+      if (shotsFile !== undefined) {
+        let rawShots: string;
+        try { rawShots = await readFile(shotsFile, 'utf8'); } catch { throw new UsageError(`--screenshots cannot be read: ${shotsFile}`); }
+        let parsedShots: unknown;
+        try { parsedShots = JSON.parse(rawShots); } catch { throw new BragiToolError('SCHEMA_INVALID', 'The screenshots file is not JSON'); }
+        if (!Array.isArray(parsedShots)) throw new BragiToolError('SCHEMA_INVALID', 'The screenshots file must contain a JSON array');
+        screenshots = parsedShots as SnapshotScreenshotInput[];
+      }
+      const { store } = session();
+      const r = submitCopySnapshotService(store, store.paths.stateDir, {
+        source_key: need(flags, 'source'),
+        repo_sha: need(flags, 'repo-sha'),
+        catalog: raw,
+        author_agent: need(flags, 'agent'),
+        idempotency_key: need(flags, 'idempotency-key'),
+        ...(screenshots !== undefined ? { screenshots } : {}),
+      });
+      return { value: r, text: `${r.snapshot_id}\t${r.catalog_id}${r.created ? '' : ' (already submitted)'}\n` };
+    },
+  },
+  'copy changes': {
+    usage: 'bragi copy changes [--catalog <id>] [--change-set <id>] [--status submitted|written_back|failed] [--limit n] [--cursor c] [--json]',
+    options: { catalog: s, 'change-set': s, status: s, limit: s, cursor: s },
+    run({ flags, session }) {
+      const r = getCopyChangesService(session().store, {
+        catalog_id: str(flags, 'catalog'),
+        change_set_id: str(flags, 'change-set'),
+        status: oneOf(flags, 'status', ['submitted', 'written_back', 'failed'] as const),
+        limit: intFlag(flags, 'limit'),
+        cursor: str(flags, 'cursor'),
+      });
+      const lines = r.change_sets.map(cs => `${cs.change_set_id}\t${cs.catalog_id}\t${cs.status}\t${cs.changes.length}`);
+      return { value: r, text: [...lines, ...(r.next_cursor ? [`# more: --cursor ${r.next_cursor}`] : [])].join('\n') + (lines.length || r.next_cursor ? '\n' : '') };
+    },
+  },
+  'copy writeback': {
+    usage: 'bragi copy writeback --change-set <id> [--agent <name>] [--pr-url <url>] [--commit-sha <sha>] --applied <json> --skipped <json> [--idempotency-key <key>] [--json]',
+    options: { 'change-set': s, agent: s, 'pr-url': s, 'commit-sha': s, applied: s, skipped: s, 'idempotency-key': s },
+    run({ flags, session }) {
+      const change_set_id = need(flags, 'change-set');
+      const author_agent = str(flags, 'agent') ?? 'bragi-cli';
+      const pr_url = str(flags, 'pr-url');
+      const commit_sha = str(flags, 'commit-sha');
+      let applied: unknown;
+      try { applied = JSON.parse(need(flags, 'applied')); } catch { throw new UsageError('--applied must be a JSON array'); }
+      if (!Array.isArray(applied)) throw new UsageError('--applied must be a JSON array');
+      let skipped: unknown;
+      try { skipped = JSON.parse(need(flags, 'skipped')); } catch { throw new UsageError('--skipped must be a JSON array'); }
+      if (!Array.isArray(skipped)) throw new UsageError('--skipped must be a JSON array');
+      const idempotency_key = str(flags, 'idempotency-key') ?? `cli:${sha256Hex(JSON.stringify({ change_set_id, author_agent, pr_url, commit_sha, applied, skipped })).slice(0, 32)}`;
+      const r = reportCopyWritebackService(session().store, {
+        change_set_id,
+        author_agent,
+        ...(pr_url !== undefined ? { pr_url } : {}),
+        ...(commit_sha !== undefined ? { commit_sha } : {}),
+        applied: applied as string[],
+        skipped: skipped as Array<{ entry_id: string; reason: string }>,
+        idempotency_key,
+      });
+      return { value: r, text: `${change_set_id}\t${r.status}${r.recorded ? '' : ' (already recorded)'}\n` };
     },
   },
 };

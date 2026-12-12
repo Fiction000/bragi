@@ -248,7 +248,7 @@ export default function Settings({ desktop, activity, onRescope, onRelocate, onL
       : failure ? <Row id="where" title={t('settings.where.title')}><LoadError what={t('settings.where.title')} failure={failure} onRetry={() => setAttempt(n => n + 1)} /></Row> : null}
     {desktop && <AgentRow />}
     {desktop && <McpRow />}
-    {desktop && <WebhooksSection Row={Row} />}
+    <WebhooksSection Row={Row} canRegister={desktop} />
     <LanguageRow onLang={onLang} />
     <ThemeRow />
     {desktop && activity && <ActivityRow />}

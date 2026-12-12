@@ -133,7 +133,7 @@ test('a session belongs to the token that opened it: after a rotation neither th
   assert.equal((await raw(server.port, { headers: auth(rotated), body: JSON.stringify(INIT) })).status, 200, 'the new token opens a new session');
 });
 
-test('mcp over Streamable HTTP: the same twelve tools as stdio, list_docs and propose_patch work, and close leaves nothing open', async t => {
+test('mcp over Streamable HTTP: the same seventeen tools as stdio, list_docs and propose_patch work, and close leaves nothing open', async t => {
   const { server, token, doc_id, vault, closers } = await start(t);
   const before = await readFile(path.join(vault, 'article.md'));
   const client = new Client({ name: 'test', version: '0' });
@@ -144,7 +144,11 @@ test('mcp over Streamable HTTP: the same twelve tools as stdio, list_docs and pr
   assert.equal(server.url, `http://127.0.0.1:${server.port}/mcp`);
   assert.deepEqual(client.getServerVersion(), { name: 'writing-local-editor', version: '0.2.0' });
   const names = (await client.listTools()).tools.map(x => x.name).sort();
-  assert.deepEqual(names, ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'get_user_edits_since', 'list_docs', 'list_drafts', 'propose_decision', 'propose_decision_v2', 'propose_patch', 'read_doc_ast', 'record_review_result']);
+  assert.deepEqual(names, [
+    'get_candidates', 'get_context', 'get_copy_changes', 'get_draft', 'get_recurrence', 'get_user_edits_since',
+    'list_copy_catalogs', 'list_docs', 'list_drafts', 'propose_decision', 'propose_decision_v2', 'propose_patch',
+    'read_copy_catalog', 'read_doc_ast', 'record_review_result', 'report_copy_writeback', 'submit_copy_snapshot',
+  ]);
 
   const docs = (await client.callTool({ name: 'list_docs', arguments: {} })) as unknown as { structuredContent: { items: Array<{ doc_id: string }> } };
   assert.deepEqual(docs.structuredContent.items.map(i => i.doc_id), [doc_id]);

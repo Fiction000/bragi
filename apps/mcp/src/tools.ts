@@ -5,7 +5,17 @@
 // because clients check structuredContent against the success schema.
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { proposeDecisionFor, KINDS, SCOPES, type ServiceOptions } from '@wle/core';
+import {
+  getCopyChangesService,
+  KINDS,
+  listCopyCatalogsService,
+  proposeDecisionFor,
+  readCopyCatalogService,
+  reportCopyWritebackService,
+  SCOPES,
+  submitCopySnapshotService,
+  type ServiceOptions,
+} from '@wle/core';
 import {
   BragiToolError, DOC_STAGES, getUserEditsSince, listDocs, PATCH_CATEGORIES, proposeDecisionV2, proposePatch, readDocAst, recordReviewResult, toBragiToolError,
   type LegacyProposeDecision,
@@ -17,6 +27,8 @@ export interface ToolDeps { options: ServiceOptions; store: StoreAccess | null }
 const str = z.string(), int = z.number().int(), bool = z.boolean();
 const ulid = (prefix: string) => str.regex(new RegExp(`^${prefix}[0-9A-HJKMNP-TV-Z]{26}$`));
 const DOC_ID = ulid('doc_'), HASH = str.regex(/^[0-9a-f]{64}$/), SECTION_ID = str.regex(/^s-[0-9a-f]{16}$/);
+const CATALOG_ID = str.regex(/^cat_[0-9a-f]{16}$/), ENTRY_ID = str.regex(/^ce_[0-9a-f]{24}$/), CHANGE_SET_ID = ulid('cx_'), SNAPSHOT_ID = ulid('cs_');
+const GIT_SHA = str.regex(/^[0-9a-f]{4,64}$/i);
 const AGENT = str.min(1).max(80).regex(/^[A-Za-z0-9._:@/-]+$/), KEY = str.min(8).max(128), DATE_TIME = str.datetime({ offset: true });
 const write = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const read = { ...write, readOnlyHint: true };
@@ -60,6 +72,42 @@ const OUTPUT = {
   record_review_result: {
     review_result_id: ulid('rr_'), created: bool,
     proposals: z.array(z.object({ finding_id: str, result: z.enum(['queued', 'rejected']), proposal_id: str.optional(), error_code: str.optional() }).strict()),
+  },
+  list_copy_catalogs: {
+    items: z.array(z.object({
+      catalog_id: CATALOG_ID, label: str, adapter: z.enum(['xcstrings', 'json', 'snapshot']), entry_count: int.min(0),
+      locales: z.array(str), base: z.record(str, z.unknown()),
+    }).strict()),
+    next_cursor: str.nullable(),
+  },
+  read_copy_catalog: {
+    catalog: z.object({
+      schema: z.literal('bragi.copy-catalog/1'), catalog_id: CATALOG_ID, label: str, adapter: z.enum(['xcstrings', 'json', 'snapshot']),
+      source_language: str, locales: z.array(str), base: z.record(str, z.unknown()),
+      groups: z.array(z.object({ id: str, label: str, order: int }).strict()),
+      entries: z.array(z.record(str, z.unknown())), file_meta: z.record(str, z.unknown()).optional(),
+    }).strict(),
+    next_cursor: str.nullable(),
+  },
+  submit_copy_snapshot: {
+    snapshot_id: SNAPSHOT_ID, catalog_id: CATALOG_ID, created: bool, superseded: z.array(str).optional(),
+  },
+  get_copy_changes: {
+    change_sets: z.array(z.object({
+      change_set_id: CHANGE_SET_ID, catalog_id: CATALOG_ID, adapter: z.enum(['xcstrings', 'json', 'snapshot']),
+      base_kind: z.enum(['file', 'snapshot']), base_ref: str, base_git_sha: str.nullable(),
+      mode: z.enum(['pr', 'webhook']).nullable(), status: z.enum(['draft', 'submitted', 'written_back', 'failed', 'discarded']),
+      note: str.nullable(), branch: str.nullable(), pr_number: int.nullable(), pr_url: str.nullable(), result: z.unknown().nullable(),
+      created_at: str, submitted_at: str.nullable(), closed_at: str.nullable(),
+      changes: z.array(z.object({
+        entry_id: ENTRY_ID, locale: str, form: str, before_value: str.nullable(), after_value: str,
+        base_entry_hash: HASH, source_ref: z.unknown(), check: z.unknown(), updated_at: str,
+      }).strict()),
+    }).strict()),
+    next_cursor: str.nullable(),
+  },
+  report_copy_writeback: {
+    status: z.enum(['written_back', 'failed']), recorded: bool,
   },
 };
 
@@ -148,4 +196,54 @@ export function registerTools(server: McpServer, { options, store }: ToolDeps): 
     },
     outputSchema: OUTPUT.record_review_result, annotations: write,
   }, run((s, args) => recordReviewResult(s.store, s.reader, args)));
+
+  server.registerTool('list_copy_catalogs', {
+    description: 'List indexed structured copy catalogs and active copy snapshots in Bragi\'s store. Page with next_cursor. Read-only.',
+    inputSchema: {
+      source_key: str.max(80).optional(), adapter: z.enum(['xcstrings', 'json', 'snapshot']).optional(),
+      limit: int.min(1).max(200).default(50), cursor: str.max(512).optional(),
+    },
+    outputSchema: OUTPUT.list_copy_catalogs, annotations: read,
+  }, run((s, args) => listCopyCatalogsService(s.store, args)));
+
+  server.registerTool('read_copy_catalog', {
+    description: 'Read one UI copy catalog\'s entries with optional group, query, status filter (changed/untranslated/stale), and cursor pagination. Read-only.',
+    inputSchema: {
+      catalog_id: CATALOG_ID, group: str.max(128).optional(), query: str.max(200).optional(),
+      only: z.enum(['changed', 'untranslated', 'stale']).optional(),
+      limit: int.min(1).max(1000).default(200), cursor: str.max(512).optional(),
+    },
+    outputSchema: OUTPUT.read_copy_catalog, annotations: read,
+  }, run((s, args) => readCopyCatalogService(s.store, args)));
+
+  server.registerTool('submit_copy_snapshot', {
+    description: 'Submit a structured snapshot of hardcoded UI copy (and optional PNG/JPEG/WebP screenshots) into Bragi\'s state database. Idempotent per author_agent and idempotency_key; never writes repository files.',
+    inputSchema: {
+      source_key: str.min(1).max(80), repo_sha: GIT_SHA, catalog: z.record(str, z.unknown()),
+      author_agent: AGENT, idempotency_key: KEY,
+      screenshots: z.array(z.object({ shot_ref: str.min(1).max(128), mime: str.min(1).max(64), base64: str.min(1) }).strict()).optional(),
+    },
+    outputSchema: OUTPUT.submit_copy_snapshot, annotations: write,
+  }, run((s, args) => submitCopySnapshotService(s.store, s.store.paths.stateDir, args)));
+
+  server.registerTool('get_copy_changes', {
+    description: 'Read submitted, written_back, or failed UI copy change sets and their before/after entry changes. Draft change sets are never exposed. Read-only.',
+    inputSchema: {
+      catalog_id: CATALOG_ID.optional(), change_set_id: CHANGE_SET_ID.optional(),
+      status: z.enum(['submitted', 'written_back', 'failed']).optional(),
+      cursor: str.max(512).optional(), limit: int.min(1).max(200).default(50),
+    },
+    outputSchema: OUTPUT.get_copy_changes, annotations: read,
+  }, run((s, args) => getCopyChangesService(s.store, args)));
+
+  server.registerTool('report_copy_writeback', {
+    description: 'Report the result of writing back a submitted UI copy change set (applied/skipped entry IDs, optional PR URL and commit SHA). Transitions submitted to written_back (or failed if none applied) and is idempotent per author_agent and idempotency_key.',
+    inputSchema: {
+      change_set_id: CHANGE_SET_ID, author_agent: AGENT, pr_url: str.max(2048).optional(), commit_sha: GIT_SHA.optional(),
+      applied: z.array(ENTRY_ID).max(5000),
+      skipped: z.array(z.object({ entry_id: ENTRY_ID, reason: str.min(1).max(500) }).strict()).max(5000),
+      idempotency_key: KEY,
+    },
+    outputSchema: OUTPUT.report_copy_writeback, annotations: write,
+  }, run((s, args) => reportCopyWritebackService(s.store, args)));
 }

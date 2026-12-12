@@ -9,6 +9,7 @@ export * from './open.ts';
 export * from './aliases.ts';
 export * from './encoding.ts';
 export * from './dialect.ts';
+export { atomicReplaceFile, type AtomicReplaceInput, type AtomicReplaceResult } from './atomic-file.ts';
 export * from './local-fs-adapter.ts';
 export * from './edit-log.ts';
 export * from './reanchor.ts';

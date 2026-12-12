@@ -207,11 +207,15 @@ interface SpreadFixture {
     enLight: string;
     enDark: string;
   };
+  entryIdsByLabel: Record<string, string>;
   ghCalls: { args: string[]; input?: string }[];
   close: () => Promise<void>;
 }
 
-async function startSpreadFixture(browser: Browser): Promise<SpreadFixture> {
+async function startSpreadFixture(
+  browser: Browser,
+  opts: { unanchoredLabel?: string; jaOnlyLabel?: string; singleShot?: boolean } = {},
+): Promise<SpreadFixture> {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-copy-spread-')));
   const vault = path.join(tmp, 'vault');
   const draftsRoot = path.join(tmp, 'drafts');
@@ -288,12 +292,13 @@ async function startSpreadFixture(browser: Browser): Promise<SpreadFixture> {
   const origin = `http://127.0.0.1:${port}`;
   const catalogId = deriveCatalogId('sample-app', 'App/Localizable.xcstrings');
 
-  const variants = [
+  const allVariants = [
     { key: 'jaLight' as const, file: 'settings@ja-light.png', data: jaLight },
     { key: 'jaDark' as const, file: 'settings@ja-dark.png', data: jaDark },
     { key: 'enLight' as const, file: 'settings@en-light.png', data: enLight },
     { key: 'enDark' as const, file: 'settings@en-dark.png', data: enDark },
   ];
+  const variants = opts.singleShot ? [allVariants[0]] : allVariants;
   const shotIds = {
     jaLight: `shot_${sha256Hex(jaLight.png).slice(0, 16)}`,
     jaDark: `shot_${sha256Hex(jaDark.png).slice(0, 16)}`,
@@ -333,26 +338,49 @@ async function startSpreadFixture(browser: Browser): Promise<SpreadFixture> {
     }
   }
 
+  const entryIdsByLabel: Record<string, string> = {};
+  for (const e of catRes.catalog.entries as { id: string; label: string }[]) {
+    entryIdsByLabel[e.label] = e.id;
+  }
+
   for (const [label, { group, map }] of anchorsByLabel) {
     const entry = catRes.catalog.entries.find((e: { label: string }) => e.label === label);
-    if (!entry) continue;
+    if (!entry) throw new Error(`Expected fixture entry not found for label: ${label}`);
+    const filteredMap = opts.jaOnlyLabel === label
+      ? { [shotIds.jaLight]: map[shotIds.jaLight], [shotIds.jaDark]: map[shotIds.jaDark] }
+      : map;
     const put = await fetch(`${origin}/api/copy/catalogs/${catalogId}/meta/${entry.id}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json', origin },
       body: JSON.stringify({
         group_id: group,
         shot_id: shotIds.jaLight,
-        shot_rect_json: JSON.stringify(map),
+        shot_rect_json: JSON.stringify(filteredMap),
         ...(label === 'Save' ? { max_chars_json: JSON.stringify({ ja: 4 }) } : {}),
       }),
     });
     if (put.status !== 200) throw new Error(`meta PUT failed for ${label}: ${put.status}`);
   }
 
+  if (opts.unanchoredLabel) {
+    const entry = catRes.catalog.entries.find((e: { label: string }) => e.label === opts.unanchoredLabel);
+    if (!entry) throw new Error(`Expected unanchored fixture entry not found for label: ${opts.unanchoredLabel}`);
+    const put = await fetch(`${origin}/api/copy/catalogs/${catalogId}/meta/${entry.id}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({
+        group_id: '設定:通知',
+        shot_id: shotIds.jaLight,
+      }),
+    });
+    if (put.status !== 200) throw new Error(`meta PUT failed for unanchored ${opts.unanchoredLabel}: ${put.status}`);
+  }
+
   return {
     origin,
     catalogId,
     shotIds,
+    entryIdsByLabel,
     ghCalls,
     close: async () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
@@ -661,6 +689,7 @@ test('Direction B screen spread: live replacement, clamped cutout, Tab cycling, 
     // 8. Narrow mobile viewport (390x844): live preview + bottom sheet + >=16px inputs + >=44px nav + 0 overflow + 1 CTA
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByTestId('copy-spread-mobile')).toBeVisible();
+    await expect(page.getByTestId('copy-spread-desk')).toHaveCount(0);
     await expect(page.getByTestId('spread-sheet')).toBeVisible();
     await expect(page.locator('.cs-mobile .cs-patch').first()).toBeVisible();
     await assertSpreadDesignInvariants(page, '390-light', { narrow: true });
@@ -691,6 +720,222 @@ test('Direction B screen spread: live replacement, clamped cutout, Tab cycling, 
     await expect(confirmDialog).toBeHidden();
     await expect(page.locator('.cp-banner')).toContainText('PR を作成しました');
     expect(app.ghCalls.length).toBeGreaterThan(0);
+  } finally {
+    await context.close();
+    await app.close();
+  }
+});
+
+test('Gate R1 #1: no keyboard trap — Tab reaches masthead from body, Shift+Tab escapes first item, Tab escapes last item, and English field Tab preserves secondary focus', async ({ browser }) => {
+  const app = await startSpreadFixture(browser);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+
+  try {
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toHaveAttribute('data-copy-mode', 'spread');
+    await expect(page.getByTestId('spread-slip')).toBeVisible();
+
+    // 1. From document.body, pressing Tab reaches the masthead (never hijacked into the slip)
+    await page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    });
+    await page.keyboard.press('Tab');
+    const inMastAfterBodyTab = await page.evaluate(() => Boolean(document.activeElement?.closest('header.cp-mast')));
+    expect(inMastAfterBodyTab, 'Tab from document.body must reach header.cp-mast').toBe(true);
+
+    // Exclusive desktop mount: mobile sheet must not be mounted in desktop viewport
+    await expect(page.getByTestId('copy-spread-mobile')).toHaveCount(0);
+
+    const orderedIds = await page.locator('.cs-desk .cs-hotspot').evaluateAll(els =>
+      els.map(e => e.getAttribute('data-entry-id')!),
+    );
+    expect(orderedIds.length).toBe(10);
+
+    // 2. From first item primary field, Shift+Tab escapes the slip (does not wrap to last item)
+    await page.locator(`.cs-desk [data-testid="spread-hotspot-${orderedIds[0]}"]`).click();
+    await expect(page.getByTestId('spread-slip')).toHaveAttribute('data-entry-id', orderedIds[0]);
+    await expect(page.locator('.cs-desk .cs-slip-ja')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByTestId('spread-slip')).toHaveAttribute('data-entry-id', orderedIds[0]);
+    const stillInSlipAfterFirstShiftTab = await page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="spread-slip"]')));
+    expect(stillInSlipAfterFirstShiftTab, 'Shift+Tab on first item must escape slip').toBe(false);
+
+    // 3. In English (secondary) field, Tab and Shift+Tab keep focus on the English field of adjacent entries
+    await page.locator(`.cs-desk [data-testid="spread-hotspot-${orderedIds[1]}"]`).click();
+    await expect(page.getByTestId('spread-slip')).toHaveAttribute('data-entry-id', orderedIds[1]);
+    await page.locator('.cs-desk .cs-slip-en').click();
+    await expect(page.locator('.cs-desk .cs-slip-en')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('spread-slip')).toHaveAttribute('data-entry-id', orderedIds[2]);
+    await expect(page.locator('.cs-desk .cs-slip-en')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByTestId('spread-slip')).toHaveAttribute('data-entry-id', orderedIds[1]);
+    await expect(page.locator('.cs-desk .cs-slip-en')).toBeFocused();
+
+    // 4. From last item English field, Tab escapes naturally to slip buttons (never wraps to first item)
+    const lastId = orderedIds[orderedIds.length - 1];
+    await page.locator(`.cs-desk [data-testid="spread-hotspot-${lastId}"]`).click();
+    await expect(page.getByTestId('spread-slip')).toHaveAttribute('data-entry-id', lastId);
+    await page.locator('.cs-desk .cs-slip-en').click();
+    await expect(page.locator('.cs-desk .cs-slip-en')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('spread-slip')).toHaveAttribute('data-entry-id', lastId);
+    const activeAfterLastTab = await page.evaluate(() => ({
+      tag: document.activeElement?.tagName,
+      cls: document.activeElement?.className ?? '',
+      isEditable: Boolean((document.activeElement as HTMLElement | null)?.isContentEditable),
+    }));
+    expect(activeAfterLastTab.isEditable, 'Tab on last item must leave editable field').toBe(false);
+    expect(activeAfterLastTab.tag).toBe('BUTTON');
+
+    // Continuing Tab reaches the corner find button
+    let reachedCornerFind = false;
+    for (let i = 0; i < 6; i++) {
+      const hit = await page.evaluate(() => Boolean(document.activeElement?.classList.contains('cs-corner-find')));
+      if (hit) {
+        reachedCornerFind = true;
+        break;
+      }
+      await page.keyboard.press('Tab');
+    }
+    expect(reachedCornerFind, 'Tab from slip buttons must reach corner find button').toBe(true);
+  } finally {
+    await context.close();
+    await app.close();
+  }
+});
+
+test('Gate R1 #2: unanchored and other-variant-only entries render editable below spread and survive `/` search jump without overwrite', async ({ browser }) => {
+  const app = await startSpreadFixture(browser, {
+    unanchoredLabel: 'About data privacy',
+    jaOnlyLabel: 'Archive note',
+  });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+
+  const waitForPut = () =>
+    page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 200);
+
+  const replaceFocusedEditable = async (nextText: string) => {
+    await page.evaluate((text: string) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || !el.isContentEditable) throw new Error(`Expected focused contenteditable, got ${el?.tagName}.${el?.className}`);
+      el.textContent = text;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, nextText);
+  };
+
+  try {
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toHaveAttribute('data-copy-mode', 'spread');
+    await expect(page.getByTestId('spread-slip')).toBeVisible();
+
+    const unanchoredId = app.entryIdsByLabel['About data privacy'];
+    const jaOnlyId = app.entryIdsByLabel['Archive note'];
+    expect(unanchoredId).toBeTruthy();
+    expect(jaOnlyId).toBeTruthy();
+
+    // Unanchored fallback section renders the unanchored entry below the spread
+    const unanchoredSec = page.getByTestId('spread-unanchored');
+    await expect(unanchoredSec).toBeVisible();
+    const privacyRow = page.getByTestId(`spread-unanchored-${unanchoredId}`);
+    await expect(privacyRow).toBeVisible();
+    await expect(privacyRow).toContainText('データの取り扱いについて');
+    await assertSpreadDesignInvariants(page, '1440-unanchored-fallback');
+
+    // Open `/` search and jump to the unanchored entry — must NOT overwrite selection back to anchoredItems[0]
+    await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur?.(); });
+    await page.keyboard.press('/');
+    const searchInput = page.locator('.cp-search-field');
+    await expect(searchInput).toBeVisible();
+    await searchInput.fill('データの取り扱い');
+    await page.keyboard.press('Enter');
+    await expect(searchInput).toBeHidden();
+
+    // No floating slip/target/leader pointing at an unrelated hotspot
+    await expect(page.getByTestId('spread-slip')).toHaveCount(0);
+    await expect(page.getByTestId('spread-target')).toHaveCount(0);
+    await expect(page.getByTestId('spread-leader')).toHaveCount(0);
+    await expect(privacyRow).toHaveAttribute('data-selected', 'true');
+    await expect(privacyRow.locator('.cs-unanchored-ja')).toBeFocused();
+    await maybeCapture(page, 'B5-live-1440-unanchored');
+
+    // Edit, commit, and verify persistence after reload
+    const put1 = waitForPut();
+    await replaceFocusedEditable('プライバシーとデータの扱い');
+    await page.keyboard.press('Enter');
+    await put1;
+
+    await page.reload();
+    await expect(page.getByTestId('copy-proof')).toHaveAttribute('data-copy-mode', 'spread');
+    await expect(page.getByTestId(`spread-unanchored-${unanchoredId}`)).toContainText('プライバシーとデータの扱い');
+
+    // Switch to English screenshot (en-light): "Archive note" has anchors ONLY on ja-light/ja-dark,
+    // so on en-light it must appear in the unanchored fallback section and be searchable & editable.
+    await page.getByTestId('spread-lang-seg').getByRole('button', { name: '英語' }).click();
+    await expect(page.getByTestId('copy-spread-desk')).toHaveAttribute('data-shot-id', app.shotIds.enLight);
+    const archiveRow = page.getByTestId(`spread-unanchored-${jaOnlyId}`);
+    await expect(archiveRow).toBeVisible();
+
+    await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur?.(); });
+    await page.keyboard.press('/');
+    await expect(searchInput).toBeVisible();
+    await searchInput.fill('Archive note');
+    await page.keyboard.press('Enter');
+    await expect(searchInput).toBeHidden();
+
+    await expect(page.getByTestId('spread-slip')).toHaveCount(0);
+    await expect(archiveRow).toHaveAttribute('data-selected', 'true');
+    await expect(archiveRow.locator('.cs-unanchored-en')).toBeFocused();
+
+    const put2 = waitForPut();
+    await replaceFocusedEditable('Archive this note');
+    await page.keyboard.press('Enter');
+    await put2;
+
+    await page.reload();
+    await expect(page.getByTestId('copy-proof')).toHaveAttribute('data-copy-mode', 'spread');
+    await page.getByTestId('spread-lang-seg').getByRole('button', { name: '英語' }).click();
+    await expect(page.getByTestId(`spread-unanchored-${jaOnlyId}`)).toContainText('Archive this note');
+  } finally {
+    await context.close();
+    await app.close();
+  }
+});
+
+test('Gate R1 #3: toggling JA/EN language button does not steal focus into the proofing slip', async ({ browser }) => {
+  // Single-shot screen: toggling JA/EN keeps the same activeShotId and mounted slip,
+  // exposing the bug where activeLang in the focusRequestTick effect deps steals focus on toggle.
+  const app = await startSpreadFixture(browser, { singleShot: true });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+
+  try {
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toHaveAttribute('data-copy-mode', 'spread');
+    await expect(page.getByTestId('spread-slip')).toBeVisible();
+
+    // Perform a `/` search jump first so focusRequestTick > 0
+    await page.keyboard.press('/');
+    const searchInput = page.locator('.cp-search-field');
+    await expect(searchInput).toBeVisible();
+    await searchInput.fill('テーマ');
+    await page.keyboard.press('Enter');
+    await expect(searchInput).toBeHidden();
+    await expect(page.locator('.cs-desk .cs-slip-ja')).toBeFocused();
+
+    // Click the English toggle button in the masthead — focus must NOT be stolen into the slip
+    const enBtn = page.getByTestId('spread-lang-seg').getByRole('button', { name: '英語' });
+    await enBtn.click();
+    await expect(enBtn).toHaveAttribute('aria-pressed', 'true');
+
+    const activeState = await page.evaluate(() => ({
+      inSlip: Boolean(document.activeElement?.closest('[data-testid="spread-slip"]')),
+      isEditable: Boolean((document.activeElement as HTMLElement | null)?.isContentEditable),
+    }));
+    expect(activeState.inSlip, 'JA/EN toggle must not steal focus into proofing slip').toBe(false);
+    expect(activeState.isEditable, 'JA/EN toggle must not steal focus into contenteditable').toBe(false);
   } finally {
     await context.close();
     await app.close();

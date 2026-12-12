@@ -178,6 +178,8 @@ async function startFixture(): Promise<AppHandle> {
       byte_size: TINY_PNG.byteLength,
       sha256: lightShotSha,
     });
+    // darkShot intentionally reuses the 1x1 TINY_PNG bytes (same sha256) with a distinct shot_id
+    // so Light/Dark variant resolution is exercised without shipping extra binary fixtures.
     upsertCopyShot(store, {
       shot_id: darkShotId,
       catalog_id: copySpreadCatalogId,
@@ -191,7 +193,7 @@ async function startFixture(): Promise<AppHandle> {
     store.close();
   }
   const spreadEntry = spreadCatRes.catalog.entries.find((e: { label: string }) => e.label === 'Theme');
-  await fetch(`${origin}/api/copy/catalogs/${copySpreadCatalogId}/meta/${spreadEntry.id}`, {
+  const metaPut = await fetch(`${origin}/api/copy/catalogs/${copySpreadCatalogId}/meta/${spreadEntry.id}`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json', origin },
     body: JSON.stringify({
@@ -203,6 +205,7 @@ async function startFixture(): Promise<AppHandle> {
       }),
     }),
   });
+  if (metaPut.status !== 200) throw new Error(`spreadEntry meta PUT failed: ${metaPut.status}`);
 
   return {
     origin,
@@ -533,7 +536,6 @@ for (const scheme of ['light', 'dark'] as const) {
         await settled(page);
 
         const total = await countCopyPrimaries();
-        expect(total, `Copy spread (${scheme} ${vp.width}) primary CTA count`).toBeLessThanOrEqual(1);
         expect(total, `Copy spread (${scheme} ${vp.width}) should have 1 active primary CTA`).toBe(1);
         await noOverflow(page, `copy-spread ${scheme} ${vp.width}`);
       }

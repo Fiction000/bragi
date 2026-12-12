@@ -1234,4 +1234,5 @@ export default {
   "copy.spread.findShort": "で文言を探す",
   "copy.spread.enPluralNote": "英語では 1 のときも複数形のまま出ます。数で形を分けると単数形にできます。",
   "copy.spread.wordSelectAria": "{text} を選ぶ",
+  "copy.spread.otherHeading": "この画面のそのほかの文言",
 } as const satisfies Record<string, string>;

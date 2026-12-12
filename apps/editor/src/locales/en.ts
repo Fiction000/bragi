@@ -1237,6 +1237,7 @@ const en: Record<keyof typeof ja, Message> = {
   "copy.spread.findShort": "to find copy",
   "copy.spread.enPluralNote": "English uses the plural wording even for 1. Separate singular and plural forms in Xcode.",
   "copy.spread.wordSelectAria": "Select {text}",
+  "copy.spread.otherHeading": "Other copy on this screen",
 };
 
 export default en;

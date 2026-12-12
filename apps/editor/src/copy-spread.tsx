@@ -40,11 +40,12 @@ import {
   EditableCopyLine,
   renderStaticWithPlaceholders,
   type DraftEdit,
-} from './copy-proof';
+} from './copy-line';
 import './copy-spread.css';
 
 const DESKTOP_SHOT_WIDTH = 440;
 const DESKTOP_SLIP_WIDTH = 380;
+const NARROW_MEDIA_QUERY = '(max-width: 1023px)';
 const EN_INT_PLURAL_RE = /%(?:\d+\$)?(?:hh|h|ll|l|q|L|z|t|j)?[dDiuU]\s+[A-Za-z]{2,}s\b/;
 
 function detectResolvedTheme(): ShotTheme {
@@ -76,6 +77,29 @@ function useResolvedTheme(): ShotTheme {
   return theme;
 }
 
+function detectNarrowViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia(NARROW_MEDIA_QUERY).matches;
+  }
+  return window.innerWidth < 1024;
+}
+
+function useIsNarrowViewport(): boolean {
+  const [narrow, setNarrow] = useState<boolean>(detectNarrowViewport);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(NARROW_MEDIA_QUERY);
+    const sync = () => setNarrow(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  return narrow;
+}
+
 function formatLiveDisplayText(value: string, placeholders: readonly CopyPlaceholder[]): string {
   const { spans } = scanPlaceholders(value);
   if (!spans.length) return value;
@@ -96,6 +120,18 @@ function hasMissingEnglishPlural(entry: CopyEntry, enValue: string): boolean {
   if (!enText || enText.plural) return false;
   if (!entry.placeholders.some(p => p.type === 'int')) return false;
   return EN_INT_PLURAL_RE.test(enValue);
+}
+
+function focusEditableAtEnd(target: HTMLElement) {
+  target.focus();
+  const sel = window.getSelection();
+  if (sel) {
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
 }
 
 interface AnchoredSpreadItem {
@@ -142,7 +178,6 @@ export default function CopySpreadView({
   changedCount,
   blockingCount,
   submitDisabled,
-  confirmOpen,
   onOpenConfirm,
   onOpenSearch,
   onEditChange,
@@ -153,6 +188,7 @@ export default function CopySpreadView({
   bannerNode,
 }: CopySpreadViewProps) {
   const resolvedTheme = useResolvedTheme();
+  const isNarrow = useIsNarrowViewport();
   const [activeLang, setActiveLang] = useState<string>(primaryLocale);
   const [shotNatural, setShotNatural] = useState<{ shotId: string; width: number; height: number } | null>(null);
   const [deskSize, setDeskSize] = useState<{ width: number; height: number }>({ width: 1440, height: 840 });
@@ -160,17 +196,19 @@ export default function CopySpreadView({
   const [scrollTop, setScrollTop] = useState<number>(0);
   const [previewSize, setPreviewSize] = useState<{ width: number; height: number }>({ width: 390, height: 420 });
 
-  const deskRef = useRef<HTMLElement | null>(null);
+  const deskRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<HTMLDivElement | null>(null);
   const slipRef = useRef<HTMLElement | null>(null);
   const previewRef = useRef<HTMLElement | null>(null);
-  const desktopImgRef = useRef<HTMLImageElement | null>(null);
-  const mobileImgRef = useRef<HTMLImageElement | null>(null);
-  const desktopPrimaryFieldRef = useRef<HTMLSpanElement | null>(null);
-  const desktopSecondaryFieldRef = useRef<HTMLSpanElement | null>(null);
-  const mobilePrimaryFieldRef = useRef<HTMLSpanElement | null>(null);
-  const mobileSecondaryFieldRef = useRef<HTMLSpanElement | null>(null);
+  const shotImgRef = useRef<HTMLImageElement | null>(null);
+  const primaryFieldRef = useRef<HTMLSpanElement | null>(null);
+  const secondaryFieldRef = useRef<HTMLSpanElement | null>(null);
+  const hotspotRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const unanchoredRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const unanchoredPrimaryRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
+  const unanchoredSecondaryRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
   const pendingFocusFieldRef = useRef<'primary' | 'secondary' | null>(null);
+  const lastFocusTickRef = useRef<number>(focusRequestTick);
 
   // Reset language to primaryLocale when switching catalogs
   useEffect(() => {
@@ -194,58 +232,100 @@ export default function CopySpreadView({
   const activeShotId = resolvedShot?.shot_id ?? activeBucket.shotId ?? '';
   const shotUrl = activeShotId ? `/api/copy/shots/${encodeURIComponent(activeShotId)}` : '';
 
-  // Anchored items for the active screenshot (strict match to activeShotId first; fallback to item.shotId only if activeShotId has 0 anchors)
-  const anchoredItems: AnchoredSpreadItem[] = useMemo(() => {
-    const strict: AnchoredSpreadItem[] = [];
+  // Partition bucket entries cleanly into items anchored on activeShotId vs unanchored/other-variant-only items
+  const { anchoredItems, unanchoredItems } = useMemo(() => {
+    const anchored: AnchoredSpreadItem[] = [];
+    const unanchored: ScreenEntry[] = [];
     for (const item of activeBucket.entries) {
       const anchor = extractShotAnchor(
         item.meta?.shot_rect_json,
         activeShotId,
         item.entry.screenshot,
       );
-      if (anchor) strict.push({ item, anchor });
+      if (anchor) {
+        anchored.push({ item, anchor });
+      } else {
+        unanchored.push(item);
+      }
     }
-    const baseList = strict.length > 0
-      ? strict
-      : activeBucket.entries
-        .map(item => {
-          const anchor = extractShotAnchor(item.meta?.shot_rect_json, item.shotId, item.entry.screenshot);
-          return anchor ? { item, anchor } : null;
-        })
-        .filter((x): x is AnchoredSpreadItem => x !== null);
-
-    // Sort top-to-bottom, left-to-right for deterministic Tab cycling
-    return [...baseList].sort((a, b) => {
+    // Sort anchored items top-to-bottom, left-to-right for deterministic reading and Tab order
+    anchored.sort((a, b) => {
       const dy = a.anchor.rect[1] - b.anchor.rect[1];
       if (Math.abs(dy) > 0.004) return dy;
       const dx = a.anchor.rect[0] - b.anchor.rect[0];
       if (dx !== 0) return dx;
       return a.item.ordinal - b.item.ordinal;
     });
+    return { anchoredItems: anchored, unanchoredItems: unanchored };
   }, [activeBucket.entries, activeShotId]);
 
-  const selectedAnchored: AnchoredSpreadItem | null = useMemo(() => {
-    if (anchoredItems.length === 0) return null;
-    if (currentEntryId) {
-      const hit = anchoredItems.find(a => a.item.entry.id === currentEntryId);
-      if (hit) return hit;
-    }
-    return anchoredItems[0];
-  }, [anchoredItems, currentEntryId]);
+  const bucketEntryIds = useMemo(
+    () => new Set(activeBucket.entries.map(e => e.entry.id)),
+    [activeBucket.entries],
+  );
 
-  const selectedEntryId = selectedAnchored?.item.entry.id ?? null;
+  // Never silently overwrite currentEntryId when it exists in activeBucket (even if unanchored on activeShotId).
+  // Only auto-select when currentEntryId is null or outside the active bucket.
+  const selectedEntryId: string | null = useMemo(() => {
+    if (currentEntryId && bucketEntryIds.has(currentEntryId)) {
+      return currentEntryId;
+    }
+    return anchoredItems[0]?.item.entry.id ?? unanchoredItems[0]?.entry.id ?? null;
+  }, [currentEntryId, bucketEntryIds, anchoredItems, unanchoredItems]);
+
+  const selectedAnchored: AnchoredSpreadItem | null = useMemo(() => {
+    if (!selectedEntryId) return null;
+    return anchoredItems.find(a => a.item.entry.id === selectedEntryId) ?? null;
+  }, [anchoredItems, selectedEntryId]);
+
+  const selectedUnanchored: ScreenEntry | null = useMemo(() => {
+    if (!selectedEntryId || selectedAnchored) return null;
+    return unanchoredItems.find(u => u.entry.id === selectedEntryId) ?? null;
+  }, [unanchoredItems, selectedEntryId, selectedAnchored]);
+
   const selectedIndex = selectedAnchored
     ? anchoredItems.findIndex(a => a.item.entry.id === selectedAnchored.item.entry.id)
     : -1;
 
-  // Keep parent currentEntryId aligned with default selection
+  // Keep refs fresh for event handlers and tick-driven focus without adding activeLang to effect deps
+  const activeLangRef = useRef(activeLang);
+  activeLangRef.current = activeLang;
+  const secondaryLocaleRef = useRef(secondaryLocale);
+  secondaryLocaleRef.current = secondaryLocale;
+  const selectedEntryIdRef = useRef(selectedEntryId);
+  selectedEntryIdRef.current = selectedEntryId;
+  const selectedAnchoredRef = useRef(selectedAnchored);
+  selectedAnchoredRef.current = selectedAnchored;
+
+  // Keep parent currentEntryId aligned ONLY when missing or outside the current bucket
   useEffect(() => {
     if (selectedEntryId && selectedEntryId !== currentEntryId) {
       onSelectEntry(selectedEntryId);
     }
   }, [selectedEntryId, currentEntryId, onSelectEntry]);
 
-  // Observe desk, slip, and mobile preview dimensions
+  // Read natural image size if already cached when shot or viewport layout changes
+  useEffect(() => {
+    const img = shotImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setShotNatural({ shotId: activeShotId, width: img.naturalWidth, height: img.naturalHeight });
+    }
+  }, [activeShotId, isNarrow]);
+
+  const handleImgLoad = useCallback((img: HTMLImageElement) => {
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setShotNatural({ shotId: activeShotId, width: img.naturalWidth, height: img.naturalHeight });
+    }
+  }, [activeShotId]);
+
+  const naturalWidth = shotNatural?.shotId === activeShotId ? shotNatural.width : 0;
+  const naturalHeight = shotNatural?.shotId === activeShotId ? shotNatural.height : 0;
+  const desktopShotHeight = naturalWidth > 0 ? Math.round((DESKTOP_SHOT_WIDTH * naturalHeight / naturalWidth) * 100) / 100 : 0;
+  const mobileShotWidth = previewSize.width;
+  const mobileShotHeight = naturalWidth > 0 ? Math.round((mobileShotWidth * naturalHeight / naturalWidth) * 100) / 100 : 0;
+  const slipMounted = Boolean(!isNarrow && selectedAnchored && desktopShotHeight > 0);
+
+  // Observe desk, slip (including initial mount when desktopShotHeight becomes > 0), and mobile preview dimensions
   useLayoutEffect(() => {
     const updateSizes = () => {
       if (deskRef.current) {
@@ -283,31 +363,7 @@ export default function CopySpreadView({
       ro?.disconnect();
       window.removeEventListener('resize', updateSizes);
     };
-  }, [selectedEntryId, drafts]);
-
-  // Read natural image size if already cached when shot changes
-  useEffect(() => {
-    const dImg = desktopImgRef.current;
-    const mImg = mobileImgRef.current;
-    const img = (dImg && dImg.complete && dImg.naturalWidth > 0)
-      ? dImg
-      : (mImg && mImg.complete && mImg.naturalWidth > 0 ? mImg : null);
-    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
-      setShotNatural({ shotId: activeShotId, width: img.naturalWidth, height: img.naturalHeight });
-    }
-  }, [activeShotId]);
-
-  const handleImgLoad = useCallback((img: HTMLImageElement) => {
-    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-      setShotNatural({ shotId: activeShotId, width: img.naturalWidth, height: img.naturalHeight });
-    }
-  }, [activeShotId]);
-
-  const naturalWidth = shotNatural?.shotId === activeShotId ? shotNatural.width : 0;
-  const naturalHeight = shotNatural?.shotId === activeShotId ? shotNatural.height : 0;
-  const desktopShotHeight = naturalWidth > 0 ? Math.round((DESKTOP_SHOT_WIDTH * naturalHeight / naturalWidth) * 100) / 100 : 0;
-  const mobileShotWidth = previewSize.width;
-  const mobileShotHeight = naturalWidth > 0 ? Math.round((mobileShotWidth * naturalHeight / naturalWidth) * 100) / 100 : 0;
+  }, [selectedEntryId, drafts, isNarrow, slipMounted, activeShotId]);
 
   // Desk geometry (matches Phase 1C B1/B2 at 1440x900: viewLeft=300, viewTop=24, viewW=442, viewH=792, slipLeft=806)
   const viewWidth = DESKTOP_SHOT_WIDTH + 2;
@@ -318,7 +374,7 @@ export default function CopySpreadView({
     ? 300
     : Math.max(24, Math.min(300, Math.round((deskSize.width - (viewWidth + leaderGap + DESKTOP_SLIP_WIDTH)) * 0.52)));
 
-  // Auto-scroll desktop screenshot view when selected entry changes
+  // Auto-scroll desktop screenshot view when selected anchored entry changes
   useEffect(() => {
     const viewEl = viewRef.current;
     if (!viewEl || !selectedAnchored || desktopShotHeight <= 0) return;
@@ -336,88 +392,108 @@ export default function CopySpreadView({
       viewEl.scrollTop = nextScroll;
       setScrollTop(nextScroll);
     }
-  }, [selectedEntryId, desktopShotHeight, viewHeight, activeShotId]);
+  }, [selectedEntryId, selectedAnchored, desktopShotHeight, viewHeight, activeShotId, isNarrow]);
 
-  // Focus slip field when requested by click, Tab, prev/next, or search jump
-  const focusSlipField = useCallback((which: 'primary' | 'secondary') => {
-    const isNarrow = typeof window !== 'undefined' && window.innerWidth < 1024;
-    const target = isNarrow
-      ? (which === 'secondary' ? mobileSecondaryFieldRef.current ?? mobilePrimaryFieldRef.current : mobilePrimaryFieldRef.current)
-      : (which === 'secondary' ? desktopSecondaryFieldRef.current ?? desktopPrimaryFieldRef.current : desktopPrimaryFieldRef.current);
-    if (target) {
-      target.focus();
-      // Place caret at end of text
-      const sel = window.getSelection();
-      if (sel) {
-        const range = document.createRange();
-        range.selectNodeContents(target);
-        range.collapse(false);
-        sel.removeAllRanges();
-        sel.addRange(range);
+  // Scroll selected unanchored entry into view when selected
+  useEffect(() => {
+    if (!selectedUnanchored) return;
+    unanchoredRowRefs.current.get(selectedUnanchored.entry.id)?.scrollIntoView({ block: 'nearest' });
+  }, [selectedUnanchored]);
+
+  // Focus either the active proofing slip/sheet field (for anchored entries) or the unanchored row field
+  const focusEntryField = useCallback((entryId: string | null, which: 'primary' | 'secondary'): boolean => {
+    if (!entryId) return false;
+    if (selectedAnchoredRef.current?.item.entry.id === entryId) {
+      const target = which === 'secondary'
+        ? secondaryFieldRef.current ?? primaryFieldRef.current
+        : primaryFieldRef.current;
+      if (target) {
+        focusEditableAtEnd(target);
+        return true;
       }
+      return false;
     }
+    const row = unanchoredRowRefs.current.get(entryId);
+    row?.scrollIntoView({ block: 'nearest' });
+    const target = which === 'secondary'
+      ? unanchoredSecondaryRefs.current.get(entryId) ?? unanchoredPrimaryRefs.current.get(entryId)
+      : unanchoredPrimaryRefs.current.get(entryId);
+    if (target) {
+      focusEditableAtEnd(target);
+      return true;
+    }
+    return false;
   }, []);
 
   useEffect(() => {
     const which = pendingFocusFieldRef.current;
-    if (!which) return;
-    pendingFocusFieldRef.current = null;
-    focusSlipField(which);
-  }, [selectedEntryId, focusRequestTick, focusSlipField]);
-
-  useEffect(() => {
-    if (focusRequestTick > 0) {
-      focusSlipField(activeLang === secondaryLocale ? 'secondary' : 'primary');
+    if (!which || !selectedEntryId) return;
+    if (focusEntryField(selectedEntryId, which)) {
+      pendingFocusFieldRef.current = null;
     }
-  }, [focusRequestTick, activeLang, secondaryLocale, focusSlipField]);
+  }, [selectedEntryId, slipMounted, isNarrow, focusEntryField]);
+
+  // Only move focus when focusRequestTick actually increments (never when toggling activeLang)
+  useEffect(() => {
+    if (focusRequestTick > 0 && focusRequestTick !== lastFocusTickRef.current) {
+      lastFocusTickRef.current = focusRequestTick;
+      const which = activeLangRef.current === secondaryLocaleRef.current ? 'secondary' : 'primary';
+      const targetId = selectedEntryIdRef.current;
+      if (targetId && !focusEntryField(targetId, which)) {
+        pendingFocusFieldRef.current = which;
+      }
+    }
+  }, [focusRequestTick, focusEntryField]);
 
   const selectAndFocus = useCallback((entryId: string, which?: 'primary' | 'secondary') => {
-    const desired = which ?? (activeLang === secondaryLocale ? 'secondary' : 'primary');
-    if (entryId === selectedEntryId) {
-      focusSlipField(desired);
+    const desired = which ?? (activeLangRef.current === secondaryLocaleRef.current ? 'secondary' : 'primary');
+    if (entryId === selectedEntryIdRef.current) {
+      if (!focusEntryField(entryId, desired)) {
+        pendingFocusFieldRef.current = desired;
+      }
     } else {
       pendingFocusFieldRef.current = desired;
       onSelectEntry(entryId);
     }
-  }, [activeLang, secondaryLocale, selectedEntryId, focusSlipField, onSelectEntry]);
+  }, [focusEntryField, onSelectEntry]);
 
-  const stepEntry = useCallback((delta: number) => {
+  const stepEntry = useCallback((delta: number, which?: 'primary' | 'secondary') => {
     if (anchoredItems.length <= 1 || selectedIndex < 0) return;
     const nextIdx = (selectedIndex + delta + anchoredItems.length) % anchoredItems.length;
-    selectAndFocus(anchoredItems[nextIdx].item.entry.id);
+    selectAndFocus(anchoredItems[nextIdx].item.entry.id, which);
   }, [anchoredItems, selectedIndex, selectAndFocus]);
 
+  // Non-wrapping Tab / Shift+Tab inside proofing slip fields:
+  // - Steps between anchored entries while preserving primary/secondary field choice
+  // - Never calls preventDefault() at the first item (Shift+Tab) or last item (Tab) so keyboard users
+  //   naturally escape to hotspots, slip buttons, corner find, unanchored rows, and the masthead (WCAG 2.1.2).
   const handleFieldTabKey = useCallback((
     e: ReactKeyboardEvent<HTMLSpanElement>,
     entry: CopyEntry,
     locale: string,
     form: string,
+    which: 'primary' | 'secondary',
+    subIndex = 0,
+    subCount = 1,
   ) => {
     if (e.nativeEvent.isComposing || e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (anchoredItems.length <= 1) return;
-    e.preventDefault();
-    onEditCommit(entry, locale, form);
-    stepEntry(e.shiftKey ? -1 : 1);
-  }, [anchoredItems.length, onEditCommit, stepEntry]);
+    if (selectedIndex < 0 || anchoredItems.length <= 1) return;
+    if (e.shiftKey) {
+      if (subIndex > 0) return;
+      if (selectedIndex <= 0) return;
+      e.preventDefault();
+      onEditCommit(entry, locale, form);
+      selectAndFocus(anchoredItems[selectedIndex - 1].item.entry.id, which);
+    } else {
+      if (subIndex < subCount - 1) return;
+      if (selectedIndex >= anchoredItems.length - 1) return;
+      e.preventDefault();
+      onEditCommit(entry, locale, form);
+      selectAndFocus(anchoredItems[selectedIndex + 1].item.entry.id, which);
+    }
+  }, [anchoredItems, selectedIndex, onEditCommit, selectAndFocus]);
 
-  // Global Tab/Shift+Tab cycling when focus is on desk (outside modals and header)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (confirmOpen || e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (anchoredItems.length <= 1) return;
-      const active = document.activeElement as HTMLElement | null;
-      if (!active || active === document.body || active.closest('.cs-desk')) {
-        if (active?.isContentEditable) return; // handled by handleFieldTabKey
-        if (active?.closest('dialog, .cp-search-backdrop')) return;
-        e.preventDefault();
-        stepEntry(e.shiftKey ? -1 : 1);
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [confirmOpen, anchoredItems.length, stepEntry]);
-
-  // Selected entry state & diagnostics
+  // Selected anchored entry state & diagnostics
   const selectedEntry = selectedAnchored?.item.entry ?? null;
   const selectedDrafts = useMemo(() => {
     if (!selectedEntry) return [] as DraftEdit[];
@@ -545,7 +621,7 @@ export default function CopySpreadView({
 
   const renderHotspots = (displayWidth: number, displayHeight: number) => {
     if (displayWidth <= 0 || displayHeight <= 0) return null;
-    return anchoredItems.map(({ item, anchor }) => {
+    return anchoredItems.map(({ item, anchor }, idx) => {
       const px = normalizedRectToPixels(anchor.rect, displayWidth, displayHeight);
       const forms = primaryFormsOf(item.entry, activeLang);
       const form = forms[0];
@@ -557,6 +633,10 @@ export default function CopySpreadView({
       return (
         <button
           key={`spot-${item.entry.id}`}
+          ref={el => {
+            if (el) hotspotRefs.current.set(item.entry.id, el);
+            else hotspotRefs.current.delete(item.entry.id);
+          }}
           type="button"
           className="cs-hotspot"
           data-testid={`spread-hotspot-${item.entry.id}`}
@@ -570,13 +650,22 @@ export default function CopySpreadView({
             height: `${Math.max(16, px.height)}px`,
           }}
           onClick={() => selectAndFocus(item.entry.id)}
+          onKeyDown={e => {
+            if (e.key === 'ArrowDown' && idx < anchoredItems.length - 1) {
+              e.preventDefault();
+              hotspotRefs.current.get(anchoredItems[idx + 1].item.entry.id)?.focus();
+            } else if (e.key === 'ArrowUp' && idx > 0) {
+              e.preventDefault();
+              hotspotRefs.current.get(anchoredItems[idx - 1].item.entry.id)?.focus();
+            }
+          }}
         />
       );
     });
   };
 
-  // Shared slip body (used inside desktop .cs-slip and mobile .cs-sheet)
-  const renderSlipFields = (variant: 'desktop' | 'mobile') => {
+  // Shared slip body (rendered exclusively in desktop .cs-slip OR mobile .cs-sheet)
+  const renderSlipFields = () => {
     if (!selectedEntry) return null;
     const readOnly = isEntryReadonly(selectedEntry);
     const primaryForms = primaryFormsOf(selectedEntry, primaryLocale);
@@ -588,12 +677,10 @@ export default function CopySpreadView({
       : [];
 
     const primaryFieldSetter = (el: HTMLSpanElement | null) => {
-      if (variant === 'desktop') desktopPrimaryFieldRef.current = el;
-      else mobilePrimaryFieldRef.current = el;
+      primaryFieldRef.current = el;
     };
     const secondaryFieldSetter = (el: HTMLSpanElement | null) => {
-      if (variant === 'desktop') desktopSecondaryFieldRef.current = el;
-      else mobileSecondaryFieldRef.current = el;
+      secondaryFieldRef.current = el;
     };
 
     const enForm = secondaryLocale ? primaryFormsOf(selectedEntry, secondaryLocale)[0] : '';
@@ -612,7 +699,7 @@ export default function CopySpreadView({
           return (
             <>
               <EditableCopyLine
-                key={`${variant}:${selectedEntry.id}:${primaryLocale}:${singlePrimaryForm}`}
+                key={`slip:${selectedEntry.id}:${primaryLocale}:${singlePrimaryForm}`}
                 value={pVal}
                 placeholders={selectedEntry.placeholders}
                 className="cs-slip-ja"
@@ -625,7 +712,7 @@ export default function CopySpreadView({
                 onChange={nextVal => onEditChange(selectedEntry, primaryLocale, singlePrimaryForm, nextVal)}
                 onCommit={() => onEditCommit(selectedEntry, primaryLocale, singlePrimaryForm)}
                 onCancel={restoreVal => onEditCancel(selectedEntry, primaryLocale, singlePrimaryForm, restoreVal)}
-                onKeyDownExtra={e => handleFieldTabKey(e, selectedEntry, primaryLocale, singlePrimaryForm)}
+                onKeyDownExtra={e => handleFieldTabKey(e, selectedEntry, primaryLocale, singlePrimaryForm, 'primary')}
               />
               {pDraft && (
                 <span className="cs-slip-was">
@@ -646,7 +733,7 @@ export default function CopySpreadView({
                 <div className="cs-slip-plural-row">
                   <span className="cp-en-form">{t(`copy.plural.${cat}` as MessageKey)}</span>
                   <EditableCopyLine
-                    key={`${variant}:${selectedEntry.id}:${primaryLocale}:${form}`}
+                    key={`slip:${selectedEntry.id}:${primaryLocale}:${form}`}
                     value={pVal}
                     placeholders={selectedEntry.placeholders}
                     className="cs-slip-ja"
@@ -659,7 +746,7 @@ export default function CopySpreadView({
                     onChange={nextVal => onEditChange(selectedEntry, primaryLocale, form, nextVal)}
                     onCommit={() => onEditCommit(selectedEntry, primaryLocale, form)}
                     onCancel={restoreVal => onEditCancel(selectedEntry, primaryLocale, form, restoreVal)}
-                    onKeyDownExtra={e => handleFieldTabKey(e, selectedEntry, primaryLocale, form)}
+                    onKeyDownExtra={e => handleFieldTabKey(e, selectedEntry, primaryLocale, form, 'primary', fIdx, primaryForms.length)}
                   />
                 </div>
                 {pDraft && (
@@ -687,7 +774,7 @@ export default function CopySpreadView({
                     <div className="cs-slip-plural-row">
                       <span className="cp-en-form">{t(`copy.plural.${cat}` as MessageKey)}</span>
                       <EditableCopyLine
-                        key={`${variant}:${selectedEntry.id}:${secondaryLocale}:${form}`}
+                        key={`slip:${selectedEntry.id}:${secondaryLocale}:${form}`}
                         value={sVal}
                         placeholders={selectedEntry.placeholders}
                         className="cs-slip-en"
@@ -700,7 +787,7 @@ export default function CopySpreadView({
                         onChange={nextVal => onEditChange(selectedEntry, secondaryLocale, form, nextVal)}
                         onCommit={() => onEditCommit(selectedEntry, secondaryLocale, form)}
                         onCancel={restoreVal => onEditCancel(selectedEntry, secondaryLocale, form, restoreVal)}
-                        onKeyDownExtra={e => handleFieldTabKey(e, selectedEntry, secondaryLocale, form)}
+                        onKeyDownExtra={e => handleFieldTabKey(e, selectedEntry, secondaryLocale, form, 'secondary', idx, secondaryPlurals.length)}
                       />
                     </div>
                     {sDraft && (
@@ -719,7 +806,7 @@ export default function CopySpreadView({
               return (
                 <>
                   <EditableCopyLine
-                    key={`${variant}:${selectedEntry.id}:${secondaryLocale}:`}
+                    key={`slip:${selectedEntry.id}:${secondaryLocale}:`}
                     value={sVal}
                     placeholders={selectedEntry.placeholders}
                     className="cs-slip-en"
@@ -732,7 +819,7 @@ export default function CopySpreadView({
                     onChange={nextVal => onEditChange(selectedEntry, secondaryLocale, '', nextVal)}
                     onCommit={() => onEditCommit(selectedEntry, secondaryLocale, '')}
                     onCancel={restoreVal => onEditCancel(selectedEntry, secondaryLocale, '', restoreVal)}
-                    onKeyDownExtra={e => handleFieldTabKey(e, selectedEntry, secondaryLocale, '')}
+                    onKeyDownExtra={e => handleFieldTabKey(e, selectedEntry, secondaryLocale, '', 'secondary')}
                   />
                   {sDraft && (
                     <span className="cs-slip-was">
@@ -788,6 +875,258 @@ export default function CopySpreadView({
           </p>
         )}
       </>
+    );
+  };
+
+  // Quiet single-column manuscript fallback for entries in the current screen bucket
+  // that lack an anchor on activeShotId (rect unset, or anchored only on another variant).
+  // Renders nothing when unanchoredItems.length === 0 so B1-B4 visuals remain untouched.
+  const renderUnanchoredSection = () => {
+    if (unanchoredItems.length === 0) return null;
+    return (
+      <section
+        className="cs-unanchored"
+        data-testid="spread-unanchored"
+        aria-label={t('copy.spread.otherHeading')}
+      >
+        <div className="cs-unanchored-inner">
+          <div className="cs-unanchored-rule" aria-hidden="true" />
+          <h2 className="cs-unanchored-head">{t('copy.spread.otherHeading')}</h2>
+          <div className="cs-unanchored-list">
+            {unanchoredItems.map(item => {
+              const { entry } = item;
+              const readOnly = isEntryReadonly(entry);
+              const primaryForms = primaryFormsOf(entry, primaryLocale);
+              const isPrimaryMultiPlural = primaryForms.length > 1;
+              const singlePrimaryForm = primaryForms[0];
+              const secondaryText = secondaryLocale ? entry.locales[secondaryLocale] : undefined;
+              const secondaryPlurals = secondaryText?.plural
+                ? PLURAL_CATEGORIES.filter(cat => Boolean(secondaryText.plural?.[cat]))
+                : [];
+
+              const entryDrafts = [...drafts.values()].filter(d => d.entry_id === entry.id);
+              const isChanged = entryDrafts.length > 0;
+              const entryBlocking: { diag: CopyDiagnostic; locale: string; form: string }[] = [];
+              const entryWarnings: CopyDiagnostic[] = [];
+              for (const d of entryDrafts) {
+                for (const b of d.check.blocking) entryBlocking.push({ diag: b, locale: d.locale, form: d.form });
+                for (const w of d.check.warnings) entryWarnings.push(w);
+              }
+              const isBlocked = entryBlocking.length > 0;
+              const isCurrent = selectedEntryId === entry.id;
+
+              const enForm = secondaryLocale ? primaryFormsOf(entry, secondaryLocale)[0] : '';
+              const enDraft = secondaryLocale ? drafts.get(makeChangeKey(entry.id, secondaryLocale, enForm)) : undefined;
+              const enCurrentVal = secondaryLocale
+                ? (enDraft ? enDraft.after : readDisplayBaseline(entry, secondaryLocale, enForm))
+                : '';
+              const showEnPluralMissing = secondaryLocale === 'en' && hasMissingEnglishPlural(entry, enCurrentVal);
+
+              const setPrimaryRef = (el: HTMLSpanElement | null) => {
+                if (el) unanchoredPrimaryRefs.current.set(entry.id, el);
+                else unanchoredPrimaryRefs.current.delete(entry.id);
+              };
+              const setSecondaryRef = (el: HTMLSpanElement | null) => {
+                if (el) unanchoredSecondaryRefs.current.set(entry.id, el);
+                else unanchoredSecondaryRefs.current.delete(entry.id);
+              };
+
+              return (
+                <div
+                  key={entry.id}
+                  ref={el => {
+                    if (el) unanchoredRowRefs.current.set(entry.id, el);
+                    else unanchoredRowRefs.current.delete(entry.id);
+                  }}
+                  className={`cs-unanchored-item${isChanged ? ' is-changed' : ''}${isBlocked ? ' is-blocked' : ''}${isCurrent ? ' is-current' : ''}`}
+                  data-testid={`spread-unanchored-${entry.id}`}
+                  data-entry-id={entry.id}
+                  data-selected={isCurrent ? 'true' : undefined}
+                >
+                  {!isPrimaryMultiPlural ? (() => {
+                    const pDraft = drafts.get(makeChangeKey(entry.id, primaryLocale, singlePrimaryForm));
+                    const pBase = readDisplayBaseline(entry, primaryLocale, singlePrimaryForm);
+                    const pVal = pDraft ? pDraft.after : pBase;
+                    return (
+                      <>
+                        {pDraft && (
+                          <span className="cs-slip-was">
+                            <span className="sr-only">{t('copy.wasSr')}</span>
+                            {renderStaticWithPlaceholders(pBase, entry.placeholders)}
+                          </span>
+                        )}
+                        <EditableCopyLine
+                          key={`unanchored:${entry.id}:${primaryLocale}:${singlePrimaryForm}`}
+                          value={pVal}
+                          placeholders={entry.placeholders}
+                          className={`cs-unanchored-ja${pDraft ? ' is-changed' : ''}`}
+                          ariaLabel={entry.label}
+                          readOnly={readOnly}
+                          allowMultiline={pBase.includes('\n')}
+                          focusRef={setPrimaryRef}
+                          onFocus={() => onSelectEntry(entry.id)}
+                          onBlur={() => onEditCommit(entry, primaryLocale, singlePrimaryForm)}
+                          onChange={nextVal => onEditChange(entry, primaryLocale, singlePrimaryForm, nextVal)}
+                          onCommit={() => onEditCommit(entry, primaryLocale, singlePrimaryForm)}
+                          onCancel={restoreVal => onEditCancel(entry, primaryLocale, singlePrimaryForm, restoreVal)}
+                        />
+                      </>
+                    );
+                  })() : (
+                    primaryForms.map((form, fIdx) => {
+                      const cat = form.slice('plural:'.length);
+                      const pDraft = drafts.get(makeChangeKey(entry.id, primaryLocale, form));
+                      const pBase = readDisplayBaseline(entry, primaryLocale, form);
+                      const pVal = pDraft ? pDraft.after : pBase;
+                      return (
+                        <div key={form}>
+                          {pDraft && (
+                            <span className="cs-slip-was">
+                              <span className="sr-only">{t('copy.wasSr')}</span>
+                              {renderStaticWithPlaceholders(pBase, entry.placeholders)}
+                            </span>
+                          )}
+                          <div className="cs-slip-plural-row">
+                            <span className="cp-en-form">{t(`copy.plural.${cat}` as MessageKey)}</span>
+                            <EditableCopyLine
+                              key={`unanchored:${entry.id}:${primaryLocale}:${form}`}
+                              value={pVal}
+                              placeholders={entry.placeholders}
+                              className={`cs-unanchored-ja${pDraft ? ' is-changed' : ''}`}
+                              ariaLabel={`${entry.label} (${cat})`}
+                              readOnly={readOnly}
+                              allowMultiline={pBase.includes('\n')}
+                              focusRef={fIdx === 0 ? setPrimaryRef : undefined}
+                              onFocus={() => onSelectEntry(entry.id)}
+                              onBlur={() => onEditCommit(entry, primaryLocale, form)}
+                              onChange={nextVal => onEditChange(entry, primaryLocale, form, nextVal)}
+                              onCommit={() => onEditCommit(entry, primaryLocale, form)}
+                              onCancel={restoreVal => onEditCancel(entry, primaryLocale, form, restoreVal)}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+
+                  {secondaryLocale && (
+                    <div className="cs-unanchored-sec">
+                      <span className="cs-slip-label">{t('copy.enLabel')}</span>
+                      {secondaryPlurals.length > 0 ? (
+                        secondaryPlurals.map((cat, idx) => {
+                          const form = `plural:${cat}`;
+                          const sDraft = drafts.get(makeChangeKey(entry.id, secondaryLocale, form));
+                          const sBase = readDisplayBaseline(entry, secondaryLocale, form);
+                          const sVal = sDraft ? sDraft.after : sBase;
+                          return (
+                            <div key={form}>
+                              {sDraft && (
+                                <span className="cs-slip-was">
+                                  <span className="sr-only">{t('copy.wasSr')}</span>
+                                  {renderStaticWithPlaceholders(sBase, entry.placeholders)}
+                                </span>
+                              )}
+                              <div className="cs-slip-plural-row">
+                                <span className="cp-en-form">{t(`copy.plural.${cat}` as MessageKey)}</span>
+                                <EditableCopyLine
+                                  key={`unanchored:${entry.id}:${secondaryLocale}:${form}`}
+                                  value={sVal}
+                                  placeholders={entry.placeholders}
+                                  className={`cs-unanchored-en${sDraft ? ' is-changed' : ''}`}
+                                  ariaLabel={`${entry.label} (${secondaryLocale} ${cat})`}
+                                  readOnly={readOnly}
+                                  allowMultiline={sBase.includes('\n')}
+                                  focusRef={idx === 0 ? setSecondaryRef : undefined}
+                                  onFocus={() => onSelectEntry(entry.id)}
+                                  onBlur={() => onEditCommit(entry, secondaryLocale, form)}
+                                  onChange={nextVal => onEditChange(entry, secondaryLocale, form, nextVal)}
+                                  onCommit={() => onEditCommit(entry, secondaryLocale, form)}
+                                  onCancel={restoreVal => onEditCancel(entry, secondaryLocale, form, restoreVal)}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })
+                      ) : (() => {
+                        const sDraft = drafts.get(makeChangeKey(entry.id, secondaryLocale, ''));
+                        const sBase = readDisplayBaseline(entry, secondaryLocale, '');
+                        const sVal = sDraft ? sDraft.after : sBase;
+                        return (
+                          <>
+                            {sDraft && (
+                              <span className="cs-slip-was">
+                                <span className="sr-only">{t('copy.wasSr')}</span>
+                                {renderStaticWithPlaceholders(sBase, entry.placeholders)}
+                              </span>
+                            )}
+                            <EditableCopyLine
+                              key={`unanchored:${entry.id}:${secondaryLocale}:`}
+                              value={sVal}
+                              placeholders={entry.placeholders}
+                              className={`cs-unanchored-en${sDraft ? ' is-changed' : ''}`}
+                              ariaLabel={`${entry.label} (${secondaryLocale})`}
+                              readOnly={readOnly}
+                              allowMultiline={sBase.includes('\n')}
+                              focusRef={setSecondaryRef}
+                              onFocus={() => onSelectEntry(entry.id)}
+                              onBlur={() => onEditCommit(entry, secondaryLocale, '')}
+                              onChange={nextVal => onEditChange(entry, secondaryLocale, '', nextVal)}
+                              onCommit={() => onEditCommit(entry, secondaryLocale, '')}
+                              onCancel={restoreVal => onEditCancel(entry, secondaryLocale, '', restoreVal)}
+                            />
+                          </>
+                        );
+                      })()}
+                      {secondaryText?.implicit_from_key && (
+                        <span className="cs-slip-hint-sub">{t('copy.implicitEn')}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {entryBlocking.map((b, bIdx) => (
+                    <p key={`b-${bIdx}`} className="cs-slip-note is-block" role="alert">
+                      {b.diag.message}
+                      <button
+                        type="button"
+                        className="cp-link-btn"
+                        onClick={() => onDeleteEdit(entry.id, b.locale, b.form)}
+                      >
+                        {t('copy.revert')}
+                      </button>
+                    </p>
+                  ))}
+
+                  {entryWarnings.map((w, wIdx) => (
+                    <p key={`w-${wIdx}`} className="cs-slip-note is-warn">{w.message}</p>
+                  ))}
+
+                  {showEnPluralMissing && (
+                    <p className="cs-slip-note is-warn">{t('copy.spread.enPluralNote')}</p>
+                  )}
+
+                  {readOnly && !isBlocked && (
+                    <p className="cs-slip-note is-warn">{t('copy.readonly')}</p>
+                  )}
+
+                  {isChanged && !isBlocked && (
+                    <p className="cs-slip-revert-row">
+                      <button
+                        type="button"
+                        className="cp-link-btn"
+                        onClick={() => {
+                          for (const d of entryDrafts) onDeleteEdit(d.entry_id, d.locale, d.form);
+                        }}
+                      >
+                        {t('copy.revert')}
+                      </button>
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
     );
   };
 
@@ -890,78 +1229,152 @@ export default function CopySpreadView({
 
       {bannerNode}
 
-      {/* ---- Desktop spread desk (>= 1024px) ---- */}
-      <main className="cs-desk" ref={deskRef} data-testid="copy-spread-desk" data-shot-id={activeShotId}>
-        <div
-          ref={viewRef}
-          className="cs-view"
-          style={{
-            left: `${viewLeft}px`,
-            top: `${viewTop}px`,
-            width: `${viewWidth}px`,
-            height: `${viewHeight}px`,
-          }}
-          onScroll={e => setScrollTop(e.currentTarget.scrollTop)}
-        >
-          <div className="cs-shot-canvas">
-            {shotUrl && (
-              <img
-                ref={desktopImgRef}
-                className="cs-shot-img"
-                src={shotUrl}
-                alt={t('copy.stage.imgAlt', { catalog: catalog.label, screen: activeBucket.label })}
-                onLoad={e => handleImgLoad(e.currentTarget)}
-              />
-            )}
-            {renderLivePatches(DESKTOP_SHOT_WIDTH, desktopShotHeight)}
-            {renderHotspots(DESKTOP_SHOT_WIDTH, desktopShotHeight)}
-          </div>
-        </div>
+      {/* Exclusive mount: render desktop spread OR mobile spread (never both simultaneously) */}
+      {!isNarrow ? (
+        <main className="cs-main">
+          <div className="cs-desk" ref={deskRef} data-testid="copy-spread-desk" data-shot-id={activeShotId}>
+            <div
+              ref={viewRef}
+              className="cs-view"
+              style={{
+                left: `${viewLeft}px`,
+                top: `${viewTop}px`,
+                width: `${viewWidth}px`,
+                height: `${viewHeight}px`,
+              }}
+              onScroll={e => setScrollTop(e.currentTarget.scrollTop)}
+            >
+              <div className="cs-shot-canvas">
+                {shotUrl && (
+                  <img
+                    ref={shotImgRef}
+                    className="cs-shot-img"
+                    src={shotUrl}
+                    alt={t('copy.stage.imgAlt', { catalog: catalog.label, screen: activeBucket.label })}
+                    onLoad={e => handleImgLoad(e.currentTarget)}
+                  />
+                )}
+                {renderLivePatches(DESKTOP_SHOT_WIDTH, desktopShotHeight)}
+                {renderHotspots(DESKTOP_SHOT_WIDTH, desktopShotHeight)}
+              </div>
+            </div>
 
-        {desktopPlacement && selectedEntry && (
-          <>
-            {desktopPlacement.visibleInView && (
+            {desktopPlacement && selectedEntry && (
               <>
-                <span
-                  className={`cs-target${selectedIsBlocked ? ' is-blocked' : ''}`}
-                  data-testid="spread-target"
+                {desktopPlacement.visibleInView && (
+                  <>
+                    <span
+                      className={`cs-target${selectedIsBlocked ? ' is-blocked' : ''}`}
+                      data-testid="spread-target"
+                      style={{
+                        left: `${desktopPlacement.target.left}px`,
+                        top: `${desktopPlacement.target.top}px`,
+                        width: `${desktopPlacement.target.width}px`,
+                        height: `${desktopPlacement.target.height}px`,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className="cs-leader"
+                      data-testid="spread-leader"
+                      style={{
+                        left: `${desktopPlacement.leader.left}px`,
+                        top: `${desktopPlacement.leader.top}px`,
+                        width: `${desktopPlacement.leader.width}px`,
+                      }}
+                      aria-hidden="true"
+                    />
+                  </>
+                )}
+
+                <section
+                  ref={slipRef}
+                  className="cs-slip"
+                  data-testid="spread-slip"
+                  data-entry-id={selectedEntry.id}
+                  data-placement={desktopPlacement.slip.placement}
+                  aria-label={t('copy.spread.slipAria')}
                   style={{
-                    left: `${desktopPlacement.target.left}px`,
-                    top: `${desktopPlacement.target.top}px`,
-                    width: `${desktopPlacement.target.width}px`,
-                    height: `${desktopPlacement.target.height}px`,
+                    left: `${desktopPlacement.slip.left}px`,
+                    ...(desktopPlacement.slip.top !== null ? { top: `${desktopPlacement.slip.top}px` } : {}),
+                    ...(desktopPlacement.slip.bottom !== null ? { bottom: `${desktopPlacement.slip.bottom}px` } : {}),
                   }}
-                  aria-hidden="true"
-                />
-                <span
-                  className="cs-leader"
-                  data-testid="spread-leader"
-                  style={{
-                    left: `${desktopPlacement.leader.left}px`,
-                    top: `${desktopPlacement.leader.top}px`,
-                    width: `${desktopPlacement.leader.width}px`,
-                  }}
-                  aria-hidden="true"
-                />
+                >
+                  {renderSlipFields()}
+                  <div className="cs-slip-nav-rule" aria-hidden="true" />
+                  <div className="cs-slip-nav">
+                    <button
+                      type="button"
+                      className="cs-nav-btn"
+                      disabled={!canStepEntry}
+                      onClick={() => stepEntry(-1)}
+                    >
+                      ‹ {t('copy.spread.prevEntry')}
+                    </button>
+                    <span className="cs-nav-hint">
+                      <kbd>Tab</kbd> {t('copy.spread.tabHint')}
+                    </span>
+                    <button
+                      type="button"
+                      className="cs-nav-btn"
+                      disabled={!canStepEntry}
+                      onClick={() => stepEntry(1)}
+                    >
+                      {t('copy.spread.nextEntry')} ›
+                    </button>
+                  </div>
+                </section>
               </>
             )}
 
-            <section
-              ref={slipRef}
-              className="cs-slip"
-              data-testid="spread-slip"
-              data-entry-id={selectedEntry.id}
-              data-placement={desktopPlacement.slip.placement}
-              aria-label={t('copy.spread.slipAria')}
-              style={{
-                left: `${desktopPlacement.slip.left}px`,
-                ...(desktopPlacement.slip.top !== null ? { top: `${desktopPlacement.slip.top}px` } : {}),
-                ...(desktopPlacement.slip.bottom !== null ? { bottom: `${desktopPlacement.slip.bottom}px` } : {}),
-              }}
-            >
-              {renderSlipFields('desktop')}
-              <div className="cs-slip-nav-rule" aria-hidden="true" />
-              <div className="cs-slip-nav">
+            <div className="cs-corner" data-testid="spread-corner">
+              <strong>
+                {screenChangedCount > 0
+                  ? t('copy.spread.screenChanged', { n: screenChangedCount })
+                  : t('copy.spread.screenUnchanged')}
+              </strong>
+              <button type="button" className="cs-corner-find" onClick={onOpenSearch}>
+                <kbd>/</kbd> {t('copy.spread.findShort')}
+              </button>
+            </div>
+          </div>
+
+          {renderUnanchoredSection()}
+        </main>
+      ) : (
+        <main className="cs-mobile" data-testid="copy-spread-mobile" data-shot-id={activeShotId}>
+          <section className="cs-preview" ref={previewRef} aria-label={t('copy.stage.aria')}>
+            <div className="cs-preview-stage" style={{ top: `${mobilePreviewState.offsetY}px` }}>
+              {shotUrl && (
+                <img
+                  ref={shotImgRef}
+                  className="cs-shot-img"
+                  src={shotUrl}
+                  alt={t('copy.stage.imgAlt', { catalog: catalog.label, screen: activeBucket.label })}
+                  onLoad={e => handleImgLoad(e.currentTarget)}
+                />
+              )}
+              {renderLivePatches(mobileShotWidth, mobileShotHeight)}
+              {renderHotspots(mobileShotWidth, mobileShotHeight)}
+            </div>
+            {mobilePreviewState.target && (
+              <span
+                className={`cs-target${selectedIsBlocked ? ' is-blocked' : ''}`}
+                style={{
+                  left: `${mobilePreviewState.target.left}px`,
+                  top: `${mobilePreviewState.target.top}px`,
+                  width: `${mobilePreviewState.target.width}px`,
+                  height: `${mobilePreviewState.target.height}px`,
+                }}
+                aria-hidden="true"
+              />
+            )}
+          </section>
+
+          {selectedEntry && (
+            <section className="cs-sheet" data-testid="spread-sheet" data-entry-id={selectedEntry.id} aria-label={t('copy.spread.slipAria')}>
+              {renderSlipFields()}
+              <div className="cs-sheet-nav">
                 <button
                   type="button"
                   className="cs-nav-btn"
@@ -970,9 +1383,6 @@ export default function CopySpreadView({
                 >
                   ‹ {t('copy.spread.prevEntry')}
                 </button>
-                <span className="cs-nav-hint">
-                  <kbd>Tab</kbd> {t('copy.spread.tabHint')}
-                </span>
                 <button
                   type="button"
                   className="cs-nav-btn"
@@ -983,75 +1393,11 @@ export default function CopySpreadView({
                 </button>
               </div>
             </section>
-          </>
-        )}
-
-        <div className="cs-corner" data-testid="spread-corner">
-          <strong>
-            {screenChangedCount > 0
-              ? t('copy.spread.screenChanged', { n: screenChangedCount })
-              : t('copy.spread.screenUnchanged')}
-          </strong>
-          <button type="button" className="cs-corner-find" onClick={onOpenSearch}>
-            <kbd>/</kbd> {t('copy.spread.findShort')}
-          </button>
-        </div>
-      </main>
-
-      {/* ---- Narrow mobile spread (< 1024px) ---- */}
-      <div className="cs-mobile" data-testid="copy-spread-mobile" data-shot-id={activeShotId}>
-        <section className="cs-preview" ref={previewRef} aria-label={t('copy.stage.aria')}>
-          <div className="cs-preview-stage" style={{ top: `${mobilePreviewState.offsetY}px` }}>
-            {shotUrl && (
-              <img
-                ref={mobileImgRef}
-                className="cs-shot-img"
-                src={shotUrl}
-                alt={t('copy.stage.imgAlt', { catalog: catalog.label, screen: activeBucket.label })}
-                onLoad={e => handleImgLoad(e.currentTarget)}
-              />
-            )}
-            {renderLivePatches(mobileShotWidth, mobileShotHeight)}
-            {renderHotspots(mobileShotWidth, mobileShotHeight)}
-          </div>
-          {mobilePreviewState.target && (
-            <span
-              className={`cs-target${selectedIsBlocked ? ' is-blocked' : ''}`}
-              style={{
-                left: `${mobilePreviewState.target.left}px`,
-                top: `${mobilePreviewState.target.top}px`,
-                width: `${mobilePreviewState.target.width}px`,
-                height: `${mobilePreviewState.target.height}px`,
-              }}
-              aria-hidden="true"
-            />
           )}
-        </section>
 
-        {selectedEntry && (
-          <section className="cs-sheet" data-testid="spread-sheet" data-entry-id={selectedEntry.id} aria-label={t('copy.spread.slipAria')}>
-            {renderSlipFields('mobile')}
-            <div className="cs-sheet-nav">
-              <button
-                type="button"
-                className="cs-nav-btn"
-                disabled={!canStepEntry}
-                onClick={() => stepEntry(-1)}
-              >
-                ‹ {t('copy.spread.prevEntry')}
-              </button>
-              <button
-                type="button"
-                className="cs-nav-btn"
-                disabled={!canStepEntry}
-                onClick={() => stepEntry(1)}
-              >
-                {t('copy.spread.nextEntry')} ›
-              </button>
-            </div>
-          </section>
-        )}
-      </div>
+          {renderUnanchoredSection()}
+        </main>
+      )}
 
       <div className="cp-dock">
         {blockingCount > 0 && (

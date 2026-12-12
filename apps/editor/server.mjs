@@ -1051,6 +1051,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const storeBridges = new Map();
   const runIndexes = new Map();
   const reconciledRuns = new Set();
+  const activeCopySubmits = new Set();
   // Each bridge stops its SyncEngine (watcher and running step) before its store closes; close() waits for all of them.
   // workspaceEpoch moves with every close: a request that waited across one answers 503 rather than mix two places.
   let bridgesClosed = Promise.resolve(), closingNow = 0, workspaceEpoch = 0, startupImport = null;
@@ -1393,9 +1394,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
       }
       // UI Copy Table API (/api/copy/*): active in both CMS (layout: null) and Desktop (layout: 'plain') whenever the sidecar store is open.
+      // Pass getBridge lazily so unauthenticated POST /api/copy/snapshots is rejected before touching the store or registry.
       if (rawPath === '/api/copy' || rawPath.startsWith('/api/copy/')) {
-        const bridge = await bridgeForCurrent();
-        const store = bridge?.store() ?? null;
         return await handleCopyApi({
           req,
           res,
@@ -1403,8 +1403,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           rawPath,
           isPublic,
           accessUser,
-          bridge,
-          store,
+          getBridge: bridgeForCurrent,
+          activeSubmits: activeCopySubmits,
           copySources: resolveCopySources(),
           worktreeBaseDir: copyWorktreeBaseDir,
           execGit: copyExecGit,

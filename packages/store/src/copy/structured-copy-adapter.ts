@@ -99,6 +99,8 @@ export interface CommitAndOpenPrOptions {
   fetchBase?: boolean;
   worktreeBaseDir?: string;
   existingPrNumber?: number;
+  /** Explicitly allow updating an existing remote `bragi/` branch (e.g. retrying after a failed `gh` call). Default false. */
+  allowOverwriteExistingBranch?: boolean;
   gitIdentity?: { name: string; email: string };
   execGit?: ExecGit;
   execGh?: ExecGh;
@@ -132,24 +134,40 @@ export interface StructuredCopyAdapter {
 
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
 const BAD_BRANCH_CHARS = /[\s\0-\x1f\x7f~^:?*[\\]/;
+const BRAGI_BRANCH_PREFIX = 'bragi/';
 const SAFE_CATALOG_ID_RE = /^cat_[0-9a-f]{16}$/;
 
-function checkGitBranch(name: string, field: string, { allowProtected = false } = {}): void {
+function checkGitBranch(
+  name: string,
+  field: string,
+  { allowProtected = false, requireBragiPrefix = false } = {},
+): void {
   if (
     typeof name !== 'string' ||
     name === '' ||
+    name.length > 200 ||
+    name === '@' ||
     name.startsWith('-') ||
     name.startsWith('/') ||
     name.endsWith('/') ||
+    name.endsWith('.') ||
     name.endsWith('.lock') ||
     name.includes('..') ||
     name.includes('//') ||
+    name.includes('@{') ||
     (!allowProtected && PROTECTED_BRANCHES.has(name)) ||
-    BAD_BRANCH_CHARS.test(name)
+    BAD_BRANCH_CHARS.test(name) ||
+    name.split('/').some((seg) => seg === '' || seg.startsWith('.') || seg.endsWith('.lock'))
   ) {
     throw new SourceError(
       'DIALECT_VIOLATION',
       `${field} must be a valid git branch name${allowProtected ? '' : ' other than main or master'}`,
+    );
+  }
+  if (requireBragiPrefix && (!name.startsWith(BRAGI_BRANCH_PREFIX) || name.length <= BRAGI_BRANCH_PREFIX.length)) {
+    throw new SourceError(
+      'DIALECT_VIOLATION',
+      `${field} must start with "${BRAGI_BRANCH_PREFIX}" to avoid modifying non-Bragi branches`,
     );
   }
 }
@@ -525,9 +543,12 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
       if (opts.confirmed !== true) {
         throw new SourceError('READ_ONLY_SOURCE', 'PR creation requires explicit confirmation');
       }
-      checkGitBranch(opts.branch, 'branch');
       const base = opts.base ?? config.github?.base ?? 'main';
       checkGitBranch(base, 'base', { allowProtected: true });
+      if (typeof opts.branch === 'string' && opts.branch.trim() === base) {
+        throw new SourceError('READ_ONLY_SOURCE', 'Target PR branch must not equal the base branch');
+      }
+      checkGitBranch(opts.branch, 'branch', { requireBragiPrefix: true });
       if (typeof opts.title !== 'string' || opts.title.trim() === '') {
         throw new SourceError('DIALECT_VIOLATION', 'A pull request needs a title');
       }
@@ -546,6 +567,7 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
       }
 
       const wtPath = path.join(catalogWorktreeReal, `wt-${ulid()}`);
+      let worktreeAttempted = false;
       let worktreeAdded = false;
 
       try {
@@ -560,6 +582,7 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
           }
         }
 
+        worktreeAttempted = true;
         const added = await git(['-c', 'core.autocrlf=false', 'worktree', 'add', '--detach', wtPath, startRef], { cwd: repoReal });
         if (added.code !== 0) throw classifyGitError(added.stderr);
         worktreeAdded = true;
@@ -606,12 +629,21 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
         if (shaRes.code !== 0) throw classifyGitError(shaRes.stderr);
         const commitSha = shaRes.stdout.trim();
 
-        // Inspect remote branch ref and push with explicit --force-with-lease (never -u) so retries and existingPrNumber
-        // updates succeed atomically while preventing blind overwrites or parent .git/config mutation.
+        // Inspect remote branch ref before pushing:
+        // - New PR creation (no existingPrNumber / allowOverwriteExistingBranch): refuse if remote branch already exists,
+        //   and push with --force-with-lease=refs/heads/<branch>: to atomically guarantee create-only semantics.
+        // - Explicit PR update / retry on a bragi/ branch: push with --force-with-lease=refs/heads/<branch>:<remoteSha>.
         const lsRemote = await git(['ls-remote', '--heads', 'origin', `refs/heads/${opts.branch}`], { cwd: wtReal });
         if (lsRemote.code !== 0) throw classifyGitError(lsRemote.stderr);
         const remoteMatch = /^([0-9a-f]{40,64})\s+refs\/heads\//m.exec(lsRemote.stdout);
         const remoteBranchSha = remoteMatch?.[1] ?? null;
+        const allowOverwrite = opts.existingPrNumber !== undefined || opts.allowOverwriteExistingBranch === true;
+        if (remoteBranchSha && !allowOverwrite) {
+          throw new SourceError(
+            'PUSH_REJECTED',
+            'Remote branch already exists; pass existingPrNumber or allowOverwriteExistingBranch to update a bragi/ branch',
+          );
+        }
         if (remoteBranchSha) {
           const fetchedRemote = await git(['fetch', '--no-tags', 'origin', `refs/heads/${opts.branch}`], { cwd: wtReal });
           if (fetchedRemote.code !== 0) throw classifyGitError(fetchedRemote.stderr);
@@ -642,13 +674,11 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
         };
       } finally {
         if (worktreeAdded) {
-          const removed = await git(['worktree', 'remove', '--force', wtPath], { cwd: repoReal }).catch(() => ({ code: 1, stdout: '', stderr: '' }));
-          if (removed.code !== 0) {
-            rmSync(wtPath, { recursive: true, force: true });
-            await git(['worktree', 'prune'], { cwd: repoReal }).catch(() => {});
-          }
-        } else {
-          rmSync(wtPath, { recursive: true, force: true });
+          await git(['worktree', 'remove', '--force', wtPath], { cwd: repoReal }).catch(() => ({ code: 1, stdout: '', stderr: '' }));
+        }
+        rmSync(wtPath, { recursive: true, force: true });
+        if (worktreeAttempted) {
+          await git(['worktree', 'prune'], { cwd: repoReal }).catch(() => {});
         }
       }
     },

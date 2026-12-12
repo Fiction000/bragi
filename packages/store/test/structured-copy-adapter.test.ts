@@ -278,7 +278,7 @@ test('StructuredCopyAdapter: refuses confirmed !== true and main/master branches
         worktreeBaseDir,
         execGh,
       }),
-      (err: unknown) => err instanceof SourceError && err.code === 'DIALECT_VIOLATION',
+      (err: unknown) => err instanceof SourceError && (err.code === 'DIALECT_VIOLATION' || err.code === 'READ_ONLY_SOURCE'),
       `branch "${badBranch}" must be rejected`,
     );
   }
@@ -393,12 +393,26 @@ test('StructuredCopyAdapter: retry with same branch after gh failure succeeds an
   const cfgAfterFail = await readFile(path.join(repoDir, '.git', 'config'), 'utf8');
   assert.ok(!cfgAfterFail.includes(branch));
 
-  // Second attempt with the SAME branch name succeeds via --force-with-lease
+  // Second attempt with the SAME branch name without allowOverwriteExistingBranch/existingPrNumber is refused (PUSH_REJECTED)
+  await assert.rejects(
+    () => adapter.commitAndOpenPr(plan, {
+      branch,
+      title: 'copy: retry test',
+      body: 'Attempt 2 without overwrite opt-in',
+      confirmed: true,
+      worktreeBaseDir,
+      execGh: async () => ({ code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/55\n', stderr: '' }),
+    }),
+    (err: unknown) => err instanceof SourceError && err.code === 'PUSH_REJECTED',
+  );
+
+  // Explicit retry with allowOverwriteExistingBranch: true on a bragi/ branch succeeds via --force-with-lease
   const pr = await adapter.commitAndOpenPr(plan, {
     branch,
     title: 'copy: retry test',
     body: 'Attempt 2',
     confirmed: true,
+    allowOverwriteExistingBranch: true,
     worktreeBaseDir,
     execGh: async () => ({ code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/55\n', stderr: '' }),
   });
@@ -480,6 +494,121 @@ test('StructuredCopyAdapter: existingPrNumber updates an existing remote PR bran
   assert.deepEqual(localBranches, ['refs/heads/main']);
   const gitConfig = await readFile(path.join(repoDir, '.git', 'config'), 'utf8');
   assert.ok(!gitConfig.includes(branch));
+});
+
+test('StructuredCopyAdapter: rejects branch === baseBranch, non-bragi/ branches, and existing remote branches without overwrite opt-in', async (t) => {
+  const { repoDir, remoteDir, worktreeBaseDir } = await setupGitRepoWithBareRemote(
+    t,
+    'sample-nested.json',
+    'site/copy.json',
+  );
+
+  // Create custom base branch `develop`, an existing human branch `feature/existing`, and an existing `bragi/copy-dup` on remote
+  await git(repoDir, ['push', 'origin', 'HEAD:refs/heads/develop']);
+  await git(repoDir, ['push', 'origin', 'HEAD:refs/heads/feature/existing']);
+  await git(repoDir, ['push', 'origin', 'HEAD:refs/heads/bragi/copy-dup']);
+  const featureShaBefore = await git(remoteDir, ['rev-parse', 'refs/heads/feature/existing']);
+  const dupShaBefore = await git(remoteDir, ['rev-parse', 'refs/heads/bragi/copy-dup']);
+
+  const adapter = createStructuredCopyAdapter({
+    sourceId: 'web-site',
+    label: 'Web Site',
+    kind: 'json',
+    repoRoot: repoDir,
+    fileRel: 'site/copy.json',
+    github: { owner: 'Fiction000', repo: 'web-site', base: 'develop' },
+  });
+
+  const { catalog, content_hash } = await adapter.read();
+  const entry = catalog.entries[0]!;
+  const plan = await adapter.plan(
+    [{ entry_id: entry.id, locale: 'ja', before: entry.locales.ja!.unit!.value, after: '変更テスト' }],
+    { content_hash },
+  );
+
+  let ghCalled = false;
+  const execGh: ExecGh = async () => {
+    ghCalled = true;
+    return { code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/99\n', stderr: '' };
+  };
+
+  // 1. branch === baseBranch (`develop`) must be rejected
+  await assert.rejects(
+    () => adapter.commitAndOpenPr(plan, {
+      branch: 'develop',
+      base: 'develop',
+      title: 'Push to develop',
+      body: 'Should fail',
+      confirmed: true,
+      worktreeBaseDir,
+      execGh,
+    }),
+    (err: unknown) => err instanceof SourceError && (err.code === 'READ_ONLY_SOURCE' || err.code === 'DIALECT_VIOLATION'),
+  );
+
+  // 2. Non-bragi/ existing remote branch (`feature/existing`) must be rejected even with existingPrNumber
+  await assert.rejects(
+    () => adapter.commitAndOpenPr(plan, {
+      branch: 'feature/existing',
+      base: 'develop',
+      title: 'Overwrite human branch',
+      body: 'Should fail',
+      confirmed: true,
+      existingPrNumber: 10,
+      worktreeBaseDir,
+      execGh,
+    }),
+    (err: unknown) => err instanceof SourceError && err.code === 'DIALECT_VIOLATION',
+  );
+  assert.equal(await git(remoteDir, ['rev-parse', 'refs/heads/feature/existing']), featureShaBefore, 'human branch must remain untouched');
+
+  // 2b. Invalid refname patterns under bragi/ (dot-leading segment, @{, trailing dot) must be rejected
+  for (const badRef of ['bragi/.hidden', 'bragi/foo@{1}', 'bragi/foo.', 'bragi/', '@']) {
+    await assert.rejects(
+      () => adapter.commitAndOpenPr(plan, {
+        branch: badRef,
+        base: 'develop',
+        title: 'Bad ref',
+        body: 'Should fail',
+        confirmed: true,
+        worktreeBaseDir,
+        execGh,
+      }),
+      (err: unknown) => err instanceof SourceError && err.code === 'DIALECT_VIOLATION',
+      `bad ref "${badRef}" must be rejected`,
+    );
+  }
+
+  // 3. Existing remote `bragi/copy-dup` without existingPrNumber must be rejected with PUSH_REJECTED
+  await assert.rejects(
+    () => adapter.commitAndOpenPr(plan, {
+      branch: 'bragi/copy-dup',
+      base: 'develop',
+      title: 'Duplicate new PR branch',
+      body: 'Should fail',
+      confirmed: true,
+      worktreeBaseDir,
+      execGh,
+    }),
+    (err: unknown) => err instanceof SourceError && err.code === 'PUSH_REJECTED',
+  );
+  assert.equal(await git(remoteDir, ['rev-parse', 'refs/heads/bragi/copy-dup']), dupShaBefore, 'existing bragi/ branch must remain untouched');
+  assert.equal(ghCalled, false);
+
+  // 4. Existing remote `bragi/copy-dup` WITH existingPrNumber succeeds
+  const updated = await adapter.commitAndOpenPr(plan, {
+    branch: 'bragi/copy-dup',
+    base: 'develop',
+    title: 'Update existing PR',
+    body: 'Should succeed',
+    confirmed: true,
+    existingPrNumber: 77,
+    worktreeBaseDir,
+    execGh,
+  });
+  assert.equal(updated.action, 'updated');
+  assert.equal(updated.number, 77);
+  assert.notEqual(await git(remoteDir, ['rev-parse', 'refs/heads/bragi/copy-dup']), dupShaBefore);
 });
 
 test('detectThreeWayConflicts: handles clean apply, same-edit skip, true conflict, and upstream deletion', async () => {

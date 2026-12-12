@@ -79,14 +79,17 @@ const ALLOWED_ONLY = new Set(['changed', 'untranslated', 'stale', 'blocking', 'w
 const ALLOWED_RESOLUTIONS = new Set(['adopt_external', 'keep_author', 'manual']);
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
 const BAD_BRANCH_CHARS = /[\s\0-\x1f\x7f~^:?*[\\]/;
+const BRAGI_BRANCH_PREFIX = 'bragi/';
 
 function isValidSubmitBranch(branch) {
   if (typeof branch !== 'string') return false;
   const name = branch.trim();
   if (name.length === 0 || name.length > 200) return false;
-  if (PROTECTED_BRANCHES.has(name)) return false;
-  if (name.startsWith('-') || name.startsWith('/') || name.endsWith('/') || name.endsWith('.lock')) return false;
-  if (name.includes('..') || name.includes('//') || BAD_BRANCH_CHARS.test(name)) return false;
+  if (name === '@' || PROTECTED_BRANCHES.has(name)) return false;
+  if (!name.startsWith(BRAGI_BRANCH_PREFIX) || name.length <= BRAGI_BRANCH_PREFIX.length) return false;
+  if (name.startsWith('-') || name.startsWith('/') || name.endsWith('/') || name.endsWith('.') || name.endsWith('.lock')) return false;
+  if (name.includes('..') || name.includes('//') || name.includes('@{') || BAD_BRANCH_CHARS.test(name)) return false;
+  if (name.split('/').some((seg) => seg === '' || seg.startsWith('.') || seg.endsWith('.lock'))) return false;
   return true;
 }
 
@@ -587,8 +590,10 @@ export async function handleCopyApi({
   rawPath,
   isPublic,
   accessUser,
-  bridge,
-  store,
+  getBridge,
+  bridge: providedBridge = null,
+  store: providedStore = null,
+  activeSubmits = new Set(),
   copySources = [],
   worktreeBaseDir,
   execGit,
@@ -602,12 +607,26 @@ export async function handleCopyApi({
   workspaceName,
   env = process.env,
 }) {
-  if (!store) return send(res, 404, { error: 'Not found' });
+  let bridge = providedBridge;
+  let store = providedStore;
+  let registry = null;
 
-  const registry = buildCopyRegistry(copySources, { execGit });
+  async function ensureStore() {
+    if (!store) {
+      if (!bridge && typeof getBridge === 'function') bridge = await getBridge();
+      store = bridge?.store() ?? null;
+    }
+    return store;
+  }
+
+  function ensureRegistry() {
+    if (!registry) registry = buildCopyRegistry(copySources, { execGit });
+    return registry;
+  }
 
   async function resolveCatalog(catalogId) {
-    const reg = registry.byCatalogId.get(catalogId);
+    const regMap = ensureRegistry();
+    const reg = regMap.byCatalogId.get(catalogId);
     if (reg?.kind === 'structured') {
       const readRes = await reg.adapter.read();
       return {
@@ -624,7 +643,7 @@ export async function handleCopyApi({
     if (snapshot) {
       const catalog = safeJsonParse(snapshot.catalog_json, null);
       if (!catalog) throw Object.assign(new Error('Corrupt snapshot catalog'), { status: 500, code: 'INTERNAL' });
-      const source = reg?.source ?? registry.bySourceId.get(snapshot.source_key) ?? null;
+      const source = reg?.source ?? regMap.bySourceId.get(snapshot.source_key) ?? null;
       return {
         kind: 'snapshot',
         source,
@@ -639,7 +658,7 @@ export async function handleCopyApi({
   }
 
   try {
-    // 1. POST /api/copy/snapshots (loopback-only + Bearer auth)
+    // 1. POST /api/copy/snapshots (loopback-only + Bearer auth BEFORE opening store or building registry)
     if (rawPath === '/api/copy/snapshots') {
       if (req.method !== 'POST') return send(res, 405, { error: 'Method not allowed' });
       // §5.2: Public host MUST unconditionally refuse snapshot submission (403).
@@ -649,6 +668,8 @@ export async function handleCopyApi({
       if (!verifyBearerToken(req.headers.authorization, expectedToken)) {
         return send(res, 401, { error: 'A valid bearer token is required', code: 'AUTH_REQUIRED' }, { 'WWW-Authenticate': 'Bearer' });
       }
+
+      if (!(await ensureStore())) return send(res, 404, { error: 'Not found' });
 
       const body = await readBody(req, MAX_COPY_SNAPSHOT_BYTES);
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -751,6 +772,7 @@ export async function handleCopyApi({
     const shotMatch = rawPath.match(/^\/api\/copy\/shots\/([^/]+)$/);
     if (shotMatch) {
       if (req.method !== 'GET') return send(res, 405, { error: 'Method not allowed' });
+      if (!(await ensureStore())) return send(res, 404, { error: 'Not found' });
       const shotId = shotMatch[1];
       if (!SHOT_ID_RE.test(shotId)) return send(res, 400, { error: 'Invalid shot_id', code: 'SCHEMA_INVALID' });
 
@@ -761,7 +783,7 @@ export async function handleCopyApi({
       let expectedMime = shot.mime;
 
       if (shot.origin === 'repo') {
-        const reg = registry.byCatalogId.get(shot.catalog_id);
+        const reg = ensureRegistry().byCatalogId.get(shot.catalog_id);
         const source = reg?.source ?? null;
         if (!source?.screenshots || !shot.rel_path) {
           return send(res, 404, { error: 'Screenshot source not registered', code: 'NOT_FOUND' });
@@ -844,10 +866,11 @@ export async function handleCopyApi({
     // 3. GET /api/copy/catalogs
     if (rawPath === '/api/copy/catalogs') {
       if (req.method !== 'GET') return send(res, 405, { error: 'Method not allowed' });
+      if (!(await ensureStore())) return send(res, 404, { error: 'Not found' });
       const items = [];
       const seen = new Set();
 
-      for (const [catalogId, reg] of registry.byCatalogId) {
+      for (const [catalogId, reg] of ensureRegistry().byCatalogId) {
         if (reg.kind !== 'structured') continue;
         seen.add(catalogId);
         let entryCount = 0;
@@ -924,10 +947,24 @@ export async function handleCopyApi({
       return send(res, 400, { error: 'Invalid catalog_id', code: 'SCHEMA_INVALID' });
     }
 
-    const resolved = await resolveCatalog(catalogId);
-    if (!resolved) {
-      return send(res, 404, { error: 'Copy catalog not found', code: 'NOT_FOUND' });
+    // Acquire or check per-catalog in-flight submit lock synchronously BEFORE any await,
+    // preventing concurrent PUT/DELETE/resolve/submit races during async readFromRef / commitAndOpenPr.
+    const isSubmitPost = subPath === '/submit' && req.method === 'POST';
+    const isDraftMutation =
+      (subPath === '/changes' && req.method === 'PUT') ||
+      (/^\/changes\/[^/]+$/.test(subPath) && req.method === 'DELETE') ||
+      (subPath === '/conflicts/resolve' && req.method === 'POST');
+    if ((isSubmitPost || isDraftMutation) && activeSubmits.has(catalogId)) {
+      return send(res, 409, { error: 'Submit already in progress for this catalog', code: 'SUBMIT_IN_PROGRESS' });
     }
+    if (isSubmitPost) activeSubmits.add(catalogId);
+
+    try {
+      if (!(await ensureStore())) return send(res, 404, { error: 'Not found' });
+      const resolved = await resolveCatalog(catalogId);
+      if (!resolved) {
+        return send(res, 404, { error: 'Copy catalog not found', code: 'NOT_FOUND' });
+      }
 
     // 4a. GET /api/copy/catalogs/:catalogId
     if (subPath === '') {
@@ -1226,8 +1263,17 @@ export async function handleCopyApi({
       if (body.change_set_id !== undefined && (typeof body.change_set_id !== 'string' || !CHANGE_SET_ID_RE.test(body.change_set_id))) {
         return send(res, 400, { error: 'Invalid change_set_id', code: 'SCHEMA_INVALID' });
       }
-      if (body.branch !== undefined && !isValidSubmitBranch(body.branch)) {
-        return send(res, 400, { error: 'Invalid branch name (must be a valid git ref other than main or master, max 200 chars)', code: 'SCHEMA_INVALID' });
+      const baseBranch = resolved.source?.github?.base ?? 'main';
+      if (body.branch !== undefined) {
+        if (typeof body.branch === 'string' && body.branch.trim() === baseBranch) {
+          return send(res, 400, { error: 'Target PR branch must not equal the base branch', code: 'READ_ONLY_SOURCE' });
+        }
+        if (!isValidSubmitBranch(body.branch)) {
+          return send(res, 400, { error: 'Invalid branch name (must be a valid bragi/ git ref other than main/master/base, max 200 chars)', code: 'SCHEMA_INVALID' });
+        }
+      }
+      if (body.existing_pr_number !== undefined && (!Number.isSafeInteger(body.existing_pr_number) || body.existing_pr_number < 1)) {
+        return send(res, 400, { error: 'existing_pr_number must be a positive integer', code: 'SCHEMA_INVALID' });
       }
 
       let changeSet = null;
@@ -1293,10 +1339,12 @@ export async function handleCopyApi({
           return send(res, 403, { error: 'Verified Cloudflare Access identity required for PR submission', code: 'AUTH_REQUIRED' });
         }
 
-        const baseBranch = resolved.source.github?.base ?? 'main';
         const branch = typeof body.branch === 'string' && body.branch.trim()
           ? body.branch.trim()
           : formatDefaultBranch(resolved.source.id);
+        if (branch === baseBranch) {
+          return send(res, 400, { error: 'Target PR branch must not equal the base branch', code: 'READ_ONLY_SOURCE' });
+        }
         const title = typeof body.title === 'string' && body.title.trim()
           ? body.title.trim().slice(0, 200)
           : `copy: update ${resolved.source.label} (${changes.length})`;
@@ -1326,12 +1374,19 @@ export async function handleCopyApi({
           });
         }
 
-        transitionCopyChangeSet(store, {
-          change_set_id: changeSet.change_set_id,
-          to: 'submitted',
-          mode: 'pr',
-          note,
-          branch,
+        // Atomic CAS transition draft/failed -> submitted inside a transaction before invoking commitAndOpenPr.
+        transaction(store.db, () => {
+          const latest = getCopyChangeSet(store, changeSet.change_set_id);
+          if (!latest || (latest.status !== 'draft' && latest.status !== 'failed')) {
+            throw Object.assign(new Error(`Change set is already ${latest?.status ?? 'missing'}`), { status: 409, code: 'INVALID_STATE' });
+          }
+          transitionCopyChangeSet(store, {
+            change_set_id: changeSet.change_set_id,
+            to: 'submitted',
+            mode: 'pr',
+            note,
+            branch,
+          });
         });
 
         if (threeWay.applicable.length === 0) {
@@ -1367,6 +1422,7 @@ export async function handleCopyApi({
             title,
             body: prBodyLines.join('\n'),
             confirmed: true,
+            ...(body.existing_pr_number !== undefined ? { existingPrNumber: body.existing_pr_number } : {}),
             worktreeBaseDir: worktreeBaseDir ?? defaultCopyWorktreeBaseDir(env),
             execGit,
             execGh,
@@ -1723,6 +1779,9 @@ export async function handleCopyApi({
     }
 
     return send(res, 404, { error: 'Not found' });
+    } finally {
+      if (isSubmitPost) activeSubmits.delete(catalogId);
+    }
   } catch (error) {
     const mapped = mapErrorStatus(error);
     return send(res, mapped.status, {

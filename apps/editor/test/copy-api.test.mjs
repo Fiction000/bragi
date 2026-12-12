@@ -955,3 +955,195 @@ test('copy-api: PR #144 gate regressions (PUT /changes before validation, keep_a
   assert.equal(directSubmit.status, 200, directSubmit.text);
   assert.equal(directSubmit.json.change_set.change_set_id, omittedBefore.json.change_set_id);
 });
+
+test('copy-api: PR #144 Round 2 blockers (concurrent submit lock 409, branch === baseBranch / non-bragi/ rejection, pre-store snapshot auth, Access email verification)', async (t) => {
+  // 1. Concurrent submit lock: hold readFromRef via delayed copyExecGit, fire concurrent PUT /changes & 2nd POST /submit -> both 409 SUBMIT_IN_PROGRESS
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-copy-r2-')));
+  const draftsRoot = path.join(tmp, 'drafts');
+  const storeDir = path.join(tmp, 'state');
+  const worktreeBaseDir = path.join(tmp, 'worktrees');
+  const repoDir = path.join(tmp, 'repo');
+  const remoteDir = path.join(tmp, 'remote.git');
+  await mkdir(draftsRoot, { recursive: true });
+  await mkdir(path.join(repoDir, 'App'), { recursive: true });
+  await cp(path.join(FIXTURES, 'sample-app.xcstrings'), path.join(repoDir, 'App', 'Localizable.xcstrings'));
+  await mkdir(remoteDir, { recursive: true });
+  await git(remoteDir, ['init', '--bare', '--initial-branch=develop']);
+  await git(repoDir, ['init', '--initial-branch=develop']);
+  await git(repoDir, ['config', 'user.name', 'Test Author']);
+  await git(repoDir, ['config', 'user.email', 'test@example.com']);
+  await git(repoDir, ['config', 'commit.gpgsign', 'false']);
+  await git(repoDir, ['config', 'core.autocrlf', 'false']);
+  await git(repoDir, ['add', 'App/Localizable.xcstrings']);
+  await git(repoDir, ['commit', '-m', 'Initial on develop']);
+  await git(repoDir, ['remote', 'add', 'origin', remoteDir]);
+  await git(repoDir, ['push', '-u', 'origin', 'develop']);
+
+  let fetchEntered;
+  const fetchEnteredPromise = new Promise((r) => { fetchEntered = r; });
+  let releaseFetch;
+  const holdFetchPromise = new Promise((r) => { releaseFetch = r; });
+  let holdNextFetch = false;
+
+  const { defaultExecGit } = await import('@wle/core');
+  const copyExecGit = async (args, opts) => {
+    if (holdNextFetch && args[0] === 'fetch') {
+      holdNextFetch = false;
+      fetchEntered();
+      await holdFetchPromise;
+    }
+    return defaultExecGit(args, opts);
+  };
+
+  let bridgeFactoryCalls = 0;
+  const { createStoreBridge } = await import('../store-bridge.mjs');
+  const mcpToken = randomBytes(24).toString('base64url');
+  const server = await createEditorServer({
+    draftsRoot,
+    plainRoot: null,
+    storeDir,
+    port: 0,
+    github: null,
+    taskNotesDir: null,
+    distill: null,
+    desktopToken: null,
+    publicHost: 'cms.example.dev',
+    verifyAccess: makeVerifier(),
+    webhookUrl: undefined,
+    secretStore: testSecrets(),
+    outboxIntervalMs: 60_000,
+    storeBridgeFactory: (opts) => {
+      bridgeFactoryCalls++;
+      return createStoreBridge(opts);
+    },
+    copySources: [
+      {
+        id: 'sample-app',
+        label: 'サンプル アプリ',
+        adapter: 'xcstrings',
+        repo: repoDir,
+        files: ['App/Localizable.xcstrings'],
+        locales: ['ja', 'en'],
+        github: { owner: 'Fiction000', repo: 'sample-app', base: 'develop' },
+      },
+    ],
+    copyWorktreeBaseDir: worktreeBaseDir,
+    copyExecGit,
+    copyExecGh: async () => ({ code: 0, stdout: 'https://github.com/Fiction000/sample-app/pull/202\n', stderr: '' }),
+    mcpToken,
+  });
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+
+  const port = server.address().port;
+  const host = `127.0.0.1:${port}`;
+  const origin = `http://${host}`;
+  const catalogId = deriveCatalogId('sample-app', 'App/Localizable.xcstrings');
+  const req = (method, urlPath, body, extraHeaders = {}) =>
+    rawHttp(
+      port,
+      method,
+      urlPath,
+      { host, ...(method !== 'GET' ? { origin, 'content-type': 'application/json' } : {}), ...extraHeaders },
+      body !== undefined ? JSON.stringify(body) : undefined,
+    );
+
+  // Hardening 1: unauthenticated POST /api/copy/snapshots returns 401 BEFORE opening store bridge
+  const beforeCalls = bridgeFactoryCalls;
+  const unauthSnap = await rawHttp(
+    port,
+    'POST',
+    '/api/copy/snapshots',
+    { host, 'content-type': 'application/json' },
+    JSON.stringify(makeSnapshotPayload('unauth-site')),
+  );
+  assert.equal(unauthSnap.status, 401);
+  assert.equal(bridgeFactoryCalls, beforeCalls, 'unauthenticated snapshot POST must not open store bridge');
+
+  // Seed one draft edit
+  const cat = await req('GET', `/api/copy/catalogs/${catalogId}`);
+  assert.equal(cat.status, 200);
+  const startEntry = cat.json.catalog.entries.find((e) => e.label === 'Start Session');
+  const openEntry = cat.json.catalog.entries.find((e) => e.label === 'Open in App/Library');
+  const saved = await req('PUT', `/api/copy/catalogs/${catalogId}/changes`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    before: 'セッションを始める',
+    after: '確定文言',
+    base_entry_hash: startEntry.entry_hash,
+  });
+  assert.equal(saved.status, 200);
+  const csId = saved.json.change_set_id;
+
+  // Blocker 2 & 3 at /submit entry: branch === baseBranch (`develop`), non-bragi/ branch, and invalid git ref patterns -> 400
+  for (const badBranch of ['develop', 'feature/user-branch', 'bragi/.dot', 'bragi/a@{1}', 'bragi/end.', '@']) {
+    const res = await req('POST', `/api/copy/catalogs/${catalogId}/submit`, {
+      change_set_id: csId,
+      mode: 'pr',
+      branch: badBranch,
+      confirmed: true,
+    });
+    assert.equal(res.status, 400, `branch "${badBranch}" must be rejected with 400, got ${res.status}: ${res.text}`);
+  }
+
+  // Hardening 2: on publicHost, non-allowlisted Access email is refused with 403
+  const wrongEmail = await rawHttp(
+    port,
+    'POST',
+    `/api/copy/catalogs/${catalogId}/submit`,
+    {
+      host: 'cms.example.dev',
+      origin: 'https://cms.example.dev',
+      'content-type': 'application/json',
+      'cf-access-jwt-assertion': makeAccessJwt({ email: 'intruder@example.com' }),
+    },
+    JSON.stringify({ change_set_id: csId, mode: 'pr', branch: 'bragi/copy-intruder', confirmed: true }),
+  );
+  assert.equal(wrongEmail.status, 403);
+
+  // Blocker 1: hold readFromRef during PR submit; concurrent PUT /changes, DELETE, and 2nd POST /submit must all return 409 SUBMIT_IN_PROGRESS
+  holdNextFetch = true;
+  const firstSubmitPromise = req('POST', `/api/copy/catalogs/${catalogId}/submit`, {
+    change_set_id: csId,
+    mode: 'pr',
+    branch: 'bragi/copy-concurrent-ok',
+    title: 'copy: concurrent lock test',
+    confirmed: true,
+  });
+  await fetchEnteredPromise;
+
+  const [concurrentPut, concurrentDel, concurrentSubmit] = await Promise.all([
+    req('PUT', `/api/copy/catalogs/${catalogId}/changes`, {
+      entry_id: openEntry.id,
+      locale: 'ja',
+      before: 'アプリ/ライブラリで開く',
+      after: '並行編集は拒否',
+      base_entry_hash: openEntry.entry_hash,
+    }),
+    req('DELETE', `/api/copy/catalogs/${catalogId}/changes/${startEntry.id}?locale=ja`),
+    req('POST', `/api/copy/catalogs/${catalogId}/submit`, {
+      change_set_id: csId,
+      mode: 'pr',
+      branch: 'bragi/copy-concurrent-second',
+      confirmed: true,
+    }),
+  ]);
+
+  assert.equal(concurrentPut.status, 409, `concurrent PUT must be 409, got ${concurrentPut.status}: ${concurrentPut.text}`);
+  assert.equal(concurrentPut.json.code, 'SUBMIT_IN_PROGRESS');
+  assert.equal(concurrentDel.status, 409, `concurrent DELETE must be 409, got ${concurrentDel.status}: ${concurrentDel.text}`);
+  assert.equal(concurrentDel.json.code, 'SUBMIT_IN_PROGRESS');
+  assert.equal(concurrentSubmit.status, 409, `concurrent 2nd submit must be 409, got ${concurrentSubmit.status}: ${concurrentSubmit.text}`);
+  assert.equal(concurrentSubmit.json.code, 'SUBMIT_IN_PROGRESS');
+
+  // Release first submit -> completes cleanly with exact 1-entry diff and no lost updates
+  releaseFetch();
+  const firstSubmit = await firstSubmitPromise;
+  assert.equal(firstSubmit.status, 200, firstSubmit.text);
+  assert.equal(firstSubmit.json.change_set.status, 'written_back');
+  assert.equal(firstSubmit.json.pr.number, 202);
+  const numstat = await git(remoteDir, ['diff', '--numstat', 'develop..bragi/copy-concurrent-ok']);
+  assert.equal(numstat, '1\t1\tApp/Localizable.xcstrings');
+});

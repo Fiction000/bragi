@@ -243,6 +243,16 @@ async function fsyncDir(dir: string): Promise<void> {
   }
 }
 
+async function assertRunPathVacant(runDir: string, label: string): Promise<void> {
+  try {
+    await fs.lstat(runDir);
+    throw new BragiToolError('EXISTS', `Run path already exists: ${label}`);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw e;
+  }
+}
+
 async function atomicWriteFile(file: string, data: Uint8Array | string, mode = 0o644): Promise<void> {
   const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   const handle = await fs.open(temp, 'wx', 0o600);
@@ -857,6 +867,7 @@ async function submitCms(draftsRootInput: string, parsed: ParsedInput, baseUrl: 
       };
       await atomicWriteFile(path.join(stagingDir, '.bragi-submit.json'), JSON.stringify(manifest, null, 2) + '\n', 0o644);
       if (process.platform !== 'win32') await fs.chmod(stagingDir, 0o755);
+      await assertRunPathVacant(runDir, `${parsed.slug}/${runName}`);
       await fs.rename(stagingDir, runDir);
       await fsyncDir(slugDir);
 
@@ -1030,6 +1041,7 @@ async function submitPlain(vaultRootInput: string, scope: Scope | null, parsed: 
       };
       await atomicWriteFile(path.join(stagingDir, '.bragi-submit.json'), JSON.stringify(manifest, null, 2) + '\n', 0o644);
       if (process.platform !== 'win32') await fs.chmod(stagingDir, 0o755);
+      await assertRunPathVacant(runDir, `${plainSlug}/${runName}`);
       await fs.rename(stagingDir, runDir);
       await fsyncDir(runsBase);
     } catch (e) {

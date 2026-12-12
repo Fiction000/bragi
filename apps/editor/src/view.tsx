@@ -25,6 +25,7 @@ import { FinishDiff } from './finish-diff';
 import { FinishPush, type PushState } from './finish-push';
 import { CommitNote } from './finish-note';
 import { pickNextDraft } from './finish-summary.mjs';
+import { pickInitialTarget, slugFromApiBase } from './run-selection.mjs';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
 import { buildImageTransaction, buildMultiTransaction, deleteInlineRange, imageRequestTarget, inlineAnswer, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, liveImageAt, locateInlineQuote, parseReplacementContent, requestTarget, type InlineAnswer, type RequestImage, type RequestTarget } from './inline-request.mjs';
 import { closeHistory, undoDepth } from '@tiptap/pm/history';
@@ -331,6 +332,10 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const [reopenable, setReopenable] = useState(false);
   const [reopening, setReopening] = useState<'idle' | 'busy' | 'failed'>('idle');
   const reopeningRef = useRef(false);
+  // Closing out an article with remaining unused targets on the completion screen (CMS mode).
+  const [closingOut, setClosingOut] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const [closeoutError, setCloseoutError] = useState('');
+  const closingOutRef = useRef(false);
   const [plainDraft, setPlainDraft] = useState<{ slug: string; origin: string; filename: string; folder: string } | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
   const [draftActionBusy, setDraftActionBusy] = useState(false);
@@ -724,6 +729,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     setTarget(loadedTarget); setSource(data.sourceMarkdown); forgetUnwritten(); state.current = data.state; setDraft(data.state); dispatch({ type: 'reset' });
     if (data.finished) dispatch({ type: 'finished' });
     setReopenable(Boolean(data.reopenable)); setReopening('idle');
+    setClosingOut('idle'); setCloseoutError('');
     setPlainDraft(data.plainDraft ?? null); setRenameOpen(false); setDraftActionError('');
     // The file is read once: the reading that tells whether it is editable is the document shown and the blocks marked.
     const read = editor?.markdown ? readSource(editor.markdown, editor.schema, data.sourceMarkdown) : null;
@@ -793,7 +799,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     let live = true;
     setBoot('loading');
     getJson<Target[]>(`${apiBase}/api/targets`, body => Array.isArray(body))
-      .then(async items => { if (!live) return; setTargets(items); const failed = items[0] ? await load(items[0].id) : null; if (live) setBoot(failed ?? 'ready'); })
+      .then(async items => { if (!live) return; setTargets(items); const initial = pickInitialTarget(items); const failed = initial ? await load(initial.id) : null; if (live) setBoot(failed ?? 'ready'); })
       .catch(error => { if (live) setBoot(failureOf(error)); });
     return () => { live = false; };
   }, [apiBase, load, bootAttempt]);
@@ -1620,7 +1626,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
         (state.current as State & { changedBlocks?: number }).changedBlocks = result.changedBlocks;
         const git = result.writeBack?.git; setPushable(git && 'canPush' in git ? git : null);
-        setGitResult(git ?? null); setReopenable(Boolean(result.reopenable)); setReopening('idle'); dispatch({ type: 'finished' }); }, 'forward');
+        setGitResult(git ?? null); setReopenable(Boolean(result.reopenable)); setReopening('idle'); setClosingOut('idle'); setCloseoutError(''); dispatch({ type: 'finished' }); }, 'forward');
     } catch (error) { if (targetIdRef.current === id && draftGenRef.current === gen) { setFinishError(error instanceof Error ? error.message : ''); dispatch({ type: 'finishFailed' }); } }
   };
   // Whether the article's file changed outside Bragi since this draft was taken from it (plain workspaces only).
@@ -1732,6 +1738,34 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (onOpen) onOpen(href, 'back'); else location.assign(href);
     } catch { if (stillHere()) setReopening('failed'); }
     finally { reopeningRef.current = false; }
+  };
+  const closeoutSlug = !plainDraft ? slugFromApiBase(apiBase) : null;
+  const closeOut = async () => {
+    if (closingOutRef.current || !closeoutSlug || !target) return;
+    closingOutRef.current = true;
+    const id = target.id, gen = draftGenRef.current;
+    const stillHere = () => mounted.current && targetIdRef.current === id && draftGenRef.current === gen;
+    setClosingOut('busy');
+    setCloseoutError('');
+    try {
+      const r = await fetch('/api/drafts/archive', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug: closeoutSlug, archived: true }) });
+      if (!r.ok) {
+        const body = await r.json().catch(() => null);
+        const detail = typeof body?.error === 'string' && body.error.trim() ? body.error.trim() : '';
+        throw new Error(detail);
+      }
+      if (!stillHere()) return;
+      setClosingOut('idle');
+      goBack();
+    } catch (error) {
+      if (stillHere()) {
+        const msg = error instanceof Error && error.message.trim() ? t('completion.closeoutError', { error: error.message.trim() }) : t('completion.closeoutFailed');
+        setClosingOut('failed');
+        setCloseoutError(msg);
+      }
+    } finally {
+      closingOutRef.current = false;
+    }
   };
   const detachReviewRef = useRef<(() => void) | null>(null);
   const setDetachReview = useCallback((detach: (() => void) | null) => { detachReviewRef.current = detach; }, []);
@@ -2192,9 +2226,11 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
               : <a className="btn-primary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!, 'forward'); }}>{t('completion.next.try')}</a>}
             <p>{t('completion.next.hint', { title: next.title })}</p></div>
             : apiBase && <a className="btn-primary" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('completion.toDrafts')}</a>}
+          {Boolean(nextTarget && closeoutSlug) && <button type="button" className="btn-secondary completion-closeout" data-testid="completion-closeout" disabled={closingOut === 'busy'} aria-busy={closingOut === 'busy'} onClick={() => void closeOut()}>{t(closingOut === 'busy' ? 'completion.closeoutBusy' : 'completion.closeout')}</button>}
           <div className="completion-quiet">
             {next && apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('nav.toList')}</a>}
             {reopenable && <button type="button" className="reopen-draft" disabled={reopening === 'busy'} onClick={() => void reopen()}>{t('completion.reopen')}</button>}</div></div>
+        {closeoutError && <p className="closeout-failed" role="alert" data-testid="closeout-error">{closeoutError}</p>}
         {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
       </div></section> : <>
       <div className={`review-layout${!sourceSession && reviewView?.hostKey ? ' is-reviewing' : ''}${!sourceSession && (activeJudgments.length > 0 || activeBrief.examples.length > 0) ? ' has-rail' : ''}`}><div className="review-editor"><section className="editor-shell" ref={shellRef}>

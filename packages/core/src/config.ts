@@ -22,12 +22,13 @@ import { z } from 'zod';
 export const DEFAULT_AUTHOR = '著者';
 const DEFAULT_RELATIVE = { drafts: 'drafts', ledger: 'ledger', proposals: 'proposals' } as const;
 
-const STAGE_KEYS = ['writing', 'awaiting-decision', 'awaiting-confirm', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'] as const;
+const STAGE_KEYS = ['writing', 'awaiting-decision', 'awaiting-confirm', 'confirmed', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'] as const;
 
 export const DEFAULT_STAGE_LABELS: Record<(typeof STAGE_KEYS)[number], string> = {
   writing: '執筆中',
   'awaiting-decision': '{author}判断待ち',
   'awaiting-confirm': '{author}確定待ち',
+  confirmed: '確定済み',
   'awaiting-pr': 'PR待ち',
   'pr-unknown': 'PR不明',
   'gate-ci': 'ゲート/CI',

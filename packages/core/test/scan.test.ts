@@ -40,8 +40,9 @@ test('stage: an editor run with an open target -> 著者確定待ち, and it bea
   assert.deepEqual(stageOf({ editorRuns: [run(true, false)], reports: [report('needs_input')] }), ['awaiting-confirm', 'author']);
 });
 
-test('stage: every target finished and no PR found -> PR不明 (not claimed as waiting for a PR); a closed-only PR does not count', () => {
-  assert.deepEqual(stageOf({ editorRuns: [run(true, true)] }), ['pr-unknown', 'agent']);
+test('stage: every target finished and no repo/PR -> 確定済み (none); with repo or closed-only PR -> PR不明 (agent)', () => {
+  assert.deepEqual(stageOf({ editorRuns: [run(true, true)] }), ['confirmed', 'none']);
+  assert.deepEqual(stageOf({ editorRuns: [run(true, true)], hasRepo: true }), ['pr-unknown', 'agent']);
   assert.deepEqual(stageOf({ editorRuns: [run(true)], prs: [pr(1, 'closed')] }), ['pr-unknown', 'agent']);
   assert.deepEqual(stageOf({ editorRuns: [run(true)], override: { stage: 'awaiting-pr' } }), ['awaiting-pr', 'agent']);
 });
@@ -210,7 +211,7 @@ test('scan: synthetic articles get the stage their files say (執筆中 / 判断
   assert.deepEqual([by['writing-sample'].stage, by['writing-sample'].openDecisions], ['writing', null]);
   assert.deepEqual([by['deciding-sample'].stage, by['deciding-sample'].openDecisions, by['deciding-sample'].medium], ['awaiting-decision', 3, '解説記事']);
   assert.equal(by['editing-sample'].stage, 'awaiting-confirm');
-  assert.deepEqual([by['confirmed-sample'].stage, by['confirmed-sample'].waitingOn, by['confirmed-sample'].title], ['pr-unknown', 'agent', '合成データ：確定済みの記事']);
+  assert.deepEqual([by['confirmed-sample'].stage, by['confirmed-sample'].waitingOn, by['confirmed-sample'].title], ['confirmed', 'none', '合成データ：確定済みの記事']);
   assert.deepEqual(result.skippedFiles, ['loose-note.md']);
   assert.equal(by['confirmed-sample'].editorRuns[0].relPath, 'confirmed-sample/editor-run');
   scanResultSchema.parse(result);
@@ -290,9 +291,9 @@ test('GitHub fields: a PR the record names but GitHub does not return is state u
   assert.match(d.warnings.join(), /GitHub に見つからない/);
 });
 
-test('PR不明: finished with nothing linking a PR is not called PR待ち; a branch-name match (a guess) makes it 公開済み', async () => {
+test('確定済み / branch match: finished with no repo or PR is 確定済み; a branch-name match (a guess) makes it 公開済み', async () => {
   const none = bySlug(await scanDrafts(fixture, { github: fakeGithub({ 'example/site': [pr(50, 'open', { branch: 'content/something-else' })] }), prRepos: ['example/site'] }));
-  assert.deepEqual([none['branch-sample-20261113'].stage, none['branch-sample-20261113'].stageLabel], ['pr-unknown', 'PR不明']);
+  assert.deepEqual([none['branch-sample-20261113'].stage, none['branch-sample-20261113'].stageLabel], ['confirmed', '確定済み']);
   const matched = bySlug(await scanDrafts(fixture, { github: fakeGithub(siteTable), prRepos: ['example/site'] }));
   const d = matched['branch-sample-20261113'];
   assert.deepEqual([d.stage, d.prs.map((p) => [p.number, p.state, p.via])], ['published', [[31, 'merged', 'branch'], [32, 'merged', 'branch']]]);

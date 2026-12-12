@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { DEFAULT_AUTHOR, DEFAULT_STAGE_LABELS } from './config.ts';
 
-export const STAGES = ['writing', 'awaiting-decision', 'awaiting-confirm', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'] as const;
+export const STAGES = ['writing', 'awaiting-decision', 'awaiting-confirm', 'confirmed', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'] as const;
 export const stageSchema = z.enum(STAGES);
 export type Stage = z.infer<typeof stageSchema>;
 
@@ -19,6 +19,7 @@ export const WAITING_FOR_STAGE: Record<Stage, WaitingOn> = {
   writing: 'agent',
   'awaiting-decision': 'author',
   'awaiting-confirm': 'author',
+  confirmed: 'none',
   'awaiting-pr': 'agent',
   'pr-unknown': 'agent',
   'gate-ci': 'ci',
@@ -77,7 +78,9 @@ export const editorRunSchema = z.object({
   /** Opaque, URL-safe id of the run folder, derived from its path under the root. Only scanned runs have one. */
   key: z.string().regex(/^[A-Za-z0-9_-]+$/),
   relPath: z.string(),
-  targets: z.array(z.object({ id: z.string(), title: z.string(), medium: z.string().nullable(), finished: z.boolean(), placeholders: z.array(z.string()), agentRevision: z.boolean().optional(), verified: z.boolean().optional(), version: z.string().optional(), editedAt: z.string().optional() })),
+  /** Completion rule for multi-target runs: "any" (finish any one variant) or "all" (default: all non-optional targets). */
+  selection: z.enum(['any', 'all']).optional(),
+  targets: z.array(z.object({ id: z.string(), title: z.string(), medium: z.string().nullable(), finished: z.boolean(), optional: z.boolean().optional(), placeholders: z.array(z.string()), agentRevision: z.boolean().optional(), verified: z.boolean().optional(), version: z.string().optional(), editedAt: z.string().optional() })),
 });
 export type EditorRun = z.infer<typeof editorRunSchema>;
 

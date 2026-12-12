@@ -6,22 +6,27 @@
 //   a PR is open (or GitHub could not say) and the editor has not confirmed (finished.json missing) -> awaiting-confirm
 //   confirmed, PR open, CI green, pr_gate MERGE_OK / NEEDS_AUTHOR on the current head -> マージ待ち
 //   confirmed, PR open otherwise (CI pending or failing, no gate yet, gate BLOCKED / MANUAL_CHECK, gate for an older head) -> ゲート/CI
-//   every editor target has finished.json, no PR found -> PR不明 (it may be unmade or made without a record,
+//   confirmed, repo or PR linked, no PR open/merged -> PR不明 (it may be unmade or made without a record,
 //                                            so "waiting for a PR" is not claimed)
-//   an editor target has no finished.json  -> awaiting-confirm
+//   confirmed, no repo and no PR           -> 確定済み (non-PR articles finish here, waiting on nobody)
+//   an active editor run is not finished   -> awaiting-confirm
 //   latest review report is needs_input    -> awaiting-decision
 //   otherwise                              -> 執筆中
-// "Confirmed" means an editor run exists and every target has finished.json. An article with no editor run is not confirmed.
+// "Confirmed" means an active editor run exists and every active run satisfies isRunFinished().
+// For versioned runs (editor-run-v1, v2, ..., v10; or v1, v2, ...), only the numerically highest version is active.
 // An older needs_input report next to an editor run is stale: the run is made from the answered review.
 import { loadSettings } from './config.ts';
 import { WAITING_FOR_STAGE, type EditorRun, type Override, type PrInfo, type Stage, type WaitingOn } from './schema.ts';
 
 export type ReportFact = { file: string; status: string | null; mtimeMs: number; questionIds: string[] };
+export type StageRun = Pick<EditorRun, 'relPath' | 'targets' | 'selection'>;
 
 export type StageFacts = {
   reports: ReportFact[];
-  editorRuns: Pick<EditorRun, 'relPath' | 'targets'>[];
+  editorRuns: StageRun[];
   prs: PrInfo[];
+  /** Whether the article is tied to a GitHub repository (e.g. `repo` in article.yaml or drafts.index.yaml). */
+  hasRepo?: boolean;
   override: Override | null;
   /** 〔<author>の…〕 style placeholders left in the manuscript text. */
   placeholders?: string[];
@@ -34,18 +39,71 @@ export type StageResult = { stage: Stage; waitingOn: WaitingOn; openDecisions: n
 export const latestReviewReport = (reports: ReportFact[]): ReportFact | null =>
   reports.filter((r) => r.status).sort((a, b) => b.mtimeMs - a.mtimeMs)[0] ?? null;
 
+/** Parses a versioned run folder name (`v10`, `editor-run-v10`, `editor-run-spleen-v2`) into its group key and numeric version. */
+export function parseRunVersion(relPath: string): { group: string; version: number } | null {
+  const slash = relPath.lastIndexOf('/');
+  const parent = slash < 0 ? '' : relPath.slice(0, slash);
+  const base = slash < 0 ? relPath : relPath.slice(slash + 1);
+  const bare = /^v(\d+)$/.exec(base);
+  if (bare) return { group: `${parent}/`, version: Number(bare[1]) };
+  const suffixed = /^(.+)-v(\d+)$/.exec(base);
+  if (suffixed) return { group: parent ? `${parent}/${suffixed[1]}` : suffixed[1], version: Number(suffixed[2]) };
+  return null;
+}
+
+/**
+ * Keeps only the numerically latest run in each versioned sequence (`editor-run-v1..v10`, `v1..v10`).
+ * An unversioned run with the same prefix as a versioned group (e.g. `editor-run` next to `editor-run-v2`) is superseded.
+ * Distinct non-versioned runs (e.g. `run-a`, `run-b`) are preserved intact.
+ */
+export function activeEditorRuns<T extends Pick<EditorRun, 'relPath'>>(runs: readonly T[]): T[] {
+  const bestByGroup = new Map<string, { version: number; index: number }>();
+  const parsed = runs.map((r, index) => {
+    const info = parseRunVersion(r.relPath);
+    if (info) {
+      const prev = bestByGroup.get(info.group);
+      if (!prev || info.version >= prev.version) bestByGroup.set(info.group, { version: info.version, index });
+    }
+    return info;
+  });
+  if (bestByGroup.size === 0) return [...runs];
+  return runs.filter((r, index) => {
+    const info = parsed[index];
+    if (info) return bestByGroup.get(info.group)?.index === index;
+    return !bestByGroup.has(r.relPath);
+  });
+}
+
+/** Whether a single editor run satisfies its completion rule (`selection` and per-target `optional`). */
+export function isRunFinished(run: Pick<StageRun, 'targets' | 'selection'>): boolean {
+  if (run.targets.length === 0) return false;
+  if (run.selection === 'any') return run.targets.some((t) => t.finished);
+  const required = run.targets.filter((t) => !t.optional);
+  return required.length > 0 ? required.every((t) => t.finished) : run.targets.some((t) => t.finished);
+}
+
+/** How many unfinished targets still block this run (0 once finished). */
+export function unfinishedCountForRun(run: Pick<StageRun, 'targets' | 'selection'>): number {
+  if (isRunFinished(run)) return 0;
+  if (run.selection === 'any') return run.targets.filter((t) => !t.finished).length;
+  const required = run.targets.filter((t) => !t.optional);
+  return (required.length > 0 ? required : run.targets).filter((t) => !t.finished).length;
+}
+
 export function deriveStage(facts: StageFacts): StageResult {
   const reasons: string[] = [];
   const warnings: string[] = [];
   const L = facts.labels ?? loadSettings().stageLabels;
   const report = latestReviewReport(facts.reports);
-  const targets = facts.editorRuns.flatMap((r) => r.targets);
+  const activeRuns = activeEditorRuns(facts.editorRuns);
+  const targets = activeRuns.flatMap((r) => r.targets);
   const known = facts.prs.filter((p) => p.state !== 'unknown');
   const merged = known.filter((p) => p.state === 'merged');
   const open = known.filter((p) => p.state === 'open');
   const unchecked = facts.prs.length > 0 && known.length === 0;
 
-  const finished = targets.length > 0 && targets.every((t) => t.finished);
+  const finished = activeRuns.length > 0 && targets.length > 0 && activeRuns.every((r) => isRunFinished(r));
+  const unfinishedCount = activeRuns.reduce((n, r) => n + unfinishedCountForRun(r), 0);
   const openPr = [...open].sort((x, y) => y.number - x.number)[0];
 
   let stage: Stage;
@@ -59,7 +117,7 @@ export function deriveStage(facts: StageFacts): StageResult {
     if (open.length > 0 && merged.length > 0) warnings.push(`マージ済みの PR（${merged.map((p) => `#${p.number}`).join('・')}）と open の PR が混在。open がある間は open として扱う`);
     if (!finished) {
       stage = 'awaiting-confirm';
-      reasons.push(`${label}、ただし finished.json がない（${targets.length === 0 ? 'editor-run なし' : `未確定の対象 ${targets.filter((t) => !t.finished).length} 件`}）→ ${L['awaiting-confirm']}`);
+      reasons.push(`${label}、ただし finished.json がない（${targets.length === 0 ? 'editor-run なし' : `未確定の対象 ${unfinishedCount} 件`}）→ ${L['awaiting-confirm']}`);
     } else if (!openPr) {
       stage = 'gate-ci';
       reasons.push(`${label} → ${L['gate-ci']} と仮定`);
@@ -77,11 +135,16 @@ export function deriveStage(facts: StageFacts): StageResult {
       }
     }
   } else if (finished) {
-    stage = 'pr-unknown';
-    reasons.push(`editor-run のすべての対象に finished.json があるが、記録にも報告にも PR 一覧のブランチ名にも PR が見つからない → ${L['pr-unknown']}（${L['awaiting-pr']}とは言い切らない）`);
-  } else if (targets.some((t) => !t.finished)) {
+    if (facts.hasRepo || facts.prs.length > 0) {
+      stage = 'pr-unknown';
+      reasons.push(`editor-run の対象に finished.json があるが、記録にも報告にも PR 一覧のブランチ名にも PR が見つからない → ${L['pr-unknown']}（${L['awaiting-pr']}とは言い切らない）`);
+    } else {
+      stage = 'confirmed';
+      reasons.push(`editor-run の対象が確定済みで PR・リポジトリの紐付けがない → ${L.confirmed}`);
+    }
+  } else if (targets.length > 0) {
     stage = 'awaiting-confirm';
-    reasons.push(`finished.json のない対象が ${targets.filter((t) => !t.finished).length} 件 → ${L['awaiting-confirm']}`);
+    reasons.push(`finished.json のない対象が ${unfinishedCount} 件 → ${L['awaiting-confirm']}`);
   } else if (report?.status === 'needs_input') {
     stage = 'awaiting-decision';
     reasons.push(`最新の copy-review 報告（${report.file}）が needs_input → ${L['awaiting-decision']}`);
@@ -108,7 +171,7 @@ export function deriveStage(facts: StageFacts): StageResult {
   // placeholders (〔<author>の体験：…〕) left in the text. null only when there is nothing at all to count from.
   const placeholders = facts.placeholders ?? [];
   const questions = stage === 'awaiting-decision' && report?.status === 'needs_input' ? report.questionIds.length : 0;
-  const countable = report !== null || facts.editorRuns.length > 0;
+  const countable = report !== null || activeRuns.length > 0;
   const openDecisions = countable ? questions + placeholders.length : null;
   if (placeholders.length > 0) reasons.push(`本文に未記入の ${placeholders.length} 件（${placeholders.slice(0, 3).join(' / ')}）→ 未決に加算`);
   return { stage, waitingOn, openDecisions, reasons, warnings };

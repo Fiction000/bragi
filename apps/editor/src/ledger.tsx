@@ -10,6 +10,7 @@ import { afterProposalWrites } from './proposal-writes';
 import { useSlidingIndicator } from './view-transition';
 import { roving } from './roving';
 import { ExamplesView, type Example } from './examples';
+import { openRunOf } from './run-selection.mjs';
 import { useSlashFind } from './slash-find';
 
 type Meta = { id: string; scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null; kind: string; status: 'active' | 'retired'; decided_by: string; decided_at: string; source: string; check: { type: string }; retired_at?: string };
@@ -144,10 +145,10 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
   const [runs, setRuns] = useState<Record<string, string>>();
   useEffect(() => {
     let live = true;
-    getJson<{ drafts: { slug: string; title: string; medium: string | null; archived?: boolean; editorRuns?: { key: string; targets: { finished?: boolean }[] }[] }[] }>('/api/dashboard', b => Array.isArray(b.drafts)).then(b => {
+    getJson<{ drafts: { slug: string; title: string; medium: string | null; archived?: boolean; editorRuns?: { key: string; relPath?: string; selection?: 'any' | 'all'; targets: { finished?: boolean; optional?: boolean }[] }[] }[] }>('/api/dashboard', b => Array.isArray(b.drafts)).then(b => {
       if (!live) return;
       setTitles(Object.fromEntries(b.drafts.map(d => [d.slug, d.title])));
-      setRuns(Object.fromEntries(b.drafts.flatMap(d => { const run = d.editorRuns?.find(r => r.targets.some(x => !x.finished)) ?? d.editorRuns?.[0]; return run ? [[d.slug, `/r/${run.key}/`]] : []; })));
+      setRuns(Object.fromEntries(b.drafts.flatMap(d => { const run = openRunOf(d); return run ? [[d.slug, `/r/${run.key}/`]] : []; })));
       setDrafts(b.drafts.filter(d => !d.archived).map(d => ({ slug: d.slug, title: d.title, medium: d.medium ?? null })));
     }).catch(() => {});
     return () => { live = false; };

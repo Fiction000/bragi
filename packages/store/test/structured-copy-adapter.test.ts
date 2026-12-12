@@ -156,6 +156,11 @@ test('StructuredCopyAdapter: xcstrings read -> plan -> worktree commitAndOpenPr 
   assert.equal(sha256Hex(await readFile(target)), originalHash, 'user checkout file must be unchanged');
   assert.equal(await readFile(dirtyFile, 'utf8'), 'uncommitted local work\n');
   assert.equal(await git(repoDir, ['symbolic-ref', '--short', 'HEAD']), 'main');
+  // Parent repo has neither a leftover local branch nor .git/config tracking entry
+  const localBranches = (await git(repoDir, ['for-each-ref', '--format=%(refname)', 'refs/heads'])).split('\n').filter(Boolean);
+  assert.deepEqual(localBranches, ['refs/heads/main'], 'parent repo must not retain temporary PR branch');
+  const gitConfig = await readFile(path.join(repoDir, '.git', 'config'), 'utf8');
+  assert.ok(!gitConfig.includes('bragi/copy-sample-20261212'), 'parent .git/config must not have tracking config for PR branch');
 
   // Temporary worktree was cleaned up
   const wtList = await git(repoDir, ['worktree', 'list', '--porcelain']);
@@ -327,6 +332,154 @@ test('StructuredCopyAdapter: refuses symlink paths and traversal outside root', 
     () => symAdapter.read(),
     (err: unknown) => err instanceof SourceError && err.code === 'SYMLINK_FORBIDDEN',
   );
+
+  // Unsafe catalogId containing traversal or path separators must be rejected
+  for (const badCatalogId of ['../escape', 'cat_a/b', 'cat_a\\b', 'not-a-cat-id'] as unknown as Array<`cat_${string}`>) {
+    assert.throws(
+      () => createStructuredCopyAdapter({
+        sourceId: 'sym',
+        label: 'Sym',
+        kind: 'json',
+        repoRoot: repo,
+        fileRel: 'link.json',
+        catalogId: badCatalogId,
+      }),
+      (err: unknown) => err instanceof SourceError && (err.code === 'PATH_TRAVERSAL' || err.code === 'DIALECT_VIOLATION'),
+      `bad catalogId "${badCatalogId}" must be rejected`,
+    );
+  }
+});
+
+test('StructuredCopyAdapter: retry with same branch after gh failure succeeds and leaves parent repo clean', async (t) => {
+  const { repoDir, remoteDir, worktreeBaseDir } = await setupGitRepoWithBareRemote(
+    t,
+    'sample-nested.json',
+    'site/copy.json',
+  );
+
+  const adapter = createStructuredCopyAdapter({
+    sourceId: 'web-site',
+    label: 'Web Site',
+    kind: 'json',
+    repoRoot: repoDir,
+    fileRel: 'site/copy.json',
+    github: { owner: 'Fiction000', repo: 'web-site', base: 'main' },
+  });
+
+  const { catalog, content_hash } = await adapter.read();
+  const entry = catalog.entries[0]!;
+  const plan = await adapter.plan(
+    [{ entry_id: entry.id, locale: 'ja', before: entry.locales.ja!.unit!.value, after: '再試行テスト' }],
+    { content_hash },
+  );
+
+  const branch = 'bragi/copy-retry-branch';
+  // First attempt: push succeeds to remote, then gh fails
+  await assert.rejects(
+    () => adapter.commitAndOpenPr(plan, {
+      branch,
+      title: 'copy: retry test',
+      body: 'Attempt 1',
+      confirmed: true,
+      worktreeBaseDir,
+      execGh: async () => ({ code: 1, stdout: '', stderr: 'HTTP 401: requires authentication' }),
+    }),
+    (err: unknown) => err instanceof SourceError && err.code === 'AUTH_REQUIRED',
+  );
+
+  // Parent repo must not have local branch or tracking entry
+  const branchesAfterFail = (await git(repoDir, ['for-each-ref', '--format=%(refname)', 'refs/heads'])).split('\n').filter(Boolean);
+  assert.deepEqual(branchesAfterFail, ['refs/heads/main']);
+  const cfgAfterFail = await readFile(path.join(repoDir, '.git', 'config'), 'utf8');
+  assert.ok(!cfgAfterFail.includes(branch));
+
+  // Second attempt with the SAME branch name succeeds via --force-with-lease
+  const pr = await adapter.commitAndOpenPr(plan, {
+    branch,
+    title: 'copy: retry test',
+    body: 'Attempt 2',
+    confirmed: true,
+    worktreeBaseDir,
+    execGh: async () => ({ code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/55\n', stderr: '' }),
+  });
+  assert.equal(pr.action, 'created');
+  assert.equal(pr.number, 55);
+  assert.equal(pr.branch, branch);
+
+  // Remote branch points to the new commit; parent repo still clean
+  const remoteHead = await git(remoteDir, ['rev-parse', `refs/heads/${branch}`]);
+  assert.equal(remoteHead, pr.commit_sha);
+  const branchesAfterOk = (await git(repoDir, ['for-each-ref', '--format=%(refname)', 'refs/heads'])).split('\n').filter(Boolean);
+  assert.deepEqual(branchesAfterOk, ['refs/heads/main']);
+  const cfgAfterOk = await readFile(path.join(repoDir, '.git', 'config'), 'utf8');
+  assert.ok(!cfgAfterOk.includes(branch));
+});
+
+test('StructuredCopyAdapter: existingPrNumber updates an existing remote PR branch without polluting parent repo', async (t) => {
+  const { repoDir, remoteDir, worktreeBaseDir } = await setupGitRepoWithBareRemote(
+    t,
+    'sample-nested.json',
+    'site/copy.json',
+  );
+
+  const adapter = createStructuredCopyAdapter({
+    sourceId: 'web-site',
+    label: 'Web Site',
+    kind: 'json',
+    repoRoot: repoDir,
+    fileRel: 'site/copy.json',
+    github: { owner: 'Fiction000', repo: 'web-site', base: 'main' },
+  });
+
+  const { catalog, content_hash } = await adapter.read();
+  const entry = catalog.entries[0]!;
+  const branch = 'bragi/copy-existing-pr';
+
+  // First push creates PR #42 on the remote branch
+  const plan1 = await adapter.plan(
+    [{ entry_id: entry.id, locale: 'ja', before: entry.locales.ja!.unit!.value, after: '初版テキスト' }],
+    { content_hash },
+  );
+  const pr1 = await adapter.commitAndOpenPr(plan1, {
+    branch,
+    title: 'copy: initial PR',
+    body: 'v1',
+    confirmed: true,
+    worktreeBaseDir,
+    execGh: async () => ({ code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/42\n', stderr: '' }),
+  });
+  assert.equal(pr1.action, 'created');
+  assert.equal(pr1.number, 42);
+
+  // Second push updates existing PR #42 with revised copy from base (non-fast-forward relative to pr1)
+  const plan2 = await adapter.plan(
+    [{ entry_id: entry.id, locale: 'ja', before: entry.locales.ja!.unit!.value, after: '改訂版テキスト' }],
+    { content_hash },
+  );
+  const ghCalls: Array<readonly string[]> = [];
+  const pr2 = await adapter.commitAndOpenPr(plan2, {
+    branch,
+    title: 'copy: updated PR',
+    body: 'v2',
+    confirmed: true,
+    existingPrNumber: 42,
+    worktreeBaseDir,
+    execGh: async (args) => {
+      ghCalls.push(args);
+      return { code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/42\n', stderr: '' };
+    },
+  });
+  assert.equal(pr2.action, 'updated');
+  assert.equal(pr2.number, 42);
+  assert.notEqual(pr2.commit_sha, pr1.commit_sha);
+  assert.ok(ghCalls[0]?.includes('edit'));
+
+  const remoteFile = await git(remoteDir, ['show', `${branch}:site/copy.json`]);
+  assert.ok(remoteFile.includes('改訂版テキスト'));
+  const localBranches = (await git(repoDir, ['for-each-ref', '--format=%(refname)', 'refs/heads'])).split('\n').filter(Boolean);
+  assert.deepEqual(localBranches, ['refs/heads/main']);
+  const gitConfig = await readFile(path.join(repoDir, '.git', 'config'), 'utf8');
+  assert.ok(!gitConfig.includes(branch));
 });
 
 test('detectThreeWayConflicts: handles clean apply, same-edit skip, true conflict, and upstream deletion', async () => {

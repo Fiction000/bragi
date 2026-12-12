@@ -33,6 +33,7 @@ import {
   DEVICE_CLASSES,
   enqueueWebhookEvent,
   getActiveCopySnapshot,
+  getCopyChangeSet,
   getCopyShot,
   getOrCreateDraftChangeSet,
   listCopyChanges,
@@ -76,6 +77,65 @@ const PLURAL_SET = new Set(PLURAL_CATEGORIES);
 const DEVICE_SET = new Set(DEVICE_CLASSES);
 const ALLOWED_ONLY = new Set(['changed', 'untranslated', 'stale', 'blocking', 'warnings']);
 const ALLOWED_RESOLUTIONS = new Set(['adopt_external', 'keep_author', 'manual']);
+const PROTECTED_BRANCHES = new Set(['main', 'master']);
+const BAD_BRANCH_CHARS = /[\s\0-\x1f\x7f~^:?*[\\]/;
+
+function isValidSubmitBranch(branch) {
+  if (typeof branch !== 'string') return false;
+  const name = branch.trim();
+  if (name.length === 0 || name.length > 200) return false;
+  if (PROTECTED_BRANCHES.has(name)) return false;
+  if (name.startsWith('-') || name.startsWith('/') || name.endsWith('/') || name.endsWith('.lock')) return false;
+  if (name.includes('..') || name.includes('//') || BAD_BRANCH_CHARS.test(name)) return false;
+  return true;
+}
+
+function isFiniteUnitCoord(n) {
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1;
+}
+
+function isValidRectBox(x, y, w, h) {
+  return (
+    isFiniteUnitCoord(x) &&
+    isFiniteUnitCoord(y) &&
+    typeof w === 'number' && Number.isFinite(w) && w > 0 && w <= 1 &&
+    typeof h === 'number' && Number.isFinite(h) && h > 0 && h <= 1 &&
+    x + w <= 1 + 1e-6 &&
+    y + h <= 1 + 1e-6
+  );
+}
+
+/** Validates shot_rect_json: either `{ x, y, w, h }` (§2.2) or `{ "<shot_id>": { rect: [x,y,w,h], fill?, em?, weight? } }` (§7.7). */
+function isValidShotRect(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  const keys = Object.keys(parsed);
+  if (keys.length === 0) return false;
+  if (keys.every((k) => k === 'x' || k === 'y' || k === 'w' || k === 'h')) {
+    return keys.length === 4 && isValidRectBox(parsed.x, parsed.y, parsed.w, parsed.h);
+  }
+  for (const [k, v] of Object.entries(parsed)) {
+    if (!SHOT_ID_RE.test(k) || !v || typeof v !== 'object' || Array.isArray(v)) return false;
+    const allowed = new Set(['rect', 'fill', 'em', 'weight']);
+    for (const prop of Object.keys(v)) if (!allowed.has(prop)) return false;
+    if (!Array.isArray(v.rect) || v.rect.length !== 4 || !isValidRectBox(v.rect[0], v.rect[1], v.rect[2], v.rect[3])) {
+      return false;
+    }
+    if (v.fill !== undefined) {
+      if (
+        !Array.isArray(v.fill) || v.fill.length !== 2 ||
+        typeof v.fill[0] !== 'number' || !Number.isFinite(v.fill[0]) || Math.abs(v.fill[0]) > 1 ||
+        typeof v.fill[1] !== 'number' || !Number.isFinite(v.fill[1]) || Math.abs(v.fill[1]) > 1
+      ) return false;
+    }
+    if (v.em !== undefined && (typeof v.em !== 'number' || !Number.isFinite(v.em) || v.em <= 0 || v.em > 200)) {
+      return false;
+    }
+    if (v.weight !== undefined && (!Number.isInteger(v.weight) || v.weight < 100 || v.weight > 900)) {
+      return false;
+    }
+  }
+  return true;
+}
 const EXT_MIME = new Map([
   ['.png', 'image/png'],
   ['.jpg', 'image/jpeg'],
@@ -979,6 +1039,22 @@ export async function handleCopyApi({
         });
       }
 
+      // Derive authoritative baseline value from the verified server entry; reject client-supplied mismatch.
+      const actualBefore = readEntryLocaleValue(entry, body.locale, formObj);
+      const isImplicitSourceKeyMatch =
+        actualBefore === null &&
+        Boolean(entry.locales?.[body.locale]?.implicit_from_key) &&
+        entry.sourceRef?.kind === 'xcstrings' &&
+        body.before === entry.sourceRef.key;
+      if (body.before !== undefined && body.before !== actualBefore && !isImplicitSourceKeyMatch) {
+        return send(res, 409, {
+          error: 'Entry value changed since it was read',
+          code: 'STALE_BASE_HASH',
+          current_value: actualBefore,
+          current_entry_hash: entry.entry_hash,
+        });
+      }
+
       const check = validateCopyEdit(entry, {
         locale: body.locale,
         value: body.after,
@@ -986,7 +1062,6 @@ export async function handleCopyApi({
         sourceLanguage: resolved.catalog.source_language,
       });
 
-      const beforeVal = body.before ?? null;
       let savedChange;
       let changeSet;
       transaction(store.db, () => {
@@ -998,6 +1073,10 @@ export async function handleCopyApi({
           base_git_sha: resolved.catalog.base.kind === 'file' ? resolved.catalog.base.git_sha : resolved.snapshot.repo_sha,
         });
         changeSet = draft.change_set;
+        const existingRow = store.db
+          .prepare('SELECT before_value FROM state.copy_changes WHERE change_set_id = ? AND entry_id = ? AND locale = ? AND form = ?')
+          .get(changeSet.change_set_id, body.entry_id, body.locale, formKey);
+        const beforeVal = existingRow ? existingRow.before_value : actualBefore;
         savedChange = upsertCopyChange(store, {
           change_set_id: changeSet.change_set_id,
           entry_id: body.entry_id,
@@ -1147,10 +1226,17 @@ export async function handleCopyApi({
       if (body.change_set_id !== undefined && (typeof body.change_set_id !== 'string' || !CHANGE_SET_ID_RE.test(body.change_set_id))) {
         return send(res, 400, { error: 'Invalid change_set_id', code: 'SCHEMA_INVALID' });
       }
+      if (body.branch !== undefined && !isValidSubmitBranch(body.branch)) {
+        return send(res, 400, { error: 'Invalid branch name (must be a valid git ref other than main or master, max 200 chars)', code: 'SCHEMA_INVALID' });
+      }
 
-      const changeSet = body.change_set_id
-        ? listCopyChangeSets(store, { catalog_id: catalogId, limit: 50 }).find((cs) => cs.change_set_id === body.change_set_id) ?? null
-        : getDraftChangeSet(store, catalogId);
+      let changeSet = null;
+      if (body.change_set_id) {
+        const found = getCopyChangeSet(store, body.change_set_id);
+        changeSet = found && found.catalog_id === catalogId ? found : null;
+      } else {
+        changeSet = getDraftChangeSet(store, catalogId);
+      }
       if (!changeSet) return send(res, 404, { error: 'No active copy change set found', code: 'NOT_FOUND' });
       if (changeSet.status !== 'draft' && changeSet.status !== 'failed') {
         return send(res, 409, { error: `Change set is already ${changeSet.status}`, code: 'INVALID_STATE' });
@@ -1493,7 +1579,11 @@ export async function handleCopyApi({
             throw Object.assign(new Error('Entry was deleted upstream; use adopt_external to drop this change'), { status: 409, code: 'DELETED_UPSTREAM' });
           }
 
-          const nextAfter = item.resolution === 'manual' ? item.merged_value : (existing?.after_value ?? '');
+          if (item.resolution === 'keep_author' && !existing) {
+            throw Object.assign(new Error('No existing draft change to keep for this entry/locale/form'), { status: 409, code: 'NO_DRAFT_CHANGE' });
+          }
+
+          const nextAfter = item.resolution === 'manual' ? item.merged_value : existing.after_value;
           const check = validateCopyEdit(currentEntry, {
             locale: item.locale,
             value: nextAfter,
@@ -1605,8 +1695,8 @@ export async function handleCopyApi({
           shotRectJson = null;
         } else {
           const parsed = typeof rawRect === 'string' ? safeJsonParse(rawRect, null) : rawRect;
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-            return send(res, 400, { error: 'shot_rect_json must be a JSON object', code: 'SCHEMA_INVALID' });
+          if (!isValidShotRect(parsed)) {
+            return send(res, 400, { error: 'shot_rect_json must be a valid normalized rect or shot_id rect map', code: 'SCHEMA_INVALID' });
           }
           shotRectJson = JSON.stringify(parsed);
         }

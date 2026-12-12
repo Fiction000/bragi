@@ -132,6 +132,7 @@ export interface StructuredCopyAdapter {
 
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
 const BAD_BRANCH_CHARS = /[\s\0-\x1f\x7f~^:?*[\\]/;
+const SAFE_CATALOG_ID_RE = /^cat_[0-9a-f]{16}$/;
 
 function checkGitBranch(name: string, field: string, { allowProtected = false } = {}): void {
   if (
@@ -364,6 +365,18 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
   if (!Number.isInteger(maxFileBytes) || maxFileBytes < 1) {
     throw new RangeError('maxFileBytes must be a positive integer');
   }
+  if (config.catalogId !== undefined) {
+    if (
+      typeof config.catalogId !== 'string' ||
+      config.catalogId.includes('..') ||
+      config.catalogId.includes('/') ||
+      config.catalogId.includes('\\') ||
+      config.catalogId.includes('\0') ||
+      !SAFE_CATALOG_ID_RE.test(config.catalogId)
+    ) {
+      throw new SourceError('PATH_TRAVERSAL', 'catalogId must be a single safe cat_<16-hex> identifier');
+    }
+  }
   const catalogId = config.catalogId ?? deriveCatalogId(config.sourceId, fileRel);
   const defaultGit = config.execGit ?? defaultExecGit;
 
@@ -552,12 +565,19 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
         worktreeAdded = true;
 
         const wtReal = realpathSync(wtPath);
-        const checkedOut = await git(['-c', 'core.autocrlf=false', 'checkout', '-b', opts.branch], { cwd: wtReal });
-        if (checkedOut.code !== 0) throw classifyGitError(checkedOut.stderr);
 
         // PR #141 hardening: always resolve realpathSync(root) and reject symlink segments before atomicReplaceFile.
         const target = assertNoSymlinkSegmentsSync(wtReal, fileRel);
-        const targetReal = realpathSync(target);
+        let targetReal: string;
+        try {
+          targetReal = realpathSync(target);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'ENOENT' || code === 'ENOTDIR') {
+            throw new SourceError('NOT_FOUND', `${fileRel} does not exist in worktree`, { relative_path: fileRel });
+          }
+          throw new SourceError('IO_ERROR', `Cannot inspect ${fileRel} in worktree`, { relative_path: fileRel, errno: code });
+        }
         if (!isInsideDir(wtReal, targetReal) || targetReal === wtReal) {
           throw new SourceError('PATH_TRAVERSAL', 'Resolved worktree file escapes worktree root', { relative_path: fileRel });
         }
@@ -573,6 +593,7 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
         const staged = await git(['-c', 'core.autocrlf=false', 'add', '--', fileRel], { cwd: wtReal });
         if (staged.code !== 0) throw classifyGitError(staged.stderr);
 
+        // Commit directly on detached HEAD so no local branch ref or tracking config is ever created in the parent repo.
         const commitArgs: string[] = ['-c', 'core.autocrlf=false'];
         if (opts.gitIdentity) {
           commitArgs.push('-c', `user.name=${opts.gitIdentity.name}`, '-c', `user.email=${opts.gitIdentity.email}`);
@@ -585,7 +606,20 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
         if (shaRes.code !== 0) throw classifyGitError(shaRes.stderr);
         const commitSha = shaRes.stdout.trim();
 
-        const pushed = await git(['push', '-u', 'origin', `HEAD:refs/heads/${opts.branch}`], { cwd: wtReal });
+        // Inspect remote branch ref and push with explicit --force-with-lease (never -u) so retries and existingPrNumber
+        // updates succeed atomically while preventing blind overwrites or parent .git/config mutation.
+        const lsRemote = await git(['ls-remote', '--heads', 'origin', `refs/heads/${opts.branch}`], { cwd: wtReal });
+        if (lsRemote.code !== 0) throw classifyGitError(lsRemote.stderr);
+        const remoteMatch = /^([0-9a-f]{40,64})\s+refs\/heads\//m.exec(lsRemote.stdout);
+        const remoteBranchSha = remoteMatch?.[1] ?? null;
+        if (remoteBranchSha) {
+          const fetchedRemote = await git(['fetch', '--no-tags', 'origin', `refs/heads/${opts.branch}`], { cwd: wtReal });
+          if (fetchedRemote.code !== 0) throw classifyGitError(fetchedRemote.stderr);
+        }
+        const leaseArg = remoteBranchSha
+          ? `--force-with-lease=refs/heads/${opts.branch}:${remoteBranchSha}`
+          : `--force-with-lease=refs/heads/${opts.branch}:`;
+        const pushed = await git(['push', leaseArg, 'origin', `HEAD:refs/heads/${opts.branch}`], { cwd: wtReal });
         if (pushed.code !== 0) throw classifyGitError(pushed.stderr);
 
         const pr = await createOrUpdatePr({

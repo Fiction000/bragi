@@ -837,3 +837,121 @@ test('copy-api: conflicts/resolve supports adopt_external and keep_author, and w
   assert.ok(env.sentWebhooks[0].body.data.changes.length <= 200);
   assert.equal(env.sentWebhooks[0].body.data.fetch_full_changes.tool, 'get_copy_changes');
 });
+
+test('copy-api: PR #144 gate regressions (PUT /changes before validation, keep_author without draft, branch/shot_rect validation, direct change_set lookup)', async (t) => {
+  const env = await setupCopyEnv(t, { mode: 'cms', withGitRemote: false });
+  const catRes = await env.req('GET', `/api/copy/catalogs/${env.catalogId}`);
+  const startEntry = catRes.json.catalog.entries.find((e) => e.label === 'Start Session');
+  const openEntry = catRes.json.catalog.entries.find((e) => e.label === 'Open in App/Library');
+  assert.ok(startEntry && openEntry);
+
+  // Blocker 1: tampered or mismatched `before` (including explicit null when value exists) -> 409 STALE_BASE_HASH
+  const tamperedBefore = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/changes`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    before: '改ざんされた元値',
+    after: '新しい値',
+    base_entry_hash: startEntry.entry_hash,
+  });
+  assert.equal(tamperedBefore.status, 409);
+  assert.equal(tamperedBefore.json.code, 'STALE_BASE_HASH');
+
+  const nullBefore = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/changes`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    before: null,
+    after: '新しい値',
+    base_entry_hash: startEntry.entry_hash,
+  });
+  assert.equal(nullBefore.status, 409);
+  assert.equal(nullBefore.json.code, 'STALE_BASE_HASH');
+
+  // Omitting `before` derives the true server-side value (never stores null)
+  const omittedBefore = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/changes`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    after: '初回編集',
+    base_entry_hash: startEntry.entry_hash,
+  });
+  assert.equal(omittedBefore.status, 200, omittedBefore.text);
+  assert.equal(omittedBefore.json.change.before_value, 'セッションを始める');
+
+  // Re-editing the same cell preserves original `before_value`
+  const reEdited = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/changes`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    before: 'セッションを始める',
+    after: '二回目編集',
+    base_entry_hash: startEntry.entry_hash,
+  });
+  assert.equal(reEdited.status, 200, reEdited.text);
+  assert.equal(reEdited.json.change.before_value, 'セッションを始める');
+  assert.equal(reEdited.json.change.after_value, '二回目編集');
+
+  // Blocker 2: keep_author on an entry with NO existing draft change -> 409 (never writes empty string)
+  const keepMissing = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/conflicts/resolve`, {
+    entry_id: openEntry.id,
+    locale: 'ja',
+    resolution: 'keep_author',
+  });
+  assert.equal(keepMissing.status, 409, `expected 409 when keep_author has no draft, got ${keepMissing.status}: ${keepMissing.text}`);
+  const afterKeepMissing = await env.req('GET', `/api/copy/catalogs/${env.catalogId}`);
+  assert.equal(afterKeepMissing.json.changes.some((c) => c.entry_id === openEntry.id), false, 'keep_author refusal must not create empty change');
+
+  // Improvement 1: /submit validates body.branch at entry (main/master, leading -, bad chars, >200 chars -> 400)
+  for (const badBranch of ['main', 'master', '-leading-dash', 'bad branch', 'a'.repeat(201)]) {
+    const res = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/submit`, {
+      change_set_id: omittedBefore.json.change_set_id,
+      mode: 'pr',
+      branch: badBranch,
+      confirmed: true,
+    });
+    assert.equal(res.status, 400, `branch "${badBranch}" must be rejected with 400, got ${res.status}`);
+  }
+
+  // Improvement 4: PUT /meta/:entryId validates shot_rect shape and coordinate ranges -> 400
+  for (const badRect of [
+    { x: -0.1, y: 0, w: 0.5, h: 0.5 },
+    { x: 0.8, y: 0, w: 0.5, h: 0.5 },
+    { x: 0, y: 0, w: 0, h: 0.5 },
+    { foo: 'bar' },
+    { [`shot_${'a'.repeat(16)}`]: { rect: [0, 0, 2, 0.5] } },
+    { [`shot_${'a'.repeat(16)}`]: { rect: [0, 0, 0.2, 0.2], weight: 9999 } },
+  ]) {
+    const res = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/meta/${startEntry.id}`, {
+      shotRect: badRect,
+    });
+    assert.equal(res.status, 400, `bad shotRect ${JSON.stringify(badRect)} must return 400, got ${res.status}`);
+  }
+  // Valid shot_rect forms succeed
+  const okDirectRect = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/meta/${startEntry.id}`, {
+    shotRect: { x: 0.1, y: 0.2, w: 0.4, h: 0.1 },
+  });
+  assert.equal(okDirectRect.status, 200, okDirectRect.text);
+  const okMapRect = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/meta/${startEntry.id}`, {
+    shotRect: { [`shot_${'a'.repeat(16)}`]: { rect: [0.1, 0.2, 0.4, 0.1], fill: [0.05, 0], em: 16, weight: 500 } },
+  });
+  assert.equal(okMapRect.status, 200, okMapRect.text);
+
+  // Improvement 3: /submit resolves change_set_id directly by PK even when >50 newer change_sets exist
+  const wsKey = workspaceKeyFor(await realpath(env.draftsRoot));
+  const store = openStore({ stateDir: env.storeDir, workspaceKey: wsKey });
+  try {
+    const insertCs = store.db.prepare(`INSERT INTO state.copy_change_sets
+      (change_set_id, catalog_id, adapter, base_kind, base_ref, status, created_at)
+      VALUES (?, ?, 'xcstrings', 'file', ?, 'discarded', ?)`);
+    for (let i = 0; i < 55; i++) {
+      const id = `cx_01ZZZZZZZZZZZZZZZZZZZZ${String(i).padStart(2, '0')}`;
+      insertCs.run(id, env.catalogId, '0'.repeat(64), `2099-01-01T00:00:${String(i).padStart(2, '0')}Z`);
+    }
+  } finally {
+    store.close();
+  }
+  const directSubmit = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/submit`, {
+    change_set_id: omittedBefore.json.change_set_id,
+    mode: 'webhook',
+    confirmed: true,
+  });
+  assert.equal(directSubmit.status, 200, directSubmit.text);
+  assert.equal(directSubmit.json.change_set.change_set_id, omittedBefore.json.change_set_id);
+});

@@ -1,6 +1,7 @@
 // Path checks for anything a source adapter reads or writes. The rules match apps/editor/plain.mjs (checkOrigin,
 // assertNoSymlinkSegments, resolveSafeOriginNoSymlink) and are a little stricter: drive spellings are refused in every
 // segment, not only at the start. These checks do not protect against a folder that is changed while they run.
+import { lstatSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { SourceError } from './source-adapter.ts';
@@ -47,6 +48,32 @@ export async function assertNoSymlinkSegments(rootRealpath: string, relPath: str
     current = path.join(current, segment);
     let stat;
     try { stat = await lstat(current); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') break;
+      throw new SourceError('IO_ERROR', `Cannot inspect ${rel}`, { relative_path: rel, errno: code });
+    }
+    if (stat.isSymbolicLink()) {
+      throw new SourceError('SYMLINK_FORBIDDEN', 'Symlinks are not allowed', { relative_path: rel, at: path.relative(root, current).split(path.sep).join('/') });
+    }
+  }
+  return target;
+}
+
+/**
+ * Synchronous sibling of `assertNoSymlinkSegments` for atomic write paths where no `await` may interleave
+ * between the final symlink check, the CAS re-read, and `renameSync`.
+ */
+export function assertNoSymlinkSegmentsSync(rootRealpath: string, relPath: string): string {
+  const rel = checkRelativePath(relPath);
+  const root = path.resolve(rootRealpath);
+  const target = path.resolve(root, ...rel.split('/'));
+  if (!isInside(root, target)) throw traversal(relPath, 'resolves outside the root');
+  let current = root;
+  for (const segment of rel.split('/')) {
+    current = path.join(current, segment);
+    let stat;
+    try { stat = lstatSync(current); }
     catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'ENOTDIR') break;

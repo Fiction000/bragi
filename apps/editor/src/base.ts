@@ -5,6 +5,6 @@ export const updateApiBase = (pathname = location.pathname) => {
 };
 // The open editor registers this so a navigation can ask before leaving unsaved changes. It answers at once: true when
 // leaving is safe now; false when it is asking instead, and then it calls `proceed` only if the writer chooses to leave.
-export type ConfirmLeave = (proceed: () => void) => boolean;
+export type ConfirmLeave = (proceed: () => void, nextHash?: string) => boolean;
 export let confirmLeave: ConfirmLeave | undefined;
 export const setConfirmLeave = (fn?: ConfirmLeave) => { confirmLeave = fn; };

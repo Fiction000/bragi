@@ -110,6 +110,7 @@ function Root() {
   // Each history entry this page adds carries its position, so a cancelled back/forward can return exactly where it was.
   const position = () => (typeof history.state?.bragi === 'number' ? history.state.bragi : 0);
   const shown = useRef(position());
+  const shownHash = useRef(location.hash);
   const restoring = useRef(false);
   // A hash the sidebar set and a view transition is about to draw; until it does, the hash events must not draw it early.
   const drawing = useRef('');
@@ -118,16 +119,56 @@ function Root() {
   // Each move to another page takes the next number; an opening still waiting for the editor file draws only if it is the latest.
   const moves = useRef(0);
   useEffect(() => {
-    const onHash = () => { if (drawing.current && drawing.current === location.hash) return; remember(); setPage(location.hash); };
+    const onHash = () => {
+      if (restoring.current) return;
+      if (drawing.current && drawing.current === location.hash) return;
+      if (location.hash === shownHash.current) return;
+      const asked = leaving.current;
+      leaving.current = false;
+      const prevHash = shownHash.current;
+      const nextHash = location.hash;
+      if (!asked && confirmLeave) {
+        const proceed = () => {
+          leaving.current = true;
+          location.hash = nextHash;
+        };
+        if (!confirmLeave(proceed, nextHash)) {
+          history.replaceState(history.state, '', prevHash || '#/');
+          return;
+        }
+      }
+      shownHash.current = location.hash;
+      remember();
+      setPage(location.hash);
+    };
     const onPop = () => {
       moves.current += 1;
       if (restoring.current) { restoring.current = false; return; }
-      if (drawing.current && drawing.current === location.hash) { shown.current = position(); return; }
+      if (drawing.current && drawing.current === location.hash) { shown.current = position(); shownHash.current = location.hash; return; }
       const to = position();
+      const hashChanged = location.hash !== shownHash.current;
       const asked = leaving.current;
       leaving.current = false;
-      if (!asked && to !== shown.current && confirmLeave && !confirmLeave(() => { leaving.current = true; history.go(to - shown.current); })) { restoring.current = true; history.go(shown.current - to); return; }
+      if (!asked && (to !== shown.current || hashChanged) && confirmLeave) {
+        const prevHash = shownHash.current;
+        const nextHash = location.hash;
+        const proceed = () => {
+          leaving.current = true;
+          if (to !== shown.current) history.go(to - shown.current);
+          else location.hash = nextHash;
+        };
+        if (!confirmLeave(proceed, nextHash)) {
+          if (to !== shown.current) {
+            restoring.current = true;
+            history.go(shown.current - to);
+          } else {
+            history.pushState(history.state, '', prevHash || '#/');
+          }
+          return;
+        }
+      }
       shown.current = to;
+      shownHash.current = location.hash;
       remember();
       updateApiBase(location.pathname);
       setPathname(location.pathname);
@@ -182,6 +223,7 @@ function Root() {
     if (!copyRoute || !copyParsed || copyParsed.catalogId || copyCatalogs.length === 0) return;
     const nextHash = copyHashOf(copyCatalogs[0].catalog_id);
     history.replaceState(history.state, '', nextHash);
+    shownHash.current = nextHash;
     setPage(nextHash);
   }, [copyRoute, copyParsed, copyCatalogs]);
   useEffect(() => {
@@ -218,6 +260,7 @@ function Root() {
       shown.current = position() + 1;
       history.pushState({ bragi: shown.current }, '', path);
     }
+    shownHash.current = location.hash;
     updateApiBase(path);
   };
   // The address changes at the press; only the drawing of the new page waits for the transition.
@@ -246,13 +289,17 @@ function Root() {
       // so the address and a reload show the view and not the article.
       const opening = location.pathname.startsWith('/r/');
       if (!opening && (location.hash === hash || (hash === '#/' && !location.hash))) return;
-      remember();
-      moves.current += 1;
-      // The address changes at the press, so a second press during the transition sees it and does nothing.
-      // The hash events that follow are left to the transition, which draws the new page itself.
-      drawing.current = hash;
-      if (opening) pushPath(`/${hash}`, true); else location.hash = hash;
-      runViewTransition(() => { drawing.current = ''; setPage(location.hash); }, 'fade');
+      const navigate = () => {
+        remember();
+        moves.current += 1;
+        // The address changes at the press, so a second press during the transition sees it and does nothing.
+        // The hash events that follow are left to the transition, which draws the new page itself.
+        drawing.current = hash;
+        shownHash.current = hash;
+        if (opening) pushPath(`/${hash}`, true); else location.hash = hash;
+        runViewTransition(() => { drawing.current = ''; setPage(location.hash); }, 'fade');
+      };
+      if (!confirmLeave || confirmLeave(navigate, hash)) navigate();
       return;
     }
     const leave = () => {
@@ -260,7 +307,7 @@ function Root() {
       pushPath(`/${hash}`);
       runViewTransition(() => { setPathname(location.pathname); setPage(location.hash); }, 'back');
     };
-    if (!confirmLeave || confirmLeave(leave)) leave();
+    if (!confirmLeave || confirmLeave(leave, hash)) leave();
   }, []);
   const findAll = useCallback(() => go(hashOf('all')), [go]);
   // New draft opens the new-draft dialog over the list, so from another view it first goes to the writing view.
@@ -297,7 +344,7 @@ function Root() {
     {dashboard && dashboardOpened && <div className="shell-list" style={list && !editorRoute && !copyRoute ? undefined : { display: 'none' }}><Dashboard key={refresh} view={list} editor={editorRoute || copyRoute} onOpen={navigateWith} onSummary={onSummary} onFindAll={findAll} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} creating={creating} onCreateClose={createClosed} onCreatable={setCanCreate} /></div>}
     {other && view === 'proposals' && <CandidateQueue onPending={onPending} onWritten={refreshCounts} onLedger={() => go(hashOf('ledger'))} />}
     {/* #/ledger/examples is the same view opened on its examples; switching there only rewrites the address. */}
-    {other && (view === 'ledger' || view === 'examples') && <Ledger onChanged={refreshCounts} view={view === 'examples' ? 'examples' : 'rules'} onView={v => { const hash = hashOf(v === 'examples' ? 'examples' : 'ledger'); history.replaceState(history.state, '', hash); setPage(hash); }} />}
+    {other && (view === 'ledger' || view === 'examples') && <Ledger onChanged={refreshCounts} view={view === 'examples' ? 'examples' : 'rules'} onView={v => { const hash = hashOf(v === 'examples' ? 'examples' : 'ledger'); history.replaceState(history.state, '', hash); shownHash.current = hash; setPage(hash); }} />}
     {/* `mcp` is set exactly when this is the desktop app with a folder chosen: the parts of Settings that change this machine are drawn only then. */}
     {other && view === 'settings' && <Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onRelocate={canRescope ? () => setRelocating(true) : undefined} onLang={() => setLangTick(n => n + 1)} />}
   </>;

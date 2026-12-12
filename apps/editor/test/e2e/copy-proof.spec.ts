@@ -18,6 +18,7 @@ import {
 // @ts-expect-error plain .mjs server module
 import { createEditorServer } from '../../server.mjs';
 import { testSecrets } from '../fixtures/secret-store.mjs';
+import { extractShotRect, type CopyEntry, type CopyEntryMetaRow } from '../../src/copy-client';
 
 const execFileAsync = promisify(execFile);
 const FIXTURE_XCSTRINGS = path.resolve(import.meta.dirname, '../../../../packages/store/test/fixtures/copy/sample-app.xcstrings');
@@ -1095,6 +1096,335 @@ test('improvements: Escape cancels edit without PUT, /plan blocking shows banner
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('.cp-banner')).toContainText('PR を作成しました');
     await expect(page.locator('.cp-banner a')).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('regression [Gate R2 #1]: unmount flushes debounced edit with keepalive, beforeunload guards pending/failed ops, and failedOpsRef guards hashchange/back', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    // Spy on window.fetch to inspect keepalive option on PUT /changes
+    await page.evaluate(() => {
+      const calls: { url: string; method: string; keepalive: boolean }[] = [];
+      (window as unknown as Record<string, unknown>).__copyFetchCalls = calls;
+      const origFetch = window.fetch.bind(window);
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        if (url.includes('/changes') && method === 'PUT') {
+          calls.push({ url, method, keepalive: Boolean(init?.keepalive) });
+        }
+        return origFetch(input, init);
+      };
+    });
+
+    // 1. Edit Theme within 300ms debounce (no Enter/blur), verify beforeunload guard, then immediately switch catalog via hashchange
+    const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = 'デバウンス離脱保存';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const guardedDuringDebounce = await page.evaluate(() => {
+      const ev = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(guardedDuringDebounce, 'beforeunload must be prevented while debounce timer is pending').toBe(true);
+
+    const keepalivePut = page.waitForResponse(
+      r => r.url().includes(`/api/copy/catalogs/${app.catalogId}/changes`) && r.request().method() === 'PUT' && r.status() === 200,
+      { timeout: 5000 },
+    );
+    await page.evaluate((nextHash: string) => { window.location.hash = nextHash; }, `#/copy/${app.snapshotCatalogId}`);
+    await keepalivePut;
+
+    const recordedSwitchCalls = await page.evaluate(() => (window as unknown as Record<string, unknown>).__copyFetchCalls as { url: string; method: string; keepalive: boolean }[]);
+    expect(recordedSwitchCalls.some(c => c.url.includes(app.catalogId) && c.keepalive), 'unmount flush PUT must use keepalive: true').toBe(true);
+
+    const catAfterSwitch = await (await fetch(`${app.origin}/api/copy/catalogs/${app.catalogId}`)).json();
+    expect(catAfterSwitch.changes.some((c: { after_value: string }) => c.after_value === 'デバウンス離脱保存')).toBe(true);
+
+    // 2. Navigate from dashboard -> catalog -> edit Cancel in 300ms debounce -> browser Back must also keepalive-flush
+    await page.goto(`${app.origin}/?lang=ja`);
+    await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    await page.evaluate(() => {
+      const calls: { url: string; method: string; keepalive: boolean }[] = [];
+      (window as unknown as Record<string, unknown>).__copyFetchCallsBack = calls;
+      const origFetch = window.fetch.bind(window);
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        if (url.includes('/changes') && method === 'PUT') {
+          calls.push({ url, method, keepalive: Boolean(init?.keepalive) });
+        }
+        return origFetch(input, init);
+      };
+    });
+
+    const cancelEditable = page.getByRole('textbox', { name: 'Cancel', exact: true });
+    await cancelEditable.click();
+    await cancelEditable.evaluate((el: HTMLElement) => {
+      el.textContent = 'デバウンス戻る保存';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const backPut = page.waitForResponse(
+      r => r.url().includes(`/api/copy/catalogs/${app.catalogId}/changes`) && r.request().method() === 'PUT' && r.status() === 200,
+      { timeout: 5000 },
+    );
+    await page.goBack();
+    await backPut;
+
+    const recordedBackCalls = await page.evaluate(() => (window as unknown as Record<string, unknown>).__copyFetchCallsBack as { url: string; method: string; keepalive: boolean }[]);
+    expect(recordedBackCalls.some(c => c.url.includes(app.catalogId) && c.keepalive), 'browser back unmount flush PUT must use keepalive: true').toBe(true);
+
+    const catAfterBack = await (await fetch(`${app.origin}/api/copy/catalogs/${app.catalogId}`)).json();
+    expect(catAfterBack.changes.some((c: { after_value: string }) => c.after_value === 'デバウンス戻る保存')).toBe(true);
+
+    // 3. When failedOpsRef.size > 0, beforeunload is guarded AND hashchange / browser Back confirm before leaving
+    await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'boom' }) });
+        return;
+      }
+      await route.continue();
+    });
+
+    const saveEditable = page.getByRole('textbox', { name: 'Save', exact: true });
+    const failedPut = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 500);
+    await saveEditable.click();
+    await saveEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '失敗保護テスト';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await failedPut;
+    await expect(page.locator('.cp-banner.is-error')).toBeVisible();
+
+    const guardedOnFailed = await page.evaluate(() => {
+      const ev = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(guardedOnFailed, 'beforeunload must be prevented while failedOpsRef is non-empty').toBe(true);
+
+    // Dismissing confirm on hashchange keeps user on CopyProof and restores the hash
+    let hashConfirmCount = 0;
+    page.once('dialog', async d => {
+      hashConfirmCount += 1;
+      await d.dismiss();
+    });
+    await page.evaluate(() => { window.location.hash = '#/settings'; });
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    expect(hashConfirmCount, 'hashchange with failedOps must trigger window.confirm').toBe(1);
+    expect(await page.evaluate(() => window.location.hash)).toContain(`#/copy/${app.catalogId}`);
+
+    // Dismissing confirm on browser Back keeps user on CopyProof and restores the hash
+    let backDismissCount = 0;
+    page.once('dialog', async d => {
+      backDismissCount += 1;
+      await d.dismiss();
+    });
+    await page.goBack();
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    expect(backDismissCount, 'browser back with failedOps must trigger window.confirm').toBe(1);
+    expect(await page.evaluate(() => window.location.hash)).toContain(`#/copy/${app.catalogId}`);
+
+    // Accepting confirm on browser Back allows leaving cleanly
+    let backAcceptCount = 0;
+    page.once('dialog', async d => {
+      backAcceptCount += 1;
+      await d.accept();
+    });
+    await page.goBack();
+    await expect(page.getByTestId('copy-proof')).toHaveCount(0);
+    expect(backAcceptCount).toBe(1);
+  } finally {
+    await app.close();
+  }
+});
+
+test('regression [Gate R2 #2]: discardFailedEdits (loadCatalog discardUnsaved) waits for in-flight PUT before GET so UI matches server', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    const startEditable = page.getByRole('textbox', { name: 'Start Session', exact: true });
+    const startLine = startEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
+    const startEntryId = await startLine.getAttribute('data-entry-id');
+    expect(startEntryId).toBeTruthy();
+
+    const events: string[] = [];
+    let releasePutB!: () => void;
+    const putBGate = new Promise<void>(resolve => { releasePutB = resolve; });
+    let markPutBArrived!: () => void;
+    const putBArrived = new Promise<void>(resolve => { markPutBArrived = resolve; });
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON() as { entry_id?: string };
+        if (body.entry_id === startEntryId) {
+          await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'save failed' }) });
+          return;
+        }
+        events.push('putB:start');
+        markPutBArrived();
+        await putBGate;
+        await route.continue();
+        events.push('putB:end');
+        return;
+      }
+      await route.continue();
+    });
+    await page.route(`**/api/copy/catalogs/${app.catalogId}?*`, async route => {
+      if (route.request().method() === 'GET') {
+        events.push('get:start');
+      }
+      await route.continue();
+    });
+
+    // 1. Trigger a failed save on Start Session so the "破棄して読み込み直す" button appears
+    const failedPutA = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 500);
+    await startEditable.click();
+    await startEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '失敗する編集A';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await failedPutA;
+    await expect(page.locator('.cp-banner.is-error button', { hasText: '破棄して読み込み直す' })).toBeVisible();
+
+    // 2. Start a delayed in-flight PUT on Theme
+    const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '進行中保存B';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await putBArrived;
+
+    // 3. Click "破棄して読み込み直す" while putB is still in-flight -> GET MUST wait until putB finishes
+    const getDone = page.waitForResponse(
+      r => r.url().includes(`/api/copy/catalogs/${app.catalogId}?`) && r.request().method() === 'GET' && r.status() === 200,
+    );
+    await page.locator('.cp-banner.is-error button', { hasText: '破棄して読み込み直す' }).click();
+
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(events, 'GET must not start before in-flight PUT completes during discardFailedEdits').toEqual(['putB:start']);
+
+    // Release delayed PUT -> completes on server, THEN GET fires
+    releasePutB();
+    await getDone;
+    expect(events).toEqual(['putB:start', 'putB:end', 'get:start']);
+
+    // Verify authoritative server state and UI state match 100%
+    const catAfter = await (await fetch(`${app.origin}/api/copy/catalogs/${app.catalogId}`)).json();
+    expect(catAfter.changes).toHaveLength(1);
+    expect(catAfter.changes[0].after_value).toBe('進行中保存B');
+
+    await expect(page.getByTestId('copy-count')).toContainText('1 件の変更');
+    await expect(page.getByRole('textbox', { name: 'Theme', exact: true })).toHaveText('進行中保存B');
+    await expect(page.getByRole('textbox', { name: 'Start Session', exact: true })).toHaveText('セッションを始める');
+    await expect(startLine).not.toHaveClass(/is-changed/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('regression [Gate R2 small #1]: extractShotRect does not borrow another shot rect from shot_rect_json map', () => {
+  const dummyEntry: CopyEntry = {
+    id: 'e1',
+    group: 'settings',
+    label: 'Theme',
+    locales: { ja: { unit: { value: 'テーマ', state: 'translated', pointer: '' }, pointer: '' } },
+    placeholders: [],
+    sourceRef: { kind: 'xcstrings', file: 'Localizable.xcstrings', key: 'Theme', path: [], pointer: '', line: 1 },
+    entry_hash: 'h1',
+  };
+  const metaRow: CopyEntryMetaRow = {
+    catalog_id: 'c1',
+    entry_id: 'e1',
+    group_id: 'settings',
+    max_chars_json: null,
+    shot_id: 'shot_b',
+    shot_rect_json: JSON.stringify({ shot_a: { rect: [0.1, 0.2, 0.3, 0.05] } }),
+    note: null,
+    updated_at: '2026-12-12T00:00:00Z',
+  };
+
+  expect(extractShotRect(dummyEntry, metaRow, 'shot_a')).toEqual({ x: 0.1, y: 0.2, w: 0.3, h: 0.05 });
+  expect(extractShotRect(dummyEntry, metaRow, 'shot_b'), 'missing shotId must return null, not another shot rect').toBeNull();
+  expect(extractShotRect(dummyEntry, metaRow, null), 'null shotId on shot map must return null').toBeNull();
+});
+
+test('regression [Gate R2 small #2]: reverting an unsaved debounced edit back to baseline does not send DELETE', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    let putCount = 0;
+    let deleteCount = 0;
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') putCount += 1;
+      await route.continue();
+    });
+    await page.route('**/api/copy/catalogs/*/changes/*', async route => {
+      if (route.request().method() === 'DELETE') deleteCount += 1;
+      await route.continue();
+    });
+
+    const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '一時的な書き換え';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // Immediately type back the baseline value within the 300ms debounce window
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = 'テーマ';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    await page.evaluate(() => new Promise(r => setTimeout(r, 450)));
+    expect(putCount, 'cancelled debounce edit must not send PUT').toBe(0);
+    expect(deleteCount, 'reverting an unsent debounced edit must not send DELETE').toBe(0);
+    await expect(page.getByTestId('copy-count')).toContainText('変更なし');
+
+    // Positive counterpart: once saved to server, typing back baseline MUST send DELETE
+    const savePut = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 200);
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '確定済みテスト';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await savePut;
+    expect(putCount).toBe(1);
+
+    const revertDel = page.waitForResponse(r => r.url().includes('/changes/') && r.request().method() === 'DELETE' && r.status() === 200);
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = 'テーマ';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await revertDel;
+    expect(deleteCount).toBe(1);
   } finally {
     await app.close();
   }

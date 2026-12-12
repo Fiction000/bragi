@@ -1,6 +1,55 @@
 // Client-side types, placeholder scanner, grapheme counter, live validator, and screen grouping for Copy Proof (PR-6a).
 // Pure browser code with zero Node dependencies; server validation from PUT /api/copy/catalogs/:id/changes remains authoritative.
-import { t } from './i18n';
+import { t } from './i18n.ts';
+
+export interface SaveCopyChangePayload {
+  entry_id: string;
+  locale: string;
+  form?: string;
+  before: string | null;
+  after: string;
+  base_entry_hash: string;
+}
+
+export interface CopyFetchOptions {
+  keepalive?: boolean;
+}
+
+export function saveCopyChange(
+  catalogId: string,
+  payload: SaveCopyChangePayload,
+  opts?: CopyFetchOptions,
+): Promise<Response> {
+  return fetch(`/api/copy/catalogs/${encodeURIComponent(catalogId)}/changes`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      entry_id: payload.entry_id,
+      locale: payload.locale,
+      form: payload.form || undefined,
+      before: payload.before,
+      after: payload.after,
+      base_entry_hash: payload.base_entry_hash,
+    }),
+    ...(opts?.keepalive ? { keepalive: true } : {}),
+  });
+}
+
+export function deleteCopyChange(
+  catalogId: string,
+  entryId: string,
+  locale: string,
+  form = '',
+  opts?: CopyFetchOptions,
+): Promise<Response> {
+  const qs = new URLSearchParams({ locale });
+  if (form) qs.set('form', form);
+  return fetch(`/api/copy/catalogs/${encodeURIComponent(catalogId)}/changes/${encodeURIComponent(entryId)}?${qs.toString()}`, {
+    method: 'DELETE',
+    headers: { 'content-type': 'application/json' },
+    ...(opts?.keepalive ? { keepalive: true } : {}),
+  });
+}
 
 export type CopyPlaceholderType = 'object' | 'int' | 'float' | 'char' | 'cstring' | 'pointer' | 'name' | 'percent_literal';
 export type CopyPlaceholderSyntax = 'printf' | 'icu' | 'mustache' | 'template_literal';
@@ -643,19 +692,16 @@ export function extractShotRect(entry: CopyEntry, metaRow: CopyEntryMetaRow | nu
     if (direct) return direct;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const rec = parsed as Record<string, unknown>;
-      if (shotId && rec[shotId] && typeof rec[shotId] === 'object') {
-        const mapped = asRectObj((rec[shotId] as Record<string, unknown>).rect);
+      if (shotId && Object.prototype.hasOwnProperty.call(rec, shotId)) {
+        const hit = rec[shotId];
+        const mapped = asRectObj(hit)
+          ?? (hit && typeof hit === 'object' ? asRectObj((hit as Record<string, unknown>).rect) : null);
         if (mapped) return mapped;
       }
-      for (const val of Object.values(rec)) {
-        if (val && typeof val === 'object') {
-          const mapped = asRectObj((val as Record<string, unknown>).rect);
-          if (mapped) return mapped;
-        }
-      }
+      return null;
     }
   }
-  if (entry.screenshot?.rect) {
+  if (entry.screenshot?.rect && (!shotId || entry.screenshot.shot_id === shotId)) {
     return asRectObj(entry.screenshot.rect);
   }
   return null;

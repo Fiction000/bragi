@@ -11,7 +11,8 @@ import {
   type ReactNode,
 } from 'react';
 import { t, type MessageKey } from './i18n';
-import { copyHashOf } from './routes';
+import { setConfirmLeave } from './base';
+import { copyHashOf, parseCopyHash } from './routes';
 import { CloseIcon } from './close-icon';
 import { ConflictPanel } from './conflict-panel';
 import { useFocusTrap } from './focus-trap';
@@ -21,6 +22,7 @@ import {
   PLURAL_CATEGORIES,
   buildScreenBuckets,
   countCopyCharsClient,
+  deleteCopyChange,
   findPlaceholderSample,
   isEntryReadonly,
   makeChangeKey,
@@ -29,6 +31,7 @@ import {
   primaryLocaleOf,
   readDisplayBaseline,
   readEntryValue,
+  saveCopyChange,
   scanPlaceholders,
   secondaryLocaleOf,
   validateCopyEditClient,
@@ -524,32 +527,83 @@ export default function CopyProof({
     pendingPayloadRef.current.clear();
   }, []);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      loadGenRef.current += 1;
-      clearPendingTimers();
-    };
-  }, [clearPendingTimers]);
-
   // Per-key serialized promise chain so PUT and DELETE for the same (entry_id, locale, form) never race.
+  // When idle, starts `op()` synchronously so keepalive flushes initiate fetch in the same tick.
   const enqueueKeyOp = useCallback(<T,>(key: string, op: () => Promise<T>): Promise<T> => {
-    const prev = keyQueuesRef.current.get(key) ?? Promise.resolve();
-    const next = prev.catch(() => undefined).then(() => op());
-    const tail = next.then(() => undefined, () => undefined);
-    keyQueuesRef.current.set(key, tail);
-    void tail.finally(() => {
+    const prev = keyQueuesRef.current.get(key);
+    let next: Promise<T>;
+    if (prev) {
+      next = prev.catch(() => undefined).then(() => op());
+    } else {
+      try {
+        next = op();
+      } catch (err) {
+        next = Promise.reject(err);
+      }
+    }
+    const cleanup = () => {
       if (keyQueuesRef.current.get(key) === tail) {
         keyQueuesRef.current.delete(key);
       }
-    });
+    };
+    const tail: Promise<void> = next.then(cleanup, cleanup);
+    keyQueuesRef.current.set(key, tail);
     return next;
   }, []);
 
+  const flushPendingKeepalive = useCallback(() => {
+    for (const timer of timersRef.current.values()) clearTimeout(timer);
+    timersRef.current.clear();
+    const pending = [...pendingPayloadRef.current.entries()];
+    pendingPayloadRef.current.clear();
+    for (const [key, payload] of pending) {
+      const seq = (seqRef.current.get(key) ?? 0) + 1;
+      seqRef.current.set(key, seq);
+      serverDirtyKeysRef.current.add(key);
+      void enqueueKeyOp(key, async () => {
+        if (seqRef.current.get(key) !== seq) return;
+        try {
+          await saveCopyChange(
+            payload.catalogId,
+            {
+              entry_id: payload.entry.id,
+              locale: payload.locale,
+              form: payload.form || undefined,
+              before: payload.before,
+              after: payload.after,
+              base_entry_hash: payload.entry.entry_hash,
+            },
+            { keepalive: true },
+          );
+        } catch {
+          // Best-effort keepalive flush during unmount or pagehide
+        }
+      });
+    }
+  }, [enqueueKeyOp]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (timersRef.current.size > 0 || keyQueuesRef.current.size > 0 || failedOpsRef.current.size > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', flushPendingKeepalive);
+    return () => {
+      mountedRef.current = false;
+      loadGenRef.current += 1;
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', flushPendingKeepalive);
+      flushPendingKeepalive();
+    };
+  }, [flushPendingKeepalive]);
+
   const drainAllQueues = useCallback(async () => {
     while (keyQueuesRef.current.size > 0) {
-      await Promise.all([...keyQueuesRef.current.values()]);
+      await Promise.allSettled([...keyQueuesRef.current.values()]);
     }
   }, []);
 
@@ -586,17 +640,13 @@ export default function CopyProof({
       if (seqRef.current.get(key) !== seq) return true;
       serverDirtyKeysRef.current.add(key);
       try {
-        const res = await fetch(`/api/copy/catalogs/${encodeURIComponent(cid)}/changes`, {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            entry_id: entry.id,
-            locale,
-            form: form || undefined,
-            before,
-            after,
-            base_entry_hash: entry.entry_hash,
-          }),
+        const res = await saveCopyChange(cid, {
+          entry_id: entry.id,
+          locale,
+          form: form || undefined,
+          before,
+          after,
+          base_entry_hash: entry.entry_hash,
         });
         if (!mountedRef.current || catalogIdRef.current !== cid) return res.ok;
         if (seqRef.current.get(key) !== seq) return true;
@@ -683,16 +733,10 @@ export default function CopyProof({
       return next;
     });
 
-    const qs = new URLSearchParams({ locale });
-    if (form) qs.set('form', form);
-
     return enqueueKeyOp(key, async () => {
       if (seqRef.current.get(key) !== seq) return true;
       try {
-        const res = await fetch(`/api/copy/catalogs/${encodeURIComponent(cid)}/changes/${encodeURIComponent(entryId)}?${qs.toString()}`, {
-          method: 'DELETE',
-          headers: { 'content-type': 'application/json' },
-        });
+        const res = await deleteCopyChange(cid, entryId, locale, form);
         if (!mountedRef.current || catalogIdRef.current !== cid) return res.ok;
         if (seqRef.current.get(key) !== seq) return true;
         if (!res.ok) {
@@ -764,6 +808,21 @@ export default function CopyProof({
     failedOpsRef.current.clear();
   }, [clearPendingTimers]);
 
+  useEffect(() => {
+    const canLeave = (_proceed: () => void, nextHash?: string) => {
+      if (nextHash !== undefined) {
+        const parsed = parseCopyHash(nextHash);
+        if (parsed && parsed.catalogId === catalogIdRef.current) return true;
+      }
+      if (failedOpsRef.current.size === 0) return true;
+      const ok = window.confirm(`${t('leave.title')}\n${t('leave.note')}`);
+      if (ok) discardFailedEdits();
+      return ok;
+    };
+    setConfirmLeave(canLeave);
+    return () => setConfirmLeave(undefined);
+  }, [discardFailedEdits]);
+
   const retryFailedSaves = useCallback(async (): Promise<boolean> => {
     const ops = [...failedOpsRef.current.values()];
     if (ops.length === 0) {
@@ -790,6 +849,10 @@ export default function CopyProof({
     if (opts?.discardUnsaved) {
       discardFailedEdits();
       setBanner(null);
+      while (keyQueuesRef.current.size > 0) {
+        await Promise.allSettled([...keyQueuesRef.current.values()]);
+      }
+      if (!mountedRef.current || loadGenRef.current !== gen) return;
     } else {
       const flushedOk = await flushAllSaves();
       await drainAllQueues();
@@ -940,7 +1003,19 @@ export default function CopyProof({
     if (existingTimer) { clearTimeout(existingTimer); timersRef.current.delete(key); }
 
     if (nextValue === baselineShown) {
-      void deleteEditNow(entry.id, locale, form, cid);
+      pendingPayloadRef.current.delete(key);
+      const hasServerState = serverDirtyKeysRef.current.has(key) || keyQueuesRef.current.has(key);
+      if (hasServerState) {
+        void deleteEditNow(entry.id, locale, form, cid);
+      } else {
+        failedOpsRef.current.delete(key);
+        setDrafts(prev => {
+          if (!prev.has(key)) return prev;
+          const next = new Map(prev);
+          next.delete(key);
+          return next;
+        });
+      }
       return;
     }
 

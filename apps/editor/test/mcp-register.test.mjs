@@ -427,7 +427,7 @@ for (const client of CLIENTS) {
         assert.deepEqual(first.results[0].tools.map(t => t.name).sort(), [
           'get_candidates', 'get_context', 'get_copy_changes', 'get_draft', 'get_recurrence', 'get_user_edits_since',
           'list_copy_catalogs', 'list_docs', 'list_drafts', 'propose_decision', 'propose_decision_v2', 'propose_patch',
-          'read_copy_catalog', 'read_doc_ast', 'record_review_result', 'report_copy_writeback', 'submit_copy_snapshot',
+          'read_copy_catalog', 'read_doc_ast', 'record_review_result', 'report_copy_writeback', 'submit_copy_snapshot', 'submit_draft',
         ]);
         const slug = /"slug": "([^"]+)"/.exec(first.results[1].content[0].text)[1];
         assert.equal(slug, listed.slug, 'the same name the list gives the file');

@@ -15,7 +15,7 @@ import { registerTools } from '../src/tools.ts';
 const KEY = 'e'.repeat(32);
 const NOW = '2026-12-11T00:00:00.000Z';
 const fixtureDrafts = path.resolve('../../packages/core/test/fixtures/drafts');
-const LEGACY = ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'list_drafts', 'propose_decision'];
+const LEGACY = ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'list_drafts', 'propose_decision', 'submit_draft'];
 const AGENT = ['get_user_edits_since', 'list_docs', 'propose_decision_v2', 'propose_patch', 'read_doc_ast', 'record_review_result'];
 const COPY = ['get_copy_changes', 'list_copy_catalogs', 'read_copy_catalog', 'report_copy_writeback', 'submit_copy_snapshot'];
 const ARTICLE = '---\ntitle: 取材の記事\n---\n# はじめに\n\n最初の段落😀です。\n\n## 本題\n\n本題の段落です。\n';

@@ -20,6 +20,7 @@ import { AUDIENCE_EVIDENCE_STATUSES, createGhGraphql, getCandidates, getContext,
 import { createMcpHttpServer, DEFAULT_MCP_PORT } from './http.ts';
 import { createStoreAccess, unopenedFromIndex } from './store-access.ts';
 import { defaultTokenPath, ensureMcpToken, readMcpToken, rotateMcpToken } from './token.ts';
+import { registerSubmitTool } from './submit-tool.ts';
 import { registerTools, type ToolDeps } from './tools.ts';
 
 /** The six tools every Bragi MCP server has had since the first release. */
@@ -94,6 +95,7 @@ export function registerLegacyTools(server: McpServer, options: ServiceOptions):
 export function createBragiMcpServer(deps: ToolDeps): McpServer {
   const server = new McpServer({ name: 'writing-local-editor', version: '0.2.0' });
   registerLegacyTools(server, deps.options);
+  registerSubmitTool(server, deps.options);
   registerTools(server, deps);
   return server;
 }

@@ -6,13 +6,29 @@
 //   bragi recurrence [slug] how many articles each decision recurs in (with a slug: only decisions that article's findings fall under)
 //   bragi edit-volume <dir> how much the author changed each confirmed draft (a run folder, or a folder searched for finished.json). A record only: no comparison, no cause
 // Options: --drafts-root <dir> --ledger <dir> --tasknotes <dir> --drafts-index <file> --github (ask GitHub; off by default) --json (candidates, recurrence)
-// The agent-protocol commands (docs, patch, decision, review, webhook, index, mcp, import, copy) live in cli-commands.ts; `bragi docs --help`.
+// The agent-protocol commands (submit, connect, doctor, docs, patch, decision, review, webhook, index, mcp, import, copy) live in cli-commands.ts; `bragi submit --help`.
 import { parseArgs } from 'node:util';
 import { createGhGraphql } from './github.ts';
 import { getCandidates, getContextWithMedium, getRecurrence, listDraftLines } from './service.ts';
 import { getEditVolume, renderEditVolume } from './edit-volume.ts';
 import { createInterface } from 'node:readline';
 import { CLI_GROUPS, commandWords, runCli } from './cli-commands.ts';
+import { MAX_SUBMIT_CONTENT_BYTES } from './submit.ts';
+import { BragiToolError } from '@wle/store';
+
+async function readStdinCapped(): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of process.stdin) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+    total += buf.byteLength;
+    if (total > MAX_SUBMIT_CONTENT_BYTES) {
+      throw new BragiToolError('TOO_LARGE', `stdin exceeds ${MAX_SUBMIT_CONTENT_BYTES} bytes`);
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks);
+}
 
 const argv = process.argv.slice(2);
 if (CLI_GROUPS.has(commandWords(argv)[0] ?? '')) {
@@ -24,6 +40,7 @@ if (CLI_GROUPS.has(commandWords(argv)[0] ?? '')) {
       rl.once('line', line => { answered = true; rl.close(); resolve(line); });
       rl.once('close', () => { if (!answered) resolve(null); });
     }),
+    readStdin: readStdinCapped,
   });
 } else await legacy();
 

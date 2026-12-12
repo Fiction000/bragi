@@ -25,7 +25,7 @@ import { registerTools } from '../src/tools.ts';
 
 const WORKSPACE_KEY = 'c'.repeat(32);
 const NOW = '2026-12-12T00:00:00.000Z';
-const LEGACY = ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'list_drafts', 'propose_decision'];
+const LEGACY = ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'list_drafts', 'propose_decision', 'submit_draft'];
 const AGENT = ['get_user_edits_since', 'list_docs', 'propose_decision_v2', 'propose_patch', 'read_doc_ast', 'record_review_result'];
 const COPY = ['get_copy_changes', 'list_copy_catalogs', 'read_copy_catalog', 'report_copy_writeback', 'submit_copy_snapshot'];
 
@@ -145,7 +145,7 @@ test('real stdio MCP server exposes 17 tools with store and 6 identical LEGACY t
   const args = ['--drafts-root', w.drafts];
   const withStore = await connectStdio(t, args, { BRAGI_STORE_DIR: w.stateDir, BRAGI_WORKSPACE_KEY: WORKSPACE_KEY });
   const tools = (await withStore.listTools()).tools;
-  assert.equal(tools.length, 17);
+  assert.equal(tools.length, 18);
   assert.deepEqual(tools.map(x => x.name).sort(), [...LEGACY, ...AGENT, ...COPY].sort());
 
   for (const name of tools.map(x => x.name)) {
@@ -165,7 +165,7 @@ test('real stdio MCP server exposes 17 tools with store and 6 identical LEGACY t
 
   const withoutStore = await connectStdio(t, args, {});
   const plainTools = (await withoutStore.listTools()).tools;
-  assert.equal(plainTools.length, 6);
+  assert.equal(plainTools.length, 7);
   assert.deepEqual(plainTools.map(x => x.name).sort(), LEGACY);
   assert.deepEqual(tools.filter(x => LEGACY.includes(x.name)), plainTools);
 });

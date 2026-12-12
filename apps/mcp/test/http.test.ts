@@ -147,7 +147,7 @@ test('mcp over Streamable HTTP: the same seventeen tools as stdio, list_docs and
   assert.deepEqual(names, [
     'get_candidates', 'get_context', 'get_copy_changes', 'get_draft', 'get_recurrence', 'get_user_edits_since',
     'list_copy_catalogs', 'list_docs', 'list_drafts', 'propose_decision', 'propose_decision_v2', 'propose_patch',
-    'read_copy_catalog', 'read_doc_ast', 'record_review_result', 'report_copy_writeback', 'submit_copy_snapshot',
+    'read_copy_catalog', 'read_doc_ast', 'record_review_result', 'report_copy_writeback', 'submit_copy_snapshot', 'submit_draft',
   ]);
 
   const docs = (await client.callTool({ name: 'list_docs', arguments: {} })) as unknown as { structuredContent: { items: Array<{ doc_id: string }> } };

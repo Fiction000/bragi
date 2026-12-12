@@ -42,9 +42,10 @@ test('mcp over stdio: the five reads plus propose_decision (the only write); res
     const client = await connect(['--drafts-root', path.join(dir, 'drafts'), '--ledger', L, '--tasknotes', path.join(dir, 'none')]);
     try {
       const tools = (await client.listTools()).tools;
-      assert.deepEqual(tools.map(t => t.name).sort(), ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'list_drafts', 'propose_decision']);
-      assert.ok(tools.filter(t => t.name !== 'propose_decision').every(t => t.annotations?.readOnlyHint === true), 'the five reads stay read-only');
+      assert.deepEqual(tools.map(t => t.name).sort(), ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'list_drafts', 'propose_decision', 'submit_draft']);
+      assert.ok(tools.filter(t => t.name !== 'propose_decision' && t.name !== 'submit_draft').every(t => t.annotations?.readOnlyHint === true), 'the five reads stay read-only');
       assert.equal(tools.find(t => t.name === 'propose_decision')!.annotations?.readOnlyHint, false);
+      assert.equal(tools.find(t => t.name === 'submit_draft')!.annotations?.readOnlyHint, false);
 
       const list = JSON.parse(text(await client.callTool({ name: 'list_drafts', arguments: {} })));
       assert.equal(list.drafts.length, 9);

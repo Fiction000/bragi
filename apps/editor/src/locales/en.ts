@@ -1130,6 +1130,7 @@ const en: Record<keyof typeof ja, Message> = {
     "- `submit_copy_snapshot`: Submit a structured snapshot of hardcoded UI copy (and optional screenshots) to Bragi's state store without writing repository files.",
     "- `get_copy_changes`: Read submitted UI copy change sets and their before/after diffs.",
     "- `report_copy_writeback`: Idempotently report writeback results (applied/skipped entries and PR URL) for a submitted change set.",
+    "- `submit_draft`: Submit an inline Markdown draft (and optional review report) into Bragi and return a clickable editor URL without overwriting uncommitted human edits.",
     "",
     "## Workflow",
     "1. Before drafting or revising an article, call `list_drafts` or `list_docs` to find it, then call `get_context` and follow the active decisions and golden examples.",

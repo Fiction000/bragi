@@ -22,6 +22,7 @@ export const BRAGI_MCP_TOOLS = [
   'submit_copy_snapshot',
   'get_copy_changes',
   'report_copy_writeback',
+  'submit_draft',
 ] as const;
 
 export type BragiMcpTool = (typeof BRAGI_MCP_TOOLS)[number];

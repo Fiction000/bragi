@@ -1,6 +1,7 @@
 // What the ledger says about one article, as Markdown a brief can paste. Pure: no I/O.
-// Rule: active decisions only; global + the article's medium + the article's own (scope=draft, this slug).
-import type { Decision } from './ledger.ts';
+// Rule: active decisions only; global + the article's medium + the article's own (scope=draft, this slug),
+// organized into three layers: Voice, Style, and Audience (with explicit observed vs inferred provenance).
+import { effectiveAudienceStatus, resolveDecisionLayer, type Decision, type Layer } from './ledger.ts';
 import { examplesFor, type Example } from './examples.ts';
 
 export type ContextTarget = { draft: string; medium: string | null };
@@ -14,20 +15,51 @@ export function decisionsFor(decisions: Decision[], target: ContextTarget): { gl
   };
 }
 
-const entry = (d: Decision) => {
+/** Active decisions for the article grouped deterministically into Voice / Style / Audience (legacy entries fall back by kind). */
+export function decisionsByLayer(decisions: Decision[], target: ContextTarget): Record<Layer, Decision[]> {
+  const g = decisionsFor(decisions, target);
+  const grouped: Record<Layer, Decision[]> = { voice: [], style: [], audience: [] };
+  for (const d of [...g.global, ...g.medium, ...g.draft]) {
+    grouped[resolveDecisionLayer(d.meta)].push(d);
+  }
+  return grouped;
+}
+
+const scopeTag = (d: Decision) =>
+  d.meta.scope === 'global' ? '全体' : d.meta.scope === 'medium' ? `媒体：${d.meta.medium}` : `この記事（${d.meta.draft}）`;
+
+const entry = (d: Decision, layer: Layer) => {
   const check = d.meta.check.type === 'regex' ? `\n機械チェック: \`${d.meta.check.pattern}\`${d.meta.check.message ? `（${d.meta.check.message}）` : ''}` : '';
-  return `### ${d.meta.id}（${d.meta.kind}）\n\n${d.body}\n\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出どころ: ${d.meta.source}${check}\n`;
+  if (layer === 'audience') {
+    const status = effectiveAudienceStatus(d.meta);
+    const badge = status === 'observed' ? '観測事実 / observed' : '推測 / inferred';
+    const provenance = status === 'observed'
+      ? `区分: 観測事実（observed）　出典: ${d.meta.evidence_source}　観測日: ${d.meta.evidence_date}`
+      : `区分: 推測（inferred・未観測の仮説。確定事実として扱わない）　出典: ${d.meta.evidence_source ?? d.meta.source}　日付: ${d.meta.evidence_date ?? d.meta.decided_at}`;
+    return `### ${d.meta.id}（${scopeTag(d)}・${d.meta.kind}・${badge}）\n\n${d.body}\n\n${provenance}\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出どころ: ${d.meta.source}${check}\n`;
+  }
+  return `### ${d.meta.id}（${scopeTag(d)}・${d.meta.kind}）\n\n${d.body}\n\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出どころ: ${d.meta.source}${check}\n`;
 };
+
+const AUDIENCE_GUARD_NOTE =
+  '> 注意: 観測事実（observed）と推測（inferred）を区別して扱うこと。推測（inferred）は未観測の仮説であり、確定した読者事実として断定・昇格させないこと。';
 
 export function renderContext(decisions: Decision[], target: ContextTarget, examples: Example[] = []): string {
   const g = decisionsFor(decisions, target);
   const total = g.global.length + g.medium.length + g.draft.length;
   const lines = [`# 判断台帳：${target.draft} に効く判断`, '', `媒体: ${target.medium ?? '（不明）'}　／　有効な判断 ${total}件（全体 ${g.global.length}・媒体 ${g.medium.length}・この記事 ${g.draft.length}）`, ''];
   if (total === 0) return `${lines.join('\n')}この記事に効く判断はありません。\n${renderExamples(examples, target)}`;
-  const section = (title: string, list: Decision[]) => list.length > 0 && lines.push(`## ${title}`, '', ...list.map(entry));
-  section('全体', g.global);
-  section(`媒体：${target.medium}`, g.medium);
-  section(`この記事（${target.draft}）`, g.draft);
+  const layers = decisionsByLayer(decisions, target);
+  lines.push(`層別: Voice ${layers.voice.length}・Style ${layers.style.length}・Audience ${layers.audience.length}`, '');
+  const section = (title: string, layer: Layer, list: Decision[], note?: string) => {
+    if (list.length === 0) return;
+    lines.push(`## ${title}`, '');
+    if (note) lines.push(note, '');
+    lines.push(...list.map((d) => entry(d, layer)));
+  };
+  section('Voice（語彙・文体・リズム・トーン）', 'voice', layers.voice);
+  section('Style（主張・根拠・構成・公開基準・事実規律）', 'style', layers.style);
+  section('Audience（読者の前提・つまずき・抵抗・期待）', 'audience', layers.audience, AUDIENCE_GUARD_NOTE);
   return `${lines.join('\n').trimEnd()}\n${renderExamples(examples, target)}`;
 }
 

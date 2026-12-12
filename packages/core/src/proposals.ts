@@ -10,7 +10,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
-import { DATE, KINDS, SCOPES, VAULT_KEYS, checkSchema, createDecision, decisionMetaSchema, summarizeError, vaultMetaSchema, type Decision } from './ledger.ts';
+import {
+  AUDIENCE_EVIDENCE_STATUSES, DATE, KINDS, LAYERS, SCOPES, VAULT_KEYS, checkSchema, createDecision, decisionMetaSchema,
+  isValidObservedAudienceEvidence, summarizeError, vaultMetaSchema, type AudienceEvidenceStatus, type Decision, type Layer,
+} from './ledger.ts';
 import { defaultLedgerDir, loadSettings } from './config.ts';
 
 /** The proposals folder that goes with a ledger folder: its sibling named by the `proposals` setting (default `proposals`), never inside the ledger. */
@@ -26,6 +29,10 @@ const common = {
   medium: z.string().min(1).nullable().default(null),
   draft: z.string().min(1).nullable().default(null),
   kind: z.enum(KINDS),
+  layer: z.enum(LAYERS).optional(),
+  evidence_status: z.enum(AUDIENCE_EVIDENCE_STATUSES).optional(),
+  evidence_source: z.string().min(1).optional(),
+  evidence_date: DATE.optional(),
   source: z.string().min(1),
   check: checkSchema.default({ type: 'none' }),
 };
@@ -60,6 +67,10 @@ export type ProposalInput = {
   medium?: string | null;
   draft?: string | null;
   kind: (typeof KINDS)[number];
+  layer?: Layer;
+  evidence_status?: AudienceEvidenceStatus;
+  evidence_source?: string;
+  evidence_date?: string;
   source: string;
   check?: z.input<typeof checkSchema>;
   body: string;
@@ -68,9 +79,18 @@ export type ProposalInput = {
 const decisionSlug = (id: string) => id.replace(PREFIX, '');
 
 /** The decision this proposal would become, as the ledger's schema sees it. */
-function toDecisionMeta(p: Pick<ProposalMeta, 'id' | 'scope' | 'medium' | 'draft' | 'kind' | 'source' | 'check'>, decidedBy: string, at: string) {
+function toDecisionMeta(
+  p: Pick<ProposalMeta, 'id' | 'scope' | 'medium' | 'draft' | 'kind' | 'layer' | 'evidence_status' | 'evidence_source' | 'evidence_date' | 'source' | 'check'>,
+  decidedBy: string,
+  at: string,
+) {
   return {
-    id: `D-${at}-${decisionSlug(p.id)}`, scope: p.scope, medium: p.medium, draft: p.draft, kind: p.kind, status: 'active' as const,
+    id: `D-${at}-${decisionSlug(p.id)}`, scope: p.scope, medium: p.medium, draft: p.draft, kind: p.kind,
+    ...(p.layer !== undefined ? { layer: p.layer } : {}),
+    ...(p.evidence_status !== undefined ? { evidence_status: p.evidence_status } : {}),
+    ...(p.evidence_source !== undefined ? { evidence_source: p.evidence_source } : {}),
+    ...(p.evidence_date !== undefined ? { evidence_date: p.evidence_date } : {}),
+    status: 'active' as const,
     decided_by: decidedBy, decided_at: at, source: p.source, check: p.check,
   };
 }
@@ -81,7 +101,12 @@ function serialize(meta: ProposalMeta, body: string): string {
   const m = proposalMetaSchema.parse(meta);
   const ordered = {
     id: m.id, proposed_by: m.proposed_by, proposed_at: m.proposed_at, status: m.status,
-    scope: m.scope, medium: m.medium, draft: m.draft, kind: m.kind, source: m.source, check: m.check,
+    scope: m.scope, medium: m.medium, draft: m.draft, kind: m.kind,
+    ...(m.layer ? { layer: m.layer } : {}),
+    ...(m.evidence_status ? { evidence_status: m.evidence_status } : {}),
+    ...(m.evidence_source ? { evidence_source: m.evidence_source } : {}),
+    ...(m.evidence_date ? { evidence_date: m.evidence_date } : {}),
+    source: m.source, check: m.check,
     ...(m.resolved_at ? { resolved_at: m.resolved_at } : {}), ...(m.adopted_as ? { adopted_as: m.adopted_as } : {}),
   };
   return `---\n${stringify(ordered, { lineWidth: 0 }).trimEnd()}\n---\n\n${bodySchema.parse(body)}\n`;
@@ -153,7 +178,12 @@ export async function proposeDecision(proposalsDir: string, ledgerDir: string, i
   const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,80}$/, 'slug is lower-case letters, digits and hyphens').parse(input.slug);
   const meta = proposalMetaSchema.parse({
     id: `P-${date}-${slug}`, proposed_by: input.proposed_by, proposed_at: date, status: 'pending',
-    scope: input.scope ?? 'draft', medium: input.medium ?? null, draft: input.draft ?? null, kind: input.kind, source: input.source, check: input.check ?? { type: 'none' },
+    scope: input.scope ?? 'draft', medium: input.medium ?? null, draft: input.draft ?? null, kind: input.kind,
+    ...(input.layer !== undefined ? { layer: input.layer } : {}),
+    ...(input.evidence_status !== undefined ? { evidence_status: input.evidence_status } : {}),
+    ...(input.evidence_source !== undefined ? { evidence_source: input.evidence_source } : {}),
+    ...(input.evidence_date !== undefined ? { evidence_date: input.evidence_date } : {}),
+    source: input.source, check: input.check ?? { type: 'none' },
   });
   const text = serialize(meta, input.body);
   const file = path.join(proposalsDir, `${meta.id}.md`);
@@ -212,18 +242,50 @@ export async function rejectProposal(proposalsDir: string, id: string, at: strin
  * Adopt: one new ledger file (a new decision, exclusive create, decided by the person) and the proposal marked adopted.
  * Nothing else is touched. The proposal stays, with adopted_as pointing at the decision.
  */
-/** The scope the person chose when adopting. Fields the scope does not use are cleared, so widening to global just works. */
-export type ScopeOverride = { scope: (typeof SCOPES)[number]; medium?: string | null; draft?: string | null };
+/** The scope (and optional verified audience evidence) the person chose when adopting. Fields the scope does not use are cleared, so widening to global just works. */
+export type ScopeOverride = {
+  scope: (typeof SCOPES)[number];
+  medium?: string | null;
+  draft?: string | null;
+  evidence_status?: AudienceEvidenceStatus;
+  evidence_source?: string;
+  evidence_date?: string;
+};
+
+/**
+ * Guard against silently promoting an `inferred` audience rule to `observed` on adoption.
+ * Promoting requires an explicit, concrete observation source and YYYY-MM-DD observation date.
+ */
+export function assertAudiencePromotionAllowed(
+  before: Pick<ProposalMeta, 'layer' | 'evidence_status'>,
+  after: Pick<ProposalMeta, 'layer' | 'evidence_status' | 'evidence_source' | 'evidence_date'>,
+): void {
+  if (after.layer === 'audience' && after.evidence_status === 'observed') {
+    if (!isValidObservedAudienceEvidence(after.evidence_source, after.evidence_date)) {
+      const msg = before.evidence_status === 'inferred'
+        ? 'cannot promote inferred audience rule to observed without valid evidence_source and evidence_date'
+        : 'observed audience rule requires valid evidence_source and evidence_date';
+      throw Object.assign(new Error(msg), { status: 400 });
+    }
+  }
+}
 
 export async function adoptProposal(proposalsDir: string, ledgerDir: string, id: string, at: string, decidedBy: string, override?: ScopeOverride): Promise<{ proposal: Proposal; decision: Decision }> {
   assertOutsideLedger(proposalsDir, ledgerDir);
   DATE.parse(at);
   const { file, text, proposal } = await readPending(proposalsDir, id);
   const scoped = override
-    ? { ...proposal.meta, scope: override.scope,
+    ? {
+        ...proposal.meta,
+        scope: override.scope,
         medium: override.scope === 'medium' ? (override.medium ?? proposal.meta.medium) : null,
-        draft: override.scope === 'draft' ? (override.draft ?? proposal.meta.draft) : null }
+        draft: override.scope === 'draft' ? (override.draft ?? proposal.meta.draft) : null,
+        ...(override.evidence_status !== undefined ? { evidence_status: override.evidence_status } : {}),
+        ...(override.evidence_source !== undefined ? { evidence_source: override.evidence_source } : {}),
+        ...(override.evidence_date !== undefined ? { evidence_date: override.evidence_date } : {}),
+      }
     : proposal.meta;
+  assertAudiencePromotionAllowed(proposal.meta, scoped);
   const meta = decisionMetaSchema.parse(toDecisionMeta(scoped, decidedBy, at));
   const next = resolvedText(text, file, 'adopted', at, meta.id); // checked before the ledger is touched
   let decision: Decision;

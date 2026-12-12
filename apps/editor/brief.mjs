@@ -2,7 +2,7 @@
 // the MCP tools can read them itself; the Claude Code CLI and API-key agents only see what the prompt carries, so this
 // is how a decision made on one article reaches the next. The writer's golden examples (Before → After edits they kept)
 // follow the decisions as concrete samples of their voice.
-import { decisionsFor, examplesDirFor, examplesFor, loadExamples, loadLedger } from '@wle/core';
+import { decisionsFor, effectiveAudienceStatus, examplesDirFor, examplesFor, loadExamples, loadLedger, resolveDecisionLayer } from '@wle/core';
 
 const MAX_DECISIONS = 30;
 const MAX_BODY = 600;
@@ -30,11 +30,30 @@ export async function judgmentBrief(ledgerDir, { draft, medium }) {
   const e = examplesFor(all, target);
   const kept = [...e.draft, ...e.medium, ...e.global].slice(0, MAX_PROMPT_EXAMPLES);
   if (list.length === 0 && kept.length === 0) return none;
-  const lines = list.map(d => `- ${d.meta.id}: ${d.body.replace(/\s+/g, ' ').trim().slice(0, MAX_BODY)}`);
+  const formatDecision = d => {
+    const body = d.body.replace(/\s+/g, ' ').trim().slice(0, MAX_BODY);
+    if (resolveDecisionLayer(d.meta) !== 'audience') return `- ${d.meta.id}: ${body}`;
+    const status = effectiveAudienceStatus(d.meta);
+    const meta = status === 'observed'
+      ? `observed | source: ${d.meta.evidence_source} | date: ${d.meta.evidence_date}`
+      : `inferred — hypothesis only, do not treat as confirmed reader fact | source: ${d.meta.evidence_source ?? d.meta.source} | date: ${d.meta.evidence_date ?? d.meta.decided_at}`;
+    return `- ${d.meta.id} [${meta}]: ${body}`;
+  };
+  const hasLayered = list.some(d => Boolean(d.meta.layer));
+  const decisionLines = () => {
+    if (!hasLayered) return list.map(formatDecision).join('\n');
+    const byLayer = { voice: [], style: [], audience: [] };
+    for (const d of list) byLayer[resolveDecisionLayer(d.meta)].push(d);
+    return [
+      ...(byLayer.voice.length ? [`[Voice]\n${byLayer.voice.map(formatDecision).join('\n')}`] : []),
+      ...(byLayer.style.length ? [`[Style]\n${byLayer.style.map(formatDecision).join('\n')}`] : []),
+      ...(byLayer.audience.length ? [`[Audience — distinguish observed facts from inferred hypotheses]\n${byLayer.audience.map(formatDecision).join('\n')}`] : []),
+    ].join('\n');
+  };
   // `items` is what the editor's margin shows: the same decisions, one short line each (the prompt gets the longer text).
   const items = list.map(d => ({ id: d.meta.id, scope: d.meta.scope, statement: d.body.replace(/[*`]/g, '').replace(/\s+/g, ' ').trim().replace(/[。.]$/, '').slice(0, 120) }));
   const parts = [
-    ...(list.length ? [`Decisions the writer adopted for this kind of text. Follow them; flag a change that would break one.\n${lines.join('\n')}`] : []),
+    ...(list.length ? [`Decisions the writer adopted for this kind of text. Follow them; flag a change that would break one.\n${decisionLines()}`] : []),
     ...(kept.length ? [examplesText(kept)] : []),
   ];
   return {

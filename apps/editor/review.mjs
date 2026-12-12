@@ -1,10 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { buildReviewInstruction, isStructuralOvercompletionKind, STRUCTURAL_OVERCOMPLETION_KINDS } from '@wle/core';
 import { resolveAgent } from './providers/registry.mjs';
 import { withJudgments } from './brief.mjs';
 import { withArticleTitle } from './src/provenance.mjs';
 import { runFailure } from './providers/errors.mjs';
+
+export { STRUCTURAL_OVERCOMPLETION_KINDS };
+export const REVIEW_INSTRUCTION = buildReviewInstruction();
 
 /** The section prompt every agent receives: the instruction, then the fixed section identity and its text. */
 export const reviewInput = (instruction, section) => `${instruction}\n\n対象節 ${section.heading}\nsection_id=${section.section_id}\nsection_sha=${section.section_sha}\n\n${section.content}`;
@@ -57,12 +61,22 @@ export function reviewSections(markdown) {
 }
 
 const exactKeys = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) && Object.keys(obj).every(k => keys.includes(k)) && keys.every(k => Object.hasOwn(obj, k));
+const allowedKeys = (obj, required, optional = []) => {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  const all = [...required, ...optional];
+  return Object.keys(obj).every(k => all.includes(k)) && required.every(k => Object.hasOwn(obj, k));
+};
+
+const FINDING_REQUIRED_KEYS = ['finding_id', 'section_id', 'base_revision', 'anchor', 'category', 'rationale', 'proposal', 'decision_required', 'source_refs'];
+const FINDING_OPTIONAL_KEYS = ['structural_kind'];
 
 export function validateReviewResult(value, section) {
   if (!exactKeys(value, ['findings']) || !Array.isArray(value.findings) || value.findings.length > 30) return { valid: false, reason: 'findings must be an array' };
   const seen = new Set();
   for (const finding of value.findings) {
-    if (!exactKeys(finding, ['finding_id', 'section_id', 'base_revision', 'anchor', 'category', 'rationale', 'proposal', 'decision_required', 'source_refs']) ||
+    const validStructuralKind = !Object.hasOwn(finding ?? {}, 'structural_kind') || finding.structural_kind === null || finding.structural_kind === undefined || isStructuralOvercompletionKind(finding.structural_kind);
+    if (!allowedKeys(finding, FINDING_REQUIRED_KEYS, FINDING_OPTIONAL_KEYS) ||
+        !validStructuralKind ||
         typeof finding.finding_id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(finding.finding_id) || seen.has(finding.finding_id) ||
         finding.section_id !== section.section_id || finding.base_revision !== section.section_sha ||
         !exactKeys(finding.anchor, ['quote', 'occurrence']) || typeof finding.anchor.quote !== 'string' || !finding.anchor.quote.trim() || finding.anchor.quote.length > 2000 || finding.anchor.occurrence !== 1 ||
@@ -293,7 +307,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     const section = await sectionFor(draft.state, body.sectionId);
     if (!section) return send(res, 404, { error: 'Unknown section' });
     const id = sessionIdFor(path.basename(runDir), targetId, section);
-    const instruction = 'Review this article section only. Return only JSON matching {"findings":[{"finding_id":"f1","section_id":"...","base_revision":"...","anchor":{"quote":"exact unique text","occurrence":1},"category":"auto|decision","rationale":"...","proposal":"...","decision_required":false,"source_refs":[]}]} . Do not invent facts. Use category decision when meaning or judgment changes. Keep proposals in the same language as the source.';
+    const instruction = REVIEW_INSTRUCTION;
     const brief = await briefFor(target);
     let responseStatus = 202;
     const initial = { id, targetId, section_id: section.section_id, section_sha: section.section_sha, section_content: section.content, heading: section.heading, conversationKey: `bragi-review-${id}`, runId: null, status: 'queued', result: null, decisions: [], turns: [], attempt: 0, createdAt: new Date().toISOString() };

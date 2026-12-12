@@ -84,7 +84,13 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
     for (const [i, c] of out.candidates.entries()) {
       const input = {
         proposed_by: 'Bragi', scope: c.scope, medium: c.scope === 'medium' ? target.medium : null, draft: null,
-        kind: c.kind, source: withArticleTitle(`drafts/${source}/${target.id}#${c.evidence.join(',')}`, target.title), body: c.rule,
+        kind: c.kind, layer: c.layer,
+        ...(c.layer === 'audience' ? {
+          evidence_status: c.evidence_status ?? 'inferred',
+          ...(c.evidence_source ? { evidence_source: c.evidence_source } : {}),
+          ...(c.evidence_date ? { evidence_date: c.evidence_date } : {}),
+        } : {}),
+        source: withArticleTitle(`drafts/${source}/${target.id}#${c.evidence.join(',')}`, target.title), body: c.rule,
       };
       // A later version of the same article may already hold this id with another text: take the next free one.
       let proposal;
@@ -94,7 +100,14 @@ async function distill({ file, runDir, draftsRoot, target, draft, ledgerDir, pro
         catch (e) { if (e.status !== 409 || n >= 9) throw e; }
       }
       if (candidates.some(x => x.proposalId === proposal.meta.id)) continue;
-      candidates.push({ proposalId: proposal.meta.id, scope: proposal.meta.scope, medium: proposal.meta.medium, kind: proposal.meta.kind, rule: proposal.body, why: c.why, evidence: c.evidence.map(id => byId.get(id)) });
+      candidates.push({
+        proposalId: proposal.meta.id, scope: proposal.meta.scope, medium: proposal.meta.medium, kind: proposal.meta.kind,
+        ...(proposal.meta.layer ? { layer: proposal.meta.layer } : {}),
+        ...(proposal.meta.evidence_status ? { evidence_status: proposal.meta.evidence_status } : {}),
+        ...(proposal.meta.evidence_source ? { evidence_source: proposal.meta.evidence_source } : {}),
+        ...(proposal.meta.evidence_date ? { evidence_date: proposal.meta.evidence_date } : {}),
+        rule: proposal.body, why: c.why, evidence: c.evidence.map(id => byId.get(id)),
+      });
     }
     const knownById = new Map(known.map(k => [k.id, k]));
     const recurrence = out.recurrence.map(r => ({ id: r.id, body: knownById.get(r.id).body, known: knownById.get(r.id).status, evidence: r.evidence.map(id => byId.get(id)) }));

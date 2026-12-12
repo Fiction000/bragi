@@ -19,6 +19,7 @@ export * from './proposals.ts';
 export * from './edit-volume.ts';
 export { setArchived } from './archive.ts';
 export * from './judgments.ts';
+export * from './review.ts';
 export * from './copy-service.ts';
 // Canonical document model, shared contracts, the sidecar SQLite store and path checks (item 121 / item 120).
 export * from '@wle/store';

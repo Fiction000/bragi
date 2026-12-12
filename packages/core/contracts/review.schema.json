@@ -47,6 +47,21 @@
               "decision"
             ]
           },
+          "structural_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "unsupported_connective_tissue",
+              "epistemic_inflation",
+              "argument_self_commentary",
+              "performed_voice",
+              "over_resolved_endings",
+              null
+            ],
+            "description": "Structural overcompletion check (inspected before lexical/surface edits), or null for non-structural findings."
+          },
           "rationale": {
             "type": "string",
             "minLength": 1
@@ -72,6 +87,7 @@
           "base_revision",
           "anchor",
           "category",
+          "structural_kind",
           "rationale",
           "proposal",
           "decision_required",

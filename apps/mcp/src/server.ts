@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { createGhGraphql, getCandidates, getContext, getDraft, getRecurrence, listDrafts, proposeDecisionFor, KINDS, SCOPES, summarizeError, loadSettings, type ServiceOptions } from '@wle/core';
+import { AUDIENCE_EVIDENCE_STATUSES, createGhGraphql, getCandidates, getContext, getDraft, getRecurrence, listDrafts, proposeDecisionFor, KINDS, LAYERS, SCOPES, summarizeError, loadSettings, type ServiceOptions } from '@wle/core';
 import { createMcpHttpServer, DEFAULT_MCP_PORT } from './http.ts';
 import { createStoreAccess, unopenedFromIndex } from './store-access.ts';
 import { defaultTokenPath, ensureMcpToken, readMcpToken, rotateMcpToken } from './token.ts';
@@ -48,7 +48,7 @@ export function registerLegacyTools(server: McpServer, options: ServiceOptions):
   }, async ({ slug }) => { try { return text(JSON.stringify(await getDraft(options, slug), null, 2)); } catch (e) { return failure(e); } });
 
   server.registerTool('get_context', {
-    description: 'The active decisions that apply to one article (global + its medium + this article), as Markdown to paste into a brief, followed by the writer\'s golden examples (concrete Before → After edits they kept) when any apply. Retired decisions and examples are never included. Read-only.',
+    description: 'The active decisions that apply to one article (global + its medium + this article), organized into Voice, Style, and Audience layers (with explicit observed vs inferred provenance for Audience rules) as Markdown to paste into a brief, followed by the writer\'s golden examples (concrete Before → After edits they kept) when any apply. Retired decisions and examples are never included. Read-only.',
     inputSchema: { slug: z.string().describe('article slug, e.g. my-article-20261113') }, annotations: readOnly,
   }, async ({ slug }) => { try { return text(await getContext(options, slug)); } catch (e) { return failure(e); } });
 
@@ -69,6 +69,10 @@ export function registerLegacyTools(server: McpServer, options: ServiceOptions):
       proposed_by: z.string().min(1).describe('your agent name'),
       body: z.string().min(1).describe('the decision, in the words that should go in a brief'),
       kind: z.enum(KINDS),
+      layer: z.enum(LAYERS).optional().describe('optional 3-layer classification: voice, style, or audience'),
+      evidence_status: z.enum(AUDIENCE_EVIDENCE_STATUSES).optional().describe('required for layer=audience: observed (verified reader evidence) or inferred (hypothesis)'),
+      evidence_source: z.string().min(1).optional().describe('concrete reader observation source (required when layer=audience and evidence_status=observed)'),
+      evidence_date: z.string().optional().describe('observation date YYYY-MM-DD (required when layer=audience and evidence_status=observed)'),
       source: z.string().min(1).describe('where it came from, e.g. drafts/<slug>/copy-review-report-x.md#Q02'),
       scope: z.enum(SCOPES).default('draft'),
       draft: z.string().optional().describe('article slug; required for scope=draft'),

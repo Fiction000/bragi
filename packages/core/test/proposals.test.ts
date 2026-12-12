@@ -266,3 +266,66 @@ test('a proposal file that does not read is reported, not fatal; a hand-edited f
     assert.equal(await exists(t.ledger), false);
   } finally { await t.close(); }
 });
+
+test('proposals: 3-layer audience promotion guard keeps inferred as inferred on adopt and blocks unbacked promotion to observed', async () => {
+  const t = await setup();
+  try {
+    // Refuses proposing an observed audience rule without valid external observation source + date.
+    await assert.rejects(
+      proposeDecision(t.proposals, t.ledger, input({
+        slug: 'aud-bad-obs', scope: 'global', draft: null, kind: 'structure', layer: 'audience',
+        evidence_status: 'observed', evidence_source: 'drafts/deciding-sample/run/v1#E00', evidence_date: '2026-11-21',
+        body: '読者は前提用語を知らない。',
+      }), NOW),
+      /evidence_source/,
+    );
+    await assert.rejects(
+      proposeDecision(t.proposals, t.ledger, input({
+        slug: 'aud-no-date', scope: 'global', draft: null, kind: 'structure', layer: 'audience',
+        evidence_status: 'observed', evidence_source: '読者インタビュー #1',
+        body: '読者は前提用語を知らない。',
+      }), NOW),
+      /evidence_date/,
+    );
+
+    // Valid inferred audience proposal is stored and adopting it preserves `inferred` (never auto-promotes).
+    const inf = await proposeDecision(t.proposals, t.ledger, input({
+      slug: 'aud-inferred', scope: 'global', draft: null, kind: 'structure', layer: 'audience',
+      evidence_status: 'inferred', body: '初学者がつまずきやすいため専門用語に 1 行補足を置く。',
+    }), NOW);
+    assert.equal(inf.created, true);
+    assert.equal(inf.proposal.meta.evidence_status, 'inferred');
+
+    // Attempting to promote inferred -> observed without concrete source & date is refused before touching the ledger.
+    await assert.rejects(
+      adoptProposal(t.proposals, t.ledger, inf.proposal.meta.id, '2026-11-22', '著者', {
+        scope: 'global', evidence_status: 'observed',
+      }),
+      /cannot promote inferred audience rule to observed/,
+    );
+    await assert.rejects(
+      adoptProposal(t.proposals, t.ledger, inf.proposal.meta.id, '2026-11-22', '著者', {
+        scope: 'global', evidence_status: 'observed', evidence_source: '推測', evidence_date: '2026-11-22',
+      }),
+      /cannot promote inferred audience rule to observed/,
+    );
+    assert.equal(await exists(t.ledger), false, 'refused promotion must not write to the ledger');
+
+    // Adopting without promotion keeps evidence_status=inferred.
+    const adoptedInferred = await adoptProposal(t.proposals, t.ledger, inf.proposal.meta.id, '2026-11-22', '著者');
+    assert.equal(adoptedInferred.decision.meta.layer, 'audience');
+    assert.equal(adoptedInferred.decision.meta.evidence_status, 'inferred');
+
+    // Explicit promotion with concrete observation source + YYYY-MM-DD date succeeds.
+    const inf2 = await proposeDecision(t.proposals, t.ledger, input({
+      slug: 'aud-promote-ok', scope: 'global', draft: null, kind: 'structure', layer: 'audience',
+      evidence_status: 'inferred', body: '読者は先に具体例があると納得しやすい。',
+    }), NOW);
+    const promoted = await adoptProposal(t.proposals, t.ledger, inf2.proposal.meta.id, '2026-11-22', '著者', {
+      scope: 'global', evidence_status: 'observed', evidence_source: 'Zenn コメント・読者アンケート #5', evidence_date: '2026-11-22',
+    });
+    assert.equal(promoted.decision.meta.evidence_status, 'observed');
+    assert.equal(promoted.decision.meta.evidence_source, 'Zenn コメント・読者アンケート #5');
+    assert.equal(promoted.decision.meta.evidence_date, '2026-11-22');
+  } finally { await t.close(); }
+});

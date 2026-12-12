@@ -20,7 +20,7 @@ import {
   submitCopySnapshotService,
   type SnapshotScreenshotInput,
 } from './copy-service.ts';
-import { KINDS, loadLedger, SCOPES } from './ledger.ts';
+import { AUDIENCE_EVIDENCE_STATUSES, KINDS, LAYERS, loadLedger, resolveDecisionLayer, SCOPES, type AudienceEvidenceStatus, type Layer } from './ledger.ts';
 import { loadProposals, proposalsDirFor } from './proposals.ts';
 import { proposeDecisionFor, UnknownDraft } from './service.ts';
 import { createCliReader, draftsRootOf, mcpTokenPath, openWorkspaceStore, rotateMcpToken, showMcpToken } from './cli-store.ts';
@@ -232,32 +232,50 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   'decision list': {
-    usage: 'bragi decision list [--scope draft|medium|global] [--status active|retired|pending|adopted|rejected] [--ledger dir] [--proposals dir] [--json]',
-    options: { scope: s, status: s, ...LEDGER_OPTIONS },
+    usage: 'bragi decision list [--scope draft|medium|global] [--status active|retired|pending|adopted|rejected] [--layer voice|style|audience] [--ledger dir] [--proposals dir] [--json]',
+    options: { scope: s, status: s, layer: s, ...LEDGER_OPTIONS },
     async run({ flags, io }) {
       const scope = oneOf(flags, 'scope', SCOPES);
       const status = oneOf(flags, 'status', ['active', 'retired', 'pending', 'adopted', 'rejected'] as const);
+      const layer = oneOf(flags, 'layer', LAYERS);
       const { ledgerDir, proposalsDir } = ledgerDirs(flags, io.env);
       const ledger = await loadLedger(ledgerDir);
       const props = await loadProposals(proposalsDir);
-      const pick = (m: { scope: string; medium: string | null; draft: string | null; kind: string; status: string; source: string }) =>
-        ({ scope: m.scope, medium: m.medium, draft: m.draft, kind: m.kind, status: m.status, source: m.source });
+      const pick = (m: {
+        scope: string; medium: string | null; draft: string | null; kind: (typeof KINDS)[number];
+        layer?: Layer; evidence_status?: AudienceEvidenceStatus; evidence_source?: string; evidence_date?: string;
+        status: string; source: string;
+      }) => ({
+        scope: m.scope, medium: m.medium, draft: m.draft, kind: m.kind, layer: resolveDecisionLayer(m),
+        ...(m.evidence_status !== undefined ? { evidence_status: m.evidence_status } : {}),
+        ...(m.evidence_source !== undefined ? { evidence_source: m.evidence_source } : {}),
+        ...(m.evidence_date !== undefined ? { evidence_date: m.evidence_date } : {}),
+        status: m.status, source: m.source,
+      });
       const all = [
         ...ledger.decisions.map(d => ({ id: d.meta.id, kind_of_file: 'decision' as const, ...pick(d.meta), body: d.body })),
         ...props.proposals.map(p => ({ id: p.meta.id, kind_of_file: 'proposal' as const, ...pick(p.meta), body: p.body })),
-      ].filter(d => (scope === undefined || d.scope === scope) && (status === undefined || d.status === status));
+      ].filter(d => (scope === undefined || d.scope === scope) && (status === undefined || d.status === status) && (layer === undefined || d.layer === layer));
       const problems = [...ledger.problems, ...props.problems].map(p => ({ file: p.file.split(/[\\/]/).pop() ?? '', message: p.message }));
       for (const p of problems) io.stderr.write(`bragi: ${p.file}: ${p.message}\n`);
       return { value: { decisions: all, problems }, text: all.map(d => `${d.id}\t${d.status}\t${d.scope}\t${d.body.split('\n')[0]}`).join('\n') + (all.length ? '\n' : '') };
     },
   },
   'decision propose': {
-    usage: 'bragi decision propose --slug s --by agent --kind k --scope draft|medium|global [--draft d] [--doc-id id] [--medium m] --source src --body "…" [--json]',
-    options: { slug: s, by: s, kind: s, scope: s, draft: s, 'doc-id': s, medium: s, source: s, body: s, ...LEDGER_OPTIONS },
+    usage: 'bragi decision propose --slug s --by agent --kind k [--layer voice|style|audience] [--evidence-status observed|inferred] [--evidence-source src] [--evidence-date YYYY-MM-DD] --scope draft|medium|global [--draft d] [--doc-id id] [--medium m] --source src --body "…" [--json]',
+    options: { slug: s, by: s, kind: s, layer: s, 'evidence-status': s, 'evidence-source': s, 'evidence-date': s, scope: s, draft: s, 'doc-id': s, medium: s, source: s, body: s, ...LEDGER_OPTIONS },
     async run({ flags, io, session }) {
+      const layer = oneOf(flags, 'layer', LAYERS);
+      const evidence_status = oneOf(flags, 'evidence-status', AUDIENCE_EVIDENCE_STATUSES);
+      const evidence_source = str(flags, 'evidence-source');
+      const evidence_date = str(flags, 'evidence-date');
       const input = {
         slug: need(flags, 'slug'), proposed_by: need(flags, 'by'), body: need(flags, 'body'), source: need(flags, 'source'),
         kind: oneOf(flags, 'kind', KINDS) ?? (() => { throw new UsageError('--kind is required'); })(),
+        ...(layer !== undefined ? { layer } : {}),
+        ...(evidence_status !== undefined ? { evidence_status } : {}),
+        ...(evidence_source !== undefined ? { evidence_source } : {}),
+        ...(evidence_date !== undefined ? { evidence_date } : {}),
         scope: oneOf(flags, 'scope', SCOPES) ?? (() => { throw new UsageError('--scope is required'); })(),
         draft: str(flags, 'draft'), doc_id: str(flags, 'doc-id'), medium: str(flags, 'medium'),
       };

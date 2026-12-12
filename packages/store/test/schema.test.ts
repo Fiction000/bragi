@@ -37,9 +37,9 @@ test('schema: every index and state table, index and trigger exists in its own f
   for (const t of ['schema_meta', 'index_meta', 'sources', 'documents', 'folder_counts', 'documents_fts', 'documents_rowmap', 'ast_nodes', 'sync_state', 'decisions_index']) assert.ok(mainTables.includes(t), t);
   assert.ok(!mainTables.some(t => t.startsWith('titles_fts')));
   assert.deepEqual(names(s, 'state', 'table').filter(t => !t.startsWith('sqlite_')),
-    ['doc_aliases', 'doc_links', 'import_records', 'proposals', 'review_results', 'schema_meta', 'user_edit_events', 'webhook_endpoints', 'webhook_outbox']);
-  assert.deepEqual(names(s, 'state', 'index'), ['aliases_by_doc', 'edits_by_doc', 'imports_by_origin', 'outbox_due', 'proposals_pending']);
-  assert.deepEqual(names(s, 'state', 'trigger'), ['proposals_transition']);
+    ['copy_change_sets', 'copy_changes', 'copy_edit_events', 'copy_entry_meta', 'copy_shots', 'copy_snapshots', 'doc_aliases', 'doc_links', 'import_records', 'proposals', 'review_results', 'schema_meta', 'user_edit_events', 'webhook_endpoints', 'webhook_outbox']);
+  assert.deepEqual(names(s, 'state', 'index'), ['aliases_by_doc', 'copy_edits_by_catalog', 'copy_one_draft', 'copy_snapshots_by_catalog', 'edits_by_doc', 'imports_by_origin', 'outbox_due', 'proposals_pending']);
+  assert.deepEqual(names(s, 'state', 'trigger'), ['copy_change_sets_transition', 'proposals_transition']);
   for (const i of ['documents_by_updated', 'documents_by_folder', 'documents_by_queue_updated', 'documents_by_queue_name', 'documents_by_name_rank', 'documents_by_hash', 'documents_by_inode', 'documents_by_ext']) {
     assert.ok(names(s, 'main', 'index').includes(i), i);
   }

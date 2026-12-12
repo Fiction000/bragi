@@ -1,3 +1,5 @@
+import { existsSync, rmSync } from 'node:fs';
+import path from 'node:path';
 import type { DatabaseSync } from './sqlite.ts';
 import { INDEX_DDL, INDEX_SCHEMA_VERSION, STATE_MIGRATIONS, STATE_SCHEMA_VERSION } from './schema.ts';
 
@@ -73,7 +75,10 @@ export function createIndex(db: DatabaseSync, workspaceKey: string) {
 }
 
 /** Every index table, children before the tables they reference. */
-const INDEX_TABLES = ['documents_fts', 'documents_rowmap', 'ast_nodes', 'sync_state', 'decisions_index', 'folder_counts', 'documents', 'sources', 'index_meta', 'schema_meta'];
+const INDEX_TABLES = [
+  'copy_entries_fts', 'copy_entries_rowmap', 'copy_entries_index', 'copy_catalogs_index',
+  'documents_fts', 'documents_rowmap', 'ast_nodes', 'sync_state', 'decisions_index', 'folder_counts', 'documents', 'sources', 'index_meta', 'schema_meta',
+];
 
 /**
  * Empties the index in place, in one exclusive transaction: the file and every open connection to it stay valid, and
@@ -106,11 +111,51 @@ export function stateVersion(db: DatabaseSync, workspaceKey: string): number {
   return version;
 }
 
+export interface MigrateStateOptions {
+  now?: () => Date;
+}
+
+function mainDatabaseFile(db: DatabaseSync): string | null {
+  const rows = db.prepare('PRAGMA database_list').all() as Array<{ name: string; file: string }>;
+  const file = rows.find(r => r.name === 'main')?.file ?? '';
+  return file.length > 0 ? file : null;
+}
+
+function nextBackupPath(dir: string, oldVersion: number, now: Date): string {
+  const ts = now.toISOString().replace(/[:.]/g, '-');
+  const base = path.join(dir, `state.v${oldVersion}-${ts}.sqlite`);
+  if (!existsSync(base)) return base;
+  for (let i = 1; ; i++) {
+    const candidate = path.join(dir, `state.v${oldVersion}-${ts}-${i}.sqlite`);
+    if (!existsSync(candidate)) return candidate;
+  }
+}
+
+/** Takes a standalone VACUUM INTO backup in the same directory before migrating an existing state file. */
+function backupBeforeForwardMigration(db: DatabaseSync, oldVersion: number, options?: MigrateStateOptions): string | null {
+  const file = mainDatabaseFile(db);
+  if (!file || !existsSync(file)) return null;
+  const target = nextBackupPath(path.dirname(file), oldVersion, options?.now?.() ?? new Date());
+  try {
+    db.prepare('VACUUM INTO ?').run(target);
+  } catch (error) {
+    for (const f of [target, `${target}-wal`, `${target}-shm`, `${target}-journal`]) rmSync(f, { force: true });
+    throw error;
+  }
+  return target;
+}
+
 /**
- * Brings state.sqlite up to STATE_SCHEMA_VERSION in one write transaction. The version is read inside it, so when two
- * processes open a new state file together, the second finds the first one's migration and does nothing.
+ * Brings state.sqlite up to STATE_SCHEMA_VERSION in one write transaction. Before a forward migration of an existing
+ * file (v >= 1), writes one VACUUM INTO backup beside it; if that fails, the migration does not run. The version is
+ * re-read inside the write lock, so two processes racing migrate at most once.
  */
-export function migrateState(db: DatabaseSync, workspaceKey: string) {
+export function migrateState(db: DatabaseSync, workspaceKey: string, options?: MigrateStateOptions) {
+  const before = stateVersion(db, workspaceKey);
+  if (before === STATE_SCHEMA_VERSION) return;
+  if (before >= 1 && before < STATE_SCHEMA_VERSION) {
+    backupBeforeForwardMigration(db, before, options);
+  }
   transaction(db, () => {
     for (let v = stateVersion(db, workspaceKey); v < STATE_SCHEMA_VERSION; v++) {
       db.exec(STATE_MIGRATIONS[v]!);

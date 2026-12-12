@@ -503,6 +503,29 @@ function getDraftChangeSet(store, catalogId) {
   return listCopyChangeSets(store, { catalog_id: catalogId, status: 'draft', limit: 1 })[0] ?? null;
 }
 
+function assertNotSubmitting(activeSubmits, catalogId) {
+  if (activeSubmits.has(catalogId)) {
+    throw Object.assign(new Error('Submit already in progress for this catalog'), {
+      status: 409,
+      code: 'SUBMIT_IN_PROGRESS',
+    });
+  }
+}
+
+function changesDigest(changes) {
+  const rows = changes
+    .map((c) => JSON.stringify([
+      c.entry_id,
+      c.locale,
+      c.form ?? '',
+      c.before_value ?? null,
+      c.after_value,
+      c.base_entry_hash,
+    ]))
+    .sort();
+  return sha256Hex(rows.join('\n'));
+}
+
 function buildWebhookPayloadWithTruncation({
   catalogId,
   workspace,
@@ -1102,6 +1125,7 @@ export async function handleCopyApi({
       let savedChange;
       let changeSet;
       transaction(store.db, () => {
+        assertNotSubmitting(activeSubmits, catalogId);
         const draft = getOrCreateDraftChangeSet(store, {
           catalog_id: catalogId,
           adapter: resolved.catalog.adapter,
@@ -1155,11 +1179,12 @@ export async function handleCopyApi({
       if (!locale || !LOCALE_RE.test(locale)) return send(res, 400, { error: 'Invalid or missing locale', code: 'SCHEMA_INVALID' });
       const { formKey } = parseFormInput(url.searchParams.get('form') ?? '');
 
-      const draft = getDraftChangeSet(store, catalogId);
-      if (!draft) return send(res, 200, { deleted: false, change_set_id: null });
-
+      let draft = null;
       let deleted = false;
       transaction(store.db, () => {
+        assertNotSubmitting(activeSubmits, catalogId);
+        draft = getDraftChangeSet(store, catalogId);
+        if (!draft) return;
         const existing = listCopyChanges(store, draft.change_set_id).find(
           (c) => c.entry_id === entryId && c.locale === locale && c.form === formKey,
         );
@@ -1179,7 +1204,7 @@ export async function handleCopyApi({
         }
       });
 
-      return send(res, 200, { deleted, change_set_id: draft.change_set_id });
+      return send(res, 200, { deleted, change_set_id: draft?.change_set_id ?? null });
     }
 
     // 4d. POST /api/copy/catalogs/:catalogId/plan
@@ -1349,6 +1374,10 @@ export async function handleCopyApi({
           ? body.title.trim().slice(0, 200)
           : `copy: update ${resolved.source.label} (${changes.length})`;
 
+        // Snapshot the draft changes digest before awaiting readFromRef so the CAS transaction
+        // rejects any out-of-band modification to copy_changes with 409 STALE_DRAFT.
+        const expectedDigest = changesDigest(changes);
+
         // Fetch upstream base ref and perform entry-level 3-way conflict detection (§3.1.6)
         const upstream = await resolved.adapter.readFromRef(baseBranch, { fetch: true, execGit });
         const baseCatalog = buildBaseCatalogFromChanges(upstream.catalog, changes);
@@ -1380,6 +1409,10 @@ export async function handleCopyApi({
           if (!latest || (latest.status !== 'draft' && latest.status !== 'failed')) {
             throw Object.assign(new Error(`Change set is already ${latest?.status ?? 'missing'}`), { status: 409, code: 'INVALID_STATE' });
           }
+          const currentChanges = listCopyChanges(store, changeSet.change_set_id);
+          if (changesDigest(currentChanges) !== expectedDigest) {
+            throw Object.assign(new Error('Draft changes were modified while preparing submission'), { status: 409, code: 'STALE_DRAFT' });
+          }
           transitionCopyChangeSet(store, {
             change_set_id: changeSet.change_set_id,
             to: 'submitted',
@@ -1405,6 +1438,7 @@ export async function handleCopyApi({
           return send(res, 200, { change_set: done, pr: null, skipped: threeWay.skipped.length });
         }
 
+        let pr;
         try {
           const writePlan = await resolved.adapter.plan(threeWay.applicable, {
             content_hash: upstream.content_hash,
@@ -1414,7 +1448,7 @@ export async function handleCopyApi({
             `Updated ${threeWay.applicable.length} UI copy entries in \`${resolved.adapter.file_rel}\` via Bragi.`,
             ...(note ? ['', note] : []),
           ];
-          const pr = await resolved.adapter.commitAndOpenPr(writePlan, {
+          pr = await resolved.adapter.commitAndOpenPr(writePlan, {
             branch,
             base: baseBranch,
             startRef: upstream.git_sha ?? `origin/${baseBranch}`,
@@ -1427,42 +1461,47 @@ export async function handleCopyApi({
             execGit,
             execGh,
           });
-          const done = transitionCopyChangeSet(store, {
-            change_set_id: changeSet.change_set_id,
-            to: 'written_back',
-            branch: pr.branch,
-            pr_number: pr.number,
-            pr_url: pr.url,
-            result_json: JSON.stringify({
-              applied: threeWay.applicable.map((e) => e.entry_id),
-              skipped: threeWay.skipped.map((e) => e.entry_id),
-              commit_sha: pr.commit_sha,
-            }),
-          });
-          recordCopyEditEvent(store, {
-            catalog_id: catalogId,
-            change_set_id: changeSet.change_set_id,
-            kind: 'submit',
-            pairs_json: '[]',
-            actor: 'author',
-          });
-          recordCopyEditEvent(store, {
-            catalog_id: catalogId,
-            change_set_id: changeSet.change_set_id,
-            kind: 'written_back',
-            pairs_json: '[]',
-            actor: 'author',
-          });
-          return send(res, 200, { change_set: done, pr });
         } catch (err) {
           const mapped = mapErrorStatus(err);
-          transitionCopyChangeSet(store, {
-            change_set_id: changeSet.change_set_id,
-            to: 'failed',
-            result_json: JSON.stringify({ error: mapped.message, code: mapped.code }),
-          });
+          try {
+            transitionCopyChangeSet(store, {
+              change_set_id: changeSet.change_set_id,
+              to: 'failed',
+              result_json: JSON.stringify({ error: mapped.message, code: mapped.code }),
+            });
+          } catch {
+            // Preserve the original submit error even if recording the failed state throws.
+          }
           return send(res, mapped.status, { error: mapped.message, code: mapped.code });
         }
+
+        const done = transitionCopyChangeSet(store, {
+          change_set_id: changeSet.change_set_id,
+          to: 'written_back',
+          branch: pr.branch,
+          pr_number: pr.number,
+          pr_url: pr.url,
+          result_json: JSON.stringify({
+            applied: threeWay.applicable.map((e) => e.entry_id),
+            skipped: threeWay.skipped.map((e) => e.entry_id),
+            commit_sha: pr.commit_sha,
+          }),
+        });
+        recordCopyEditEvent(store, {
+          catalog_id: catalogId,
+          change_set_id: changeSet.change_set_id,
+          kind: 'submit',
+          pairs_json: '[]',
+          actor: 'author',
+        });
+        recordCopyEditEvent(store, {
+          catalog_id: catalogId,
+          change_set_id: changeSet.change_set_id,
+          kind: 'written_back',
+          pairs_json: '[]',
+          actor: 'author',
+        });
+        return send(res, 200, { change_set: done, pr });
       }
 
       // mode === 'webhook' (§4.5 Outbox v2 copy.submitted)
@@ -1575,6 +1614,7 @@ export async function handleCopyApi({
       const items = Array.isArray(body.resolutions) ? body.resolutions : [body];
       if (items.length === 0) return send(res, 400, { error: 'At least one resolution is required', code: 'SCHEMA_INVALID' });
 
+      assertNotSubmitting(activeSubmits, catalogId);
       const draft = getDraftChangeSet(store, catalogId);
       if (!draft) return send(res, 404, { error: 'No active draft change set', code: 'NOT_FOUND' });
 
@@ -1587,7 +1627,6 @@ export async function handleCopyApi({
       const metaRows = listCopyEntryMeta(store, catalogId);
       const mergedEntries = mergeMetaIntoEntries(currentCatalog.entries, metaRows);
       const entriesById = new Map(mergedEntries.map((e) => [e.id, e]));
-      const existingChanges = listCopyChanges(store, draft.change_set_id);
 
       for (const item of items) {
         if (!item || typeof item !== 'object') return send(res, 400, { error: 'Invalid resolution item', code: 'SCHEMA_INVALID' });
@@ -1607,6 +1646,12 @@ export async function handleCopyApi({
       }
 
       transaction(store.db, () => {
+        assertNotSubmitting(activeSubmits, catalogId);
+        const currentDraft = getCopyChangeSet(store, draft.change_set_id);
+        if (!currentDraft || currentDraft.status !== 'draft') {
+          throw Object.assign(new Error('No active draft change set'), { status: 404, code: 'NOT_FOUND' });
+        }
+        const existingChanges = listCopyChanges(store, draft.change_set_id);
         for (const item of items) {
           const { formObj, formKey } = parseFormInput(item.form);
           const existing = existingChanges.find(

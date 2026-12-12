@@ -1147,3 +1147,335 @@ test('copy-api: PR #144 Round 2 blockers (concurrent submit lock 409, branch ===
   const numstat = await git(remoteDir, ['diff', '--numstat', 'develop..bragi/copy-concurrent-ok']);
   assert.equal(numstat, '1\t1\tApp/Localizable.xcstrings');
 });
+
+test('copy-api: PR #144 Round 3 lock-boundary regressions (in-flight PUT body during submit -> 409 SUBMIT_IN_PROGRESS; out-of-band draft change -> 409 STALE_DRAFT)', async (t) => {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-copy-r3-')));
+  const draftsRoot = path.join(tmp, 'drafts');
+  const storeDir = path.join(tmp, 'state');
+  const worktreeBaseDir = path.join(tmp, 'worktrees');
+  const repoDir = path.join(tmp, 'repo');
+  const remoteDir = path.join(tmp, 'remote.git');
+  await mkdir(draftsRoot, { recursive: true });
+  await mkdir(path.join(repoDir, 'App'), { recursive: true });
+  await cp(path.join(FIXTURES, 'sample-app.xcstrings'), path.join(repoDir, 'App', 'Localizable.xcstrings'));
+  await mkdir(remoteDir, { recursive: true });
+  await git(remoteDir, ['init', '--bare', '--initial-branch=main']);
+  await git(repoDir, ['init', '--initial-branch=main']);
+  await git(repoDir, ['config', 'user.name', 'Test Author']);
+  await git(repoDir, ['config', 'user.email', 'test@example.com']);
+  await git(repoDir, ['config', 'commit.gpgsign', 'false']);
+  await git(repoDir, ['config', 'core.autocrlf', 'false']);
+  await git(repoDir, ['add', 'App/Localizable.xcstrings']);
+  await git(repoDir, ['commit', '-m', 'Initial']);
+  await git(repoDir, ['remote', 'add', 'origin', remoteDir]);
+  await git(repoDir, ['push', '-u', 'origin', 'main']);
+
+  let fetchEntered = null;
+  let releaseFetch = null;
+  let holdNextFetch = false;
+  let revParseEntered = null;
+  let releaseRevParse = null;
+  let holdNextRevParse = false;
+  let onRevParseDone = null;
+  let ghCallCount = 0;
+
+  const { defaultExecGit } = await import('@wle/core');
+  const copyExecGit = async (args, opts) => {
+    if (holdNextRevParse && args[0] === 'rev-parse') {
+      holdNextRevParse = false;
+      revParseEntered?.();
+      await new Promise((r) => { releaseRevParse = r; });
+    }
+    if (holdNextFetch && args[0] === 'fetch') {
+      holdNextFetch = false;
+      fetchEntered?.();
+      await new Promise((r) => { releaseFetch = r; });
+    }
+    const res = await defaultExecGit(args, opts);
+    if (args[0] === 'rev-parse') onRevParseDone?.();
+    return res;
+  };
+
+  const server = await createEditorServer({
+    draftsRoot,
+    plainRoot: null,
+    storeDir,
+    port: 0,
+    github: null,
+    taskNotesDir: null,
+    distill: null,
+    desktopToken: null,
+    webhookUrl: undefined,
+    secretStore: testSecrets(),
+    outboxIntervalMs: 60_000,
+    copySources: [
+      {
+        id: 'sample-app',
+        label: 'サンプル アプリ',
+        adapter: 'xcstrings',
+        repo: repoDir,
+        files: ['App/Localizable.xcstrings'],
+        locales: ['ja', 'en'],
+        github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+      },
+    ],
+    copyWorktreeBaseDir: worktreeBaseDir,
+    copyExecGit,
+    copyExecGh: async () => {
+      ghCallCount++;
+      return { code: 0, stdout: 'https://github.com/Fiction000/sample-app/pull/303\n', stderr: '' };
+    },
+  });
+  t.after(async () => {
+    releaseRevParse?.();
+    releaseFetch?.();
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+
+  const port = server.address().port;
+  const host = `127.0.0.1:${port}`;
+  const origin = `http://${host}`;
+  const catalogId = deriveCatalogId('sample-app', 'App/Localizable.xcstrings');
+  const req = (method, urlPath, body) =>
+    rawHttp(
+      port,
+      method,
+      urlPath,
+      { host, ...(method !== 'GET' ? { origin, 'content-type': 'application/json' } : {}) },
+      body !== undefined ? JSON.stringify(body) : undefined,
+    );
+
+  const cat = await req('GET', `/api/copy/catalogs/${catalogId}`);
+  const startEntry = cat.json.catalog.entries.find((e) => e.label === 'Start Session');
+  const openEntry = cat.json.catalog.entries.find((e) => e.label === 'Open in App/Library');
+  assert.ok(startEntry && openEntry);
+
+  const initial = await req('PUT', `/api/copy/catalogs/${catalogId}/changes`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    before: 'セッションを始める',
+    after: '確定予定',
+    base_entry_hash: startEntry.entry_hash,
+  });
+  assert.equal(initial.status, 200);
+  const csId = initial.json.change_set_id;
+
+  // Case 1: PUT /changes, POST /conflicts/resolve (both stalled in readBody), and DELETE /changes/:entryId
+  // (stalled in resolveCatalog) pass the entry lock check BEFORE submit starts;
+  // while stalled, POST /submit acquires activeSubmits and enters readFromRef();
+  // then the three in-flight mutations resume -> ALL MUST be rejected with 409 SUBMIT_IN_PROGRESS inside their DB tx.
+  const startSlowJsonReq = (method, urlPath, payload) => {
+    const bodyStr = JSON.stringify(payload);
+    let clientReq;
+    const responsePromise = new Promise((resolve, reject) => {
+      clientReq = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: urlPath,
+          method,
+          headers: { host, origin, 'content-type': 'application/json', 'content-length': Buffer.byteLength(bodyStr) },
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            let json = null;
+            try { json = JSON.parse(text); } catch {}
+            resolve({ status: res.statusCode, text, json });
+          });
+        },
+      );
+      clientReq.on('error', reject);
+      clientReq.write(bodyStr.slice(0, 10));
+    });
+    return { finish: () => clientReq.end(bodyStr.slice(10)), responsePromise };
+  };
+
+  let revParseDoneCount = 0;
+  let waitTwoRevParsesResolve;
+  const waitTwoRevParses = new Promise((r) => { waitTwoRevParsesResolve = r; });
+  onRevParseDone = () => {
+    revParseDoneCount++;
+    if (revParseDoneCount === 2) waitTwoRevParsesResolve();
+  };
+
+  const slowPut = startSlowJsonReq('PUT', `/api/copy/catalogs/${catalogId}/changes`, {
+    entry_id: openEntry.id,
+    locale: 'ja',
+    before: 'アプリ/ライブラリで開く',
+    after: '遅延ボディ経由の書込',
+    base_entry_hash: openEntry.entry_hash,
+  });
+  const slowResolve = startSlowJsonReq('POST', `/api/copy/catalogs/${catalogId}/conflicts/resolve`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    resolution: 'adopt_external',
+  });
+  // Deterministically wait until both slowPut and slowResolve have passed entry lock + resolveCatalog and entered readBody()
+  await waitTwoRevParses;
+  onRevParseDone = null;
+  await new Promise((r) => setTimeout(r, 20));
+
+  // Now stall DELETE specifically inside resolveCatalog() -> adapter.read() -> git rev-parse
+  holdNextRevParse = true;
+  const revParseHit = new Promise((r) => { revParseEntered = r; });
+  const slowDelPromise = req('DELETE', `/api/copy/catalogs/${catalogId}/changes/${startEntry.id}?locale=ja`);
+  await revParseHit;
+
+  holdNextFetch = true;
+  const fetch1Entered = new Promise((r) => { fetchEntered = r; });
+  const submit1Promise = req('POST', `/api/copy/catalogs/${catalogId}/submit`, {
+    change_set_id: csId,
+    mode: 'pr',
+    branch: 'bragi/copy-r3-case1',
+    confirmed: true,
+  });
+  await fetch1Entered;
+
+  // Release all three stalled mutations while submit1 holds activeSubmits
+  slowPut.finish();
+  slowResolve.finish();
+  releaseRevParse();
+  const [slowPutRes, slowResolveRes, slowDelRes] = await Promise.all([
+    slowPut.responsePromise,
+    slowResolve.responsePromise,
+    slowDelPromise,
+  ]);
+  assert.equal(slowPutRes.status, 409, `in-flight PUT must be rejected with 409, got ${slowPutRes.status}: ${slowPutRes.text}`);
+  assert.equal(slowPutRes.json?.code, 'SUBMIT_IN_PROGRESS');
+  assert.equal(slowResolveRes.status, 409, `in-flight conflicts/resolve must be rejected with 409, got ${slowResolveRes.status}: ${slowResolveRes.text}`);
+  assert.equal(slowResolveRes.json?.code, 'SUBMIT_IN_PROGRESS');
+  assert.equal(slowDelRes.status, 409, `in-flight DELETE must be rejected with 409, got ${slowDelRes.status}: ${slowDelRes.text}`);
+  assert.equal(slowDelRes.json?.code, 'SUBMIT_IN_PROGRESS');
+
+  // Case 2: Simulate an out-of-band DB modification to copy_changes while submit1 is awaiting readFromRef ->
+  // CAS transaction must reject with 409 STALE_DRAFT without calling gh or transitioning to submitted.
+  const wsKey = workspaceKeyFor(await realpath(draftsRoot));
+  const externalStore = openStore({ stateDir: storeDir, workspaceKey: wsKey });
+  try {
+    externalStore.db
+      .prepare('UPDATE state.copy_changes SET after_value = ? WHERE change_set_id = ? AND entry_id = ?')
+      .run('外部DB改変', csId, startEntry.id);
+  } finally {
+    externalStore.close();
+  }
+
+  releaseFetch();
+  const submit1 = await submit1Promise;
+  assert.equal(submit1.status, 409, `out-of-band draft mutation must fail with 409 STALE_DRAFT, got ${submit1.status}: ${submit1.text}`);
+  assert.equal(submit1.json?.code, 'STALE_DRAFT');
+  assert.equal(ghCallCount, 0, 'gh must not be called when CAS detects STALE_DRAFT');
+
+  // Draft remains open (not submitted), startEntry still present, and openEntry was never written by the rejected slow PUT
+  const afterCat = await req('GET', `/api/copy/catalogs/${catalogId}`);
+  assert.equal(afterCat.json.draft_change_set.status, 'draft');
+  assert.equal(afterCat.json.changes.some((c) => c.entry_id === startEntry.id), true);
+  assert.equal(afterCat.json.changes.some((c) => c.entry_id === openEntry.id), false);
+});
+
+test('copy-api: PR submit catch preserves original error even if failed transition throws', async (t) => {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-copy-r3-catch-')));
+  const draftsRoot = path.join(tmp, 'drafts');
+  const storeDir = path.join(tmp, 'state');
+  const worktreeBaseDir = path.join(tmp, 'worktrees');
+  const repoDir = path.join(tmp, 'repo');
+  const remoteDir = path.join(tmp, 'remote.git');
+  await mkdir(draftsRoot, { recursive: true });
+  await mkdir(path.join(repoDir, 'App'), { recursive: true });
+  await cp(path.join(FIXTURES, 'sample-app.xcstrings'), path.join(repoDir, 'App', 'Localizable.xcstrings'));
+  await mkdir(remoteDir, { recursive: true });
+  await git(remoteDir, ['init', '--bare', '--initial-branch=main']);
+  await git(repoDir, ['init', '--initial-branch=main']);
+  await git(repoDir, ['config', 'user.name', 'Test Author']);
+  await git(repoDir, ['config', 'user.email', 'test@example.com']);
+  await git(repoDir, ['config', 'commit.gpgsign', 'false']);
+  await git(repoDir, ['config', 'core.autocrlf', 'false']);
+  await git(repoDir, ['add', 'App/Localizable.xcstrings']);
+  await git(repoDir, ['commit', '-m', 'Initial']);
+  await git(repoDir, ['remote', 'add', 'origin', remoteDir]);
+  await git(repoDir, ['push', '-u', 'origin', 'main']);
+
+  let csIdToCorrupt = null;
+  const wsKey = workspaceKeyFor(await realpath(draftsRoot));
+  const server = await createEditorServer({
+    draftsRoot,
+    plainRoot: null,
+    storeDir,
+    port: 0,
+    github: null,
+    taskNotesDir: null,
+    distill: null,
+    desktopToken: null,
+    webhookUrl: undefined,
+    secretStore: testSecrets(),
+    outboxIntervalMs: 60_000,
+    copySources: [
+      {
+        id: 'sample-app',
+        label: 'サンプル アプリ',
+        adapter: 'xcstrings',
+        repo: repoDir,
+        files: ['App/Localizable.xcstrings'],
+        locales: ['ja', 'en'],
+        github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+      },
+    ],
+    copyWorktreeBaseDir: worktreeBaseDir,
+    copyExecGh: async () => {
+      // Simulate change_set already moved to terminal state so fallback transitionCopyChangeSet(..., 'failed') throws.
+      if (csIdToCorrupt) {
+        const s = openStore({ stateDir: storeDir, workspaceKey: wsKey });
+        try {
+          s.db.prepare("UPDATE state.copy_change_sets SET status = 'written_back' WHERE change_set_id = ?").run(csIdToCorrupt);
+        } finally {
+          s.close();
+        }
+      }
+      return { code: 1, stdout: '', stderr: 'HTTP 401: requires authentication' };
+    },
+  });
+  t.after(async () => {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+
+  const port = server.address().port;
+  const host = `127.0.0.1:${port}`;
+  const origin = `http://${host}`;
+  const catalogId = deriveCatalogId('sample-app', 'App/Localizable.xcstrings');
+  const req = (method, urlPath, body) =>
+    rawHttp(
+      port,
+      method,
+      urlPath,
+      { host, ...(method !== 'GET' ? { origin, 'content-type': 'application/json' } : {}) },
+      body !== undefined ? JSON.stringify(body) : undefined,
+    );
+
+  const cat = await req('GET', `/api/copy/catalogs/${catalogId}`);
+  const startEntry = cat.json.catalog.entries.find((e) => e.label === 'Start Session');
+  const saved = await req('PUT', `/api/copy/catalogs/${catalogId}/changes`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    before: 'セッションを始める',
+    after: '認証失敗テスト',
+    base_entry_hash: startEntry.entry_hash,
+  });
+  assert.equal(saved.status, 200);
+  csIdToCorrupt = saved.json.change_set_id;
+
+  const failedSubmit = await req('POST', `/api/copy/catalogs/${catalogId}/submit`, {
+    change_set_id: csIdToCorrupt,
+    mode: 'pr',
+    branch: 'bragi/copy-r3-catch',
+    confirmed: true,
+  });
+  // Original AUTH_REQUIRED (401) must be preserved, not masked by transitionCopyChangeSet error (500/400)
+  assert.equal(failedSubmit.status, 401, `expected 401 AUTH_REQUIRED, got ${failedSubmit.status}: ${failedSubmit.text}`);
+  assert.equal(failedSubmit.json?.code, 'AUTH_REQUIRED');
+});

@@ -35,9 +35,11 @@ export interface ExecGitResult {
   stdoutBytes?: Uint8Array;
 }
 
+export const DEFAULT_GIT_TIMEOUT_MS = 60_000;
+
 export type ExecGit = (
   args: readonly string[],
-  opts: { cwd: string; env?: NodeJS.ProcessEnv },
+  opts: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number },
 ) => Promise<ExecGitResult>;
 
 export interface StructuredCopyGithubConfig {
@@ -172,8 +174,14 @@ function checkGitBranch(
   }
 }
 
-function cleanGitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
+function cleanGitEnv(env?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const base = env ? { ...env } : { ...process.env };
+  const out: NodeJS.ProcessEnv = {
+    ...base,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_SSH_COMMAND: base.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes',
+  };
   for (const key of Object.keys(out)) {
     if (/^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|NAMESPACE|PREFIX)$/.test(key)) {
       delete out[key];
@@ -182,35 +190,54 @@ function cleanGitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return out;
 }
 
-export const defaultExecGit: ExecGit = (args, { cwd, env }) =>
+export const defaultExecGit: ExecGit = (args, { cwd, env, timeoutMs = DEFAULT_GIT_TIMEOUT_MS }) =>
   new Promise((resolve, reject) => {
     const child = spawn('git', [...args], {
       cwd,
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: timeoutMs,
       env: cleanGitEnv(env),
     });
     const outChunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
+    let settled = false;
+    let timedOut = false;
+    const finish = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const stdoutBuf = Buffer.concat(outChunks);
+      const stderrBuf = Buffer.concat(errChunks);
+      const stderrStr = stderrBuf.toString('utf8');
+      resolve({
+        code: code ?? 1,
+        stdout: stdoutBuf.toString('utf8'),
+        stderr: stderrStr || (timedOut || (code === null && signal) ? 'git command timed out' : ''),
+        stdoutBytes: new Uint8Array(stdoutBuf.buffer, stdoutBuf.byteOffset, stdoutBuf.byteLength),
+      });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGTERM');
+      child.stdout.destroy();
+      child.stderr.destroy();
+      finish(1, 'SIGTERM');
+    }, timeoutMs);
+    timer.unref?.();
     child.stdout.on('data', (chunk: Buffer) => outChunks.push(chunk));
     child.stderr.on('data', (chunk: Buffer) => errChunks.push(chunk));
     child.on('error', (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         reject(new SourceError('IO_ERROR', 'git is not installed'));
       } else {
         reject(error);
       }
     });
-    child.on('close', (code) => {
-      const stdoutBuf = Buffer.concat(outChunks);
-      const stderrBuf = Buffer.concat(errChunks);
-      resolve({
-        code: code ?? 1,
-        stdout: stdoutBuf.toString('utf8'),
-        stderr: stderrBuf.toString('utf8'),
-        stdoutBytes: new Uint8Array(stdoutBuf.buffer, stdoutBuf.byteOffset, stdoutBuf.byteLength),
-      });
-    });
+    child.on('close', (code, signal) => finish(code, signal));
   });
 
 export function defaultCopyWorktreeBaseDir(

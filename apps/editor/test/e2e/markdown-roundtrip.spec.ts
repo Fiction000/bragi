@@ -7,6 +7,7 @@ import { createEditorServer } from '../../server.mjs';
 const fixture = path.resolve('test/fixtures/run');
 const evidence = process.env.BRAGI_EVIDENCE_DIR || path.join('test-results', 'evidence');
 const sources = {
+  polish: '# 原稿の確認\n\n**機能（ベータ）**は、**「見出し」**の下です。\n\n本文の**『題名』**。**通常** と `**例）**は`\n\n- [ ] 原稿を読み返し、見出しと本文の内容が合っているかを確かめる。引用した箇所は原文と照らし合わせ、出典を記す。\n  - [ ] 引用元のページを確認する\n- [x] 表記をそろえる\n\n末尾の段落\n',
   stars: '# 箇条書き\r\n\r\n本文です。\r\n\r\n* りんご\r\n* みかん\r\n  * 青いみかん\r\n\r\n***\r\n\r\n末尾の段落\r\n',
   emphasis: '# 強調\n\nこれは __大事な点__ と _補足_ です。\n\n末尾の段落\n',
   // Blocks that touch without a blank line, as many notes apps and hand-written files have them.
@@ -171,3 +172,70 @@ test('images on their own lines stay three images in three paragraphs, and a Zen
   await page.reload();
   await expect(editor(page).getByRole('img')).toHaveCount(3);
 });
+
+test('fixing a flagged span is one undoable edit and survives reload', async ({ page }) => {
+  await open(page, 'polish');
+  const root = editor(page);
+  const flagged = root.locator('p .bold-boundary');
+  await expect(root.locator('.protected-block')).toHaveCount(0);
+  await expect(flagged).toHaveText(['**機能（ベータ）**', '**「見出し」**', '**『題名』**']);
+  await expect(flagged.first()).toHaveCSS('text-decoration-style', 'wavy');
+  await expect(root.locator('strong')).toHaveText(['通常']);
+  await expect(root.locator('code')).toHaveText('**例）**は');
+  const fix = page.getByRole('button', { name: '太字として整える' });
+  await flagged.first().click();
+  await fix.click();
+  await expect(root.locator('strong')).toHaveText(['機能（ベータ）', '通常']);
+  await expect(root.locator('p[data-changed="true"]')).toHaveCount(1);
+  await page.keyboard.press('Meta+z');
+  await expect(flagged).toHaveCount(3);
+  await expect(root.locator('[data-changed="true"]')).toHaveCount(0);
+  await flagged.first().click();
+  await fix.click();
+  await flagged.last().focus();
+  await page.keyboard.press('Enter');
+  await expect(fix).toBeFocused();
+  await page.keyboard.press('Enter');
+  const repaired = sources.polish.replace('**は、', '** は、').replace('本文の**', '本文の **');
+  await expect.poll(() => saved('polish')).toBe(repaired);
+  await page.reload();
+  await expect(root.locator('strong')).toHaveText(['機能（ベータ）', '『題名』', '通常']);
+  await expect(flagged).toHaveText(['**「見出し」**']);
+  await expect(root.locator('.protected-block')).toHaveCount(0);
+  await flagged.first().selectText();
+  await page.keyboard.press('Meta+k');
+  await expect(page.getByRole('dialog', { name: 'インライン依頼' }).locator('q')).toHaveText('**「見出し」**');
+});
+
+for (const width of [390, 768, 1440]) {
+  test(`task text aligns with its checkbox at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, 'polish');
+    await page.evaluate(() => document.fonts.ready);
+    const items = editor(page).locator('ul[data-type="taskList"] > li');
+    await expect(items).toHaveCount(3);
+    const rows = await items.evaluateAll(nodes => nodes.map(item => {
+      const checkbox = item.querySelector('input')!.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(item.querySelector('p')!);
+      const lines = [...range.getClientRects()];
+      return {
+        offset: Math.abs(checkbox.y + checkbox.height / 2 - lines[0].y - lines[0].height / 2),
+        left: lines[0].left,
+        aligned: lines.every(line => Math.abs(line.left - lines[0].left) < 1 && line.left > checkbox.right),
+        wraps: lines.length > 1,
+      };
+    }));
+    await page.screenshot({ path: path.join(evidence, `editor-polish-${width}.png`) });
+    for (const row of rows) {
+      expect(row.offset).toBeLessThan(4);
+      expect(row.aligned).toBe(true);
+    }
+    expect(rows[0].wraps).toBe(true);
+    expect(rows[1].left).toBeGreaterThan(rows[0].left);
+    expect(rows[2].left).toBe(rows[0].left);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await items.first().locator('input').first().check();
+    await expect.poll(() => saved('polish')).toBe(sources.polish.replace('- [ ]', '- [x]'));
+  });
+}

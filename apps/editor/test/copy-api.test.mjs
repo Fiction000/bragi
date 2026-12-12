@@ -120,6 +120,7 @@ async function setupCopyEnv(t, { mode = 'cms', publicHost = null, desktopToken =
     await git(repoDir, ['config', 'user.name', 'Test Author']);
     await git(repoDir, ['config', 'user.email', 'test@example.com']);
     await git(repoDir, ['config', 'commit.gpgsign', 'false']);
+    await git(repoDir, ['config', 'core.autocrlf', 'false']);
     await git(repoDir, ['add', 'App/Localizable.xcstrings', 'docs/copy-shots/settings@ja-light.png']);
     await git(repoDir, ['commit', '-m', 'Initial copy catalog']);
     await git(repoDir, ['remote', 'add', 'origin', remoteDir]);
@@ -424,10 +425,11 @@ test('copy-api: 3-way conflict blocks PR submit (409) and resolves via /conflict
 
   // Simulate upstream change pushed to origin/main from another clone
   const otherClone = path.join(env.tmp, 'other-clone');
-  await git(env.tmp, ['clone', env.remoteDir, otherClone]);
+  await git(env.tmp, ['clone', '-c', 'core.autocrlf=false', env.remoteDir, otherClone]);
   await git(otherClone, ['config', 'user.name', 'Other']);
   await git(otherClone, ['config', 'user.email', 'other@example.com']);
   await git(otherClone, ['config', 'commit.gpgsign', 'false']);
+  await git(otherClone, ['config', 'core.autocrlf', 'false']);
   const otherFile = path.join(otherClone, 'App', 'Localizable.xcstrings');
   const raw = await readFile(otherFile, 'utf8');
   await writeFile(otherFile, raw.replace('セッションを始める', '外部の文言'));

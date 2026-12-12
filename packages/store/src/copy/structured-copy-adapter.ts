@@ -547,12 +547,12 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
           }
         }
 
-        const added = await git(['worktree', 'add', '--detach', wtPath, startRef], { cwd: repoReal });
+        const added = await git(['-c', 'core.autocrlf=false', 'worktree', 'add', '--detach', wtPath, startRef], { cwd: repoReal });
         if (added.code !== 0) throw classifyGitError(added.stderr);
         worktreeAdded = true;
 
         const wtReal = realpathSync(wtPath);
-        const checkedOut = await git(['checkout', '-b', opts.branch], { cwd: wtReal });
+        const checkedOut = await git(['-c', 'core.autocrlf=false', 'checkout', '-b', opts.branch], { cwd: wtReal });
         if (checkedOut.code !== 0) throw classifyGitError(checkedOut.stderr);
 
         // PR #141 hardening: always resolve realpathSync(root) and reject symlink segments before atomicReplaceFile.
@@ -570,10 +570,10 @@ export function createStructuredCopyAdapter(config: StructuredCopyAdapterConfig)
           maxFileBytes,
         });
 
-        const staged = await git(['add', '--', fileRel], { cwd: wtReal });
+        const staged = await git(['-c', 'core.autocrlf=false', 'add', '--', fileRel], { cwd: wtReal });
         if (staged.code !== 0) throw classifyGitError(staged.stderr);
 
-        const commitArgs: string[] = [];
+        const commitArgs: string[] = ['-c', 'core.autocrlf=false'];
         if (opts.gitIdentity) {
           commitArgs.push('-c', `user.name=${opts.gitIdentity.name}`, '-c', `user.email=${opts.gitIdentity.email}`);
         }

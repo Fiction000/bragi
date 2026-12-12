@@ -52,6 +52,7 @@ async function setupGitRepoWithBareRemote(
   await git(repoDir, ['config', 'user.name', 'Test Author']);
   await git(repoDir, ['config', 'user.email', 'test@example.com']);
   await git(repoDir, ['config', 'commit.gpgsign', 'false']);
+  await git(repoDir, ['config', 'core.autocrlf', 'false']);
 
   const target = path.join(repoDir, ...relPath.split('/'));
   await mkdir(path.dirname(target), { recursive: true });

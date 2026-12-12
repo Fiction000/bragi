@@ -169,6 +169,17 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
     } catch (e) { if (mine === turn.current) setError((e as Error).message); }
     finally { if (mine === turn.current) hold(false); }
   };
+  const tryLesson = async () => {
+    if (busyRef.current) return;
+    hold(true); setError('');
+    const url = '/api/setup/integrations';
+    try {
+      const { workspace } = await post(url, { action: 'start', lang: getLang() });
+      const sample = await post(url, { action: 'sample', lang: getLang(), workspace }).catch(() => null);
+      location.assign(sample?.url ?? '/#/setup');
+      if (!sample) location.reload();
+    } catch { setError(t('hub.invalid')); hold(false); }
+  };
   const goSample = () => { if (busyRef.current) return; if (relocate) return void openPlace(true); setSample(true); setInfo(undefined); setError(''); setStep('agent'); };
   const back = () => {
     if (busyRef.current) return;
@@ -284,6 +295,10 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
           <span className="setup-sample-text"><strong>{t('setup.sample.link')}</strong><span>{t('setup.sample.note')}</span></span>
           <span className="setup-sample-go" aria-hidden="true">→</span>
         </button>
+        {!relocate && <div className="hub-actions hub-links">
+          <a className="hub-link" href="#/setup">{t('hub.title')} →</a>
+          {!facts.missingFolder && <button type="button" className="setup-link" disabled={busy} onClick={tryLesson}>{t('hub.quick')}</button>}
+        </div>}
         <p className="setup-own">{t('setup.sample.heading')}</p>
         <div className="setup-cards setup-sources" role="radiogroup" aria-label={t('setup.sample.heading')}>
           {KINDS.map(k => { const on = picked && kind === k; return <label key={k} className={`setup-card setup-card-kind${on ? ' on' : ''}`}>

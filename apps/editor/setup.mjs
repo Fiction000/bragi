@@ -167,7 +167,7 @@ async function checkGit(root, env) {
 
 // The place half of setup, in two parts so a refusal of anything (the place, or the agent after it) leaves nothing behind:
 // `checkPlace` only reads, `preparePlace` writes into the chosen place (never the settings).
-async function checkPlace({ folder, scope: rawScope, sample, env, home }) {
+async function checkPlace({ folder, scope: rawScope, sample, env, home, allowEmpty = false }) {
   if (sample) {
     // The sample folder is only looked at here; it is created once everything else is known to work.
     const spot = await fs.stat(sampleSpot(home)).catch(() => null);
@@ -177,7 +177,7 @@ async function checkPlace({ folder, scope: rawScope, sample, env, home }) {
   const root = await resolveFolder(folder, { home });
   if (!(await writable(root))) throw fail('Bragi cannot write to that folder', 400, 'readOnly');
   if (!rawScope) return { root, scope: null, git: null };
-  const scope = await checkScope(root, rawScope);
+  const scope = await checkScope(root, rawScope, { allowEmpty });
   if (scope.kind === 'github') await checkGit(root, env);
   return { root, scope, git: scope.kind === 'github' ? { commit: true } : null };
 }
@@ -233,15 +233,34 @@ export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja
  * ready (`beforeSave` is the server's last step of that, such as listing the place), so a refusal at any point keeps the
  * settings file byte for byte. `lang` only picks the sample's language.
  */
-export async function applyLocation({ configFile, folder, scope: rawScope = null, sample: wantSample = false, lang = 'ja', env = process.env, home = os.homedir(), seed = true, beforeSave = async () => {} }) {
+export async function applyLocation({ configFile, folder, scope: rawScope = null, sample: wantSample = false, lang = 'ja', env = process.env, home = os.homedir(), seed = true, beforeSave = async () => {}, initial = false, switchingChannel = false }) {
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
-  const checked = await checkPlace({ folder, scope: rawScope, sample: wantSample, env, home });
+  const checked = await checkPlace({ folder, scope: rawScope, sample: wantSample, env, home, allowEmpty: initial || switchingChannel });
   const placed = await preparePlace(checked, { sample: wantSample, lang, env, home, seed });
   await beforeSave(placed);
   // Read strictly: a settings file that cannot be read is refused, never replaced by one without the agent and the rest.
-  const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
+  const saved = await readSaved(configFile).catch(error => {
+    if (initial && error.code === 'ENOENT') return {};
+    throw error;
+  });
   const kept = Object.fromEntries(Object.entries(saved).filter(([key]) => !LOCATION.includes(key)));
   const settings = { ...kept, ...placeSettings(placed) };
+  if (initial) {
+    settings.lang = lang === 'en' ? 'en' : 'ja';
+    await fs.mkdir(path.dirname(configFile), { recursive: true });
+  }
+  const channels = Array.isArray(saved.writingChannels) ? saved.writingChannels : [];
+  const channel = channels.find(c => c?.root === placed.root);
+  if (channel) {
+    settings.writingChannels = channels.map(c => c.root === saved.vault
+      ? { ...c, scope: saved.scope ?? null, commit: Boolean(saved.git?.commit) } : c);
+    settings.ledger = channel.ledger;
+    if (channel.commit) settings.git = { commit: true };
+    else delete settings.git;
+    placed.git = settings.git ?? null;
+  }
+  // Relative copy repositories belong to the place that registered them.
+  if (saved.vault && saved.copySources && channels.length) settings.copySources = saved.copySources.map(c => ({ ...c, repo: path.resolve(saved.vault, c.repo) }));
   settings.recentWorkspaces = rememberWorkspace(saved, settings);
   await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');
   return { root: placed.root, sample: placed.sample, settings, scope: placed.scope, git: placed.git };
@@ -254,7 +273,11 @@ export async function applyScope({ configFile, root, scope: rawScope, env = proc
   if (scope.kind === 'github') await checkGit(root, env);
   const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
   const { git: _old, ...rest } = saved;
-  const next = { ...rest, scope, ...(scope.kind === 'github' ? { git: { commit: true } } : {}) };
+  const registered = Array.isArray(saved.writingChannels) && saved.writingChannels.some(c => c.root === root);
+  const next = { ...rest, scope, ...(registered ? { git: { commit: Boolean(saved.git?.commit) } } : scope.kind === 'github' ? { git: { commit: true } } : {}) };
+  if (Array.isArray(saved.writingChannels)) {
+    next.writingChannels = saved.writingChannels.map(c => c.root === root ? { ...c, scope, commit: Boolean(next.git?.commit) } : c);
+  }
   next.recentWorkspaces = rememberWorkspace(saved, next);
   await atomicWrite(configFile, JSON.stringify(next, null, 2) + '\n');
   if (scope.kind === 'github') await excludeBragi(root, { env });

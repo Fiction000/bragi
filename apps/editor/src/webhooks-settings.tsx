@@ -42,14 +42,14 @@ export function HttpMcpSection() {
   </div>;
 }
 
-export function WebhooksSection({ Row, canRegister = true }: { Row: (p: { id: string; title: string; children: React.ReactNode }) => React.ReactElement; canRegister?: boolean }) {
+export function WebhooksSection({ Row, canRegister = true, finishWorkspace }: { finishWorkspace?: string; Row: (p: { id: string; title: string; children: React.ReactNode }) => React.ReactElement; canRegister?: boolean }) {
   const [data, setData] = useState<Webhooks | null>(null);
   const [absent, setAbsent] = useState(false);
   const [busy, setBusy] = useState(false);
   // Set before the first await: a second click in the same moment (before `busy` renders) sends nothing.
   const sending = useRef(false);
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
-  const [form, setForm] = useState({ name: 'orca', url: '', signingSecret: '', allowHttpsHost: false, eventTypes: ['review.requested'] as string[] });
+  const [form, setForm] = useState({ name: finishWorkspace ? 'bragi-finish' : 'orca', url: '', signingSecret: '', allowHttpsHost: false, eventTypes: [finishWorkspace ? 'doc.finalized' : 'review.requested'] as string[] });
   useEffect(() => {
     let live = true;
     fetch('/api/webhooks').then(async r => { if (!live) return; if (r.status === 404) setAbsent(true); else if (r.ok) { const answer = await r.json(); if (live) setData(answer); } }).catch(() => {});
@@ -60,21 +60,34 @@ export function WebhooksSection({ Row, canRegister = true }: { Row: (p: { id: st
     if (sending.current) return false;
     sending.current = true; setBusy(true); setSaid(null);
     try {
-      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(finishWorkspace ? { ...body as object, finishWorkspace } : body) });
       const answer = await r.json().catch(() => ({}));
-      if (!r.ok) { setSaid({ ok: false, text: typeof answer.error === 'string' ? answer.error : String(r.status) }); return false; }
+      if (!r.ok) { setSaid({ ok: false, text: finishWorkspace ? t('hub.webhook') : typeof answer.error === 'string' ? answer.error : String(r.status) }); return false; }
       setData({ endpoints: answer.endpoints, outbox: answer.outbox });
       if (done) setSaid({ ok: true, text: done(answer) });
       return true;
     } catch (e) { setSaid({ ok: false, text: (e as Error).message }); return false; }
     finally { sending.current = false; setBusy(false); }
   };
+  const testFinish = async (id: string) => {
+    if (sending.current) return;
+    sending.current = true; setBusy(true); setSaid(null);
+    try {
+      const r = await fetch('/api/setup/integrations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'testWebhook', id, workspace: finishWorkspace }) });
+      setSaid({ ok: r.ok, text: t(r.ok ? 'hub.checked' : 'hub.webhook') });
+    } catch { setSaid({ ok: false, text: t('hub.webhook') }); }
+    finally { sending.current = false; setBusy(false); }
+  };
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const { url, signingSecret, ...rest } = form;
+    if (finishWorkspace) {
+      const existing = data.endpoints.find(e => e.name === rest.name.trim());
+      if (existing) { setSaid({ ok: false, text: t('hub.duplicate') }); return; }
+    }
     // Only what was sent is cleared: a URL or secret typed again while saving stays in its field.
     if (await send('/api/webhooks', { ...rest, ...(url ? { url } : {}), ...(signingSecret ? { signingSecret } : {}) }, () => t('settings.webhooks.saved'))) {
-      setForm(f => ({ ...f, url: f.url === url ? '' : f.url, signingSecret: f.signingSecret === signingSecret ? '' : f.signingSecret }));
+      setForm(f => ({ ...f, ...(finishWorkspace && { name: '' }), url: f.url === url ? '' : f.url, signingSecret: f.signingSecret === signingSecret ? '' : f.signingSecret }));
     }
   };
   const toggleEvent = (event: string) => setForm(f => ({ ...f, eventTypes: f.eventTypes.includes(event) ? f.eventTypes.filter(x => x !== event) : [...f.eventTypes, event] }));
@@ -90,7 +103,9 @@ export function WebhooksSection({ Row, canRegister = true }: { Row: (p: { id: st
             <span className="settings-sub settings-webhook-meta"><span data-testid="webhook-url-mask">{e.has_url ? MASK : '—'}</span><span>{t(e.enabled ? 'settings.webhooks.on' : 'settings.webhooks.off')}</span>{e.has_signing_secret && <span>{t('settings.webhooks.signed')}</span>}{e.allowed_host && <span>{t('settings.webhooks.host', { host: e.allowed_host })}</span>}</span>
             <span className="settings-sub settings-webhook-meta">{e.event_types.map(ev => <span key={ev}>{t(`settings.webhooks.event.${ev}` as MessageKey)}</span>)}</span>
           </span>
-          <span className="settings-client-actions"><button type="button" className="btn-quiet" disabled={busy} onClick={() => void send(`/api/webhooks/${e.endpoint_id}/toggle`, { enabled: !e.enabled })}>{t(e.enabled ? 'settings.webhooks.turnOff' : 'settings.webhooks.turnOn')}</button></span>
+          <span className="settings-client-actions">
+            {finishWorkspace && e.enabled && e.event_types.includes('doc.finalized') && <button type="button" className="btn-secondary" disabled={busy} onClick={() => void testFinish(e.endpoint_id)}>{t('hub.testWebhook')}</button>}
+            <button type="button" className="btn-quiet" disabled={busy} onClick={() => void send(`/api/webhooks/${e.endpoint_id}/toggle`, { enabled: !e.enabled })}>{t(e.enabled ? 'settings.webhooks.turnOff' : 'settings.webhooks.turnOn')}</button></span>
         </div>
       </li>)}</ul>}
     {(waiting > 0 || data.outbox.dead > 0) && <div className="settings-mcp-prompt-actions" data-testid="webhook-outbox">
@@ -99,14 +114,14 @@ export function WebhooksSection({ Row, canRegister = true }: { Row: (p: { id: st
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => void send('/api/webhooks/replay', { allDead: true }, a => t('settings.webhooks.replayed', { n: a.replayed ?? 0 }))}>{t('settings.webhooks.replay')}</button></>}
     </div>}
     {canRegister && <form className="settings-mcp-prompt settings-webhook-form" onSubmit={e => void save(e)} data-testid="webhook-form" autoComplete="off">
-      <p className="settings-mcp-prompt-title">{t('settings.webhooks.form')}</p>
+      <p className="settings-mcp-prompt-title">{t(finishWorkspace ? 'hub.newHook' : 'settings.webhooks.form')}</p>
       <label className="settings-field"><span>{t('settings.webhooks.name')}</span><input name="name" value={form.name} maxLength={64} required onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></label>
-      <label className="settings-field"><span>{t('settings.webhooks.url')}</span><input name="url" type="password" autoComplete="off" spellCheck={false} value={form.url} placeholder={known ? t('settings.webhooks.urlKeep') : 'http://127.0.0.1:…'} required={!known} onChange={e => setForm(f => ({ ...f, url: e.target.value }))} /></label>
+      <label className="settings-field"><span>{t('settings.webhooks.url')}</span><input name="url" type="password" autoComplete="off" spellCheck={false} value={form.url} placeholder={!finishWorkspace && known ? t('settings.webhooks.urlKeep') : 'http://127.0.0.1:…'} required={Boolean(finishWorkspace) || !known} onChange={e => setForm(f => ({ ...f, url: e.target.value }))} /></label>
       <label className="settings-field"><span>{t('settings.webhooks.secret')}</span><input name="signingSecret" type="password" autoComplete="off" spellCheck={false} value={form.signingSecret} onChange={e => setForm(f => ({ ...f, signingSecret: e.target.value }))} /></label>
       <label className="settings-check"><input type="checkbox" name="allowHttpsHost" checked={form.allowHttpsHost} onChange={e => setForm(f => ({ ...f, allowHttpsHost: e.target.checked }))} /><span>{t('settings.webhooks.allowHost')}</span></label>
-      <fieldset className="settings-events"><legend>{t('settings.webhooks.events')}</legend>
+      {!finishWorkspace && <fieldset className="settings-events"><legend>{t('settings.webhooks.events')}</legend>
         {EVENTS.map(ev => <label key={ev} className="settings-check"><input type="checkbox" checked={form.eventTypes.includes(ev)} onChange={() => toggleEvent(ev)} /><span>{t(`settings.webhooks.event.${ev}` as MessageKey)}</span></label>)}
-      </fieldset>
+      </fieldset>}
       <div className="settings-mcp-prompt-actions"><button type="submit" className="btn-secondary" disabled={busy || form.eventTypes.length === 0}>{t('settings.webhooks.save')}</button></div>
     </form>}
     {said && <p className={said.ok ? 'settings-note' : 'settings-problem'} role={said.ok ? 'status' : 'alert'} data-testid="webhook-said">{said.text}</p>}

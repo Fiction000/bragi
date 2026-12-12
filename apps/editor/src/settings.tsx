@@ -71,6 +71,7 @@ function Workspace({ scan, onRescope, onRelocate }: { scan: Scan; onRescope?: (s
       </div>
       <div className="settings-actions">
         {onRescope && kind && <button type="button" className="btn-secondary" onClick={() => onRescope({ kind, folders: raw, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}) })}>{t('dash.scope.change')}</button>}
+        {onRelocate && <a className="btn-secondary" href="#/setup">{t('hub.title')}</a>}
         {onRelocate && <button type="button" className="btn-secondary" onClick={onRelocate}>{t('settings.where.open')}</button>}
         {reveal && <button type="button" className="btn-quiet" onClick={() => { setFailed(false); void reveal().then(ok => setFailed(!ok), () => setFailed(true)); }}>{t('settings.reveal')}</button>}
       </div>

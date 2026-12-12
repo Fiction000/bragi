@@ -1,3 +1,4 @@
+import { agents, channelList, changeChannel, lessons, lessonAgent } from './onboarding.mjs';
 import http from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, promises as fs, renameSync, writeFileSync } from 'node:fs';
@@ -7,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { createAccessVerifier } from './access.mjs';
 import { handleCopyApi } from './copy-api.mjs';
-import { createFinishedEvent, createOutboxWorker, createSecretResolver, describeWebhooks, ensureLegacyEnvEndpoint, importLegacyOutboxes, listPendingOutboxes, saveWebhookEndpoint, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
+import { checkFinishWebhook, createFinishedEvent, createOutboxWorker, createSecretResolver, describeWebhooks, ensureLegacyEnvEndpoint, importLegacyOutboxes, listPendingOutboxes, saveWebhookEndpoint, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
 import { handleReviewApi, hasActiveReviews, reviewSections } from './review.mjs';
 import { handleEditsApi, hasActiveEdits } from './edits.mjs';
 import { handleAskApi, hasActiveAsks } from './ask.mjs';
@@ -781,7 +782,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     return response(res, 200, { decisions: brief.items ?? [], ...(reviewOptions.examples() && { examples: brief.examples ?? [], draft: reviewOptions.slug }) });
   }
   if (match[2] === 'judgments') {
-    const jo = reviewOptions.judgments;
+    const exercise = !reviewOptions.judgments && reviewOptions.exercise && lessonAgent((await readSource(target)).body, '');
+    const jo = exercise ? { ...reviewOptions.exercise, agent: exercise } : reviewOptions.judgments;
     if (!jo) return req.method === 'GET' ? response(res, 200, { status: 'off' }) : response(res, 404, { error: 'Judgments are off' });
     if (req.method !== 'GET' && req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
     if (req.method === 'POST') await readBody(req);
@@ -790,7 +792,9 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
     if (saved && saved.status !== 'failed') return response(res, 409, { status: saved.status });
     const draft = await currentDraft(runDir, target);
     if (!draft.finished) return response(res, 409, { error: 'Not finished' });
-    const started = await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown: (await readSource(target)).body, finalMarkdown: draft.state.markdown, notes: draft.state.notes, unlessDone: true });
+    const sourceMarkdown = (await readSource(target)).body;
+    const local = reviewOptions.exercise && lessonAgent(sourceMarkdown, draft.state.markdown);
+    const started = await startDistill({ ...jo, ...(local && { agent: local }), runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes, unlessDone: true });
     return response(res, started === 'started' ? 202 : 409, { status: started === 'started' ? 'working' : started });
   }
   if (req.method === 'POST' && match[2] === 'finish') {
@@ -826,7 +830,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
         // What could be sent, read from this disk. Finishing never sends anything.
         if (reviewOptions.github) Object.assign(writeBackResult.git, await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }));
       }
-      const jo = reviewOptions.judgments;
+      const exercise = reviewOptions.exercise && lessonAgent(sourceMarkdown, draft.state.markdown);
+      const jo = exercise ? { ...reviewOptions.exercise, agent: exercise } : reviewOptions.judgments;
       // The finish is already saved; distilling is extra and must never turn it into an error.
       if (jo) await startDistill({ ...jo, runDir, target, draft: reviewOptions.slug, sourceMarkdown, finalMarkdown: draft.state.markdown, notes: draft.state.notes }).catch(error => console.error('judgments: could not start', error));
       // With the sidecar store the finish is a doc.finalized row of the outbox v2 (BRAGI_WEBHOOK_URL is its legacy_v1
@@ -1014,7 +1019,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   // distill: undefined -> the chosen agent, read at each finish so a change in Settings applies at once; null -> none.
   const distiller = () => (distill === undefined ? resolveDistill(setup?.env ?? process.env) : distill);
-  const judgmentsOptions = (agent = draftsRoot && ledgerDir ? distiller() : null) => (agent ? { draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), agent, activity: activityLog } : null);
+  const judgmentContext = () => ({ draftsRoot, ledgerDir, proposalsDir: judgmentsProposalsDir(ledgerDir, proposalsDir), activity: activityLog });
+  const judgmentsOptions = (agent = draftsRoot && ledgerDir ? distiller() : null) => agent ? { ...judgmentContext(), agent } : null;
   if (webhookUrl) webhookUrl = validateWebhookUrl(webhookUrl);
   const webhookEnabled = Boolean(webhookUrl && typeof webhookSecret === 'string' && webhookSecret.trim());
   const runDir = runPath ? await fs.realpath(path.resolve(runPath)) : null;
@@ -1032,7 +1038,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const serverEnv = setup?.env ?? process.env;
   const resolveCopySources = () => {
     if (Array.isArray(copySources)) return copySources;
-    try { return loadSettings(serverEnv).copySources ?? []; } catch { return []; }
+    try { return loadSettings(setup?.configFile ? { ...serverEnv, BRAGI_CONFIG: setup.configFile } : serverEnv).copySources ?? []; } catch { return []; }
   };
   const effectiveStoreDir = storeDir === null || storeDir === false
     ? null
@@ -1136,6 +1142,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     examples: () => Boolean(dashboard && ledgerDir),
     frontmatterSchema: () => frontmatterSchema(runDir),
     judgments: judgmentsOptions(),
+    exercise: setup && plainRoot && ledgerDir ? judgmentContext() : null,
     proposalOptions: draftsRoot && ledgerDir ? { draftsRoot, ledgerDir, proposalsDir: proposalsDir ?? undefined, taskNotesDir: notesDir, draftsIndex, prRepos, github: gh } : null,
   });
   const keyed = new Map();
@@ -1231,7 +1238,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     void closeStoreBridges();
     plainRoot = done.root; scope = done.scope; git = done.git;
     draftsRoot = path.join(done.root, done.settings.drafts);
-    ledgerDir = path.join(done.root, done.settings.ledger);
+    ledgerDir = path.resolve(done.root, done.settings.ledger);
     proposalsDir = path.join(done.root, done.settings.proposals);
     keyed.clear();
     missingFolder = null;
@@ -1280,6 +1287,64 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       // First launch (desktop): until a folder is chosen, the setup API is the only one that answers.
       // The range screens read the folder (inspect, preview) and, once set up, change the range or open another place; none of
       // them writes outside the settings and the place being opened.
+      if (rawPath === '/api/setup/integrations') {
+        if (!setup || isPublic || (dashboard && !plainRoot)) return response(res, 404, { error: 'Not found' });
+        if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+        const body = await readBody(req);
+        const home = setup.home ?? os.homedir(), configFile = setup.configFile;
+        const options = { configFile, home, env: serverEnv };
+        const prepare = placed => prepareRoot(placed.root, placed.scope);
+        return await serializeScope(async () => {
+          try {
+            if (body?.action === 'start') {
+              if (dashboard || settingUp) return response(res, 409, { code: 'changed' });
+              settingUp = true;
+              try {
+                const folder = body.folder || path.join(home, 'Documents', 'Bragi');
+                if (!body.folder) await fs.mkdir(folder, { recursive: true });
+                const range = body.folder ? null : { kind: 'folder', folders: [''] };
+                const done = await applyLocation({ ...options, folder, scope: range, seed: false, initial: true, lang: body.lang, beforeSave: prepare });
+                dashboard = true;
+                await moveTo(done);
+                settingsReset = false;
+                activityLog?.record('setup_done', { kind: 'folder', sample: false });
+                return response(res, 200, { ok: true, workspace: workspaceTag() });
+              } finally { settingUp = false; }
+            }
+            if (!plainRoot || !ledgerDir) return response(res, 409, { code: 'changed' });
+            const context = { ...options, root: plainRoot, ledger: ledgerDir };
+            if (body?.action === 'list') return response(res, 200, { ...(await channelList(context)), workspace: workspaceTag() });
+            if (body?.workspace !== workspaceTag()) return response(res, 409, { code: 'changed' });
+            if (['agents', 'connect', 'doctor'].includes(body.action)) {
+              const launch = mcpLaunch({ configFile, here: root, env: serverEnv });
+              return response(res, 200, await agents({ ...options, configPath: configFile, launch, editorUrl: 'http://127.0.0.1:' + actualPort }, body.action, body.client));
+            }
+            if (body.action === 'sample') {
+              const lesson = lessons[body.lang === 'en' ? 'en' : 'ja'];
+              const index = await runIndexForCurrent();
+              const created = await createDraft(plainRoot, { title: lesson.title }, scope, { lazy: Boolean(index), sampleBody: lesson.body });
+              keyed.clear();
+              index?.moved();
+              return response(res, 201, { url: created.url });
+            }
+            if (body.action === 'testWebhook') {
+              const store = (await bridgeForCurrent())?.store();
+              if (!store) return response(res, 404, { code: 'webhook' });
+              await checkFinishWebhook(store, resolver, body.id);
+            } else {
+              const result = await changeChannel(context, body);
+              if (body.action === 'return') git = result;
+              if (body.action === 'open') {
+                const done = await applyLocation({ ...options, folder: result.root, scope: result.scope, seed: false, switchingChannel: true, beforeSave: prepare });
+                await moveTo(done);
+              }
+            }
+            return response(res, 200, { ok: true });
+          } catch (error) {
+            return response(res, error.status ?? 400, { code: error.status ? error.code : 'invalid' });
+          }
+        });
+      }
       if (rawPath.startsWith('/api/setup/')) {
         if (!setup) return response(res, 404, { error: 'Not found' });
         const known = { '/api/setup/inspect': 'GET', '/api/setup/preview': 'POST', '/api/setup/scope': 'POST', '/api/setup/location': 'POST' };
@@ -1333,7 +1398,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           plainRoot = done.root;
           scope = done.scope; git = done.git;
           draftsRoot = path.join(done.root, done.settings.drafts);
-          ledgerDir = path.join(done.root, done.settings.ledger);
+          ledgerDir = path.resolve(done.root, done.settings.ledger);
           proposalsDir = path.join(done.root, done.settings.proposals);
           await prepareRoot(plainRoot, scope);
           dashboard = true;
@@ -1429,6 +1494,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!(rawPath === '/api/webhooks' ? ['GET', 'POST'] : ['POST']).includes(req.method)) return response(res, 405, { error: 'Method not allowed' });
         if (req.method === 'GET') return response(res, 200, await describeWebhooks(store, resolver));
         const body = await readBody(req);
+        if (body?.finishWorkspace !== undefined && body.finishWorkspace !== workspaceTag()) return response(res, 409, { code: 'changed' });
         try {
           if (toggle) {
             if (typeof body?.enabled !== 'boolean') return response(res, 400, { error: 'Expected { enabled }' });

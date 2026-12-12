@@ -561,3 +561,139 @@ test('copy_edit_events: records ue_* events and streams with cursor, catalog, ki
   const plan = (store.db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM state.copy_edit_events WHERE catalog_id = ? AND seq > 0 ORDER BY seq`).all(CAT_1) as { detail: string }[]).map(r => r.detail).join(' | ');
   assert.match(plan, /USING INDEX copy_edits_by_catalog\b/);
 });
+
+test('queryCopyEntriesIndex: composite cursor (ord, entry_id) never drops entries that share the same ord across pages', async t => {
+  const store = await freshStore(t);
+  upsertCopyCatalogIndex(store, {
+    catalog_id: CAT_1,
+    source_key: 'sample-app',
+    adapter: 'json',
+    file_rel: 'locales/ja.json',
+    content_hash: HASH_A,
+    entry_count: 3,
+    meta_json: '{}',
+    indexed_at: NOW,
+  });
+  replaceCopyEntriesIndex(store, CAT_1, [
+    { entry_id: ENTRY_1, ord: 5, path_json: '["a"]', label: 'a', entry_hash: sha256Hex('a'), byte_start: 0, byte_end: 5, line_start: 1, locales_json: '{}', placeholders_json: '[]', meta_json: '{}', search_text: 'a' },
+    { entry_id: ENTRY_2, ord: 5, path_json: '["b"]', label: 'b', entry_hash: sha256Hex('b'), byte_start: 6, byte_end: 10, line_start: 2, locales_json: '{}', placeholders_json: '[]', meta_json: '{}', search_text: 'b' },
+    { entry_id: ENTRY_3, ord: 5, path_json: '["c"]', label: 'c', entry_hash: sha256Hex('c'), byte_start: 11, byte_end: 15, line_start: 3, locales_json: '{}', placeholders_json: '[]', meta_json: '{}', search_text: 'c' },
+  ]);
+
+  const p1 = queryCopyEntriesIndex(store, { catalog_id: CAT_1, limit: 2 });
+  assert.deepEqual(p1.entries.map(e => e.entry_id), [ENTRY_1, ENTRY_2]);
+  assert.ok(p1.next_cursor);
+  const p2 = queryCopyEntriesIndex(store, { catalog_id: CAT_1, limit: 2, cursor: p1.next_cursor });
+  assert.deepEqual(p2.entries.map(e => e.entry_id), [ENTRY_3]);
+  assert.equal(p2.next_cursor, null);
+});
+
+test('replaceCopyEntriesIndex: stores the same NFKC-normalized search_text in copy_entries_fts and copy_entries_index', async t => {
+  const store = await freshStore(t);
+  upsertCopyCatalogIndex(store, {
+    catalog_id: CAT_1,
+    source_key: 'sample-app',
+    adapter: 'xcstrings',
+    file_rel: 'App/Localizable.xcstrings',
+    content_hash: HASH_A,
+    entry_count: 1,
+    meta_json: '{}',
+    indexed_at: NOW,
+  });
+  replaceCopyEntriesIndex(store, CAT_1, [
+    {
+      entry_id: ENTRY_1, ord: 0, path_json: '["strings","guide"]', label: 'guide',
+      entry_hash: sha256Hex('g'), byte_start: 0, byte_end: 10, line_start: 1,
+      locales_json: '{}', placeholders_json: '[]', meta_json: '{}',
+      search_text: 'ｶﾞｲﾄﾞ画面 ＬＯＧＳ',
+    },
+  ]);
+
+  const ftsKana = store.db.prepare(`SELECT m.entry_id FROM copy_entries_fts f JOIN copy_entries_rowmap m ON m.fts_rowid = f.rowid WHERE copy_entries_fts MATCH '"ガイド"'`).all() as { entry_id: string }[];
+  const ftsAscii = store.db.prepare(`SELECT m.entry_id FROM copy_entries_fts f JOIN copy_entries_rowmap m ON m.fts_rowid = f.rowid WHERE copy_entries_fts MATCH '"logs"'`).all() as { entry_id: string }[];
+  assert.deepEqual(ftsKana.map(r => r.entry_id), [ENTRY_1]);
+  assert.deepEqual(ftsAscii.map(r => r.entry_id), [ENTRY_1]);
+});
+
+test('submitCopySnapshot rejects mismatched catalog_hash and upsertCopyShot rejects unsafe repo rel_path', async t => {
+  const store = await freshStore(t);
+  const payload = JSON.stringify({ schema: 'bragi.copy-catalog/1', entries: [] });
+
+  assert.throws(
+    () => submitCopySnapshot(store, {
+      catalog_id: CAT_1,
+      source_key: 'example-site',
+      repo_sha: 'abc1234',
+      catalog_json: payload,
+      catalog_hash: sha256Hex('different-payload'),
+      submitted_by: 'agent-a',
+      idempotency_key: 'bad-hash',
+    }),
+    (e: unknown) => e instanceof BragiToolError && e.code === 'SCHEMA_INVALID',
+  );
+
+  // Matching explicit catalog_hash succeeds
+  const ok = submitCopySnapshot(store, {
+    catalog_id: CAT_1,
+    source_key: 'example-site',
+    repo_sha: 'abc1234',
+    catalog_json: payload,
+    catalog_hash: sha256Hex(payload),
+    submitted_by: 'agent-a',
+    idempotency_key: 'good-hash',
+  });
+  assert.equal(ok.created, true);
+
+  for (const badPath of ['/etc/passwd', '../escape.png', 'docs/../secret.png', 'docs\\shot.png', 'docs/a\0b.png', './shot.png', '', null] as Array<string | null>) {
+    assert.throws(
+      () => upsertCopyShot(store, {
+        shot_id: SHOT_1,
+        catalog_id: CAT_1,
+        origin: 'repo',
+        rel_path: badPath,
+        mime: 'image/png',
+        byte_size: 100,
+        sha256: HASH_A,
+      }),
+      (e: unknown) => e instanceof BragiToolError && e.code === 'SCHEMA_INVALID',
+      `expected SCHEMA_INVALID for rel_path=${JSON.stringify(badPath)}`,
+    );
+  }
+});
+
+test('getOrCreateDraftChangeSet: recovers from copy_one_draft UNIQUE race by returning the winning draft', async t => {
+  const store = await freshStore(t);
+  const winningId = generateUlid('cx_');
+  const origPrepare = store.db.prepare.bind(store.db);
+  let raced = false;
+
+  const racingStore = Object.create(store, {
+    db: {
+      value: new Proxy(store.db, {
+        get(target, key) {
+          if (key === 'prepare') return (sql: string) => {
+            if (!raced && sql.includes('INSERT INTO state.copy_change_sets')) {
+              raced = true;
+              // Simulate a competing draft winning the unique index right before our INSERT runs
+              origPrepare(`INSERT INTO state.copy_change_sets (change_set_id, catalog_id, adapter, base_kind, base_ref, status, created_at)
+                VALUES (?, ?, 'xcstrings', 'file', ?, 'draft', ?)`).run(winningId, CAT_1, HASH_A, NOW);
+            }
+            return origPrepare(sql);
+          };
+          const value = Reflect.get(target, key) as unknown;
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      }),
+    },
+  }) as Store;
+
+  const result = getOrCreateDraftChangeSet(racingStore, {
+    catalog_id: CAT_1,
+    adapter: 'xcstrings',
+    base_kind: 'file',
+    base_ref: HASH_B,
+  });
+  assert.equal(raced, true);
+  assert.equal(result.created, false);
+  assert.equal(result.change_set.change_set_id, winningId);
+});

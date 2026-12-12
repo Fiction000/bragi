@@ -1,4 +1,5 @@
-import { existsSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, constants, existsSync, linkSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from './sqlite.ts';
 import { INDEX_DDL, INDEX_SCHEMA_VERSION, STATE_MIGRATIONS, STATE_SCHEMA_VERSION } from './schema.ts';
@@ -113,7 +114,16 @@ export function stateVersion(db: DatabaseSync, workspaceKey: string): number {
 
 export interface MigrateStateOptions {
   now?: () => Date;
+  /** Max ms to wait for another process's migration lock before failing with STORE_BUSY. Default 10000. */
+  lockTimeoutMs?: number;
+  /** Age in ms after which an abandoned migration lock file may be reclaimed. Default 60000. */
+  staleLockMs?: number;
 }
+
+const DEFAULT_LOCK_TIMEOUT_MS = 10_000;
+const DEFAULT_STALE_LOCK_MS = 60_000;
+const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+const sleepSync = (ms: number) => { Atomics.wait(SLEEP_BUF, 0, 0, ms); };
 
 function mainDatabaseFile(db: DatabaseSync): string | null {
   const rows = db.prepare('PRAGMA database_list').all() as Array<{ name: string; file: string }>;
@@ -121,41 +131,92 @@ function mainDatabaseFile(db: DatabaseSync): string | null {
   return file.length > 0 ? file : null;
 }
 
-function nextBackupPath(dir: string, oldVersion: number, now: Date): string {
-  const ts = now.toISOString().replace(/[:.]/g, '-');
-  const base = path.join(dir, `state.v${oldVersion}-${ts}.sqlite`);
-  if (!existsSync(base)) return base;
-  for (let i = 1; ; i++) {
-    const candidate = path.join(dir, `state.v${oldVersion}-${ts}-${i}.sqlite`);
-    if (!existsSync(candidate)) return candidate;
+function isPidDead(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === 'ESRCH';
   }
 }
 
-/** Takes a standalone VACUUM INTO backup in the same directory before migrating an existing state file. */
-function backupBeforeForwardMigration(db: DatabaseSync, oldVersion: number, options?: MigrateStateOptions): string | null {
-  const file = mainDatabaseFile(db);
-  if (!file || !existsSync(file)) return null;
-  const target = nextBackupPath(path.dirname(file), oldVersion, options?.now?.() ?? new Date());
+function tryReclaimStaleLock(lockPath: string, staleLockMs: number): boolean {
+  let st;
+  try { st = statSync(lockPath); } catch { return false; }
+  let deadPid = false;
   try {
-    db.prepare('VACUUM INTO ?').run(target);
-  } catch (error) {
-    for (const f of [target, `${target}-wal`, `${target}-shm`, `${target}-journal`]) rmSync(f, { force: true });
-    throw error;
+    const parsed = JSON.parse(readFileSync(lockPath, 'utf8')) as { pid?: unknown };
+    if (typeof parsed?.pid === 'number') deadPid = isPidDead(parsed.pid);
+  } catch { /* unreadable or partial lock; fall back to mtime age */ }
+  if (!deadPid && Date.now() - st.mtimeMs < staleLockMs) return false;
+  try { unlinkSync(lockPath); return true; } catch { return false; }
+}
+
+function withMigrationLock<T>(file: string, work: () => T, options?: MigrateStateOptions): T {
+  const lockPath = `${file}.migrate.lock`;
+  const timeoutMs = options?.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
+  const staleLockMs = options?.staleLockMs ?? DEFAULT_STALE_LOCK_MS;
+  const deadline = Date.now() + timeoutMs;
+  let acquired = false;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const fd = openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+      try {
+        writeSync(fd, JSON.stringify({ pid: process.pid, createdAt: Date.now() }));
+      } finally {
+        closeSync(fd);
+      }
+      acquired = true;
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+      if (tryReclaimStaleLock(lockPath, staleLockMs)) continue;
+      if (Date.now() >= deadline) {
+        throw new StoreError('STORE_BUSY', `${path.basename(file)} migration lock is held by another connection; nothing was changed`, { cause: error });
+      }
+      sleepSync(Math.min(5 + attempt * 5, 25));
+    }
   }
-  return target;
+  try {
+    return work();
+  } finally {
+    if (acquired) rmSync(lockPath, { force: true });
+  }
+}
+
+function backupCandidatePath(dir: string, stem: string, oldVersion: number, ts: string, suffix: number): string {
+  return path.join(dir, suffix === 0 ? `${stem}.v${oldVersion}-${ts}.sqlite` : `${stem}.v${oldVersion}-${ts}-${suffix}.sqlite`);
 }
 
 /**
- * Brings state.sqlite up to STATE_SCHEMA_VERSION in one write transaction. Before a forward migration of an existing
- * file (v >= 1), writes one VACUUM INTO backup beside it; if that fails, the migration does not run. The version is
- * re-read inside the write lock, so two processes racing migrate at most once.
+ * Writes a standalone VACUUM INTO backup to a caller-unique temp file and publishes it via atomic linkSync
+ * (never overwriting or deleting any existing backup target). Only the temp file is removed in finally.
  */
-export function migrateState(db: DatabaseSync, workspaceKey: string, options?: MigrateStateOptions) {
-  const before = stateVersion(db, workspaceKey);
-  if (before === STATE_SCHEMA_VERSION) return;
-  if (before >= 1 && before < STATE_SCHEMA_VERSION) {
-    backupBeforeForwardMigration(db, before, options);
+export function backupBeforeForwardMigration(db: DatabaseSync, file: string, oldVersion: number, options?: MigrateStateOptions): string | null {
+  if (!file || !existsSync(file)) return null;
+  const dir = path.dirname(file);
+  const stem = path.basename(file, '.sqlite');
+  const ts = (options?.now?.() ?? new Date()).toISOString().replace(/[:.]/g, '-');
+  const tmp = path.join(dir, `.${stem}.v${oldVersion}-${process.pid}-${randomBytes(6).toString('hex')}.tmp.sqlite`);
+  try {
+    db.prepare('VACUUM INTO ?').run(tmp);
+    for (let i = 0; ; i++) {
+      const candidate = backupCandidatePath(dir, stem, oldVersion, ts, i);
+      try {
+        linkSync(tmp, candidate);
+        return candidate;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') continue;
+        throw error;
+      }
+    }
+  } finally {
+    for (const f of [tmp, `${tmp}-wal`, `${tmp}-shm`, `${tmp}-journal`]) rmSync(f, { force: true });
   }
+}
+
+function runStateMigrations(db: DatabaseSync, workspaceKey: string) {
   transaction(db, () => {
     for (let v = stateVersion(db, workspaceKey); v < STATE_SCHEMA_VERSION; v++) {
       db.exec(STATE_MIGRATIONS[v]!);
@@ -165,4 +226,31 @@ export function migrateState(db: DatabaseSync, workspaceKey: string, options?: M
       put.run('workspace_key', workspaceKey);
     }
   });
+}
+
+/**
+ * Brings state.sqlite up to STATE_SCHEMA_VERSION in one write transaction. Before a forward migration of an existing
+ * file (v >= 1), serializes across processes via a sidecar lock file, re-checks stateVersion under that lock, and
+ * writes one atomic VACUUM INTO backup beside the state file; if backup fails, the migration does not run.
+ */
+export function migrateState(db: DatabaseSync, workspaceKey: string, options?: MigrateStateOptions) {
+  const before = stateVersion(db, workspaceKey);
+  if (before === STATE_SCHEMA_VERSION) return;
+  if (before === 0) {
+    runStateMigrations(db, workspaceKey);
+    return;
+  }
+  const file = mainDatabaseFile(db);
+  if (!file || !existsSync(file)) {
+    runStateMigrations(db, workspaceKey);
+    return;
+  }
+  withMigrationLock(file, () => {
+    const current = stateVersion(db, workspaceKey);
+    if (current === STATE_SCHEMA_VERSION) return;
+    if (current >= 1 && current < STATE_SCHEMA_VERSION) {
+      backupBeforeForwardMigration(db, file, current, options);
+    }
+    runStateMigrations(db, workspaceKey);
+  }, options);
 }

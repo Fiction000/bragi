@@ -44,6 +44,33 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, c => `\\${c}`);
 const clampLimit = (limit: unknown, fallback: number, max = 500) =>
   (typeof limit === 'number' && Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), max) : fallback);
 
+function isSafeRepoRelPath(relPath: string): boolean {
+  if (relPath.length === 0 || relPath.startsWith('/') || relPath.includes('\\') || relPath.includes('\u0000') || /^[A-Za-z]:/.test(relPath)) {
+    return false;
+  }
+  return relPath.split('/').every(seg => seg.length > 0 && seg !== '.' && seg !== '..');
+}
+
+function encodeEntryCursor(ord: number, entryId: string): string {
+  return Buffer.from(JSON.stringify([ord, entryId])).toString('base64url');
+}
+
+function decodeEntryCursor(cursor: string): [number, string] {
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
+    if (Array.isArray(parsed) && parsed.length === 2 && Number.isSafeInteger(parsed[0]) && typeof parsed[1] === 'string' && parsed[1].length > 0) {
+      return [parsed[0], parsed[1]];
+    }
+  } catch { /* fall through */ }
+  throw new RangeError('cursor must be a valid copy entry page cursor');
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  const code = (error as { errcode?: unknown } | null)?.errcode;
+  if (code === 2067 || code === 1555) return true;
+  return error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
+}
+
 function runInTx<T>(store: Store, work: () => T): T {
   if (store.db.isTransaction) return work();
   let result!: T;
@@ -191,7 +218,7 @@ export function replaceCopyEntriesIndex(store: Store, catalogId: string, entries
         e.byte_start, e.byte_end, e.line_start, e.locales_json, e.placeholders_json, e.meta_json, e.flags ?? 0, normalized,
       );
       const { fts_rowid } = insertRowmap.get(e.entry_id) as { fts_rowid: number };
-      insertFts.run(fts_rowid, e.search_text);
+      insertFts.run(fts_rowid, normalized);
     }
     store.db.prepare('UPDATE copy_catalogs_index SET entry_count = ? WHERE catalog_id = ?').run(entries.length, catalogId);
     return { count: entries.length };
@@ -231,10 +258,9 @@ export function queryCopyEntriesIndex(store: Store, query: QueryCopyEntriesIndex
   const pageParams = [...baseParams];
   let offsetClause = '';
   if (query.cursor !== undefined && query.cursor !== null) {
-    const m = /^ord:(-?\d+)$/.exec(query.cursor);
-    if (!m) throw new RangeError('cursor must look like ord:<ord>');
-    pageWhere.push('e.ord > ?');
-    pageParams.push(Number(m[1]));
+    const [lastOrd, lastEntryId] = decodeEntryCursor(query.cursor);
+    pageWhere.push('(e.ord > ? OR (e.ord = ? AND e.entry_id > ?))');
+    pageParams.push(lastOrd, lastOrd, lastEntryId);
   } else if (query.offset !== undefined) {
     if (!Number.isInteger(query.offset) || query.offset < 0) throw new RangeError('offset must be a non-negative integer');
     offsetClause = ' OFFSET ?';
@@ -242,10 +268,10 @@ export function queryCopyEntriesIndex(store: Store, query: QueryCopyEntriesIndex
   }
   if (!offsetClause) pageParams.push(limit + 1);
 
-  const rows = store.db.prepare(`SELECT e.* FROM copy_entries_index e WHERE ${pageWhere.join(' AND ')} ORDER BY e.ord ASC LIMIT ?${offsetClause}`)
+  const rows = store.db.prepare(`SELECT e.* FROM copy_entries_index e WHERE ${pageWhere.join(' AND ')} ORDER BY e.ord ASC, e.entry_id ASC LIMIT ?${offsetClause}`)
     .all(...pageParams) as unknown as CopyEntryIndexRow[];
   const page = rows.slice(0, limit).map(r => ({ ...r }));
-  const next_cursor = rows.length > limit && page.length > 0 ? `ord:${page[page.length - 1]!.ord}` : null;
+  const next_cursor = rows.length > limit && page.length > 0 ? encodeEntryCursor(page[page.length - 1]!.ord, page[page.length - 1]!.entry_id) : null;
   return { entries: page, next_cursor, total };
 }
 
@@ -293,8 +319,11 @@ export function submitCopySnapshot(store: Store, input: SubmitCopySnapshotInput)
   if (Buffer.byteLength(input.catalog_json, 'utf8') > MAX_COPY_SNAPSHOT_BYTES) {
     throw new BragiToolError('TOO_LARGE', `catalog_json exceeds ${MAX_COPY_SNAPSHOT_BYTES} bytes`);
   }
-  const catalog_hash = input.catalog_hash ?? sha256Hex(input.catalog_json);
-  if (catalog_hash.length !== 64) throw invalid('catalog_hash', 'must be 64 hex characters');
+  const computedHash = sha256Hex(input.catalog_json);
+  if (input.catalog_hash !== undefined && input.catalog_hash !== computedHash) {
+    throw invalid('catalog_hash', 'does not match sha256 of catalog_json');
+  }
+  const catalog_hash = computedHash;
   const request_hash = input.request_hash ?? sha256Hex(JSON.stringify({
     catalog_id: input.catalog_id,
     source_key: input.source_key,
@@ -385,6 +414,9 @@ export function upsertCopyShot(store: Store, input: UpsertCopyShotInput): CopySh
     throw invalid('byte_size', `must be an integer between 1 and ${MAX_COPY_SHOT_BYTES}`);
   }
   if (input.sha256.length !== 64) throw invalid('sha256', 'must be 64 hex characters');
+  if (input.origin === 'repo' && (typeof input.rel_path !== 'string' || !isSafeRepoRelPath(input.rel_path))) {
+    throw invalid('rel_path', 'must be a safe repo-relative POSIX path without leading slash or traversal');
+  }
   const created_at = input.created_at ?? new Date().toISOString();
   store.db.prepare(`INSERT INTO state.copy_shots
       (shot_id, catalog_id, origin, rel_path, blob_ref, mime, byte_size, sha256, created_at)
@@ -536,10 +568,19 @@ export function getOrCreateDraftChangeSet(store: Store, input: GetOrCreateDraftC
 
     const change_set_id = generateUlid('cx_');
     const created_at = input.created_at ?? new Date().toISOString();
-    store.db.prepare(`INSERT INTO state.copy_change_sets
-        (change_set_id, catalog_id, adapter, base_kind, base_ref, base_git_sha, status, note, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?)`)
-      .run(change_set_id, input.catalog_id, input.adapter, input.base_kind, input.base_ref, input.base_git_sha ?? null, input.note ?? null, created_at);
+    try {
+      store.db.prepare(`INSERT INTO state.copy_change_sets
+          (change_set_id, catalog_id, adapter, base_kind, base_ref, base_git_sha, status, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?)`)
+        .run(change_set_id, input.catalog_id, input.adapter, input.base_kind, input.base_ref, input.base_git_sha ?? null, input.note ?? null, created_at);
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        const raced = store.db.prepare(`SELECT * FROM state.copy_change_sets WHERE catalog_id = ? AND status = 'draft'`)
+          .get(input.catalog_id) as unknown as CopyChangeSetRow | undefined;
+        if (raced) return { change_set: { ...raced }, created: false };
+      }
+      throw error;
+    }
     const created = store.db.prepare('SELECT * FROM state.copy_change_sets WHERE change_set_id = ?').get(change_set_id) as unknown as CopyChangeSetRow;
     return { change_set: { ...created }, created: true };
   });

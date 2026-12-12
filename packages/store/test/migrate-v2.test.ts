@@ -312,7 +312,7 @@ test('migrate v1→v2 (4): sequential and concurrent multi-process opens migrate
   }
 
   // Only one pre-migration backup file should have been created across all 5 opens
-  const backups = readdirSync(stateDir).filter(f => /^state\.v1-.*\.sqlite$/.test(f));
+  const backups = readdirSync(stateDir).filter(f => f.startsWith(`${KEY}.state.v1-`) && f.endsWith('.sqlite'));
   assert.equal(backups.length, 1, `expected exactly 1 backup, found: ${backups.join(', ')}`);
 });
 
@@ -352,7 +352,7 @@ test('migrate v1→v2 (6a): VACUUM INTO creates one valid v1 backup before migra
 
   // Pre-create a colliding filename for a fixed timestamp to verify suffix disambiguation
   const fixedNow = new Date('2026-12-12T12:34:56.789Z');
-  const expectedBase = 'state.v1-2026-12-12T12-34-56-789Z.sqlite';
+  const expectedBase = `${KEY}.state.v1-2026-12-12T12-34-56-789Z.sqlite`;
   const collidingPath = path.join(stateDir, expectedBase);
   writeFileSync(collidingPath, 'existing-backup-sentinel');
 
@@ -367,7 +367,7 @@ test('migrate v1→v2 (6a): VACUUM INTO creates one valid v1 backup before migra
   assert.equal(readFileSync(collidingPath, 'utf8'), 'existing-backup-sentinel');
 
   // New suffixed backup created
-  const suffixed = path.join(stateDir, 'state.v1-2026-12-12T12-34-56-789Z-1.sqlite');
+  const suffixed = path.join(stateDir, `${KEY}.state.v1-2026-12-12T12-34-56-789Z-1.sqlite`);
   assert.ok(existsSync(suffixed), `expected suffixed backup ${suffixed}`);
 
   // Backup is a valid v1 SQLite database with all pre-migration data and no v2 tables
@@ -416,8 +416,8 @@ test('migrate v1→v2 (6b): VACUUM INTO backup failure aborts migration and leav
     db.close();
   }
 
-  // No partial backup files left behind
-  assert.deepEqual(readdirSync(stateDir).filter(f => f.startsWith('state.v1-')), []);
+  // No partial backup or tmp files left behind
+  assert.deepEqual(readdirSync(stateDir).filter(f => f.includes('.v1-') || f.includes('.tmp.sqlite') || f.endsWith('.migrate.lock')), []);
 
   // Original state.sqlite is still intact at v1 with all original rows
   const verify = openRaw(stateFile);
@@ -459,7 +459,7 @@ test('migrate v1→v2 (6c): migration SQL failure rolls back transaction, leaves
   }
 
   // Backup exists and is valid v1
-  const backups = readdirSync(stateDir).filter(f => /^state\.v1-.*\.sqlite$/.test(f));
+  const backups = readdirSync(stateDir).filter(f => f.startsWith(`${KEY}.state.v1-`) && f.endsWith('.sqlite'));
   assert.equal(backups.length, 1);
 
   // Original state.sqlite is still intact at v1 without the partial table
@@ -505,4 +505,173 @@ test('index v3: rebuildIndex drops and recreates copy_* index tables cleanly and
   assert.equal((store.db.prepare('SELECT count(*) AS n FROM copy_catalogs_index').get() as { n: number }).n, 0);
   assert.equal((store.db.prepare('SELECT count(*) AS n FROM copy_entries_index').get() as { n: number }).n, 0);
   assert.equal((store.db.prepare(`SELECT value FROM schema_meta WHERE key = 'schema_version'`).get() as { value: string }).value, '3');
+});
+
+test('migrate v1→v2 (7): concurrent direct migrateState across multiple processes serializes via migration lock and creates exactly 1 backup', async () => {
+  const { stateDir, stateFile, snapshot } = await createV1StateFile();
+  const migrateUrl = pathToFileURL(path.resolve(import.meta.dirname, '../src/migrate.ts')).href;
+  const gateFile = path.join(stateDir, 'go.flag');
+  const body = `
+    import { existsSync } from 'node:fs';
+    import { loadSqlite } from ${JSON.stringify(storeUrl)};
+    import { migrateState } from ${JSON.stringify(migrateUrl)};
+    const { DatabaseSync } = loadSqlite();
+    const db = new DatabaseSync(${JSON.stringify(stateFile)});
+    db.exec('PRAGMA busy_timeout = 10000');
+    while (!existsSync(${JSON.stringify(gateFile)})) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+    migrateState(db, ${JSON.stringify(KEY)});
+    const v = db.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get().value;
+    db.close();
+    console.log(v);
+  `;
+  const children = Array.from({ length: 4 }, () => runChild(body));
+  // Let all 4 children spin up and park on the gate so they race directly on migrateState().
+  await new Promise(r => setTimeout(r, 200));
+  writeFileSync(gateFile, 'go');
+  const results = await Promise.all(children);
+  for (const r of results) assert.deepEqual([r.code, r.stdout.trim()], [0, '2'], r.stderr);
+
+  const backups = readdirSync(stateDir).filter(f => f.startsWith(`${KEY}.state.v1-`) && f.endsWith('.sqlite'));
+  assert.equal(backups.length, 1, `expected deterministically 1 backup across concurrent direct migrateState calls, got: ${backups.join(', ')}`);
+  assert.deepEqual(readdirSync(stateDir).filter(f => f.endsWith('.migrate.lock') || f.includes('.tmp.sqlite')), []);
+
+  const verify = openRaw(stateFile);
+  try {
+    for (const table of V1_TABLES) {
+      assert.deepEqual(verify.prepare(`SELECT * FROM ${table} ORDER BY 1`).all().map(r => ({ ...r })), snapshot[table]);
+    }
+  } finally {
+    verify.close();
+  }
+});
+
+test('migrate v1→v2 (7b): stale migration lock from a dead process is reclaimed and cleaned up', async () => {
+  const { stateDir, stateFile } = await createV1StateFile();
+  const lockFile = `${stateFile}.migrate.lock`;
+  // Write a stale lock owned by a non-existent PID with old timestamp
+  writeFileSync(lockFile, JSON.stringify({ pid: 999999999, createdAt: Date.now() - 120_000 }));
+
+  const db = openRaw(stateFile);
+  try {
+    migrateState(db, KEY, { staleLockMs: 1000 });
+    assert.equal((db.prepare(`SELECT value FROM schema_meta WHERE key = 'schema_version'`).get() as { value: string }).value, '2');
+  } finally {
+    db.close();
+  }
+  assert.equal(existsSync(lockFile), false, 'lock file removed after migration');
+});
+
+test('migrate v1→v2 (7c): live migration lock held past lockTimeoutMs throws STORE_BUSY without touching lock or v1 DB', async () => {
+  const { stateFile } = await createV1StateFile();
+  const lockFile = `${stateFile}.migrate.lock`;
+  const lockContent = JSON.stringify({ pid: process.pid, createdAt: Date.now() });
+  writeFileSync(lockFile, lockContent);
+
+  const db = openRaw(stateFile);
+  try {
+    assert.throws(
+      () => migrateState(db, KEY, { lockTimeoutMs: 40, staleLockMs: 60_000 }),
+      (e: unknown) => e instanceof StoreError && e.code === 'STORE_BUSY',
+    );
+    assert.equal((db.prepare(`SELECT value FROM schema_meta WHERE key = 'schema_version'`).get() as { value: string }).value, '1');
+  } finally {
+    db.close();
+  }
+  assert.equal(readFileSync(lockFile, 'utf8'), lockContent, 'live lock file must not be removed by waiter');
+});
+
+test('migrate v1→v2 (8): VACUUM INTO writes to a unique tmp and links atomically, never deleting a colliding target backup', async () => {
+  const { stateDir, stateFile, snapshot } = await createV1StateFile();
+  const fixedNow = new Date('2026-12-12T12:34:56.789Z');
+  const baseName = `${KEY}.state.v1-2026-12-12T12-34-56-789Z.sqlite`;
+  const racedName = `${KEY}.state.v1-2026-12-12T12-34-56-789Z-1.sqlite`;
+  const finalName = `${KEY}.state.v1-2026-12-12T12-34-56-789Z-2.sqlite`;
+  const basePath = path.join(stateDir, baseName);
+  const racedPath = path.join(stateDir, racedName);
+  const finalPath = path.join(stateDir, finalName);
+
+  writeFileSync(basePath, 'pre-existing-backup-must-survive');
+
+  const db = openRaw(stateFile);
+  const prepare = db.prepare.bind(db);
+  let vacuumArg = '';
+  const racingDb = new Proxy(db, {
+    get(target, key) {
+      if (key === 'prepare') return (sql: string) => {
+        if (/^VACUUM\s+INTO\b/i.test(sql)) {
+          const stmt = prepare(sql);
+          return {
+            run(arg: string) {
+              vacuumArg = arg;
+              // Simulate another process creating -1.sqlite right as VACUUM INTO executes
+              writeFileSync(racedPath, 'raced-winner-backup-must-survive');
+              return stmt.run(arg);
+            },
+          };
+        }
+        return prepare(sql);
+      };
+      const value = Reflect.get(target, key) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  }) as DatabaseSync;
+
+  try {
+    migrateState(racingDb, KEY, { now: () => fixedNow });
+  } finally {
+    db.close();
+  }
+
+  assert.notEqual(vacuumArg, basePath, 'VACUUM INTO must write to a unique temp path, not final target');
+  assert.notEqual(vacuumArg, racedPath, 'VACUUM INTO must write to a unique temp path, not raced target');
+  assert.equal(readFileSync(basePath, 'utf8'), 'pre-existing-backup-must-survive', 'pre-existing backup untouched');
+  assert.equal(readFileSync(racedPath, 'utf8'), 'raced-winner-backup-must-survive', 'raced backup must never be deleted');
+  assert.ok(existsSync(finalPath), `new backup published at ${finalPath}`);
+  assert.deepEqual(readdirSync(stateDir).filter(f => f.includes('.tmp.sqlite')), [], 'tmp file cleaned up');
+
+  const backupDb = openRaw(finalPath);
+  try {
+    assert.equal((backupDb.prepare(`SELECT value FROM schema_meta WHERE key = 'schema_version'`).get() as { value: string }).value, '1');
+    for (const table of V1_TABLES) {
+      assert.deepEqual(backupDb.prepare(`SELECT * FROM ${table} ORDER BY 1`).all().map(r => ({ ...r })), snapshot[table]);
+    }
+  } finally {
+    backupDb.close();
+  }
+});
+
+test('migrate v1→v2 (9): two workspaces sharing one stateDir produce distinct stem-prefixed backups', async () => {
+  const keyA = '1'.repeat(32);
+  const keyB = '2'.repeat(32);
+  const stateDir = path.join(await tmpdir('wle-shared-dir-'), 'state');
+  await mkdir(stateDir, { recursive: true });
+  const fixedNow = new Date('2026-12-12T12:34:56.789Z');
+
+  for (const key of [keyA, keyB]) {
+    const file = path.join(stateDir, `${key}.state.sqlite`);
+    const db = openRaw(file);
+    db.exec(STATE_MIGRATIONS[0]!);
+    const put = db.prepare('INSERT INTO schema_meta (key, value) VALUES (?, ?)');
+    put.run('schema_version', '1');
+    put.run('kind', 'state');
+    put.run('workspace_key', key);
+    migrateState(db, key, { now: () => fixedNow });
+    db.close();
+  }
+
+  const backupA = path.join(stateDir, `${keyA}.state.v1-2026-12-12T12-34-56-789Z.sqlite`);
+  const backupB = path.join(stateDir, `${keyB}.state.v1-2026-12-12T12-34-56-789Z.sqlite`);
+  assert.ok(existsSync(backupA), `missing workspace A backup ${backupA}`);
+  assert.ok(existsSync(backupB), `missing workspace B backup ${backupB}`);
+
+  for (const [backup, expectedKey] of [[backupA, keyA], [backupB, keyB]] as const) {
+    const b = openRaw(backup);
+    try {
+      assert.equal((b.prepare(`SELECT value FROM schema_meta WHERE key = 'workspace_key'`).get() as { value: string }).value, expectedKey);
+    } finally {
+      b.close();
+    }
+  }
 });

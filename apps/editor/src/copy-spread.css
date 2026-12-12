@@ -83,6 +83,23 @@
 }
 
 /* ---- Desktop full-width quiet desk ---- */
+.cs-main {
+  min-height: calc(100dvh - 60px);
+  background: var(--paper);
+}
+
+.cs-shot-fallback {
+  background: var(--paper);
+  padding: var(--space-5) var(--space-5) var(--space-3);
+}
+
+.cs-shot-fallback-note {
+  width: min(560px, 100%);
+  margin: 0 auto;
+  color: var(--ink-muted);
+  font: 400 var(--text-sm)/1.6 var(--font-sans);
+}
+
 .cs-desk {
   position: relative;
   height: calc(100dvh - 60px);
@@ -566,6 +583,10 @@
     display: block;
     min-height: calc(100dvh - 56px);
     background: var(--paper);
+  }
+
+  .cs-mobile .cs-shot-fallback {
+    padding: var(--space-4) var(--space-4) var(--space-2);
   }
 
   .cs-mobile .cs-unanchored {

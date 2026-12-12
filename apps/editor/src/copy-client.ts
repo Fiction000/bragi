@@ -2,6 +2,7 @@
 // Pure browser code with zero Node dependencies; server validation from PUT /api/copy/catalogs/:id/changes remains authoritative.
 import { t } from './i18n.ts';
 import {
+  extractShotAnchor,
   groupShotsByScreen,
   resolveVariantShot,
   type ShotVariant,
@@ -755,13 +756,11 @@ export function buildScreenBuckets(
     const meta = metaByEntry.get(entry.id) ?? null;
     const rawShotId = meta?.shot_id ?? entry.screenshot?.shot_id ?? null;
     const shotId = rawShotId && (shotSet.size === 0 || shotSet.has(rawShotId)) ? rawShotId : null;
-    const rect = extractShotRect(entry, meta, shotId);
     const sectionKey = meta?.group_id ?? entry.group ?? 'ungrouped';
 
-    const item: ScreenEntry = { entry, ordinal: index + 1, shotId, rect, meta, sectionKey };
     if (shotId) {
       const shotGroup = groupByShotId.get(shotId);
-      const bucketKey = shotGroup ? shotGroup.screenKey : shotId;
+      const bucketKey = shotGroup ? shotGroup.screenKey : `shot:${shotId}`;
       let bucket = byBucket.get(bucketKey);
       if (!bucket) {
         const variants = shotGroup
@@ -771,15 +770,23 @@ export function buildScreenBuckets(
         bucket = { shotId: defaultShot, variants, entries: [], firstIndex: index };
         byBucket.set(bucketKey, bucket);
       }
-      bucket.entries.push(item);
+      const anchor = extractShotAnchor(
+        meta?.shot_rect_json,
+        bucket.shotId,
+        entry.screenshot ?? { shot_id: shotId },
+      );
+      const rect: NormalizedRect | null = anchor
+        ? { x: anchor.rect[0], y: anchor.rect[1], w: anchor.rect[2], h: anchor.rect[3] }
+        : null;
+      bucket.entries.push({ entry, ordinal: index + 1, shotId, rect, meta, sectionKey });
     } else {
-      unscreenedEntries.push(item);
+      unscreenedEntries.push({ entry, ordinal: index + 1, shotId: null, rect: null, meta, sectionKey });
     }
   });
 
   const usedIds = new Set<string>();
   const shotIndexById = new Map(shots.map((s, i) => [s.shot_id, i]));
-  const rawScreens = [...byBucket.entries()].map(([bucketKey, { shotId, variants, entries, firstIndex }], idx) => {
+  const rawScreens = [...byBucket.entries()].map(([, { shotId, variants, entries, firstIndex }], idx) => {
     const sorted = [...entries].sort((a, b) => {
       const ay = a.rect ? a.rect.y : Number.POSITIVE_INFINITY;
       const by = b.rect ? b.rect.y : Number.POSITIVE_INFINITY;
@@ -792,14 +799,15 @@ export function buildScreenBuckets(
     const numbered = sorted.map((item, i) => ({ ...item, ordinal: i + 1 }));
     const firstNamedGroup = numbered.find(e => e.sectionKey && e.sectionKey !== 'ungrouped')?.sectionKey ?? '';
     const prefix = firstNamedGroup ? screenPrefixOf(firstNamedGroup) : '';
+    const screenName = variants[0]?.screen ?? '';
     const candidateId = prefix && prefix !== '~' && !usedIds.has(prefix)
       ? prefix
-      : (bucketKey !== '~' && !usedIds.has(bucketKey) ? bucketKey : shotId);
+      : (screenName && screenName !== '~' && !usedIds.has(screenName) ? screenName : shotId);
     usedIds.add(candidateId);
     const label = (prefix && groupLabelById.get(prefix))
       || (firstNamedGroup && groupLabelById.get(firstNamedGroup))
       || prefix
-      || (bucketKey !== shotId ? bucketKey : '')
+      || screenName
       || t('copy.screen.default', { n: idx + 1 });
     const order: number = (prefix ? groupOrderById.get(prefix) : undefined) ?? shotIndexById.get(shotId) ?? firstIndex;
     return { id: candidateId, label, shotId, shotVariants: variants, entries: numbered, groups: splitSections(numbered), order };

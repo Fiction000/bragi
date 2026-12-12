@@ -422,7 +422,7 @@ export function groupShotsByScreen(shots: readonly ShotDescriptor[]): ShotScreen
       locale: parsed?.locale ?? null,
       theme: parsed?.theme ?? null,
     };
-    const key = parsed ? parsed.screen : shot.shot_id;
+    const key = parsed ? `screen:${parsed.screen}` : `shot:${shot.shot_id}`;
     const existing = byKey.get(key);
     if (existing) {
       existing.variants.push(variant);
@@ -479,7 +479,9 @@ export function resolveShotForScreen(
 ): ShotVariant | null {
   const groups = groupShotsByScreen(shots);
   const group = groups.find(
-    g => g.screenKey === screenKeyOrShotId || g.variants.some(v => v.shot_id === screenKeyOrShotId),
+    g => g.screenKey === screenKeyOrShotId
+      || g.screenKey === `screen:${screenKeyOrShotId}`
+      || g.variants.some(v => v.shot_id === screenKeyOrShotId),
   );
   if (!group) return null;
   return resolveVariantShot(group.variants, wanted);

@@ -941,3 +941,100 @@ test('Gate R1 #3: toggling JA/EN language button does not steal focus into the p
     await app.close();
   }
 });
+
+test('Gate R2 #1: screenshot load failure (404) falls back to editable single-column manuscript with `/` search focus, persistence, mobile layout, and variant recovery', async ({ browser }) => {
+  const app = await startSpreadFixture(browser);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+
+  const waitForPut = () =>
+    page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 200);
+
+  const replaceFocusedEditable = async (nextText: string) => {
+    await page.evaluate((text: string) => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el || !el.isContentEditable) throw new Error(`Expected focused contenteditable, got ${el?.tagName}.${el?.className}`);
+      el.textContent = text;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, nextText);
+  };
+
+  let failAllShots = true;
+  await page.route('**/api/copy/shots/*', async route => {
+    if (failAllShots || route.request().url().includes(app.shotIds.jaLight)) {
+      await route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found' });
+    } else {
+      await route.continue();
+    }
+  });
+
+  try {
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toHaveAttribute('data-copy-mode', 'spread');
+
+    // Quiet status notice replaces broken image frame
+    const fallbackNotice = page.getByTestId('spread-shot-fallback').locator('[role="status"]');
+    await expect(fallbackNotice).toBeVisible();
+    await expect(fallbackNotice).toContainText('スクリーンショットを読み込めませんでした。下の原稿から編集できます。');
+
+    // No broken slip/target/leader overlays
+    await expect(page.getByTestId('spread-slip')).toHaveCount(0);
+    await expect(page.getByTestId('spread-target')).toHaveCount(0);
+    await expect(page.getByTestId('spread-leader')).toHaveCount(0);
+
+    // All 10 anchored entries fall back into the quiet single-column manuscript
+    const unanchoredSec = page.getByTestId('spread-unanchored');
+    await expect(unanchoredSec).toBeVisible();
+    await expect(unanchoredSec.locator('.cs-unanchored-item')).toHaveCount(10);
+
+    const archiveId = app.entryIdsByLabel['Archive note'];
+    expect(archiveId).toBeTruthy();
+    const archiveRow = page.getByTestId(`spread-unanchored-${archiveId}`);
+    await expect(archiveRow).toBeVisible();
+    await expect(archiveRow).toContainText('メモをアーカイブ');
+    await assertSpreadDesignInvariants(page, '1440-shot-404-fallback');
+
+    // `/` search jump focuses the matching single-column EditableCopyLine
+    await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur?.(); });
+    await page.keyboard.press('/');
+    const searchInput = page.locator('.cp-search-field');
+    await expect(searchInput).toBeVisible();
+    await searchInput.fill('メモをアーカイブ');
+    await page.keyboard.press('Enter');
+    await expect(searchInput).toBeHidden();
+
+    await expect(archiveRow).toHaveAttribute('data-selected', 'true');
+    await expect(archiveRow.locator('.cs-unanchored-ja')).toBeFocused();
+
+    // Edit, save, and verify persistence across reload while 404 still happens
+    const put1 = waitForPut();
+    await replaceFocusedEditable('メモをしまう');
+    await page.keyboard.press('Enter');
+    await put1;
+
+    await page.reload();
+    await expect(page.getByTestId('copy-proof')).toHaveAttribute('data-copy-mode', 'spread');
+    await expect(page.getByTestId('spread-shot-fallback').locator('[role="status"]')).toBeVisible();
+    await expect(page.getByTestId(`spread-unanchored-${archiveId}`)).toContainText('メモをしまう');
+
+    // Mobile viewport (390px) also degrades cleanly with >=16px inputs and zero overflow
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId('copy-spread-mobile')).toBeVisible();
+    await expect(page.getByTestId('spread-shot-fallback').locator('[role="status"]')).toBeVisible();
+    await expect(page.getByTestId('spread-unanchored').locator('.cs-unanchored-item')).toHaveCount(10);
+    await expect(page.getByTestId(`spread-unanchored-${archiveId}`)).toContainText('メモをしまう');
+    await assertSpreadDesignInvariants(page, '390-shot-404-fallback', { narrow: true });
+
+    // Switching to another working variant (English shot) resets shotLoadFailed and restores spread UI
+    await page.setViewportSize({ width: 1440, height: 900 });
+    failAllShots = false;
+    await page.getByTestId('spread-lang-seg').getByRole('button', { name: '英語' }).click();
+    await expect(page.getByTestId('spread-shot-fallback')).toHaveCount(0);
+    await expect(page.getByTestId('copy-spread-desk')).toBeVisible();
+    await expect(page.getByTestId('copy-spread-desk')).toHaveAttribute('data-shot-id', app.shotIds.enLight);
+    await expect(page.getByTestId('spread-slip')).toBeVisible();
+  } finally {
+    await context.close();
+    await app.close();
+  }
+});

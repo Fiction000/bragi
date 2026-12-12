@@ -168,9 +168,9 @@ test('groupShotsByScreen and resolveVariantShot resolve ja/en x light/dark with 
 
   const groups = groupShotsByScreen(shots);
   assert.equal(groups.length, 2);
-  assert.equal(groups[0].screenKey, 'settings');
+  assert.equal(groups[0].screenKey, 'screen:settings');
   assert.equal(groups[0].variants.length, 3);
-  assert.equal(groups[1].screenKey, 'home');
+  assert.equal(groups[1].screenKey, 'screen:home');
 
   // Exact match
   assert.equal(resolveShotForScreen(shots, 'settings', { locale: 'ja', theme: 'light' })?.shot_id, SHOT_JA_LIGHT);
@@ -189,6 +189,20 @@ test('groupShotsByScreen and resolveVariantShot resolve ja/en x light/dark with 
   // Single-variant screen always falls back to that variant
   assert.equal(resolveShotForScreen(shots, 'home', { locale: 'en', theme: 'dark' })?.shot_id, 'shot_4444444444444444');
   assert.equal(resolveVariantShot([], { locale: 'ja', theme: 'light' }), null);
+});
+
+test('groupShotsByScreen isolates parsed screen prefixes from unparsed shot_id keys', () => {
+  const shots = [
+    { shot_id: SHOT_JA_LIGHT, name: `${SHOT_JA_DARK}@ja-light.png` },
+    { shot_id: SHOT_JA_DARK, name: 'unparsed-screenshot.png' },
+  ];
+
+  const groups = groupShotsByScreen(shots);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].screenKey, `screen:${SHOT_JA_DARK}`);
+  assert.deepEqual(groups[0].variants.map(v => v.shot_id), [SHOT_JA_LIGHT]);
+  assert.equal(groups[1].screenKey, `shot:${SHOT_JA_DARK}`);
+  assert.deepEqual(groups[1].variants.map(v => v.shot_id), [SHOT_JA_DARK]);
 });
 
 test('computeSlipPlacement opens downward for upper/mid items and upward with flush leader for bottom items', () => {

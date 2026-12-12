@@ -191,6 +191,7 @@ export default function CopySpreadView({
   const isNarrow = useIsNarrowViewport();
   const [activeLang, setActiveLang] = useState<string>(primaryLocale);
   const [shotNatural, setShotNatural] = useState<{ shotId: string; width: number; height: number } | null>(null);
+  const [shotLoadFailed, setShotLoadFailed] = useState<boolean>(false);
   const [deskSize, setDeskSize] = useState<{ width: number; height: number }>({ width: 1440, height: 840 });
   const [slipHeight, setSlipHeight] = useState<number>(220);
   const [scrollTop, setScrollTop] = useState<number>(0);
@@ -232,8 +233,19 @@ export default function CopySpreadView({
   const activeShotId = resolvedShot?.shot_id ?? activeBucket.shotId ?? '';
   const shotUrl = activeShotId ? `/api/copy/shots/${encodeURIComponent(activeShotId)}` : '';
 
+  // Reset image failure state whenever activeShotId or shotUrl changes
+  useEffect(() => {
+    setShotLoadFailed(false);
+  }, [activeShotId, shotUrl]);
+
   // Partition bucket entries cleanly into items anchored on activeShotId vs unanchored/other-variant-only items
   const { anchoredItems, unanchoredItems } = useMemo(() => {
+    if (shotLoadFailed) {
+      return {
+        anchoredItems: [] as AnchoredSpreadItem[],
+        unanchoredItems: [...activeBucket.entries],
+      };
+    }
     const anchored: AnchoredSpreadItem[] = [];
     const unanchored: ScreenEntry[] = [];
     for (const item of activeBucket.entries) {
@@ -257,7 +269,7 @@ export default function CopySpreadView({
       return a.item.ordinal - b.item.ordinal;
     });
     return { anchoredItems: anchored, unanchoredItems: unanchored };
-  }, [activeBucket.entries, activeShotId]);
+  }, [activeBucket.entries, activeShotId, shotLoadFailed]);
 
   const bucketEntryIds = useMemo(
     () => new Set(activeBucket.entries.map(e => e.entry.id)),
@@ -304,22 +316,36 @@ export default function CopySpreadView({
     }
   }, [selectedEntryId, currentEntryId, onSelectEntry]);
 
-  // Read natural image size if already cached when shot or viewport layout changes
+  // Read natural image size (or detect already-broken image) when shot or viewport layout changes
   useEffect(() => {
+    if (shotLoadFailed || !shotUrl) return;
     const img = shotImgRef.current;
-    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    if (!img || !img.complete) return;
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
       setShotNatural({ shotId: activeShotId, width: img.naturalWidth, height: img.naturalHeight });
+    } else {
+      setShotLoadFailed(true);
+      setShotNatural(null);
     }
-  }, [activeShotId, isNarrow]);
+  }, [activeShotId, shotUrl, isNarrow, shotLoadFailed]);
 
   const handleImgLoad = useCallback((img: HTMLImageElement) => {
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setShotLoadFailed(false);
       setShotNatural({ shotId: activeShotId, width: img.naturalWidth, height: img.naturalHeight });
+    } else {
+      setShotLoadFailed(true);
+      setShotNatural(null);
     }
   }, [activeShotId]);
 
-  const naturalWidth = shotNatural?.shotId === activeShotId ? shotNatural.width : 0;
-  const naturalHeight = shotNatural?.shotId === activeShotId ? shotNatural.height : 0;
+  const handleImgError = useCallback(() => {
+    setShotLoadFailed(true);
+    setShotNatural(null);
+  }, []);
+
+  const naturalWidth = !shotLoadFailed && shotNatural?.shotId === activeShotId ? shotNatural.width : 0;
+  const naturalHeight = !shotLoadFailed && shotNatural?.shotId === activeShotId ? shotNatural.height : 0;
   const desktopShotHeight = naturalWidth > 0 ? Math.round((DESKTOP_SHOT_WIDTH * naturalHeight / naturalWidth) * 100) / 100 : 0;
   const mobileShotWidth = previewSize.width;
   const mobileShotHeight = naturalWidth > 0 ? Math.round((mobileShotWidth * naturalHeight / naturalWidth) * 100) / 100 : 0;
@@ -363,7 +389,7 @@ export default function CopySpreadView({
       ro?.disconnect();
       window.removeEventListener('resize', updateSizes);
     };
-  }, [selectedEntryId, drafts, isNarrow, slipMounted, activeShotId]);
+  }, [selectedEntryId, drafts, isNarrow, slipMounted, activeShotId, shotLoadFailed]);
 
   // Desk geometry (matches Phase 1C B1/B2 at 1440x900: viewLeft=300, viewTop=24, viewW=442, viewH=792, slipLeft=806)
   const viewWidth = DESKTOP_SHOT_WIDTH + 2;
@@ -431,7 +457,7 @@ export default function CopySpreadView({
     if (focusEntryField(selectedEntryId, which)) {
       pendingFocusFieldRef.current = null;
     }
-  }, [selectedEntryId, slipMounted, isNarrow, focusEntryField]);
+  }, [selectedEntryId, slipMounted, isNarrow, shotLoadFailed, focusEntryField]);
 
   // Only move focus when focusRequestTick actually increments (never when toggling activeLang)
   useEffect(() => {
@@ -1231,145 +1257,165 @@ export default function CopySpreadView({
 
       {/* Exclusive mount: render desktop spread OR mobile spread (never both simultaneously) */}
       {!isNarrow ? (
-        <main className="cs-main">
-          <div className="cs-desk" ref={deskRef} data-testid="copy-spread-desk" data-shot-id={activeShotId}>
-            <div
-              ref={viewRef}
-              className="cs-view"
-              style={{
-                left: `${viewLeft}px`,
-                top: `${viewTop}px`,
-                width: `${viewWidth}px`,
-                height: `${viewHeight}px`,
-              }}
-              onScroll={e => setScrollTop(e.currentTarget.scrollTop)}
-            >
-              <div className="cs-shot-canvas">
-                {shotUrl && (
-                  <img
-                    ref={shotImgRef}
-                    className="cs-shot-img"
-                    src={shotUrl}
-                    alt={t('copy.stage.imgAlt', { catalog: catalog.label, screen: activeBucket.label })}
-                    onLoad={e => handleImgLoad(e.currentTarget)}
-                  />
-                )}
-                {renderLivePatches(DESKTOP_SHOT_WIDTH, desktopShotHeight)}
-                {renderHotspots(DESKTOP_SHOT_WIDTH, desktopShotHeight)}
+        <main className="cs-main" data-shot-id={activeShotId}>
+          {shotLoadFailed ? (
+            <div className="cs-shot-fallback" data-testid="spread-shot-fallback">
+              <p className="cs-shot-fallback-note" role="status">
+                {t('copy.spread.shotLoadFailed')}
+              </p>
+            </div>
+          ) : (
+            <div className="cs-desk" ref={deskRef} data-testid="copy-spread-desk" data-shot-id={activeShotId}>
+              <div
+                ref={viewRef}
+                className="cs-view"
+                style={{
+                  left: `${viewLeft}px`,
+                  top: `${viewTop}px`,
+                  width: `${viewWidth}px`,
+                  height: `${viewHeight}px`,
+                }}
+                onScroll={e => setScrollTop(e.currentTarget.scrollTop)}
+              >
+                <div className="cs-shot-canvas">
+                  {shotUrl && (
+                    <img
+                      key={shotUrl}
+                      ref={shotImgRef}
+                      className="cs-shot-img"
+                      src={shotUrl}
+                      alt={t('copy.stage.imgAlt', { catalog: catalog.label, screen: activeBucket.label })}
+                      onLoad={e => handleImgLoad(e.currentTarget)}
+                      onError={handleImgError}
+                    />
+                  )}
+                  {renderLivePatches(DESKTOP_SHOT_WIDTH, desktopShotHeight)}
+                  {renderHotspots(DESKTOP_SHOT_WIDTH, desktopShotHeight)}
+                </div>
+              </div>
+
+              {desktopPlacement && selectedEntry && (
+                <>
+                  {desktopPlacement.visibleInView && (
+                    <>
+                      <span
+                        className={`cs-target${selectedIsBlocked ? ' is-blocked' : ''}`}
+                        data-testid="spread-target"
+                        style={{
+                          left: `${desktopPlacement.target.left}px`,
+                          top: `${desktopPlacement.target.top}px`,
+                          width: `${desktopPlacement.target.width}px`,
+                          height: `${desktopPlacement.target.height}px`,
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="cs-leader"
+                        data-testid="spread-leader"
+                        style={{
+                          left: `${desktopPlacement.leader.left}px`,
+                          top: `${desktopPlacement.leader.top}px`,
+                          width: `${desktopPlacement.leader.width}px`,
+                        }}
+                        aria-hidden="true"
+                      />
+                    </>
+                  )}
+
+                  <section
+                    ref={slipRef}
+                    className="cs-slip"
+                    data-testid="spread-slip"
+                    data-entry-id={selectedEntry.id}
+                    data-placement={desktopPlacement.slip.placement}
+                    aria-label={t('copy.spread.slipAria')}
+                    style={{
+                      left: `${desktopPlacement.slip.left}px`,
+                      ...(desktopPlacement.slip.top !== null ? { top: `${desktopPlacement.slip.top}px` } : {}),
+                      ...(desktopPlacement.slip.bottom !== null ? { bottom: `${desktopPlacement.slip.bottom}px` } : {}),
+                    }}
+                  >
+                    {renderSlipFields()}
+                    <div className="cs-slip-nav-rule" aria-hidden="true" />
+                    <div className="cs-slip-nav">
+                      <button
+                        type="button"
+                        className="cs-nav-btn"
+                        disabled={!canStepEntry}
+                        onClick={() => stepEntry(-1)}
+                      >
+                        ‹ {t('copy.spread.prevEntry')}
+                      </button>
+                      <span className="cs-nav-hint">
+                        <kbd>Tab</kbd> {t('copy.spread.tabHint')}
+                      </span>
+                      <button
+                        type="button"
+                        className="cs-nav-btn"
+                        disabled={!canStepEntry}
+                        onClick={() => stepEntry(1)}
+                      >
+                        {t('copy.spread.nextEntry')} ›
+                      </button>
+                    </div>
+                  </section>
+                </>
+              )}
+
+              <div className="cs-corner" data-testid="spread-corner">
+                <strong>
+                  {screenChangedCount > 0
+                    ? t('copy.spread.screenChanged', { n: screenChangedCount })
+                    : t('copy.spread.screenUnchanged')}
+                </strong>
+                <button type="button" className="cs-corner-find" onClick={onOpenSearch}>
+                  <kbd>/</kbd> {t('copy.spread.findShort')}
+                </button>
               </div>
             </div>
-
-            {desktopPlacement && selectedEntry && (
-              <>
-                {desktopPlacement.visibleInView && (
-                  <>
-                    <span
-                      className={`cs-target${selectedIsBlocked ? ' is-blocked' : ''}`}
-                      data-testid="spread-target"
-                      style={{
-                        left: `${desktopPlacement.target.left}px`,
-                        top: `${desktopPlacement.target.top}px`,
-                        width: `${desktopPlacement.target.width}px`,
-                        height: `${desktopPlacement.target.height}px`,
-                      }}
-                      aria-hidden="true"
-                    />
-                    <span
-                      className="cs-leader"
-                      data-testid="spread-leader"
-                      style={{
-                        left: `${desktopPlacement.leader.left}px`,
-                        top: `${desktopPlacement.leader.top}px`,
-                        width: `${desktopPlacement.leader.width}px`,
-                      }}
-                      aria-hidden="true"
-                    />
-                  </>
-                )}
-
-                <section
-                  ref={slipRef}
-                  className="cs-slip"
-                  data-testid="spread-slip"
-                  data-entry-id={selectedEntry.id}
-                  data-placement={desktopPlacement.slip.placement}
-                  aria-label={t('copy.spread.slipAria')}
-                  style={{
-                    left: `${desktopPlacement.slip.left}px`,
-                    ...(desktopPlacement.slip.top !== null ? { top: `${desktopPlacement.slip.top}px` } : {}),
-                    ...(desktopPlacement.slip.bottom !== null ? { bottom: `${desktopPlacement.slip.bottom}px` } : {}),
-                  }}
-                >
-                  {renderSlipFields()}
-                  <div className="cs-slip-nav-rule" aria-hidden="true" />
-                  <div className="cs-slip-nav">
-                    <button
-                      type="button"
-                      className="cs-nav-btn"
-                      disabled={!canStepEntry}
-                      onClick={() => stepEntry(-1)}
-                    >
-                      ‹ {t('copy.spread.prevEntry')}
-                    </button>
-                    <span className="cs-nav-hint">
-                      <kbd>Tab</kbd> {t('copy.spread.tabHint')}
-                    </span>
-                    <button
-                      type="button"
-                      className="cs-nav-btn"
-                      disabled={!canStepEntry}
-                      onClick={() => stepEntry(1)}
-                    >
-                      {t('copy.spread.nextEntry')} ›
-                    </button>
-                  </div>
-                </section>
-              </>
-            )}
-
-            <div className="cs-corner" data-testid="spread-corner">
-              <strong>
-                {screenChangedCount > 0
-                  ? t('copy.spread.screenChanged', { n: screenChangedCount })
-                  : t('copy.spread.screenUnchanged')}
-              </strong>
-              <button type="button" className="cs-corner-find" onClick={onOpenSearch}>
-                <kbd>/</kbd> {t('copy.spread.findShort')}
-              </button>
-            </div>
-          </div>
+          )}
 
           {renderUnanchoredSection()}
         </main>
       ) : (
         <main className="cs-mobile" data-testid="copy-spread-mobile" data-shot-id={activeShotId}>
-          <section className="cs-preview" ref={previewRef} aria-label={t('copy.stage.aria')}>
-            <div className="cs-preview-stage" style={{ top: `${mobilePreviewState.offsetY}px` }}>
-              {shotUrl && (
-                <img
-                  ref={shotImgRef}
-                  className="cs-shot-img"
-                  src={shotUrl}
-                  alt={t('copy.stage.imgAlt', { catalog: catalog.label, screen: activeBucket.label })}
-                  onLoad={e => handleImgLoad(e.currentTarget)}
+          {shotLoadFailed ? (
+            <div className="cs-shot-fallback" data-testid="spread-shot-fallback">
+              <p className="cs-shot-fallback-note" role="status">
+                {t('copy.spread.shotLoadFailed')}
+              </p>
+            </div>
+          ) : (
+            <section className="cs-preview" ref={previewRef} aria-label={t('copy.stage.aria')}>
+              <div className="cs-preview-stage" style={{ top: `${mobilePreviewState.offsetY}px` }}>
+                {shotUrl && (
+                  <img
+                    key={shotUrl}
+                    ref={shotImgRef}
+                    className="cs-shot-img"
+                    src={shotUrl}
+                    alt={t('copy.stage.imgAlt', { catalog: catalog.label, screen: activeBucket.label })}
+                    onLoad={e => handleImgLoad(e.currentTarget)}
+                    onError={handleImgError}
+                  />
+                )}
+                {renderLivePatches(mobileShotWidth, mobileShotHeight)}
+                {renderHotspots(mobileShotWidth, mobileShotHeight)}
+              </div>
+              {mobilePreviewState.target && (
+                <span
+                  className={`cs-target${selectedIsBlocked ? ' is-blocked' : ''}`}
+                  style={{
+                    left: `${mobilePreviewState.target.left}px`,
+                    top: `${mobilePreviewState.target.top}px`,
+                    width: `${mobilePreviewState.target.width}px`,
+                    height: `${mobilePreviewState.target.height}px`,
+                  }}
+                  aria-hidden="true"
                 />
               )}
-              {renderLivePatches(mobileShotWidth, mobileShotHeight)}
-              {renderHotspots(mobileShotWidth, mobileShotHeight)}
-            </div>
-            {mobilePreviewState.target && (
-              <span
-                className={`cs-target${selectedIsBlocked ? ' is-blocked' : ''}`}
-                style={{
-                  left: `${mobilePreviewState.target.left}px`,
-                  top: `${mobilePreviewState.target.top}px`,
-                  width: `${mobilePreviewState.target.width}px`,
-                  height: `${mobilePreviewState.target.height}px`,
-                }}
-                aria-hidden="true"
-              />
-            )}
-          </section>
+            </section>
+          )}
 
           {selectedEntry && (
             <section className="cs-sheet" data-testid="spread-sheet" data-entry-id={selectedEntry.id} aria-label={t('copy.spread.slipAria')}>

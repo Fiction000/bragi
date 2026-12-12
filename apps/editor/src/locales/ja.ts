@@ -1235,4 +1235,5 @@ export default {
   "copy.spread.enPluralNote": "英語では 1 のときも複数形のまま出ます。数で形を分けると単数形にできます。",
   "copy.spread.wordSelectAria": "{text} を選ぶ",
   "copy.spread.otherHeading": "この画面のそのほかの文言",
+  "copy.spread.shotLoadFailed": "スクリーンショットを読み込めませんでした。下の原稿から編集できます。",
 } as const satisfies Record<string, string>;

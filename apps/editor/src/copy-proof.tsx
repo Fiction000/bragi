@@ -941,7 +941,10 @@ export default function CopyProof({
   }, [screen, screens, unscreened]);
 
   const isUnscreenedView = activeBucket.id === '~' || !activeBucket.shotId;
-  const forceProof = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'proof';
+  const forceProof = useMemo(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'proof',
+    [],
+  );
   const hasSpreadAnchors = useMemo(() => {
     if (isUnscreenedView || !activeBucket.shotId) return false;
     return activeBucket.entries.some(item => {

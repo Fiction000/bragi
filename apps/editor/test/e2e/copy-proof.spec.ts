@@ -725,7 +725,8 @@ test('regression [Visual #1]: confirm sheet renders immediately at opacity 1 wit
       };
     });
 
-    expect(sample.first?.opacity ?? sample.cur.opacity, 'first-frame opacity must be 1').toBe('1');
+    expect(sample.first, 'MutationObserver must capture first open frame of confirm dialog').not.toBeNull();
+    expect(sample.first!.opacity, 'first-frame opacity must be 1').toBe('1');
     expect(sample.cur.opacity, 'current opacity must be 1').toBe('1');
     expect(sample.cur.animationName, 'confirm dialog must not animate opacity from 0').toBe('none');
     expect(sample.cur.backgroundColor).toBe(sample.surface);
@@ -1138,12 +1139,18 @@ test('regression [Gate R2 #1]: unmount flushes debounced edit with keepalive, be
     });
     expect(guardedDuringDebounce, 'beforeunload must be prevented while debounce timer is pending').toBe(true);
 
+    let switchConfirmCount = 0;
+    page.once('dialog', async d => {
+      switchConfirmCount += 1;
+      await d.accept();
+    });
     const keepalivePut = page.waitForResponse(
       r => r.url().includes(`/api/copy/catalogs/${app.catalogId}/changes`) && r.request().method() === 'PUT' && r.status() === 200,
       { timeout: 5000 },
     );
     await page.evaluate((nextHash: string) => { window.location.hash = nextHash; }, `#/copy/${app.snapshotCatalogId}`);
     await keepalivePut;
+    expect(switchConfirmCount, 'switching catalog during debounce must confirm leave').toBe(1);
 
     const recordedSwitchCalls = await page.evaluate(() => (window as unknown as Record<string, unknown>).__copyFetchCalls as { url: string; method: string; keepalive: boolean }[]);
     expect(recordedSwitchCalls.some(c => c.url.includes(app.catalogId) && c.keepalive), 'unmount flush PUT must use keepalive: true').toBe(true);
@@ -1177,12 +1184,18 @@ test('regression [Gate R2 #1]: unmount flushes debounced edit with keepalive, be
       el.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
+    let backConfirmCount = 0;
+    page.once('dialog', async d => {
+      backConfirmCount += 1;
+      await d.accept();
+    });
     const backPut = page.waitForResponse(
       r => r.url().includes(`/api/copy/catalogs/${app.catalogId}/changes`) && r.request().method() === 'PUT' && r.status() === 200,
       { timeout: 5000 },
     );
     await page.goBack();
     await backPut;
+    expect(backConfirmCount, 'browser back during debounce must confirm leave').toBe(1);
 
     const recordedBackCalls = await page.evaluate(() => (window as unknown as Record<string, unknown>).__copyFetchCallsBack as { url: string; method: string; keepalive: boolean }[]);
     expect(recordedBackCalls.some(c => c.url.includes(app.catalogId) && c.keepalive), 'browser back unmount flush PUT must use keepalive: true').toBe(true);
@@ -1426,6 +1439,279 @@ test('regression [Gate R2 small #2]: reverting an unsaved debounced edit back to
     await revertDel;
     expect(deleteCount).toBe(1);
   } finally {
+    await app.close();
+  }
+});
+
+test('regression [Gate R3 #1]: canLeave guards pending debounce and in-flight PUT on hashchange/back, cancel stays and surfaces 409/5xx banner', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  let releasePut: (() => void) | null = null;
+  let releaseBackPut: (() => void) | null = null;
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Part A: Debounced edit + hashchange to another catalog -> confirm called, cancel stays, flushAllSaves runs and 409 banner appears
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'stale' }) });
+        return;
+      }
+      await route.continue();
+    });
+
+    const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = 'デバウンス離脱409テスト';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    let debounceConfirmCount = 0;
+    page.once('dialog', async d => {
+      debounceConfirmCount += 1;
+      await d.dismiss();
+    });
+    const failed409 = page.waitForResponse(
+      r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 409,
+    );
+    await page.evaluate((nextHash: string) => { window.location.hash = nextHash; }, `#/copy/${app.snapshotCatalogId}`);
+
+    await expect.poll(() => debounceConfirmCount, { message: 'hashchange during debounce must trigger window.confirm' }).toBe(1);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    expect(await page.evaluate(() => window.location.hash)).toContain(`#/copy/${app.catalogId}`);
+    await failed409;
+    await expect(page.locator('.cp-banner.is-error')).toBeVisible();
+
+    // Part B: Delayed in-flight PUT + hashchange -> confirm called, cancel stays, 500 failure shows banner
+    await page.unroute('**/api/copy/catalogs/*/changes');
+    const acceptUnload = async (d: { accept: () => Promise<void> }) => { await d.accept(); };
+    page.on('dialog', acceptUnload);
+    await page.goto(`${app.origin}/?lang=ja`);
+    page.off('dialog', acceptUnload);
+    await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    const putGate = new Promise<void>(resolve => { releasePut = resolve; });
+    let markPutArrived!: () => void;
+    const putArrived = new Promise<void>(resolve => { markPutArrived = resolve; });
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        markPutArrived();
+        await putGate;
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'save failed' }) });
+        return;
+      }
+      await route.continue();
+    });
+
+    const startEditable = page.getByRole('textbox', { name: 'Start Session', exact: true });
+    await startEditable.click();
+    await startEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '進行中PUT離脱500テスト';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await putArrived;
+
+    // Same-catalog screen switch during in-flight PUT must NOT trigger window.confirm
+    let sameCatalogConfirmCount = 0;
+    const onUnexpectedDialog = async (d: { dismiss: () => Promise<void> }) => {
+      sameCatalogConfirmCount += 1;
+      await d.dismiss();
+    };
+    page.on('dialog', onUnexpectedDialog);
+    await page.evaluate((nextHash: string) => { window.location.hash = nextHash; }, `#/copy/${app.catalogId}/~`);
+    await expect(page.locator('.cp-proof')).toHaveClass(/is-unscreened/);
+    expect(sameCatalogConfirmCount, 'same-catalog screen switch must not prompt').toBe(0);
+    page.off('dialog', onUnexpectedDialog);
+
+    // Navigate back to dashboard (2 history steps back would go past screen 1; go directly via hashchange to dashboard and via browser Back from a fresh entry)
+    let leaveHashConfirmCount = 0;
+    page.once('dialog', async d => {
+      leaveHashConfirmCount += 1;
+      await d.dismiss();
+    });
+    await page.evaluate(() => { window.location.hash = '#/settings'; });
+    await expect.poll(() => leaveHashConfirmCount, { message: 'hashchange away during in-flight PUT must trigger window.confirm' }).toBe(1);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    expect(await page.evaluate(() => window.location.hash)).toContain(`#/copy/${app.catalogId}`);
+
+    // Release delayed PUT -> fails with 500 -> error banner is surfaced because component stayed mounted
+    const failed500 = page.waitForResponse(
+      r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 500,
+    );
+    releasePut?.();
+    await failed500;
+    await expect(page.locator('.cp-banner.is-error')).toBeVisible();
+
+    // Part C: Delayed in-flight PUT + browser Back (popstate) -> confirm called, cancel stays, 500 failure shows banner
+    await page.unroute('**/api/copy/catalogs/*/changes');
+    page.on('dialog', acceptUnload);
+    await page.goto(`${app.origin}/?lang=ja`);
+    page.off('dialog', acceptUnload);
+    await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    const backPutGate = new Promise<void>(resolve => { releaseBackPut = resolve; });
+    let markBackPutArrived!: () => void;
+    const backPutArrived = new Promise<void>(resolve => { markBackPutArrived = resolve; });
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        markBackPutArrived();
+        await backPutGate;
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'back save failed' }) });
+        return;
+      }
+      await route.continue();
+    });
+
+    const cancelEditable = page.getByRole('textbox', { name: 'Cancel', exact: true });
+    await cancelEditable.click();
+    await cancelEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '戻るPUT進行中500テスト';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await backPutArrived;
+
+    let backConfirmCount = 0;
+    page.once('dialog', async d => {
+      backConfirmCount += 1;
+      await d.dismiss();
+    });
+    await page.goBack();
+    await expect.poll(() => backConfirmCount, { message: 'browser back during in-flight PUT must trigger window.confirm' }).toBe(1);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    expect(await page.evaluate(() => window.location.hash)).toContain(`#/copy/${app.catalogId}`);
+
+    const failedBack500 = page.waitForResponse(
+      r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 500,
+    );
+    releaseBackPut?.();
+    await failedBack500;
+    await expect(page.locator('.cp-banner.is-error')).toBeVisible();
+  } finally {
+    releasePut?.();
+    releaseBackPut?.();
+    await app.close();
+  }
+});
+
+test('regression [Gate R3 #2]: pagehide flush starts keepalive PUT synchronously in same tick even while prior PUT on same key is in-flight', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  let releaseFirstPut: (() => void) | null = null;
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    await page.evaluate(() => {
+      const calls: { url: string; method: string; keepalive: boolean; after?: string; phase: string }[] = [];
+      (window as unknown as Record<string, unknown>).__pagehideFetchCalls = calls;
+      (window as unknown as Record<string, unknown>).__pagehidePhase = 'before';
+      const origFetch = window.fetch.bind(window);
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        if (url.includes('/changes') && method === 'PUT') {
+          let after: string | undefined;
+          if (typeof init?.body === 'string') {
+            try { after = (JSON.parse(init.body) as { after?: string }).after; } catch { /* ignore */ }
+          }
+          calls.push({
+            url,
+            method,
+            keepalive: Boolean(init?.keepalive),
+            after,
+            phase: String((window as unknown as Record<string, unknown>).__pagehidePhase),
+          });
+        }
+        return origFetch(input, init);
+      };
+    });
+
+    const firstPutGate = new Promise<void>(resolve => { releaseFirstPut = resolve; });
+    let markFirstPutArrived!: () => void;
+    const firstPutArrived = new Promise<void>(resolve => { markFirstPutArrived = resolve; });
+    let heldFirst = false;
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON() as { after?: string };
+        if (!heldFirst && body.after === '進行中1回目') {
+          heldFirst = true;
+          markFirstPutArrived();
+          await firstPutGate;
+          await route.abort();
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    // 1. Start a delayed in-flight PUT on Theme (unresolved)
+    const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '進行中1回目';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await firstPutArrived;
+
+    // 2. While 1st PUT on Theme is still unresolved, make a 2nd edit on the SAME key (in 300ms debounce)
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '最終編集2回目';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // 3. Fire pagehide synchronously -> 2nd keepalive PUT MUST start in the exact same tick without waiting for 1st PUT
+    const secondPutDone = page.waitForResponse(
+      r => r.url().includes(`/api/copy/catalogs/${app.catalogId}/changes`) && r.request().method() === 'PUT' && r.status() === 200,
+      { timeout: 5000 },
+    );
+
+    const syncReport = await page.evaluate(() => {
+      const calls = (window as unknown as Record<string, unknown>).__pagehideFetchCalls as {
+        url: string;
+        method: string;
+        keepalive: boolean;
+        after?: string;
+        phase: string;
+      }[];
+      const beforeCount = calls.length;
+      (window as unknown as Record<string, unknown>).__pagehidePhase = 'during-pagehide';
+      window.dispatchEvent(new Event('pagehide'));
+      (window as unknown as Record<string, unknown>).__pagehidePhase = 'after-pagehide';
+      return {
+        beforeCount,
+        afterSyncCount: calls.length,
+        syncAdded: calls.slice(beforeCount),
+      };
+    });
+
+    expect(syncReport.afterSyncCount, 'keepalive PUT must start synchronously during pagehide tick').toBe(syncReport.beforeCount + 1);
+    expect(syncReport.syncAdded[0]).toMatchObject({
+      method: 'PUT',
+      keepalive: true,
+      after: '最終編集2回目',
+      phase: 'during-pagehide',
+    });
+
+    // 2nd PUT completes on server even while 1st PUT is still held unresolved
+    await secondPutDone;
+    const catAfter = await (await fetch(`${app.origin}/api/copy/catalogs/${app.catalogId}`)).json();
+    expect(catAfter.changes.some((c: { after_value: string }) => c.after_value === '最終編集2回目')).toBe(true);
+
+    releaseFirstPut?.();
+  } finally {
+    releaseFirstPut?.();
     await app.close();
   }
 });

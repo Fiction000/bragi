@@ -528,7 +528,6 @@ export default function CopyProof({
   }, []);
 
   // Per-key serialized promise chain so PUT and DELETE for the same (entry_id, locale, form) never race.
-  // When idle, starts `op()` synchronously so keepalive flushes initiate fetch in the same tick.
   const enqueueKeyOp = useCallback(<T,>(key: string, op: () => Promise<T>): Promise<T> => {
     const prev = keyQueuesRef.current.get(key);
     let next: Promise<T>;
@@ -560,27 +559,26 @@ export default function CopyProof({
       const seq = (seqRef.current.get(key) ?? 0) + 1;
       seqRef.current.set(key, seq);
       serverDirtyKeysRef.current.add(key);
-      void enqueueKeyOp(key, async () => {
-        if (seqRef.current.get(key) !== seq) return;
-        try {
-          await saveCopyChange(
-            payload.catalogId,
-            {
-              entry_id: payload.entry.id,
-              locale: payload.locale,
-              form: payload.form || undefined,
-              before: payload.before,
-              after: payload.after,
-              base_entry_hash: payload.entry.entry_hash,
-            },
-            { keepalive: true },
-          );
-        } catch {
+      try {
+        void saveCopyChange(
+          payload.catalogId,
+          {
+            entry_id: payload.entry.id,
+            locale: payload.locale,
+            form: payload.form || undefined,
+            before: payload.before,
+            after: payload.after,
+            base_entry_hash: payload.entry.entry_hash,
+          },
+          { keepalive: true },
+        ).catch(() => {
           // Best-effort keepalive flush during unmount or pagehide
-        }
-      });
+        });
+      } catch {
+        // Best-effort keepalive flush during unmount or pagehide
+      }
     }
-  }, [enqueueKeyOp]);
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -814,14 +812,23 @@ export default function CopyProof({
         const parsed = parseCopyHash(nextHash);
         if (parsed && parsed.catalogId === catalogIdRef.current) return true;
       }
-      if (failedOpsRef.current.size === 0) return true;
+      const hasPending = timersRef.current.size > 0 || keyQueuesRef.current.size > 0;
+      const hasFailed = failedOpsRef.current.size > 0;
+      if (!hasPending && !hasFailed) return true;
       const ok = window.confirm(`${t('leave.title')}\n${t('leave.note')}`);
-      if (ok) discardFailedEdits();
-      return ok;
+      if (ok) {
+        flushPendingKeepalive();
+        discardFailedEdits();
+        return true;
+      }
+      if (timersRef.current.size > 0) {
+        void flushAllSaves();
+      }
+      return false;
     };
     setConfirmLeave(canLeave);
     return () => setConfirmLeave(undefined);
-  }, [discardFailedEdits]);
+  }, [discardFailedEdits, flushAllSaves, flushPendingKeepalive]);
 
   const retryFailedSaves = useCallback(async (): Promise<boolean> => {
     const ops = [...failedOpsRef.current.values()];

@@ -39,7 +39,7 @@ test('GET /api/dashboard lists every article with its stage; PR state comes from
     const body = await (await t.api('/api/dashboard')).json();
     const by = Object.fromEntries(body.drafts.map(d => [d.slug, d]));
     assert.equal(body.drafts.length, 9);
-    assert.deepEqual([by['writing-sample'].stage, by['deciding-sample'].stage, by['editing-sample'].stage, by['confirmed-sample'].stage, by['pr-sample'].stage], ['writing', 'awaiting-decision', 'awaiting-confirm', 'pr-unknown', 'gate-ci']);
+    assert.deepEqual([by['writing-sample'].stage, by['deciding-sample'].stage, by['editing-sample'].stage, by['confirmed-sample'].stage, by['pr-sample'].stage], ['writing', 'awaiting-decision', 'awaiting-confirm', 'confirmed', 'gate-ci']);
     assert.deepEqual(by['pr-sample'].prs.map(p => p.state), ['open', 'merged']);
     assert.deepEqual(body.skippedFiles, ['loose-note.md']);
     assert.deepEqual(await (await t.api('/api/mode')).json(), { run: false, dashboard: true, ledger: false });
@@ -156,7 +156,8 @@ test('editing through /r/<key>/ writes only under that run (the editor, not the 
     const again = await (await t.api(`/r/${run.key}/api/drafts/editing-v1`)).json();
     assert.equal((await t.api(`/r/${run.key}/api/drafts/editing-v1/finish`, { method: 'POST', body: JSON.stringify({ baseRevision: again.revision }) })).status, 200);
     const after = (await (await t.api('/api/dashboard')).json()).drafts.find(d => d.slug === 'editing-sample');
-    assert.equal(after.stage, 'pr-unknown');
+    assert.equal(after.stage, 'confirmed');
+    assert.equal(after.waitingOn, 'none');
   } finally { await t.close(); }
 });
 

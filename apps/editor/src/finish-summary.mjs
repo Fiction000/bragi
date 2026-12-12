@@ -1,5 +1,6 @@
 // What the completion screen says about the edit: the passages that changed (as character-level diffs) and the draft
 // the writer should try the new judgments on next. Pure functions, so the screen only renders what they return.
+import { activeEditorRuns, isRunFinished } from './run-selection.mjs';
 
 const BLOCK_BREAK = /\n\s*\n/;
 const LCS_LIMIT = 250_000;
@@ -91,7 +92,7 @@ export function pickNextDraft(drafts, hereKey) {
   const pick = [...(drafts ?? [])]
     .filter(d => d.waitingOn === 'author' && d.stage !== 'published' && !d.archived)
     .sort((x, y) => x.title.localeCompare(y.title, 'ja'))
-    .map(d => ({ title: d.title, run: d.editorRuns?.find(r => r.targets.some(t => !t.finished)) }))
+    .map(d => ({ title: d.title, run: activeEditorRuns(d.editorRuns).find(r => !isRunFinished(r)) }))
     .find(d => d.run && !sameRun(d.run.key));
   return pick ? { title: pick.title, href: `/r/${encodeURIComponent(pick.run.key)}/` } : null;
 }

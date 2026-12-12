@@ -3,4 +3,4 @@ export type EditPassage = { id: number; before: string; after: string; segments:
 export function charDiff(before: string, after: string): DiffSegment[];
 export function compactSegments(segments: DiffSegment[], context?: number): DiffSegment[];
 export function summarizeEdits(before: string, after: string): { total: number; passages: EditPassage[] };
-export function pickNextDraft(drafts: { title: string; waitingOn: string; stage: string; archived?: boolean; editorRuns?: { key: string; targets: { finished: boolean }[] }[] }[], hereKey: string): { title: string; href: string } | null;
+export function pickNextDraft(drafts: { title: string; waitingOn: string; stage: string; archived?: boolean; editorRuns?: { key: string; relPath?: string; selection?: 'any' | 'all'; targets: { finished: boolean; optional?: boolean }[] }[] }[], hereKey: string): { title: string; href: string } | null;

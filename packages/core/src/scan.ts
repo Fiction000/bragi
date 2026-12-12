@@ -8,7 +8,7 @@ import { loadDraftsIndex, type IndexEntry } from './drafts-index.ts';
 import { hasRecord, readArticleYaml, resolveRecord, type ArticleRecord } from './article.ts';
 import type { GithubClient, GithubResult, PrRequest } from './github.ts';
 import { matchPrsByBranch, prCandidates, unknownPr, type PrRef } from './pr.ts';
-import { deriveStage, findPlaceholders, type ReportFact } from './stage.ts';
+import { activeEditorRuns, deriveStage, findPlaceholders, isRunFinished, type ReportFact } from './stage.ts';
 import { loadSettings } from './config.ts';
 import { draftSchema, overrideSchema, scanResultSchema, type Draft, type EditorRun, type Override, type PrInfo, type ScanResult } from './schema.ts';
 import { dueFromNotes, loadTaskNotes, mentionedIds, type TaskNote } from './tasknotes.ts';
@@ -20,7 +20,8 @@ const MAX_EDITOR_DEPTH = 2;
 const SKIP = new Set(['node_modules', '05_final', 'out', 'evidence']);
 
 const targetsFileSchema = z.object({
-  targets: z.array(z.object({ id: z.string(), title: z.string(), medium: z.string().optional(), source: z.string().optional() }).passthrough()),
+  selection: z.enum(['any', 'all']).optional(),
+  targets: z.array(z.object({ id: z.string(), title: z.string(), medium: z.string().optional(), source: z.string().optional(), optional: z.boolean().optional() }).passthrough()),
 });
 
 export const encodeRunKey = (relPath: string) => Buffer.from(relPath, 'utf8').toString('base64url');
@@ -107,12 +108,13 @@ async function findEditorRuns(root: string, articleDir: string, author: string, 
           title: t.title,
           medium: t.medium ?? null,
           finished: await exists(path.join(articleDir, '05_final', 'editor', t.id, 'finished.json')),
+          ...(t.optional === true ? { optional: true } : {}),
           placeholders: findPlaceholders(await targetText(articleDir, t.id, t.source), author),
           ...(t.agentRevision === true ? { agentRevision: true, verified: t.verified === true, ...(typeof t.version === 'string' ? { version: t.version } : {}) } : {}),
           ...(editedMs !== null ? { editedAt: new Date(editedMs).toISOString() } : {}),
         });
       }
-      runs.push({ key: encodeRunKey(relPath), relPath, targets });
+      runs.push({ key: encodeRunKey(relPath), relPath, ...(parsed.data.selection ? { selection: parsed.data.selection } : {}), targets });
     }
     return runs;
   }
@@ -344,8 +346,9 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
     const guessed = prs.filter((p) => p.via !== 'record');
     if (guessed.length > 0 && !hasRecord(m.record)) warnings.push(`PR ${guessed.map((p) => `#${p.number}`).join('・')} は記録（article.yaml）がなく、${guessed.some((p) => p.via === 'branch') ? '報告の記載かブランチ名' : '報告の記載'}から推測した`);
 
-    const placeholders = m.editorRuns.flatMap((r) => r.targets.flatMap((t) => t.placeholders));
-    const result = deriveStage({ reports: ev.reports, editorRuns: m.editorRuns, prs, override: m.override, placeholders, labels });
+    const activeRuns = activeEditorRuns(m.editorRuns);
+    const placeholders = activeRuns.flatMap((r) => r.targets.flatMap((t) => t.placeholders));
+    const result = deriveStage({ reports: ev.reports, editorRuns: activeRuns, prs, hasRepo: m.record.repo !== null, override: m.override, placeholders, labels });
 
     let due: string | null = null;
     let dueFrom: string | null = null;
@@ -364,9 +367,9 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       dueFrom = 'brief';
     }
 
-    const first = m.editorRuns[0]?.targets[0];
-    const targets = m.editorRuns.flatMap((r) => r.targets);
-    const editedMs = targets.map((t) => (Date.parse(t.editedAt ?? '') || 0));
+    const first = activeRuns[0]?.targets[0];
+    const activeTargets = activeRuns.flatMap((r) => r.targets);
+    const editedMs = activeTargets.map((t) => (Date.parse(t.editedAt ?? '') || 0));
     const updatedMs = Math.max(0, (await newestMs(m.files)) ?? 0, ...editedMs);
     drafts.push(draftSchema.parse({
       slug: m.slug,
@@ -388,7 +391,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       reasons: result.reasons,
       warnings: [...warnings, ...result.warnings],
       ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}),
-      edited: targets.some((t) => !t.finished && t.editedAt !== undefined),
+      edited: activeRuns.some((r) => !isRunFinished(r) && r.targets.some((t) => !t.finished && t.editedAt !== undefined)),
     }));
   }
   return scanResultSchema.parse({ root, author, scannedAt: now.toISOString(), drafts, skippedFiles, warnings: scanWarnings, github: githubStatus });

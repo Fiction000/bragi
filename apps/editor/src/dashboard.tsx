@@ -14,12 +14,13 @@ import { QUEUES, viewCount, viewLabel, type DraftsSummary, type ListView, type Q
 import { CreateDraftDialog, RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
 import ConfirmDialog from './confirm-dialog';
 import { COMPACT_HEADERS, expandRow } from './compact-rows.mjs';
+import { openRunOf, targetProgressOf } from './run-selection.mjs';
 import { VirtualRows } from './virtual-rows';
 
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
 type Gate = { verdict: 'MERGE_OK' | 'NEEDS_AUTHOR' | 'MANUAL_CHECK' | 'BLOCKED'; headSha: string | null; stale: boolean; at: string; url: string | null };
 type Pr = { url: string; number: number; state: 'open' | 'merged' | 'closed' | 'unknown'; error?: string; via?: 'record' | 'report' | 'branch'; branch?: string; ci?: Ci | null; gate?: Gate | null; unresolvedReviews?: number | null };
-type Run = { key: string; relPath: string; targets: { id: string; title: string; finished: boolean }[] };
+type Run = { key: string; relPath: string; selection?: 'any' | 'all'; targets: { id: string; title: string; finished: boolean; optional?: boolean }[] };
 type Draft = {
   slug: string; title: string; medium: string | null; stage: string; stageLabel: string; waitingOn: 'agent' | 'author' | 'ci' | 'none';
   openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
@@ -38,7 +39,7 @@ const savedSort = (): SortKey => { try { return localStorage.getItem(SORT_KEY) =
 // Below this many drafts the whole list fits in a glance, and search, folders and sort would only be furniture.
 const TOOLBAR_MIN = 8;
 // The server's stage names and the default author come in Japanese; they read in the writer's language unless the settings changed them.
-const STAGE_KEYS = ['writing', 'awaiting-decision', 'awaiting-confirm', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'];
+const STAGE_KEYS = ['writing', 'awaiting-decision', 'awaiting-confirm', 'confirmed', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'];
 const DEFAULT_AUTHOR = ja['dash.author'];
 export const authorOf = (author: string) => (author === DEFAULT_AUTHOR ? t('dash.author') : author);
 
@@ -51,7 +52,7 @@ const AGENT_ORDER = { ci: 0, agent: 1, author: 2, none: 3 } as const;
 const slugOf = (d: Draft) => d.slug;
 // A pause in typing before the text search is asked: one read per word, not per key.
 const SEARCH_WAIT_MS = 80;
-const openRun = (d: Draft) => d.editorRuns.find(r => r.targets.some(t => !t.finished)) ?? d.editorRuns[0];
+const openRun = (d: Draft) => openRunOf(d);
 
 // Archiving only flags the article; the same call with false brings it back.
 const postArchived = async (slug: string, archived: boolean) => {
@@ -290,6 +291,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const started = scan.drafts.some(d => d.edited || d.stage === 'finished');
   const newest = sortDrafts(live.filter(d => d.waitingOn === 'author' && openRun(d)), 'updated')[0];
   const orient = scan.scope?.kind && hint && !started && newest ? newest : undefined;
+  const orientRun = orient ? openRun(orient) : undefined;
   const open = (href: string) => (e: MouseEvent) => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } };
   const now = new Date();
   // A one-queue view has no section headings under its h1, so its rows are h2; under a section heading they are h3.
@@ -302,6 +304,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       : d.openDecisions != null && d.openDecisions > 0 ? <span className="q-state q-state-open">{t('dash.row.open', { n: d.openDecisions })}</span>
       : d.edited ? <span className="q-state q-state-editing">{t('dash.row.editing')}</span> : null);
     const meta = scan.plain ? [] : [d.medium && mediumLabel(d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
+    const progress = scan.plain ? null : targetProgressOf(d);
     // A finished row in a plain folder already names its way back in (the resume link), which is its arrow.
     const resumable = scan.plain && d.stage === 'finished' && href;
     const menuOpen = openMenuSlug === d.slug;
@@ -316,6 +319,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
         {d.updatedAt && <time className="q-time figures" dateTime={d.updatedAt} title={t('dash.updatedTitle', { date: new Date(d.updatedAt).toLocaleString(localeTag()) })}>{relativeTime(d.updatedAt, now)}</time>}
         {state}
         {meta.length > 0 && <span className="q-meta-text" title={[d.reasons.join('\n'), d.dueFrom && t('dash.dueFrom', { source: d.dueFrom })].filter(Boolean).join('\n') || undefined}>{meta.join(t('sep'))}</span>}
+        {progress && <span className="badge q-progress" data-testid="draft-progress">{t('dash.progress', progress)}</span>}
         {!scan.plain && d.openDecisions != null && d.openDecisions > 0 && <span className="badge" title={d.placeholders.length ? t('dash.placeholders', { items: d.placeholders.join(' / ') }) : undefined}>{t('dash.open', { n: d.openDecisions })}</span>}
         {d.overridden && <span className="badge">{t('dash.manual')}</span>}
         {d.source === 'manual' && <span className="badge" title={t('dash.handAddedTitle')}>{t('dash.handAdded')}</span>}
@@ -413,14 +417,14 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     {last && <p className="q-notice" role="status">
       {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
     </p>}
-    {orient && liveView && active && <section className="dash-orient" aria-labelledby="dash-orient-title">
+    {orient && orientRun && liveView && active && <section className="dash-orient" aria-labelledby="dash-orient-title">
       <div className="dash-orient-text">
         <h2 className="dash-orient-title" id="dash-orient-title">{t('dash.hint.heading')}</h2>
         <p className="dash-orient-note">{t('dash.hint.note')}</p>
       </div>
       <div className="dash-orient-actions">
-        <a className="dash-orient-open" href={`/r/${openRun(orient).key}/`} onClick={open(`/r/${openRun(orient).key}/`)}>{t('dash.hint.title')}<span className="dash-orient-arrow" aria-hidden="true">→</span></a>
-        <a className="dash-orient-target" href={`/r/${openRun(orient).key}/`} onClick={open(`/r/${openRun(orient).key}/`)}>{t('dash.hint.target', { title: orient.title })}</a>
+        <a className="dash-orient-open" href={`/r/${orientRun.key}/`} onClick={open(`/r/${orientRun.key}/`)}>{t('dash.hint.title')}<span className="dash-orient-arrow" aria-hidden="true">→</span></a>
+        <a className="dash-orient-target" href={`/r/${orientRun.key}/`} onClick={open(`/r/${orientRun.key}/`)}>{t('dash.hint.target', { title: orient.title })}</a>
         {onRescope && scan.scope && live.length >= PAGE && <button type="button" className="dash-orient-narrow" onClick={() => onRescope(rescopeOf(scan.scope!))}>{t('dash.hint.narrow')}</button>}
       </div>
       <button type="button" className="dash-orient-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}><CloseIcon /></button>

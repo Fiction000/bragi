@@ -49,7 +49,7 @@ export async function loadDocVersion(reader: DocBytesReader, doc: DocRecord, vie
   return { view, bytes, base_hash: sha256Hex(bytes), base_revision: draft?.revision ?? null };
 }
 
-export const DOC_STAGES = ['writing', 'finished', 'awaiting-decision', 'awaiting-confirm', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'] as const;
+export const DOC_STAGES = ['writing', 'finished', 'awaiting-decision', 'awaiting-confirm', 'confirmed', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'] as const;
 export type DocStage = typeof DOC_STAGES[number];
 
 export interface ListDocsQuery { query?: string; source_id?: string; folder?: string; stage?: DocStage; has_pending_proposals?: boolean; updated_since?: string; order?: 'updated_desc' | 'title_asc' | 'relevance'; limit?: number; cursor?: string }

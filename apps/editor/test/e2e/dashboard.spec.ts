@@ -62,7 +62,7 @@ test('20 the home screen is a read-only queue: the author first, each queue its 
   await expect(meta('deciding-sample')).toContainText('期限 2026-12-05');
   await expect(meta('editing-sample')).toContainText('著者確定待ち');
   await expect(meta('placeholder-sample')).toContainText('未決 1');
-  await expect(meta('confirmed-sample')).toContainText('PR不明');
+  await expect(meta('confirmed-sample')).toContainText('確定済み');
   await expect(meta('pr-sample')).toContainText('ゲート/CI');
   await expect(stageRow(page, 'pr-sample').getByRole('link', { name: /PR #7 マージ待ち/ })).toHaveAttribute('href', 'https://github.com/example/site/pull/7');
   // The author's turn is on top, and the title is the way in.

@@ -151,7 +151,7 @@ test('focus and visibility changes read the server-mode list once, and server mo
   await page.waitForTimeout(500);
   expect(calls).toEqual(['/api/dashboard']);
   await expect(page.locator('[data-section="agents"] h2')).toContainText(ja['dash.sectionAgents']);
-  await expect(page.locator('.q-row[data-slug="confirmed-sample"]')).toContainText('PR不明');
+  await expect(page.locator('.q-row[data-slug="confirmed-sample"]')).toContainText('確定済み');
 });
 
 test('a list read that started before a put-away does not bring the article back', async ({ page }) => {
@@ -187,6 +187,13 @@ test('a server-mode run that is already finished opens finished, with nothing to
   await cp(path.resolve('test/fixtures/run'), path.join(tmp, 'run'), { recursive: true });
   await listen({ run: path.join(tmp, 'run') });
   await page.goto(origin);
+  // Finish the first target; reloading while another target remains unfinished opens the unfinished target.
+  await page.getByRole('button', { name: ja['finish.button'] }).first().click();
+  await page.getByRole('button', { name: ja['finish.ask.confirm'] }).click();
+  await expect(page.getByRole('heading', { name: ja['completion.title'] })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.ProseMirror')).toBeVisible();
+  // Finish the remaining target so the whole run is finished; reloading then opens finished with nothing to reopen.
   await page.getByRole('button', { name: ja['finish.button'] }).first().click();
   await page.getByRole('button', { name: ja['finish.ask.confirm'] }).click();
   await expect(page.getByRole('heading', { name: ja['completion.title'] })).toBeVisible();

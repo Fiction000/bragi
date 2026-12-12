@@ -25,3 +25,4 @@ export * from './extract.ts';
 export * from './sync-engine.ts';
 export * from './queries.ts';
 export * from './copy-store.ts';
+export * from './copy/index.ts';

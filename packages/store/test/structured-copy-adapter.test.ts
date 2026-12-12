@@ -682,16 +682,15 @@ test('detectThreeWayConflicts: handles clean apply, same-edit skip, true conflic
   }
 });
 
-test('defaultExecGit: sets non-interactive GIT_TERMINAL_PROMPT/GIT_SSH_COMMAND and enforces timeout', async (t) => {
-  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-git-env-')));
-  t.after(() => rm(tmp, { recursive: true, force: true }));
+test('defaultExecGit: sets non-interactive GIT_TERMINAL_PROMPT/GIT_SSH_COMMAND and enforces timeout', async () => {
+  const cwd = os.tmpdir();
 
   // Verify GIT_TERMINAL_PROMPT=0 and default GIT_SSH_COMMAND=ssh -o BatchMode=yes via git alias/config expansion
   const envCopy = { ...process.env };
   delete envCopy.GIT_SSH_COMMAND;
   const res = await defaultExecGit(
     ['-c', 'alias.printenv=!printf "%s|%s" "$GIT_TERMINAL_PROMPT" "$GIT_SSH_COMMAND"', 'printenv'],
-    { cwd: tmp, env: envCopy },
+    { cwd, env: envCopy },
   );
   assert.equal(res.code, 0, res.stderr);
   assert.equal(res.stdout, '0|ssh -o BatchMode=yes');
@@ -700,7 +699,7 @@ test('defaultExecGit: sets non-interactive GIT_TERMINAL_PROMPT/GIT_SSH_COMMAND a
   const t0 = Date.now();
   const hung = await defaultExecGit(
     ['-c', 'alias.hang=!sleep 3', 'hang'],
-    { cwd: tmp, timeoutMs: 200 },
+    { cwd, timeoutMs: 200 },
   );
   const elapsed = Date.now() - t0;
   assert.notEqual(hung.code, 0, 'timed-out git command must return non-zero code');

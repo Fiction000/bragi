@@ -17,7 +17,7 @@ test('the MCP server cannot reach a manuscript write: nothing under src names th
   const all = await sources();
   assert.ok(all.some(s => s.file === 'tools.ts') && all.some(s => s.file === 'server.ts'), 'the scan sees the server sources');
   for (const { file, text } of all) {
-    assert.doesNotMatch(text, /write_atomic|createLocalFsAdapter|local-fs-adapter|atomicReplaceFile|atomic-file/, file);
+    assert.doesNotMatch(text, /write_atomic|createLocalFsAdapter|local-fs-adapter|atomicReplaceFile|atomic-file|StructuredCopyAdapter|structured-copy/, file);
     for (const [, spec] of text.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)) {
       assert.ok(!/^@wle\/store\/|packages\/store\/src/.test(spec), `${file} imports the store package only through its index: ${spec}`);
     }

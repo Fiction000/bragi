@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { createAccessVerifier } from './access.mjs';
+import { handleCopyApi } from './copy-api.mjs';
 import { createFinishedEvent, createOutboxWorker, createSecretResolver, describeWebhooks, ensureLegacyEnvEndpoint, importLegacyOutboxes, listPendingOutboxes, saveWebhookEndpoint, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
 import { handleReviewApi, hasActiveReviews, reviewSections } from './review.mjs';
 import { handleEditsApi, hasActiveEdits } from './edits.mjs';
@@ -1008,7 +1009,7 @@ function exampleRequest(body) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false, storeDir = undefined, storeBusyTimeoutMs = undefined, storeBridgeFactory = createStoreBridge, secretStore = undefined, outboxIntervalMs = 15_000 }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false, storeDir = undefined, storeBusyTimeoutMs = undefined, storeBridgeFactory = createStoreBridge, secretStore = undefined, outboxIntervalMs = 15_000, copySources = undefined, copyWorktreeBaseDir = undefined, copyExecGit = undefined, copyExecGh = undefined, mcpToken = undefined, mcpTokenPath = undefined }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   // distill: undefined -> the chosen agent, read at each finish so a change in Settings applies at once; null -> none.
@@ -1029,6 +1030,10 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const notesDir = taskNotesDir === undefined ? defaultTaskNotesDir() : taskNotesDir;
   const slugOf = runDir => path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article';
   const serverEnv = setup?.env ?? process.env;
+  const resolveCopySources = () => {
+    if (Array.isArray(copySources)) return copySources;
+    try { return loadSettings(serverEnv).copySources ?? []; } catch { return []; }
+  };
   const effectiveStoreDir = storeDir === null || storeDir === false
     ? null
     : typeof storeDir === 'string' && storeDir.trim()
@@ -1239,20 +1244,31 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     const host = req.headers.host;
     const isPublic = Boolean(publicHost) && host === publicHost;
     if (!isPublic && host !== `127.0.0.1:${actualPort}` && host !== `localhost:${actualPort}`) return response(res, 403, { error: 'Bad Host' });
-    if (desktopToken && !hasDesktopCookie(req.headers.cookie, desktopToken)) return response(res, 403, { error: 'Desktop token required' });
-    if (isPublic && !(await verifyAccess(req.headers['cf-access-jwt-assertion']))) return response(res, 403, { error: 'Access required' });
+    const rawPath = req.url.split('?')[0];
+    const isLoopbackSnapshotPost = !isPublic && rawPath === '/api/copy/snapshots' && req.method === 'POST';
+    let accessUser = null;
+    if (!isLoopbackSnapshotPost) {
+      if (desktopToken && !hasDesktopCookie(req.headers.cookie, desktopToken)) return response(res, 403, { error: 'Desktop token required' });
+      if (isPublic) {
+        accessUser = await verifyAccess(req.headers['cf-access-jwt-assertion']);
+        if (!accessUser) return response(res, 403, { error: 'Access required' });
+      }
+    }
     let url;
     try { url = new URL(req.url, `http://${host}`); } catch { return response(res, 400, { error: 'Bad URL' }); }
     if (req.method !== 'GET') {
       const expectedOrigin = isPublic ? `https://${host}` : `http://${host}`;
-      if (req.headers.origin !== expectedOrigin) return response(res, 403, { error: 'Bad Origin' });
+      if (isLoopbackSnapshotPost) {
+        if (req.headers.origin !== undefined && req.headers.origin !== expectedOrigin) return response(res, 403, { error: 'Bad Origin' });
+      } else if (req.headers.origin !== expectedOrigin) {
+        return response(res, 403, { error: 'Bad Origin' });
+      }
       if (req.headers['content-type']?.split(';')[0] !== 'application/json') return response(res, 415, { error: 'Expected application/json' });
     }
     // Any write may change a run; the list's signature moves before it starts and again once it is answered.
     const writing = req.method !== 'GET' && plainRoot ? runIndexes.get(plainRoot) : null;
     if (writing) { writing.bump(); res.once('close', () => writing.bump()); }
     try {
-      const rawPath = req.url.split('?')[0];
       if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(setup && dashboard ? { mcp: true } : {}), ...(setup && plainRoot ? { rescope: true } : {}), ...(plainRoot ? { plain: true } : {}), ...(setup && activityLog ? { activity: true } : {}) });
       // Where the local activation log is, for a tester to hand over. Only the desktop app (it has `setup`) answers, also before setup is done.
       if (rawPath === '/api/activity/info') {
@@ -1375,6 +1391,33 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         const body = await readBody(req);
         try { return response(res, 200, await post(body?.client, options)); }
         catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
+      }
+      // UI Copy Table API (/api/copy/*): active in both CMS (layout: null) and Desktop (layout: 'plain') whenever the sidecar store is open.
+      if (rawPath === '/api/copy' || rawPath.startsWith('/api/copy/')) {
+        const bridge = await bridgeForCurrent();
+        const store = bridge?.store() ?? null;
+        return await handleCopyApi({
+          req,
+          res,
+          url,
+          rawPath,
+          isPublic,
+          accessUser,
+          bridge,
+          store,
+          copySources: resolveCopySources(),
+          worktreeBaseDir: copyWorktreeBaseDir,
+          execGit: copyExecGit,
+          execGh: copyExecGh,
+          mcpToken,
+          mcpTokenPath,
+          mcpHttp: MCP_HTTP,
+          kickOutbox: () => void outbox?.kick(),
+          readBody,
+          send: response,
+          workspaceName: path.basename(plainRoot ?? draftsRoot ?? runDir ?? 'bragi'),
+          env: serverEnv,
+        });
       }
       // Webhook endpoints of this workspace's outbox v2. No answer ever carries a URL or a secret: only whether one is kept.
       if (rawPath === '/api/webhooks' || rawPath.startsWith('/api/webhooks/')) {

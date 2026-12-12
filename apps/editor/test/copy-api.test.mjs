@@ -1,0 +1,835 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import http from 'node:http';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  deriveCatalogId,
+  openStore,
+  sha256Hex,
+  upsertCopyShot,
+  upsertWebhookEndpoint,
+  workspaceKeyFor,
+} from '@wle/core';
+import { createAccessVerifier } from '../access.mjs';
+import { createEditorServer } from '../server.mjs';
+import { testSecrets } from './fixtures/secret-store.mjs';
+
+const execFileAsync = promisify(execFile);
+const FIXTURES = path.resolve(import.meta.dirname, '../../../packages/store/test/fixtures/copy');
+
+// Minimal valid 1x1 transparent PNG (67 bytes)
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64',
+);
+
+const TEAM = 'team.cloudflareaccess.com';
+const AUD = 'aud-copy-test';
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256' };
+const b64 = (v) => Buffer.from(JSON.stringify(v)).toString('base64url');
+function makeAccessJwt(claims = {}) {
+  const now = Math.floor(Date.now() / 1000);
+  const h = b64({ alg: 'RS256', kid: 'k1' });
+  const p = b64({
+    iss: `https://${TEAM}`,
+    aud: [AUD],
+    sub: 'user-owner',
+    email: 'owner@example.com',
+    type: 'app',
+    iat: now,
+    exp: now + 600,
+    ...claims,
+  });
+  return `${h}.${p}.${sign('RSA-SHA256', Buffer.from(`${h}.${p}`), privateKey).toString('base64url')}`;
+}
+const makeVerifier = () => createAccessVerifier({
+  teamDomain: TEAM,
+  audience: AUD,
+  emails: ['owner@example.com'],
+  fetchKeys: async () => ({ keys: [jwk] }),
+});
+
+async function git(cwd, args) {
+  const { stdout } = await execFileAsync('git', args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_AUTHOR_NAME: 'Test Author',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test Author',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  });
+  return stdout.trim();
+}
+
+function rawHttp(port, method, reqPath, headers = {}, body = undefined) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: '127.0.0.1', port, path: reqPath, method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const buf = Buffer.concat(chunks);
+        let json = null;
+        try { json = JSON.parse(buf.toString('utf8')); } catch {}
+        resolve({ status: res.statusCode, headers: res.headers, body: buf, text: buf.toString('utf8'), json });
+      });
+    });
+    req.on('error', reject);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
+async function setupCopyEnv(t, { mode = 'cms', publicHost = null, desktopToken = null, withGitRemote = true } = {}) {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-copy-api-')));
+  const draftsRoot = path.join(tmp, 'drafts');
+  const plainRoot = mode === 'desktop' ? path.join(tmp, 'vault') : null;
+  const storeDir = path.join(tmp, 'state');
+  const worktreeBaseDir = path.join(tmp, 'worktrees');
+  const repoDir = path.join(tmp, 'sample-repo');
+  const remoteDir = path.join(tmp, 'remote.git');
+  const shotsDir = path.join(repoDir, 'docs', 'copy-shots');
+
+  await mkdir(draftsRoot, { recursive: true });
+  if (plainRoot) {
+    await mkdir(plainRoot, { recursive: true });
+    await writeFile(path.join(plainRoot, 'hello.md'), '# Hello\n\nBody.\n');
+  }
+  await mkdir(shotsDir, { recursive: true });
+  await mkdir(path.join(repoDir, 'App'), { recursive: true });
+  await cp(path.join(FIXTURES, 'sample-app.xcstrings'), path.join(repoDir, 'App', 'Localizable.xcstrings'));
+  await writeFile(path.join(shotsDir, 'settings@ja-light.png'), TINY_PNG);
+  await writeFile(path.join(shotsDir, 'fake.png'), 'not a png file at all\n');
+  await writeFile(path.join(shotsDir, 'vector.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+  const outsideFile = path.join(tmp, 'secret-outside.png');
+  await writeFile(outsideFile, TINY_PNG);
+  await symlink(outsideFile, path.join(shotsDir, 'linked.png'));
+
+  if (withGitRemote) {
+    await mkdir(remoteDir, { recursive: true });
+    await git(remoteDir, ['init', '--bare', '--initial-branch=main']);
+    await git(repoDir, ['init', '--initial-branch=main']);
+    await git(repoDir, ['config', 'user.name', 'Test Author']);
+    await git(repoDir, ['config', 'user.email', 'test@example.com']);
+    await git(repoDir, ['config', 'commit.gpgsign', 'false']);
+    await git(repoDir, ['add', 'App/Localizable.xcstrings', 'docs/copy-shots/settings@ja-light.png']);
+    await git(repoDir, ['commit', '-m', 'Initial copy catalog']);
+    await git(repoDir, ['remote', 'add', 'origin', remoteDir]);
+    await git(repoDir, ['push', '-u', 'origin', 'main']);
+  }
+
+  const ghCalls = [];
+  const execGh = async (args, opts) => {
+    ghCalls.push({ args, input: opts?.input });
+    return { code: 0, stdout: 'https://github.com/Fiction000/sample-app/pull/101\n', stderr: '' };
+  };
+
+  const sentWebhooks = [];
+  const webhookFetch = async (url, init) => {
+    sentWebhooks.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+    return new Response(null, { status: 200 });
+  };
+
+  const mcpToken = randomBytes(24).toString('base64url');
+  const copySources = [
+    {
+      id: 'sample-app',
+      label: 'サンプル アプリ',
+      adapter: 'xcstrings',
+      repo: repoDir,
+      files: ['App/Localizable.xcstrings'],
+      screenshots: 'docs/copy-shots',
+      locales: ['ja', 'en'],
+      github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+    },
+  ];
+
+  const server = await createEditorServer({
+    draftsRoot,
+    plainRoot,
+    storeDir,
+    port: 0,
+    github: null,
+    taskNotesDir: null,
+    distill: null,
+    desktopToken,
+    publicHost,
+    verifyAccess: publicHost ? makeVerifier() : null,
+    webhookUrl: undefined,
+    webhookFetch,
+    secretStore: testSecrets(),
+    outboxIntervalMs: 60_000,
+    copySources,
+    copyWorktreeBaseDir: worktreeBaseDir,
+    copyExecGh: execGh,
+    mcpToken,
+  });
+
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+
+  const port = server.address().port;
+  const host = `127.0.0.1:${port}`;
+  const origin = `http://${host}`;
+  const cookieHeader = desktopToken ? { cookie: `bragi_desktop=${desktopToken}` } : {};
+  const catalogId = deriveCatalogId('sample-app', 'App/Localizable.xcstrings');
+
+  const req = (method, urlPath, body, extraHeaders = {}) => {
+    const isJson = body !== undefined;
+    const headers = {
+      host,
+      ...cookieHeader,
+      ...(method !== 'GET' ? { origin, 'content-type': 'application/json' } : {}),
+      ...extraHeaders,
+    };
+    return rawHttp(port, method, urlPath, headers, isJson ? JSON.stringify(body) : undefined);
+  };
+
+  return {
+    tmp, draftsRoot, plainRoot, storeDir, repoDir, remoteDir, worktreeBaseDir,
+    server, port, host, origin, catalogId, mcpToken, ghCalls, sentWebhooks, req,
+  };
+}
+
+function makeSnapshotPayload(sourceKey = 'site-web') {
+  const litHash = sha256Hex('プロフィールと連絡先へ');
+  return {
+    source_key: sourceKey,
+    repo_sha: '8d14070abcdef1234',
+    author_agent: 'hermes-test',
+    idempotency_key: 'snap-001',
+    catalog: {
+      schema: 'bragi.copy-catalog/1',
+      label: 'example.dev',
+      adapter: 'snapshot',
+      source_language: 'ja',
+      locales: ['ja'],
+      base: {
+        kind: 'snapshot',
+        snapshot_id: '',
+        repo_sha: '8d14070abcdef1234',
+        submitted_by: 'hermes-test',
+        submitted_at: '2026-12-12T00:00:00Z',
+      },
+      groups: [{ id: 'home', label: 'トップ', order: 0 }],
+      entries: [
+        {
+          label: 'トップ・プロフィールへのリンク',
+          group: 'home',
+          locales: { ja: { unit: { value: 'プロフィールと連絡先へ', state: null, pointer: '' }, pointer: '' } },
+          placeholders: [],
+          sourceRef: {
+            kind: 'code',
+            file: 'src/pages/index.astro',
+            line: 82,
+            column: 10,
+            end_line: 82,
+            end_column: 21,
+            literal_hash: litHash,
+            context_before: '<span>',
+            context_after: '</span>',
+            quote: 'jsx_text',
+          },
+        },
+      ],
+    },
+  };
+}
+
+test('copy-api: ID validation (400), unregistered catalog (404), Origin mismatch (403), and path non-exposure', async (t) => {
+  const env = await setupCopyEnv(t, { mode: 'cms' });
+
+  // Invalid catalogId -> 400
+  assert.equal((await env.req('GET', '/api/copy/catalogs/not-a-valid-id')).status, 400);
+  // Valid format but unregistered catalogId -> 404
+  assert.equal((await env.req('GET', `/api/copy/catalogs/cat_${'0'.repeat(16)}`)).status, 404);
+  // Invalid entryId -> 400
+  assert.equal((await env.req('DELETE', `/api/copy/catalogs/${env.catalogId}/changes/bad-entry?locale=ja`)).status, 400);
+  // Invalid shotId -> 400
+  assert.equal((await env.req('GET', '/api/copy/shots/bad-shot')).status, 400);
+
+  // Origin mismatch on write -> 403
+  const badOrigin = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/plan`, {}, { origin: 'http://evil.example' });
+  assert.equal(badOrigin.status, 403);
+
+  // Catalog listing never leaks absolute repo path
+  const listRes = await env.req('GET', '/api/copy/catalogs');
+  assert.equal(listRes.status, 200);
+  assert.equal(listRes.json.catalogs.length, 1);
+  assert.equal(listRes.json.catalogs[0].catalog_id, env.catalogId);
+  assert.ok(!listRes.text.includes(env.repoDir), 'API must never expose absolute repo path');
+});
+
+test('copy-api: works in both CMS (plainRoot: null) and Desktop (plainRoot + desktopToken) modes', async (t) => {
+  for (const mode of ['cms', 'desktop']) {
+    const desktopToken = mode === 'desktop' ? randomBytes(18).toString('base64url') : null;
+    const env = await setupCopyEnv(t, { mode, desktopToken, withGitRemote: false });
+
+    if (desktopToken) {
+      // Missing desktop cookie -> 403
+      const noCookie = await rawHttp(env.port, 'GET', '/api/copy/catalogs', { host: env.host });
+      assert.equal(noCookie.status, 403);
+    }
+
+    const list = await env.req('GET', '/api/copy/catalogs');
+    assert.equal(list.status, 200, `mode=${mode}`);
+    const cat = await env.req('GET', `/api/copy/catalogs/${env.catalogId}?query=Session&limit=5`);
+    assert.equal(cat.status, 200, `mode=${mode}`);
+    assert.ok(cat.json.catalog.entries.some((e) => e.label === 'Start Session'));
+  }
+});
+
+test('copy-api: edit autosave, CAS 409, undo DELETE, meta PUT, blocking 422, confirmed guard, and PR submit E2E', async (t) => {
+  const env = await setupCopyEnv(t, { mode: 'cms', publicHost: 'cms.example.dev' });
+
+  const catRes = await env.req('GET', `/api/copy/catalogs/${env.catalogId}`);
+  assert.equal(catRes.status, 200);
+  const startEntry = catRes.json.catalog.entries.find((e) => e.label === 'Start Session');
+  const stepEntry = catRes.json.catalog.entries.find((e) => e.label === 'Step %lld of 4');
+  assert.ok(startEntry && stepEntry);
+
+  // Meta update (sets maxChars -> triggers MAX_CHARS warning)
+  const metaRes = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/meta/${startEntry.id}`, {
+    group_id: 'onboarding',
+    max_chars_json: JSON.stringify({ ja: 6 }),
+    note: 'Short button label',
+  });
+  assert.equal(metaRes.status, 200);
+  assert.equal(metaRes.json.meta.group_id, 'onboarding');
+
+  // CAS mismatch -> 409
+  const stalePut = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/changes`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    before: 'セッションを始める',
+    after: '開始する',
+    base_entry_hash: 'f'.repeat(64),
+  });
+  assert.equal(stalePut.status, 409);
+
+  // Valid edit with MAX_CHARS warning (non-blocking)
+  const editOk = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/changes`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    before: 'セッションを始める',
+    after: 'セッションを開始する',
+    base_entry_hash: startEntry.entry_hash,
+  });
+  assert.equal(editOk.status, 200);
+  assert.equal(editOk.json.check.ok, true);
+  assert.ok(editOk.json.check.warnings.some((w) => w.code === 'MAX_CHARS'));
+  const changeSetId = editOk.json.change_set_id;
+
+  // Edit with missing placeholder -> blocking diagnostic
+  const editBlock = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/changes`, {
+    entry_id: stepEntry.id,
+    locale: 'ja',
+    before: 'ステップ %lld / 4',
+    after: 'ステップ / 4',
+    base_entry_hash: stepEntry.entry_hash,
+  });
+  assert.equal(editBlock.status, 200);
+  assert.equal(editBlock.json.check.ok, false);
+  assert.ok(editBlock.json.check.blocking.some((b) => b.code === 'PH_MISSING'));
+
+  // Submit with blocking diagnostic -> 422
+  const blockedSubmit = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/submit`, {
+    change_set_id: changeSetId,
+    mode: 'pr',
+    branch: 'bragi/copy-blocked',
+    title: 'Should be blocked',
+    confirmed: true,
+  });
+  assert.equal(blockedSubmit.status, 422);
+  assert.ok(blockedSubmit.json.blocking.length > 0);
+  assert.equal(env.ghCalls.length, 0);
+
+  // Undo the blocking change via DELETE
+  const delRes = await env.req('DELETE', `/api/copy/catalogs/${env.catalogId}/changes/${stepEntry.id}?locale=ja`);
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.json.deleted, true);
+
+  // Plan preview works without touching disk
+  const diskBefore = await readFile(path.join(env.repoDir, 'App', 'Localizable.xcstrings'));
+  const planRes = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/plan`, {});
+  assert.equal(planRes.status, 200);
+  assert.equal(planRes.json.changed_count, 1);
+  assert.equal(planRes.json.blocking_count, 0);
+  assert.equal(planRes.json.can_submit, true);
+  assert.deepEqual(await readFile(path.join(env.repoDir, 'App', 'Localizable.xcstrings')), diskBefore);
+
+  // Submit without confirmed: true -> 403
+  const unconfirmed = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/submit`, {
+    change_set_id: changeSetId,
+    mode: 'pr',
+    branch: 'bragi/copy-unconfirmed',
+    title: 'No confirm',
+    confirmed: false,
+  });
+  assert.equal(unconfirmed.status, 403);
+  assert.equal(env.ghCalls.length, 0);
+
+  // Submit via CMS publicHost with verified Cloudflare Access JWT -> 200 & PR created!
+  const prSubmit = await rawHttp(
+    env.port,
+    'POST',
+    `/api/copy/catalogs/${env.catalogId}/submit`,
+    {
+      host: 'cms.example.dev',
+      origin: 'https://cms.example.dev',
+      'content-type': 'application/json',
+      'cf-access-jwt-assertion': makeAccessJwt(),
+    },
+    JSON.stringify({
+      change_set_id: changeSetId,
+      mode: 'pr',
+      branch: 'bragi/copy-cms-pr1',
+      title: 'copy: refine Start Session',
+      confirmed: true,
+    }),
+  );
+  assert.equal(prSubmit.status, 200, prSubmit.text);
+  assert.equal(prSubmit.json.change_set.status, 'written_back');
+  assert.equal(prSubmit.json.pr.url, 'https://github.com/Fiction000/sample-app/pull/101');
+  assert.equal(env.ghCalls.length, 1);
+  // Checkout file untouched
+  assert.deepEqual(await readFile(path.join(env.repoDir, 'App', 'Localizable.xcstrings')), diskBefore);
+});
+
+test('copy-api: 3-way conflict blocks PR submit (409) and resolves via /conflicts and /conflicts/resolve', async (t) => {
+  const env = await setupCopyEnv(t, { mode: 'cms' });
+  const catRes = await env.req('GET', `/api/copy/catalogs/${env.catalogId}`);
+  const startEntry = catRes.json.catalog.entries.find((e) => e.label === 'Start Session');
+
+  // Author edits Start Session
+  const editRes = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/changes`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    before: 'セッションを始める',
+    after: '著者の文言',
+    base_entry_hash: startEntry.entry_hash,
+  });
+  assert.equal(editRes.status, 200);
+  const changeSetId = editRes.json.change_set_id;
+
+  // Simulate upstream change pushed to origin/main from another clone
+  const otherClone = path.join(env.tmp, 'other-clone');
+  await git(env.tmp, ['clone', env.remoteDir, otherClone]);
+  await git(otherClone, ['config', 'user.name', 'Other']);
+  await git(otherClone, ['config', 'user.email', 'other@example.com']);
+  await git(otherClone, ['config', 'commit.gpgsign', 'false']);
+  const otherFile = path.join(otherClone, 'App', 'Localizable.xcstrings');
+  const raw = await readFile(otherFile, 'utf8');
+  await writeFile(otherFile, raw.replace('セッションを始める', '外部の文言'));
+  await git(otherClone, ['add', 'App/Localizable.xcstrings']);
+  await git(otherClone, ['commit', '-m', 'Upstream edit']);
+  await git(otherClone, ['push', 'origin', 'main']);
+
+  // PR submit detects 3-way conflict -> 409
+  const conflictSubmit = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/submit`, {
+    change_set_id: changeSetId,
+    mode: 'pr',
+    branch: 'bragi/copy-conflict',
+    title: 'Conflict test',
+    confirmed: true,
+  });
+  assert.equal(conflictSubmit.status, 409, conflictSubmit.text);
+  assert.equal(conflictSubmit.json.conflicts.length, 1);
+  assert.equal(conflictSubmit.json.conflicts[0].theirs, '外部の文言');
+  assert.equal(conflictSubmit.json.conflicts[0].ours, '著者の文言');
+
+  // GET /conflicts?ref=upstream lists the conflict
+  const listConflicts = await env.req('GET', `/api/copy/catalogs/${env.catalogId}/conflicts?ref=upstream`);
+  assert.equal(listConflicts.status, 200);
+  assert.equal(listConflicts.json.conflicted, true);
+  assert.equal(listConflicts.json.conflicts.length, 1);
+
+  // Resolve manually -> updates draft change and allows submit
+  const resolved = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/conflicts/resolve`, {
+    entry_id: startEntry.id,
+    locale: 'ja',
+    resolution: 'manual',
+    merged_value: '統合した文言',
+    ref: 'upstream',
+  });
+  assert.equal(resolved.status, 200, resolved.text);
+  assert.equal(resolved.json.resolved, true);
+
+  // Now PR submit succeeds!
+  const okSubmit = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/submit`, {
+    change_set_id: changeSetId,
+    mode: 'pr',
+    branch: 'bragi/copy-resolved',
+    title: 'Resolved copy',
+    confirmed: true,
+  });
+  assert.equal(okSubmit.status, 200, okSubmit.text);
+  assert.equal(okSubmit.json.change_set.status, 'written_back');
+});
+
+test('copy-api: POST /api/copy/snapshots enforces publicHost 403, Bearer 401, snapshot shots, and webhook copy.submitted enqueue', async (t) => {
+  const env = await setupCopyEnv(t, { mode: 'cms', publicHost: 'cms.example.dev', withGitRemote: false });
+  const payload = makeSnapshotPayload('site-web');
+
+  // Public host MUST return 403 EVEN WITH valid Access JWT, valid Origin, AND valid Bearer token
+  const pubSnap = await rawHttp(
+    env.port,
+    'POST',
+    '/api/copy/snapshots',
+    {
+      host: 'cms.example.dev',
+      origin: 'https://cms.example.dev',
+      'content-type': 'application/json',
+      'cf-access-jwt-assertion': makeAccessJwt(),
+      authorization: `Bearer ${env.mcpToken}`,
+    },
+    JSON.stringify(payload),
+  );
+  assert.equal(pubSnap.status, 403, 'public host must reject POST /api/copy/snapshots with 403');
+
+  // Loopback without Bearer token -> 401
+  const noAuth = await rawHttp(
+    env.port,
+    'POST',
+    '/api/copy/snapshots',
+    { host: env.host, 'content-type': 'application/json' },
+    JSON.stringify(payload),
+  );
+  assert.equal(noAuth.status, 401);
+
+  // Loopback with SVG screenshot -> 415
+  const svgSnap = await rawHttp(
+    env.port,
+    'POST',
+    '/api/copy/snapshots',
+    { host: env.host, 'content-type': 'application/json', authorization: `Bearer ${env.mcpToken}` },
+    JSON.stringify({
+      ...payload,
+      idempotency_key: 'snap-svg',
+      screenshots: [{ mime: 'image/svg+xml', base64: Buffer.from('<svg></svg>').toString('base64') }],
+    }),
+  );
+  assert.equal(svgSnap.status, 415);
+
+  // Loopback with spoofed PNG screenshot -> 415
+  const fakeSnap = await rawHttp(
+    env.port,
+    'POST',
+    '/api/copy/snapshots',
+    { host: env.host, 'content-type': 'application/json', authorization: `Bearer ${env.mcpToken}` },
+    JSON.stringify({
+      ...payload,
+      idempotency_key: 'snap-fake',
+      screenshots: [{ mime: 'image/png', base64: Buffer.from('plain text masquerading as png').toString('base64') }],
+    }),
+  );
+  assert.equal(fakeSnap.status, 415);
+
+  // Loopback with valid Bearer token + valid PNG screenshot -> 200
+  const okSnap = await rawHttp(
+    env.port,
+    'POST',
+    '/api/copy/snapshots',
+    { host: env.host, 'content-type': 'application/json', authorization: `Bearer ${env.mcpToken}` },
+    JSON.stringify({
+      ...payload,
+      screenshots: [{ shot_ref: 'home', mime: 'image/png', base64: TINY_PNG.toString('base64') }],
+    }),
+  );
+  assert.equal(okSnap.status, 200, okSnap.text);
+  assert.equal(okSnap.json.created, true);
+  const snapCatalogId = okSnap.json.catalog_id;
+  assert.equal(snapCatalogId, deriveCatalogId('site-web', 'snapshot'));
+  assert.equal(okSnap.json.shots.length, 1);
+  const snapShotId = okSnap.json.shots[0].shot_id;
+
+  // Idempotent retry returns created: false; different payload with same key returns 409
+  const retrySnap = await rawHttp(
+    env.port,
+    'POST',
+    '/api/copy/snapshots',
+    { host: env.host, 'content-type': 'application/json', authorization: `Bearer ${env.mcpToken}` },
+    JSON.stringify(payload),
+  );
+  assert.equal(retrySnap.status, 200);
+  assert.equal(retrySnap.json.created, false);
+  const conflictSnap = await rawHttp(
+    env.port,
+    'POST',
+    '/api/copy/snapshots',
+    { host: env.host, 'content-type': 'application/json', authorization: `Bearer ${env.mcpToken}` },
+    JSON.stringify({ ...payload, repo_sha: 'deadbeef12345678' }),
+  );
+  assert.equal(conflictSnap.status, 409);
+
+  // Serve snapshot screenshot with security headers
+  const shotRes = await env.req('GET', `/api/copy/shots/${snapShotId}`);
+  assert.equal(shotRes.status, 200);
+  assert.equal(shotRes.headers['content-type'], 'image/png');
+  assert.equal(shotRes.headers['x-content-type-options'], 'nosniff');
+  assert.equal(shotRes.headers['content-security-policy'], "default-src 'none'; img-src 'self'");
+  assert.equal(shotRes.headers['cache-control'], 'private, max-age=300');
+  assert.deepEqual(shotRes.body, TINY_PNG);
+
+  // Register a webhook endpoint subscribing to copy.submitted
+  const wh = await env.req('POST', '/api/webhooks', {
+    name: 'hermes-copy',
+    url: 'http://127.0.0.1:9999/hooks/copy',
+    signingSecret: randomBytes(16).toString('hex'),
+    eventTypes: ['copy.submitted'],
+  });
+  assert.equal(wh.status, 200, wh.text);
+
+  // Edit snapshot entry & submit via webhook mode
+  const snapCat = await env.req('GET', `/api/copy/catalogs/${snapCatalogId}`);
+  assert.equal(snapCat.status, 200);
+  const entry = snapCat.json.catalog.entries[0];
+  const edited = await env.req('PUT', `/api/copy/catalogs/${snapCatalogId}/changes`, {
+    entry_id: entry.id,
+    locale: 'ja',
+    before: 'プロフィールと連絡先へ',
+    after: 'プロフィールと連絡先',
+    base_entry_hash: entry.entry_hash,
+  });
+  assert.equal(edited.status, 200);
+
+  const sub = await env.req('POST', `/api/copy/catalogs/${snapCatalogId}/submit`, {
+    change_set_id: edited.json.change_set_id,
+    mode: 'webhook',
+    note: 'Tidy link wording',
+    confirmed: true,
+  });
+  assert.equal(sub.status, 200, sub.text);
+  assert.equal(sub.json.change_set.status, 'submitted');
+  assert.equal(sub.json.webhook.enqueued.length, 1);
+
+  // Wait briefly for outbox delivery and verify envelope
+  const deadline = Date.now() + 3000;
+  while (env.sentWebhooks.length === 0 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.equal(env.sentWebhooks.length, 1);
+  assert.equal(env.sentWebhooks[0].body.event, 'copy.submitted');
+  assert.equal(env.sentWebhooks[0].body.doc_id, snapCatalogId);
+  assert.equal(env.sentWebhooks[0].body.data.changes.length, 1);
+  assert.equal(env.sentWebhooks[0].body.data.changes[0].after, 'プロフィールと連絡先');
+  assert.equal(env.sentWebhooks[0].body.data.truncated, false);
+});
+
+test('copy-api: GET /api/copy/shots/:shotId enforces symlink rejection, SVG rejection (415), and magic-number mismatch (415)', async (t) => {
+  const env = await setupCopyEnv(t, { mode: 'cms', withGitRemote: false });
+
+  // Open the server's store to register repo shots (valid, symlink, svg, fake png)
+  await env.req('GET', '/api/copy/catalogs'); // ensures store is open
+  const wsKey = workspaceKeyFor(await realpath(env.draftsRoot));
+  const store = openStore({ stateDir: env.storeDir, workspaceKey: wsKey });
+  t.after(() => store.close());
+
+  const validShotId = `shot_${sha256Hex(TINY_PNG).slice(0, 16)}`;
+  const symlinkShotId = `shot_${'a'.repeat(16)}`;
+  const fakePngShotId = `shot_${'b'.repeat(16)}`;
+  const svgShotId = `shot_${'c'.repeat(16)}`;
+
+  upsertCopyShot(store, {
+    shot_id: validShotId,
+    catalog_id: env.catalogId,
+    origin: 'repo',
+    rel_path: 'settings@ja-light.png',
+    mime: 'image/png',
+    byte_size: TINY_PNG.byteLength,
+    sha256: sha256Hex(TINY_PNG),
+  });
+  upsertCopyShot(store, {
+    shot_id: symlinkShotId,
+    catalog_id: env.catalogId,
+    origin: 'repo',
+    rel_path: 'linked.png',
+    mime: 'image/png',
+    byte_size: TINY_PNG.byteLength,
+    sha256: sha256Hex(TINY_PNG),
+  });
+  upsertCopyShot(store, {
+    shot_id: fakePngShotId,
+    catalog_id: env.catalogId,
+    origin: 'repo',
+    rel_path: 'fake.png',
+    mime: 'image/png',
+    byte_size: 22,
+    sha256: sha256Hex('not a png file at all\n'),
+  });
+  // Insert SVG shot directly into DB (bypassing upsertCopyShot mime check to prove HTTP layer rejects SVG extension/bytes)
+  upsertCopyShot(store, {
+    shot_id: svgShotId,
+    catalog_id: env.catalogId,
+    origin: 'repo',
+    rel_path: 'vector.svg',
+    mime: 'image/png',
+    byte_size: 64,
+    sha256: sha256Hex('<svg/>'),
+  });
+
+  // Valid PNG -> 200 with full §5.3 headers
+  const ok = await env.req('GET', `/api/copy/shots/${validShotId}`);
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal(ok.headers['content-type'], 'image/png');
+  assert.equal(ok.headers['x-content-type-options'], 'nosniff');
+  assert.equal(ok.headers['content-security-policy'], "default-src 'none'; img-src 'self'");
+  assert.equal(ok.headers['cache-control'], 'private, max-age=300');
+  assert.equal(ok.headers['content-disposition'], 'inline');
+  assert.deepEqual(ok.body, TINY_PNG);
+
+  // Symlink shot -> rejected (400/403)
+  const sym = await env.req('GET', `/api/copy/shots/${symlinkShotId}`);
+  assert.ok(sym.status === 400 || sym.status === 403, `expected symlink rejection, got ${sym.status}`);
+
+  // Spoofed PNG (text bytes with .png extension) -> 415
+  const fake = await env.req('GET', `/api/copy/shots/${fakePngShotId}`);
+  assert.equal(fake.status, 415, `expected 415 for spoofed PNG, got ${fake.status}`);
+
+  // SVG file -> 415
+  const svg = await env.req('GET', `/api/copy/shots/${svgShotId}`);
+  assert.equal(svg.status, 415, `expected 415 for SVG, got ${svg.status}`);
+
+  // Missing shot -> 404 without creating copy-shots dir on GET
+  const missingShot = await env.req('GET', `/api/copy/shots/shot_${'9'.repeat(16)}`);
+  assert.equal(missingShot.status, 404);
+});
+
+test('copy-api: conflicts/resolve supports adopt_external and keep_author, and webhook truncates payloads > 256 KiB', async (t) => {
+  const env = await setupCopyEnv(t, { mode: 'cms', withGitRemote: false });
+  const catRes = await env.req('GET', `/api/copy/catalogs/${env.catalogId}`);
+  const startEntry = catRes.json.catalog.entries.find((e) => e.label === 'Start Session');
+  const openEntry = catRes.json.catalog.entries.find((e) => e.label === 'Open in App/Library');
+  assert.ok(startEntry && openEntry);
+
+  // Edit two entries
+  const e1 = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/changes`, {
+    entry_id: startEntry.id, locale: 'ja', before: 'セッションを始める', after: '著者案1', base_entry_hash: startEntry.entry_hash,
+  });
+  assert.equal(e1.status, 200);
+  const e2 = await env.req('PUT', `/api/copy/catalogs/${env.catalogId}/changes`, {
+    entry_id: openEntry.id, locale: 'ja', before: 'アプリ/ライブラリで開く', after: '著者案2', base_entry_hash: openEntry.entry_hash,
+  });
+  assert.equal(e2.status, 200);
+
+  // Modify both on disk to trigger local 3-way conflicts
+  const filePath = path.join(env.repoDir, 'App', 'Localizable.xcstrings');
+  const raw = await readFile(filePath, 'utf8');
+  await writeFile(
+    filePath,
+    raw.replace('セッションを始める', '外部案1').replace('アプリ/ライブラリで開く', '外部案2'),
+  );
+
+  const c1 = await env.req('GET', `/api/copy/catalogs/${env.catalogId}/conflicts`);
+  assert.equal(c1.status, 200);
+  assert.equal(c1.json.conflicts.length, 2);
+
+  // Resolve one with adopt_external and one with keep_author
+  const r = await env.req('POST', `/api/copy/catalogs/${env.catalogId}/conflicts/resolve`, {
+    resolutions: [
+      { entry_id: startEntry.id, locale: 'ja', resolution: 'adopt_external' },
+      { entry_id: openEntry.id, locale: 'ja', resolution: 'keep_author' },
+    ],
+  });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.remaining_conflicts.length, 0);
+
+  // Verify snapshot webhook truncation (>256 KiB -> truncated: true, <=200 changes)
+  const bigEntries = [];
+  for (let i = 0; i < 210; i++) {
+    const val = `初期文言-${i}`;
+    bigEntries.push({
+      label: `Entry ${i}`,
+      group: 'bulk',
+      locales: { ja: { unit: { value: val, state: null, pointer: '' }, pointer: '' } },
+      placeholders: [],
+      sourceRef: {
+        kind: 'code',
+        file: `src/page-${i}.astro`,
+        line: i + 1,
+        column: 1,
+        end_line: i + 1,
+        end_column: 20,
+        literal_hash: sha256Hex(val),
+        context_before: 'x'.repeat(200),
+        context_after: 'y'.repeat(200),
+        quote: 'jsx_text',
+      },
+    });
+  }
+  const bigSnap = await rawHttp(
+    env.port,
+    'POST',
+    '/api/copy/snapshots',
+    { host: env.host, 'content-type': 'application/json', authorization: `Bearer ${env.mcpToken}` },
+    JSON.stringify({
+      source_key: 'bulk-site',
+      repo_sha: '1234567890abcdef',
+      author_agent: 'hermes-test',
+      idempotency_key: 'bulk-snap-1',
+      catalog: {
+        schema: 'bragi.copy-catalog/1',
+        label: 'bulk.dev',
+        adapter: 'snapshot',
+        source_language: 'ja',
+        locales: ['ja'],
+        base: { kind: 'snapshot', snapshot_id: '', repo_sha: '1234567890abcdef', submitted_by: 'hermes-test', submitted_at: '2026-12-12T00:00:00Z' },
+        groups: [{ id: 'bulk', label: '一括', order: 0 }],
+        entries: bigEntries,
+      },
+    }),
+  );
+  assert.equal(bigSnap.status, 200, bigSnap.text);
+  const bulkCatalogId = bigSnap.json.catalog_id;
+
+  const wh = await env.req('POST', '/api/webhooks', {
+    name: 'bulk-hook',
+    url: 'http://127.0.0.1:9999/hooks/bulk',
+    signingSecret: randomBytes(16).toString('hex'),
+    eventTypes: ['copy.submitted'],
+  });
+  assert.equal(wh.status, 200);
+
+  const bulkCat = await env.req('GET', `/api/copy/catalogs/${bulkCatalogId}?limit=250`);
+  assert.equal(bulkCat.status, 200);
+  const longAfter = 'あ'.repeat(500);
+  let bulkCsId = null;
+  for (const entry of bulkCat.json.catalog.entries) {
+    const put = await env.req('PUT', `/api/copy/catalogs/${bulkCatalogId}/changes`, {
+      entry_id: entry.id,
+      locale: 'ja',
+      before: entry.locales.ja.unit.value,
+      after: longAfter,
+      base_entry_hash: entry.entry_hash,
+    });
+    assert.equal(put.status, 200);
+    bulkCsId = put.json.change_set_id;
+  }
+
+  const bulkSub = await env.req('POST', `/api/copy/catalogs/${bulkCatalogId}/submit`, {
+    change_set_id: bulkCsId,
+    mode: 'webhook',
+    confirmed: true,
+  });
+  assert.equal(bulkSub.status, 200, bulkSub.text);
+  assert.equal(bulkSub.json.truncated, true);
+  assert.equal(bulkSub.json.webhook.enqueued.length, 1);
+  const deadline = Date.now() + 3000;
+  while (env.sentWebhooks.length === 0 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.equal(env.sentWebhooks.length, 1);
+  assert.equal(env.sentWebhooks[0].body.data.truncated, true);
+  assert.ok(env.sentWebhooks[0].body.data.changes.length <= 200);
+  assert.equal(env.sentWebhooks[0].body.data.fetch_full_changes.tool, 'get_copy_changes');
+});

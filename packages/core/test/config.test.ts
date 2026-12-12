@@ -187,3 +187,76 @@ test('settings: a known key of the wrong type is still refused, unknown keys bes
     await withFile(content, (file) => assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, JSON.stringify(content)));
   }
 });
+
+test('settings: copySources defaults to empty array and validates typed entries', async () => {
+  assert.deepEqual(loadSettings({}).copySources, []);
+
+  await withFile({
+    vault: '/v',
+    copySources: [
+      {
+        id: 'sample-app',
+        label: 'サンプル アプリ',
+        adapter: 'xcstrings',
+        repo: '/repos/sample-app',
+        files: ['App/Localizable.xcstrings'],
+        screenshots: 'docs/copy-shots',
+        locales: ['ja', 'en'],
+        github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+      },
+      {
+        id: 'site_web',
+        label: 'example.dev',
+        adapter: 'snapshot',
+        repo: 'relative/site',
+        github: { owner: 'Fiction000', repo: 'example.dev', base: 'master' },
+      },
+    ],
+  }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.equal(s.warnings.length, 0);
+    assert.equal(s.copySources.length, 2);
+    assert.deepEqual(s.copySources[0], {
+      id: 'sample-app',
+      label: 'サンプル アプリ',
+      adapter: 'xcstrings',
+      repo: path.normalize('/repos/sample-app'),
+      files: ['App/Localizable.xcstrings'],
+      screenshots: 'docs/copy-shots',
+      locales: ['ja', 'en'],
+      github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+    });
+    assert.deepEqual(s.copySources[1], {
+      id: 'site_web',
+      label: 'example.dev',
+      adapter: 'snapshot',
+      repo: path.join(path.resolve('/v'), 'relative/site'),
+      github: { owner: 'Fiction000', repo: 'example.dev', base: 'master' },
+    });
+  });
+});
+
+test('settings: copySources refuses bad id, path-like label, duplicate id, unsafe files/screenshots, or bad adapter', async () => {
+  const valid = { id: 'app1', label: 'App One', adapter: 'json', repo: '/repos/app1', files: ['copy.json'] };
+  for (const content of [
+    { copySources: 'nope' },
+    { copySources: [{ ...valid, id: 'BadUpper' }] },
+    { copySources: [{ ...valid, id: '-leading-dash' }] },
+    { copySources: [{ ...valid, id: 'a'.repeat(65) }] },
+    { copySources: [{ ...valid, label: 'path/like' }] },
+    { copySources: [{ ...valid, label: 'back\\slash' }] },
+    { copySources: [{ ...valid, label: '' }] },
+    { copySources: [{ ...valid, adapter: 'markdown' }] },
+    { copySources: [{ ...valid, repo: '' }] },
+    { copySources: [{ ...valid, repo: 'relative/no-vault' }] },
+    { copySources: [{ ...valid, files: ['/abs/file.json'] }] },
+    { copySources: [{ ...valid, files: ['../escape.json'] }] },
+    { copySources: [{ ...valid, screenshots: '../shots' }] },
+    { copySources: [{ ...valid, locales: ['bad locale!'] }] },
+    { copySources: [{ ...valid, github: { owner: 'bad/owner', repo: 'r', base: 'main' } }] },
+    { copySources: [{ ...valid, github: { owner: 'ok', repo: 'r', base: '-bad' } }] },
+    { copySources: [valid, { ...valid, label: 'Dup' }] },
+  ]) {
+    await withFile(content, (file) => assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, JSON.stringify(content)));
+  }
+});

@@ -217,6 +217,22 @@ test('xcstrings: minimal insertion into a 3-line empty object entry works cleanl
   assert.ok(afterText.includes('      "localizations" : {'));
 });
 
+test('xcstrings: regression I2 & I3 — rejects forbidden prototype locale keys and CRLF line endings', () => {
+  const protoRaw = new TextEncoder().encode(
+    '{\n  "sourceLanguage" : "en",\n  "strings" : {\n    "Hello" : {\n      "localizations" : {\n        "__proto__" : {\n          "stringUnit" : {\n            "state" : "translated",\n            "value" : "polluted"\n          }\n        }\n      }\n    }\n  },\n  "version" : "1.1"\n}\n',
+  );
+  assert.throws(() => parseXcstrings(protoRaw, OPTS), isCode('DIALECT_VIOLATION'));
+
+  const constructorRaw = new TextEncoder().encode(
+    '{\n  "sourceLanguage" : "en",\n  "strings" : {\n    "Hello" : {\n      "localizations" : {\n        "constructor" : {\n          "stringUnit" : {\n            "state" : "translated",\n            "value" : "polluted"\n          }\n        }\n      }\n    }\n  },\n  "version" : "1.1"\n}\n',
+  );
+  assert.throws(() => parseXcstrings(constructorRaw, OPTS), isCode('DIALECT_VIOLATION'));
+
+  const crlfRaw = new TextEncoder().encode('{\r\n  "sourceLanguage" : "en",\r\n  "strings" : {},\r\n  "version" : "1.1"\r\n}\r\n');
+  assert.throws(() => parseXcstrings(crlfRaw, OPTS), isCode('ENCODING_CHANGED'));
+  assert.throws(() => planXcstringsEdits(crlfRaw, [], OPTS), isCode('ENCODING_CHANGED'));
+});
+
 test('xcstrings: plural edit updates en.one while leaving en.other and ja.other untouched', () => {
   const catalog = parseXcstrings(fixtureBytes, OPTS);
   const items = catalog.entries.find(e => e.label === '%lld items')!;

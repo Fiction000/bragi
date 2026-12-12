@@ -138,3 +138,13 @@ test('json-copy: flat "hero.title" and nested hero.title coexist in the same fil
   assert.equal(parsed['hero.title'], 'フラット');
   assert.equal(parsed.hero.title, 'ネスト更新');
 });
+
+test('json-copy: regression I2 — rejects forbidden prototype locale names', () => {
+  const raw = new TextEncoder().encode('{\n  "title": "Hello"\n}\n');
+  for (const badLocale of ['__proto__', 'constructor', 'prototype']) {
+    assert.throws(
+      () => parseJsonCopy(raw, { sourceId: 'p', file: 'p.json', label: 'P', locale: badLocale }),
+      (e: unknown) => e instanceof SourceError && e.code === 'DIALECT_VIOLATION',
+    );
+  }
+});

@@ -30,6 +30,13 @@ import {
 import { extractPlaceholders } from './placeholders.ts';
 
 const utf8Decoder = new TextDecoder('utf-8');
+const FORBIDDEN_LOCALE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function assertSafeLocaleKey(loc: string): void {
+  if (FORBIDDEN_LOCALE_KEYS.has(loc)) {
+    throw new SourceError('DIALECT_VIOLATION', `Forbidden locale key "${loc}"`);
+  }
+}
 
 export interface ParseJsonCopyOptions {
   catalogId?: CopyCatalogId;
@@ -123,7 +130,7 @@ function setAtPath(root: unknown, path: readonly (string | number)[], value: str
   if (Array.isArray(curr) && typeof last === 'number') {
     curr[last] = value;
   } else if (curr && typeof curr === 'object' && typeof last === 'string') {
-    (curr as Record<string, unknown>)[last] = value;
+    Object.defineProperty(curr, last, { value, enumerable: true, writable: true, configurable: true });
   } else {
     throw new SourceError('DIALECT_VIOLATION', `Cannot set JSON path ${toJsonPointer(path)}`);
   }
@@ -137,6 +144,7 @@ export function parseJsonCopy(bytes: Uint8Array, opts: ParseJsonCopyOptions): Co
   const root = parseJsonCst(bytes);
   const shape = detectShape(root);
   const locale = opts.locale ?? 'ja';
+  assertSafeLocaleKey(locale);
   const catalogId = opts.catalogId ?? deriveCatalogId(opts.sourceId ?? opts.label, opts.file);
 
   const leaves: StringLeaf[] = [];
@@ -158,16 +166,22 @@ export function parseJsonCopy(bytes: Uint8Array, opts: ParseJsonCopyOptions): Co
       ? ensureGroup(leaf.path[0])
       : ensureGroup('ungrouped');
 
+    const entryLocales: Partial<Record<LocaleCode, { unit: { value: string; state: null; pointer: string }; pointer: string }>> = {};
+    Object.defineProperty(entryLocales, locale, {
+      value: {
+        unit: { value: leaf.node.value, state: null, pointer },
+        pointer,
+      },
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+
     entries.push({
       id: deriveEntryId(catalogId, leaf.path),
       group: groupId,
       label,
-      locales: {
-        [locale]: {
-          unit: { value: leaf.node.value, state: null, pointer },
-          pointer,
-        },
-      },
+      locales: entryLocales,
       placeholders: extractPlaceholders(leaf.node.value),
       sourceRef: {
         kind: 'json',

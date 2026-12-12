@@ -180,9 +180,14 @@ export function deriveEntryId(catalogId: CopyCatalogId, path: readonly (string |
 
 export function deriveSnapshotEntryId(
   catalogId: CopyCatalogId,
-  ref: { file: string; line: number; literal_hash: Sha256Hex },
+  ref: { file: string; line: number; column?: number; end_line?: number; end_column?: number; literal_hash: Sha256Hex },
 ): CopyEntryId {
-  return deriveEntryId(catalogId, [ref.file, ref.line, ref.literal_hash]);
+  const key: (string | number)[] = [ref.file, ref.line];
+  if (ref.column !== undefined) key.push(ref.column);
+  if (ref.end_line !== undefined) key.push(ref.end_line);
+  if (ref.end_column !== undefined) key.push(ref.end_column);
+  key.push(ref.literal_hash);
+  return deriveEntryId(catalogId, key);
 }
 
 /** RFC 6901 segment escaping: `~` -> `~0`, then `/` -> `~1`. */
@@ -197,10 +202,12 @@ export function toJsonPointer(path: readonly (string | number)[]): string {
 
 const LOCALE_RE = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
 const LABEL_RE = /^[^/\\\u0000]*$/;
-const REPO_REL_FILE_RE = /^(?!\/)(?!.*\.\.)[^\\\u0000]+$/;
 const DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const CATALOG_ID_RE = /^cat_[0-9a-f]{16}$/;
+const SHOT_ID_RE = /^shot_[0-9a-f]{16}$/;
+const GIT_SHA_RE = /^[0-9a-f]{4,64}$/;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const PLURAL_SET = new Set<string>(PLURAL_CATEGORIES);
 const PH_TYPES = new Set<string>(['object', 'int', 'float', 'char', 'cstring', 'pointer', 'name', 'percent_literal']);
 const PH_SYNTAXES = new Set<string>(['printf', 'icu', 'mustache', 'template_literal']);
@@ -212,10 +219,63 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function isRepoRelativeFile(file: unknown): file is string {
   if (typeof file !== 'string' || file.length === 0) return false;
-  if (!REPO_REL_FILE_RE.test(file)) return false;
+  if (file.startsWith('/') || file.endsWith('/')) return false;
+  if (file.includes('\\') || file.includes('\u0000')) return false;
   if (DRIVE_PREFIX_RE.test(file)) return false;
-  if (/(?:^|\/)\.($|\/)/.test(file)) return false;
+  const segments = file.split('/');
+  for (const seg of segments) {
+    if (seg === '' || seg === '.' || seg === '..' || DRIVE_PREFIX_RE.test(seg)) return false;
+  }
   return true;
+}
+
+function validateScreenshot(raw: unknown, path: string, issues: BragiToolErrorIssue[]): CopyScreenshotRef | undefined {
+  if (!isPlainObject(raw)) {
+    issues.push({ path, message: 'must be an object' });
+    return undefined;
+  }
+  if (typeof raw.shot_id !== 'string' || raw.shot_id.length > 64 || !SHOT_ID_RE.test(raw.shot_id)) {
+    issues.push({ path: `${path}.shot_id`, message: 'must match /^shot_[0-9a-f]{16}$/' });
+    return undefined;
+  }
+  const out: CopyScreenshotRef = { shot_id: raw.shot_id };
+
+  if (raw.rect !== undefined) {
+    if (!isPlainObject(raw.rect)) {
+      issues.push({ path: `${path}.rect`, message: 'must be an object' });
+    } else {
+      const { x, y, w, h } = raw.rect;
+      const validNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+      if (
+        !validNum(x) || x < 0 || x > 1 ||
+        !validNum(y) || y < 0 || y > 1 ||
+        !validNum(w) || w <= 0 || w > 1 ||
+        !validNum(h) || h <= 0 || h > 1
+      ) {
+        issues.push({ path: `${path}.rect`, message: 'must have finite x,y in [0,1] and w,h in (0,1]' });
+      } else {
+        out.rect = { x, y, w, h };
+      }
+    }
+  }
+
+  if (raw.captured_at !== undefined) {
+    if (typeof raw.captured_at !== 'string' || raw.captured_at.length < 1 || raw.captured_at.length > 64 || CONTROL_CHAR_RE.test(raw.captured_at)) {
+      issues.push({ path: `${path}.captured_at`, message: 'must be a bounded string (1..64 chars) without control characters' });
+    } else {
+      out.captured_at = raw.captured_at;
+    }
+  }
+
+  if (raw.git_sha !== undefined) {
+    if (typeof raw.git_sha !== 'string' || !GIT_SHA_RE.test(raw.git_sha)) {
+      issues.push({ path: `${path}.git_sha`, message: 'must be a 4..64 char lowercase hex sha' });
+    } else {
+      out.git_sha = raw.git_sha;
+    }
+  }
+
+  return out;
 }
 
 function validateUnit(raw: unknown, path: string, issues: BragiToolErrorIssue[]): CopyUnit | null {
@@ -274,20 +334,40 @@ function validateText(raw: unknown, path: string, issues: BragiToolErrorIssue[])
   return out;
 }
 
-export interface ValidateSnapshotCatalogOptions {
-  catalogId?: CopyCatalogId;
-  rawByteLength?: number;
-  maxBytes?: number;
-}
+export type ValidateSnapshotCatalogOptions =
+  | { catalogId: CopyCatalogId; sourceKey?: undefined; rawByteLength?: number; maxBytes?: number }
+  | { sourceKey: string; catalogId?: undefined; rawByteLength?: number; maxBytes?: number };
 
 /**
  * Validates an incoming agent snapshot CopyCatalog against design §2.3 (schema, 2 MiB size limit,
- * repo-relative file path rules) and derives deterministic entry IDs from sourceRef.
+ * repo-relative file path rules). Always derives `catalog_id`, entry IDs, and `entry_hash`
+ * server-side and never trusts caller-supplied IDs or unvalidated screenshot payloads.
  */
 export function validateSnapshotCatalog(
   input: unknown,
-  opts: ValidateSnapshotCatalogOptions = {},
+  opts: ValidateSnapshotCatalogOptions,
 ): CopyCatalog {
+  if (!opts || typeof opts !== 'object') {
+    throw new BragiToolError('SCHEMA_INVALID', 'Server must provide catalogId or sourceKey', {
+      issues: [{ path: 'catalog_id', message: 'server-owned catalogId or sourceKey is required' }],
+    });
+  }
+  let catalogId: CopyCatalogId;
+  if (opts.catalogId !== undefined) {
+    if (typeof opts.catalogId !== 'string' || !CATALOG_ID_RE.test(opts.catalogId)) {
+      throw new BragiToolError('SCHEMA_INVALID', 'Invalid server catalogId', {
+        issues: [{ path: 'catalog_id', message: 'must match /^cat_[0-9a-f]{16}$/' }],
+      });
+    }
+    catalogId = opts.catalogId;
+  } else if (typeof opts.sourceKey === 'string' && opts.sourceKey.length > 0) {
+    catalogId = deriveCatalogId(opts.sourceKey, 'snapshot');
+  } else {
+    throw new BragiToolError('SCHEMA_INVALID', 'Server must provide catalogId or non-empty sourceKey', {
+      issues: [{ path: 'catalog_id', message: 'server-owned catalogId or sourceKey is required' }],
+    });
+  }
+
   const maxBytes = opts.maxBytes ?? MAX_SNAPSHOT_BYTES;
   let rawObj: unknown = input;
   let byteLength = opts.rawByteLength;
@@ -419,17 +499,9 @@ export function validateSnapshotCatalog(
     }
   }
 
-  let catalogId: CopyCatalogId;
-  if (opts.catalogId) {
-    catalogId = opts.catalogId;
-  } else if (typeof rawObj.catalog_id === 'string' && CATALOG_ID_RE.test(rawObj.catalog_id)) {
-    catalogId = rawObj.catalog_id as CopyCatalogId;
-  } else {
-    catalogId = deriveCatalogId(typeof rawObj.label === 'string' ? rawObj.label : 'snapshot', 'snapshot');
-  }
-
   const primaryLocale = locales.includes('ja') ? 'ja' : locales[0];
   const entries: CopyEntry[] = [];
+  const seenEntryIds = new Set<CopyEntryId>();
   if (!Array.isArray(rawObj.entries)) {
     issues.push({ path: 'entries', message: 'must be an array' });
   } else if (rawObj.entries.length > MAX_SNAPSHOT_ENTRIES) {
@@ -557,19 +629,25 @@ export function validateSnapshotCatalog(
         }
       }
 
+      let screenshot: CopyScreenshotRef | undefined;
+      if (rawEntry.screenshot !== undefined) {
+        screenshot = validateScreenshot(rawEntry.screenshot, `${ep}.screenshot`, issues);
+      }
+
       if (sourceRef && typeof rawEntry.label === 'string' && typeof rawEntry.group === 'string') {
-        // Server always derives entry ID from sourceRef (never trusts caller-supplied ID).
+        // Server always derives entry ID and entry_hash deterministically (never trusts caller values).
         const derivedId = deriveSnapshotEntryId(catalogId, sourceRef);
-        const entryHash = typeof rawEntry.entry_hash === 'string' && SHA256_RE.test(rawEntry.entry_hash)
-          ? rawEntry.entry_hash
-          : sha256Hex(JSON.stringify({ sourceRef, locales: entryLocales }));
+        if (seenEntryIds.has(derivedId)) {
+          issues.push({ path: `${ep}.sourceRef`, message: `duplicate entry id "${derivedId}"` });
+          continue;
+        }
+        seenEntryIds.add(derivedId);
+        const entryHash = sha256Hex(JSON.stringify({ sourceRef, locales: entryLocales }));
         entries.push({
           id: derivedId,
           group: rawEntry.group,
           label: rawEntry.label,
-          ...(isPlainObject(rawEntry.screenshot) && typeof rawEntry.screenshot.shot_id === 'string'
-            ? { screenshot: rawEntry.screenshot as unknown as CopyScreenshotRef }
-            : {}),
+          ...(screenshot ? { screenshot } : {}),
           locales: entryLocales,
           ...(maxChars ? { maxChars } : {}),
           placeholders,

@@ -1,3 +1,4 @@
+import { BragiToolError } from '../errors.ts';
 import type {
   CopyEdit,
   CopyEntry,
@@ -375,7 +376,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
     });
   }
 
-  if (valScan.icuUnbalanced) {
+  if (!baseScan.icuUnbalanced && valScan.icuUnbalanced) {
     blocking.push({
       code: 'ICU_UNBALANCED',
       severity: 'blocking',
@@ -587,13 +588,17 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
 /** Convenience wrapper that resolves baseline, metadata, and other locales from a CopyEntry. */
 export function validateCopyEdit(
   entry: CopyEntry,
-  edit: { locale: LocaleCode; value: string; form?: CopyEdit['form']; sourceLanguage?: LocaleCode },
+  edit: { locale: LocaleCode; value: string; form?: CopyEdit['form']; sourceLanguage: LocaleCode },
 ): CopyValidationResult {
+  if (typeof edit.sourceLanguage !== 'string' || edit.sourceLanguage.length === 0) {
+    throw new BragiToolError('SCHEMA_INVALID', 'sourceLanguage is required to validate copy edits', {
+      issues: [{ path: 'sourceLanguage', message: 'required non-empty locale code' }],
+    });
+  }
   const pluralCategory = edit.form && 'plural' in edit.form ? edit.form.plural : undefined;
   let baseline = entry.label;
   if (entry.sourceRef.kind === 'xcstrings') {
-    const srcLang = edit.sourceLanguage ?? 'en';
-    const srcText = entry.locales[srcLang];
+    const srcText = entry.locales[edit.sourceLanguage];
     if (pluralCategory && srcText?.plural?.[pluralCategory]) {
       baseline = srcText.plural[pluralCategory]!.value;
     } else if (srcText?.unit) {
@@ -602,7 +607,10 @@ export function validateCopyEdit(
       baseline = entry.sourceRef.key;
     }
   } else {
-    const firstText = entry.locales[edit.locale] ?? Object.values(entry.locales).find(t => t?.unit || t?.plural);
+    const firstText =
+      entry.locales[edit.sourceLanguage] ??
+      entry.locales[edit.locale] ??
+      Object.values(entry.locales).find(t => t?.unit || t?.plural);
     if (pluralCategory && firstText?.plural?.[pluralCategory]) {
       baseline = firstText.plural[pluralCategory]!.value;
     } else if (firstText?.unit) {

@@ -38,6 +38,7 @@ import {
 import { extractPlaceholders } from './placeholders.ts';
 
 const utf8Decoder = new TextDecoder('utf-8');
+const FORBIDDEN_LOCALE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const KNOWN_ENTRY_KEYS = new Set([
   'extractionState',
   'comment',
@@ -47,6 +48,24 @@ const KNOWN_ENTRY_KEYS = new Set([
 ]);
 const PLURAL_SET = new Set<string>(PLURAL_CATEGORIES);
 const DEVICE_SET = new Set<string>(DEVICE_CLASSES);
+
+function assertSafeLocaleKey(loc: string): void {
+  if (FORBIDDEN_LOCALE_KEYS.has(loc)) {
+    throw new SourceError('DIALECT_VIOLATION', `Forbidden locale key "${loc}"`);
+  }
+}
+
+function assertLfOnly(bytes: Uint8Array): void {
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] === 0x0d) {
+      throw new SourceError('ENCODING_CHANGED', 'CRLF/CR line endings are not supported in .xcstrings (expected LF)');
+    }
+  }
+}
+
+function defineOwn<T>(obj: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+}
 
 export interface ParseXcstringsOptions {
   catalogId?: CopyCatalogId;
@@ -130,6 +149,7 @@ function collectDriftRanges(
  * Empty key `""` entries are omitted from `entries` while preserved untouched in the source bytes.
  */
 export function parseXcstrings(bytes: Uint8Array, opts: ParseXcstringsOptions): CopyCatalog {
+  assertLfOnly(bytes);
   const root = asObject(parseJsonCst(bytes), 'xcstrings root');
   const versionNode = asString(root.memberMap.get('version')?.value, 'version');
   const sourceLangNode = asString(root.memberMap.get('sourceLanguage')?.value, 'sourceLanguage');
@@ -137,6 +157,10 @@ export function parseXcstrings(bytes: Uint8Array, opts: ParseXcstringsOptions): 
 
   const catalogId = opts.catalogId ?? deriveCatalogId(opts.sourceId ?? opts.label, opts.file);
   const sourceLanguage = sourceLangNode.value;
+  assertSafeLocaleKey(sourceLanguage);
+  if (opts.locales) {
+    for (const loc of opts.locales) assertSafeLocaleKey(loc);
+  }
 
   // Discover all locales present across the catalog
   const discoveredLocales = new Set<LocaleCode>([sourceLanguage]);
@@ -144,7 +168,10 @@ export function parseXcstrings(bytes: Uint8Array, opts: ParseXcstringsOptions): 
     if (member.key === '' || member.value.kind !== 'object') continue;
     const locs = member.value.memberMap.get('localizations')?.value;
     if (locs && locs.kind === 'object') {
-      for (const lm of locs.members) discoveredLocales.add(lm.key);
+      for (const lm of locs.members) {
+        assertSafeLocaleKey(lm.key);
+        discoveredLocales.add(lm.key);
+      }
     }
   }
 
@@ -184,6 +211,7 @@ export function parseXcstrings(bytes: Uint8Array, opts: ParseXcstringsOptions): 
     if (locsObj) {
       for (const locMember of locsObj.members) {
         const loc = locMember.key;
+        assertSafeLocaleKey(loc);
         const locObj = asObject(locMember.value, `strings["${member.key}"].localizations["${loc}"]`);
         const basePath = ['strings', member.key, 'localizations', loc];
         const text: CopyText = { pointer: toJsonPointer(basePath) };
@@ -232,17 +260,21 @@ export function parseXcstrings(bytes: Uint8Array, opts: ParseXcstringsOptions): 
           }
         }
 
-        localesMap[loc] = text;
+        defineOwn(localesMap as Record<string, CopyText>, loc, text);
       }
     }
 
     const sourceLanguageMissing = !locsObj || !locsObj.memberMap.has(sourceLanguage);
     for (const loc of catalogLocales) {
-      if (!(loc in localesMap)) {
+      if (!Object.hasOwn(localesMap, loc)) {
         const ptr = toJsonPointer(['strings', member.key, 'localizations', loc]);
-        localesMap[loc] = loc === sourceLanguage
-          ? { missing: true, implicit_from_key: true, pointer: ptr }
-          : { missing: true, pointer: ptr };
+        defineOwn(
+          localesMap as Record<string, CopyText>,
+          loc,
+          loc === sourceLanguage
+            ? { missing: true, implicit_from_key: true, pointer: ptr }
+            : { missing: true, pointer: ptr },
+        );
       }
     }
 
@@ -489,6 +521,7 @@ export function planXcstringsEdits(
   opts: ParseXcstringsOptions,
 ): CopyWritePlan {
   const beforeHash = sha256Hex(bytes);
+  assertLfOnly(bytes);
   // Always parse CST even for empty edits so malformed input is rejected consistently.
   const beforeRoot = asObject(parseJsonCst(bytes), 'xcstrings root');
   const catalog = parseXcstrings(bytes, opts);
@@ -529,6 +562,7 @@ export function planXcstringsEdits(
   const expectedStrings = expectedJs.strings as Record<string, Record<string, unknown>>;
 
   for (const edit of edits) {
+    assertSafeLocaleKey(edit.locale);
     const entry = entryById.get(edit.entry_id);
     if (!entry || entry.sourceRef.kind !== 'xcstrings') {
       throw new SourceError('NOT_FOUND', `Copy entry not found: ${edit.entry_id}`);
@@ -717,12 +751,14 @@ export function planXcstringsEdits(
         }
       }
 
-      if (!expectedStrings[key].localizations) {
-        expectedStrings[key].localizations = {};
+      if (!Object.hasOwn(expectedStrings[key], 'localizations') || !expectedStrings[key].localizations) {
+        defineOwn(expectedStrings[key], 'localizations', {});
       }
-      (expectedStrings[key].localizations as Record<string, unknown>)[edit.locale] = {
-        stringUnit: { state: 'translated', value: edit.after },
-      };
+      defineOwn(
+        expectedStrings[key].localizations as Record<string, unknown>,
+        edit.locale,
+        { stringUnit: { state: 'translated', value: edit.after } },
+      );
       editedUnitKeys.add(`${key}\0${edit.locale}\0unit`);
       expectedVerifications.push({
         valuePath: ['strings', key, 'localizations', edit.locale, 'stringUnit', 'value'],

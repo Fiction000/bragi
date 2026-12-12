@@ -224,7 +224,7 @@ test('placeholders: soft warning 6 codes — MAX_CHARS, STALE_ENTRY, UNTRANSLATE
     },
     entry_hash: '0'.repeat(64),
   };
-  const editCheck = validateCopyEdit(entry, { locale: 'ja', value: '今すぐ保存する ' });
+  const editCheck = validateCopyEdit(entry, { locale: 'ja', value: '今すぐ保存する ', sourceLanguage: 'en' });
   assert.equal(editCheck.ok, true);
   const codes = new Set(editCheck.warnings.map(w => w.code));
   assert.ok(codes.has('MAX_CHARS'));
@@ -275,4 +275,52 @@ test('placeholders: validates %% counts, named placeholders, and ICU escaped bra
   // ICU escaped literal braces and English contractions are balanced
   assert.equal(validateCopyValue({ baseline: "Don't delete {name}", value: "Don't remove {name}", locale: 'en' }).ok, true);
   assert.equal(validateCopyValue({ baseline: "'{'literal'}' {name}", value: "'{'文字'}' {name}", locale: 'ja' }).ok, true);
+});
+
+test('placeholders: regression B4 — does not falsely block already-unbalanced non-ICU baselines with ICU_UNBALANCED', () => {
+  // Baseline itself has unbalanced brace (code snippet / emoticon): saving unchanged or translated must NOT be blocked
+  const snippet = validateCopyValue({ baseline: 'if (x) {', value: 'if (x) {', locale: 'en' });
+  assert.equal(snippet.ok, true);
+  assert.equal(snippet.blocking.some(d => d.code === 'ICU_UNBALANCED'), false);
+
+  const emoticon = validateCopyValue({ baseline: 'Done :}', value: '完了 :}', locale: 'ja' });
+  assert.equal(emoticon.ok, true);
+  assert.equal(emoticon.blocking.some(d => d.code === 'ICU_UNBALANCED'), false);
+
+  // Balanced baseline turned unbalanced MUST still block
+  const broken = validateCopyValue({ baseline: 'Plain text', value: 'テキスト {', locale: 'ja' });
+  assert.equal(broken.ok, false);
+  assert.ok(broken.blocking.some(d => d.code === 'ICU_UNBALANCED'));
+});
+
+test('placeholders: regression B5 — validateCopyEdit uses explicit sourceLanguage and rejects omitted sourceLanguage for xcstrings', () => {
+  const jaSourceEntry: CopyEntry = {
+    id: 'ce_000000000000000000000002',
+    group: 'ungrouped',
+    label: 'items_count',
+    locales: {
+      ja: { unit: { value: '%lld件のアイテム', state: 'translated', pointer: '' }, pointer: '' },
+      en: { unit: { value: 'Items', state: 'new', pointer: '' }, pointer: '' },
+    },
+    placeholders: [{ token: '%lld', position: 1, type: 'int', syntax: 'printf' }],
+    sourceRef: { kind: 'xcstrings', file: 'Localizable.xcstrings', key: 'items_count', path: ['strings', 'items_count'], pointer: '/strings/items_count', line: 1 },
+    meta: {
+      has_substitutions: false,
+      has_device_variations: false,
+      unknown_keys: [],
+      source_language_missing: false,
+      style: { colon: ' : ', indent_unit: 2, entry_indent: 4 },
+    },
+    entry_hash: '0'.repeat(64),
+  };
+
+  // With sourceLanguage: 'ja', editing en without %lld MUST block with PH_MISSING
+  const checked = validateCopyEdit(jaSourceEntry, { locale: 'en', value: 'All items', sourceLanguage: 'ja' });
+  assert.equal(checked.ok, false);
+  assert.ok(checked.blocking.some(d => d.code === 'PH_MISSING'));
+
+  // Omitting sourceLanguage on xcstrings entry must throw (no silent fallback to 'en')
+  assert.throws(
+    () => (validateCopyEdit as (e: CopyEntry, ed: unknown) => unknown)(jaSourceEntry, { locale: 'en', value: 'All items' }),
+  );
 });

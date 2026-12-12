@@ -1,6 +1,7 @@
 // Judgments distilled at finish (T0): finishing an edited draft asks the agent for 0-3 judgments, writes them as
 // proposals (never into the ledger), and the person adopts one with the scope they choose.
 import { test } from 'node:test';
+import { promises as fs } from 'node:fs';
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -224,6 +225,31 @@ test('a failure saved by an older version is read back by its kind only, never w
     const old = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json();
     assert.deepEqual(old, { status: 'failed', draft: 'editing-sample', startedAt: '2026-12-01T00:00:00.000Z', error: 'unknown', errorCode: 'unknown' });
   } finally { await t.close(); }
+});
+
+test('a failed judgment is offered for retry only after the previous job releases its slot', async context => {
+  const t = await setup({ distill: async () => { throw new Error('offline'); } });
+  const rename = fs.rename;
+  const held = Promise.withResolvers();
+  let failureOnDisk = false;
+  context.mock.method(fs, 'rename', async (from, to) => {
+    await rename(from, to);
+    if (path.basename(to) === 'judgments.json' && JSON.parse(await readFile(to, 'utf8')).status === 'failed') {
+      failureOnDisk = true;
+      await held.promise;
+    }
+  });
+  const url = t.r('/api/drafts/editing-v1/judgments');
+  const state = async () => (await (await t.api(url)).json()).status;
+  try {
+    assert.equal((await t.finish()).status, 200);
+    await until(() => failureOnDisk);
+    assert.equal(await state(), 'working');
+    held.resolve();
+    await until(async () => await state() === 'failed');
+    assert.equal((await t.api(url, { method: 'POST', body: '{}' })).status, 202);
+    await until(async () => await state() === 'failed');
+  } finally { held.resolve(); await t.close(); }
 });
 
 test('a retry that lost the race to a finished run does not distill again', async () => {

@@ -1,0 +1,2 @@
+# Copy fixtures are compared byte for byte, including CRLF and trailing-newline cases.
+* -text

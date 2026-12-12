@@ -23,3 +23,4 @@ export * from './apple-notes/index.ts';
 export * from './extract.ts';
 export * from './sync-engine.ts';
 export * from './queries.ts';
+export * from './copy/index.ts';

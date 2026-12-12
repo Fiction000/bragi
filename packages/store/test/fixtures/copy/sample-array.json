@@ -1,0 +1,16 @@
+[
+  {
+    "id": "organize",
+    "title": "ノートを整理する",
+    "desc": "散らかったメモを構造化する/まとめる",
+    "priority": 1,
+    "tags": ["search", "structure"]
+  },
+  {
+    "id": "publish",
+    "title": "記事を公開する",
+    "desc": "下書きから {count} ステップで公開",
+    "priority": 2,
+    "tags": ["web", "export"]
+  }
+]

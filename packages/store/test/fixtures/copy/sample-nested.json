@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "enabled": true,
+  "deprecated": null,
+  "hero": {
+    "title": "書くことに、静かな場所を",
+    "subtitle": "毎日 {count} 件のメモを整理できます",
+    "cta": "今すぐ始める"
+  },
+  "links": {
+    "docs.example.org": "ガイドを読む (docs.example.org/guide)",
+    "support": "お問い合わせ ({{name}})"
+  },
+  "tips": [
+    "ショートカット ${key} で検索できます",
+    "変更は自動保存されます"
+  ]
+}

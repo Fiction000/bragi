@@ -55,6 +55,48 @@ const providerSchema = z.object({
 });
 export type ProviderChoice = z.infer<typeof providerSchema>;
 
+const COPY_SOURCE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const COPY_LOCALE_RE = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
+const GITHUB_PART_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+const BAD_BRANCH_RE = /[\s\0-\x1f\x7f~^:?*[\\]/;
+const DRIVE_PREFIX_RE = /^[A-Za-z]:/;
+
+function isSafeCopyLabel(label: string): boolean {
+  if (label.length < 1 || label.length > 80) return false;
+  if (/[/\\\u0000-\u001f\u007f]/.test(label)) return false;
+  if (DRIVE_PREFIX_RE.test(label) || label === '.' || label === '..' || label.startsWith('~')) return false;
+  return true;
+}
+
+function isSafeRepoRelPath(rel: string): boolean {
+  if (rel.length === 0 || rel.includes('\0') || rel.includes('\\')) return false;
+  if (path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel)) return false;
+  const segments = rel.normalize('NFC').split('/');
+  for (const segment of segments) {
+    if (segment === '' || segment.startsWith('.') || DRIVE_PREFIX_RE.test(segment)) return false;
+  }
+  return true;
+}
+
+const copySourceGithubSchema = z.object({
+  owner: z.string().regex(GITHUB_PART_RE, 'must be a GitHub owner name'),
+  repo: z.string().regex(GITHUB_PART_RE, 'must be a GitHub repository name'),
+  base: z.string().min(1).refine((s) => !s.startsWith('-') && !BAD_BRANCH_RE.test(s), 'must be a valid git branch name'),
+});
+
+const copySourceSchema = z.object({
+  id: z.string().regex(COPY_SOURCE_ID_RE, 'must match /^[a-z0-9][a-z0-9_-]{0,63}$/'),
+  label: z.string().refine(isSafeCopyLabel, 'must be 1..80 chars without path separators or control characters'),
+  adapter: z.enum(['xcstrings', 'json', 'snapshot']),
+  repo: z.string().min(1).refine((s) => !s.includes('\0'), 'must not contain NUL'),
+  files: z.array(z.string().refine(isSafeRepoRelPath, 'must be a safe repo-relative POSIX path')).optional(),
+  screenshots: z.string().refine(isSafeRepoRelPath, 'must be a safe repo-relative POSIX path').optional(),
+  locales: z.array(z.string().regex(COPY_LOCALE_RE, 'must be a valid BCP 47 locale')).min(1).max(8).optional(),
+  github: copySourceGithubSchema.optional(),
+});
+
+export type CopySourceConfig = z.infer<typeof copySourceSchema>;
+
 const fileSchema = z
   .object({
     vault: z.string().min(1),
@@ -75,6 +117,8 @@ const fileSchema = z
     scope: scopeSchema,
     // GitHub kind: finishing a draft also commits that one file (never pushes).
     git: z.object({ commit: z.boolean() }),
+    // Registered UI copy repositories (server-only repo path; never exposed over HTTP API).
+    copySources: z.array(copySourceSchema),
     // The desktop app's recently opened places. Only the editor reads it, entry by entry, so a damaged one cannot make this file unreadable.
     recentWorkspaces: z.unknown(),
   })
@@ -106,6 +150,8 @@ export type Settings = {
   /** The articles the list shows; null shows every .md in the vault, as before this setting existed. */
   scope: Scope | null;
   git: { commit: boolean } | null;
+  /** Registered UI copy repositories (server-only repo path; defaults to empty array). */
+  copySources: CopySourceConfig[];
   /** What was ignored in the settings file. Names keys, never their values. */
   warnings: string[];
 };
@@ -152,6 +198,28 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   const lang = (pick('BRAGI_LANG', 'lang') as string | undefined) ?? null;
   if (lang !== null && lang !== 'ja' && lang !== 'en') throw new ConfigError(`BRAGI_LANG must be ja or en (got ${lang})`);
   const stageLabels = Object.fromEntries(STAGE_KEYS.map((k) => [k, (file.stageLabels?.[k] ?? DEFAULT_STAGE_LABELS[k]).replaceAll('{author}', author)])) as Settings['stageLabels'];
+  const seenCopyIds = new Set<string>();
+  const copySources: CopySourceConfig[] = [];
+  for (const src of file.copySources ?? []) {
+    if (seenCopyIds.has(src.id)) {
+      throw new ConfigError(`duplicate copySources id "${src.id}"`);
+    }
+    seenCopyIds.add(src.id);
+    const resolvedRepo = abs(vault, src.repo);
+    if (!resolvedRepo) {
+      throw new ConfigError(`copySources "${src.id}" repo "${src.repo}" is relative but no vault is configured`);
+    }
+    copySources.push({
+      id: src.id,
+      label: src.label,
+      adapter: src.adapter,
+      repo: resolvedRepo,
+      ...(src.files !== undefined ? { files: [...src.files] } : {}),
+      ...(src.screenshots !== undefined ? { screenshots: src.screenshots } : {}),
+      ...(src.locales !== undefined ? { locales: [...src.locales] } : {}),
+      ...(src.github !== undefined ? { github: { ...src.github } } : {}),
+    });
+  }
   return {
     vault,
     draftsRoot: abs(vault, drafts),
@@ -170,6 +238,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     distillProvider: file.distillProvider ?? null,
     scope: file.scope ?? null,
     git: file.git ?? null,
+    copySources,
     warnings,
   };
 }

@@ -656,6 +656,12 @@ export function transitionCopyChangeSet(store: Store, input: TransitionCopyChang
   });
 }
 
+export function getCopyChangeSet(store: Store, changeSetId: string): CopyChangeSetRow | null {
+  const row = store.db.prepare('SELECT * FROM state.copy_change_sets WHERE change_set_id = ?')
+    .get(changeSetId) as unknown as CopyChangeSetRow | undefined;
+  return row ? { ...row } : null;
+}
+
 export function listCopyChangeSets(store: Store, query: ListCopyChangeSetsInput = {}): CopyChangeSetRow[] {
   const limit = clampLimit(query.limit, 50);
   const where: string[] = [];

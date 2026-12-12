@@ -1225,6 +1225,18 @@ const en: Record<keyof typeof ja, Message> = {
   "copy.diag.stale": "Unused in code",
   "copy.diag.pluralOmitted": "Numeric placeholder omitted in singular form.",
   "copy.diag.enPluralMissing": "English plural form is not separated",
+  "copy.spread.langGroup": "Display language",
+  "copy.spread.langJa": "Japanese",
+  "copy.spread.langEn": "English",
+  "copy.spread.slipAria": "Selected wording",
+  "copy.spread.prevEntry": "Previous",
+  "copy.spread.nextEntry": "Next",
+  "copy.spread.tabHint": "to step through",
+  "copy.spread.screenChanged": { one: "{n} change on this screen", other: "{n} changes on this screen" },
+  "copy.spread.screenUnchanged": "No changes on this screen",
+  "copy.spread.findShort": "to find copy",
+  "copy.spread.enPluralNote": "English uses the plural wording even for 1. Separate singular and plural forms in Xcode.",
+  "copy.spread.wordSelectAria": "Select {text}",
 };
 
 export default en;

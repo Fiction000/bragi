@@ -439,7 +439,7 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
 
   try {
     // 1. Sidebar entry shows "画面の文言" with catalog label + count, clicking opens full-width CopyProof
-    await page.goto(`${app.origin}/?lang=ja`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof`);
     await expect(page.locator('#side-group-copy')).toHaveText('画面の文言');
     const sideLink = page.locator(`a[data-copy-catalog="${app.catalogId}"]`);
     await expect(sideLink).toContainText('サンプル アプリ');
@@ -666,7 +666,7 @@ test('regression [Visual #1]: confirm sheet renders immediately at opacity 1 wit
   const app = await startCopyFixture(browser);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     const putDone = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 200);
@@ -742,7 +742,7 @@ test('regression [Gate Logic #1]: delayed PUT followed by immediate DELETE seria
   const app = await startCopyFixture(browser);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     const events: string[] = [];
@@ -805,7 +805,7 @@ test('regression [Gate Logic #2]: failed save blocks confirm sheet and back navi
   const app = await startCopyFixture(browser);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     let failMode: 'none' | '500' | '409' = '500';
@@ -938,7 +938,7 @@ test('regression [Gate Logic #4]: loadCatalog flushes pending debounced edits an
   const app = await startCopyFixture(browser);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     // Make one saved edit, then trigger a /plan 500 error so the non-save error banner with "読み込み直す" appears
@@ -1021,7 +1021,7 @@ test('improvements: Escape cancels edit without PUT, /plan blocking shows banner
   const app = await startCopyFixture(browser);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     // 1. Escape restores original text and sends zero PUT requests
@@ -1106,7 +1106,7 @@ test('regression [Gate R2 #1]: unmount flushes debounced edit with keepalive, be
   const app = await startCopyFixture(browser);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     // Spy on window.fetch to inspect keepalive option on PUT /changes
@@ -1159,7 +1159,7 @@ test('regression [Gate R2 #1]: unmount flushes debounced edit with keepalive, be
     expect(catAfterSwitch.changes.some((c: { after_value: string }) => c.after_value === 'デバウンス離脱保存')).toBe(true);
 
     // 2. Navigate from dashboard -> catalog -> edit Cancel in 300ms debounce -> browser Back must also keepalive-flush
-    await page.goto(`${app.origin}/?lang=ja`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof`);
     await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
@@ -1273,7 +1273,7 @@ test('regression [Gate R2 #2]: discardFailedEdits (loadCatalog discardUnsaved) w
   const app = await startCopyFixture(browser);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     const startEditable = page.getByRole('textbox', { name: 'Start Session', exact: true });
@@ -1389,7 +1389,7 @@ test('regression [Gate R2 small #2]: reverting an unsaved debounced edit back to
   const app = await startCopyFixture(browser);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     let putCount = 0;
@@ -1451,7 +1451,7 @@ test('regression [Gate R3 #1]: canLeave guards pending debounce and in-flight PU
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Part A: Debounced edit + hashchange to another catalog -> confirm called, cancel stays, flushAllSaves runs and 409 banner appears
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     await page.route('**/api/copy/catalogs/*/changes', async route => {
@@ -1489,7 +1489,7 @@ test('regression [Gate R3 #1]: canLeave guards pending debounce and in-flight PU
     await page.unroute('**/api/copy/catalogs/*/changes');
     const acceptUnload = async (d: { accept: () => Promise<void> }) => { await d.accept(); };
     page.on('dialog', acceptUnload);
-    await page.goto(`${app.origin}/?lang=ja`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof`);
     page.off('dialog', acceptUnload);
     await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
     await expect(page.getByTestId('copy-proof')).toBeVisible();
@@ -1551,7 +1551,7 @@ test('regression [Gate R3 #1]: canLeave guards pending debounce and in-flight PU
     // Part C: Delayed in-flight PUT + browser Back (popstate) -> confirm called, cancel stays, 500 failure shows banner
     await page.unroute('**/api/copy/catalogs/*/changes');
     page.on('dialog', acceptUnload);
-    await page.goto(`${app.origin}/?lang=ja`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof`);
     page.off('dialog', acceptUnload);
     await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
     await expect(page.getByTestId('copy-proof')).toBeVisible();
@@ -1607,7 +1607,7 @@ test('regression [Gate R3 #2]: pagehide flush starts keepalive PUT synchronously
   let releaseFirstPut: (() => void) | null = null;
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     await page.evaluate(() => {
@@ -1722,7 +1722,7 @@ test('regression [Gate R4 #1]: SPA leave preserves queued edit B behind delayed 
   let releasePutC: (() => void) | null = null;
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     // Part 1: Committed (blurred) edit B queued behind delayed PUT A survives SPA leave in A -> B order
@@ -1803,7 +1803,7 @@ test('regression [Gate R4 #1]: SPA leave preserves queued edit B behind delayed 
 
     // Part 2: Debounced edit D while PUT C is in-flight also serializes C -> D with keepalive: true on SPA leave
     await page.unroute('**/api/copy/catalogs/*/changes');
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     await page.evaluate(() => {
@@ -1906,7 +1906,7 @@ test('regression [Gate R4 #2]: pagehide aborts in-flight PUT A before synchronou
   let releasePutA: (() => void) | null = null;
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await page.goto(`${app.origin}/?lang=ja&mode=proof#/copy/${app.catalogId}`);
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
     await page.evaluate(() => {

@@ -1,6 +1,11 @@
 // Client-side types, placeholder scanner, grapheme counter, live validator, and screen grouping for Copy Proof (PR-6a).
 // Pure browser code with zero Node dependencies; server validation from PUT /api/copy/catalogs/:id/changes remains authoritative.
 import { t } from './i18n.ts';
+import {
+  groupShotsByScreen,
+  resolveVariantShot,
+  type ShotVariant,
+} from './copy-anchor.ts';
 
 export interface SaveCopyChangePayload {
   entry_id: string;
@@ -180,6 +185,7 @@ export interface CopyShotRow {
   shot_id: string;
   catalog_id: string;
   origin: 'repo' | 'snapshot';
+  name?: string | null;
   mime: string;
   byte_size: number;
   sha256: string;
@@ -255,6 +261,7 @@ export interface ScreenBucket {
   id: string;
   label: string;
   shotId: string | null;
+  shotVariants: ShotVariant[];
   entries: ScreenEntry[];
   groups: ScreenEntry[][];
 }
@@ -732,10 +739,16 @@ export function buildScreenBuckets(
 ): { screens: ScreenBucket[]; unscreened: ScreenBucket } {
   const metaByEntry = new Map(metaRows.map(m => [m.entry_id, m]));
   const shotSet = new Set(shots.map(s => s.shot_id));
+  const shotGroups = groupShotsByScreen(shots);
+  const groupByShotId = new Map<string, (typeof shotGroups)[number]>();
+  for (const g of shotGroups) {
+    for (const v of g.variants) groupByShotId.set(v.shot_id, g);
+  }
   const groupLabelById = new Map(catalog.groups.map(g => [g.id, g.label]));
   const groupOrderById = new Map(catalog.groups.map(g => [g.id, g.order]));
+  const primaryLocale = primaryLocaleOf(catalog);
 
-  const byShot = new Map<string, { entries: ScreenEntry[]; firstIndex: number }>();
+  const byBucket = new Map<string, { shotId: string; variants: ShotVariant[]; entries: ScreenEntry[]; firstIndex: number }>();
   const unscreenedEntries: ScreenEntry[] = [];
 
   catalog.entries.forEach((entry, index) => {
@@ -747,9 +760,18 @@ export function buildScreenBuckets(
 
     const item: ScreenEntry = { entry, ordinal: index + 1, shotId, rect, meta, sectionKey };
     if (shotId) {
-      const bucket = byShot.get(shotId) ?? { entries: [], firstIndex: index };
+      const shotGroup = groupByShotId.get(shotId);
+      const bucketKey = shotGroup ? shotGroup.screenKey : shotId;
+      let bucket = byBucket.get(bucketKey);
+      if (!bucket) {
+        const variants = shotGroup
+          ? shotGroup.variants
+          : [{ shot_id: shotId, filename: null, screen: null, locale: null, theme: null }];
+        const defaultShot = resolveVariantShot(variants, { locale: primaryLocale, theme: 'light', primaryLocale })?.shot_id ?? shotId;
+        bucket = { shotId: defaultShot, variants, entries: [], firstIndex: index };
+        byBucket.set(bucketKey, bucket);
+      }
       bucket.entries.push(item);
-      byShot.set(shotId, bucket);
     } else {
       unscreenedEntries.push(item);
     }
@@ -757,7 +779,7 @@ export function buildScreenBuckets(
 
   const usedIds = new Set<string>();
   const shotIndexById = new Map(shots.map((s, i) => [s.shot_id, i]));
-  const rawScreens = [...byShot.entries()].map(([shotId, { entries, firstIndex }], idx) => {
+  const rawScreens = [...byBucket.entries()].map(([bucketKey, { shotId, variants, entries, firstIndex }], idx) => {
     const sorted = [...entries].sort((a, b) => {
       const ay = a.rect ? a.rect.y : Number.POSITIVE_INFINITY;
       const by = b.rect ? b.rect.y : Number.POSITIVE_INFINITY;
@@ -770,24 +792,30 @@ export function buildScreenBuckets(
     const numbered = sorted.map((item, i) => ({ ...item, ordinal: i + 1 }));
     const firstNamedGroup = numbered.find(e => e.sectionKey && e.sectionKey !== 'ungrouped')?.sectionKey ?? '';
     const prefix = firstNamedGroup ? screenPrefixOf(firstNamedGroup) : '';
-    const candidateId = prefix && prefix !== '~' && !usedIds.has(prefix) ? prefix : shotId;
+    const candidateId = prefix && prefix !== '~' && !usedIds.has(prefix)
+      ? prefix
+      : (bucketKey !== '~' && !usedIds.has(bucketKey) ? bucketKey : shotId);
     usedIds.add(candidateId);
     const label = (prefix && groupLabelById.get(prefix))
       || (firstNamedGroup && groupLabelById.get(firstNamedGroup))
       || prefix
+      || (bucketKey !== shotId ? bucketKey : '')
       || t('copy.screen.default', { n: idx + 1 });
     const order: number = (prefix ? groupOrderById.get(prefix) : undefined) ?? shotIndexById.get(shotId) ?? firstIndex;
-    return { id: candidateId, label, shotId, entries: numbered, groups: splitSections(numbered), order };
+    return { id: candidateId, label, shotId, shotVariants: variants, entries: numbered, groups: splitSections(numbered), order };
   });
 
   rawScreens.sort((a, b) => a.order - b.order);
-  const screens: ScreenBucket[] = rawScreens.map(({ id, label, shotId, entries, groups }) => ({ id, label, shotId, entries, groups }));
+  const screens: ScreenBucket[] = rawScreens.map(({ id, label, shotId, shotVariants, entries, groups }) => ({
+    id, label, shotId, shotVariants, entries, groups,
+  }));
 
   const numberedUnscreened = unscreenedEntries.map((item, i) => ({ ...item, ordinal: i + 1 }));
   const unscreened: ScreenBucket = {
     id: '~',
     label: t('copy.screen.unscreened'),
     shotId: null,
+    shotVariants: [],
     entries: numberedUnscreened,
     groups: splitSections(numberedUnscreened),
   };

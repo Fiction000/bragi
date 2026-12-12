@@ -7,7 +7,8 @@
 // "state". Foreign keys stay within one file; references across the two files are checked by the application.
 
 // 2: a document's title is its first level-1 heading (as the editor names it); an index of version 1 is rebuilt once.
-export const INDEX_SCHEMA_VERSION = 2;
+// 3: Copy Table derived index tables (copy_catalogs_index, copy_entries_index, copy_entries_fts, copy_entries_rowmap).
+export const INDEX_SCHEMA_VERSION = 3;
 
 const QUEUES = `('author','agents','rest','published','archived')`;
 const DIALECTS = `('obsidian','thymer','plain')`;
@@ -158,6 +159,40 @@ CREATE TABLE decisions_index (
   indexed_at    TEXT NOT NULL
 ) STRICT;
 CREATE INDEX decisions_by_scope ON decisions_index(status, scope, medium, draft_slug);
+
+CREATE TABLE copy_catalogs_index (
+  catalog_id    TEXT PRIMARY KEY CHECK (catalog_id GLOB 'cat_*'),
+  source_key    TEXT NOT NULL,
+  adapter       TEXT NOT NULL CHECK (adapter IN ('xcstrings','json')),
+  file_rel      TEXT NOT NULL,
+  content_hash  TEXT NOT NULL CHECK (length(content_hash) = 64),
+  git_sha       TEXT,
+  entry_count   INTEGER NOT NULL,
+  meta_json     TEXT NOT NULL,
+  indexed_at    TEXT NOT NULL,
+  UNIQUE (source_key, file_rel)
+) STRICT;
+
+CREATE TABLE copy_entries_index (
+  entry_id      TEXT PRIMARY KEY CHECK (entry_id GLOB 'ce_*'),
+  catalog_id    TEXT NOT NULL REFERENCES copy_catalogs_index(catalog_id) ON DELETE CASCADE,
+  ord           INTEGER NOT NULL,
+  path_json     TEXT NOT NULL,
+  label         TEXT NOT NULL,
+  group_id      TEXT NOT NULL DEFAULT 'ungrouped',
+  entry_hash    TEXT NOT NULL CHECK (length(entry_hash) = 64),
+  byte_start    INTEGER NOT NULL,
+  byte_end      INTEGER NOT NULL,
+  line_start    INTEGER NOT NULL,
+  locales_json  TEXT NOT NULL,
+  placeholders_json TEXT NOT NULL,
+  meta_json     TEXT NOT NULL,
+  flags         INTEGER NOT NULL DEFAULT 0,
+  search_text   TEXT NOT NULL
+) STRICT;
+CREATE INDEX copy_entries_by_catalog ON copy_entries_index(catalog_id, group_id, ord);
+CREATE VIRTUAL TABLE copy_entries_fts USING fts5(search_text, tokenize = 'trigram case_sensitive 0', content = '', contentless_delete = 1);
+CREATE TABLE copy_entries_rowmap (fts_rowid INTEGER PRIMARY KEY, entry_id TEXT NOT NULL UNIQUE REFERENCES copy_entries_index(entry_id) ON DELETE CASCADE) STRICT;
 `;
 
 /** Ordered: entry i takes state.sqlite from version i to i + 1. */
@@ -309,6 +344,131 @@ CREATE TABLE import_records (
   UNIQUE (origin, origin_id, import_fingerprint)
 ) STRICT;
 CREATE INDEX imports_by_origin ON import_records(origin, origin_id, created_at DESC);
+`, `
+-- v1 -> v2: Copy Table
+
+CREATE TABLE copy_snapshots (
+  snapshot_id     TEXT PRIMARY KEY CHECK (snapshot_id GLOB 'cs_*'),
+  catalog_id      TEXT NOT NULL CHECK (catalog_id GLOB 'cat_*'),
+  source_key      TEXT NOT NULL,
+  repo_sha        TEXT NOT NULL,
+  catalog_json    TEXT NOT NULL,
+  catalog_hash    TEXT NOT NULL CHECK (length(catalog_hash) = 64),
+  submitted_by    TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  request_hash    TEXT NOT NULL,
+  status          TEXT NOT NULL CHECK (status IN ('active','superseded')),
+  superseded_by   TEXT REFERENCES copy_snapshots(snapshot_id),
+  created_at      TEXT NOT NULL,
+  UNIQUE (submitted_by, idempotency_key)
+) STRICT;
+CREATE INDEX copy_snapshots_by_catalog ON copy_snapshots(catalog_id, status, created_at DESC);
+
+CREATE TABLE copy_shots (
+  shot_id     TEXT PRIMARY KEY CHECK (shot_id GLOB 'shot_*'),
+  catalog_id  TEXT NOT NULL,
+  origin      TEXT NOT NULL CHECK (origin IN ('repo','snapshot')),
+  rel_path    TEXT,
+  blob_ref    TEXT,
+  mime        TEXT NOT NULL CHECK (mime IN ('image/png','image/jpeg','image/webp')),
+  byte_size   INTEGER NOT NULL CHECK (byte_size BETWEEN 1 AND 8388608),
+  sha256      TEXT NOT NULL CHECK (length(sha256) = 64),
+  created_at  TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE copy_entry_meta (
+  catalog_id     TEXT NOT NULL,
+  entry_id       TEXT NOT NULL CHECK (entry_id GLOB 'ce_*'),
+  group_id       TEXT,
+  max_chars_json TEXT,
+  shot_id        TEXT REFERENCES copy_shots(shot_id),
+  shot_rect_json TEXT,
+  note           TEXT,
+  updated_at     TEXT NOT NULL,
+  PRIMARY KEY (catalog_id, entry_id)
+) STRICT;
+
+CREATE TABLE copy_change_sets (
+  change_set_id  TEXT PRIMARY KEY CHECK (change_set_id GLOB 'cx_*'),
+  catalog_id     TEXT NOT NULL,
+  adapter        TEXT NOT NULL CHECK (adapter IN ('xcstrings','json','snapshot')),
+  base_kind      TEXT NOT NULL CHECK (base_kind IN ('file','snapshot')),
+  base_ref       TEXT NOT NULL,
+  base_git_sha   TEXT,
+  mode           TEXT CHECK (mode IN ('pr','webhook')),
+  status         TEXT NOT NULL CHECK (status IN ('draft','submitted','written_back','failed','discarded')),
+  note           TEXT,
+  branch         TEXT,
+  pr_number      INTEGER,
+  pr_url         TEXT,
+  result_json    TEXT,
+  created_at     TEXT NOT NULL,
+  submitted_at   TEXT,
+  closed_at      TEXT
+) STRICT;
+CREATE UNIQUE INDEX copy_one_draft ON copy_change_sets(catalog_id) WHERE status = 'draft';
+
+CREATE TRIGGER copy_change_sets_transition
+BEFORE UPDATE OF status ON copy_change_sets
+WHEN NOT (
+  (OLD.status = 'draft'     AND NEW.status IN ('submitted','discarded')) OR
+  (OLD.status = 'submitted' AND NEW.status IN ('written_back','failed')) OR
+  (OLD.status = 'failed'    AND NEW.status IN ('submitted','discarded')) OR
+  (OLD.status = NEW.status)
+)
+BEGIN SELECT RAISE(ABORT, 'COPY_CHANGE_SET_TRANSITION'); END;
+
+CREATE TABLE copy_changes (
+  change_set_id TEXT NOT NULL REFERENCES copy_change_sets(change_set_id),
+  entry_id      TEXT NOT NULL CHECK (entry_id GLOB 'ce_*'),
+  locale        TEXT NOT NULL,
+  form          TEXT NOT NULL DEFAULT '',
+  before_value  TEXT,
+  after_value   TEXT NOT NULL,
+  base_entry_hash TEXT NOT NULL CHECK (length(base_entry_hash) = 64),
+  source_ref_json TEXT NOT NULL,
+  check_json    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  PRIMARY KEY (change_set_id, entry_id, locale, form)
+) STRICT;
+
+CREATE TABLE copy_edit_events (
+  seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id      TEXT NOT NULL UNIQUE,
+  catalog_id    TEXT NOT NULL,
+  change_set_id TEXT NOT NULL,
+  kind          TEXT NOT NULL CHECK (kind IN ('edit','undo','submit','written_back','conflict_resolved')),
+  entry_id      TEXT,
+  locale        TEXT,
+  before_value  TEXT,
+  after_value   TEXT,
+  pairs_json    TEXT NOT NULL,
+  actor         TEXT NOT NULL CHECK (actor IN ('author','external')),
+  occurred_at   TEXT NOT NULL
+) STRICT;
+CREATE INDEX copy_edits_by_catalog ON copy_edit_events(catalog_id, seq);
+
+CREATE TABLE webhook_outbox_v2 (
+  event_id        TEXT PRIMARY KEY,
+  endpoint_id     TEXT NOT NULL REFERENCES webhook_endpoints(endpoint_id),
+  event_type      TEXT NOT NULL CHECK (event_type IN ('review.requested','doc.finalized','proposal.rejected','proposal.accepted','comment.added','copy.submitted','copy.review_requested')),
+  doc_id          TEXT,
+  payload_json    TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  status          TEXT NOT NULL CHECK (status IN ('pending','sending','sent','retry','dead')),
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  next_retry_at   TEXT NOT NULL,
+  last_status     INTEGER,
+  last_error      TEXT,
+  created_at      TEXT NOT NULL,
+  sent_at         TEXT,
+  UNIQUE (endpoint_id, idempotency_key)
+) STRICT;
+INSERT INTO webhook_outbox_v2 (event_id, endpoint_id, event_type, doc_id, payload_json, idempotency_key, status, attempts, next_retry_at, last_status, last_error, created_at, sent_at)
+  SELECT event_id, endpoint_id, event_type, doc_id, payload_json, idempotency_key, status, attempts, next_retry_at, last_status, last_error, created_at, sent_at FROM webhook_outbox;
+DROP TABLE webhook_outbox;
+ALTER TABLE webhook_outbox_v2 RENAME TO webhook_outbox;
+CREATE INDEX outbox_due ON webhook_outbox(status, next_retry_at);
 `];
 
 export const STATE_SCHEMA_VERSION = STATE_MIGRATIONS.length;

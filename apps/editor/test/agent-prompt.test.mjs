@@ -7,16 +7,17 @@ import { fileURLToPath } from 'node:url';
 import { BRAGI_MCP_TOOLS, buildAgentInstructionsPrompt } from '../src/agent-prompt.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const registeredTools = ['server.ts', 'tools.ts']
+const registeredTools = ['server.ts', 'tools.ts', 'submit-tool.ts']
   .flatMap(file => [...readFileSync(path.resolve(here, '../../mcp/src', file), 'utf8').matchAll(/server\.registerTool\(\s*'([^']+)'/g)].map(m => m[1]));
 const JAPANESE = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]/;
 
-test('BRAGI_MCP_TOOLS matches the 17 tools apps/mcp registers (server.ts and tools.ts) 100%', () => {
-  assert.equal(registeredTools.length, 17, 'apps/mcp registers 17 tools');
-  assert.equal(new Set(registeredTools).size, 17);
+test('BRAGI_MCP_TOOLS matches the 18 tools apps/mcp registers (server.ts, submit-tool.ts and tools.ts) 100%', () => {
+  assert.equal(registeredTools.length, 18, 'apps/mcp registers 18 tools');
+  assert.equal(new Set(registeredTools).size, 18);
   assert.ok(BRAGI_MCP_TOOLS.includes('propose_decision_v2'));
   assert.ok(BRAGI_MCP_TOOLS.includes('submit_copy_snapshot'));
-  assert.equal(BRAGI_MCP_TOOLS.length, 17);
+  assert.ok(BRAGI_MCP_TOOLS.includes('submit_draft'));
+  assert.equal(BRAGI_MCP_TOOLS.length, 18);
   assert.deepEqual([...BRAGI_MCP_TOOLS].sort(), [...registeredTools].sort());
 });
 

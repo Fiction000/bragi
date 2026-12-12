@@ -121,6 +121,8 @@ const fileSchema = z
     copySources: z.array(copySourceSchema),
     // The desktop app's recently opened places. Only the editor reads it, entry by entry, so a damaged one cannot make this file unreadable.
     recentWorkspaces: z.unknown(),
+    // Base URL of the Bragi editor used when returning clickable links (e.g. http://127.0.0.1:4327 or https://editor.example.com).
+    editorUrl: z.string().min(1),
   })
   .partial();
 
@@ -152,9 +154,64 @@ export type Settings = {
   git: { commit: boolean } | null;
   /** Registered UI copy repositories (server-only repo path; defaults to empty array). */
   copySources: CopySourceConfig[];
+  /** Base URL of the Bragi editor when configured via BRAGI_EDITOR_URL or editorUrl; null otherwise. */
+  editorUrl: string | null;
   /** What was ignored in the settings file. Names keys, never their values. */
   warnings: string[];
 };
+
+export const DEFAULT_EDITOR_PORT = 4317;
+
+/**
+ * Validates and normalizes an editor base URL: only https://, http://127.0.0.1, or http://localhost are allowed,
+ * with no credentials, query string, or fragment, and without trailing slashes.
+ */
+export function validateEditorBaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new ConfigError(`editorUrl is not a valid URL: ${JSON.stringify(raw)}`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ConfigError(`editorUrl is not a valid URL: ${JSON.stringify(raw)}`);
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new ConfigError('editorUrl must not include credentials');
+  }
+  if (parsed.search !== '' || trimmed.includes('?')) {
+    throw new ConfigError('editorUrl must not include a query string');
+  }
+  if (parsed.hash !== '' || trimmed.includes('#')) {
+    throw new ConfigError('editorUrl must not include a fragment');
+  }
+  const isHttps = parsed.protocol === 'https:';
+  const isLoopbackHttp = parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+  if (!isHttps && !isLoopbackHttp) {
+    throw new ConfigError(`editorUrl must use https:// or loopback http:// (127.0.0.1 / localhost), got ${JSON.stringify(raw)}`);
+  }
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  return `${parsed.origin}${cleanPath}`;
+}
+
+/**
+ * Resolves the editor base URL.
+ * Precedence: explicit flagUrl -> env.BRAGI_EDITOR_URL -> settings.editorUrl -> http://127.0.0.1:<BRAGI_PORT|PORT|4317>.
+ */
+export function resolveEditorBaseUrl(
+  flagUrl?: string | null,
+  env: Record<string, string | undefined> = process.env,
+  settings?: Pick<Settings, 'editorUrl'> | null,
+): string {
+  const explicit = (flagUrl && flagUrl.trim()) || (env.BRAGI_EDITOR_URL && env.BRAGI_EDITOR_URL.trim()) || settings?.editorUrl || null;
+  if (explicit) return validateEditorBaseUrl(explicit);
+  const rawPort = (env.BRAGI_PORT && env.BRAGI_PORT.trim()) || (env.PORT && env.PORT.trim()) || String(DEFAULT_EDITOR_PORT);
+  if (!/^\d{1,5}$/.test(rawPort) || Number(rawPort) < 1 || Number(rawPort) > 65535) {
+    throw new ConfigError(`editor port must be 1–65535, got ${JSON.stringify(rawPort)}`);
+  }
+  return `http://127.0.0.1:${Number(rawPort)}`;
+}
 
 function readFile(file: string | undefined): { data: z.infer<typeof fileSchema>; warnings: string[] } {
   if (!file) return { data: {}, warnings: [] };
@@ -197,6 +254,8 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   }
   const lang = (pick('BRAGI_LANG', 'lang') as string | undefined) ?? null;
   if (lang !== null && lang !== 'ja' && lang !== 'en') throw new ConfigError(`BRAGI_LANG must be ja or en (got ${lang})`);
+  const editorUrlRaw = (pick('BRAGI_EDITOR_URL', 'editorUrl') as string | undefined) ?? null;
+  const editorUrl = editorUrlRaw ? validateEditorBaseUrl(editorUrlRaw) : null;
   const stageLabels = Object.fromEntries(STAGE_KEYS.map((k) => [k, (file.stageLabels?.[k] ?? DEFAULT_STAGE_LABELS[k]).replaceAll('{author}', author)])) as Settings['stageLabels'];
   const seenCopyIds = new Set<string>();
   const copySources: CopySourceConfig[] = [];
@@ -239,6 +298,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     scope: file.scope ?? null,
     git: file.git ?? null,
     copySources,
+    editorUrl,
     warnings,
   };
 }

@@ -33,7 +33,7 @@ test('no tool of the real server adopts, rejects, retires, decides or writes the
     await client.connect(new StdioClientTransport({ command: 'node', args: [path.resolve('src/server.ts'), '--drafts-root', stateDir], env: { ...env, ...extra }, stderr: 'pipe' }));
     try {
       const names = (await client.listTools()).tools.map(x => x.name);
-      assert.equal(names.length, 'BRAGI_STORE_DIR' in extra ? 17 : 6);
+      assert.equal(names.length, 'BRAGI_STORE_DIR' in extra ? 18 : 7);
       for (const name of names) assert.doesNotMatch(name, /adopt|reject|retire|ledger|decide/, name);
     } finally { await client.close(); }
   }

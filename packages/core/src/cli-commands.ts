@@ -3,7 +3,7 @@
 // success, { error: { code, message, retryable } } on failure) and everything meant for a person goes to stderr. The exit
 // code tells a script what happened without parsing anything; see EXIT_CODES.
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
   BragiToolError, computeBlockEditPairs, createJxaNotesFetcher, createLocalFsAdapter, DOC_STAGES, importAppleNotes, enqueueWebhookEvent, findDocument, listDocs, listWebhookEndpoints,
@@ -23,6 +23,9 @@ import {
 import { AUDIENCE_EVIDENCE_STATUSES, KINDS, LAYERS, loadLedger, resolveDecisionLayer, SCOPES, type AudienceEvidenceStatus, type Layer } from './ledger.ts';
 import { loadProposals, proposalsDirFor } from './proposals.ts';
 import { proposeDecisionFor, UnknownDraft } from './service.ts';
+import { MAX_REVIEW_REPORT_BYTES, MAX_SUBMIT_CONTENT_BYTES, sanitizeSlugFromFilename, submitDraft } from './submit.ts';
+import { CONNECT_CLIENT_IDS, connectClients, type ConnectClientId } from './mcp-connect.ts';
+import { renderDoctorReport, runDoctor } from './doctor.ts';
 import { createCliReader, draftsRootOf, mcpTokenPath, openWorkspaceStore, rotateMcpToken, showMcpToken } from './cli-store.ts';
 
 export interface CliIo {
@@ -33,6 +36,8 @@ export interface CliIo {
   isTTY: boolean;
   /** One line typed by the person, or null at end of input. */
   readLine(): Promise<string | null>;
+  /** Reads all bytes from stdin (used by `bragi submit -`). */
+  readStdin?: () => Promise<Buffer>;
   /** How `import apple-notes` reads Notes (default: osascript). */
   appleNotes?: AppleNotesFetcher;
 }
@@ -41,7 +46,7 @@ export interface CliIo {
 export const EXIT_CODES: Readonly<Record<string, number>> = {
   USAGE: 2,
   UNKNOWN_DOC: 3, NOT_FOUND: 3,
-  STALE_BASE_HASH: 4, QUOTE_NOT_UNIQUE: 4, IDEMPOTENCY_CONFLICT: 4, EXISTS: 4, PUSH_REJECTED: 4,
+  STALE_BASE_HASH: 4, QUOTE_NOT_UNIQUE: 4, IDEMPOTENCY_CONFLICT: 4, UNCOMMITTED_EDITS_EXIST: 4, EXISTS: 4, PUSH_REJECTED: 4,
   DIALECT_VIOLATION: 5, PROTECTED_NODE: 5, SCHEMA_INVALID: 5, RANGE_MISMATCH: 5, QUOTE_NOT_FOUND: 5, ENCODING_CHANGED: 5,
   PATH_TRAVERSAL: 5, SYMLINK_FORBIDDEN: 5, OUTSIDE_SCOPE: 5, TOO_LARGE: 5,
   AUTH_REQUIRED: 6, READ_ONLY_SOURCE: 6,
@@ -49,12 +54,15 @@ export const EXIT_CODES: Readonly<Record<string, number>> = {
 };
 export const EXIT_PARTIAL = 10;
 
+/** Single-word top-level commands routed through runCli (positionals start at index 1). */
+export const SINGLE_WORD_COMMANDS = new Set(['submit', 'connect', 'doctor']);
+
 /** Both `bragi docs` and the dispatch in bragi.ts read this: a first word here is a new-style command. */
-export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webhook', 'index', 'mcp', 'import', 'copy']);
+export const CLI_GROUPS = new Set(['docs', 'patch', 'decision', 'review', 'webhook', 'index', 'mcp', 'import', 'copy', ...SINGLE_WORD_COMMANDS]);
 
 class UsageError extends Error {}
 
-type Flags = Record<string, string | boolean | undefined>;
+type Flags = Record<string, string | string[] | boolean | undefined>;
 interface Ctx {
   flags: Flags;
   args: string[];
@@ -77,6 +85,11 @@ const STORE_OPTIONS = { 'store-dir': s, 'workspace-key': s, 'workspace-root': s,
 const LEDGER_OPTIONS = { ledger: s, proposals: s } as const;
 
 const str = (flags: Flags, name: string): string | undefined => flags[name] as string | undefined;
+const strList = (flags: Flags, name: string): string[] => {
+  const v = flags[name];
+  if (Array.isArray(v)) return v;
+  return typeof v === 'string' ? [v] : [];
+};
 function need(flags: Flags, name: string): string {
   const v = str(flags, name);
   if (v === undefined || v === '') throw new UsageError(`--${name} is required`);
@@ -498,6 +511,205 @@ const COMMANDS: Record<string, Command> = {
       return { value: r, text: `${change_set_id}\t${r.status}${r.recorded ? '' : ' (already recorded)'}\n` };
     },
   },
+  submit: {
+    usage: 'bragi submit <file|-> [--slug s] [--channel c | --medium m] [--title t] [--target-id id] [--version v] [--review-report path] [--repo owner/repo] [--branch b] [--pr num|url]... [--author-agent name] [--idempotency-key key] [--new-version] [--editor-url url] [--drafts-root dir] [--json]',
+    options: {
+      slug: s,
+      channel: s,
+      medium: s,
+      title: s,
+      'target-id': s,
+      version: s,
+      'review-report': s,
+      repo: s,
+      branch: s,
+      pr: { type: 'string', multiple: true },
+      'author-agent': s,
+      'idempotency-key': s,
+      'new-version': { type: 'boolean' },
+      'editor-url': s,
+    },
+    positionals: [1, 1],
+    async run({ flags, args: [fileArg], io }) {
+      const channel = str(flags, 'channel');
+      const medium = str(flags, 'medium');
+      if (channel !== undefined && medium !== undefined && channel.trim() !== medium.trim()) {
+        throw new UsageError('--channel and --medium cannot specify different values');
+      }
+      let content: Buffer;
+      let slug = str(flags, 'slug');
+      if (fileArg === '-') {
+        if (!slug) throw new UsageError('--slug is required when reading from stdin (-)');
+        if (!io.readStdin) throw new UsageError('stdin reading is not available in this context');
+        content = await io.readStdin();
+      } else {
+        let info;
+        try {
+          info = await stat(fileArg);
+        } catch {
+          throw new UsageError(`file cannot be read: ${fileArg}`);
+        }
+        if (!info.isFile()) throw new UsageError(`not a regular file: ${fileArg}`);
+        if (info.size > MAX_SUBMIT_CONTENT_BYTES) {
+          throw new BragiToolError('TOO_LARGE', `file exceeds ${MAX_SUBMIT_CONTENT_BYTES} bytes: ${fileArg}`);
+        }
+        try {
+          content = await readFile(fileArg);
+        } catch {
+          throw new UsageError(`file cannot be read: ${fileArg}`);
+        }
+        slug ??= sanitizeSlugFromFilename(fileArg);
+      }
+
+      let review_report: { markdown: string; filename?: string } | undefined;
+      const reportPath = str(flags, 'review-report');
+      if (reportPath !== undefined) {
+        let info;
+        try {
+          info = await stat(reportPath);
+        } catch {
+          throw new UsageError(`--review-report cannot be read: ${reportPath}`);
+        }
+        if (!info.isFile()) throw new UsageError(`--review-report is not a regular file: ${reportPath}`);
+        if (info.size > MAX_REVIEW_REPORT_BYTES) {
+          throw new BragiToolError('TOO_LARGE', `--review-report exceeds ${MAX_REVIEW_REPORT_BYTES} bytes`);
+        }
+        let reportText: string;
+        try {
+          reportText = await readFile(reportPath, 'utf8');
+        } catch {
+          throw new UsageError(`--review-report cannot be read: ${reportPath}`);
+        }
+        review_report = { markdown: reportText, filename: reportPath.split(/[\\/]/).pop() };
+      }
+
+      const repo = str(flags, 'repo');
+      const branch = str(flags, 'branch');
+      const rawPrs = strList(flags, 'pr');
+      const prs: Array<number | string> = rawPrs.map((v) => (/^\d+$/.test(v) ? Number(v) : v));
+      const article = repo !== undefined || branch !== undefined || prs.length > 0
+        ? { ...(repo !== undefined ? { repo } : {}), ...(branch !== undefined ? { branch } : {}), ...(prs.length > 0 ? { pr: prs } : {}) }
+        : undefined;
+
+      const r = await submitDraft(
+        {
+          draftsRoot: str(flags, 'drafts-root'),
+          editorUrl: str(flags, 'editor-url'),
+          env: io.env,
+        },
+        {
+          slug,
+          content,
+          ...(str(flags, 'title') !== undefined ? { title: str(flags, 'title') } : {}),
+          ...(medium !== undefined ? { medium } : {}),
+          ...(channel !== undefined ? { channel } : {}),
+          ...(str(flags, 'target-id') !== undefined ? { target_id: str(flags, 'target-id') } : {}),
+          ...(str(flags, 'version') !== undefined ? { version: str(flags, 'version') } : {}),
+          ...(review_report !== undefined ? { review_report } : {}),
+          ...(article !== undefined ? { article } : {}),
+          ...(str(flags, 'author-agent') !== undefined ? { author_agent: str(flags, 'author-agent') } : {}),
+          ...(str(flags, 'idempotency-key') !== undefined ? { idempotency_key: str(flags, 'idempotency-key') } : {}),
+          ...(flags['new-version'] ? { allow_new_version: true } : {}),
+        },
+      );
+      for (const w of r.warnings) io.stderr.write(`bragi: ${visible(w)}\n`);
+      const summary = [
+        r.editor_url,
+        `${r.slug}\t${r.run_name}\t${r.medium}${r.created ? '' : '\t(already submitted)'}${r.review_report_file ? `\treview:${r.review_report_file}` : ''}`,
+      ].join('\n') + '\n';
+      return { value: r, text: summary };
+    },
+  },
+  connect: {
+    usage: 'bragi connect [--client claude-code|antigravity|codex|cursor|claude-desktop|orca]... [--all] [--skip-skills] [--skills-only] [--force-skills] [--unregister] [--dry-run] [--config path] [--editor-url url] [--json]',
+    options: {
+      client: { type: 'string', multiple: true },
+      all: { type: 'boolean' },
+      'skip-skills': { type: 'boolean' },
+      'skills-only': { type: 'boolean' },
+      'force-skills': { type: 'boolean' },
+      unregister: { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+      config: s,
+      'editor-url': s,
+    },
+    async run({ flags, io }) {
+      if (flags['skip-skills'] && flags['skills-only']) {
+        throw new UsageError('--skip-skills and --skills-only cannot be used together');
+      }
+      const rawClients = strList(flags, 'client').flatMap((c) => c.split(',')).map((c) => c.trim()).filter(Boolean);
+      const clients: ConnectClientId[] = [];
+      for (const c of rawClients) {
+        if (!(CONNECT_CLIENT_IDS as readonly string[]).includes(c)) {
+          throw new UsageError(`--client must be one of ${CONNECT_CLIENT_IDS.join(', ')} (got ${c})`);
+        }
+        clients.push(c as ConnectClientId);
+      }
+      const home = io.env.HOME || io.env.USERPROFILE || undefined;
+      const r = await connectClients({
+        ...(clients.length > 0 ? { clients } : {}),
+        all: Boolean(flags.all),
+        skipSkills: Boolean(flags['skip-skills']),
+        skillsOnly: Boolean(flags['skills-only']),
+        forceSkills: Boolean(flags['force-skills']),
+        unregister: Boolean(flags.unregister),
+        dryRun: Boolean(flags['dry-run']),
+        configPath: str(flags, 'config'),
+        editorUrl: str(flags, 'editor-url'),
+        home,
+        env: io.env,
+      });
+      const lines: string[] = [];
+      if (r.dry_run) lines.push('# dry run (nothing written)');
+      if (r.clients.length === 0) {
+        lines.push('No supported MCP clients detected. Pass --all or --client <name>.');
+      } else {
+        for (const c of r.clients) {
+          const mcpPart = c.mcp.action === 'error' ? `mcp:error(${c.mcp.code ?? 'cli'})` : `mcp:${c.mcp.action}(${c.mcp.state})`;
+          const skillPart = c.skill.action === 'skipped' ? 'skill:skipped' : `skill:${c.skill.action}(${c.skill.state})`;
+          lines.push(`${c.id}\t${mcpPart}\t${skillPart}`);
+        }
+      }
+      return { value: r, text: `${lines.join('\n')}\n`, exit: r.ok ? 0 : 1 };
+    },
+  },
+  doctor: {
+    usage: 'bragi doctor [--config path] [--editor-url url] [--client name]... [--timeout-ms ms] [--no-mcp-ping] [--no-http] [--strict] [--json]',
+    options: {
+      config: s,
+      'editor-url': s,
+      client: { type: 'string', multiple: true },
+      'timeout-ms': s,
+      'no-mcp-ping': { type: 'boolean' },
+      'no-http': { type: 'boolean' },
+      strict: { type: 'boolean' },
+    },
+    async run({ flags, io }) {
+      const rawClients = strList(flags, 'client').flatMap((c) => c.split(',')).map((c) => c.trim()).filter(Boolean);
+      const clients: ConnectClientId[] = [];
+      for (const c of rawClients) {
+        if (!(CONNECT_CLIENT_IDS as readonly string[]).includes(c)) {
+          throw new UsageError(`--client must be one of ${CONNECT_CLIENT_IDS.join(', ')} (got ${c})`);
+        }
+        clients.push(c as ConnectClientId);
+      }
+      const timeoutMs = intFlag(flags, 'timeout-ms');
+      if (timeoutMs !== undefined && timeoutMs < 100) throw new UsageError('--timeout-ms must be at least 100');
+      const home = io.env.HOME || io.env.USERPROFILE || undefined;
+      const report = await runDoctor({
+        configPath: str(flags, 'config'),
+        editorUrl: str(flags, 'editor-url'),
+        ...(clients.length > 0 ? { clients } : {}),
+        timeoutMs,
+        noMcpPing: Boolean(flags['no-mcp-ping']),
+        noHttp: Boolean(flags['no-http']),
+        strict: Boolean(flags.strict),
+        home,
+        env: io.env,
+      });
+      return { value: report, text: renderDoctorReport(report), exit: report.exit_code };
+    },
+  },
 };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -550,7 +762,7 @@ export function commandWords(argv: readonly string[]): string[] {
   return words;
 }
 
-const groupUsage = (group: string) => Object.entries(COMMANDS).filter(([k]) => k.startsWith(`${group} `) || group === '').map(([, c]) => `  ${c.usage}`).join('\n');
+const groupUsage = (group: string) => Object.entries(COMMANDS).filter(([k]) => k === group || k.startsWith(`${group} `) || group === '').map(([, c]) => `  ${c.usage}`).join('\n');
 const COMMON = '  common: [--store-dir dir] [--workspace-key key | --workspace-root dir] [--drafts-root dir] (or BRAGI_STORE_DIR, BRAGI_WORKSPACE_KEY, BRAGI_WORKSPACE_ROOT)';
 
 /**
@@ -560,7 +772,8 @@ const COMMON = '  common: [--store-dir dir] [--workspace-key key | --workspace-r
 export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
   const wantsJson = argv.includes('--json');
   const [group, sub] = commandWords(argv);
-  const name = `${group} ${sub}`;
+  const isSingle = SINGLE_WORD_COMMANDS.has(group ?? '');
+  const name = isSingle ? group! : `${group} ${sub}`;
   const command = COMMANDS[name];
   let store: Store | null = null;
   try {
@@ -572,7 +785,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     try { parsed = parseArgs({ args: [...argv], allowPositionals: true, strict: true, options: { ...STORE_OPTIONS, ...command.options } }); }
     catch (e) { throw new UsageError((e as Error).message); }
     if (parsed.values.help) { io.stderr.write(`usage: ${command.usage}\n${COMMON}\n`); return 0; }
-    const args = parsed.positionals.slice(2);
+    const args = parsed.positionals.slice(isSingle ? 1 : 2);
     const [min, max] = command.positionals ?? [0, 0];
     if (args.length < min || args.length > max) throw new UsageError(`wrong number of arguments\nusage: ${command.usage}`);
     const flags = parsed.values as Flags;

@@ -121,8 +121,8 @@ export function ulid(): string {
   return encode(BigInt(lastTime), 10) + encode(lastRandom, 16);
 }
 
-/** Prefixes for ids of Bragi's own records: text patches, review results, edit events, webhook endpoints, imports, review requests. */
-export const ULID_PREFIXES = ['pt_', 'rr_', 'ue_', 'we_', 'im_', 'rq_'] as const;
+/** Prefixes for ids of Bragi's own records: text patches, review results, edit events, webhook endpoints, imports, review requests, copy snapshots, copy change sets. */
+export const ULID_PREFIXES = ['pt_', 'rr_', 'ue_', 'we_', 'im_', 'rq_', 'cs_', 'cx_'] as const;
 export type UlidPrefix = typeof ULID_PREFIXES[number];
 
 export const generateDocId = (): DocId => `doc_${ulid()}`;

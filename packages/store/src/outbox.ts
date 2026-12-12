@@ -7,7 +7,10 @@ import { transaction } from './migrate.ts';
 import { generateUlid } from './model.ts';
 import type { Store } from './open.ts';
 
-export const WEBHOOK_EVENTS = ['review.requested', 'doc.finalized', 'proposal.rejected', 'proposal.accepted', 'comment.added'] as const;
+export const WEBHOOK_EVENTS = [
+  'review.requested', 'doc.finalized', 'proposal.rejected', 'proposal.accepted', 'comment.added',
+  'copy.submitted', 'copy.review_requested',
+] as const;
 export type WebhookEvent = typeof WEBHOOK_EVENTS[number];
 export type WebhookActor = 'author' | 'bragi' | 'agent';
 export type OutboxStatus = 'pending' | 'sending' | 'sent' | 'retry' | 'dead';
@@ -31,7 +34,9 @@ export type IdempotencyFor =
   | { event: 'review.requested'; doc_id: string; base_hash: string; request_id: string }
   | { event: 'doc.finalized'; doc_id: string; final_hash: string }
   | { event: 'proposal.accepted' | 'proposal.rejected'; proposal_id: string }
-  | { event: 'comment.added'; doc_id: string; comment_id: string };
+  | { event: 'comment.added'; doc_id: string; comment_id: string }
+  | { event: 'copy.submitted'; change_set_id: string; attempt_no: number }
+  | { event: 'copy.review_requested'; catalog_id: string; base_ref: string; request_id: string };
 
 /** The one key per real-world happening, so a retried caller never queues it twice. */
 export function webhookIdempotencyKey(input: IdempotencyFor): string {
@@ -41,6 +46,8 @@ export function webhookIdempotencyKey(input: IdempotencyFor): string {
     case 'proposal.accepted': return `proposal:${input.proposal_id}:accepted`;
     case 'proposal.rejected': return `proposal:${input.proposal_id}:rejected`;
     case 'comment.added': return `comment:${input.doc_id}:${input.comment_id}`;
+    case 'copy.submitted': return `copy:${input.change_set_id}:submitted:${input.attempt_no}`;
+    case 'copy.review_requested': return `copyreview:${input.catalog_id}:${input.base_ref}:${input.request_id}`;
   }
 }
 

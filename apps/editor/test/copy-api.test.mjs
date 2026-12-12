@@ -634,51 +634,53 @@ test('copy-api: GET /api/copy/shots/:shotId enforces symlink rejection, SVG reje
   // Open the server's store to register repo shots (valid, symlink, svg, fake png)
   await env.req('GET', '/api/copy/catalogs'); // ensures store is open
   const wsKey = workspaceKeyFor(await realpath(env.draftsRoot));
-  const store = openStore({ stateDir: env.storeDir, workspaceKey: wsKey });
-  t.after(() => store.close());
-
   const validShotId = `shot_${sha256Hex(TINY_PNG).slice(0, 16)}`;
   const symlinkShotId = `shot_${'a'.repeat(16)}`;
   const fakePngShotId = `shot_${'b'.repeat(16)}`;
   const svgShotId = `shot_${'c'.repeat(16)}`;
 
-  upsertCopyShot(store, {
-    shot_id: validShotId,
-    catalog_id: env.catalogId,
-    origin: 'repo',
-    rel_path: 'settings@ja-light.png',
-    mime: 'image/png',
-    byte_size: TINY_PNG.byteLength,
-    sha256: sha256Hex(TINY_PNG),
-  });
-  upsertCopyShot(store, {
-    shot_id: symlinkShotId,
-    catalog_id: env.catalogId,
-    origin: 'repo',
-    rel_path: 'linked.png',
-    mime: 'image/png',
-    byte_size: TINY_PNG.byteLength,
-    sha256: sha256Hex(TINY_PNG),
-  });
-  upsertCopyShot(store, {
-    shot_id: fakePngShotId,
-    catalog_id: env.catalogId,
-    origin: 'repo',
-    rel_path: 'fake.png',
-    mime: 'image/png',
-    byte_size: 22,
-    sha256: sha256Hex('not a png file at all\n'),
-  });
-  // Insert SVG shot directly into DB (bypassing upsertCopyShot mime check to prove HTTP layer rejects SVG extension/bytes)
-  upsertCopyShot(store, {
-    shot_id: svgShotId,
-    catalog_id: env.catalogId,
-    origin: 'repo',
-    rel_path: 'vector.svg',
-    mime: 'image/png',
-    byte_size: 64,
-    sha256: sha256Hex('<svg/>'),
-  });
+  const store = openStore({ stateDir: env.storeDir, workspaceKey: wsKey });
+  try {
+    upsertCopyShot(store, {
+      shot_id: validShotId,
+      catalog_id: env.catalogId,
+      origin: 'repo',
+      rel_path: 'settings@ja-light.png',
+      mime: 'image/png',
+      byte_size: TINY_PNG.byteLength,
+      sha256: sha256Hex(TINY_PNG),
+    });
+    upsertCopyShot(store, {
+      shot_id: symlinkShotId,
+      catalog_id: env.catalogId,
+      origin: 'repo',
+      rel_path: 'linked.png',
+      mime: 'image/png',
+      byte_size: TINY_PNG.byteLength,
+      sha256: sha256Hex(TINY_PNG),
+    });
+    upsertCopyShot(store, {
+      shot_id: fakePngShotId,
+      catalog_id: env.catalogId,
+      origin: 'repo',
+      rel_path: 'fake.png',
+      mime: 'image/png',
+      byte_size: 22,
+      sha256: sha256Hex('not a png file at all\n'),
+    });
+    // Insert SVG shot directly into DB (bypassing upsertCopyShot mime check to prove HTTP layer rejects SVG extension/bytes)
+    upsertCopyShot(store, {
+      shot_id: svgShotId,
+      catalog_id: env.catalogId,
+      origin: 'repo',
+      rel_path: 'vector.svg',
+      mime: 'image/png',
+      byte_size: 64,
+      sha256: sha256Hex('<svg/>'),
+    });
+  } finally {
+    store.close();
+  }
 
   // Valid PNG -> 200 with full §5.3 headers
   const ok = await env.req('GET', `/api/copy/shots/${validShotId}`);

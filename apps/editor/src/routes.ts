@@ -7,16 +7,35 @@ import type { GitState } from './workspaces';
 export type QueueId = 'author' | 'agents' | 'rest' | 'published' | 'archived';
 /** The views that draw rows of the drafts list. `finished` is the plain folder's name for the `rest` queue. */
 export type ListView = 'mine' | 'agents' | 'others' | 'finished' | 'published' | 'all' | 'archived';
-export type View = ListView | 'proposals' | 'ledger' | 'examples' | 'settings';
+export type View = ListView | 'proposals' | 'ledger' | 'examples' | 'settings' | 'copy';
+export type CopyRoute = { catalogId: string | null; screen: string | null };
 export type QueueCounts = Record<QueueId, number>;
 /** What the sidebar needs to know about the drafts list: its kind, its counts, when it was read, and a clone's branch. */
 export type DraftsSummary = { plain: boolean; author: string; counts: QueueCounts; scannedAt?: string; git?: GitState | null; reload?: () => Promise<unknown> };
 
 const HASH: Record<View, string> = {
   mine: '#/', agents: '#/agents', others: '#/others', finished: '#/finished', published: '#/published', all: '#/all', archived: '#/archived',
-  proposals: '#/proposals', ledger: '#/ledger', examples: '#/ledger/examples', settings: '#/settings',
+  proposals: '#/proposals', ledger: '#/ledger', examples: '#/ledger/examples', settings: '#/settings', copy: '#/copy',
 };
 const BY_HASH = new Map<string, View>([...Object.entries(HASH).map(([v, h]) => [h, v as View] as const), ['', 'mine'], ['#', 'mine'], ['#/connect', 'settings']]);
+
+const COPY_HASH_RE = /^#\/copy(?:\/([^/?#]+)(?:\/([^/?#]+))?)?\/?$/;
+
+export function parseCopyHash(hash: string): CopyRoute | null {
+  const m = COPY_HASH_RE.exec(hash);
+  if (!m) return null;
+  const decode = (s: string | undefined) => {
+    if (!s) return null;
+    try { return decodeURIComponent(s); } catch { return s; }
+  };
+  return { catalogId: decode(m[1]), screen: decode(m[2]) };
+}
+
+export function copyHashOf(catalogId: string, screen?: string | null): string {
+  const base = `#/copy/${encodeURIComponent(catalogId)}`;
+  if (!screen) return base;
+  return `${base}/${screen === '~' ? '~' : encodeURIComponent(screen)}`;
+}
 
 export const QUEUES: Record<ListView, QueueId[]> = {
   mine: ['author'], agents: ['agents'], others: ['rest'], finished: ['rest'], published: ['published'], archived: ['archived'],
@@ -29,6 +48,7 @@ const PLAIN_ONLY: readonly View[] = ['finished'];
 export const hashOf = (view: View) => HASH[view];
 export const isListView = (view: View): view is ListView => view in QUEUES;
 export function viewOf(hash: string, plain: boolean): View {
+  if (parseCopyHash(hash)) return 'copy';
   const view = BY_HASH.get(hash) ?? 'mine';
   return (plain ? CMS_ONLY : PLAIN_ONLY).includes(view) ? 'mine' : view;
 }
@@ -38,7 +58,7 @@ export function viewLabel(view: View, drafts: Pick<DraftsSummary, 'plain' | 'aut
   if (view === 'mine') return drafts?.plain ? t('dash.sectionWriting') : drafts ? t('dash.sectionAuthor', { author: drafts.author }) : t('dash.title');
   const keys: Record<Exclude<View, 'mine'>, MessageKey> = {
     agents: 'dash.sectionAgents', others: 'dash.sectionRest', finished: 'dash.sectionFinished', published: 'side.published', all: 'side.all', archived: 'side.archived',
-    proposals: 'side.proposals', ledger: 'ledger.title', examples: 'ledger.title', settings: 'settings.title',
+    proposals: 'side.proposals', ledger: 'ledger.title', examples: 'ledger.title', settings: 'settings.title', copy: 'side.group.copy',
   };
   return t(keys[view]);
 }

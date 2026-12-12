@@ -2,12 +2,26 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNo
 import { t, localeTag } from './i18n';
 import { BrandEmblem, BrandWordmark } from './brand-mark';
 import { CloseIcon } from './close-icon';
-import { hashOf, isListView, viewCount, viewLabel, type DraftsSummary, type View } from './routes';
+import { copyHashOf, hashOf, isListView, viewCount, viewLabel, type DraftsSummary, type View } from './routes';
 import { GitBadge, useWorkspaces, WorkspaceBar } from './workspaces';
 import { HelpIcon } from './help';
 
 /** The numbers the judgments group shows; each stays at its last good read. */
 export type JudgmentCounts = { proposals?: number; ledger?: number };
+
+export type CopyCatalogSummary = {
+  catalog_id: string;
+  source_key: string;
+  label: string;
+  adapter: 'xcstrings' | 'json' | 'snapshot';
+  entry_count: number;
+  changed_count: number;
+  blocking_count: number;
+  warning_count: number;
+  locales: string[];
+  supports_pr: boolean;
+  available: boolean;
+};
 
 type Item = { view: View; count?: number; badge?: boolean; quiet?: boolean; gear?: boolean };
 
@@ -50,7 +64,7 @@ function SideHead({ places, drafts, onNew, canNew }: { places: Places; drafts: D
   </div>;
 }
 
-function SideItems({ view, drafts, ledger, counts, pick, places, onNew, canNew, onHelp, drawer = false }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; pick: (hash: string) => void; places: Places; onNew: () => void; canNew: boolean; onHelp?: () => void; drawer?: boolean }) {
+function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, onNew, canNew, onHelp, drawer = false }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; copyCatalogs?: CopyCatalogSummary[]; pick: (hash: string) => void; places: Places; onNew: () => void; canNew: boolean; onHelp?: () => void; drawer?: boolean }) {
   const { draftItems, judgments, foot } = groups(drafts, ledger, counts);
   const current = view === 'examples' ? 'ledger' : view;
   const link = (item: Item) => <li key={item.view}><a className={`side-item${item.quiet ? ' is-quiet' : ''}`} href={`/${hashOf(item.view)}`} aria-current={item.view === current ? 'page' : undefined} data-view={item.view}
@@ -66,6 +80,19 @@ function SideItems({ view, drafts, ledger, counts, pick, places, onNew, canNew, 
       {judgments && <>
         <p className="side-group" id={drawer ? 'drawer-group-judgments' : 'side-group-judgments'}>{t('side.group.judgments')}</p>
         <ul aria-labelledby={drawer ? 'drawer-group-judgments' : 'side-group-judgments'}>{judgments.map(link)}</ul>
+      </>}
+      {copyCatalogs && copyCatalogs.length > 0 && <>
+        <p className="side-group" id={drawer ? 'drawer-group-copy' : 'side-group-copy'}>{t('side.group.copy')}</p>
+        <ul aria-labelledby={drawer ? 'drawer-group-copy' : 'side-group-copy'}>
+          {copyCatalogs.map(cat => {
+            const hash = copyHashOf(cat.catalog_id);
+            return <li key={cat.catalog_id}><a className="side-item" href={`/${hash}`} data-copy-catalog={cat.catalog_id}
+              onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hash); }}>
+              <span className="side-label">{cat.label}</span>
+              <span className="side-count figures">{cat.entry_count}</span>
+            </a></li>;
+          })}
+        </ul>
       </>}
     </div>
     <div className="side-foot">
@@ -128,7 +155,7 @@ function Synced({ at, loaded, reload }: { at: string; loaded: Date; reload?: () 
 
 const RefreshIcon = () => <svg className="shell-synced-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" /><path d="M13.5 2.5v3h-3" /></svg>;
 
-export default function Shell({ view, drafts, ledger, counts, go, onNew, onHelp, canNew = false, switchable = false, hidden, children }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; go: (hash: string) => void; onNew: () => void; onHelp?: () => void; canNew?: boolean; switchable?: boolean; hidden: boolean; children: ReactNode }) {
+export default function Shell({ view, drafts, ledger, counts, copyCatalogs, go, onNew, onHelp, canNew = false, switchable = false, hidden, children }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; copyCatalogs?: CopyCatalogSummary[]; go: (hash: string) => void; onNew: () => void; onHelp?: () => void; canNew?: boolean; switchable?: boolean; hidden: boolean; children: ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const places = useWorkspaces(switchable && Boolean(drafts?.plain) && !hidden);
@@ -161,12 +188,12 @@ export default function Shell({ view, drafts, ledger, counts, go, onNew, onHelp,
       </a>}
     </header>
     <div className="shell-frame">
-      <nav className="side" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={go} places={places} onNew={onNew} canNew={canNew} onHelp={onHelp} /></nav>
+      <nav className="side" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} copyCatalogs={copyCatalogs} pick={go} places={places} onNew={onNew} canNew={canNew} onHelp={onHelp} /></nav>
       <div className="shell-main">{children}</div>
     </div>
     {drawer && <Drawer onClose={close}>
       <div className="drawer-head"><BrandHome go={pickFromDrawer} /><button type="button" className="drawer-close" aria-label={t('action.close')} onClick={close}><CloseIcon /></button></div>
-      <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} pick={pickFromDrawer} places={places} onNew={newFromDrawer} canNew={canNew} onHelp={onHelp ? helpFromDrawer : undefined} drawer /></nav>
+      <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} copyCatalogs={copyCatalogs} pick={pickFromDrawer} places={places} onNew={newFromDrawer} canNew={canNew} onHelp={onHelp ? helpFromDrawer : undefined} drawer /></nav>
       {/* Under 1024px there is no masthead for the read time, so the drawer's foot carries it, and reading again. */}
       {loaded && <div className="drawer-foot"><Synced at={drafts!.scannedAt!} loaded={loaded} reload={drafts?.reload} /></div>}
     </Drawer>}

@@ -4,10 +4,10 @@
 // Ledger (add example), and Settings share the 2px-radius flat track with a 1px ink-bordered
 // selected tile instead of black fills or 999px pills.
 import { test, expect, type Page } from '@playwright/test';
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createDecision, proposeDecision } from '@wle/core';
+import { createDecision, deriveCatalogId, proposeDecision } from '@wle/core';
 // @ts-expect-error a plain .mjs module without types
 import { createEditorServer } from '../../server.mjs';
 import { testSecrets } from '../fixtures/secret-store.mjs';
@@ -24,6 +24,7 @@ const DISTILL_ANSWER = {
 type AppHandle = {
   origin: string;
   editorBase: string;
+  copyCatalogId: string;
   close: () => Promise<void>;
 };
 
@@ -83,6 +84,22 @@ async function startFixture(): Promise<AppHandle> {
   const env = { PATH: bin, APPDATA: path.join(tmp, 'AppData'), BRAGI_AGENT: 'claude' };
   const setup = { configFile, home: tmp, env, secrets: testSecrets(), lookup: { home: tmp, systemDirs: [] } };
 
+  const copyRepo = path.join(tmp, 'copy-repo');
+  await mkdir(path.join(copyRepo, 'App'), { recursive: true });
+  await cp(
+    path.resolve(import.meta.dirname, '../../../../packages/store/test/fixtures/copy/sample-app.xcstrings'),
+    path.join(copyRepo, 'App', 'Localizable.xcstrings'),
+  );
+  const copyCatalogId = deriveCatalogId('sample-app', 'App/Localizable.xcstrings');
+  const copySources = [{
+    id: 'sample-app',
+    label: 'サンプル アプリ',
+    adapter: 'xcstrings',
+    repo: copyRepo,
+    files: ['App/Localizable.xcstrings'],
+    locales: ['ja', 'en'],
+  }];
+
   const server = await createEditorServer({
     port: 0,
     desktopToken: null,
@@ -95,6 +112,7 @@ async function startFixture(): Promise<AppHandle> {
     plainRoot: vault,
     scope,
     setup,
+    copySources,
     distill: async () => JSON.stringify(DISTILL_ANSWER),
   });
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -118,6 +136,7 @@ async function startFixture(): Promise<AppHandle> {
   return {
     origin,
     editorBase,
+    copyCatalogId,
     close: async () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
       await rm(tmp, { recursive: true, force: true });
@@ -158,9 +177,9 @@ async function visibleAccentElements(page: Page) {
 
     const hits: { selector: string; text: string; bg: string }[] = [];
     for (const el of document.querySelectorAll('body *')) {
-      // Direction B's obsidian mastheads (the list's masthead, the narrow header and the editor's bar) use --masthead/--on-masthead
-      // (which share hex values with --accent in light or dark mode), and the 16px circular radio dot uses --border-strong.
-      if (el.closest('header.shell-masthead, header.mhead') || el.matches('header.top, .settings-radio')) continue;
+      // Direction B's obsidian mastheads (the list's masthead, the narrow header, the editor's bar, and the copy proof bar)
+      // use --masthead/--on-masthead (which share hex values with --accent in light or dark mode), and the 16px circular radio dot uses --border-strong.
+      if (el.closest('header.shell-masthead, header.mhead, header.cp-mast, header.cp-mhead') || el.matches('header.top, .settings-radio')) continue;
       const style = getComputedStyle(el);
       if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
       if (isClippedHidden(el)) continue;
@@ -339,6 +358,61 @@ for (const scheme of ['light', 'dark'] as const) {
         await noOverflow(page, `settings ${scheme} ${vp.width}`);
         await maybeShot(page, `settings-${scheme}-${vp.width}`);
       }
+    });
+
+    test('copy proof sheet: <= 1 primary CTA across 1440/390, 0 while confirm sheet is open, no overflow', async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      const countCopyPrimaries = async () => {
+        const accent = await visibleAccentElements(page);
+        const mastPaperPrimary = await page.evaluate(() => {
+          const btn = document.querySelector<HTMLButtonElement>('header.cp-mast .cp-mast-primary');
+          if (!btn || btn.disabled) return 0;
+          const s = getComputedStyle(btn);
+          const r = btn.getBoundingClientRect();
+          if (s.display === 'none' || s.visibility === 'hidden' || r.width <= 0 || r.height <= 0) return 0;
+          // Stepped down to transparent outline while confirm sheet is open
+          if (s.backgroundColor === 'rgba(0, 0, 0, 0)' || s.backgroundColor === 'transparent') return 0;
+          return 1;
+        });
+        return accent.hits.length + mastPaperPrimary;
+      };
+
+      // Make one edit via API so the primary CTA is active and confirmable.
+      const catRes = await (await fetch(`${app.origin}/api/copy/catalogs/${app.copyCatalogId}`)).json();
+      const target = catRes.catalog.entries.find((e: { label: string }) => e.label === 'Settings');
+      const putRes = await fetch(`${app.origin}/api/copy/catalogs/${app.copyCatalogId}/changes`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', origin: app.origin },
+        body: JSON.stringify({
+          entry_id: target.id,
+          locale: 'ja',
+          before: '設定',
+          after: '環境設定',
+          base_entry_hash: target.entry_hash,
+        }),
+      });
+      expect(putRes.status).toBe(200);
+
+      for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
+        await page.setViewportSize(vp);
+        await page.goto(`${app.origin}/?lang=ja#/copy/${app.copyCatalogId}`);
+        await expect(page.getByTestId('copy-proof')).toBeVisible();
+        await expect(page.locator(vp.width >= 1024 ? 'header.cp-mast .cp-mast-primary' : '.cp-dock-primary')).toBeEnabled();
+        await settled(page);
+
+        const total = await countCopyPrimaries();
+        expect(total, `Copy proof (${scheme} ${vp.width}) primary CTA count`).toBeLessThanOrEqual(1);
+        expect(total, `Copy proof (${scheme} ${vp.width}) should have 1 active primary CTA`).toBe(1);
+        await noOverflow(page, `copy-proof ${scheme} ${vp.width}`);
+      }
+
+      // Opening confirm sheet steps down the primary CTA behind it -> 0 primary CTAs.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.locator('header.cp-mast .cp-mast-primary').click();
+      await expect(page.locator('dialog.copy-confirm[open]')).toBeVisible();
+      await settled(page);
+      expect(await countCopyPrimaries(), `Copy confirm (${scheme}) primary CTA count`).toBe(0);
+      await noOverflow(page, `copy-confirm ${scheme} 1440`);
     });
   });
 }

@@ -1,0 +1,607 @@
+// PR-6a E2E: Direction A "proof sheet" UI (full-width shell, sidebar entry, borderless manuscript,
+// type-number pins, progressive disclosure margin notes, blocking placeholder guard, English sub-lines,
+// autosave persistence, 1-click confirm sheet, PR & snapshot webhook submit, design invariants).
+import { test, expect, type Browser, type Page } from '@playwright/test';
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  deriveCatalogId,
+  openStore,
+  sha256Hex,
+  upsertCopyShot,
+  workspaceKeyFor,
+} from '@wle/core';
+// @ts-expect-error plain .mjs server module
+import { createEditorServer } from '../../server.mjs';
+import { testSecrets } from '../fixtures/secret-store.mjs';
+
+const execFileAsync = promisify(execFile);
+const FIXTURE_XCSTRINGS = path.resolve(import.meta.dirname, '../../../../packages/store/test/fixtures/copy/sample-app.xcstrings');
+const COPY_CSS_PATH = path.resolve(import.meta.dirname, '../../src/copy-proof.css');
+const EVIDENCE_DIR = process.env.BRAGI_EVIDENCE_DIR;
+
+interface SyntheticShotRect {
+  label: string;
+  group: string;
+  rect: [number, number, number, number];
+}
+
+async function git(cwd: string, args: string[]) {
+  await execFileAsync('git', args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_AUTHOR_NAME: 'Test Author',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test Author',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  });
+}
+
+/** Generates a synthetic mobile settings screenshot PNG in-test using Playwright and measures exact text rects. */
+async function renderSyntheticShot(
+  browser: Browser,
+  theme: 'light' | 'dark',
+): Promise<{ png: Buffer; rects: SyntheticShotRect[] }> {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  const bg = theme === 'dark' ? '#161618' : '#F7F5F0';
+  const card = theme === 'dark' ? '#222226' : '#FFFFFF';
+  const fg = theme === 'dark' ? '#ECE8E1' : '#1D1B18';
+  const muted = theme === 'dark' ? '#9C968D' : '#6A655D';
+  const rule = theme === 'dark' ? '#34343A' : '#E3DDD2';
+
+  await page.setContent(`<!DOCTYPE html>
+  <html lang="ja"><head><meta charset="utf-8"><style>
+    * { box-sizing: border-box; }
+    body { margin: 0; width: 390px; height: 780px; background: ${bg}; color: ${fg}; font-family: -apple-system, 'Hiragino Sans', sans-serif; padding: 28px 20px; }
+    .status { display: flex; justify-content: space-between; font-size: 13px; color: ${muted}; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 28px; font-weight: 700; display: inline-block; }
+    .sub { margin: 6px 0 24px; font-size: 13px; color: ${muted}; display: inline-block; }
+    .sec { margin-top: 22px; }
+    .sec-title { font-size: 13px; font-weight: 600; color: ${muted}; margin-bottom: 8px; display: inline-block; }
+    .card { background: ${card}; border: 1px solid ${rule}; border-radius: 12px; padding: 0 16px; }
+    .row { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; border-bottom: 1px solid ${rule}; font-size: 15px; }
+    .row:last-child { border-bottom: 0; }
+    .val { color: ${muted}; font-size: 14px; }
+    .pill { border: 1px solid ${rule}; border-radius: 6px; padding: 4px 12px; font-size: 14px; }
+  </style></head><body>
+    <div class="status"><span>9:41</span><span>5G</span></div>
+    <div><h1 data-key="Settings">設定</h1></div>
+    <div><span class="sub" data-key="Start Session">セッションを始める</span></div>
+    <div class="sec">
+      <div><span class="sec-title" data-key="Font Size">文字サイズ</span></div>
+      <div class="card">
+        <div class="row"><span data-key="Theme">テーマ</span><span class="val">ライト</span></div>
+        <div class="row"><span data-key="Save">保存</span><span class="pill" data-key="Cancel">キャンセル</span></div>
+        <div class="row"><span data-key="Step %lld of 4">ステップ 1 / 4</span></div>
+      </div>
+    </div>
+    <div class="sec">
+      <div><span class="sec-title" data-key="Reading Reminder">通知リマインダー</span></div>
+      <div class="card">
+        <div class="row"><span data-key="Archive note">メモをアーカイブ</span></div>
+        <div class="row"><span data-key="%lld items · %@">1件・52 KB</span></div>
+      </div>
+    </div>
+  </body></html>`);
+
+  const groupMap: Record<string, string> = {
+    'Settings': '設定:ヘッダー',
+    'Start Session': '設定:ヘッダー',
+    'Font Size': '設定:表示',
+    'Theme': '設定:表示',
+    'Save': '設定:表示',
+    'Cancel': '設定:表示',
+    'Step %lld of 4': '設定:表示',
+    'Reading Reminder': '設定:通知',
+    'Archive note': '設定:通知',
+    '%lld items · %@': '設定:通知',
+  };
+
+  const rects = await page.evaluate((gMap: Record<string, string>) => {
+    const out: SyntheticShotRect[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>('[data-key]')) {
+      const key = el.dataset.key!;
+      const r = el.getBoundingClientRect();
+      out.push({
+        label: key,
+        group: gMap[key] ?? '設定',
+        rect: [
+          Number((r.left / 390).toFixed(4)),
+          Number((r.top / 780).toFixed(4)),
+          Number((r.width / 390).toFixed(4)),
+          Number((r.height / 780).toFixed(4)),
+        ],
+      });
+    }
+    return out;
+  }, groupMap);
+
+  const png = await page.screenshot({ type: 'png' });
+  await ctx.close();
+  return { png, rects };
+}
+
+interface CopyFixture {
+  origin: string;
+  catalogId: string;
+  snapshotCatalogId: string;
+  ghCalls: { args: string[]; input?: string }[];
+  shotId: string;
+  close: () => Promise<void>;
+}
+
+async function startCopyFixture(browser: Browser, { withCatalog = true } = {}): Promise<CopyFixture> {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-copy-proof-')));
+  const vault = path.join(tmp, 'vault');
+  const draftsRoot = path.join(tmp, 'drafts');
+  const storeDir = path.join(tmp, 'state');
+  const worktreeBaseDir = path.join(tmp, 'worktrees');
+  const repoDir = path.join(tmp, 'sample-repo');
+  const remoteDir = path.join(tmp, 'remote.git');
+  const shotsDir = path.join(repoDir, 'docs', 'copy-shots');
+
+  await mkdir(vault, { recursive: true });
+  await mkdir(draftsRoot, { recursive: true });
+  await writeFile(path.join(vault, 'article.md'), '# サンプル記事\n\n本文です。\n');
+
+  const { png: shotPng, rects } = await renderSyntheticShot(browser, 'light');
+  await mkdir(shotsDir, { recursive: true });
+  await mkdir(path.join(repoDir, 'App'), { recursive: true });
+  await cp(FIXTURE_XCSTRINGS, path.join(repoDir, 'App', 'Localizable.xcstrings'));
+  await writeFile(path.join(shotsDir, 'settings@ja-light.png'), shotPng);
+
+  await mkdir(remoteDir, { recursive: true });
+  await git(remoteDir, ['init', '--bare', '--initial-branch=main']);
+  await git(repoDir, ['init', '--initial-branch=main']);
+  await git(repoDir, ['config', 'user.name', 'Test Author']);
+  await git(repoDir, ['config', 'user.email', 'test@example.com']);
+  await git(repoDir, ['config', 'commit.gpgsign', 'false']);
+  await git(repoDir, ['config', 'core.autocrlf', 'false']);
+  await git(repoDir, ['add', 'App/Localizable.xcstrings', 'docs/copy-shots/settings@ja-light.png']);
+  await git(repoDir, ['commit', '-m', 'Initial synthetic copy catalog']);
+  await git(repoDir, ['remote', 'add', 'origin', remoteDir]);
+  await git(repoDir, ['push', '-u', 'origin', 'main']);
+
+  const ghCalls: { args: string[]; input?: string }[] = [];
+  const execGh = async (args: string[], opts?: { input?: string }) => {
+    ghCalls.push({ args, input: opts?.input });
+    return { code: 0, stdout: 'https://github.com/Fiction000/sample-app/pull/202\n', stderr: '' };
+  };
+
+  const mcpToken = randomBytes(24).toString('base64url');
+  const copySources = withCatalog
+    ? [{
+        id: 'sample-app',
+        label: 'サンプル アプリ',
+        adapter: 'xcstrings',
+        repo: repoDir,
+        files: ['App/Localizable.xcstrings'],
+        screenshots: 'docs/copy-shots',
+        locales: ['ja', 'en'],
+        github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+      }]
+    : [];
+
+  const server = await createEditorServer({
+    port: 0,
+    desktopToken: null,
+    webhookUrl: undefined,
+    github: null,
+    taskNotesDir: null,
+    draftsRoot,
+    plainRoot: vault,
+    storeDir,
+    secretStore: testSecrets(),
+    outboxIntervalMs: 60_000,
+    copySources,
+    copyWorktreeBaseDir: worktreeBaseDir,
+    copyExecGh: execGh,
+    mcpToken,
+  });
+
+  const port = (server.address() as { port: number }).port;
+  const origin = `http://127.0.0.1:${port}`;
+  const catalogId = deriveCatalogId('sample-app', 'App/Localizable.xcstrings');
+  const shotSha = sha256Hex(shotPng);
+  const shotId = `shot_${shotSha.slice(0, 16)}`;
+  let snapshotCatalogId = '';
+
+  if (withCatalog) {
+    // Trigger store creation, then register synthetic screenshot + entry rects
+    const catRes = await (await fetch(`${origin}/api/copy/catalogs/${catalogId}`)).json();
+    const wsKey = workspaceKeyFor(vault);
+    const store = openStore({ stateDir: storeDir, workspaceKey: wsKey });
+    try {
+      upsertCopyShot(store, {
+        shot_id: shotId,
+        catalog_id: catalogId,
+        origin: 'repo',
+        rel_path: 'settings@ja-light.png',
+        mime: 'image/png',
+        byte_size: shotPng.byteLength,
+        sha256: shotSha,
+      });
+    } finally {
+      store.close();
+    }
+
+    for (const r of rects) {
+      const entry = catRes.catalog.entries.find((e: { label: string }) => e.label === r.label);
+      if (!entry) continue;
+      const metaPut = await fetch(`${origin}/api/copy/catalogs/${catalogId}/meta/${entry.id}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', origin },
+        body: JSON.stringify({
+          group_id: r.group,
+          shot_id: shotId,
+          shot_rect_json: JSON.stringify({ [shotId]: { rect: r.rect } }),
+          ...(r.label === 'Save' ? { max_chars_json: JSON.stringify({ ja: 4 }) } : {}),
+        }),
+      });
+      if (metaPut.status !== 200) throw new Error(`meta PUT failed for ${r.label}: ${metaPut.status}`);
+    }
+
+    // Submit a synthetic snapshot catalog with placeholder sample values to test webhook flow + sample tokens
+    const snapRes = await fetch(`${origin}/api/copy/snapshots`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin,
+        authorization: `Bearer ${mcpToken}`,
+      },
+      body: JSON.stringify({
+        source_key: 'sample-web',
+        repo_sha: 'abc1234def5678',
+        author_agent: 'e2e-agent',
+        idempotency_key: 'e2e-snap-1',
+        catalog: {
+          schema: 'bragi.copy-catalog/1',
+          label: 'サンプル サイト',
+          adapter: 'snapshot',
+          source_language: 'ja',
+          locales: ['ja'],
+          base: {
+            kind: 'snapshot',
+            snapshot_id: '',
+            repo_sha: 'abc1234def5678',
+            submitted_by: 'e2e-agent',
+            submitted_at: '2026-12-12T00:00:00Z',
+          },
+          groups: [{ id: 'top', label: 'トップ', order: 0 }],
+          entries: [
+            {
+              label: 'トップ・文字サイズ表示',
+              group: 'top',
+              locales: { ja: { unit: { value: '%lldpt', state: null, pointer: '' }, pointer: '' } },
+              placeholders: [{ token: '%lld', position: 1, type: 'int', syntax: 'printf', sample: '20' }],
+              sourceRef: {
+                kind: 'code',
+                file: 'src/pages/index.astro',
+                line: 12,
+                column: 10,
+                end_line: 12,
+                end_column: 20,
+                literal_hash: sha256Hex('%lldpt'),
+                context_before: '<span>',
+                context_after: '</span>',
+                quote: 'jsx_text',
+              },
+            },
+          ],
+        },
+      }),
+    });
+    const snapJson = await snapRes.json();
+    if (snapRes.status !== 200) throw new Error(`snapshot POST failed: ${snapRes.status} ${JSON.stringify(snapJson)}`);
+    snapshotCatalogId = snapJson.catalog_id;
+  }
+
+  return {
+    origin,
+    catalogId,
+    snapshotCatalogId,
+    ghCalls,
+    shotId,
+    close: async () => {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    },
+  };
+}
+
+async function assertDesignInvariants(page: Page, label: string, { allowSearchInput = false } = {}) {
+  const report = await page.evaluate((allowInput) => {
+    const inputs = allowInput ? 0 : document.querySelectorAll('input, textarea, select').length;
+    const overflow = document.documentElement.scrollWidth - window.innerWidth;
+    const jpRe = /[\u3040-\u30ff\u4e00-\u9fff]/;
+    const badAlign: string[] = [];
+    const badBorders: string[] = [];
+    const badMiddleDots: string[] = [];
+
+    for (const el of document.querySelectorAll<HTMLElement>('.cp-root *, dialog.copy-confirm *')) {
+      const s = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      if (s.display === 'none' || s.visibility === 'hidden' || r.width <= 0 || r.height <= 0) continue;
+
+      // Left accent bar check (skip 1px full-box borders where all 4 sides are equal 1px)
+      const bl = parseFloat(s.borderLeftWidth);
+      const br = parseFloat(s.borderRightWidth);
+      const bt = parseFloat(s.borderTopWidth);
+      const bb = parseFloat(s.borderBottomWidth);
+      if (bl > 0 && !(bl === br && bl === bt && bl === bb)) {
+        badBorders.push(`left:${el.className || el.tagName}(${bl}px)`);
+      }
+      if (bt > 0 && bb === 0 && bl === 0 && br === 0) {
+        badBorders.push(`top:${el.className || el.tagName}(${bt}px)`);
+      }
+
+      // Check direct text nodes for centered/right-aligned Japanese or 2+ middle-dot UI chrome
+      let directText = '';
+      for (const n of el.childNodes) {
+        if (n.nodeType === Node.TEXT_NODE) directText += n.textContent ?? '';
+      }
+      const trimmed = directText.trim();
+      if (trimmed) {
+        if (jpRe.test(trimmed) && ['center', 'right', 'end'].includes(s.textAlign)) {
+          badAlign.push(`${el.className || el.tagName}:${s.textAlign}:"${trimmed.slice(0, 20)}"`);
+        }
+        // UI chrome elements (outside actual copy content) must not concatenate metadata with 2+ middle dots
+        if (!el.closest('.cp-now, .cp-was, .cp-en-now, .cp-changes-now')) {
+          const dots = (trimmed.match(/[·・]/g) ?? []).length;
+          if (dots >= 2) badMiddleDots.push(`${el.className || el.tagName}:"${trimmed.slice(0, 40)}"`);
+        }
+      }
+    }
+
+    const badNoteOverlaps: string[] = [];
+    const noteRects = [...document.querySelectorAll<HTMLElement>('.cp-note-stack')]
+      .map(el => ({ id: el.dataset.testid ?? '', r: el.getBoundingClientRect() }))
+      .filter(x => x.r.width > 0 && x.r.height > 0)
+      .sort((a, b) => a.r.top - b.r.top);
+    for (let i = 1; i < noteRects.length; i++) {
+      const prev = noteRects[i - 1], cur = noteRects[i];
+      if (prev.r.bottom > cur.r.top + 1 && Math.abs(prev.r.left - cur.r.left) < 40) {
+        badNoteOverlaps.push(`${prev.id} overlaps ${cur.id}`);
+      }
+    }
+
+    return { inputs, overflow, badAlign, badBorders, badMiddleDots, badNoteOverlaps };
+  }, allowSearchInput);
+
+  expect(report.inputs, `${label}: zero box inputs`).toBe(0);
+  expect(report.overflow, `${label}: no horizontal overflow`).toBeLessThanOrEqual(0);
+  expect(report.badAlign, `${label}: no centered/right Japanese text`).toEqual([]);
+  expect(report.badBorders, `${label}: no left/top accent bars`).toEqual([]);
+  expect(report.badMiddleDots, `${label}: no 2+ middle-dot chrome strings`).toEqual([]);
+  expect(report.badNoteOverlaps, `${label}: no overlapping margin notes`).toEqual([]);
+}
+
+test('static CSS contract: copy-proof.css satisfies all §7.10 design invariants', async () => {
+  const raw = await readFile(COPY_CSS_PATH, 'utf8');
+  const css = raw.replace(/\/\*[\s\S]*?\*\//g, '');
+  expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  expect(css).not.toMatch(/\brgba?\s*\(/i);
+  expect(css).not.toMatch(/\bhsla?\s*\(/i);
+  expect(css).not.toMatch(/\b(?:border-left|border-inline-start)\b/i);
+  expect(css).not.toMatch(/\b(?:border-top|border-block-start)\b/i);
+  expect(css).not.toMatch(/transition(?:-property)?\s*:[^;}]*\ball\b/i);
+  expect(css).not.toMatch(/999px/);
+  expect(css).not.toMatch(/text-align\s*:\s*(?:center|right|end)/i);
+  expect(css).not.toMatch(/var\(--shadow-md\)/);
+});
+
+test('sidebar hides copy group when 0 catalogs exist', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser, { withCatalog: false });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja`);
+    await expect(page.locator('#side-group-drafts')).toBeVisible();
+    await expect(page.locator('#side-group-copy')).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('Direction A proof sheet: full workflow, progressive disclosure, blocking guard, English persistence, confirm sheet, PR submit, and evidence captures', async ({ browser }) => {
+  const app = await startCopyFixture(browser);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+
+  try {
+    // 1. Sidebar entry shows "画面の文言" with catalog label + count, clicking opens full-width CopyProof
+    await page.goto(`${app.origin}/?lang=ja`);
+    await expect(page.locator('#side-group-copy')).toHaveText('画面の文言');
+    const sideLink = page.locator(`a[data-copy-catalog="${app.catalogId}"]`);
+    await expect(sideLink).toContainText('サンプル アプリ');
+    await sideLink.click();
+
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    await expect(page.locator('.shell')).toBeHidden();
+
+    // Wait for fonts and screenshot image to finish loading
+    await page.evaluate(() => document.fonts.ready);
+    const imgLoaded = await page.locator('.cp-stage .cp-shot img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
+    expect(imgLoaded, 'synthetic screenshot loaded from /api/copy/shots/:id').toBe(true);
+
+    // 2. Pin count matches manuscript line count 1-to-1; progressive disclosure omits keys/char counts from DOM at rest
+    const pinCount = await page.locator('.cp-stage .cp-pin').count();
+    const lineCount = await page.locator('.cp-ms .cp-line').count();
+    expect(pinCount).toBe(10);
+    expect(lineCount).toBe(10);
+    await expect(page.locator('.cp-note-stack')).toHaveCount(0);
+    await expect(page.locator('.cp-note-key')).toHaveCount(0);
+
+    // Design invariants at 1440 light
+    await assertDesignInvariants(page, '1440-light-initial');
+
+    // 3. Edit an entry ("Start Session") and trigger MAX_CHARS soft warning on "Save" (limit 4)
+    const replaceEditable = async (loc: ReturnType<Page['locator']>, nextText: string) => {
+      await loc.click();
+      await loc.evaluate((el: HTMLElement, text: string) => {
+        el.textContent = text;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }, nextText);
+      await page.keyboard.press('Enter');
+    };
+
+    const startEditable = page.getByRole('textbox', { name: 'Start Session', exact: true });
+    const startLine = startEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
+    await startEditable.click();
+    // Focused line mounts margin note with key + char count
+    await expect(startLine.locator('.cp-note-stack')).toHaveCount(1);
+    await expect(startLine.locator('.cp-note-key')).toHaveText('Start Session');
+
+    await replaceEditable(startEditable, 'セッションを今すぐ開始');
+    await expect(startLine).toHaveClass(/is-changed/);
+    await expect(startLine.locator('.cp-was')).toContainText('セッションを始める');
+
+    // Trigger soft warning on "Save" (maxChars: 4)
+    const saveEditable = page.getByRole('textbox', { name: 'Save', exact: true });
+    const saveLine = saveEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
+    await replaceEditable(saveEditable, '変更をすべて保存する');
+    await expect(saveLine.locator('.cp-note.is-warn')).toBeVisible();
+
+    // Focus another line so margin key+count is shown nicely for A1 screenshot
+    const reminderEditable = page.getByRole('textbox', { name: 'Reading Reminder', exact: true });
+    const reminderLine = reminderEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
+    await reminderEditable.click();
+    await expect(reminderLine.locator('.cp-note-key')).toHaveText('Reading Reminder');
+    await page.waitForTimeout(450); // allow autosave PUT to settle
+
+    await assertDesignInvariants(page, '1440-light-edited');
+    if (EVIDENCE_DIR) {
+      await mkdir(EVIDENCE_DIR, { recursive: true });
+      await page.screenshot({ path: path.join(EVIDENCE_DIR, 'pr6a-1440-light.png') });
+    }
+
+    // 4. Blocking placeholder guard: remove 2nd placeholder (%2$@) from "%lld items · %@"
+    const phEditable = page.getByRole('textbox', { name: '%lld items · %@', exact: true });
+    const phLine = phEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
+    await phEditable.click();
+    await phEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '%1$lld件をダウンロード済み';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.waitForTimeout(450);
+
+    await expect(phLine).toHaveClass(/is-blocked/);
+    await expect(phLine.locator('.cp-note.is-block').first()).toBeVisible();
+    await expect(page.locator('header.cp-mast .cp-mast-primary')).toBeDisabled();
+    await expect(page.getByTestId('copy-count')).toContainText('1 件は直すまで確定できません');
+
+    // Dark mode capture with blocking state (matches A2)
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForTimeout(150);
+    await assertDesignInvariants(page, '1440-dark-blocking');
+    if (EVIDENCE_DIR) {
+      await page.screenshot({ path: path.join(EVIDENCE_DIR, 'pr6a-1440-dark.png') });
+    }
+
+    // Click "元に戻す" -> restores entry, clears blocking, re-enables primary CTA
+    await phLine.locator('.cp-note.is-block button', { hasText: '元に戻す' }).first().click();
+    await expect(phLine).not.toHaveClass(/is-blocked/);
+    await expect(page.locator('header.cp-mast .cp-mast-primary')).toBeEnabled();
+
+    // Switch back to light mode
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.waitForTimeout(100);
+
+    // 5. Narrow 390px viewport check & screenshot (matches A3)
+    await page.setViewportSize({ width: 390, height: 844 });
+    await startEditable.click();
+    await page.waitForTimeout(150);
+    const narrowFontSize = await startEditable.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    expect(narrowFontSize, '390px editable text font-size >= 16px').toBeGreaterThanOrEqual(16);
+    await assertDesignInvariants(page, '390-light');
+    if (EVIDENCE_DIR) {
+      await page.screenshot({ path: path.join(EVIDENCE_DIR, 'pr6a-390-light.png') });
+    }
+
+    // Back to 1440px
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 6. "英語を添える" toggle, edit English, reload page to prove autosave persistence
+    const enToggle = page.locator('header.cp-mast .cp-mast-chip');
+    await enToggle.click();
+    await expect(enToggle).toHaveAttribute('aria-pressed', 'true');
+    const startEnEditable = startLine.locator('.cp-en-now').first();
+    await expect(startEnEditable).toBeVisible();
+    await replaceEditable(startEnEditable, 'Begin Session');
+    await page.waitForTimeout(450);
+
+    // Reload and verify both Japanese and English edits persisted
+    await page.reload();
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Start Session', exact: true })).toHaveText('セッションを今すぐ開始');
+    await page.locator('header.cp-mast .cp-mast-chip').click();
+    await expect(page.locator('.cp-en-now').filter({ hasText: 'Begin Session' })).toBeVisible();
+
+    // 7. `/` search jump overlay finds off-screen entry and jumps to `~`
+    await page.locator('header.cp-mast .cp-mast-title').click();
+    await page.keyboard.press('/');
+    await expect(page.locator('.cp-search-panel')).toBeVisible();
+    await page.locator('.cp-search-field').fill('tilde~key');
+    await page.locator('.cp-search-item').first().click();
+    await expect(page.locator('.cp-search-panel')).toHaveCount(0);
+    await expect(page.locator('.cp-proof')).toHaveClass(/is-unscreened/);
+    // Return to settings screen via inline switcher
+    await page.locator('.cp-screens a', { hasText: '設定' }).click();
+    await expect(page.locator('.cp-proof')).not.toHaveClass(/is-unscreened/);
+
+    // 8. 1-click confirm sheet (C1): initial focus = "やめる", details closed, no shadow, submit PR completes
+    await page.locator('header.cp-mast .cp-mast-primary').click();
+    const dialog = page.locator('dialog.copy-confirm[open]');
+    await expect(dialog).toBeVisible();
+    const activeText = await page.evaluate(() => document.activeElement?.textContent?.trim());
+    expect(activeText).toBe('やめる');
+    await expect(dialog.locator('details')).not.toHaveAttribute('open', '');
+    const dialogShadow = await dialog.evaluate(el => getComputedStyle(el).boxShadow);
+    expect(dialogShadow).toBe('none');
+    await assertDesignInvariants(page, '1440-light-confirm');
+
+    if (EVIDENCE_DIR) {
+      await page.screenshot({ path: path.join(EVIDENCE_DIR, 'pr6a-confirm-1440-light.png') });
+    }
+
+    // Confirm -> POST /submit -> stubbed PR created
+    await dialog.locator('button.btn-ink').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.cp-banner')).toContainText('PR を作成しました');
+    expect(app.ghCalls.length).toBeGreaterThanOrEqual(1);
+
+    // 9. Snapshot catalog: sample placeholder rendered as non-editable token, webhook submit button label & completion
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.snapshotCatalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    const sampleToken = page.locator('.cp-now .cp-ph').first();
+    await expect(sampleToken).toHaveText('20');
+    await expect(sampleToken).toHaveAttribute('contenteditable', 'false');
+    await expect(page.locator('header.cp-mast .cp-mast-primary')).toHaveText('確定してエージェントに送る');
+
+    // Edit text keeping placeholder intact, then submit via webhook
+    const snapEditable = page.locator('.cp-now').first();
+    await snapEditable.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' (大)');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(450);
+
+    await page.locator('header.cp-mast .cp-mast-primary').click();
+    const snapDialog = page.locator('dialog.copy-confirm[open]');
+    await expect(snapDialog).toBeVisible();
+    await expect(snapDialog.locator('button.btn-ink')).toHaveText('エージェントに送る（1 件）');
+    await snapDialog.locator('button.btn-ink').click();
+    await expect(snapDialog).toHaveCount(0);
+    await expect(page.locator('.cp-banner')).toContainText('エージェントに送りました');
+  } finally {
+    await context.close();
+    await app.close();
+  }
+});

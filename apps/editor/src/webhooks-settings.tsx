@@ -7,7 +7,7 @@ import { copyTextToClipboard } from './clipboard';
 
 export const MCP_HTTP_URL = 'http://127.0.0.1:4328/mcp';
 const SNIPPET = JSON.stringify({ mcpServers: { 'writing-local-editor': { type: 'http', url: MCP_HTTP_URL, headers: { Authorization: 'Bearer <BRAGI_MCP_TOKEN>' } } } }, null, 2);
-const EVENTS = ['review.requested', 'doc.finalized', 'proposal.accepted', 'proposal.rejected'] as const;
+const EVENTS = ['review.requested', 'doc.finalized', 'proposal.accepted', 'proposal.rejected', 'copy.submitted', 'copy.review_requested'] as const;
 const MASK = '••••••••';
 
 type Endpoint = { endpoint_id: string; name: string; event_types: string[]; enabled: boolean; legacy_v1: boolean; has_url: boolean; has_signing_secret: boolean; allowed_host?: string };
@@ -42,7 +42,7 @@ export function HttpMcpSection() {
   </div>;
 }
 
-export function WebhooksSection({ Row }: { Row: (p: { id: string; title: string; children: React.ReactNode }) => React.ReactElement }) {
+export function WebhooksSection({ Row, canRegister = true }: { Row: (p: { id: string; title: string; children: React.ReactNode }) => React.ReactElement; canRegister?: boolean }) {
   const [data, setData] = useState<Webhooks | null>(null);
   const [absent, setAbsent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -98,7 +98,7 @@ export function WebhooksSection({ Row }: { Row: (p: { id: string; title: string;
       {data.outbox.dead > 0 && <><span className="settings-sub" data-testid="webhook-dead">{t('settings.webhooks.dead', { n: data.outbox.dead })}</span>
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => void send('/api/webhooks/replay', { allDead: true }, a => t('settings.webhooks.replayed', { n: a.replayed ?? 0 }))}>{t('settings.webhooks.replay')}</button></>}
     </div>}
-    <form className="settings-mcp-prompt settings-webhook-form" onSubmit={e => void save(e)} data-testid="webhook-form" autoComplete="off">
+    {canRegister && <form className="settings-mcp-prompt settings-webhook-form" onSubmit={e => void save(e)} data-testid="webhook-form" autoComplete="off">
       <p className="settings-mcp-prompt-title">{t('settings.webhooks.form')}</p>
       <label className="settings-field"><span>{t('settings.webhooks.name')}</span><input name="name" value={form.name} maxLength={64} required onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></label>
       <label className="settings-field"><span>{t('settings.webhooks.url')}</span><input name="url" type="password" autoComplete="off" spellCheck={false} value={form.url} placeholder={known ? t('settings.webhooks.urlKeep') : 'http://127.0.0.1:…'} required={!known} onChange={e => setForm(f => ({ ...f, url: e.target.value }))} /></label>
@@ -108,7 +108,7 @@ export function WebhooksSection({ Row }: { Row: (p: { id: string; title: string;
         {EVENTS.map(ev => <label key={ev} className="settings-check"><input type="checkbox" checked={form.eventTypes.includes(ev)} onChange={() => toggleEvent(ev)} /><span>{t(`settings.webhooks.event.${ev}` as MessageKey)}</span></label>)}
       </fieldset>
       <div className="settings-mcp-prompt-actions"><button type="submit" className="btn-secondary" disabled={busy || form.eventTypes.length === 0}>{t('settings.webhooks.save')}</button></div>
-    </form>
+    </form>}
     {said && <p className={said.ok ? 'settings-note' : 'settings-problem'} role={said.ok ? 'status' : 'alert'} data-testid="webhook-said">{said.text}</p>}
   </Row>;
 }

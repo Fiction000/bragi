@@ -17,6 +17,7 @@ const NOW = '2026-12-11T00:00:00.000Z';
 const fixtureDrafts = path.resolve('../../packages/core/test/fixtures/drafts');
 const LEGACY = ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'list_drafts', 'propose_decision'];
 const AGENT = ['get_user_edits_since', 'list_docs', 'propose_decision_v2', 'propose_patch', 'read_doc_ast', 'record_review_result'];
+const COPY = ['get_copy_changes', 'list_copy_catalogs', 'read_copy_catalog', 'report_copy_writeback', 'submit_copy_snapshot'];
 const ARTICLE = '---\ntitle: 取材の記事\n---\n# はじめに\n\n最初の段落😀です。\n\n## 本題\n\n本題の段落です。\n';
 // 400 UTF-16 units: list_docs must clip it to the 300 its output schema allows, between surrogate pairs.
 const SUMMARY = '最' + '😀'.repeat(200);
@@ -92,12 +93,12 @@ test('mcp v2 over stdio: with a store the six agent tools sit next to the six fr
   const client = await connectStdio(t, args, { BRAGI_STORE_DIR: w.stateDir, BRAGI_WORKSPACE_KEY: KEY });
   assert.deepEqual(client.getServerVersion(), { name: 'writing-local-editor', version: '0.2.0' });
   const tools = (await client.listTools()).tools;
-  assert.deepEqual(tools.map(x => x.name).sort(), [...LEGACY, ...AGENT].sort());
-  for (const name of ['list_docs', 'read_doc_ast', 'get_user_edits_since']) assert.equal(tools.find(x => x.name === name)!.annotations?.readOnlyHint, true, name);
-  for (const name of ['propose_patch', 'propose_decision_v2', 'record_review_result']) {
+  assert.deepEqual(tools.map(x => x.name).sort(), [...LEGACY, ...AGENT, ...COPY].sort());
+  for (const name of ['list_docs', 'read_doc_ast', 'get_user_edits_since', 'list_copy_catalogs', 'read_copy_catalog', 'get_copy_changes']) assert.equal(tools.find(x => x.name === name)!.annotations?.readOnlyHint, true, name);
+  for (const name of ['propose_patch', 'propose_decision_v2', 'record_review_result', 'submit_copy_snapshot', 'report_copy_writeback']) {
     assert.deepEqual(tools.find(x => x.name === name)!.annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }, name);
   }
-  assert.ok(AGENT.every(name => tools.find(x => x.name === name)!.outputSchema?.type === 'object'));
+  assert.ok([...AGENT, ...COPY].every(name => tools.find(x => x.name === name)!.outputSchema?.type === 'object'));
   assert.deepEqual(ok(await call(client, 'list_docs', {})).items.map((i: any) => i.doc_id), [w.doc_id]);
 
   const plain = await connectStdio(t, args, {});

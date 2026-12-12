@@ -310,3 +310,11 @@ export function createOutboxWorker({ storeNow, resolver, fetchImpl = fetch, inte
     async close() { stopped = true; clearInterval(timer); controller.abort(); await running; },
   };
 }
+
+// Dry-run against the saved references. No request, payload, or outbox entry is created.
+export async function checkFinishWebhook(store, resolver, id) {
+  const endpoint = listWebhookEndpoints(store).find(e => e.endpoint_id === id && e.enabled && e.event_types.includes('doc.finalized'));
+  const target = endpoint && await resolver.read(endpoint.url_secret_ref);
+  if (!target?.url || (endpoint.signing_secret_ref && !await resolver.resolveSecret(endpoint.signing_secret_ref))) throw fail(400, 'webhook', 'webhook');
+  validateOutboxUrl(target.url, { allowedHttpsHosts: target.allowHttps ? [hostOf(target.url)] : [] });
+}

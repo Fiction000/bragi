@@ -146,6 +146,8 @@ export async function readJudgments(runDir, targetId, proposalsDir) {
   if (saved.status === 'working' && !running.has(file)) saved = (await readJson(file)) ?? saved;
   // "working" with no job in this process: the server stopped mid-run (only this process runs jobs for its drafts).
   if (saved.status === 'working' && !running.has(file)) return { status: 'failed', draft: saved.draft, startedAt: saved.startedAt, error: 'interrupted: the editor stopped while the agent was working', errorCode: 'cancelled' };
+  // The rename can be visible before its promise settles. A retry is still locked out until the job releases its slot.
+  if (saved.status === 'failed' && running.has(file)) return { status: 'working', draft: saved.draft, startedAt: saved.startedAt };
   // A failure saved by an older version kept the agent's own words: read back only its kind, never that text.
   if (saved.status === 'failed' && !isErrorKind(saved.errorCode)) return { status: 'failed', draft: saved.draft, startedAt: saved.startedAt, ...failureFields(new ProviderError('unknown')) };
   if (saved.status !== 'done' || !saved.candidates?.length) return saved;

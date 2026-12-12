@@ -467,9 +467,9 @@ async function buildInitialMarkdown(cleanTitle, realDir, { useTemplate, scope })
 }
 
 /** Creates a new Markdown draft in a plain workspace (or scoped folder) and syncs its initial run. */
-export const createDraft = (rootInput, input, scope = null, { lazy = false } = {}) => serialized(() => createDraftNow(rootInput, input, scope, lazy));
+export const createDraft = (rootInput, input, scope = null, { lazy = false, sampleBody = '' } = {}) => serialized(() => createDraftNow(rootInput, input, scope, lazy, sampleBody));
 
-async function createDraftNow(rootInput, input, scope, lazy) {
+async function createDraftNow(rootInput, input, scope, lazy, sampleBody) {
   const root = await fs.realpath(rootInput);
   if (!input || typeof input !== 'object') throw fail('Invalid request body', 'invalidBody', 400);
   const rawTitle = typeof input.title === 'string' ? input.title.replace(/[\r\n]+/g, ' ').trim() : '';
@@ -477,7 +477,7 @@ async function createDraftNow(rootInput, input, scope, lazy) {
   if (rawTitle.length > MAX_TITLE_LEN) throw fail('Title is too long', 'titleTooLong', 400);
   const { folder, realDir } = await resolveSafeFolder(root, input.folder, scope);
   const existing = new Set((await fs.readdir(realDir)).map(normalizeFilenameKey));
-  const contents = await buildInitialMarkdown(rawTitle, realDir, { useTemplate: input.useTemplate === true, scope });
+  const contents = await buildInitialMarkdown(rawTitle, realDir, { useTemplate: input.useTemplate === true, scope }) + sampleBody;
   let chosenName = '';
   const hasExplicit = input.filename !== undefined && input.filename !== null && String(input.filename).trim() !== '';
   if (hasExplicit) {

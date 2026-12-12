@@ -84,7 +84,7 @@ const copySourceGithubSchema = z.object({
   base: z.string().min(1).refine((s) => !s.startsWith('-') && !BAD_BRANCH_RE.test(s), 'must be a valid git branch name'),
 });
 
-const copySourceSchema = z.object({
+export const copySourceSchema = z.object({
   id: z.string().regex(COPY_SOURCE_ID_RE, 'must match /^[a-z0-9][a-z0-9_-]{0,63}$/'),
   label: z.string().refine(isSafeCopyLabel, 'must be 1..80 chars without path separators or control characters'),
   adapter: z.enum(['xcstrings', 'json', 'snapshot']),
@@ -121,6 +121,7 @@ const fileSchema = z
     copySources: z.array(copySourceSchema),
     // The desktop app's recently opened places. Only the editor reads it, entry by entry, so a damaged one cannot make this file unreadable.
     recentWorkspaces: z.unknown(),
+    writingChannels: z.unknown(),
     // Base URL of the Bragi editor used when returning clickable links (e.g. http://127.0.0.1:4327 or https://editor.example.com).
     editorUrl: z.string().min(1),
   })

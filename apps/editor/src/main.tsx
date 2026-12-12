@@ -27,6 +27,7 @@ import Dashboard, { authorOf } from './dashboard';
 import CandidateQueue from './candidates';
 import Ledger from './ledger';
 import Settings from './settings';
+import Onboarding from './onboarding';
 import Setup, { type Scope } from './setup';
 import CopyProof from './copy-proof';
 import { startOverInNewPlace } from './workspaces';
@@ -327,6 +328,7 @@ function Root() {
   if (rescope && !editorRoute) return <Setup rescope={rescope} onCancel={() => setRescope(null)} onDone={() => { setRescope(null); setRefresh(n => n + 1); }} />;
   if (relocating && !editorRoute) return <Setup relocate onCancel={() => setRelocating(false)} onDone={startOverInNewPlace} />;
   // The workspace's mode is read before the welcome screen gives way, so the transition lands on the list and not on a blank page.
+  if (!editorRoute && (setup || canRescope) && page === '#/setup') return <Onboarding initial={setup} />;
   if (setup && !editorRoute) return <Setup onDone={() => readMode().then(m => runViewTransition(() => applyMode(m), 'forward'))} />;
   const activeCopyCatalogId = copyParsed?.catalogId ?? copyCatalogs[0]?.catalog_id ?? null;
   if (dashboard === false && !editorRoute) {

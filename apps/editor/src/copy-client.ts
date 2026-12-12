@@ -448,6 +448,23 @@ export function readEntryValue(entry: CopyEntry, locale: string, form = ''): str
   return null;
 }
 
+export const PLURAL_CATEGORIES: readonly PluralCategory[] = ['zero', 'one', 'two', 'few', 'many', 'other'];
+
+/**
+ * Returns the editable form keys for a locale on an entry.
+ * When `unit` is absent and `plural` categories exist (e.g. Japanese `ja.plural.other`),
+ * returns `['plural:<cat>', ...]` in canonical order; otherwise returns `['']`.
+ */
+export function primaryFormsOf(entry: CopyEntry, locale: string): string[] {
+  const loc = entry.locales[locale];
+  if (!loc || loc.unit) return [''];
+  if (loc.plural) {
+    const cats = PLURAL_CATEGORIES.filter(cat => Boolean(loc.plural?.[cat]));
+    if (cats.length > 0) return cats.map(cat => `plural:${cat}`);
+  }
+  return [''];
+}
+
 export function readDisplayBaseline(entry: CopyEntry, locale: string, form = ''): string {
   const val = readEntryValue(entry, locale, form);
   if (val !== null) return val;

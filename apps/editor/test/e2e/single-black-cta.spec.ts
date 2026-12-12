@@ -3,7 +3,7 @@
 // (Settings has no primary CTA of its own; in a plain folder the one black is the sidebar's 新しく書く). Segmented controls across Dashboard, Finish,
 // Ledger (add example), and Settings share the 2px-radius flat track with a 1px ink-bordered
 // selected tile instead of black fills or 999px pills.
-import { test, expect, type Page } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
 import { chmod, cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -110,6 +110,8 @@ async function startFixture(): Promise<AppHandle> {
     ledgerDir: led,
     proposalsDir: proposals,
     plainRoot: vault,
+    storeDir: path.join(tmp, 'state'),
+    copyWorktreeBaseDir: path.join(tmp, 'worktrees'),
     scope,
     setup,
     copySources,
@@ -139,7 +141,7 @@ async function startFixture(): Promise<AppHandle> {
     copyCatalogId,
     close: async () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
-      await rm(tmp, { recursive: true, force: true });
+      await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     },
   };
 }
@@ -240,13 +242,20 @@ const assertFramedSegment = async (page: Page, thumbSelector: string, activeBtnS
   expect(btnStyle.weight).toBeGreaterThanOrEqual(500);
 };
 
-let app!: AppHandle;
-test.beforeEach(async () => { app = await startFixture(); });
-test.afterEach(async () => { if (app) await app.close(); });
+const test = base.extend<{ app: AppHandle }>({
+  app: async ({}, use) => {
+    const handle = await startFixture();
+    try {
+      await use(handle);
+    } finally {
+      await handle.close();
+    }
+  },
+});
 
 for (const scheme of ['light', 'dark'] as const) {
   test.describe(`single-black invariant (${scheme})`, () => {
-    test('dashboard and 採否待ち (P1-8 & P2-8): <= 1 black element on the list, none on the 採否待ち view', async ({ page }) => {
+    test('dashboard and 採否待ち (P1-8 & P2-8): <= 1 black element on the list, none on the 採否待ち view', async ({ page, app }) => {
       await page.emulateMedia({ colorScheme: scheme });
       for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
         await page.setViewportSize(vp);
@@ -277,7 +286,7 @@ for (const scheme of ['light', 'dark'] as const) {
       }
     });
 
-    test('finish screen (P1-27): <= 1 black element even with 2 judgment scope pickers and SaveAsExample open', async ({ page }) => {
+    test('finish screen (P1-27): <= 1 black element even with 2 judgment scope pickers and SaveAsExample open', async ({ page, app }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`${app.editorBase}/?lang=ja`);
@@ -314,7 +323,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await assertFramedSegment(page, '.completion .example-scope-thumb', '.completion .example-scope button.is-on');
     });
 
-    test('ledger add-example form (P1-31 & P2-8): <= 1 black element (keep CTA only), and no candidates on the ledger', async ({ page }) => {
+    test('ledger add-example form (P1-31 & P2-8): <= 1 black element (keep CTA only), and no candidates on the ledger', async ({ page, app }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -341,7 +350,7 @@ for (const scheme of ['light', 'dark'] as const) {
       }
     });
 
-    test('settings (P1-32): no black of its own across language and theme segments', async ({ page }) => {
+    test('settings (P1-32): no black of its own across language and theme segments', async ({ page, app }) => {
       await page.emulateMedia({ colorScheme: scheme });
       for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }] as const) {
         await page.setViewportSize(vp);
@@ -360,7 +369,7 @@ for (const scheme of ['light', 'dark'] as const) {
       }
     });
 
-    test('copy proof sheet: <= 1 primary CTA across 1440/390, 0 while confirm sheet is open, no overflow', async ({ page }) => {
+    test('copy proof sheet: <= 1 primary CTA across 1440/390, 0 while confirm sheet is open, no overflow', async ({ page, app }) => {
       await page.emulateMedia({ colorScheme: scheme });
       const countCopyPrimaries = async () => {
         const accent = await visibleAccentElements(page);

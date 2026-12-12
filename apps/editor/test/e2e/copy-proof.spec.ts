@@ -4,7 +4,7 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -155,7 +155,28 @@ async function startCopyFixture(browser: Browser, { withCatalog = true } = {}): 
   const { png: shotPng, rects } = await renderSyntheticShot(browser, 'light');
   await mkdir(shotsDir, { recursive: true });
   await mkdir(path.join(repoDir, 'App'), { recursive: true });
-  await cp(FIXTURE_XCSTRINGS, path.join(repoDir, 'App', 'Localizable.xcstrings'));
+  const baseXcstrings = JSON.parse(await readFile(FIXTURE_XCSTRINGS, 'utf8'));
+  // Add a primary-locale plural-only entry (ja.plural.other without ja.unit, matching kotori's "%lld books")
+  baseXcstrings.strings['%lld books'] = {
+    localizations: {
+      en: {
+        variations: {
+          plural: {
+            one: { stringUnit: { state: 'translated', value: '%lld book' } },
+            other: { stringUnit: { state: 'translated', value: '%lld books' } },
+          },
+        },
+      },
+      ja: {
+        variations: {
+          plural: {
+            other: { stringUnit: { state: 'translated', value: '%lld冊' } },
+          },
+        },
+      },
+    },
+  };
+  await writeFile(path.join(repoDir, 'App', 'Localizable.xcstrings'), JSON.stringify(baseXcstrings, null, 2) + '\n');
   await writeFile(path.join(shotsDir, 'settings@ja-light.png'), shotPng);
 
   await mkdir(remoteDir, { recursive: true });
@@ -452,6 +473,9 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
       await page.keyboard.press('Enter');
     };
 
+    const waitForChangePut = () =>
+      page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 200);
+
     const startEditable = page.getByRole('textbox', { name: 'Start Session', exact: true });
     const startLine = startEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
     await startEditable.click();
@@ -459,14 +483,18 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
     await expect(startLine.locator('.cp-note-stack')).toHaveCount(1);
     await expect(startLine.locator('.cp-note-key')).toHaveText('Start Session');
 
+    const startPut = waitForChangePut();
     await replaceEditable(startEditable, 'セッションを今すぐ開始');
+    await startPut;
     await expect(startLine).toHaveClass(/is-changed/);
     await expect(startLine.locator('.cp-was')).toContainText('セッションを始める');
 
     // Trigger soft warning on "Save" (maxChars: 4)
     const saveEditable = page.getByRole('textbox', { name: 'Save', exact: true });
     const saveLine = saveEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
+    const savePut = waitForChangePut();
     await replaceEditable(saveEditable, '変更をすべて保存する');
+    await savePut;
     await expect(saveLine.locator('.cp-note.is-warn')).toBeVisible();
 
     // Focus another line so margin key+count is shown nicely for A1 screenshot
@@ -474,7 +502,6 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
     const reminderLine = reminderEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
     await reminderEditable.click();
     await expect(reminderLine.locator('.cp-note-key')).toHaveText('Reading Reminder');
-    await page.waitForTimeout(450); // allow autosave PUT to settle
 
     await assertDesignInvariants(page, '1440-light-edited');
     if (EVIDENCE_DIR) {
@@ -485,12 +512,13 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
     // 4. Blocking placeholder guard: remove 2nd placeholder (%2$@) from "%lld items · %@"
     const phEditable = page.getByRole('textbox', { name: '%lld items · %@', exact: true });
     const phLine = phEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
+    const phPut = waitForChangePut();
     await phEditable.click();
     await phEditable.evaluate((el: HTMLElement) => {
       el.textContent = '%1$lld件をダウンロード済み';
       el.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await page.waitForTimeout(450);
+    await phPut;
 
     await expect(phLine).toHaveClass(/is-blocked/);
     await expect(phLine.locator('.cp-note.is-block').first()).toBeVisible();
@@ -499,25 +527,28 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
 
     // Dark mode capture with blocking state (matches A2)
     await page.emulateMedia({ colorScheme: 'dark' });
-    await page.waitForTimeout(150);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--paper').trim())).toBe('#1B1815');
     await assertDesignInvariants(page, '1440-dark-blocking');
     if (EVIDENCE_DIR) {
       await page.screenshot({ path: path.join(EVIDENCE_DIR, 'pr6a-1440-dark.png') });
     }
 
     // Click "元に戻す" -> restores entry, clears blocking, re-enables primary CTA
+    const revertDel = page.waitForResponse(r => r.url().includes('/changes/') && r.request().method() === 'DELETE' && r.status() === 200);
     await phLine.locator('.cp-note.is-block button', { hasText: '元に戻す' }).first().click();
+    await revertDel;
     await expect(phLine).not.toHaveClass(/is-blocked/);
     await expect(page.locator('header.cp-mast .cp-mast-primary')).toBeEnabled();
 
     // Switch back to light mode
     await page.emulateMedia({ colorScheme: 'light' });
-    await page.waitForTimeout(100);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--paper').trim())).toBe('#F6F3EC');
 
     // 5. Narrow 390px viewport check & screenshot (matches A3)
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('.cp-dock')).toBeVisible();
     await startEditable.click();
-    await page.waitForTimeout(150);
+    await expect(startLine.locator('.cp-note-key')).toBeVisible();
     const narrowFontSize = await startEditable.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     expect(narrowFontSize, '390px editable text font-size >= 16px').toBeGreaterThanOrEqual(16);
     await assertDesignInvariants(page, '390-light');
@@ -527,6 +558,7 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
 
     // Back to 1440px
     await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.locator('header.cp-mast')).toBeVisible();
 
     // 6. "英語を添える" toggle, edit English, reload page to prove autosave persistence
     const enToggle = page.locator('header.cp-mast .cp-mast-chip');
@@ -534,8 +566,9 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
     await expect(enToggle).toHaveAttribute('aria-pressed', 'true');
     const startEnEditable = startLine.locator('.cp-en-now').first();
     await expect(startEnEditable).toBeVisible();
+    const enPut = waitForChangePut();
     await replaceEditable(startEnEditable, 'Begin Session');
-    await page.waitForTimeout(450);
+    await enPut;
 
     // Reload and verify both Japanese and English edits persisted
     await page.reload();
@@ -556,15 +589,36 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
     await page.locator('.cp-screens a', { hasText: '設定' }).click();
     await expect(page.locator('.cp-proof')).not.toHaveClass(/is-unscreened/);
 
-    // 8. 1-click confirm sheet (C1): initial focus = "やめる", details closed, no shadow, submit PR completes
+    // 8. 1-click confirm sheet (C1): initial focus = "やめる", details closed, opaque surface, no shadow, submit PR completes
     await page.locator('header.cp-mast .cp-mast-primary').click();
     const dialog = page.locator('dialog.copy-confirm[open]');
     await expect(dialog).toBeVisible();
+    const dialogStyles = await dialog.evaluate(el => {
+      const s = getComputedStyle(el);
+      const probe = document.createElement('i');
+      probe.style.backgroundColor = 'var(--surface)';
+      document.body.append(probe);
+      const expectedSurface = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return {
+        opacity: s.opacity,
+        animationName: s.animationName,
+        backgroundColor: s.backgroundColor,
+        expectedSurface,
+        boxShadow: s.boxShadow,
+        borderTopWidth: s.borderTopWidth,
+      };
+    });
+    expect(dialogStyles.opacity, 'confirm sheet must be 100% opaque immediately').toBe('1');
+    expect(dialogStyles.animationName, 'confirm sheet must not fade from opacity 0').toBe('none');
+    expect(dialogStyles.backgroundColor, 'confirm sheet background must match opaque var(--surface)').toBe(dialogStyles.expectedSurface);
+    expect(dialogStyles.backgroundColor).toMatch(/^rgb\(\d+,\s*\d+,\s*\d+\)$/);
+    expect(dialogStyles.boxShadow).toBe('none');
+    expect(dialogStyles.borderTopWidth).toBe('1px');
+
     const activeText = await page.evaluate(() => document.activeElement?.textContent?.trim());
     expect(activeText).toBe('やめる');
     await expect(dialog.locator('details')).not.toHaveAttribute('open', '');
-    const dialogShadow = await dialog.evaluate(el => getComputedStyle(el).boxShadow);
-    expect(dialogShadow).toBe('none');
     await assertDesignInvariants(page, '1440-light-confirm');
 
     if (EVIDENCE_DIR) {
@@ -587,11 +641,12 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
 
     // Edit text keeping placeholder intact, then submit via webhook
     const snapEditable = page.locator('.cp-now').first();
+    const snapPut = waitForChangePut();
     await snapEditable.click();
     await page.keyboard.press('End');
     await page.keyboard.type(' (大)');
     await page.keyboard.press('Enter');
-    await page.waitForTimeout(450);
+    await snapPut;
 
     await page.locator('header.cp-mast .cp-mast-primary').click();
     const snapDialog = page.locator('dialog.copy-confirm[open]');
@@ -602,6 +657,445 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
     await expect(page.locator('.cp-banner')).toContainText('エージェントに送りました');
   } finally {
     await context.close();
+    await app.close();
+  }
+});
+
+test('regression [Visual #1]: confirm sheet renders immediately at opacity 1 with opaque surface background', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    const putDone = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 200);
+    const startEditable = page.getByRole('textbox', { name: 'Start Session', exact: true });
+    await startEditable.click();
+    await startEditable.evaluate((el: HTMLElement) => {
+      el.textContent = 'セッションを今すぐ開始';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await putDone;
+
+    // Install a MutationObserver before clicking so we sample the dialog on the very first frame it opens
+    await page.evaluate(() => {
+      (window as unknown as Record<string, unknown>).__firstConfirmSample = null;
+      const obs = new MutationObserver(() => {
+        const d = document.querySelector<HTMLElement>('dialog.copy-confirm[open]');
+        if (d) {
+          const s = getComputedStyle(d);
+          (window as unknown as Record<string, unknown>).__firstConfirmSample = {
+            opacity: s.opacity,
+            animationName: s.animationName,
+            backgroundColor: s.backgroundColor,
+            boxShadow: s.boxShadow,
+            borderTopWidth: s.borderTopWidth,
+          };
+          obs.disconnect();
+        }
+      });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+    });
+
+    await page.locator('header.cp-mast .cp-mast-primary').click();
+    const dialog = page.locator('dialog.copy-confirm[open]');
+    await expect(dialog).toBeVisible();
+
+    const sample = await page.evaluate(() => {
+      const first = (window as unknown as Record<string, unknown>).__firstConfirmSample as Record<string, string> | null;
+      const d = document.querySelector<HTMLElement>('dialog.copy-confirm[open]')!;
+      const cur = getComputedStyle(d);
+      const probe = document.createElement('i');
+      probe.style.backgroundColor = 'var(--surface)';
+      document.body.append(probe);
+      const surface = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return {
+        first,
+        cur: {
+          opacity: cur.opacity,
+          animationName: cur.animationName,
+          backgroundColor: cur.backgroundColor,
+          boxShadow: cur.boxShadow,
+          borderTopWidth: cur.borderTopWidth,
+        },
+        surface,
+      };
+    });
+
+    expect(sample.first?.opacity ?? sample.cur.opacity, 'first-frame opacity must be 1').toBe('1');
+    expect(sample.cur.opacity, 'current opacity must be 1').toBe('1');
+    expect(sample.cur.animationName, 'confirm dialog must not animate opacity from 0').toBe('none');
+    expect(sample.cur.backgroundColor).toBe(sample.surface);
+    expect(sample.cur.backgroundColor).toMatch(/^rgb\(\d+,\s*\d+,\s*\d+\)$/);
+    expect(sample.cur.boxShadow).toBe('none');
+    expect(sample.cur.borderTopWidth).toBe('1px');
+  } finally {
+    await app.close();
+  }
+});
+
+test('regression [Gate Logic #1]: delayed PUT followed by immediate DELETE serializes per-key so server stays clean', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    const events: string[] = [];
+    let releasePut!: () => void;
+    const putGate = new Promise<void>(resolve => { releasePut = resolve; });
+    let markPutArrived!: () => void;
+    const putArrived = new Promise<void>(resolve => { markPutArrived = resolve; });
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        events.push('put:start');
+        markPutArrived();
+        await putGate;
+        await route.continue();
+        events.push('put:end');
+        return;
+      }
+      await route.continue();
+    });
+    await page.route('**/api/copy/catalogs/*/changes/*', async route => {
+      if (route.request().method() === 'DELETE') {
+        events.push('delete:start');
+      }
+      await route.continue();
+    });
+
+    const startEditable = page.getByRole('textbox', { name: 'Start Session', exact: true });
+    const startLine = startEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
+    await startEditable.click();
+    await startEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '遅延保存テスト';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await putArrived;
+
+    // While PUT is still in-flight, click "元に戻す" -> must wait for PUT before issuing DELETE
+    await startEditable.click();
+    const deleteResPromise = page.waitForResponse(r => r.url().includes('/changes/') && r.request().method() === 'DELETE' && r.status() === 200);
+    await startLine.locator('.cp-note button', { hasText: '元に戻す' }).click();
+
+    // Give microtasks/event loop a chance: DELETE must NOT have been sent while PUT is still held
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(events, 'DELETE must not start before in-flight PUT completes').toEqual(['put:start']);
+
+    // Release PUT -> PUT finishes, then DELETE runs and succeeds
+    releasePut();
+    await deleteResPromise;
+    expect(events).toEqual(['put:start', 'put:end', 'delete:start']);
+
+    // Authoritative server state must have 0 changes
+    const catAfter = await (await fetch(`${app.origin}/api/copy/catalogs/${app.catalogId}`)).json();
+    expect(catAfter.changes).toHaveLength(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('regression [Gate Logic #2]: failed save blocks confirm sheet and back navigation, clears saving, supports retry and discard', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    let failMode: 'none' | '500' | '409' = '500';
+    let planCalled = 0;
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT' && failMode !== 'none') {
+        const status = failMode === '409' ? 409 : 500;
+        await route.fulfill({
+          status,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: status === 409 ? 'stale' : 'save failed' }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.route('**/api/copy/catalogs/*/plan', async route => {
+      planCalled += 1;
+      await route.continue();
+    });
+
+    const startEditable = page.getByRole('textbox', { name: 'Start Session', exact: true });
+    const startLine = startEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
+    const failedPut = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 500);
+    await startEditable.click();
+    await startEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '保存失敗テスト';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await failedPut;
+
+    await expect(page.locator('.cp-banner.is-error')).toBeVisible();
+    await expect(startLine).not.toHaveAttribute('data-saving', 'true');
+
+    // Attempt to open confirm sheet -> MUST be blocked (no /plan call, no dialog)
+    await page.locator('header.cp-mast .cp-mast-primary').click();
+    await expect(page.locator('dialog.copy-confirm[open]')).toHaveCount(0);
+    expect(planCalled, '/plan must not be called when save failed').toBe(0);
+
+    // Attempt to click "戻る" -> MUST stay on CopyProof and show save failure options
+    await page.locator('header.cp-mast .cp-mast-back').click();
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    await expect(page.locator('.cp-banner.is-error')).toBeVisible();
+    await expect(page.locator('.cp-banner.is-error button', { hasText: '再試行' })).toBeVisible();
+    await expect(page.locator('.cp-banner.is-error button', { hasText: '破棄して戻る' })).toBeVisible();
+
+    // Retry once server recovers -> PUT succeeds, banner clears, confirm sheet can now open
+    failMode = 'none';
+    const retryPut = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 200);
+    await page.locator('.cp-banner.is-error button', { hasText: '再試行' }).click();
+    await retryPut;
+    await expect(page.locator('.cp-banner.is-error')).toHaveCount(0);
+
+    await page.locator('header.cp-mast .cp-mast-primary').click();
+    await expect(page.locator('dialog.copy-confirm[open]')).toBeVisible();
+    await page.locator('dialog.copy-confirm[open] button.btn-secondary').click();
+    await expect(page.locator('dialog.copy-confirm[open]')).toHaveCount(0);
+
+    // Now test 409 error -> blocks back -> explicit "破棄して戻る" navigates back
+    failMode = '409';
+    const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
+    const themeLine = themeEditable.locator('xpath=ancestor::div[contains(@class, "cp-line")]');
+    const failed409 = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 409);
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '競合テスト';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await failed409;
+    await expect(themeLine).not.toHaveAttribute('data-saving', 'true');
+
+    await page.locator('header.cp-mast .cp-mast-back').click();
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    await page.locator('.cp-banner.is-error button', { hasText: '破棄して戻る' }).click();
+    await expect(page.getByTestId('copy-proof')).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('regression [Gate Logic #3]: primary locale plural-only entry (ja.plural.other) displays, edits, and saves with form=plural:other', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}/~`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    // "%lld books" has ja.plural.other = "%lld冊" and no ja.unit
+    const booksEditable = page.getByRole('textbox', { name: '%lld books', exact: true });
+    await expect(booksEditable).toBeVisible();
+    await expect(booksEditable).toHaveText('%lld冊');
+
+    let capturedPutBody: Record<string, unknown> | null = null;
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        capturedPutBody = route.request().postDataJSON() as Record<string, unknown>;
+      }
+      await route.continue();
+    });
+
+    const putDone = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 200);
+    await booksEditable.click();
+    await booksEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '%lld冊の本';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await putDone;
+
+    expect(capturedPutBody).toMatchObject({
+      locale: 'ja',
+      form: 'plural:other',
+      before: '%lld冊',
+      after: '%lld冊の本',
+    });
+
+    // Reload and verify persisted value renders properly under plural:other
+    await page.reload();
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+    await expect(page.getByRole('textbox', { name: '%lld books', exact: true })).toHaveText('%lld冊の本');
+  } finally {
+    await app.close();
+  }
+});
+
+test('regression [Gate Logic #4]: loadCatalog flushes pending debounced edits and waits for in-flight PUT before GET', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    // Make one saved edit, then trigger a /plan 500 error so the non-save error banner with "読み込み直す" appears
+    const firstPut = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 200);
+    const startEditable = page.getByRole('textbox', { name: 'Start Session', exact: true });
+    await startEditable.click();
+    await startEditable.evaluate((el: HTMLElement) => {
+      el.textContent = 'セッション開始A';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await firstPut;
+
+    let failPlanOnce = true;
+    await page.route('**/api/copy/catalogs/*/plan', async route => {
+      if (failPlanOnce) {
+        failPlanOnce = false;
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'plan boom' }) });
+        return;
+      }
+      await route.continue();
+    });
+    await page.locator('header.cp-mast .cp-mast-primary').click();
+    await expect(page.locator('.cp-banner.is-error')).toBeVisible();
+
+    // Intercept PUT (delayed) and GET (observed) to verify ordering
+    const events: string[] = [];
+    let releasePut!: () => void;
+    const putGate = new Promise<void>(resolve => { releasePut = resolve; });
+    let markPutArrived!: () => void;
+    const putArrived = new Promise<void>(resolve => { markPutArrived = resolve; });
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        events.push('put:start');
+        markPutArrived();
+        await putGate;
+        await route.continue();
+        events.push('put:end');
+        return;
+      }
+      await route.continue();
+    });
+    await page.route(`**/api/copy/catalogs/${app.catalogId}?*`, async route => {
+      if (route.request().method() === 'GET') {
+        events.push('get:start');
+      }
+      await route.continue();
+    });
+
+    // Type an edit WITHOUT pressing Enter (still in 300ms debounce window!), then immediately click "読み込み直す"
+    const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '表示テーマB';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const getDone = page.waitForResponse(r => r.url().includes(`/api/copy/catalogs/${app.catalogId}?`) && r.request().method() === 'GET' && r.status() === 200);
+    await page.locator('.cp-banner.is-error button', { hasText: '読み込み直す' }).click();
+
+    // Debounced edit MUST be flushed as a PUT before GET starts
+    await putArrived;
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(events, 'GET must wait until flushed in-flight PUT finishes').toEqual(['put:start']);
+
+    releasePut();
+    await getDone;
+    expect(events).toEqual(['put:start', 'put:end', 'get:start']);
+
+    // Both edits survive reload and count matches server
+    await expect(page.getByTestId('copy-count')).toContainText('2 件の変更');
+    await expect(page.getByRole('textbox', { name: 'Theme', exact: true })).toHaveText('表示テーマB');
+  } finally {
+    await app.close();
+  }
+});
+
+test('improvements: Escape cancels edit without PUT, /plan blocking shows banner, unsafe PR URL is rejected', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    // 1. Escape restores original text and sends zero PUT requests
+    let putCount = 0;
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') putCount += 1;
+      await route.continue();
+    });
+
+    const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '取り消す編集';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Escape');
+    await expect(themeEditable).toHaveText('テーマ');
+    await expect(page.getByTestId('copy-count')).toContainText('変更なし');
+    // Confirm blur did not fire a PUT
+    await page.evaluate(() => new Promise(r => setTimeout(r, 400)));
+    expect(putCount, 'Escape must not commit or send PUT').toBe(0);
+
+    // 2. /plan returning blocking_count > 0 shows reason banner instead of silent reload
+    const putDone = page.waitForResponse(r => r.url().includes('/changes') && r.request().method() === 'PUT' && r.status() === 200);
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '配色';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await putDone;
+
+    let interceptPlan: 'blocking' | 'pass' = 'blocking';
+    await page.route('**/api/copy/catalogs/*/plan', async route => {
+      if (interceptPlan === 'blocking') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            catalog_id: app.catalogId,
+            change_set_id: 'cs_1',
+            adapter: 'xcstrings',
+            changed_count: 1,
+            blocking_count: 1,
+            warning_count: 0,
+            can_submit: false,
+            changes: [],
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.locator('header.cp-mast .cp-mast-primary').click();
+    await expect(page.locator('dialog.copy-confirm[open]')).toHaveCount(0);
+    await expect(page.locator('.cp-banner.is-error')).toBeVisible();
+
+    // 3. Unsafe javascript: URL returned from /submit is NOT rendered as <a href>
+    interceptPlan = 'pass';
+    await page.route('**/api/copy/catalogs/*/submit', async route => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ pr: { url: 'javascript:alert(1)' } }),
+      });
+    });
+
+    await page.locator('header.cp-mast .cp-mast-primary').click();
+    const dialog = page.locator('dialog.copy-confirm[open]');
+    await expect(dialog).toBeVisible();
+    await dialog.locator('button.btn-ink').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.cp-banner')).toContainText('PR を作成しました');
+    await expect(page.locator('.cp-banner a')).toHaveCount(0);
+  } finally {
     await app.close();
   }
 });

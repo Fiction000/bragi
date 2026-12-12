@@ -18,12 +18,14 @@ import { useFocusTrap } from './focus-trap';
 import type { ConflictResolution, ConflictView } from './conflict-resolve.mjs';
 import CopyConfirm from './copy-confirm';
 import {
+  PLURAL_CATEGORIES,
   buildScreenBuckets,
   countCopyCharsClient,
   findPlaceholderSample,
   isEntryReadonly,
   makeChangeKey,
   pinPositionForRect,
+  primaryFormsOf,
   primaryLocaleOf,
   readDisplayBaseline,
   readEntryValue,
@@ -41,7 +43,6 @@ import {
   type CopyPlanResponse,
   type CopyShotRow,
   type CopyValidationResult,
-  type PluralCategory,
   type ScreenBucket,
   type ScreenEntry,
 } from './copy-client';
@@ -55,9 +56,40 @@ interface DraftEdit {
   after: string;
   check: CopyValidationResult;
   saving?: boolean;
+  saveError?: boolean;
 }
 
-const PLURAL_ORDER: readonly PluralCategory[] = ['zero', 'one', 'two', 'few', 'many', 'other'];
+interface PendingSavePayload {
+  catalogId: string;
+  entry: CopyEntry;
+  locale: string;
+  form: string;
+  before: string | null;
+  after: string;
+}
+
+type FailedOp =
+  | { kind: 'save'; catalogId: string; entry: CopyEntry; locale: string; form: string; before: string | null; after: string }
+  | { kind: 'delete'; catalogId: string; entryId: string; locale: string; form: string; prevDraft: DraftEdit | null };
+
+interface CopyBanner {
+  kind: 'ok' | 'error';
+  text: string;
+  url?: string;
+  saveFailed?: boolean;
+  pendingBack?: boolean;
+}
+
+function safeHttpUrl(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.href;
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function serializeEditableNode(root: HTMLElement): string {
   let out = '';
@@ -134,6 +166,7 @@ function EditableCopyLine({
   onBlur,
   onChange,
   onCommit,
+  onCancel,
 }: {
   value: string;
   placeholders: readonly CopyPlaceholder[];
@@ -146,9 +179,12 @@ function EditableCopyLine({
   onBlur: () => void;
   onChange: (next: string) => void;
   onCommit: () => void;
+  onCancel?: (restoreValue: string) => void;
 }) {
   const elRef = useRef<HTMLSpanElement | null>(null);
   const composingRef = useRef(false);
+  const initialValueRef = useRef(value);
+  const escapedRef = useRef(false);
 
   const setRef = useCallback((node: HTMLSpanElement | null) => {
     elRef.current = node;
@@ -181,8 +217,17 @@ function EditableCopyLine({
       suppressContentEditableWarning
       spellCheck={false}
       tabIndex={0}
-      onFocus={onFocus}
+      onFocus={() => {
+        initialValueRef.current = value;
+        escapedRef.current = false;
+        onFocus();
+      }}
       onBlur={() => {
+        if (escapedRef.current) {
+          escapedRef.current = false;
+          composingRef.current = false;
+          return;
+        }
         if (composingRef.current) {
           composingRef.current = false;
           emitChange();
@@ -224,6 +269,12 @@ function EditableCopyLine({
           elRef.current?.blur();
         } else if (e.key === 'Escape') {
           e.preventDefault();
+          escapedRef.current = true;
+          const restore = initialValueRef.current;
+          if (elRef.current) {
+            populateEditableDom(elRef.current, restore, placeholders);
+          }
+          onCancel?.(restore);
           elRef.current?.blur();
         }
       }}
@@ -429,9 +480,10 @@ export default function CopyProof({
   const [drafts, setDrafts] = useState<Map<string, DraftEdit>>(new Map());
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [banner, setBanner] = useState<{ kind: 'ok' | 'error'; text: string; url?: string } | null>(null);
+  const [banner, setBanner] = useState<CopyBanner | null>(null);
   const [showEn, setShowEn] = useState(false);
   const [currentEntryId, setCurrentEntryId] = useState<string | null>(null);
+  const [currentForm, setCurrentForm] = useState<string>('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
@@ -446,20 +498,23 @@ export default function CopyProof({
   const [conflictBusy, setConflictBusy] = useState(false);
   const [conflictNotice, setConflictNotice] = useState('');
 
-  // Debounce timers, load generation, and in-flight save tracking
+  // Stable refs for async queues and unmount safety
   const loadGenRef = useRef(0);
   const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      loadGenRef.current += 1;
-    };
-  }, []);
+  const catalogIdRef = useRef(catalogId);
+  catalogIdRef.current = catalogId;
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const seqRef = useRef<Map<string, number>>(new Map());
-  const inflightRef = useRef<Map<string, Promise<void>>>(new Map());
-  const pendingPayloadRef = useRef<Map<string, { entry: CopyEntry; locale: string; form: string; before: string | null; after: string }>>(new Map());
+  const keyQueuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
+  const pendingPayloadRef = useRef<Map<string, PendingSavePayload>>(new Map());
+  const failedOpsRef = useRef<Map<string, FailedOp>>(new Map());
+  const serverValueRef = useRef<Map<string, string>>(new Map());
+  const serverDirtyKeysRef = useRef<Set<string>>(new Set());
   const lineRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
   const pendingFocusRef = useRef<string | null>(null);
 
@@ -469,11 +524,281 @@ export default function CopyProof({
     pendingPayloadRef.current.clear();
   }, []);
 
-  const loadCatalog = useCallback(async (id: string) => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadGenRef.current += 1;
+      clearPendingTimers();
+    };
+  }, [clearPendingTimers]);
+
+  // Per-key serialized promise chain so PUT and DELETE for the same (entry_id, locale, form) never race.
+  const enqueueKeyOp = useCallback(<T,>(key: string, op: () => Promise<T>): Promise<T> => {
+    const prev = keyQueuesRef.current.get(key) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(() => op());
+    const tail = next.then(() => undefined, () => undefined);
+    keyQueuesRef.current.set(key, tail);
+    void tail.finally(() => {
+      if (keyQueuesRef.current.get(key) === tail) {
+        keyQueuesRef.current.delete(key);
+      }
+    });
+    return next;
+  }, []);
+
+  const drainAllQueues = useCallback(async () => {
+    while (keyQueuesRef.current.size > 0) {
+      await Promise.all([...keyQueuesRef.current.values()]);
+    }
+  }, []);
+
+  const saveEditNow = useCallback((
+    entry: CopyEntry,
+    locale: string,
+    form: string,
+    before: string | null,
+    after: string,
+    targetCatalogId?: string | null,
+  ): Promise<boolean> => {
+    const cid = targetCatalogId ?? catalogIdRef.current;
+    if (!cid) return Promise.resolve(true);
+    const key = makeChangeKey(entry.id, locale, form);
+    const existingTimer = timersRef.current.get(key);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      timersRef.current.delete(key);
+    }
+    pendingPayloadRef.current.delete(key);
+
+    const seq = (seqRef.current.get(key) ?? 0) + 1;
+    seqRef.current.set(key, seq);
+
+    setDrafts(prev => {
+      const cur = prev.get(key);
+      if (!cur || (cur.saving && !cur.saveError)) return prev;
+      const next = new Map(prev);
+      next.set(key, { ...cur, saving: true, saveError: false });
+      return next;
+    });
+
+    return enqueueKeyOp(key, async () => {
+      if (seqRef.current.get(key) !== seq) return true;
+      serverDirtyKeysRef.current.add(key);
+      try {
+        const res = await fetch(`/api/copy/catalogs/${encodeURIComponent(cid)}/changes`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            entry_id: entry.id,
+            locale,
+            form: form || undefined,
+            before,
+            after,
+            base_entry_hash: entry.entry_hash,
+          }),
+        });
+        if (!mountedRef.current || catalogIdRef.current !== cid) return res.ok;
+        if (seqRef.current.get(key) !== seq) return true;
+        if (res.status === 409) {
+          failedOpsRef.current.set(key, { kind: 'save', catalogId: cid, entry, locale, form, before, after });
+          setDrafts(prev => {
+            const cur = prev.get(key);
+            if (!cur) return prev;
+            const next = new Map(prev);
+            next.set(key, { ...cur, saving: false, saveError: true });
+            return next;
+          });
+          setBanner({ kind: 'error', text: t('copy.err.stale'), saveFailed: true });
+          return false;
+        }
+        if (!res.ok) {
+          failedOpsRef.current.set(key, { kind: 'save', catalogId: cid, entry, locale, form, before, after });
+          setDrafts(prev => {
+            const cur = prev.get(key);
+            if (!cur) return prev;
+            const next = new Map(prev);
+            next.set(key, { ...cur, saving: false, saveError: true });
+            return next;
+          });
+          setBanner({ kind: 'error', text: t('copy.err.save'), saveFailed: true });
+          return false;
+        }
+        const data = await res.json() as { check?: CopyValidationResult };
+        if (!mountedRef.current || catalogIdRef.current !== cid) return true;
+        if (seqRef.current.get(key) !== seq) return true;
+        failedOpsRef.current.delete(key);
+        serverValueRef.current.set(key, after);
+        setDrafts(prev => {
+          const cur = prev.get(key);
+          if (!cur) return prev;
+          const next = new Map(prev);
+          next.set(key, { ...cur, check: data.check ?? cur.check, saving: false, saveError: false });
+          return next;
+        });
+        onChangedRef.current?.();
+        return true;
+      } catch {
+        if (!mountedRef.current || catalogIdRef.current !== cid) return false;
+        if (seqRef.current.get(key) !== seq) return true;
+        failedOpsRef.current.set(key, { kind: 'save', catalogId: cid, entry, locale, form, before, after });
+        setDrafts(prev => {
+          const cur = prev.get(key);
+          if (!cur) return prev;
+          const next = new Map(prev);
+          next.set(key, { ...cur, saving: false, saveError: true });
+          return next;
+        });
+        setBanner({ kind: 'error', text: t('copy.err.save'), saveFailed: true });
+        return false;
+      }
+    });
+  }, [enqueueKeyOp]);
+
+  const deleteEditNow = useCallback((
+    entryId: string,
+    locale: string,
+    form = '',
+    targetCatalogId?: string | null,
+    fallbackDraft?: DraftEdit | null,
+  ): Promise<boolean> => {
+    const cid = targetCatalogId ?? catalogIdRef.current;
+    if (!cid) return Promise.resolve(true);
+    const key = makeChangeKey(entryId, locale, form);
+    const existingTimer = timersRef.current.get(key);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      timersRef.current.delete(key);
+    }
+    pendingPayloadRef.current.delete(key);
+
+    const seq = (seqRef.current.get(key) ?? 0) + 1;
+    seqRef.current.set(key, seq);
+    const prevDraft = draftsRef.current.get(key) ?? fallbackDraft ?? null;
+
+    setDrafts(prev => {
+      if (!prev.has(key)) return prev;
+      const next = new Map(prev);
+      next.delete(key);
+      return next;
+    });
+
+    const qs = new URLSearchParams({ locale });
+    if (form) qs.set('form', form);
+
+    return enqueueKeyOp(key, async () => {
+      if (seqRef.current.get(key) !== seq) return true;
+      try {
+        const res = await fetch(`/api/copy/catalogs/${encodeURIComponent(cid)}/changes/${encodeURIComponent(entryId)}?${qs.toString()}`, {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+        });
+        if (!mountedRef.current || catalogIdRef.current !== cid) return res.ok;
+        if (seqRef.current.get(key) !== seq) return true;
+        if (!res.ok) {
+          failedOpsRef.current.set(key, { kind: 'delete', catalogId: cid, entryId, locale, form, prevDraft });
+          if (prevDraft) {
+            setDrafts(prev => {
+              const next = new Map(prev);
+              next.set(key, { ...prevDraft, saving: false, saveError: true });
+              return next;
+            });
+          }
+          setBanner({ kind: 'error', text: t('copy.err.save'), saveFailed: true });
+          return false;
+        }
+        failedOpsRef.current.delete(key);
+        serverValueRef.current.delete(key);
+        serverDirtyKeysRef.current.delete(key);
+        onChangedRef.current?.();
+        return true;
+      } catch {
+        if (!mountedRef.current || catalogIdRef.current !== cid) return false;
+        if (seqRef.current.get(key) !== seq) return true;
+        failedOpsRef.current.set(key, { kind: 'delete', catalogId: cid, entryId, locale, form, prevDraft });
+        if (prevDraft) {
+          setDrafts(prev => {
+            const next = new Map(prev);
+            next.set(key, { ...prevDraft, saving: false, saveError: true });
+            return next;
+          });
+        }
+        setBanner({ kind: 'error', text: t('copy.err.save'), saveFailed: true });
+        return false;
+      }
+    });
+  }, [enqueueKeyOp]);
+
+  const flushAllSaves = useCallback(async (): Promise<boolean> => {
+    let allOk = true;
+    while (timersRef.current.size > 0 || keyQueuesRef.current.size > 0) {
+      const flushes: Promise<boolean>[] = [];
+      for (const [key, timer] of [...timersRef.current.entries()]) {
+        clearTimeout(timer);
+        timersRef.current.delete(key);
+        const payload = pendingPayloadRef.current.get(key);
+        pendingPayloadRef.current.delete(key);
+        if (payload) {
+          flushes.push(saveEditNow(payload.entry, payload.locale, payload.form, payload.before, payload.after, payload.catalogId));
+        }
+      }
+      if (flushes.length > 0) {
+        const results = await Promise.all(flushes);
+        if (results.some(ok => !ok)) allOk = false;
+      }
+      if (keyQueuesRef.current.size > 0) {
+        await Promise.all([...keyQueuesRef.current.values()]);
+      }
+    }
+    return allOk && failedOpsRef.current.size === 0;
+  }, [saveEditNow]);
+
+  const discardFailedEdits = useCallback(() => {
+    clearPendingTimers();
+    for (const key of failedOpsRef.current.keys()) {
+      seqRef.current.set(key, (seqRef.current.get(key) ?? 0) + 1);
+    }
+    for (const key of keyQueuesRef.current.keys()) {
+      seqRef.current.set(key, (seqRef.current.get(key) ?? 0) + 1);
+    }
+    failedOpsRef.current.clear();
+  }, [clearPendingTimers]);
+
+  const retryFailedSaves = useCallback(async (): Promise<boolean> => {
+    const ops = [...failedOpsRef.current.values()];
+    if (ops.length === 0) {
+      const ok = await flushAllSaves();
+      if (ok) setBanner(null);
+      return ok;
+    }
+    const results = await Promise.all(ops.map(op => (
+      op.kind === 'save'
+        ? saveEditNow(op.entry, op.locale, op.form, op.before, op.after, op.catalogId)
+        : deleteEditNow(op.entryId, op.locale, op.form, op.catalogId, op.prevDraft)
+    )));
+    const ok = results.every(Boolean) && failedOpsRef.current.size === 0;
+    if (ok && mountedRef.current) {
+      setBanner(null);
+    }
+    return ok;
+  }, [deleteEditNow, flushAllSaves, saveEditNow]);
+
+  const loadCatalog = useCallback(async (id: string, opts?: { discardUnsaved?: boolean }) => {
     const gen = ++loadGenRef.current;
     setLoading(true);
     setLoadError(null);
-    clearPendingTimers();
+    if (opts?.discardUnsaved) {
+      discardFailedEdits();
+      setBanner(null);
+    } else {
+      const flushedOk = await flushAllSaves();
+      await drainAllQueues();
+      if (!mountedRef.current || loadGenRef.current !== gen) return;
+      if (!flushedOk && id === catalogIdRef.current) {
+        setLoading(false);
+        return;
+      }
+    }
     try {
       const allEntries: CopyEntry[] = [];
       let cursor: string | null = null;
@@ -498,12 +823,15 @@ export default function CopyProof({
       const mergedCatalog: CopyCatalog = { ...firstRes.catalog, entries: allEntries };
       const entriesById = new Map(allEntries.map(e => [e.id, e]));
       const nextDrafts = new Map<string, DraftEdit>();
+      const nextServerValues = new Map<string, string>();
+      const nextServerDirty = new Set<string>();
       for (const ch of firstRes.changes as CopyChangeRow[]) {
         const entry = entriesById.get(ch.entry_id);
         const check = ch.check ?? (entry
           ? validateCopyEditClient(entry, { locale: ch.locale, value: ch.after_value, form: ch.form, sourceLanguage: mergedCatalog.source_language })
           : { ok: true, blocking: [], warnings: [], charCount: ch.after_value.length, hasPlaceholders: false });
-        nextDrafts.set(makeChangeKey(ch.entry_id, ch.locale, ch.form), {
+        const key = makeChangeKey(ch.entry_id, ch.locale, ch.form);
+        nextDrafts.set(key, {
           entry_id: ch.entry_id,
           locale: ch.locale,
           form: ch.form,
@@ -511,7 +839,12 @@ export default function CopyProof({
           after: ch.after_value,
           check,
         });
+        nextServerValues.set(key, ch.after_value);
+        nextServerDirty.add(key);
       }
+      serverValueRef.current = nextServerValues;
+      serverDirtyKeysRef.current = nextServerDirty;
+      failedOpsRef.current.clear();
       setCatalog(mergedCatalog);
       setMetaRows(firstRes.meta);
       setShots(firstRes.shots);
@@ -523,7 +856,7 @@ export default function CopyProof({
     } finally {
       if (mountedRef.current && loadGenRef.current === gen) setLoading(false);
     }
-  }, [clearPendingTimers]);
+  }, [discardFailedEdits, drainAllQueues, flushAllSaves]);
 
   // Reset and reload when catalogId changes (entity-switch safety).
   useEffect(() => {
@@ -537,8 +870,7 @@ export default function CopyProof({
       return;
     }
     void loadCatalog(catalogId);
-    return clearPendingTimers;
-  }, [catalogId, loadCatalog, clearPendingTimers]);
+  }, [catalogId, loadCatalog]);
 
   useEffect(() => {
     document.title = t('app.pageTitle', { name: catalog?.label ?? t('side.group.copy') });
@@ -597,117 +929,9 @@ export default function CopyProof({
     return () => document.removeEventListener('keydown', onKey);
   }, [plan, conflicts.length, lightboxOpen]);
 
-  const saveEditNow = useCallback(async (
-    entry: CopyEntry,
-    locale: string,
-    form: string,
-    before: string | null,
-    after: string,
-  ) => {
-    if (!catalogId) return;
-    const key = makeChangeKey(entry.id, locale, form);
-    const seq = (seqRef.current.get(key) ?? 0) + 1;
-    seqRef.current.set(key, seq);
-    pendingPayloadRef.current.delete(key);
-
-    const run = (async () => {
-      try {
-        const res = await fetch(`/api/copy/catalogs/${encodeURIComponent(catalogId)}/changes`, {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            entry_id: entry.id,
-            locale,
-            form: form || undefined,
-            before,
-            after,
-            base_entry_hash: entry.entry_hash,
-          }),
-        });
-        if (seqRef.current.get(key) !== seq) return;
-        if (res.status === 409) {
-          setBanner({ kind: 'error', text: t('copy.err.stale') });
-          return;
-        }
-        if (!res.ok) {
-          setBanner({ kind: 'error', text: t('copy.err.save') });
-          return;
-        }
-        const data = await res.json() as { check?: CopyValidationResult };
-        setDrafts(prev => {
-          const cur = prev.get(key);
-          if (!cur) return prev;
-          const next = new Map(prev);
-          next.set(key, { ...cur, check: data.check ?? cur.check, saving: false });
-          return next;
-        });
-        onChanged?.();
-      } catch {
-        if (seqRef.current.get(key) === seq) {
-          setBanner({ kind: 'error', text: t('copy.err.save') });
-        }
-      }
-    })();
-
-    inflightRef.current.set(key, run);
-    await run;
-    if (inflightRef.current.get(key) === run) inflightRef.current.delete(key);
-  }, [catalogId, onChanged]);
-
-  const deleteEditNow = useCallback(async (entryId: string, locale: string, form = '') => {
-    if (!catalogId) return;
-    const key = makeChangeKey(entryId, locale, form);
-    const existingTimer = timersRef.current.get(key);
-    if (existingTimer) { clearTimeout(existingTimer); timersRef.current.delete(key); }
-    pendingPayloadRef.current.delete(key);
-
-    const seq = (seqRef.current.get(key) ?? 0) + 1;
-    seqRef.current.set(key, seq);
-
-    setDrafts(prev => {
-      if (!prev.has(key)) return prev;
-      const next = new Map(prev);
-      next.delete(key);
-      return next;
-    });
-
-    const qs = new URLSearchParams({ locale });
-    if (form) qs.set('form', form);
-    const run = (async () => {
-      try {
-        const res = await fetch(`/api/copy/catalogs/${encodeURIComponent(catalogId)}/changes/${encodeURIComponent(entryId)}?${qs.toString()}`, {
-          method: 'DELETE',
-          headers: { 'content-type': 'application/json' },
-        });
-        if (!res.ok) {
-          setBanner({ kind: 'error', text: t('copy.err.save') });
-          return;
-        }
-        onChanged?.();
-      } catch {
-        setBanner({ kind: 'error', text: t('copy.err.save') });
-      }
-    })();
-    inflightRef.current.set(key, run);
-    await run;
-    if (inflightRef.current.get(key) === run) inflightRef.current.delete(key);
-  }, [catalogId, onChanged]);
-
-  const flushAllSaves = useCallback(async () => {
-    const flushes: Promise<void>[] = [];
-    for (const [key, timer] of timersRef.current) {
-      clearTimeout(timer);
-      timersRef.current.delete(key);
-      const payload = pendingPayloadRef.current.get(key);
-      if (payload) {
-        flushes.push(saveEditNow(payload.entry, payload.locale, payload.form, payload.before, payload.after));
-      }
-    }
-    await Promise.all([...flushes, ...inflightRef.current.values()]);
-  }, [saveEditNow]);
-
   const handleEditChange = useCallback((entry: CopyEntry, locale: string, form: string, nextValue: string) => {
-    if (!catalog) return;
+    const cid = catalogIdRef.current;
+    if (!catalog || !cid) return;
     const key = makeChangeKey(entry.id, locale, form);
     const rawBefore = readEntryValue(entry, locale, form);
     const baselineShown = readDisplayBaseline(entry, locale, form);
@@ -716,7 +940,7 @@ export default function CopyProof({
     if (existingTimer) { clearTimeout(existingTimer); timersRef.current.delete(key); }
 
     if (nextValue === baselineShown) {
-      void deleteEditNow(entry.id, locale, form);
+      void deleteEditNow(entry.id, locale, form, cid);
       return;
     }
 
@@ -730,14 +954,14 @@ export default function CopyProof({
 
     setDrafts(prev => {
       const next = new Map(prev);
-      next.set(key, { entry_id: entry.id, locale, form, before: beforeToSend, after: nextValue, check, saving: true });
+      next.set(key, { entry_id: entry.id, locale, form, before: beforeToSend, after: nextValue, check, saving: true, saveError: false });
       return next;
     });
 
-    pendingPayloadRef.current.set(key, { entry, locale, form, before: beforeToSend, after: nextValue });
+    pendingPayloadRef.current.set(key, { catalogId: cid, entry, locale, form, before: beforeToSend, after: nextValue });
     const timer = setTimeout(() => {
       timersRef.current.delete(key);
-      void saveEditNow(entry, locale, form, beforeToSend, nextValue);
+      void saveEditNow(entry, locale, form, beforeToSend, nextValue, cid);
     }, 300);
     timersRef.current.set(key, timer);
   }, [catalog, deleteEditNow, saveEditNow]);
@@ -749,9 +973,59 @@ export default function CopyProof({
       clearTimeout(timer);
       timersRef.current.delete(key);
       const payload = pendingPayloadRef.current.get(key);
-      if (payload) void saveEditNow(payload.entry, payload.locale, payload.form, payload.before, payload.after);
+      pendingPayloadRef.current.delete(key);
+      if (payload) void saveEditNow(payload.entry, payload.locale, payload.form, payload.before, payload.after, payload.catalogId);
     }
   }, [saveEditNow]);
+
+  const handleEditCancel = useCallback((entry: CopyEntry, locale: string, form: string, restoreValue: string) => {
+    const cid = catalogIdRef.current;
+    if (!catalog || !cid) return;
+    const key = makeChangeKey(entry.id, locale, form);
+    const existingTimer = timersRef.current.get(key);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      timersRef.current.delete(key);
+    }
+    pendingPayloadRef.current.delete(key);
+
+    const rawBefore = readEntryValue(entry, locale, form);
+    const baselineShown = readDisplayBaseline(entry, locale, form);
+    const hasServerState = serverDirtyKeysRef.current.has(key) || keyQueuesRef.current.has(key);
+
+    if (restoreValue === baselineShown) {
+      if (hasServerState) {
+        void deleteEditNow(entry.id, locale, form, cid);
+      } else {
+        failedOpsRef.current.delete(key);
+        setDrafts(prev => {
+          if (!prev.has(key)) return prev;
+          const next = new Map(prev);
+          next.delete(key);
+          return next;
+        });
+      }
+      return;
+    }
+
+    const check = validateCopyEditClient(entry, {
+      locale,
+      value: restoreValue,
+      form,
+      sourceLanguage: catalog.source_language,
+    });
+    const beforeToSend = rawBefore !== null ? rawBefore : (entry.locales[locale]?.implicit_from_key ? baselineShown : null);
+    const serverMatches = serverValueRef.current.get(key) === restoreValue && !keyQueuesRef.current.has(key);
+
+    setDrafts(prev => {
+      const next = new Map(prev);
+      next.set(key, { entry_id: entry.id, locale, form, before: beforeToSend, after: restoreValue, check, saving: !serverMatches, saveError: false });
+      return next;
+    });
+    if (!serverMatches) {
+      void saveEditNow(entry, locale, form, beforeToSend, restoreValue, cid);
+    }
+  }, [catalog, deleteEditNow, saveEditNow]);
 
   // Aggregate counts across all draft edits
   const { changedCount, blockingCount, changedEntryIds, blockedEntryIds } = useMemo(() => {
@@ -778,7 +1052,13 @@ export default function CopyProof({
     setConfirmError(null);
     setConfirmBusy(true);
     try {
-      await flushAllSaves();
+      const saved = await flushAllSaves();
+      if (!saved) {
+        setBanner(prev => prev?.kind === 'error'
+          ? { ...prev, saveFailed: true }
+          : { kind: 'error', text: t('copy.err.save'), saveFailed: true });
+        return;
+      }
       const res = await fetch(`/api/copy/catalogs/${encodeURIComponent(catalogId)}/plan`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -789,7 +1069,13 @@ export default function CopyProof({
         return;
       }
       const data = await res.json() as CopyPlanResponse;
-      if (data.blocking_count > 0 || !data.can_submit) {
+      if (data.blocking_count > 0) {
+        setBanner({ kind: 'error', text: t('copy.err.planBlocking', { n: data.blocking_count }) });
+        await loadCatalog(catalogId);
+        return;
+      }
+      if (!data.can_submit) {
+        setBanner({ kind: 'error', text: t('copy.err.planCannotSubmit') });
         await loadCatalog(catalogId);
         return;
       }
@@ -832,12 +1118,13 @@ export default function CopyProof({
       if (mode === 'webhook') {
         setBanner({ kind: 'ok', text: t('copy.done.webhook') });
       } else if (data.pr?.url) {
-        setBanner({ kind: 'ok', text: t('copy.done.pr'), url: String(data.pr.url) });
+        const safeUrl = safeHttpUrl(String(data.pr.url)) ?? undefined;
+        setBanner({ kind: 'ok', text: t('copy.done.pr'), url: safeUrl });
       } else {
         setBanner({ kind: 'ok', text: t('copy.done.noDiff') });
       }
       await loadCatalog(catalogId);
-      onChanged?.();
+      onChangedRef.current?.();
     } catch {
       setConfirmError(t('copy.err.submit'));
     } finally {
@@ -910,7 +1197,16 @@ export default function CopyProof({
   };
 
   const handleBack = async () => {
-    await flushAllSaves();
+    const saved = await flushAllSaves();
+    if (!saved) {
+      setBanner(prev => ({
+        kind: 'error',
+        text: prev?.kind === 'error' ? prev.text : t('copy.err.save'),
+        saveFailed: true,
+        pendingBack: true,
+      }));
+      return;
+    }
     onBack();
   };
 
@@ -934,9 +1230,12 @@ export default function CopyProof({
     const list: SearchHit[] = [];
     for (const s of [...screens, unscreened]) {
       for (const item of s.entries) {
-        const draft = drafts.get(makeChangeKey(item.entry.id, primaryLocale, ''));
-        const text = draft ? draft.after : readDisplayBaseline(item.entry, primaryLocale, '');
-        list.push({ screenId: s.id, screenLabel: s.label, entry: item.entry, primaryText: text });
+        const forms = primaryFormsOf(item.entry, primaryLocale);
+        const texts = forms.map(form => {
+          const draft = drafts.get(makeChangeKey(item.entry.id, primaryLocale, form));
+          return draft ? draft.after : readDisplayBaseline(item.entry, primaryLocale, form);
+        }).filter(Boolean);
+        list.push({ screenId: s.id, screenLabel: s.label, entry: item.entry, primaryText: texts.join(' / ') });
       }
     }
     return list;
@@ -1075,20 +1374,46 @@ export default function CopyProof({
         </span>
       </header>
 
-      {banner && (
-        <aside className={`cp-banner${banner.kind === 'error' ? ' is-error' : ''}`} role={banner.kind === 'error' ? 'alert' : 'status'}>
-          <span>{banner.text}</span>
-          <span className="cp-banner-actions">
-            {banner.url && <a href={banner.url} target="_blank" rel="noreferrer">{t('copy.done.prOpen')}</a>}
-            {banner.kind === 'error' && catalogId && (
-              <button type="button" className="cp-link-btn" onClick={() => void loadCatalog(catalogId)}>{t('copy.reload')}</button>
-            )}
-            <button type="button" className="cp-search-close" aria-label={t('action.close')} onClick={() => setBanner(null)}>
-              <CloseIcon />
-            </button>
-          </span>
-        </aside>
-      )}
+      {banner && (() => {
+        const safeBannerUrl = safeHttpUrl(banner.url);
+        return (
+          <aside className={`cp-banner${banner.kind === 'error' ? ' is-error' : ''}`} role={banner.kind === 'error' ? 'alert' : 'status'}>
+            <span>{banner.text}</span>
+            <span className="cp-banner-actions">
+              {safeBannerUrl && <a href={safeBannerUrl} target="_blank" rel="noreferrer">{t('copy.done.prOpen')}</a>}
+              {banner.kind === 'error' && banner.saveFailed && (
+                <>
+                  <button type="button" className="cp-link-btn" onClick={() => void retryFailedSaves()}>{t('copy.retrySave')}</button>
+                  {banner.pendingBack && (
+                    <button
+                      type="button"
+                      className="cp-link-btn"
+                      onClick={() => {
+                        discardFailedEdits();
+                        setBanner(null);
+                        onBack();
+                      }}
+                    >
+                      {t('copy.discardAndBack')}
+                    </button>
+                  )}
+                  {catalogId && (
+                    <button type="button" className="cp-link-btn" onClick={() => void loadCatalog(catalogId, { discardUnsaved: true })}>
+                      {t('copy.discardAndReload')}
+                    </button>
+                  )}
+                </>
+              )}
+              {banner.kind === 'error' && !banner.saveFailed && catalogId && (
+                <button type="button" className="cp-link-btn" onClick={() => void loadCatalog(catalogId)}>{t('copy.reload')}</button>
+              )}
+              <button type="button" className="cp-search-close" aria-label={t('action.close')} onClick={() => setBanner(null)}>
+                <CloseIcon />
+              </button>
+            </span>
+          </aside>
+        );
+      })()}
 
       {!loading && catalog && (
         <>
@@ -1199,14 +1524,21 @@ export default function CopyProof({
                   <div className="cp-ms-group" key={`${activeBucket.id}-g-${gIdx}`}>
                     {groupItems.map(item => {
                       const { entry, ordinal } = item;
-                      const primaryDraft = drafts.get(makeChangeKey(entry.id, primaryLocale, ''));
-                      const primaryBaseline = readDisplayBaseline(entry, primaryLocale, '');
-                      const primaryValue = primaryDraft ? primaryDraft.after : primaryBaseline;
+                      const primaryForms = primaryFormsOf(entry, primaryLocale);
+                      const isPrimaryMultiPlural = primaryForms.length > 1;
+                      const singlePrimaryForm = primaryForms[0];
+                      const activeFormForCount = currentEntryId === entry.id && primaryForms.includes(currentForm)
+                        ? currentForm
+                        : singlePrimaryForm;
+                      const activePrimaryDraft = drafts.get(makeChangeKey(entry.id, primaryLocale, activeFormForCount));
+                      const activePrimaryBaseline = readDisplayBaseline(entry, primaryLocale, activeFormForCount);
+                      const activePrimaryValue = activePrimaryDraft ? activePrimaryDraft.after : activePrimaryBaseline;
                       const readOnly = isEntryReadonly(entry);
 
                       // Collect all drafts for this entry (primary + secondary/plural)
                       const entryDrafts = [...drafts.values()].filter(d => d.entry_id === entry.id);
                       const isChanged = entryDrafts.length > 0;
+                      const isSaving = entryDrafts.some(d => d.saving);
                       const allBlocking: { diag: CopyDiagnostic; locale: string; form: string }[] = [];
                       const allWarnings: CopyDiagnostic[] = [];
                       for (const d of entryDrafts) {
@@ -1225,14 +1557,14 @@ export default function CopyProof({
                         return false;
                       });
                       const isNearEnd = ordinal > activeBucket.entries.length - 2 && activeBucket.entries.length >= 6 && !hasNoteAbove;
-                      const charCount = isCurrent ? countCopyCharsClient(primaryValue, primaryLocale, entry.placeholders) : 0;
+                      const charCount = isCurrent ? countCopyCharsClient(activePrimaryValue, primaryLocale, entry.placeholders) : 0;
                       const maxChars = entry.maxChars?.[primaryLocale];
                       const hasPh = entry.placeholders.length > 0;
 
                       // Secondary locale rows (when "Show English" is ON)
                       const secondaryText = secondaryLocale ? entry.locales[secondaryLocale] : undefined;
                       const secondaryPlurals = secondaryText?.plural
-                        ? PLURAL_ORDER.filter(cat => Boolean(secondaryText.plural?.[cat]))
+                        ? PLURAL_CATEGORIES.filter(cat => Boolean(secondaryText.plural?.[cat]))
                         : [];
 
                       return (
@@ -1240,30 +1572,82 @@ export default function CopyProof({
                           key={entry.id}
                           className={`cp-line${isChanged ? ' is-changed' : ''}${isBlocked ? ' is-blocked' : ''}${isCurrent ? ' is-current' : ''}`}
                           data-entry-id={entry.id}
+                          data-saving={isSaving ? 'true' : undefined}
                         >
                           <span className="cp-line-no" aria-hidden="true">{ordinal}</span>
-                          {primaryDraft && (
-                            <span className="cp-was">
-                              <span className="sr-only">{t('copy.wasSr')}</span>
-                              {renderStaticWithPlaceholders(primaryBaseline, entry.placeholders)}
-                            </span>
+                          {!isPrimaryMultiPlural ? (
+                            (() => {
+                              const primaryDraft = drafts.get(makeChangeKey(entry.id, primaryLocale, singlePrimaryForm));
+                              const primaryBaseline = readDisplayBaseline(entry, primaryLocale, singlePrimaryForm);
+                              const primaryValue = primaryDraft ? primaryDraft.after : primaryBaseline;
+                              return (
+                                <>
+                                  {primaryDraft && (
+                                    <span className="cp-was">
+                                      <span className="sr-only">{t('copy.wasSr')}</span>
+                                      {renderStaticWithPlaceholders(primaryBaseline, entry.placeholders)}
+                                    </span>
+                                  )}
+                                  <EditableCopyLine
+                                    value={primaryValue}
+                                    placeholders={entry.placeholders}
+                                    className="cp-now"
+                                    ariaLabel={entry.label}
+                                    readOnly={readOnly}
+                                    allowMultiline={primaryBaseline.includes('\n')}
+                                    focusRef={el => {
+                                      if (el) lineRefs.current.set(entry.id, el);
+                                      else lineRefs.current.delete(entry.id);
+                                    }}
+                                    onFocus={() => { setCurrentEntryId(entry.id); setCurrentForm(singlePrimaryForm); }}
+                                    onBlur={() => handleEditCommit(entry, primaryLocale, singlePrimaryForm)}
+                                    onChange={nextVal => handleEditChange(entry, primaryLocale, singlePrimaryForm, nextVal)}
+                                    onCommit={() => handleEditCommit(entry, primaryLocale, singlePrimaryForm)}
+                                    onCancel={restoreVal => handleEditCancel(entry, primaryLocale, singlePrimaryForm, restoreVal)}
+                                  />
+                                </>
+                              );
+                            })()
+                          ) : (
+                            <div className="cp-primary-plural-block">
+                              {primaryForms.map((form, fIdx) => {
+                                const cat = form.slice('plural:'.length);
+                                const formDraft = drafts.get(makeChangeKey(entry.id, primaryLocale, form));
+                                const formBase = readDisplayBaseline(entry, primaryLocale, form);
+                                const formVal = formDraft ? formDraft.after : formBase;
+                                return (
+                                  <div key={form}>
+                                    {formDraft && (
+                                      <span className="cp-was">
+                                        <span className="sr-only">{t('copy.wasSr')}</span>
+                                        {renderStaticWithPlaceholders(formBase, entry.placeholders)}
+                                      </span>
+                                    )}
+                                    <div className="cp-primary-plural-row">
+                                      <span className="cp-en-form">{t(`copy.plural.${cat}` as MessageKey)}</span>
+                                      <EditableCopyLine
+                                        value={formVal}
+                                        placeholders={entry.placeholders}
+                                        className="cp-now"
+                                        ariaLabel={`${entry.label} (${cat})`}
+                                        readOnly={readOnly}
+                                        allowMultiline={formBase.includes('\n')}
+                                        focusRef={fIdx === 0 ? (el => {
+                                          if (el) lineRefs.current.set(entry.id, el);
+                                          else lineRefs.current.delete(entry.id);
+                                        }) : undefined}
+                                        onFocus={() => { setCurrentEntryId(entry.id); setCurrentForm(form); }}
+                                        onBlur={() => handleEditCommit(entry, primaryLocale, form)}
+                                        onChange={nextVal => handleEditChange(entry, primaryLocale, form, nextVal)}
+                                        onCommit={() => handleEditCommit(entry, primaryLocale, form)}
+                                        onCancel={restoreVal => handleEditCancel(entry, primaryLocale, form, restoreVal)}
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           )}
-                          <EditableCopyLine
-                            value={primaryValue}
-                            placeholders={entry.placeholders}
-                            className="cp-now"
-                            ariaLabel={entry.label}
-                            readOnly={readOnly}
-                            allowMultiline={primaryBaseline.includes('\n')}
-                            focusRef={el => {
-                              if (el) lineRefs.current.set(entry.id, el);
-                              else lineRefs.current.delete(entry.id);
-                            }}
-                            onFocus={() => setCurrentEntryId(entry.id)}
-                            onBlur={() => handleEditCommit(entry, primaryLocale, '')}
-                            onChange={nextVal => handleEditChange(entry, primaryLocale, '', nextVal)}
-                            onCommit={() => handleEditCommit(entry, primaryLocale, '')}
-                          />
 
                           {showEn && secondaryLocale && (
                             <div className="cp-en-block" data-testid={`copy-en-${entry.id}`}>
@@ -1294,6 +1678,7 @@ export default function CopyProof({
                                           onBlur={() => handleEditCommit(entry, secondaryLocale, form)}
                                           onChange={nextVal => handleEditChange(entry, secondaryLocale, form, nextVal)}
                                           onCommit={() => handleEditCommit(entry, secondaryLocale, form)}
+                                          onCancel={restoreVal => handleEditCancel(entry, secondaryLocale, form, restoreVal)}
                                         />
                                       </div>
                                     </div>
@@ -1323,6 +1708,7 @@ export default function CopyProof({
                                         onBlur={() => handleEditCommit(entry, secondaryLocale, '')}
                                         onChange={nextVal => handleEditChange(entry, secondaryLocale, '', nextVal)}
                                         onCommit={() => handleEditCommit(entry, secondaryLocale, '')}
+                                        onCancel={restoreVal => handleEditCancel(entry, secondaryLocale, '', restoreVal)}
                                       />
                                     </>
                                   );

@@ -17,7 +17,7 @@ test('the MCP server cannot reach a manuscript write: nothing under src names th
   const all = await sources();
   assert.ok(all.some(s => s.file === 'tools.ts') && all.some(s => s.file === 'server.ts'), 'the scan sees the server sources');
   for (const { file, text } of all) {
-    assert.doesNotMatch(text, /write_atomic|createLocalFsAdapter|local-fs-adapter|atomicReplaceFile|atomic-file/, file);
+    assert.doesNotMatch(text, /write_atomic|createLocalFsAdapter|local-fs-adapter|atomicReplaceFile|atomic-file|StructuredCopyAdapter|structured-copy/, file);
     for (const [, spec] of text.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)) {
       assert.ok(!/^@wle\/store\/|packages\/store\/src/.test(spec), `${file} imports the store package only through its index: ${spec}`);
     }
@@ -33,7 +33,7 @@ test('no tool of the real server adopts, rejects, retires, decides or writes the
     await client.connect(new StdioClientTransport({ command: 'node', args: [path.resolve('src/server.ts'), '--drafts-root', stateDir], env: { ...env, ...extra }, stderr: 'pipe' }));
     try {
       const names = (await client.listTools()).tools.map(x => x.name);
-      assert.equal(names.length, 'BRAGI_STORE_DIR' in extra ? 12 : 6);
+      assert.equal(names.length, 'BRAGI_STORE_DIR' in extra ? 17 : 6);
       for (const name of names) assert.doesNotMatch(name, /adopt|reject|retire|ledger|decide/, name);
     } finally { await client.close(); }
   }

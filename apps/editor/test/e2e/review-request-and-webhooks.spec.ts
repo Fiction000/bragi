@@ -175,3 +175,52 @@ test('a request waiting for article A does not block article B; the item is off 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('PR-5 webhooks UI: copy event checkboxes register in desktop mode; CMS server mode hides the URL/secret form and keeps list + toggle', async ({ page }) => {
+  await page.goto(`${origin}/?lang=ja#/settings`);
+  const form = page.getByTestId('webhook-form');
+  await expect(form).toBeVisible();
+  const copySubmitted = form.getByLabel(ja['settings.webhooks.event.copy.submitted']);
+  const copyReview = form.getByLabel(ja['settings.webhooks.event.copy.review_requested']);
+  await expect(copySubmitted).toBeVisible();
+  await expect(copyReview).toBeVisible();
+  await copySubmitted.check();
+  await copyReview.check();
+  await form.locator('input[name="url"]').fill(hookUrl);
+  await form.getByRole('button', { name: ja['settings.webhooks.save'] }).click();
+  await expect(page.getByTestId('webhook-said')).toHaveText(ja['settings.webhooks.saved']);
+  const endpointRow = page.getByTestId('webhook-endpoints').locator('li[data-endpoint="orca"]');
+  await expect(endpointRow).toContainText(ja['settings.webhooks.event.copy.submitted']);
+  await expect(endpointRow).toContainText(ja['settings.webhooks.event.copy.review_requested']);
+
+  // CMS server mode (!desktop, with storeDir so /api/webhooks returns 200): list + toggle only, no URL/secret registration form.
+  const cmsDir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-pr5-cms-')));
+  const cmsVault = path.join(cmsDir, 'vault');
+  const cmsStoreDir = path.join(cmsDir, 'state');
+  await mkdir(cmsVault, { recursive: true });
+  await writeFile(path.join(cmsVault, 'note.md'), '# Note\n\nBody.\n');
+  const cmsServer = await createEditorServer({
+    port: 0, desktopToken: null, webhookUrl: undefined, github: null, taskNotesDir: null, distill: null,
+    draftsRoot: path.join(cmsVault, '.bragi', 'runs'), ledgerDir: path.join(cmsVault, '.bragi', 'ledger'),
+    plainRoot: cmsVault, scope: null, storeDir: cmsStoreDir, secretStore: testSecrets(),
+  });
+  try {
+    const cmsOrigin = `http://127.0.0.1:${cmsServer.address().port}`;
+    await page.request.post(`${cmsOrigin}/api/webhooks`, {
+      headers: { 'content-type': 'application/json', origin: cmsOrigin },
+      data: { name: 'receiver', url: hookUrl, eventTypes: ['copy.submitted', 'copy.review_requested'] },
+    });
+    await page.goto(`${cmsOrigin}/?lang=ja#/settings`);
+    await expect(page.getByTestId('webhook-endpoints')).toBeVisible();
+    await expect(page.getByTestId('webhook-form')).toHaveCount(0);
+    const receiverRow = page.getByTestId('webhook-endpoints').locator('li[data-endpoint="receiver"]');
+    await expect(receiverRow).toContainText(ja['settings.webhooks.event.copy.submitted']);
+    await expect(receiverRow).toContainText(ja['settings.webhooks.on']);
+    await receiverRow.getByRole('button', { name: ja['settings.webhooks.turnOff'] }).click();
+    await expect(receiverRow).toContainText(ja['settings.webhooks.off']);
+    await expect(receiverRow.getByRole('button', { name: ja['settings.webhooks.turnOn'] })).toBeVisible();
+  } finally {
+    await new Promise(resolve => cmsServer.close(resolve));
+    await rm(cmsDir, { recursive: true, force: true });
+  }
+});

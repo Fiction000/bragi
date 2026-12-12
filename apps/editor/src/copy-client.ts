@@ -13,6 +13,7 @@ export interface SaveCopyChangePayload {
 
 export interface CopyFetchOptions {
   keepalive?: boolean;
+  signal?: AbortSignal;
 }
 
 export function saveCopyChange(
@@ -32,6 +33,7 @@ export function saveCopyChange(
       base_entry_hash: payload.base_entry_hash,
     }),
     ...(opts?.keepalive ? { keepalive: true } : {}),
+    ...(opts?.signal ? { signal: opts.signal } : {}),
   });
 }
 
@@ -48,6 +50,7 @@ export function deleteCopyChange(
     method: 'DELETE',
     headers: { 'content-type': 'application/json' },
     ...(opts?.keepalive ? { keepalive: true } : {}),
+    ...(opts?.signal ? { signal: opts.signal } : {}),
   });
 }
 

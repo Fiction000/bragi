@@ -71,6 +71,16 @@ interface PendingSavePayload {
   after: string;
 }
 
+type QueuedKeyOp =
+  | { kind: 'save'; seq: number; catalogId: string; entry: CopyEntry; locale: string; form: string; before: string | null; after: string }
+  | { kind: 'delete'; seq: number; catalogId: string; entryId: string; locale: string; form: string };
+
+interface InflightRequest {
+  controller: AbortController;
+  seq: number;
+  keepalive: boolean;
+}
+
 type FailedOp =
   | { kind: 'save'; catalogId: string; entry: CopyEntry; locale: string; form: string; before: string | null; after: string }
   | { kind: 'delete'; catalogId: string; entryId: string; locale: string; form: string; prevDraft: DraftEdit | null };
@@ -515,6 +525,8 @@ export default function CopyProof({
   const seqRef = useRef<Map<string, number>>(new Map());
   const keyQueuesRef = useRef<Map<string, Promise<unknown>>>(new Map());
   const pendingPayloadRef = useRef<Map<string, PendingSavePayload>>(new Map());
+  const inflightAbortRef = useRef<Map<string, InflightRequest>>(new Map());
+  const latestQueuedOpRef = useRef<Map<string, QueuedKeyOp>>(new Map());
   const failedOpsRef = useRef<Map<string, FailedOp>>(new Map());
   const serverValueRef = useRef<Map<string, string>>(new Map());
   const serverDirtyKeysRef = useRef<Set<string>>(new Set());
@@ -550,7 +562,9 @@ export default function CopyProof({
     return next;
   }, []);
 
-  const flushPendingKeepalive = useCallback(() => {
+  // Normal SPA leave / React unmount flush: enqueue pending debounced edits at the tail of each
+  // key's serialized queue with keepalive: true so in-flight -> pending order is preserved.
+  const flushPendingQueuedKeepalive = useCallback(() => {
     for (const timer of timersRef.current.values()) clearTimeout(timer);
     timersRef.current.clear();
     const pending = [...pendingPayloadRef.current.entries()];
@@ -558,24 +572,140 @@ export default function CopyProof({
     for (const [key, payload] of pending) {
       const seq = (seqRef.current.get(key) ?? 0) + 1;
       seqRef.current.set(key, seq);
-      serverDirtyKeysRef.current.add(key);
-      try {
-        void saveCopyChange(
-          payload.catalogId,
-          {
-            entry_id: payload.entry.id,
-            locale: payload.locale,
-            form: payload.form || undefined,
-            before: payload.before,
-            after: payload.after,
-            base_entry_hash: payload.entry.entry_hash,
-          },
-          { keepalive: true },
-        ).catch(() => {
-          // Best-effort keepalive flush during unmount or pagehide
-        });
-      } catch {
-        // Best-effort keepalive flush during unmount or pagehide
+      latestQueuedOpRef.current.set(key, {
+        kind: 'save',
+        seq,
+        catalogId: payload.catalogId,
+        entry: payload.entry,
+        locale: payload.locale,
+        form: payload.form,
+        before: payload.before,
+        after: payload.after,
+      });
+      void enqueueKeyOp(key, async () => {
+        if (seqRef.current.get(key) !== seq) {
+          if (latestQueuedOpRef.current.get(key)?.seq === seq) {
+            latestQueuedOpRef.current.delete(key);
+          }
+          return;
+        }
+        serverDirtyKeysRef.current.add(key);
+        const ac = new AbortController();
+        inflightAbortRef.current.set(key, { controller: ac, seq, keepalive: true });
+        try {
+          await saveCopyChange(
+            payload.catalogId,
+            {
+              entry_id: payload.entry.id,
+              locale: payload.locale,
+              form: payload.form || undefined,
+              before: payload.before,
+              after: payload.after,
+              base_entry_hash: payload.entry.entry_hash,
+            },
+            { keepalive: true, signal: ac.signal },
+          );
+        } catch {
+          // Best-effort keepalive flush during SPA leave or unmount
+        } finally {
+          if (inflightAbortRef.current.get(key)?.controller === ac) {
+            inflightAbortRef.current.delete(key);
+          }
+          if (latestQueuedOpRef.current.get(key)?.seq === seq) {
+            latestQueuedOpRef.current.delete(key);
+          }
+        }
+      });
+    }
+  }, [enqueueKeyOp]);
+
+  // pagehide flush (tab close / full navigation / bfcache eviction — must start in the same tick):
+  // abort any stale in-flight request for each dirty key first, then synchronously start only the
+  // single latest operation with keepalive: true so an older PUT cannot overwrite a newer value.
+  const flushPagehideKeepalive = useCallback(() => {
+    for (const timer of timersRef.current.values()) clearTimeout(timer);
+    timersRef.current.clear();
+
+    const pending = new Map(pendingPayloadRef.current);
+    pendingPayloadRef.current.clear();
+
+    const queued = new Map(latestQueuedOpRef.current);
+    latestQueuedOpRef.current.clear();
+
+    const keys = new Set<string>([...pending.keys(), ...queued.keys()]);
+    for (const key of keys) {
+      const pendingPayload = pending.get(key);
+      const queuedOp = queued.get(key);
+      const inflight = inflightAbortRef.current.get(key);
+
+      if (!pendingPayload && queuedOp && inflight && inflight.seq === queuedOp.seq && inflight.keepalive) {
+        continue;
+      }
+
+      const seq = (seqRef.current.get(key) ?? 0) + 1;
+      seqRef.current.set(key, seq);
+
+      if (inflight) {
+        inflightAbortRef.current.delete(key);
+        inflight.controller.abort();
+      }
+
+      if (pendingPayload) {
+        serverDirtyKeysRef.current.add(key);
+        try {
+          void saveCopyChange(
+            pendingPayload.catalogId,
+            {
+              entry_id: pendingPayload.entry.id,
+              locale: pendingPayload.locale,
+              form: pendingPayload.form || undefined,
+              before: pendingPayload.before,
+              after: pendingPayload.after,
+              base_entry_hash: pendingPayload.entry.entry_hash,
+            },
+            { keepalive: true },
+          ).catch(() => {
+            // Best-effort keepalive flush during pagehide
+          });
+        } catch {
+          // Best-effort keepalive flush during pagehide
+        }
+      } else if (queuedOp) {
+        if (queuedOp.kind === 'save') {
+          serverDirtyKeysRef.current.add(key);
+          try {
+            void saveCopyChange(
+              queuedOp.catalogId,
+              {
+                entry_id: queuedOp.entry.id,
+                locale: queuedOp.locale,
+                form: queuedOp.form || undefined,
+                before: queuedOp.before,
+                after: queuedOp.after,
+                base_entry_hash: queuedOp.entry.entry_hash,
+              },
+              { keepalive: true },
+            ).catch(() => {
+              // Best-effort keepalive flush during pagehide
+            });
+          } catch {
+            // Best-effort keepalive flush during pagehide
+          }
+        } else {
+          try {
+            void deleteCopyChange(
+              queuedOp.catalogId,
+              queuedOp.entryId,
+              queuedOp.locale,
+              queuedOp.form,
+              { keepalive: true },
+            ).catch(() => {
+              // Best-effort keepalive flush during pagehide
+            });
+          } catch {
+            // Best-effort keepalive flush during pagehide
+          }
+        }
       }
     }
   }, []);
@@ -589,15 +719,15 @@ export default function CopyProof({
       }
     };
     window.addEventListener('beforeunload', onBeforeUnload);
-    window.addEventListener('pagehide', flushPendingKeepalive);
+    window.addEventListener('pagehide', flushPagehideKeepalive);
     return () => {
       mountedRef.current = false;
       loadGenRef.current += 1;
       window.removeEventListener('beforeunload', onBeforeUnload);
-      window.removeEventListener('pagehide', flushPendingKeepalive);
-      flushPendingKeepalive();
+      window.removeEventListener('pagehide', flushPagehideKeepalive);
+      flushPendingQueuedKeepalive();
     };
-  }, [flushPendingKeepalive]);
+  }, [flushPagehideKeepalive, flushPendingQueuedKeepalive]);
 
   const drainAllQueues = useCallback(async () => {
     while (keyQueuesRef.current.size > 0) {
@@ -625,6 +755,16 @@ export default function CopyProof({
 
     const seq = (seqRef.current.get(key) ?? 0) + 1;
     seqRef.current.set(key, seq);
+    latestQueuedOpRef.current.set(key, {
+      kind: 'save',
+      seq,
+      catalogId: cid,
+      entry,
+      locale,
+      form,
+      before,
+      after,
+    });
 
     setDrafts(prev => {
       const cur = prev.get(key);
@@ -635,17 +775,28 @@ export default function CopyProof({
     });
 
     return enqueueKeyOp(key, async () => {
-      if (seqRef.current.get(key) !== seq) return true;
+      if (seqRef.current.get(key) !== seq) {
+        if (latestQueuedOpRef.current.get(key)?.seq === seq) {
+          latestQueuedOpRef.current.delete(key);
+        }
+        return true;
+      }
       serverDirtyKeysRef.current.add(key);
+      const ac = new AbortController();
+      inflightAbortRef.current.set(key, { controller: ac, seq, keepalive: false });
       try {
-        const res = await saveCopyChange(cid, {
-          entry_id: entry.id,
-          locale,
-          form: form || undefined,
-          before,
-          after,
-          base_entry_hash: entry.entry_hash,
-        });
+        const res = await saveCopyChange(
+          cid,
+          {
+            entry_id: entry.id,
+            locale,
+            form: form || undefined,
+            before,
+            after,
+            base_entry_hash: entry.entry_hash,
+          },
+          { signal: ac.signal },
+        );
         if (!mountedRef.current || catalogIdRef.current !== cid) return res.ok;
         if (seqRef.current.get(key) !== seq) return true;
         if (res.status === 409) {
@@ -699,6 +850,13 @@ export default function CopyProof({
         });
         setBanner({ kind: 'error', text: t('copy.err.save'), saveFailed: true });
         return false;
+      } finally {
+        if (inflightAbortRef.current.get(key)?.controller === ac) {
+          inflightAbortRef.current.delete(key);
+        }
+        if (latestQueuedOpRef.current.get(key)?.seq === seq) {
+          latestQueuedOpRef.current.delete(key);
+        }
       }
     });
   }, [enqueueKeyOp]);
@@ -722,6 +880,14 @@ export default function CopyProof({
 
     const seq = (seqRef.current.get(key) ?? 0) + 1;
     seqRef.current.set(key, seq);
+    latestQueuedOpRef.current.set(key, {
+      kind: 'delete',
+      seq,
+      catalogId: cid,
+      entryId,
+      locale,
+      form,
+    });
     const prevDraft = draftsRef.current.get(key) ?? fallbackDraft ?? null;
 
     setDrafts(prev => {
@@ -732,9 +898,16 @@ export default function CopyProof({
     });
 
     return enqueueKeyOp(key, async () => {
-      if (seqRef.current.get(key) !== seq) return true;
+      if (seqRef.current.get(key) !== seq) {
+        if (latestQueuedOpRef.current.get(key)?.seq === seq) {
+          latestQueuedOpRef.current.delete(key);
+        }
+        return true;
+      }
+      const ac = new AbortController();
+      inflightAbortRef.current.set(key, { controller: ac, seq, keepalive: false });
       try {
-        const res = await deleteCopyChange(cid, entryId, locale, form);
+        const res = await deleteCopyChange(cid, entryId, locale, form, { signal: ac.signal });
         if (!mountedRef.current || catalogIdRef.current !== cid) return res.ok;
         if (seqRef.current.get(key) !== seq) return true;
         if (!res.ok) {
@@ -767,6 +940,13 @@ export default function CopyProof({
         }
         setBanner({ kind: 'error', text: t('copy.err.save'), saveFailed: true });
         return false;
+      } finally {
+        if (inflightAbortRef.current.get(key)?.controller === ac) {
+          inflightAbortRef.current.delete(key);
+        }
+        if (latestQueuedOpRef.current.get(key)?.seq === seq) {
+          latestQueuedOpRef.current.delete(key);
+        }
       }
     });
   }, [enqueueKeyOp]);
@@ -803,6 +983,7 @@ export default function CopyProof({
     for (const key of keyQueuesRef.current.keys()) {
       seqRef.current.set(key, (seqRef.current.get(key) ?? 0) + 1);
     }
+    latestQueuedOpRef.current.clear();
     failedOpsRef.current.clear();
   }, [clearPendingTimers]);
 
@@ -817,8 +998,8 @@ export default function CopyProof({
       if (!hasPending && !hasFailed) return true;
       const ok = window.confirm(`${t('leave.title')}\n${t('leave.note')}`);
       if (ok) {
-        flushPendingKeepalive();
-        discardFailedEdits();
+        flushPendingQueuedKeepalive();
+        failedOpsRef.current.clear();
         return true;
       }
       if (timersRef.current.size > 0) {
@@ -828,7 +1009,7 @@ export default function CopyProof({
     };
     setConfirmLeave(canLeave);
     return () => setConfirmLeave(undefined);
-  }, [discardFailedEdits, flushAllSaves, flushPendingKeepalive]);
+  }, [flushAllSaves, flushPendingQueuedKeepalive]);
 
   const retryFailedSaves = useCallback(async (): Promise<boolean> => {
     const ops = [...failedOpsRef.current.values()];

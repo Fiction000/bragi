@@ -60,9 +60,11 @@ test('extractShotRect supports direct rect JSON and matching entry.screenshot fa
   assert.equal(extractShotRect(entryWithShot, null, 'shot_b'), null);
 });
 
-test('saveCopyChange and deleteCopyChange forward optional keepalive flag', async () => {
+test('saveCopyChange and deleteCopyChange forward optional keepalive and signal options', async () => {
   const calls = [];
   const origFetch = globalThis.fetch;
+  const acSave = new AbortController();
+  const acDelete = new AbortController();
   globalThis.fetch = async (url, init) => {
     calls.push({ url, init });
     return new Response('{}', { status: 200 });
@@ -71,9 +73,9 @@ test('saveCopyChange and deleteCopyChange forward optional keepalive flag', asyn
     await saveCopyChange(
       'cat/1',
       { entry_id: 'e1', locale: 'ja', form: 'plural:other', before: 'old', after: 'new', base_entry_hash: 'h1' },
-      { keepalive: true },
+      { keepalive: true, signal: acSave.signal },
     );
-    await deleteCopyChange('cat/1', 'e/1', 'ja', 'plural:other', { keepalive: true });
+    await deleteCopyChange('cat/1', 'e/1', 'ja', 'plural:other', { keepalive: true, signal: acDelete.signal });
     await saveCopyChange(
       'cat/1',
       { entry_id: 'e1', locale: 'ja', before: 'old', after: 'new', base_entry_hash: 'h1' },
@@ -86,8 +88,11 @@ test('saveCopyChange and deleteCopyChange forward optional keepalive flag', asyn
   assert.equal(calls[0].url, '/api/copy/catalogs/cat%2F1/changes');
   assert.equal(calls[0].init.method, 'PUT');
   assert.equal(calls[0].init.keepalive, true);
+  assert.equal(calls[0].init.signal, acSave.signal);
   assert.equal(calls[1].url, '/api/copy/catalogs/cat%2F1/changes/e%2F1?locale=ja&form=plural%3Aother');
   assert.equal(calls[1].init.method, 'DELETE');
   assert.equal(calls[1].init.keepalive, true);
+  assert.equal(calls[1].init.signal, acDelete.signal);
   assert.equal(calls[2].init.keepalive, undefined);
+  assert.equal(calls[2].init.signal, undefined);
 });

@@ -1715,3 +1715,336 @@ test('regression [Gate R3 #2]: pagehide flush starts keepalive PUT synchronously
     await app.close();
   }
 });
+
+test('regression [Gate R4 #1]: SPA leave preserves queued edit B behind delayed PUT A in A->B order', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  let releasePutA: (() => void) | null = null;
+  let releasePutC: (() => void) | null = null;
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    // Part 1: Committed (blurred) edit B queued behind delayed PUT A survives SPA leave in A -> B order
+    const events: string[] = [];
+    const putAGate = new Promise<void>(resolve => { releasePutA = resolve; });
+    let markPutAArrived!: () => void;
+    const putAArrived = new Promise<void>(resolve => { markPutAArrived = resolve; });
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON() as { after?: string };
+        if (body.after === '確定A') {
+          events.push('putA:start');
+          markPutAArrived();
+          await putAGate;
+          await route.continue();
+          events.push('putA:end');
+          return;
+        }
+        if (body.after === '確定B') {
+          events.push('putB:start');
+          await route.continue();
+          events.push('putB:end');
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '確定A';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await putAArrived;
+
+    // While PUT A is still held, edit same key to B and blur (enqueued behind A in keyQueuesRef)
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '確定B';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.blur();
+    });
+
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(events, 'PUT B must wait behind in-flight PUT A before SPA leave').toEqual(['putA:start']);
+
+    // Leave to another hash and accept window.confirm
+    let confirmCount1 = 0;
+    page.once('dialog', async d => {
+      confirmCount1 += 1;
+      await d.accept();
+    });
+    await page.evaluate(() => { window.location.hash = '#/settings'; });
+    await expect(page.getByTestId('copy-proof')).toHaveCount(0);
+    expect(confirmCount1, 'leaving while PUT A/B are queued must confirm').toBe(1);
+
+    // PUT B must still not jump ahead of held PUT A
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(events, 'PUT B must remain queued behind PUT A during SPA leave').toEqual(['putA:start']);
+
+    // Release PUT A -> PUT A completes, then queued PUT B MUST still run (not dropped by discardFailedEdits)
+    const putBDone = page.waitForResponse(
+      r => r.url().includes(`/api/copy/catalogs/${app.catalogId}/changes`)
+        && r.request().method() === 'PUT'
+        && r.status() === 200
+        && (r.request().postDataJSON() as { after?: string })?.after === '確定B',
+      { timeout: 3000 },
+    );
+    releasePutA?.();
+    await putBDone;
+
+    expect(events).toEqual(['putA:start', 'putA:end', 'putB:start', 'putB:end']);
+    const catAfter1 = await (await fetch(`${app.origin}/api/copy/catalogs/${app.catalogId}`)).json();
+    expect(catAfter1.changes.find((c: { after_value: string }) => c.after_value === '確定B')).toBeTruthy();
+
+    // Part 2: Debounced edit D while PUT C is in-flight also serializes C -> D with keepalive: true on SPA leave
+    await page.unroute('**/api/copy/catalogs/*/changes');
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    await page.evaluate(() => {
+      const calls: { after?: string; keepalive: boolean }[] = [];
+      (window as unknown as Record<string, unknown>).__r4SpaCalls = calls;
+      const origFetch = window.fetch.bind(window);
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        if (url.includes('/changes') && method === 'PUT') {
+          let after: string | undefined;
+          if (typeof init?.body === 'string') {
+            try { after = (JSON.parse(init.body) as { after?: string }).after; } catch { /* ignore */ }
+          }
+          calls.push({ after, keepalive: Boolean(init?.keepalive) });
+        }
+        return origFetch(input, init);
+      };
+    });
+
+    const events2: string[] = [];
+    const putCGate = new Promise<void>(resolve => { releasePutC = resolve; });
+    let markPutCArrived!: () => void;
+    const putCArrived = new Promise<void>(resolve => { markPutCArrived = resolve; });
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON() as { after?: string };
+        if (body.after === '確定C') {
+          events2.push('putC:start');
+          markPutCArrived();
+          await putCGate;
+          await route.continue();
+          events2.push('putC:end');
+          return;
+        }
+        if (body.after === 'デバウンスD') {
+          events2.push('putD:start');
+          await route.continue();
+          events2.push('putD:end');
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    const cancelEditable = page.getByRole('textbox', { name: 'Cancel', exact: true });
+    await cancelEditable.click();
+    await cancelEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '確定C';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await putCArrived;
+
+    // Debounced edit D (no Enter/blur) while PUT C is still in-flight
+    await cancelEditable.click();
+    await cancelEditable.evaluate((el: HTMLElement) => {
+      el.textContent = 'デバウンスD';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    let confirmCount2 = 0;
+    page.once('dialog', async d => {
+      confirmCount2 += 1;
+      await d.accept();
+    });
+    await page.evaluate(() => { window.location.hash = '#/settings'; });
+    await expect(page.getByTestId('copy-proof')).toHaveCount(0);
+    expect(confirmCount2).toBe(1);
+
+    // Debounced D must be queued behind C, NOT sent concurrently while C is held
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(events2, 'debounced D on SPA leave must wait behind in-flight C').toEqual(['putC:start']);
+
+    const putDDone = page.waitForResponse(
+      r => r.url().includes(`/api/copy/catalogs/${app.catalogId}/changes`)
+        && r.request().method() === 'PUT'
+        && r.status() === 200
+        && (r.request().postDataJSON() as { after?: string })?.after === 'デバウンスD',
+      { timeout: 3000 },
+    );
+    releasePutC?.();
+    await putDDone;
+
+    expect(events2).toEqual(['putC:start', 'putC:end', 'putD:start', 'putD:end']);
+    const spaCalls = await page.evaluate(() => (window as unknown as Record<string, unknown>).__r4SpaCalls as { after?: string; keepalive: boolean }[]);
+    expect(spaCalls.find(c => c.after === 'デバウンスD')?.keepalive, 'SPA-leave flushed debounced PUT must use keepalive: true').toBe(true);
+    const catAfter2 = await (await fetch(`${app.origin}/api/copy/catalogs/${app.catalogId}`)).json();
+    expect(catAfter2.changes.find((c: { after_value: string }) => c.after_value === 'デバウンスD')).toBeTruthy();
+  } finally {
+    releasePutA?.();
+    releasePutC?.();
+    await app.close();
+  }
+});
+
+test('regression [Gate R4 #2]: pagehide aborts in-flight PUT A before synchronously starting keepalive PUT B in the same tick', async ({ browser, page }) => {
+  const app = await startCopyFixture(browser);
+  let releasePutA: (() => void) | null = null;
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja#/copy/${app.catalogId}`);
+    await expect(page.getByTestId('copy-proof')).toBeVisible();
+
+    await page.evaluate(() => {
+      const calls: {
+        method: string;
+        keepalive: boolean;
+        after?: string;
+        phase: string;
+        hasSignal: boolean;
+        firstSignalAbortedAtCall: boolean | null;
+      }[] = [];
+      const signals: (AbortSignal | null)[] = [];
+      (window as unknown as Record<string, unknown>).__r4PagehideCalls = calls;
+      (window as unknown as Record<string, unknown>).__r4PagehideSignals = signals;
+      (window as unknown as Record<string, unknown>).__r4PagehidePhase = 'before';
+      const origFetch = window.fetch.bind(window);
+      window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+        if (url.includes('/changes') && method === 'PUT') {
+          let after: string | undefined;
+          if (typeof init?.body === 'string') {
+            try { after = (JSON.parse(init.body) as { after?: string }).after; } catch { /* ignore */ }
+          }
+          const sig = init?.signal ?? null;
+          calls.push({
+            method,
+            keepalive: Boolean(init?.keepalive),
+            after,
+            phase: String((window as unknown as Record<string, unknown>).__r4PagehidePhase),
+            hasSignal: sig !== null,
+            firstSignalAbortedAtCall: signals.length > 0 ? Boolean(signals[0]?.aborted) : null,
+          });
+          signals.push(sig);
+        }
+        return origFetch(input, init);
+      };
+    });
+
+    const putAGate = new Promise<void>(resolve => { releasePutA = resolve; });
+    let markPutAArrived!: () => void;
+    const putAArrived = new Promise<void>(resolve => { markPutAArrived = resolve; });
+
+    await page.route('**/api/copy/catalogs/*/changes', async route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON() as { after?: string };
+        if (body.after === '進行中PUT_A') {
+          markPutAArrived();
+          await putAGate;
+          await route.continue().catch(() => {});
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    // 1. Start delayed in-flight PUT A on Theme
+    const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '進行中PUT_A';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.keyboard.press('Enter');
+    await putAArrived;
+
+    // 2. While PUT A is still in-flight, type debounced edit B on the SAME key
+    await themeEditable.click();
+    await themeEditable.evaluate((el: HTMLElement) => {
+      el.textContent = '最新デバウンス_B';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    // 3. Fire pagehide -> PUT A MUST be aborted BEFORE keepalive PUT B starts synchronously in the same tick
+    const putAFailed = page.waitForEvent(
+      'requestfailed',
+      req => req.url().includes(`/api/copy/catalogs/${app.catalogId}/changes`) && req.method() === 'PUT',
+      { timeout: 3000 },
+    );
+    const putBDone = page.waitForResponse(
+      r => r.url().includes(`/api/copy/catalogs/${app.catalogId}/changes`)
+        && r.request().method() === 'PUT'
+        && r.status() === 200
+        && (r.request().postDataJSON() as { after?: string })?.after === '最新デバウンス_B',
+      { timeout: 5000 },
+    );
+
+    const syncReport = await page.evaluate(() => {
+      const calls = (window as unknown as Record<string, unknown>).__r4PagehideCalls as {
+        method: string;
+        keepalive: boolean;
+        after?: string;
+        phase: string;
+        hasSignal: boolean;
+        firstSignalAbortedAtCall: boolean | null;
+      }[];
+      const signals = (window as unknown as Record<string, unknown>).__r4PagehideSignals as (AbortSignal | null)[];
+      const beforeCount = calls.length;
+      const firstHasSignal = signals[0] !== null;
+      const firstAbortedBefore = Boolean(signals[0]?.aborted);
+      (window as unknown as Record<string, unknown>).__r4PagehidePhase = 'during-pagehide';
+      window.dispatchEvent(new Event('pagehide'));
+      (window as unknown as Record<string, unknown>).__r4PagehidePhase = 'after-pagehide';
+      const firstAbortedAfter = Boolean(signals[0]?.aborted);
+      return {
+        beforeCount,
+        afterSyncCount: calls.length,
+        firstHasSignal,
+        firstAbortedBefore,
+        firstAbortedAfter,
+        syncAdded: calls.slice(beforeCount),
+      };
+    });
+
+    expect(syncReport.firstHasSignal, 'in-flight PUT A must receive an AbortSignal').toBe(true);
+    expect(syncReport.firstAbortedBefore, 'PUT A signal must not be aborted before pagehide').toBe(false);
+    expect(syncReport.firstAbortedAfter, 'PUT A must be aborted synchronously during pagehide').toBe(true);
+    expect(syncReport.afterSyncCount, 'keepalive PUT B must start synchronously during pagehide tick').toBe(syncReport.beforeCount + 1);
+    expect(syncReport.syncAdded[0]).toMatchObject({
+      method: 'PUT',
+      keepalive: true,
+      after: '最新デバウンス_B',
+      phase: 'during-pagehide',
+      firstSignalAbortedAtCall: true,
+    });
+
+    const failedReq = await putAFailed;
+    expect(failedReq.failure()?.errorText).toContain('ERR_ABORTED');
+    await putBDone;
+
+    // Even if PUT A's route gate is released afterwards, stale PUT A was aborted and cannot overwrite B
+    releasePutA?.();
+    await page.evaluate(() => new Promise(r => setTimeout(r, 150)));
+    const catAfter = await (await fetch(`${app.origin}/api/copy/catalogs/${app.catalogId}`)).json();
+    expect(catAfter.changes.some((c: { after_value: string }) => c.after_value === '最新デバウンス_B')).toBe(true);
+    expect(catAfter.changes.some((c: { after_value: string }) => c.after_value === '進行中PUT_A')).toBe(false);
+  } finally {
+    releasePutA?.();
+    await app.close();
+  }
+});

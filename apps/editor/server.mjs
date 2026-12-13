@@ -1,7 +1,7 @@
 import { agents, channelList, changeChannel, lessons, lessonAgent } from './onboarding.mjs';
 import http from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, promises as fs, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, promises as fs, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1783,7 +1783,13 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   return server;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+function isDirectServerInvocation() {
+  if (!process.argv[1]) return false;
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return process.argv[1] === fileURLToPath(import.meta.url); }
+}
+
+if (isDirectServerInvocation()) {
   const args = process.argv.slice(2);
   const option = name => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
   const port = Number(option('--port') ?? PORT);

@@ -765,6 +765,11 @@ test('25c B1/F28: a one-queue view has no skipped heading level, and a bulk arch
   for (let i = 1; i < levels.length; i++) expect(levels[i] - levels[i - 1]).toBeLessThanOrEqual(1);
   await page.goto(`${origin}/#/all`);
   await expect(page.getByRole('main').locator('.q-section h2').first()).toBeVisible();
+  const allLevels = await page.getByRole('main').evaluate(main => [...main.querySelectorAll('h1, h2, h3, h4')].map(el => Number(el.tagName[1])));
+  expect(allLevels[0]).toBe(1);
+  for (let i = 1; i < allLevels.length; i++) expect(allLevels[i] - allLevels[i - 1]).toBeLessThanOrEqual(1);
+  expect(await page.getByRole('main').locator('.q-title').first().evaluate(el => el.tagName)).toBe('H4');
+  await page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '更新順' }).click();
   expect(await page.getByRole('main').locator('.q-title').first().evaluate(el => el.tagName)).toBe('H3');
 
   const side = page.getByRole('navigation', { name: 'ビューの切り替え' });

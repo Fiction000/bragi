@@ -1,5 +1,6 @@
 // How the drafts list narrows, orders and dates its rows. Pure, so a 500-file folder and a two-file sample read the same way.
 import { t, localeTag, getLang } from './i18n.ts';
+import { normalizeDraftCategory } from './draft-sections.ts';
 import type { QueueCounts, QueueId } from './routes.ts';
 
 export type SortKey = 'updated' | 'name';
@@ -8,7 +9,7 @@ export type StatusFilter = 'all' | 'writing' | 'finished';
 export type ListQuery = { text: string; folder: string | null; sort: SortKey; status: StatusFilter };
 export const EMPTY_QUERY: ListQuery = { text: '', folder: null, sort: 'updated', status: 'all' };
 
-export type Listed = { slug: string; title: string; stage: string; folder?: string; updatedAt?: string; edited?: boolean };
+export type Listed = { slug: string; title: string; stage: string; medium?: string | null; folder?: string; updatedAt?: string; edited?: boolean };
 
 export const PAGE = 40;
 
@@ -67,11 +68,16 @@ export const statusOf = (d: Listed): Exclude<StatusFilter, 'all'> => (d.stage ==
 
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 // What a search looks through, folded once per row. A read of the list brings new row objects, so a changed title is never stale.
-const haystacks = new WeakMap<Listed, string>();
+const haystacks = new WeakMap<Listed, { lang: string; text: string }>();
 const haystackOf = (d: Listed) => {
-  let hay = haystacks.get(d);
-  if (hay === undefined) haystacks.set(d, hay = fold(`${d.title}\n${d.folder ?? ''}\n${d.slug}`));
-  return hay;
+  const lang = getLang();
+  const cached = haystacks.get(d);
+  if (cached && cached.lang === lang) return cached.text;
+  // In CMS mode (`folder === undefined`), include raw medium and normalized category label so searching by project/channel works.
+  const mediumPart = d.folder === undefined && d.medium ? `\n${d.medium}\n${normalizeDraftCategory(d.medium).label}` : '';
+  const text = fold(`${d.title}\n${d.folder ?? ''}\n${d.slug}${mediumPart}`);
+  haystacks.set(d, { lang, text });
+  return text;
 };
 
 // The search is the same for every row it is matched against: fold it once.

@@ -439,7 +439,7 @@ test('a failing 「最新版で再レビュー」 inside the stale notice still 
     await startReview(page);
     await expect(card(page, 'f1')).toBeVisible();
     // The writer edits the section by hand: the whole review is out of date.
-    await page.locator('.ProseMirror > p').nth(2).click(); await page.keyboard.press('End'); await page.keyboard.type('。');
+    await page.locator('.ProseMirror > p').nth(2).click(); await page.keyboard.press('Meta+ArrowRight'); await page.keyboard.press('End'); await page.keyboard.type('。');
     await expect(page.getByText('節が更新されています')).toBeVisible();
     await page.route('**/api/reviews/start?*', route => route.fulfill({ status: 500, json: { error: '再レビューを始められませんでした（テスト）' } }));
     await page.getByRole('button', { name: '最新版で再レビュー' }).first().click();
@@ -465,7 +465,7 @@ test('a start that fails after the writer moved to another section shows no erro
     await expect(async () => { await page.locator('.ProseMirror > h1').hover(); await page.locator('.section-review-trigger').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
     await startSeen;
     dropFirst = true;
-    await page.locator('.ProseMirror > p').nth(2).click(); await page.keyboard.press('End'); await page.keyboard.type('。');
+    await page.locator('.ProseMirror > p').nth(2).click(); await page.keyboard.press('Meta+ArrowRight'); await page.keyboard.press('End'); await page.keyboard.type('。');
     await expect(page.locator('.ProseMirror > h2')).toBeVisible();
     await expect.poll(async () => (await app.draft()).state.markdown).toContain('こちらをじっと見ていました。。');
     await page.waitForTimeout(500);
@@ -530,7 +530,7 @@ test('a section lookup started while a skip is still in flight cannot overwrite 
       lookupHeld = true; const response = await route.fetch(); lookupRead(); await lookupGate; await route.fulfill({ response });
     });
     await card(page, 'f1').getByRole('button', { name: '見送る' }).click();
-    await page.locator('.ProseMirror > p').nth(2).click(); await page.keyboard.press('End'); await page.keyboard.type('。');
+    await page.locator('.ProseMirror > p').nth(2).click(); await page.keyboard.press('Meta+ArrowRight'); await page.keyboard.press('End'); await page.keyboard.type('。');
     await lookupSeen;
     releaseSkip();
     await expect(page.locator('[data-done-action="discarded"], [data-done-action="skipped"]').first()).toBeVisible();

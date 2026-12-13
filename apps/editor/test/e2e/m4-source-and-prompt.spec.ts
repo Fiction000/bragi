@@ -17,6 +17,14 @@ import { withSecondVersion } from './second-version.ts';
 const EVIDENCE = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results', 'm4-source-mode');
 const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
 
+async function toggleSource(page: Page) {
+  const direct = page.getByTestId('source-toggle');
+  if (await direct.isVisible()) { await direct.click(); return; }
+  await page.locator('.top .mobile-menu-trigger').click();
+  await page.getByTestId('source-toggle-menu').click();
+}
+
+
 const RICH_ARTICLE = [
   '---',
   '# Zenn の記事設定（そのまま残す）',
@@ -114,9 +122,9 @@ test.describe('M4 whole-article Source mode', () => {
     await expect(page.locator('.ProseMirror')).toBeVisible();
 
     // 2) Round-trip via header Source button.
-    await page.getByTestId('source-toggle').click();
+    await toggleSource(page);
     await expect(textarea).toBeVisible();
-    await page.getByTestId('source-toggle').click();
+    await toggleSource(page);
     await expect(textarea).toHaveCount(0);
 
     // 3) Round-trip via keyboard shortcut (Cmd/Ctrl+Shift+M).
@@ -140,7 +148,7 @@ test.describe('M4 whole-article Source mode', () => {
     await page.goto(editorUrl('post.md'));
     await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
 
-    await page.getByTestId('source-toggle').click();
+    await toggleSource(page);
     const textarea = page.getByTestId('source-textarea');
     await expect(textarea).toBeVisible();
 
@@ -194,7 +202,7 @@ test.describe('M4 whole-article Source mode', () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(editorUrl('post.md'));
-    await page.getByTestId('source-toggle').click();
+    await toggleSource(page);
     const textarea = page.getByTestId('source-textarea');
     await expect(textarea).toBeVisible();
 
@@ -244,7 +252,7 @@ test.describe('M4 whole-article Source mode', () => {
       return route.continue();
     });
 
-    await page.getByTestId('source-toggle').click();
+    await toggleSource(page);
     const textarea = page.getByTestId('source-textarea');
     const edited = RICH_ARTICLE
       .replace('title: "川沿いの帰り道"', 'title: "オフライン復旧テスト"')
@@ -294,7 +302,7 @@ test.describe('M4 whole-article Source mode', () => {
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
 
     // Switch to Source mode, replace the quoted sentence, and save directly in Source mode.
-    await page.getByTestId('source-toggle').click();
+    await toggleSource(page);
     const textarea = page.getByTestId('source-textarea');
     const putReqPromise = page.waitForRequest(r => r.url().includes('/api/drafts/text') && r.method() === 'PUT');
     const putResPromise = page.waitForResponse(r => r.url().includes('/api/drafts/text') && r.request().method() === 'PUT');
@@ -422,8 +430,8 @@ test.describe('M4 whole-article Source mode', () => {
       const card = await openFindingCard(page, url);
 
       // Click Source toggle twice rapidly while /frontmatter is held.
-      await page.getByTestId('source-toggle').click();
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
+      await toggleSource(page);
 
       // Start ReviewPanel apply (in-flight, held on applyGate).
       const applyPromise = page.waitForResponse(r => r.url().includes('/apply') && r.request().method() === 'POST');
@@ -472,18 +480,18 @@ test.describe('M4 whole-article Source mode', () => {
     ['a body-only edit', async (page: Page) => { await page.getByTestId('source-textarea').fill(NEW_TITLE.replace('夕方の道を歩く', '夜明けの道を歩く')); }, '夜明けの道を歩く'],
     ['typing and undoing it', async (page: Page) => { const box = page.getByTestId('source-textarea'); await box.fill(`${NEW_TITLE}x`); await box.fill(NEW_TITLE); }, '夕方の道を歩く'],
     ['Revert', async (page: Page) => { await page.getByTestId('source-textarea').fill(`${NEW_TITLE}x`); await page.locator('.source-revert').click(); await expect(page.getByTestId('source-textarea')).toHaveValue(NEW_TITLE); }, '夕方の道を歩く'],
-    ['leaving Source again', async (page: Page) => { await page.getByRole('button', { name: '本文に戻る' }).click(); await page.getByTestId('source-toggle').click(); }, '夕方の道を歩く'],
+    ['leaving Source again', async (page: Page) => { await page.getByRole('button', { name: '本文に戻る' }).click(); await toggleSource(page); }, '夕方の道を歩く'],
   ] as const) {
     test(`regression: front matter whose save failed survives ${name} in Source mode`, async ({ page }) => {
       await page.goto(editorUrl('post.md'));
       await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
       await failPuts(page);
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       await page.getByTestId('source-textarea').fill(NEW_TITLE);
       await page.keyboard.press(`${MOD}+KeyS`);
       await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'failed');
       await page.getByRole('button', { name: '本文に戻る' }).click();
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       await expect(page.getByTestId('source-textarea')).toHaveValue(NEW_TITLE);
 
       await act(page);
@@ -503,7 +511,7 @@ test.describe('M4 whole-article Source mode', () => {
       await withSecondVersion(page);
       await page.goto(editorUrl('post.md'));
       await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       expect(await leaveIsGuarded(page)).toBe(false);
       await type(page);
       await expect.poll(() => leaveIsGuarded(page)).toBe(true);
@@ -521,7 +529,7 @@ test.describe('M4 whole-article Source mode', () => {
     await page.goto(editorUrl('post.md'));
     await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
     const puts = await holdPuts(page);
-    await page.getByTestId('source-toggle').click();
+    await toggleSource(page);
     await page.getByTestId('source-textarea').fill(NEW_TITLE);
     await page.keyboard.press(`${MOD}+KeyS`);
     await expect.poll(() => puts.count).toBe(1);
@@ -539,7 +547,7 @@ test.describe('M4 whole-article Source mode', () => {
       const applies: string[] = [];
       page.on('request', r => { if (r.url().endsWith('/apply')) applies.push(r.url()); });
       const card = await openFindingCard(page, url);
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       await page.getByTestId('source-textarea').fill(BROKEN);
       // The card is drawn inside the hidden editor; press its button directly to exercise the apply path itself.
       await expect(card).toBeHidden();
@@ -556,7 +564,7 @@ test.describe('M4 whole-article Source mode', () => {
       const gate = new Promise<void>(resolve => { release = resolve; });
       await page.route('**/api/reviews/*/apply', async route => { await gate; await route.continue(); });
       const card = await openFindingCard(page, url);
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       await card.locator('button', { hasText: /^採る$/ }).evaluate((el: HTMLButtonElement) => el.click());
       await expect(page.getByTestId('source-textarea')).not.toBeEditable();
       release();
@@ -570,7 +578,7 @@ test.describe('M4 whole-article Source mode', () => {
       await page.goto(editorUrl('post.md'));
       await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
       const puts = await holdPuts(page);
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       await page.getByTestId('source-textarea').fill(NEW_TITLE);
       await page.getByRole('button', { name: '本文に戻る' }).click();
       await expect.poll(() => puts.count).toBe(1);
@@ -593,7 +601,7 @@ test.describe('M4 whole-article Source mode', () => {
     const puts = await holdPuts(page);
     const finishes: string[] = [];
     page.on('request', r => { if (r.url().endsWith('/finish')) finishes.push(r.url()); });
-    await page.getByTestId('source-toggle').click();
+    await toggleSource(page);
     await page.getByTestId('source-textarea').fill(NEW_TITLE);
     await page.keyboard.press(`${MOD}+KeyS`);
     await expect.poll(() => puts.count).toBe(1);
@@ -611,7 +619,7 @@ test.describe('M4 whole-article Source mode', () => {
     await page.goto(editorUrl('post.md'));
     await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
     await failPuts(page);
-    await page.getByTestId('source-toggle').click();
+    await toggleSource(page);
     await page.getByTestId('source-textarea').fill(NEW_TITLE.replace('夕方の道を歩く', '控えに残った道を歩く'));
     await page.keyboard.press(`${MOD}+KeyS`);
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'failed');
@@ -645,17 +653,19 @@ test.describe('M4 whole-article Source mode', () => {
     await expect.poll(() => reads.count).toBeGreaterThan(0);
 
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
-    await expect(page.getByTestId('source-toggle')).toBeDisabled();
     await expect(page.locator('.finish-primary')).toBeDisabled();
     await page.locator('.mobile-menu-trigger').click();
+    await expect(page.getByTestId('source-toggle-menu')).toBeDisabled();
     await expect(page.getByRole('menuitem', { name: /Markdown 原文で見る/ })).toBeDisabled();
     await page.keyboard.press('Escape');
     await page.keyboard.press(`${MOD}+Shift+KeyM`);
     reads.release();
     await expectRestored(page);
     await expect(page.getByTestId('source-textarea')).toHaveCount(0);
-    await expect(page.getByTestId('source-toggle')).toBeEnabled();
     await expect(page.locator('.finish-primary')).toBeEnabled();
+    await page.locator('.mobile-menu-trigger').click();
+    await expect(page.getByTestId('source-toggle-menu')).toBeEnabled();
+    await page.keyboard.press('Escape');
   });
 
   test('regression: a reload that fails during a backup restore leaves the restore to finish', async ({ page }) => {
@@ -681,12 +691,12 @@ test.describe('M4 whole-article Source mode', () => {
       await page.route('**/api/drafts/text/frontmatter*', fail);
       await page.goto(editorUrl('post.md'));
       await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       await expect(page.getByRole('alert').filter({ hasText: 'フロントマターを読み込めない' })).toBeVisible();
       await expect(page.getByTestId('source-textarea')).toHaveCount(0);
 
       await page.unroute('**/api/drafts/text/frontmatter*');
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       await expect(page.getByTestId('source-textarea')).toHaveValue(RICH_ARTICLE);
       await expect(page.getByRole('alert').filter({ hasText: 'フロントマターを読み込めない' })).toHaveCount(0);
     });
@@ -723,7 +733,7 @@ test.describe('M4 whole-article Source mode', () => {
     test(`regression: ${name} right after an IME conversion ends still saves it`, async ({ page }) => {
       await page.goto(editorUrl('post.md'));
       await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       await expect(page.getByTestId('source-textarea')).toBeVisible();
       await composeThenPress(page, NEW_TITLE, selector);
       if (selector === '.finish-primary') await page.getByRole('button', { name: '確定して直し終える' }).click();
@@ -755,7 +765,6 @@ test.describe('M4 whole-article Source mode', () => {
     await page.locator('.finish-primary').click();
     await page.getByRole('button', { name: '確定して直し終える' }).click();
     await asked;
-    await expect(page.getByTestId('source-toggle')).toBeDisabled();
     await page.keyboard.press(`${MOD}+Shift+KeyM`);
     await page.locator('.mobile-menu-trigger').click();
     await expect(page.getByRole('menuitem', { name: /Markdown 原文で見る/ })).toBeDisabled();
@@ -781,7 +790,7 @@ test.describe('M4 whole-article Source mode', () => {
       await page.screenshot({ path: path.join(EVIDENCE, `editor-${tag}.png`) });
 
       if (viewport.width > 760) {
-        await page.getByTestId('source-toggle').click();
+        await toggleSource(page);
       } else {
         await page.locator('.mobile-menu-trigger').click();
         await page.getByRole('menuitem', { name: /Markdown 原文で見る/ }).click();
@@ -824,7 +833,7 @@ test.describe('M4 Source mode across two articles of one run', () => {
       await page.goto(origin);
       await expect(page.locator('.ProseMirror')).toContainText('一つ目の本文');
       await page.route('**/api/drafts/first', route => (route.request().method() === 'PUT' ? route.abort('internetdisconnected') : route.continue()));
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       await page.getByTestId('source-textarea').fill(article('一つ目の控え'));
       await page.keyboard.press(`${MOD}+KeyS`);
       await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'failed');
@@ -854,7 +863,7 @@ test.describe('M4 Source mode across two articles of one run', () => {
       await page.waitForTimeout(200);
       await page.evaluate(() => (window as any).releaseFront());
       await page.waitForTimeout(300);
-      await page.getByTestId('source-toggle').click();
+      await toggleSource(page);
       await expect(page.getByTestId('source-textarea')).toHaveValue(article('二つ目'));
     });
   }

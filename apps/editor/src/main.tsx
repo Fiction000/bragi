@@ -210,7 +210,7 @@ function Root() {
   queueOpen.current = view === 'proposals';
   const refreshCounts = useCallback(() => setCountTick(t => t + 1), []);
   useEffect(() => {
-    if (editorRoute) return;
+    if (editorRoute || !dashboard) return;
     let live = true;
     fetch('/api/copy/catalogs')
       .then(r => (r.ok ? r.json() : r.text().then(() => null)))
@@ -219,7 +219,7 @@ function Root() {
       })
       .catch(() => {});
     return () => { live = false; };
-  }, [editorRoute, countTick, page]);
+  }, [editorRoute, dashboard, countTick, page]);
   useEffect(() => {
     if (!copyRoute || !copyParsed || copyParsed.catalogId || copyCatalogs.length === 0) return;
     const nextHash = copyHashOf(copyCatalogs[0].catalog_id);
@@ -311,6 +311,14 @@ function Root() {
     if (!confirmLeave || confirmLeave(leave, hash)) leave();
   }, []);
   const findAll = useCallback(() => go(hashOf('all')), [go]);
+  const [searchTick, setSearchTick] = useState(0);
+  const triggerSearch = useCallback(() => {
+    const visibleSearch = [...document.querySelectorAll<HTMLInputElement>('[role="search"] input')].find(input => input.getClientRects().length > 0);
+    if (visibleSearch) { visibleSearch.focus(); visibleSearch.select(); return; }
+    if (isListView(here.current.view)) { setSearchTick(n => n + 1); return; }
+    go(hashOf('all'));
+    setSearchTick(n => n + 1);
+  }, [go]);
   // New draft opens the new-draft dialog over the list, so from another view it first goes to the writing view.
   // The list says whether it can take a new draft now (read, and not busy); until then the button is off.
   const [creating, setCreating] = useState(false);
@@ -343,7 +351,7 @@ function Root() {
   const list = isListView(view) ? view : null;
   const other = !editorRoute && !copyRoute && dashboard;
   const content = <>
-    {dashboard && dashboardOpened && <div className="shell-list" style={list && !editorRoute && !copyRoute ? undefined : { display: 'none' }}><Dashboard key={refresh} view={list} editor={editorRoute || copyRoute} onOpen={navigateWith} onSummary={onSummary} onFindAll={findAll} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} creating={creating} onCreateClose={createClosed} onCreatable={setCanCreate} /></div>}
+    {dashboard && dashboardOpened && <div className="shell-list" style={list && !editorRoute && !copyRoute ? undefined : { display: 'none' }}><Dashboard key={refresh} view={list} editor={editorRoute || copyRoute} onOpen={navigateWith} onSummary={onSummary} onFindAll={findAll} searchTick={searchTick} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} creating={creating} onCreateClose={createClosed} onCreatable={setCanCreate} /></div>}
     {other && view === 'proposals' && <CandidateQueue onPending={onPending} onWritten={refreshCounts} onLedger={() => go(hashOf('ledger'))} />}
     {/* #/ledger/examples is the same view opened on its examples; switching there only rewrites the address. */}
     {other && (view === 'ledger' || view === 'examples') && <Ledger onChanged={refreshCounts} view={view === 'examples' ? 'examples' : 'rules'} onView={v => { const hash = hashOf(v === 'examples' ? 'examples' : 'ledger'); history.replaceState(history.state, '', hash); shownHash.current = hash; setPage(hash); }} />}
@@ -351,7 +359,7 @@ function Root() {
     {other && view === 'settings' && <Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onRelocate={canRescope ? () => setRelocating(true) : undefined} onLang={() => setLangTick(n => n + 1)} />}
   </>;
   return <>
-    {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} copyCatalogs={copyCatalogs} go={go} onNew={newDraft} onHelp={help.show} canNew={canCreate} switchable={canRescope} hidden={editorRoute || copyRoute}>{content}</Shell> : content}
+    {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} copyCatalogs={copyCatalogs} go={go} onNew={newDraft} onHelp={help.show} onSearch={triggerSearch} canNew={canCreate} switchable={canRescope} hidden={editorRoute || copyRoute}>{content}</Shell> : content}
     {proof}
     {editorRoute && <App key={pathname} onBack={backToList} backLabel={showShell ? viewLabel(backView, drafts) : undefined} backHref={`/${hashOf(backView)}`} onOpen={navigateWith} onLedger={ledgerOn ? () => go('#/ledger') : undefined} onExamples={ledgerOn ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} onHelp={help.show} />}
     {help.dialog}

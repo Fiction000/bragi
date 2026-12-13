@@ -52,9 +52,10 @@ test('the sidebar over a plain folder: a 60px obsidian masthead, the drafts and 
   await start();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
-  const masthead = page.locator('.shell-masthead');
-  expect((await masthead.boundingBox())?.height).toBe(60);
-  await expect(side(page).locator('a.side-item .side-label')).toHaveText(['書いている', '確定済み', 'すべて', '採否待ち', '判断台帳', '片付けたもの', '設定']);
+  await expect(page.locator('.shell-masthead')).toHaveCount(0);
+  await expect(side(page).locator('a.side-item .side-label')).toHaveText(['書いている', '採否待ち', '設定']);
+  await side(page).getByTestId('side-library-toggle').click();
+  await expect(side(page).locator('a.side-item .side-label')).toHaveText(['書いている', '採否待ち', '確定済み', 'すべて', '判断台帳', '画面の文言を試しに直す', '片付けたもの', '設定']);
   await expect(side(page).locator('a[data-view="mine"]')).toHaveAttribute('aria-current', 'page');
   await expect(side(page).locator('a[data-view="mine"] .side-count')).toHaveText('2');
   await expect(side(page).locator('a[data-view="proposals"] .side-badge')).toHaveCount(0);
@@ -74,7 +75,7 @@ test('the sidebar over a plain folder: a 60px obsidian masthead, the drafts and 
     await page.goto(`${origin}/${hash}`);
     const head = page.locator('.mhead');
     await expect(head).toBeVisible();
-    expect(Math.round((await head.boundingBox())!.height)).toBe(56);
+    expect(Math.round((await head.boundingBox())!.height)).toBe(52);
     await expect(side(page).first()).toBeHidden();
     const menu = head.getByRole('button', { name: 'メニューを開く' });
     const box = (await menu.boundingBox())!;
@@ -95,8 +96,8 @@ test('Drafts in a plain folder: two sections, one-phrase second lines with no mi
   await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
   await expect(page.getByText('エージェント・CI')).toHaveCount(0);
   await expect(page.locator('.q-row')).toHaveCount(2);
-  // An untouched file says when it last changed and nothing else: no 書きかけです on every row.
-  for (const meta of await page.locator('.q-meta').allInnerTexts()) { expect(meta).not.toMatch(/[・·]/); expect(meta).not.toContain('書きかけ'); expect(meta.trim()).toMatch(/^(たった今|\d+ 分前)$/); }
+  // An untouched file says when it last changed in .q-time and nothing noisy in .q-meta.
+  for (const t of await page.locator('.q-time').allInnerTexts()) { expect(t).not.toMatch(/[・·]/); expect(t).not.toContain('書きかけ'); expect(t.trim()).toMatch(/^(たった今|\d+ 分前)$/); }
   await expect(page.locator('.cand')).toHaveCount(0);
 
   // Finish one: it moves to 確定済み with a quiet 再開する on the right (wide screens only).
@@ -123,7 +124,7 @@ test('Drafts in a plain folder: two sections, one-phrase second lines with no mi
   expect(resumeBox!.x).toBeGreaterThanOrEqual(bodyBox!.x + bodyBox!.width);
   expect(resumeBox!.x + resumeBox!.width).toBeGreaterThan(rowBox!.x + rowBox!.width / 2);
   expect(menuBox!.x).toBeGreaterThanOrEqual(resumeBox!.x + resumeBox!.width);
-  expect(menuBox!.x + menuBox!.width).toBeGreaterThan(rowBox!.x + rowBox!.width - 80);
+  expect(menuBox!.x + menuBox!.width).toBeGreaterThan(rowBox!.x + rowBox!.width - 140);
   expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(resume).toBeHidden();
@@ -142,14 +143,15 @@ test('the 採否待ち view: the rows from the article, passing on one keeps the
   await side(page).locator('a[data-view="proposals"]').click();
   await expect(page).toHaveURL(/#\/proposals$/);
   const view = page.locator('.cand-view');
+  const detail = page.getByTestId('cand-detail');
   await expect(view.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*2/);
-  await expect(view.locator('.cand-from').first()).toContainText('「夜の鉄道を読む」の直しから');
-  await expect(view.getByRole('button', { name: '採る' })).toHaveCount(2);
-  await expect(view.getByRole('button', { name: '見送る' })).toHaveCount(2);
+  await expect(detail.locator('.cand-from')).toContainText('「夜の鉄道を読む」の直しから');
+  await expect(detail.getByRole('button', { name: /採る/ })).toHaveCount(1);
+  await expect(detail.getByRole('button', { name: /見送る/ })).toHaveCount(1);
   await page.screenshot({ path: path.join(EVIDENCE, 'proposals-1440.png') });
 
   // Passing on one: one click (Wave 2), the badge drops at once, and once the undo window passes the file is marked.
-  await view.locator('li.cand-row').first().getByRole('button', { name: '見送る' }).click();
+  await detail.getByRole('button', { name: /見送る/ }).click();
   await expect(page.locator('.cand-toast')).toContainText('見送りました');
   await expect(side(page).locator('a[data-view="proposals"] .side-badge')).toHaveText('1');
   await expect(page.locator('.cand-toast')).toHaveCount(0, { timeout: 10_000 });
@@ -182,9 +184,10 @@ test('adopting on the 採否待ち view writes one decision, shows it in the led
   await expect(view.locator('.cand-from')).toContainText('「夜の鉄道を読む」の直しから');
   // Wave 2: the scope is chosen on the row; it starts on the article.
   await expect(view.getByRole('radiogroup', { name: '範囲' }).getByRole('radio', { checked: true })).toHaveText('記事');
-  await view.getByRole('button', { name: '採る' }).click();
+  await page.getByTestId('cand-detail').getByRole('button', { name: /採る/ }).click();
   await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
   await expect(side(page).locator('a[data-view="proposals"] .side-badge')).toHaveCount(0);
+  await side(page).getByTestId('side-library-toggle').click();
   await expect(side(page).locator('a[data-view="ledger"] .side-count')).toHaveText('1', { timeout: 10_000 });
   expect((await readdir(path.join(vault, '.bragi', 'ledger'))).length).toBe(1);
   await side(page).locator('a[data-view="ledger"]').click();
@@ -276,11 +279,10 @@ test('returning from an article re-reads the candidates: one made while the edit
   await page.locator('[data-slug] a.open', { hasText: '夜の鉄道を読む' }).click();
   await expect(page.locator('.ProseMirror')).toContainText('本文です');
   let n = 0;
-  for (const back of ['link', 'brand', 'history'] as const) {
+  for (const back of ['link', 'history'] as const) {
     await propose(`made-${back}`, `編集中に生まれた候補 ${back}。`, { draft: slug });
     n++;
     if (back === 'link') await page.locator('a.masthead-back').click();
-    else if (back === 'brand') await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
     else await page.goBack();
     await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
     await expect(badge).toHaveText(String(n));

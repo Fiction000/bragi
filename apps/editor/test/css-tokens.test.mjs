@@ -62,6 +62,7 @@ test('tokens.css exists and defines semantic color, type, space, radius, and foc
     '--ink-muted',
     '--ink-inverse',
     '--border',
+    '--hair',
     '--border-strong',
     '--accent',
     '--accent-hover',
@@ -92,7 +93,7 @@ test('tokens.css carries the Brand Book 5 palette exactly', () => {
   const css = stripComments(readCss(TOKENS_FILE));
   const expected = {
     '--paper': '#F6F3EC', '--surface': '#FBF9F4', '--sunken': '#EEE9DE', '--hold': '#F1EAD8', '--selection': '#E7DDC8',
-    '--border': '#D9D3C7', '--rule': '#BFB8AB', '--ink-strong': '#1C1916', '--ink': '#2B2723', '--ink-muted': '#655F55',
+    '--border': '#D9D3C7', '--hair': '#E4DED2', '--rule': '#BFB8AB', '--ink-strong': '#1C1916', '--ink': '#2B2723', '--ink-muted': '#655F55',
     '--ink-inverse': '#F6F3EC', '--border-strong': '#1C1916', '--accent': '#1C1916', '--accent-hover': '#3A352F',
     '--accent-soft': '#E7DDC8', '--accent-wash': '#F2EAD9', '--accent-text': '#7A5A24', '--accent-mark': '#8B672D',
     '--danger': '#9A2E22', '--on-accent-muted': '#D2CBBF', '--accent-border': '#3A352F',
@@ -139,26 +140,26 @@ test('every var() in the stylesheets and components refers to a defined token', 
   assert.deepEqual([...new Set(undefinedTokens)], [], `undefined tokens:\n${undefinedTokens.join('\n')}`);
 });
 
-test('the shell is an obsidian masthead with a paper-on-obsidian primary and macOS-only drag regions', () => {
+test('the shell uses a paper bar with --hair divider, an obsidian primary CTA on paper, and macOS-only drag regions', () => {
   const css = stripComments(readCss('shell.css'));
-  assert.match(css, /\.shell-masthead,\s*\.mhead,\s*\.top\s*\{[^}]*height:\s*60px[^}]*border-bottom:\s*1px solid var\(--masthead-rule\)[^}]*background:\s*var\(--masthead\)[^}]*color:\s*var\(--on-masthead\)/);
-  assert.match(css, /\.top \.finish-primary\s*\{[^}]*background:\s*var\(--ink-inverse\)[^}]*color:\s*var\(--masthead\)/);
-  assert.match(css, /html\[data-desktop-platform="darwin"\] \.shell-masthead,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*padding-left:\s*max\(var\(--frame-pad\),\s*84px\)/);
+  assert.match(css, /\.mhead,\s*\.top\s*\{[^}]*height:\s*52px[^}]*border-bottom:\s*1px solid var\(--hair\)[^}]*background:\s*var\(--paper\)[^}]*color:\s*var\(--ink\)/);
+  assert.match(css, /\.top \.finish-primary\s*\{[^}]*background:\s*var\(--accent\)[^}]*color:\s*var\(--ink-inverse\)/);
+  assert.match(css, /html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*padding-left:\s*max\(20px,\s*84px\)/);
   // Only the macOS hidden title bar needs a drag region; Windows and Linux keep their own frame.
-  assert.match(css, /html\[data-desktop-platform="darwin"\] \.shell-masthead,\s*html\[data-desktop-platform="darwin"\] \.mhead,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*-webkit-app-region:\s*drag/);
-  assert.doesNotMatch(css, /html\[data-desktop-platform\]\s+\.(?:shell-masthead|mhead|top)\s*\{[^}]*-webkit-app-region:\s*drag/);
+  assert.match(css, /html\[data-desktop-platform="darwin"\] \.side-brand,\s*html\[data-desktop-platform="darwin"\] \.mhead,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*-webkit-app-region:\s*drag/);
+  assert.doesNotMatch(css, /html\[data-desktop-platform\]\s+\.(?:side-brand|mhead|top)\s*\{[^}]*-webkit-app-region:\s*drag/);
   // Floating layers mounted inside the drag region must opt out, or scrolling them would drag the window.
   const noDrag = [...css.matchAll(/([^{}]+)\{[^{}]*-webkit-app-region:\s*no-drag/g)].map(m => m[1]).join(',');
   for (const overlay of ['.mobile-editor-menu', '.judgments-pop', '.diff-legend-popover', '.save-notice', '[role="menu"]', '[role="dialog"]']) {
     assert.ok(noDrag.includes(overlay), `${overlay} inside .top must be no-drag`);
   }
-  assert.match(css, /\.top \.diff-legend-trigger:focus-visible,\s*\.top \.judgments-chip:focus-visible\s*\{[^}]*outline-offset:\s*var\(--focus-offset\)/);
+  assert.match(css, /\.top \.inspector-toggle:focus-visible\s*\{[^}]*outline-offset:\s*var\(--focus-offset\)/);
   assert.match(css, /-webkit-app-region:\s*no-drag/);
 });
 
 const DARK = {
   '--masthead': '#110F0D', '--masthead-rule': '#4A433A', '--on-masthead': '#ECE7DE', '--paper': '#1B1815', '--surface': '#24201C', '--sunken': '#161311',
-  '--hold': '#2C261B', '--selection': '#4A3D26', '--accent-soft': '#3A3222', '--accent-wash': '#2A2419', '--border': '#37312A', '--rule': '#4F473E',
+  '--hold': '#2C261B', '--selection': '#4A3D26', '--accent-soft': '#3A3222', '--accent-wash': '#2A2419', '--border': '#37312A', '--hair': '#2E2924', '--rule': '#4F473E',
   '--border-strong': '#DBD5CA', '--accent-border': '#3A342D', '--ink-strong': '#ECE7DE', '--ink': '#DBD5CA', '--ink-muted': '#C0B9AC', '--ink-inverse': '#161311',
   '--on-accent-muted': '#C0B9AC', '--accent': '#ECE7DE', '--accent-hover': '#D6CFC3', '--accent-text': '#E0BC72', '--accent-mark': '#D4AD63', '--danger': '#F5A596',
 };
@@ -188,7 +189,7 @@ test('dark tokens: the OS media query and data-theme="dark" declare the same nam
   assert.match(mediaBlock, /:root:not\(\[data-theme="light"\]\)\s*\{/);
   const fromMedia = parseDecls(declarationsAfter(mediaBlock, ':root:not([data-theme="light"])'));
   const fromAttr = parseDecls(declarationsAfter(css, ':root[data-theme="dark"]'));
-  assert.equal(fromMedia.size, 28, 'Brand Book 9: 28 tokens, plus color-scheme, is its 29 declarations');
+  assert.equal(fromMedia.size, 29, 'Brand Book 9 + --hair: 29 tokens, plus color-scheme, is its 30 declarations');
   assert.deepEqual([...fromAttr.entries()].sort(), [...fromMedia.entries()].sort());
   for (const [name, hex] of Object.entries(DARK)) assert.equal(fromAttr.get(name)?.toUpperCase(), hex, name);
   assert.equal(fromAttr.get('--scrim'), 'rgba(0, 0, 0, 0.56)');
@@ -276,9 +277,6 @@ test('dark-surface controls use --focus-ring-inverse on :focus-visible', () => {
     ['toolbar.css', '.writer-selection-tools button:focus-visible'],
     ['toolbar.css', '.writer-selection-tools select:focus-visible'],
     ['toolbar.css', '.writer-image-status button:focus-visible'],
-    ['shell.css', '.mhead a:focus-visible'],
-    ['shell.css', '.mhead button:focus-visible'],
-    ['shell.css', '.top .finish-primary:focus-visible'],
   ];
   const missing = [];
   for (const [file, target] of expected) {

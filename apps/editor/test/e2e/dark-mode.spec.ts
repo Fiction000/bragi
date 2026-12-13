@@ -81,16 +81,16 @@ test.describe('appearance (外観)', () => {
     await page.goto(`${app.origin}/#/settings`);
     await expect(page.locator('main.settings')).toBeVisible();
     expect(await token(page, '--paper')).toBe(DARK.paper);
-    expect(await bg(page, '.shell-masthead')).toBe(rgb(DARK.masthead));
+    expect(await bg(page, '.side')).toBe(rgb('#161311'));
     await group(page).getByRole('radio', { name: 'ライト' }).click();
     expect(await theme(page)).toBe('light');
     expect(await token(page, '--paper')).toBe(LIGHT.paper);
-    expect(await bg(page, '.shell-masthead')).toBe(rgb(LIGHT.masthead));
+    expect(await bg(page, '.side')).toBe(rgb('#eee9de'));
     await page.emulateMedia({ colorScheme: 'light' });
     await group(page).getByRole('radio', { name: 'ダーク' }).click();
     expect(await theme(page)).toBe('dark');
     expect(await token(page, '--paper')).toBe(DARK.paper);
-    expect(await bg(page, '.shell-masthead')).toBe(rgb(DARK.masthead));
+    expect(await bg(page, '.side')).toBe(rgb('#161311'));
     await group(page).getByRole('radio', { name: 'システム' }).click();
     expect(await theme(page)).toBeNull();
     expect(await token(page, '--paper')).toBe(LIGHT.paper);
@@ -135,14 +135,13 @@ test.describe('appearance (外観)', () => {
       await noOverflow(page, `settings ${scheme}`);
       if (scheme === 'dark') await group(page).getByRole('radio', { name: 'ダーク' }).click();
       else await group(page).getByRole('radio', { name: 'ライト' }).click();
-      // The computed colours, not just the tokens: the sheet, the obsidian masthead and the ink on the sheet.
-      const expected = scheme === 'dark' ? { paper: DARK.paper, masthead: DARK.masthead, ink: '#ece7de', text: '#dbd5ca', border: '#37312a' } : { paper: LIGHT.paper, masthead: LIGHT.masthead, ink: '#1c1916', text: '#2b2723', border: '#d9d3c7' };
+      const expected = scheme === 'dark' ? { paper: DARK.paper, sunken: '#161311', ink: '#ece7de', border: '#37312a' } : { paper: LIGHT.paper, sunken: '#eee9de', ink: '#1c1916', border: '#d9d3c7' };
       expect(await token(page, '--paper')).toBe(expected.paper);
       expect(await token(page, '--ink-strong')).toBe(expected.ink);
       expect(await bg(page, 'body')).toBe(rgb(expected.paper));
-      expect(await bg(page, '.shell-masthead')).toBe(rgb(expected.masthead));
-      const colours = await page.evaluate(() => { const heading = document.querySelector('main.settings h1, main.settings h2')!; const row = document.querySelector('.settings-row')!; return { text: getComputedStyle(heading).color, rule: getComputedStyle(row).borderBottomColor }; });
-      expect(colours.text).toBe(rgb(expected.text));
+      expect(await bg(page, '.side')).toBe(rgb(expected.sunken));
+      const colours = await page.evaluate(() => { const heading = document.querySelector('main.settings h1, main.settings h2')!; const card = document.querySelector('.settings-body')!; return { text: getComputedStyle(heading).color, rule: getComputedStyle(card).borderBottomColor }; });
+      expect(colours.text).toBe(rgb(expected.ink));
       expect(colours.rule).toBe(rgb(expected.border));
       expect(colours.text).not.toBe(await bg(page, 'body'));
       await shot(page, `settings-${scheme}-1440`);
@@ -220,31 +219,31 @@ test.describe('drafts and Judgments in both themes', () => {
   test.beforeEach(async () => { app = await startList(); });
   test.afterEach(async () => { await app.close(); });
 
-  test('1440: the 採否待ち view is flat with the three strings, and the masthead stays obsidian in both themes', async ({ page }) => {
+  test('1440: the 採否待ち master-detail view renders flat with focus pane in both themes', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(`${app.origin}/#/proposals`);
       const view = page.locator('.cand-view');
       await expect(view.locator('li.cand-row').first()).toBeVisible();
-      await expect(view.locator('.cand-title .three-strings')).toBeVisible();
+      await expect(view.getByTestId('cand-detail')).toBeVisible();
       const style = await view.locator('li.cand-row').first().evaluate(el => getComputedStyle(el).boxShadow);
       expect(style).toBe('none');
-      expect(await bg(page, '.shell-masthead')).toBe(rgb(scheme === 'dark' ? DARK.masthead : LIGHT.masthead));
-      await expect(view.getByText(/台帳に入るのは、あなたが採ったものだけです/)).toBeVisible();
+      expect(await bg(page, '.side')).toBe(rgb(scheme === 'dark' ? '#161311' : '#eee9de'));
+      await expect(view.getByText(/採ると判断台帳に入り/)).toBeVisible();
       await noOverflow(page, `proposals ${scheme}`);
       await shot(page, `proposals-${scheme}-1440`);
     }
   });
 
-  test('390: the header names what waits, and the link reads on the obsidian bar', async ({ page }) => {
+  test('390: the paper header names what waits, and the pending link reads clearly', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(app.origin);
       const link = page.locator('.mhead-pending');
       await expect(link).toBeVisible();
-      expect(await bg(page, '.mhead')).toBe(rgb(scheme === 'dark' ? DARK.masthead : LIGHT.masthead));
+      expect(await bg(page, '.mhead')).toBe(rgb(scheme === 'dark' ? DARK.paper : LIGHT.paper));
       await noOverflow(page, `drafts 390 ${scheme}`);
       await shot(page, `drafts-${scheme}-390`);
     }

@@ -892,7 +892,7 @@ export async function handleCopyApi({
     // 3. GET /api/copy/catalogs
     if (rawPath === '/api/copy/catalogs') {
       if (req.method !== 'GET') return send(res, 405, { error: 'Method not allowed' });
-      if (!(await ensureStore())) return send(res, 404, { error: 'Not found' });
+      if (!(await ensureStore())) return send(res, 200, { catalogs: [] });
       const items = [];
       const seen = new Set();
 

@@ -67,8 +67,8 @@ test('1440×900: the author queue alone, its first row above 180px and all seven
   const nav = side(page);
   await expect(nav).toBeVisible();
   const box = (await nav.boundingBox())!;
-  expect([Math.round(box.x), Math.round(box.width)]).toEqual([0, 232]);
-  expect(Math.round(box.y)).toBe(60);
+  expect([Math.round(box.x), Math.round(box.width)]).toEqual([0, 220]);
+  expect(Math.round(box.y)).toBe(0);
   const mine = item(page, /の番/);
   await expect(mine).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/の番\s*7$/);
@@ -84,15 +84,16 @@ test('1440×900: the author queue alone, its first row above 180px and all seven
   expect(last.y + last.height).toBeLessThanOrEqual(900);
   expect(await page.evaluate(() => scrollY)).toBe(0);
   console.log(`IA-1 rows: first y=${Math.round(first.y)}, last bottom=${Math.round(last.y + last.height)}`);
-  // The selected item: accent-soft wash, medium weight, strong ink, its count in --ink, and never a left rule.
+  // The selected item: selection wash, medium weight, strong ink, its count in --ink, and never a left rule.
   const style = await mine.evaluate(el => { const s = getComputedStyle(el); const n = el.querySelector('.side-count'); return { weight: s.fontWeight, bg: s.backgroundColor, n: n && getComputedStyle(n).color }; });
-  const tokens = await page.evaluate(() => { const probe = document.createElement('i'); document.body.append(probe); const read = (v: string) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }; const out = { soft: read('--accent-soft'), ink: read('--ink') }; probe.remove(); return out; });
-  expect(style).toEqual({ weight: '500', bg: tokens.soft, n: tokens.ink });
+  const tokens = await page.evaluate(() => { const probe = document.createElement('i'); document.body.append(probe); const read = (v: string) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }; const out = { selection: read('--selection'), ink: read('--ink') }; probe.remove(); return out; });
+  expect(style).toEqual({ weight: '500', bg: tokens.selection, n: tokens.ink });
   for (const link of await nav.getByRole('link').all()) expect(await link.evaluate(el => [getComputedStyle(el).borderLeftWidth, getComputedStyle(el).borderLeftStyle])).toEqual(['0px', 'none']);
-  // The counts: published and put-away work live in their own items, and the pending badge is brass.
+  // Plan 2 (A+C): primary section shows the two attention inboxes; secondary items sit inside ライブラリ.
   await expect(item(page, /^採否待ち\s*7$/)).toBeVisible();
+  await nav.getByTestId('side-library-toggle').click();
   await expect(item(page, /^片付けたもの\s*1$/)).toBeVisible();
-  await expect(side(page).getByText('で記事を探す')).toBeVisible();
+  await expect(nav.locator('.side-search')).toBeVisible();
   await mkdir(EVIDENCE, { recursive: true });
   await page.screenshot({ path: path.join(EVIDENCE, 'sidebar-ia-1440.png') });
 });
@@ -100,6 +101,7 @@ test('1440×900: the author queue alone, its first row above 180px and all seven
 test('every sidebar item has its own address, back and forward follow it, and the old #/proposals and #/connect still land', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
+  await side(page).getByTestId('side-library-toggle').click();
   const steps: [RegExp, string, RegExp][] = [
     [/^エージェント・CI/, '#/agents', /^エージェント・CI/],
     [/^公開済み/, '#/published', /^公開済み/],
@@ -151,18 +153,20 @@ test('採否待ち: seven candidates fit in 900px, a decision takes one off the 
   const rows = page.locator('.cand-row');
   await expect(rows).toHaveCount(7);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*7/);
-  await expect(page.getByRole('main')).toContainText('台帳に入るのは、あなたが採ったものだけです');
+  const detail = page.getByTestId('cand-detail');
+  await expect(detail).toContainText('採ると判断台帳に入り、次の執筆から効きます');
   const last = (await rows.last().boundingBox())!;
   expect(last.y + last.height).toBeLessThanOrEqual(900);
   console.log(`IA-2 rows: first y=${Math.round((await rows.first().boundingBox())!.y)}, last bottom=${Math.round(last.y + last.height)}`);
   // The judgments ledger no longer carries the queue.
   await mkdir(EVIDENCE, { recursive: true });
   await page.screenshot({ path: path.join(EVIDENCE, 'sidebar-ia-pending-1440.png') });
-  await rows.first().getByRole('button', { name: '採る' }).click();
+  await detail.getByRole('button', { name: /採る/ }).click();
   await expect(item(page, /^採否待ち\s*6$/)).toBeVisible();
   await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
   await expect(rows).toHaveCount(6);
   // Leaving the view writes the held choice at once; the ledger has it.
+  await side(page).getByTestId('side-library-toggle').click();
   await item(page, /^判断台帳/).click();
   await expect(page.locator('.cand')).toHaveCount(0);
   await expect(item(page, /^判断台帳\s*1$/)).toBeVisible({ timeout: 10_000 });
@@ -197,9 +201,9 @@ test('an article hides the sidebar, and ← the author queue returns to the same
   await page.evaluate(() => scrollTo(0, 160));
   const scrolled = await page.evaluate(() => scrollY);
   expect(scrolled).toBeGreaterThan(100);
-  // A row the writer can see (a click on one under the sticky masthead would make the browser scroll first).
-  await page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>('.shell-list .q-row a.open')].find(a => { const r = a.getBoundingClientRect(); return r.top > 120 && r.bottom < innerHeight; })!.click());
-  await expect(page.locator('.ProseMirror')).toBeVisible();
+  // A row the writer can see (a click on one under the sticky header would make the browser scroll first).
+  await page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>('.shell-list .q-row[data-waiting="author"] a.open, .shell-list .q-row a.open')].find(a => { const r = a.getBoundingClientRect(); return r.top > 56 && r.bottom < innerHeight; })!.click());
+  await expect(page.locator('.ProseMirror, .completion').first()).toBeVisible();
   await expect(side(page)).toBeHidden();
   const back = page.getByRole('link', { name: 'すべてへ戻る' });
   await expect(back).toHaveText('← すべて');
@@ -273,7 +277,7 @@ for (const [width, height] of [[390, 844], [820, 1180]] as const) {
     await expect(side(page)).toBeHidden();
     const head = page.locator('.mhead');
     await expect(head).toBeVisible();
-    expect(Math.round((await head.boundingBox())!.height)).toBe(56);
+    expect(Math.round((await head.boundingBox())!.height)).toBe(52);
     await expect(head).toContainText(/の番\s*7/);
     const menu = head.getByRole('button', { name: 'メニューを開く' });
     const m = (await menu.boundingBox())!;
@@ -301,6 +305,7 @@ for (const [width, height] of [[390, 844], [820, 1180]] as const) {
     await expect(menu).toBeFocused();
     // Choosing an item closes the drawer and opens the view.
     await menu.click();
+    await drawer.getByTestId('side-library-toggle').click();
     await drawer.getByRole('link', { name: /^公開済み/ }).click();
     await expect(drawer).toBeHidden();
     await expect(page).toHaveURL(`${origin}/#/published`);
@@ -327,7 +332,7 @@ test('採否待ち opened once reads the counts once: no second /api/ledger and 
   await page.waitForLoadState('networkidle');
   // The shell reads both once; the queue reads its own proposals once. Its first count is the same 7, so nothing more.
   expect(gets).toEqual({ ledger: 1, proposals: 2 });
-  await page.locator('.cand-row').first().getByRole('button', { name: '見送る' }).click();
+  await page.getByTestId('cand-detail').getByRole('button', { name: /見送る/ }).click();
   await expect(item(page, /^採否待ち\s*6$/)).toBeVisible();
   // Written once the undo window passes (Wave 2), and only then are the numbers read again.
   await expect.poll(() => gets.ledger, { message: 'a decision brings the numbers up to date', timeout: 10_000 }).toBe(2);
@@ -356,6 +361,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await expect(page.getByRole('heading', { level: 1 })).toBeAttached();
     if (width < 1024) await page.locator('.mhead-menu').click();
     const nav = page.locator(width < 1024 ? '#side-drawer nav.side' : '.shell-frame > nav.side');
+    await nav.getByTestId('side-library-toggle').click();
     await expect(nav.getByRole('link', { name: /Agents & CI/ })).toBeVisible();
     const clipped = await nav.evaluate(root => [...root.querySelectorAll<HTMLElement>('.side-item, .side-label, .side-group')]
       .filter(e => e.scrollWidth > e.clientWidth + 0.5 || e.getBoundingClientRect().right > root.getBoundingClientRect().right + 0.5).map(e => e.textContent));

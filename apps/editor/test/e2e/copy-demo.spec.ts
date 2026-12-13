@@ -33,6 +33,11 @@ for (const width of [390, 768, 1440]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
       await page.goto(`http://127.0.0.1:${server.address().port}/?lang=${english ? 'en' : 'ja'}`);
+      if (width === 1440) {
+        const libToggle = page.getByTestId('side-library-toggle');
+        await expect(libToggle).toBeVisible();
+        if (await libToggle.getAttribute('aria-expanded') === 'false') await libToggle.click();
+      }
       const open = page.getByRole('link', { name: english ? /Try editing app copy/ : /画面の文言を試しに直す/ });
       await open.click();
       const image = page.locator('.cs-shot-img');

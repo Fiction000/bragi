@@ -8,8 +8,11 @@ import { createEditorServer } from '../../server.mjs';
 const fixture = path.resolve('test/fixtures/run');
 const evidence = process.env.BRAGI_EVIDENCE_DIR;
 
-for (const [scheme, brass] of [['light', 'rgb(139, 103, 45)'], ['dark', 'rgb(212, 173, 99)']] as const) {
-  test(`a changed paragraph shows the brass margin mark (${scheme})`, async ({ page }) => {
+for (const [scheme, wash, brass] of [
+  ['light', 'rgb(242, 234, 217)', 'rgb(139, 103, 45)'],
+  ['dark', 'rgb(42, 36, 25)', 'rgb(212, 173, 99)'],
+] as const) {
+  test(`a changed paragraph shows the brass wash and bottom underline without a left bar (${scheme})`, async ({ page }) => {
     const tmp = await mkdtemp(path.join(process.env.TMPDIR ?? os.tmpdir(), 'wle-changed-mark-'));
     const run = path.join(tmp, 'run'); await cp(fixture, run, { recursive: true });
     const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
@@ -27,8 +30,15 @@ for (const [scheme, brass] of [['light', 'rgb(139, 103, 45)'], ['dark', 'rgb(212
       await page.keyboard.insertText('響きが揃うと心地よく聞こえます。');
       const changed = page.locator('.ProseMirror [data-changed="true"]');
       await expect(changed).toHaveCount(1);
-      const mark = await changed.evaluate(el => { const before = getComputedStyle(el, '::before'); return { width: before.width, background: before.backgroundColor, left: before.left }; });
-      expect(mark).toEqual({ width: '2px', background: brass, left: '-18px' });
+      const mark = await changed.evaluate(el => {
+        const s = getComputedStyle(el);
+        const before = getComputedStyle(el, '::before');
+        return { bg: s.backgroundColor, shadow: s.boxShadow, borderLeft: s.borderLeftWidth, beforeContent: before.content };
+      });
+      expect(mark.bg).toBe(wash);
+      expect(mark.shadow).toContain(brass);
+      expect(mark.borderLeft).toBe('0px');
+      expect(mark.beforeContent).toBe('none');
       await expect(page.locator('.ProseMirror p').nth(1)).not.toHaveAttribute('data-changed', 'true');
       if (evidence) { await mkdir(evidence, { recursive: true }); await page.screenshot({ path: path.join(evidence, `editor-changed-${scheme}-1440.png`) }); }
     } finally {

@@ -33,8 +33,9 @@ for (const lang of ['ja', 'en'] as const) {
     expect(await page.locator('.dash-view-count').first().evaluate(el => getComputedStyle(el).fontVariantNumeric)).toBe('tabular-nums');
     await expect.poll(() => firstFamily(page.locator('.q-title').first())).toBe('Bodoni Moda');
 
+    await page.getByTestId('side-library-toggle').click();
     await page.locator('nav.side a[data-view="ledger"]').click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(lang === 'ja' ? '判断台帳' : 'Decision ledger');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(lang === 'ja' ? '判断台帳' : 'Decision ledger');
     await expect.poll(() => firstFamily(page.getByRole('heading', { level: 1 }))).toBe('Bodoni Moda');
     await expect.poll(() => firstFamily(page.locator('.cell-date .figures').first())).toBe('Bodoni Moda');
   });

@@ -295,7 +295,8 @@ test.describe('help on a small phone', () => {
 test.describe('Source mode', () => {
   test('R9-B2 the field is always described by its hint, and by the error too when the YAML breaks', async ({ browser }) => {
     const page = await openEditor(browser, { width: 1440, height: 900 });
-    await page.getByTestId('source-toggle').click();
+    await openMenu(page);
+    await page.getByTestId('source-toggle-menu').click();
     const field = page.getByTestId('source-textarea');
     await expect(field).toBeVisible();
     const hintId = await page.locator('.source-hint').getAttribute('id');

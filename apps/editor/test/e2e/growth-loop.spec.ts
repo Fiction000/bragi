@@ -72,6 +72,9 @@ test('1440: the margin lists the decisions in force, says they were handed to th
   const app = await startApp({ hold: true });
   try {
     await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(app.editor);
+    // Plan 2 (A+C): right inspector starts closed; open it via top-bar toggle.
+    await expect(page.getByTestId('judgments-rail')).toHaveCount(0);
+    await page.getByTestId('inspector-toggle').click();
     const rail = page.getByTestId('judgments-rail');
     await expect(rail).toBeVisible();
     await expect(rail.getByRole('heading')).toHaveText('いま効いている判断3');
@@ -79,10 +82,10 @@ test('1440: the margin lists the decisions in force, says they were handed to th
     await expect(rail).not.toContainText('コラムだけの判断');
     // At rest each rule is only its statement: no 「この記事ではまだ」 repeated down the margin (Wave 2, F25).
     for (const id of [GLOBAL, MEDIUM, DRAFT]) await expect(row(page, id)).not.toContainText('この記事ではまだ');
-    // It stays clear of the text column and of the viewport edge.
+    // Right 360px inspector sits to the right of the text column inside the viewport.
     const box = (await rail.boundingBox())!, shell = (await page.locator('.editor-shell').boundingBox())!;
-    expect(box.width).toBeLessThanOrEqual(216 + 1); expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(shell.x);
-    await expect(page.getByTestId('judgments-chip')).toBeHidden();
+    expect(box.width).toBeLessThanOrEqual(360 + 1); expect(box.x).toBeGreaterThanOrEqual(shell.x + shell.width - 1); expect(box.x + box.width).toBeLessThanOrEqual(1440 + 1);
+    await expect(page.getByTestId('judgments-chip')).toHaveCount(0);
 
     await startReview(page);
     await expect(page.getByTestId('review-waiting')).toBeVisible();
@@ -101,13 +104,18 @@ test('1440: the margin lists the decisions in force, says they were handed to th
     await expect(row(page, DRAFT)).toContainText('この節の ② に効いた');
     expect(await overflow(page)).toEqual({ scroll: 1440, viewport: 1440 });
     // The trigger stays above its heading instead of landing on the column.
-    await page.locator('.ProseMirror > h2').last().hover();
     const trigger = page.locator('.section-review-trigger[data-section-trigger="start"]');
-    await expect(trigger).toBeVisible();
+    await expect(async () => {
+      await page.locator('.ProseMirror > h2').last().scrollIntoViewIfNeeded();
+      await page.locator('.ProseMirror > h2').last().hover();
+      await expect(trigger).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     const t = (await trigger.boundingBox())!;
     const shellNow = (await page.locator('.editor-shell').boundingBox())!;
-    expect(t.x).toBeGreaterThanOrEqual(shellNow.x - 2);
-    expect((await rail.boundingBox())!.x + (await rail.boundingBox())!.width).toBeLessThanOrEqual(shellNow.x - 40);
+    const railNow = (await rail.boundingBox())!;
+    expect(t.x).toBeGreaterThanOrEqual(0);
+    expect(t.x + t.width).toBeLessThanOrEqual(railNow.x);
+    expect(railNow.x).toBeGreaterThanOrEqual(shellNow.x + shellNow.width - 1);
 
     await row(page, GLOBAL).scrollIntoViewIfNeeded();
     await rail.getByRole('link', { name: '台帳で見る' }).click();
@@ -117,27 +125,27 @@ test('1440: the margin lists the decisions in force, says they were handed to th
 });
 
 for (const width of [820, 390]) {
-  test(`${width}: one chip in the editor bar opens the list; the rail is gone and nothing overflows sideways`, async ({ page }) => {
+  test(`${width}: the top-bar inspector toggle opens the right drawer cleanly with no overflow`, async ({ page }) => {
     const app = await startApp();
     try {
       await page.setViewportSize({ width, height: 900 }); await page.goto(app.editor);
-      const chip = page.getByTestId('judgments-chip');
-      await expect(chip).toBeVisible();
-      await expect(chip).toHaveText('効いている判断 3');
-      await expect(page.getByTestId('judgments-rail')).toBeHidden();
+      const toggle = page.getByTestId('inspector-toggle');
+      await expect(toggle).toBeVisible();
+      await expect(toggle).toContainText('3');
+      await expect(page.getByTestId('judgments-rail')).toHaveCount(0);
       expect(await overflow(page)).toEqual({ scroll: width, viewport: width });
-      await chip.click();
-      const pop = page.getByTestId('judgments-pop');
-      await expect(pop).toBeVisible();
-      await expect(pop.locator('li')).toHaveCount(3);
-      const box = (await pop.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(width);
+      await toggle.click();
+      const drawer = page.getByTestId('judgments-rail');
+      await expect(drawer).toBeVisible();
+      await expect(drawer.locator('li')).toHaveCount(3);
+      const box = (await drawer.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
       expect(await overflow(page)).toEqual({ scroll: width, viewport: width });
       await page.screenshot({ path: path.join(await evidence(), `b1d-judgments-chip-${width}.png`) });
       await page.keyboard.press('Escape');
-      await expect(pop).toBeHidden();
-      await chip.click();
-      await pop.getByRole('link', { name: '台帳で見る' }).click();
+      await expect(drawer).toHaveCount(0);
+      await toggle.click();
+      await drawer.getByRole('link', { name: '台帳で見る' }).click();
       await expect(page.getByRole('heading', { name: '判断台帳', level: 1 })).toBeVisible();
     } finally { await app.close(); }
   });
@@ -170,11 +178,12 @@ test('the ledger names each decision by its article title: the list\'s title, th
   const app = await startApp();
   try {
     await page.setViewportSize({ width: 1440, height: 1000 }); await page.goto(`${app.origin}/#/ledger`);
-    const source = (id: string) => page.locator(`tr[data-id="${id}"] .cell-source`);
+    const source = (id: string) => page.locator(`tr[data-id="${id}"] .ledger-source`);
     await expect(source(GLOBAL)).toHaveText('「合成データ：直し中の記事」から');
     await expect(source(MEDIUM)).toHaveText('「消えたエッセイ」から');
     await expect(source(DRAFT)).toHaveText('元の記事は見つかりません');
-    await expect(page.locator(`tr[data-id="${DRAFT}"] .cell-scope`)).toHaveText('記事：合成データ：直し中の記事');
+    await expect(page.locator(`tr[data-id="${DRAFT}"] .cell-scope .scope-chip`)).toHaveText('合成データ：直し中の記事');
+    await expect(page.locator(`tr[data-id="${DRAFT}"] .cell-scope .scope-chip`)).toHaveAttribute('title', '記事：合成データ：直し中の記事');
     // Read the table once every cell has its title: before that the scope cell may still show the slug.
     const text = await page.locator('.decision-table').innerText();
     expect(text).not.toMatch(/drafts\/|editor-run|\.md|#E0|title:|editing-sample/);

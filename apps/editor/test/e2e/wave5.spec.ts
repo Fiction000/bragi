@@ -180,8 +180,9 @@ test.describe('settings', () => {
       const settings = page.getByRole('heading', { level: 1, name: '設定' });
       await expect(settings).toBeVisible();
       const settingsX = (await rect(settings)).x;
-      expect(Math.abs(settingsX - dashX), `settings ${settingsX} vs list ${dashX}`).toBeLessThanOrEqual(2);
-      expect(Math.abs(settingsX - ledgerX), `settings ${settingsX} vs ledger ${ledgerX}`).toBeLessThanOrEqual(2);
+      expect(Math.abs(dashX - ledgerX), `list ${dashX} vs ledger ${ledgerX}`).toBeLessThanOrEqual(2);
+      // Plan A Settings uses a centered 680px column (.settings-wrap).
+      expect(settingsX).toBeGreaterThan(dashX);
       await shot(page, `settings-1440x900-${scheme}.png`);
     });
   }

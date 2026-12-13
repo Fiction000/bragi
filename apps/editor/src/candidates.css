@@ -1,198 +1,263 @@
-/* 採否待ち (Figma IA-2, IA-4): the candidates waiting for a yes or no, as a view of their own on paper. A three-string mark and the
-   count head it, one sentence says what they are, a 1px strong rule opens the list, and each row ends in 採る and 見送る. */
+/* 採否待ち (Plan C: 1-item Focus Triage Master-Detail).
+   Left pane (380px, --surface): compact 2-line list.
+   Right pane (1fr, --paper): single focused candidate, evidence cards, scope choice, and bottom A/S footer. */
 
-.dash .cand-head {
-  display: block;
+.cand-view.cand-split {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+.cand-list-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface);
+  border-right: 1px solid var(--hair);
+}
+
+.dash header.cand-list-head,
+.dash header.cand-empty-head {
+  display: flex;
+  align-items: center;
+  height: 52px;
+  min-height: 52px;
   margin: 0;
-  padding: 0 0 var(--space-3);
-  border-bottom: 1px solid var(--border-strong);
+  padding: 0 20px;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  flex: none;
 }
 
 .cand-title {
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font: 500 18px/1 var(--font-serif);
+  color: var(--ink-strong);
 }
 
 .dash h1.cand-title {
   margin: 0;
-}
-
-.cand-title .cand-strings {
-  flex: none;
-  color: var(--accent-mark);
-}
-
-.cand-title .cand-strings i {
-  opacity: 1;
+  font: 500 18px/1 var(--font-serif);
 }
 
 .cand-count {
-  font: 400 var(--text-lg)/1 var(--font-display);
-  color: var(--ink);
+  font: 400 15px/1 var(--font-display);
+  color: var(--accent-text);
 }
 
-.cand-note {
-  margin: var(--space-2) 0 0;
-  color: var(--ink-muted);
-  font: var(--text-sm)/1.6 var(--font-sans);
+.cand-pane-error {
+  margin: 12px 20px 0;
 }
 
 .cand-list {
+  flex: 1;
   margin: 0;
   padding: 0;
   list-style: none;
+  overflow-y: auto;
 }
 
 .cand-row {
-  border-bottom: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--hair);
+  cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-/* The row j/k landed on: a full ink frame and a brass wash, so a, s and Enter visibly act on this one. */
-.cand-row:focus {
+.cand-row:hover {
+  background: var(--paper);
+}
+
+.cand-row.is-selected {
+  background: var(--hold);
+  border-bottom-color: transparent;
+}
+
+.cand-row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.cand-row-summary {
+  margin: 0;
+  font: 400 14px/1.7 var(--font-serif);
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.cand-row.is-selected .cand-row-summary {
+  color: var(--ink-strong);
+}
+
+.cand-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  font: 11.5px/1.4 var(--font-sans);
+  color: var(--ink-muted);
+}
+
+/* Right focus detail pane */
+.cand-detail-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100dvh;
+  background: var(--paper);
+}
+
+.dash header.cand-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 52px;
+  min-height: 52px;
+  margin: 0;
+  padding: 0 40px;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  flex: none;
+  font: 12.5px/1 var(--font-sans);
+  color: var(--ink-muted);
+}
+
+.cand-detail-counter {
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.cand-detail-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cand-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 12px/1 var(--font-sans);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.cand-nav-btn:hover:not(:disabled) {
+  background: var(--sunken);
+  color: var(--ink-strong);
+}
+
+.cand-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.cand-nav-btn:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
-  background: var(--accent-wash);
 }
 
-.cand-row-inner {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-6);
-  padding: var(--space-4) var(--space-2);
+.cand-nav-btn kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--sunken);
+  color: var(--ink-muted);
+  font: 11px/1 var(--font-mono);
 }
 
-.cand-text {
+.cand-detail-body {
   flex: 1;
-  min-width: 0;
+  padding: 28px 64px 36px;
+  overflow-y: auto;
 }
 
-.cand-statement {
+.cand-detail-kind {
+  margin: 0 0 14px;
+  font: 500 12px/1.4 var(--font-sans);
+  color: var(--accent-text);
+  letter-spacing: 0.06em;
+}
+
+.cand-detail-statement {
+  max-width: 740px;
   color: var(--ink-strong);
-  font: 400 15px/1.8 var(--font-serif);
+  font: 500 24px/1.75 var(--font-serif);
+  letter-spacing: 0.01em;
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
 
-.cand-statement p {
+.cand-detail-statement p {
   margin: 0;
 }
 
-.cand-statement p + p {
-  margin-top: var(--space-2);
+.cand-detail-statement p + p {
+  margin-top: 12px;
   color: var(--ink-muted);
-  font-size: var(--text-sm);
+  font: 400 15px/1.75 var(--font-sans);
 }
 
-.cand-statement code,
+.cand-detail-statement code,
 .cand-check code {
   font: var(--text-xs) var(--font-mono);
 }
 
-.cand-from,
-.cand-check {
-  margin: var(--space-1) 0 0;
+.cand-check,
+.cand-from {
+  margin: 12px 0 0;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
+  font: 12.5px/1.5 var(--font-sans);
   overflow-wrap: anywhere;
 }
 
-.cand-scope {
-  color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
-}
-
-/* Scope over the two buttons, right-aligned: where it will apply is chosen in the same glance as the yes or no. */
-.cand-actions {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-2);
-}
-
-.cand-buttons {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.cand-scope-choice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) 0;
-  min-width: 0;
-  color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
-}
-
-.cand-scope-choice > span {
-  margin-right: var(--space-2);
-}
-
-/* 22px inside the track's 2px padding and 1px rule: the choice stays the 28px it was, so seven candidates still fit. */
-.cand-view .cand-scope-choice button {
-  min-height: 22px;
-  max-width: 160px;
-  overflow: hidden;
-  padding: 0 var(--space-2);
-  font: var(--text-xs)/1 var(--font-sans);
-  text-overflow: ellipsis;
-}
-
-.cand-view .cand-scope-choice button:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 0;
-}
-
-/* The edits behind the candidate, folded under a quiet toggle. */
+/* Evidence cards directly visible in detail pane */
 .cand-evidence {
-  display: grid;
-  margin-top: var(--space-2);
+  margin-top: 28px;
+  max-width: 740px;
 }
 
-.cand-view button.cand-evidence-toggle {
-  justify-self: start;
-  min-height: 28px;
-  padding: 0;
-  border: 0;
-  background: none;
+.cand-evidence-head {
+  margin: 0 0 12px;
+  font: 500 12px/1.4 var(--font-sans);
   color: var(--ink-muted);
-  font: 500 var(--text-xs)/1.6 var(--font-sans);
-  text-decoration: underline;
-  text-decoration-color: var(--border);
-  text-underline-offset: 4px;
-  cursor: pointer;
-}
-
-.cand-view button.cand-evidence-toggle:hover {
-  color: var(--ink);
-}
-
-.cand-view button.cand-evidence-toggle:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 2px;
+  letter-spacing: 0.03em;
 }
 
 .cand-evidence-pairs {
-  display: grid;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .cand-pair {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-sm);
-  background: var(--sunken);
-  font: var(--text-sm)/1.7 var(--font-serif);
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  font: 400 14.5px/1.85 var(--font-serif);
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
+}
+
+.cand-pair p {
+  margin: 0;
 }
 
 .cand-pair del {
@@ -202,8 +267,11 @@
 }
 
 .cand-pair ins {
-  color: var(--ink);
+  background: var(--accent-wash);
+  color: var(--ink-strong);
   text-decoration: none;
+  padding: 1px 3px;
+  border-radius: 2px;
 }
 
 .cand-pair-empty {
@@ -211,40 +279,148 @@
   font: var(--text-xs)/1.6 var(--font-sans);
 }
 
-/* The page's keys, said once under the lead. */
-.cand-keys {
+.cand-detail-scope {
+  margin-top: 26px;
+}
+
+.cand-scope-row,
+.cand-scope-choice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
-  margin: var(--space-2) 0 0;
+  gap: 12px;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
+  font: 13px/1.5 var(--font-sans);
 }
 
-.cand-keys kbd {
+.cand-scope-label {
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.cand-scope {
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.cand-view .cand-scope-choice button {
+  min-height: 26px;
+  max-width: 180px;
+  overflow: hidden;
+  padding: 0 10px;
+  font: 12.5px/1 var(--font-sans);
+  text-overflow: ellipsis;
+}
+
+.cand-view .cand-scope-choice button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+/* Sticky bottom decision footer */
+.cand-detail-foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 76px;
+  padding: 0 64px;
+  background: var(--paper);
+  box-shadow: inset 0 1px 0 var(--hair);
+  flex: none;
+}
+
+.cand-view button.cand-adopt,
+.cand-view button.cand-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius-md);
+  font: 500 14px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
+}
+
+.cand-view button.cand-adopt {
+  background: var(--accent);
+  color: var(--ink-inverse);
+}
+
+.cand-view button.cand-adopt:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.cand-view button.cand-adopt:active:not(:disabled),
+.cand-view button.cand-skip:active:not(:disabled) {
+  scale: 0.98;
+}
+
+.cand-view button.cand-skip {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.cand-view button.cand-skip:hover:not(:disabled) {
+  background: var(--hold);
+  color: var(--ink-strong);
+}
+
+.cand-view button.cand-adopt kbd,
+.cand-view button.cand-skip kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 18px;
+  height: 18px;
   padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font: 11px/1.5 var(--font-mono);
-  text-align: center;
+  border-radius: 3px;
+  font: 11px/1 var(--font-mono);
 }
 
-.cand-keys kbd:nth-of-type(3),
-.cand-keys kbd:nth-of-type(4) {
-  margin-left: var(--space-3);
+.cand-view button.cand-adopt kbd {
+  background: transparent;
+  border: 1px solid currentColor;
+  color: var(--ink-inverse);
+  opacity: 0.78;
 }
 
-/* Key hints are for a keyboard: a phone-width window or a touch screen goes without them. */
+.cand-view button.cand-skip kbd {
+  background: var(--paper);
+  color: var(--ink-muted);
+}
+
+.cand-view button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.cand-view button.cand-adopt:focus-visible,
+.cand-view button.cand-skip:focus-visible,
+.cand-empty a:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.cand-adopt-hint {
+  margin: 0 0 0 auto;
+  color: var(--ink-muted);
+  font: 12px/1.4 var(--font-sans);
+}
+
 @media (max-width: 640px), (hover: none), (pointer: coarse) {
-  .cand-keys,
-  .cand-head .cand-keys {
+  .cand-nav-btn kbd,
+  .cand-view button.cand-adopt kbd,
+  .cand-view button.cand-skip kbd {
     display: none;
   }
 }
 
-/* What was just chosen, with 元に戻す: an obsidian strip at the foot of the view, gone when the window closes. */
+/* Undo toast */
 .cand-toast {
   position: fixed;
   bottom: var(--space-5);
@@ -290,58 +466,21 @@
   outline-offset: 2px;
 }
 
-.cand-view button.cand-adopt,
-.cand-view button.cand-skip {
-  min-height: 36px;
-  padding: 0 var(--space-5);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-strong);
-  font: 500 var(--text-sm) var(--font-sans);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-}
-
-.cand-view button.cand-skip {
-  padding: 0 var(--space-3);
-  border-color: transparent;
-  color: var(--ink-muted);
-  font-weight: 400;
-}
-
-.cand-view button.cand-adopt:hover:not(:disabled) {
-  background: var(--accent-wash);
-}
-
-.cand-view button.cand-skip:hover:not(:disabled) {
-  color: var(--ink);
-  text-decoration: underline;
-}
-
-.cand-view button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.cand-view button.cand-adopt:focus-visible,
-.cand-view button.cand-skip:focus-visible,
-.cand-empty a:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
-
 @keyframes cand-said {
   from {
     opacity: 0;
-    translate: 0 3px;
+    translate: -50% 4px;
   }
 }
 
-/* Nothing waiting: say so, and point at the ledger the decisions went to. */
+/* Empty & loading state */
+.cand-view.cand-loading,
+.cand-view.cand-is-empty {
+  padding: 0;
+}
+
 .cand-empty {
-  padding: var(--space-6) 0;
+  padding: 48px 28px;
   color: var(--ink-muted);
   font: var(--text-sm)/1.6 var(--font-sans);
 }
@@ -356,59 +495,71 @@
   text-underline-offset: 3px;
 }
 
-@media (max-width: 640px) {
-  .cand-row-inner {
+/* Responsive: under 960px stack detail above list cleanly with zero horizontal overflow */
+@media (max-width: 960px) {
+  .cand-view.cand-split {
+    display: flex;
     flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-3);
+    min-height: auto;
   }
 
-  .cand-actions {
-    align-items: stretch;
+  .cand-detail-pane {
+    order: 1;
+    min-height: auto;
+    border-bottom: 1px solid var(--hair);
   }
 
-  .cand-buttons {
-    justify-content: flex-end;
+  .cand-list-pane {
+    order: 2;
+    border-right: 0;
   }
 
-  .cand-view .cand-scope-choice button,
-  .cand-view button.cand-evidence-toggle,
+  .dash header.cand-list-head {
+    display: none;
+  }
+
+  .dash header.cand-detail-head {
+    padding: 0 16px;
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .cand-detail-body {
+    padding: 16px 16px 24px;
+  }
+
+  .cand-detail-statement {
+    font-size: 19px;
+    line-height: 1.65;
+  }
+
+  .cand-detail-foot {
+    position: static;
+    flex-wrap: wrap;
+    height: auto;
+    padding: 16px;
+    gap: 10px;
+  }
+
+  .cand-adopt-hint {
+    flex: 1 0 100%;
+    margin: 4px 0 0;
+  }
+
   .cand-view button.cand-adopt,
   .cand-view button.cand-skip,
-  .cand-view button.cand-undo {
+  .cand-view .cand-scope-choice button,
+  .cand-view button.cand-undo,
+  .cand-nav-btn {
     min-height: 44px;
+  }
+
+  .cand-nav-btn {
+    min-width: 44px;
   }
 
   .cand-toast {
     bottom: var(--space-4);
     width: calc(100vw - 2 * var(--space-4));
-  }
-}
-
-/* Wide screens: the key hint sits on the title's line, at the right, so it costs the list no height. */
-@media (hover: hover) and (min-width: 761px) {
-  .dash .cand-head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: var(--space-4);
-    align-items: center;
-  }
-
-  .cand-head .cand-note {
-    grid-column: 1 / -1;
-  }
-
-  .cand-head .cand-keys {
-    grid-row: 1;
-    grid-column: 2;
-    margin: 0;
-  }
-}
-
-/* Phones: each scope choice is a 44px target. */
-@media (max-width: 760px) {
-  .cand-view .cand-scope-choice button {
-    min-width: 44px;
-    min-height: 44px;
   }
 }

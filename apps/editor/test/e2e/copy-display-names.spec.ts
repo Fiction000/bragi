@@ -96,12 +96,16 @@ test('JA surfaces hide raw article/text/synthetic/Before/After, match rename tit
   await page.goto(`${origin}/?lang=ja#/proposals`);
   const banner = page.locator('.cand-view');
   await expect(banner.locator('li.cand-row').first()).toBeVisible();
-  const bannerText = await banner.innerText();
-  expect(bannerText).toContain('本文の直しから');
-  expect(bannerText).toContain('サンプルから');
-  expect(bannerText).not.toContain('textから');
-  expect(bannerText).not.toContain('synthetic');
-  expect(bannerText).not.toMatch(/\barticle\b/i);
+  let combinedProposalsText = await banner.innerText();
+  if (await banner.locator('li.cand-row').count() > 1) {
+    await banner.locator('li.cand-row').nth(1).click();
+    combinedProposalsText += '\n' + (await banner.innerText());
+  }
+  expect(combinedProposalsText).toContain('本文の直しから');
+  expect(combinedProposalsText).toContain('サンプルから');
+  expect(combinedProposalsText).not.toContain('textから');
+  expect(combinedProposalsText).not.toContain('synthetic');
+  expect(combinedProposalsText).not.toMatch(/\barticle\b/i);
 
   await page.goto(`${origin}/?lang=ja#/all`);
   await page.getByRole('button', { name: '終電の設計の操作' }).click();
@@ -115,8 +119,8 @@ test('JA surfaces hide raw article/text/synthetic/Before/After, match rename tit
   await page.goto(`${origin}/#/ledger`);
   await expect(page.locator('.decision-table')).toBeVisible();
   const ledgerText = await page.locator('main.ledger').innerText();
-  expect(ledgerText).toContain('有効 1 件');
-  expect(ledgerText).toContain('媒体：記事');
+  expect(ledgerText).toContain('判断ルール\n1');
+  expect(await page.locator('.decision-table .scope-chip').first().getAttribute('title')).toContain('媒体：記事');
   expect(ledgerText).not.toContain('textから');
   expect(ledgerText).not.toContain('synthetic');
   expect(ledgerText).not.toMatch(/\barticle\b/i);
@@ -131,7 +135,7 @@ test('JA surfaces hide raw article/text/synthetic/Before/After, match rename tit
   await form.getByRole('radio', { name: '媒体' }).click();
   await expect(form.getByRole('combobox', { name: '媒体' }).locator('option')).toHaveText(['記事']);
   const examplesText = await page.locator('main.ledger').innerText();
-  expect(examplesText).toContain('有効な事例 1 件');
+  expect(examplesText).toContain('修正事例');
   expect(examplesText).not.toMatch(/\b(Before|After|article)\b/);
 
   // 4. Finish screen scope segments & unit spacing
@@ -161,11 +165,15 @@ test('EN surfaces hide From text / synthetic / raw article, and match rename tit
   await page.goto(`${origin}/?lang=en#/proposals`);
   const banner = page.locator('.cand-view');
   await expect(banner.locator('li.cand-row').first()).toBeVisible();
-  const bannerText = await banner.innerText();
-  expect(bannerText).toContain('Source: Draft edits');
-  expect(bannerText).toContain('Source: Sample');
-  expect(bannerText).not.toContain('From text');
-  expect(bannerText).not.toMatch(/\bsynthetic\b/i);
+  let combinedProposalsText = await banner.innerText();
+  if (await banner.locator('li.cand-row').count() > 1) {
+    await banner.locator('li.cand-row').nth(1).click();
+    combinedProposalsText += '\n' + (await banner.innerText());
+  }
+  expect(combinedProposalsText).toContain('Source: Draft edits');
+  expect(combinedProposalsText).toContain('Source: Sample');
+  expect(combinedProposalsText).not.toContain('From text');
+  expect(combinedProposalsText).not.toMatch(/\bsynthetic\b/i);
 
   await page.goto(`${origin}/?lang=en#/all`);
   await page.getByRole('button', { name: 'Actions for 終電の設計' }).click();
@@ -178,7 +186,7 @@ test('EN surfaces hide From text / synthetic / raw article, and match rename tit
   await page.goto(`${origin}/#/ledger`);
   await expect(page.locator('.decision-table')).toBeVisible();
   const ledgerText = await page.locator('main.ledger').innerText();
-  expect(ledgerText).toContain('Medium: Article');
+  expect(await page.locator('.decision-table .scope-chip').first().getAttribute('title')).toContain('Medium: Article');
   expect(ledgerText).not.toContain('From text');
   expect(ledgerText).not.toMatch(/\bsynthetic\b/i);
   expect(ledgerText).not.toContain('Medium: article');

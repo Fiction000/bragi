@@ -58,11 +58,12 @@ for (const scheme of ['light', 'dark'] as const) {
 
       // P1-9: the view head and the sidebar say the same words and numbers; a search says how many of them match.
       await page.goto(origin);
+      if (width >= 1024) await page.getByTestId('side-library-toggle').click();
       const count = (view: string) => page.locator(`nav.side a[data-view="${view}"] .side-count`).first().evaluate(el => el.textContent);
       await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
       await expect(page.locator('.dash-view-count')).toHaveText('8');
       expect(await count('mine')).toBe('8');
-      expect(await count('finished')).toBe('1');
+      if (width >= 1024) expect(await count('finished')).toBe('1');
       await page.getByRole('searchbox').fill('下書き');
       await expect(page.locator('.q-row')).toHaveCount(7);
       await expect(page.locator('.dash-find-count')).toHaveText('8 件中 7 件');

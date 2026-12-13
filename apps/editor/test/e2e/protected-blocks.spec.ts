@@ -58,8 +58,16 @@ test('an article with HTML and a footnote stays editable and says how many block
 
 test('an edit in the prose changes only that character, and the protected blocks come back untouched', async ({ page }) => {
   await open(page, 'station');
-  await editor(page).locator('p').filter({ hasText: '値段を上げない店' }).click();
-  await page.keyboard.press('End');
+  const p = editor(page).locator('p').filter({ hasText: '値段を上げない店' });
+  await p.click();
+  await p.evaluate(el => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    r.collapse(false);
+    const s = getSelection()!;
+    s.removeAllRanges();
+    s.addRange(r);
+  });
   await page.keyboard.type('Q');
   await settled(page);
   await expect.poll(() => saved('station')).toBe(station.replace('二度だけ仕込む。', '二度だけ仕込む。Q'));

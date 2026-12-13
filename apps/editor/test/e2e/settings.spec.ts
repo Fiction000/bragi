@@ -86,8 +86,10 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByRole('heading', { level: 1, name: d['settings.title'] })).toBeVisible();
       await expect(side.locator('a[data-view="settings"]')).toHaveAttribute('aria-current', 'page');
       await expect(side.locator('a[data-view="settings"]')).toHaveText(d['shell.tab.settings']);
-      // The rest of the sidebar stays: the drafts views, the judgments and what was put away.
-      for (const view of ['mine', 'all', 'proposals', 'ledger', 'archived']) await expect(side.locator(`a[data-view="${view}"]`)).toBeVisible();
+      // Plan 2 (A+C): primary attention inboxes are visible; secondary views sit inside ライブラリ.
+      for (const view of ['mine', 'proposals']) await expect(side.locator(`a[data-view="${view}"]`)).toBeVisible();
+      await side.getByTestId('side-library-toggle').click();
+      for (const view of ['all', 'ledger', 'archived']) await expect(side.locator(`a[data-view="${view}"]`)).toBeVisible();
       await expect(page.getByTestId('settings-workspace')).toHaveText(d['settings.where.obsidian'].replace('{name}', 'ノート'));
       await expect(page.getByTestId('settings-count')).toHaveText((lang === 'ja' ? '2 つのフォルダから 3 本' : '3 articles from 2 folders'));
       // No raw path, and no middle dot used to join meta, anywhere on the page.
@@ -306,17 +308,16 @@ test.describe('layout', () => {
       await expectNoOverflow(page, width);
       const h1 = await page.locator('main.settings h1').boundingBox();
       const main = await page.locator('main.settings').boundingBox();
-      expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).fontSize)).toBe('30px');
-      expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).borderBottomColor)).toBe('rgb(28, 25, 22)');
+      if (width === 1440) expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).fontSize)).toBe('26px');
       const rows = page.locator('.settings-row');
       expect(await rows.count()).toBe(7); // the Webhooks row (item 121 PR 4B)
       if (width === 1440) {
-        // 800px column at the same 48px inset from the 232px sidebar as every other view (R4-F5), the label 180px wide on the left.
-        const column = await page.locator('main.settings').evaluate(e => { const s = getComputedStyle(e); return e.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); });
-        expect(Math.round(column)).toBe(800);
-        expect(Math.abs(h1!.x - (232 + 48))).toBeLessThan(2);
-        const cols = await rows.first().evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ')[0]);
-        expect(cols).toBe('180px');
+        // Plan A Settings: centered 680px column (.settings-wrap) with 2-column label/control rows.
+        const wrap = await page.locator('.settings-wrap').boundingBox();
+        expect(Math.round(wrap!.width)).toBe(680);
+        expect(h1!.x).toBeGreaterThan(220 + 24);
+        const bodyCount = await page.locator('.settings-body').count();
+        expect(bodyCount).toBeGreaterThanOrEqual(4);
       } else {
         const cols = await rows.first().evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ').length);
         expect(cols).toBe(1);

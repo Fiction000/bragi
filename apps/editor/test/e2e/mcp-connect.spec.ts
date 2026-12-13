@@ -521,6 +521,7 @@ process.exit(1);
     test('server mode shows no entry point and refuses the API', async ({ page }) => {
       await start(['--drafts-root', path.join(home, 'notes', '.bragi', 'runs'), '--ledger', path.join(home, 'notes', '.bragi', 'ledger')]);
       await page.goto(`${origin}/?lang=${lang}`);
+      await page.getByTestId('side-library-toggle').click();
       await expect(page.locator('nav.side a[data-view="ledger"]')).toBeVisible();
       // The old address opens Settings, which in server mode has no agent connection part.
       await page.goto(`${origin}/?lang=${lang}#/connect`);

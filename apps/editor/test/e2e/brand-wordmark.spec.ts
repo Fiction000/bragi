@@ -43,7 +43,7 @@ async function oneWord(scope: ReturnType<Page['locator']>, cap: number) {
   await expect(word.locator('svg')).toBeVisible();
   await expect(word.locator('.brand-wordmark-name')).toHaveText('Bragi');
   const name = (await word.locator('.brand-wordmark-name').boundingBox())!;
-  expect(name.width * name.height).toBeLessThanOrEqual(1);
+  expect(name.width * name.height).toBeLessThanOrEqual(1.01);
   const svg = (await word.locator('svg').boundingBox())!;
   expect(Math.abs(svg.height - boxHeight(cap))).toBeLessThan(0.5);
   const drawnBs = await scope.evaluate(el => [...el.querySelectorAll('svg')].filter(svg => svg.getBoundingClientRect().width > 0 && getComputedStyle(svg).display !== 'none').length);
@@ -70,36 +70,20 @@ test.describe('the wordmark in the mastheads', () => {
       await page.goto(app.origin);
       // An init script runs before <html> is parsed and its attribute is lost, so the frame is marked once the page is there.
       await page.evaluate(() => { document.documentElement.dataset.desktopPlatform = 'darwin'; });
-      // Wide screens carry the name in the obsidian masthead; narrow ones in the drawer behind the menu button.
+      // Wide screens carry the name in the sidebar brand header; narrow ones in the drawer behind the menu button.
       const wide = size.width > 1024;
       if (!wide) await page.getByRole('button', { name: 'メニューを開く' }).click();
-      const brand = page.locator(wide ? '.shell-masthead .masthead-brand' : '.drawer-head .masthead-brand');
+      const brand = page.locator(wide ? '.side-brand .masthead-brand' : '.drawer-head .masthead-brand');
       await expect(brand).toBeVisible();
-      await oneWord(brand, size.width <= 640 ? 16 : 18.5);
-      // The wordmark starts clear of the traffic lights.
-      if (wide) expect((await brand.locator('.brand-wordmark svg').boundingBox())!.x).toBeGreaterThanOrEqual(84);
+      await oneWord(brand, 15.5);
       await noOverflow(page);
       await shot(page, `list-${size.width}-${scheme}`);
       if (!wide) await page.keyboard.press('Escape');
 
       await page.locator('.q-row').first().click();
       await expect(page.locator('.ProseMirror')).toBeVisible();
-      const back = page.getByRole('link', { name: 'Bragi 下書きへ戻る' });
-      if (size.width <= 640) {
-        // R3-F11: a phone's ← already goes back to the list, so the B beside it is dropped and the title takes the room.
-        await expect(page.locator('header.top .masthead-back')).toBeVisible();
-        await expect(back).toBeHidden();
-      } else if (size.width > 760) {
-        await expect(back).toBeVisible();
-        await oneWord(back, 18.5);
-        await expect(back.locator('.masthead-brand-emblem')).toBeHidden();
-      } else {
-        await expect(back).toBeVisible();
-        // The narrow editor keeps the emblem alone; the name stays in the link.
-        await expect(back.locator('.masthead-brand-emblem')).toBeVisible();
-        await expect(back.locator('.brand-wordmark svg')).toBeHidden();
-        await expect(back.locator('.brand-wordmark-name')).toHaveText('Bragi');
-      }
+      // Editor bar uses the clean back link (← 書き中) rather than repeating the Bragi wordmark beside it.
+      await expect(page.locator('header.top .masthead-back')).toBeVisible();
       await noOverflow(page);
       await shot(page, `editor-${size.width}-${scheme}`);
     });

@@ -50,43 +50,41 @@
   outline-offset: var(--focus-offset);
 }
 
-/* The obsidian masthead: one 60px bar over the sidebar frame and the editor (a 56px header under 1024px).
-   Paper-on-obsidian in both themes: --masthead is obsidian by day and a deeper obsidian by night, --masthead-rule is the 1px line to the
-   sheet. Inside the bar the "inverse" tokens mean "on the masthead" (at night --ink-inverse is the dark ink of the paper-coloured primary,
-   which would vanish here), muted text is --on-accent-muted and the current place is --ink-inverse with a 2px underline. */
-.shell-masthead,
+/* Unified workbench shell (Plan 2: A+C Hybrid): no obsidian masthead bar.
+   Desktop views sit beside a 220px sunken sidebar (separated by tone only, no right border).
+   Mobile (≤1023px) uses a 52px paper header with a hairline bottom rule; the editor uses a 52px paper top bar. */
 .mhead,
 .top {
-  --ink-inverse: var(--on-masthead);
-  --accent-border: var(--masthead-rule);
-  --accent-hover: var(--masthead-rule);
   display: flex;
   align-items: center;
-  height: 60px;
-  padding: 0 var(--frame-pad);
-  border-bottom: 1px solid var(--masthead-rule);
-  background: var(--masthead);
-  color: var(--on-masthead);
+  height: 52px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--hair);
+  background: var(--paper);
+  color: var(--ink);
 }
 
-/* The macOS desktop app hides its title bar: the masthead is the title bar, and the traffic lights sit at its left.
-   The bar drags the window; everything you can press does not. */
-html[data-desktop-platform="darwin"] .shell-masthead,
+/* The macOS desktop app hides its title bar: the sidebar brand, mobile header, and editor bar drag the window.
+   Interactive controls and floating layers inside opt out. */
 html[data-desktop-platform="darwin"] .top {
-  padding-left: max(var(--frame-pad), 84px);
+  padding-left: max(20px, 84px);
 }
 
 html[data-desktop-platform="darwin"] .mhead {
   padding-left: 84px;
 }
 
-html[data-desktop-platform="darwin"] .shell-masthead,
+html[data-desktop-platform="darwin"] .side-brand {
+  padding-top: 26px;
+}
+
+html[data-desktop-platform="darwin"] .side-brand,
 html[data-desktop-platform="darwin"] .mhead,
 html[data-desktop-platform="darwin"] .top {
   -webkit-app-region: drag;
 }
 
-html[data-desktop-platform] :is(.shell-masthead, .mhead) :is(a, button, input, select, textarea, [role="button"]),
+html[data-desktop-platform] :is(.side-brand, .mhead) :is(a, button, input, select, textarea, [role="button"]),
 html[data-desktop-platform] .top :is(a, button, input, select, textarea, [role="button"]),
 html[data-desktop-platform] .top :is(.mobile-editor-menu, .judgments-pop, .diff-legend-popover, .save-notice, [role="menu"], [role="dialog"]) {
   -webkit-app-region: no-drag;
@@ -96,7 +94,7 @@ html[data-desktop-platform] .top :is(.mobile-editor-menu, .judgments-pop, .diff-
   display: flex;
   align-items: center;
   flex: none;
-  color: var(--ink-inverse);
+  color: var(--ink-strong);
   text-decoration: none;
 }
 
@@ -109,15 +107,16 @@ a.masthead-brand:focus-visible,
 .mhead a:focus-visible,
 .mhead button:focus-visible,
 .top .doc-title:focus-visible {
-  outline: var(--focus-ring-inverse);
+  outline: var(--focus-ring);
   outline-offset: -4px;
 }
 
 .top .source-toggle:focus-visible,
 .top .mobile-menu-trigger:focus-visible,
 .top .diff-legend-trigger:focus-visible,
-.top .judgments-chip:focus-visible {
-  outline: var(--focus-ring-inverse);
+.top .judgments-chip:focus-visible,
+.top .inspector-toggle:focus-visible {
+  outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 
@@ -126,53 +125,37 @@ a.masthead-brand:focus-visible {
 }
 
 .top .finish-primary:focus-visible {
-  outline: var(--focus-ring-inverse);
+  outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 
-/* The sidebar frame (Figma IA-1 to IA-4): the masthead stays at the top of the window, and under it a 232px sunken sidebar with a
-   1px rule (never a shadow) sits beside the paper pane that holds the one view it picked. */
-.shell-masthead {
-  position: sticky;
-  top: 0;
-  z-index: 8;
-  justify-content: space-between;
-  gap: var(--space-4);
-  /* The wordmark lines up with the sidebar's items and the load time with the window's right edge, not the old centred frame. */
-  padding: 0 var(--space-5);
-}
-
-html[data-desktop-platform="darwin"] header.shell-masthead {
-  padding-left: 84px;
-}
-
 .shell-synced {
-  color: var(--on-accent-muted);
-  font: var(--text-xs)/1 var(--font-sans);
+  color: var(--ink-muted);
+  font: 11.5px/1 var(--font-sans);
   white-space: nowrap;
 }
 
-/* The read time is also the way to read again: a quiet button on the masthead, busy while it reads. */
+/* The read time is also the way to read again: a quiet button beside the wordmark, busy while it reads. */
 .shell-synced.is-button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 0 var(--space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-md);
   background: transparent;
   cursor: pointer;
-  transition: color var(--dur-fast) ease-out, border-color var(--dur-fast) ease-out;
+  transition: color var(--dur-fast) ease-out, background-color var(--dur-fast) ease-out;
 }
 
 .shell-synced.is-button:hover {
-  color: var(--on-masthead);
-  border-color: var(--masthead-rule);
+  color: var(--ink-strong);
+  background: var(--paper);
 }
 
 .shell-synced.is-button:focus-visible {
-  outline: 2px solid var(--on-masthead);
+  outline: var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -196,22 +179,23 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 
 .shell-frame {
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-columns: 220px minmax(0, 1fr);
   align-items: start;
-  min-height: calc(100dvh - 60px);
+  min-height: 100dvh;
 }
 
 .side {
   position: sticky;
-  top: 60px;
+  top: 0;
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - 60px);
-  padding: var(--space-5) var(--space-3) var(--space-3);
+  height: 100dvh;
+  padding: 14px 10px 12px;
+  gap: 2px;
   overflow-y: auto;
   background: var(--sunken);
-  border-right: 1px solid var(--border);
-  font: var(--text-sm)/1.4 var(--font-sans);
+  border-right: 0;
+  font: 13.5px/1.4 var(--font-sans);
   color: var(--ink);
 }
 
@@ -221,33 +205,105 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   padding: 0;
 }
 
+.side-brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 2px 8px 12px;
+}
+
+.side-brand .brand-wordmark {
+  --wordmark-cap: 15.5px;
+}
+
+.side-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  margin: 0 0 12px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  color: var(--ink-muted);
+  font: 13px/1 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.side-search:hover {
+  color: var(--ink-strong);
+  background: var(--surface);
+}
+
+.side-search:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.side-search-icon {
+  flex: none;
+  color: var(--ink-muted);
+}
+
+.side-search-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-search-kbd {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--sunken);
+  color: var(--ink-muted);
+  font: 11px/1 var(--font-mono);
+}
+
+@media (max-width: 640px), (hover: none), (pointer: coarse) {
+  .side-search-kbd {
+    display: none;
+  }
+}
+
 .side-head {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-3);
 }
 
 .side-git {
   margin: 0;
-  padding: 0 var(--space-3);
+  padding: 0 8px;
 }
 
-/* IA-5 reads the count as quietly as the branch; the brass stays for the list's own marks. */
 .side-git .git-ahead {
   color: var(--ink-muted);
 }
 
-/* New draft: the screen's one black (Figma IA-5), the sidebar's width. */
+/* New draft: the screen's one black in plain-folder mode, the sidebar's width. */
 .side-new {
-  min-height: 36px;
-  margin-top: var(--space-2);
+  min-height: 32px;
+  margin-top: var(--space-1);
   padding: 0 var(--space-3);
   border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--accent);
   color: var(--ink-inverse);
-  font: 500 var(--text-sm)/1.3 var(--font-sans);
+  font: 500 13px/1.3 var(--font-sans);
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
 }
@@ -272,38 +328,101 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 /* One black per screen: while the view shows its own (the first-step card, a keep button, an open dialog), New draft is an outline. */
-.shell:has(.shell-main :is(.dash-orient-open, .btn-primary, dialog[open])) .side-new {
+.shell:has(.shell-main :is(.dash-orient-open, .btn-primary, .cand-adopt, dialog[open])) .side-new {
   border-color: var(--border-strong);
   background: var(--surface);
   color: var(--ink-strong);
 }
 
-.shell:has(.shell-main :is(.dash-orient-open, .btn-primary, dialog[open])) .side-new:hover:not(:disabled) {
+.shell:has(.shell-main :is(.dash-orient-open, .btn-primary, .cand-adopt, dialog[open])) .side-new:hover:not(:disabled) {
   background: var(--accent-wash);
 }
 
-.side-group {
-  margin: 0;
-  padding: 0 var(--space-3) var(--space-2);
-  color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
+.side-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.side-groups ul + .side-group {
-  margin-top: var(--space-5);
+.side-primary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.side-library {
+  margin-top: 12px;
+}
+
+.side-library-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 11.5px/1 var(--font-sans);
+  letter-spacing: 0.04em;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+
+.side-library-toggle:hover {
+  color: var(--ink);
+  background: var(--accent-wash);
+}
+
+.side-library-toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.side-library-chevron {
+  flex: none;
+  color: var(--ink-muted);
+  transition: rotate var(--dur-fast) var(--ease-out);
+}
+
+.side-library-toggle[aria-expanded="false"] .side-library-chevron {
+  rotate: -90deg;
+}
+
+.side-library-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.side-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.side-subhead {
+  padding: 6px 8px 2px;
+  color: var(--ink-muted);
+  font: 500 11px/1.2 var(--font-sans);
+  letter-spacing: 0.04em;
 }
 
 .side-item {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  min-height: 36px;
-  margin: 2px 0;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-sm);
+  gap: 9px;
+  min-height: 30px;
+  margin: 1px 0;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
   color: var(--ink);
   text-decoration: none;
-  transition: background-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .side-item:hover {
@@ -311,7 +430,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 .side-item[aria-current="page"] {
-  background: var(--accent-soft);
+  background: var(--selection);
   color: var(--ink-strong);
   font-weight: 500;
 }
@@ -332,26 +451,19 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 .side-count {
   flex: none;
   color: var(--ink-muted);
-  font-size: var(--text-sm);
-  font-weight: 400;
+  font: 12px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
-/* The selected item's count reads in --ink: --ink-muted on --accent-soft falls short at night (APCA -59.1). */
 .side-item[aria-current="page"] .side-count {
   color: var(--ink);
 }
 
 .side-badge {
   flex: none;
-  min-width: 20px;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--accent-wash);
   color: var(--accent-text);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  line-height: 18px;
-  text-align: center;
+  font: 500 12px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .side-item.is-quiet {
@@ -376,7 +488,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 .side-item[aria-current="page"] .side-icon {
-  color: var(--accent-text);
+  color: var(--ink-strong);
 }
 
 .side-item.side-help {
@@ -400,12 +512,12 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   flex: none;
   display: inline-grid;
   place-items: center;
-  min-width: 20px;
-  height: 20px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  min-width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--paper);
   color: var(--ink-muted);
-  font: var(--text-xs)/1 var(--font-mono);
+  font: 11px/1 var(--font-mono);
 }
 
 @media (max-width: 640px), (hover: none), (pointer: coarse) {
@@ -417,33 +529,6 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 .side-foot {
   margin-top: auto;
   padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
-}
-
-.side-find {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: var(--space-2) 0 0;
-  padding: var(--space-2) var(--space-3) 0;
-  color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
-}
-
-.side-find kbd {
-  display: inline-grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font: var(--text-xs)/1 var(--font-mono);
-}
-
-@media (hover: none), (pointer: coarse) {
-  .side-find {
-    display: none;
-  }
 }
 
 .shell-main {
@@ -451,8 +536,8 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   background: var(--paper);
 }
 
-/* Under 1024px (820 and 390 alike, Figma IA-6 and IA-7): a 56px obsidian header with the menu, the view and its count, and the
-   candidates waiting; the sidebar opens from the menu as a drawer. */
+/* Under 1024px: a 52px paper header with menu trigger, view name and count, and waiting candidates link;
+   the sidebar opens from the menu as a slide-over drawer. */
 .mhead {
   display: none;
 }
@@ -463,14 +548,13 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 @media (max-width: 1023px) {
-  .shell-masthead,
   .shell-frame > .side {
     display: none;
   }
 
   .shell-frame {
     display: block;
-    min-height: calc(100dvh - 56px);
+    min-height: calc(100dvh - 52px);
   }
 
   .mhead {
@@ -478,7 +562,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     top: 0;
     z-index: 8;
     display: flex;
-    height: 56px;
+    height: 52px;
     padding: 0 var(--space-4) 0 var(--space-2);
     gap: var(--space-2);
   }
@@ -491,9 +575,9 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     height: 44px;
     padding: 0;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: transparent;
-    color: var(--ink-inverse);
+    color: var(--ink-strong);
     cursor: pointer;
   }
 
@@ -504,8 +588,8 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     flex: 1;
     min-width: 0;
     margin: 0;
-    color: var(--ink-inverse);
-    font: 500 var(--text-base)/1.3 var(--font-sans);
+    color: var(--ink-strong);
+    font: 500 17px/1.3 var(--font-serif);
   }
 
   .mhead-label {
@@ -517,25 +601,25 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 
   .mhead-count {
     flex: none;
-    color: var(--on-accent-muted);
-    font-size: var(--text-base);
+    color: var(--ink-muted);
+    font-size: 15px;
     font-weight: 400;
   }
 
   .mhead-pending {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 6px;
     flex: none;
     min-height: 44px;
-    color: var(--on-accent-muted);
-    font: var(--text-xs)/1 var(--font-sans);
+    color: var(--accent-text);
+    font: 500 var(--text-xs)/1 var(--font-sans);
     text-decoration: none;
     white-space: nowrap;
   }
 
   .mhead-pending:hover {
-    color: var(--ink-inverse);
+    color: var(--ink-strong);
   }
 
   .mhead-dot {
@@ -560,8 +644,8 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     z-index: 41;
     display: flex;
     flex-direction: column;
-    width: min(304px, calc(100vw - 56px));
-    background: var(--surface);
+    width: min(288px, calc(100vw - 56px));
+    background: var(--sunken);
     box-shadow: var(--shadow-md);
     animation: drawer-in var(--dur-mid) var(--ease-out);
   }
@@ -570,8 +654,8 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 56px;
-    padding: 0 var(--space-2) 0 var(--space-5);
+    height: 52px;
+    padding: 0 var(--space-2) 0 var(--space-4);
     color: var(--ink-strong);
   }
 
@@ -580,13 +664,17 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     color: var(--ink-strong);
   }
 
+  .drawer-head .brand-wordmark {
+    --wordmark-cap: 15.5px;
+  }
+
   .drawer-close {
     display: grid;
     place-items: center;
     width: 44px;
     height: 44px;
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--ink);
     cursor: pointer;
@@ -598,10 +686,9 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     outline-offset: -4px;
   }
 
-  /* The read time and 読み込み直す, on the drawer's paper instead of the masthead's obsidian. */
   .drawer-foot {
     padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--hair);
   }
 
   .drawer-foot .shell-synced {
@@ -615,7 +702,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   }
 
   .drawer-foot .shell-synced.is-button:hover {
-    border-color: var(--border);
+    background: var(--paper);
     color: var(--ink);
   }
 
@@ -625,23 +712,26 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   }
 
   .side.is-drawer {
+    position: static;
     flex: 1;
     height: auto;
     min-height: 0;
-    padding-top: var(--space-4);
-    background: var(--surface);
+    padding-top: var(--space-2);
+    background: var(--sunken);
     border-right: 0;
   }
 
   .side.is-drawer .side-item,
   .side.is-drawer .side-new,
+  .side.is-drawer .side-search,
+  .side.is-drawer .side-library-toggle,
   .side.is-drawer .ws-toggle {
     min-height: 44px;
   }
 
   html[data-desktop-platform="darwin"] .drawer-head {
     padding-top: 28px;
-    height: 84px;
+    height: 80px;
   }
 }
 
@@ -653,27 +743,27 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   from { opacity: 0; }
 }
 
-/* The editor's way back to the view it was opened from: quiet paper-on-obsidian text beside the wordmark. */
+/* Editor top bar: 52px paper bar with a single --hair bottom rule and 4 quiet control groups. */
 .top .masthead-back {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 6px;
   flex: none;
-  min-height: 44px;
-  color: var(--on-accent-muted);
-  font: var(--text-sm)/1 var(--font-sans);
+  min-height: 36px;
+  color: var(--ink-muted);
+  font: 13px/1 var(--font-sans);
   text-decoration: none;
   white-space: nowrap;
   transition: color var(--dur-fast) var(--ease-out);
 }
 
 .top .masthead-back:hover {
-  color: var(--ink-inverse);
+  color: var(--ink-strong);
 }
 
 .top .masthead-back:focus-visible {
-  outline: var(--focus-ring-inverse);
-  outline-offset: -4px;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
 }
 
 @media (max-width: 760px) {
@@ -682,12 +772,9 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   }
 }
 
-/* Editor masthead: the [B]ragi wordmark (back to the list; the emblem alone on narrow screens), a hairline, the title and medium
-   on the left; the kept-blocks note after them; save state, menu and the primary on the right. The right group takes only the
-   room its controls need and the left group the rest, so the title is never cut short beside an empty bar. */
 .top {
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: var(--space-3);
   border-top: 0;
   position: sticky;
   top: 0;
@@ -698,7 +785,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 .top .masthead-right {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-width: 0;
 }
 
@@ -709,11 +796,10 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 .top .masthead-right {
   flex: 0 0 auto;
   justify-content: flex-end;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: max-content;
 }
 
-/* An inline-flex box cannot end in an ellipsis; its text can, so a tight bar never cuts a character in half. */
 .top .protected-notice-text {
   min-width: 0;
   overflow: hidden;
@@ -723,9 +809,8 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 .top .masthead-divider {
   flex: none;
   width: 1px;
-  height: 24px;
-  margin: 0 var(--space-1);
-  background: var(--accent-border);
+  height: 16px;
+  background: var(--hair);
 }
 
 .top .doc-title {
@@ -734,12 +819,17 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   gap: var(--space-1);
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 34em;
-  padding: var(--space-3) 0;
-  color: var(--ink-inverse);
-  font: 500 var(--text-sm) var(--font-serif);
+  max-width: 24em;
+  padding: var(--space-2) 0;
+  color: var(--ink-muted);
+  font: 400 13px/1 var(--font-sans);
   white-space: nowrap;
   text-align: left;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.top button.doc-title:hover {
+  color: var(--ink-strong);
 }
 
 .top .doc-title-text {
@@ -748,126 +838,96 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   text-overflow: ellipsis;
 }
 
-/* Other versions wait behind the title: a quiet chevron says it opens something. */
 .top .doc-title.has-versions::after {
   content: '▾' / '';
   flex: none;
-  color: var(--on-accent-muted);
+  color: var(--ink-muted);
   font: 400 var(--text-xs)/1 var(--font-sans);
   transition: color var(--dur-fast) var(--ease-out), translate var(--dur-fast) var(--ease-out);
 }
 
 .top .doc-title.has-versions:hover::after,
 .top .doc-title.has-versions:focus-visible::after {
-  color: var(--ink-inverse);
+  color: var(--ink-strong);
   translate: 0 1px;
 }
 
 .top .doc-medium {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  color: var(--on-accent-muted);
-  font: var(--text-xs) var(--font-sans);
-  white-space: nowrap;
+  display: none;
 }
 
-.top .doc-medium-icon {
-  color: var(--on-accent-muted);
-}
-
-/* Below 1180px the title needs the room; the medium is still named in the ⋯ menu's version line. */
-@media (max-width: 1179px) {
-  .top .doc-medium {
-    display: none;
-  }
-}
-
-/* The bar reads in three tiers, so it never looks like a row of equal boxes.
-   1. The save status is quiet text with no surface, set apart from the controls by a hairline.
-   2. Secondary controls (変更 N か所, the judgments chip, 原文, ⋯) share one shape: 32px, --radius-md, 12px/500, a faint paper tint
-      and no outline. Hover lifts the tint and lights the top edge; on (原文 open, a menu open) is a deeper tint, never a border.
-   3. 直し終えた is the one paper surface, with a hairline top light, so the eye lands there. */
 .top .save-state {
   display: inline-flex;
   align-items: center;
   align-self: center;
   flex: none;
-  margin: 0 var(--space-2) 0 0;
-  padding-right: var(--space-4);
-  border-right: 1px solid var(--masthead-rule);
+  margin: 0 4px 0 0;
   min-height: 16px;
-  color: var(--bar-quiet);
-  font: 400 var(--text-xs)/1 var(--font-sans);
-  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  font: 400 12.5px/1 var(--font-sans);
   white-space: nowrap;
 }
 
-.top :is(.diff-legend-trigger, .judgments-chip, .source-toggle, .mobile-menu-trigger) {
+.top :is(.inspector-toggle, .judgments-chip, .source-toggle, .mobile-menu-trigger) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
+  gap: 6px;
   flex: none;
   box-sizing: border-box;
-  height: 32px;
-  min-height: 32px;
+  height: 30px;
+  min-height: 30px;
   margin: 0;
-  padding: 0 var(--space-3);
+  padding: 0 11px;
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--bar-tint);
+  background: var(--sunken);
   box-shadow: none;
-  color: var(--bar-text);
-  font: 500 var(--text-xs)/1 var(--font-sans);
-  letter-spacing: 0.02em;
+  color: var(--ink);
+  font: 500 12.5px/1 var(--font-sans);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .top .mobile-menu-trigger {
-  width: 32px;
+  width: 30px;
   padding: 0;
   background: transparent;
+  color: var(--ink-muted);
   font: 500 var(--text-base)/1 var(--font-sans);
   letter-spacing: 0.08em;
 }
 
-.top :is(.diff-legend-trigger, .judgments-chip, .source-toggle, .mobile-menu-trigger):hover:not(:disabled, [aria-pressed="true"], [aria-expanded="true"]) {
-  background: var(--bar-tint-hover);
-  box-shadow: inset 0 1px 0 var(--bar-edge);
-  color: var(--on-masthead);
+.top :is(.inspector-toggle, .judgments-chip, .source-toggle, .mobile-menu-trigger):hover:not(:disabled, [aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--hold);
+  color: var(--ink-strong);
 }
 
-.top :is(.diff-legend-trigger, .judgments-chip, .source-toggle, .mobile-menu-trigger):is([aria-pressed="true"], [aria-expanded="true"]) {
-  background: var(--bar-tint-on);
-  box-shadow: inset 0 1px 0 var(--bar-edge);
-  color: var(--on-masthead);
+.top :is(.inspector-toggle, .judgments-chip, .source-toggle, .mobile-menu-trigger):is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--selection);
+  color: var(--ink-strong);
 }
 
-.top :is(.diff-legend-trigger, .judgments-chip, .source-toggle, .mobile-menu-trigger):disabled {
+.top :is(.inspector-toggle, .judgments-chip, .source-toggle, .mobile-menu-trigger):disabled {
   opacity: 0.45;
   cursor: default;
 }
 
-/* The count carries the brass of the margin mark it explains. */
-.top .diff-legend-trigger::before {
-  content: "";
-  flex: none;
-  width: 5px;
-  height: 5px;
+.top .inspector-dot {
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--bar-brass);
+  background: var(--accent-mark);
+  flex: none;
 }
 
 .top .source-toggle {
   gap: 6px;
 }
 
-/* The primary on obsidian is paper: the one light surface in the bar. */
+/* Primary action on paper: obsidian black fill, the single black CTA on the editor screen. */
 .top .finish-primary {
   display: inline-flex;
   align-items: center;
@@ -875,32 +935,31 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   gap: 6px;
   flex: none;
   box-sizing: border-box;
-  height: 32px;
-  min-height: 32px;
-  margin-left: var(--space-3);
-  padding: 0 var(--space-4);
+  height: 30px;
+  min-height: 30px;
+  margin-left: 2px;
+  padding: 0 13px;
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--ink-inverse);
-  box-shadow: var(--bar-primary-lift);
-  color: var(--masthead);
-  font: 500 var(--text-sm)/1 var(--font-sans);
-  letter-spacing: 0.04em;
-  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--ink-inverse);
+  font: 500 13px/1 var(--font-sans);
+  letter-spacing: 0.02em;
+  transition: background-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
 }
 
 .top .finish-primary:hover:not(:disabled) {
-  background: var(--bar-primary-hover);
+  background: var(--accent-hover);
 }
 
 .top .finish-primary:active:not(:disabled) {
-  box-shadow: none;
+  scale: 0.98;
 }
 
 .top .finish-primary:disabled {
-  background: var(--bar-tint);
-  box-shadow: inset 0 0 0 1px var(--masthead-rule);
-  color: var(--bar-quiet);
+  background: var(--sunken);
+  color: var(--ink-muted);
 }
 
 /* Menu (Figma D-5): 340 wide, version on top, a rule, then 40px rows (44 on touch). */
@@ -989,7 +1048,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   align-items: center;
   gap: var(--space-2);
   flex: none;
-  color: var(--ink-inverse);
+  color: var(--ink-strong);
   font: 500 var(--text-sm)/1.5 var(--font-sans);
   white-space: nowrap;
 }
@@ -1323,7 +1382,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 @keyframes save-confirmed {
-  0%, 40% { color: var(--on-masthead); }
+  0%, 40% { color: var(--ink-strong); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1409,6 +1468,11 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     min-height: 44px;
   }
 
+  .top .inspector-toggle {
+    height: 44px;
+    min-height: 44px;
+  }
+
   .top :is(.finish-primary, .finished-mark) {
     order: 4;
   }
@@ -1428,7 +1492,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
     flex: 0 0 calc(100% + 2 * var(--space-3));
     height: 1px;
     margin: 0 calc(-1 * var(--space-3));
-    background: var(--masthead-rule);
+    background: var(--hair);
   }
 
   /* The status row: quiet text on the left, the two soft chips on the right. */
@@ -1673,7 +1737,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 .top .save-state.failed,
 .top .save-state.conflict,
 .top .save-state.backupFailed {
-  color: var(--ink-inverse);
+  color: var(--danger);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 3px;

@@ -211,6 +211,9 @@ test('editor: the margin lists the examples in force under the decisions, and on
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(`${await editorBase()}/`);
+  // Plan 2 (A+C): right inspector is closed by default and opens via the top-bar toggle.
+  await expect(page.getByTestId('judgments-rail')).toHaveCount(0);
+  await page.getByTestId('inspector-toggle').click();
   const rail = page.getByTestId('judgments-rail');
   await expect(rail.getByRole('heading', { name: /いま効いている判断/ })).toBeVisible();
   const examples = rail.getByTestId('rail-examples');
@@ -220,7 +223,8 @@ test('editor: the margin lists the examples in force under the decisions, and on
   await expect(examples.locator('del')).toHaveText('辞典の説明では、と前置きする。');
   await expect(examples.locator('ins')).toHaveText('前置きせずに書く。');
   const box = (await rail.boundingBox())!, shell = (await page.locator('.editor-shell').boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(shell.x);
+  expect(box.x).toBeGreaterThanOrEqual(shell.x + shell.width - 1);
+  expect(box.x + box.width).toBeLessThanOrEqual(1440 + 1);
   expect(await overflow(page)).toEqual({ scroll: 1440, viewport: 1440 });
   await shot(page, 'editor-rail-examples-dark-1440.png');
   await page.emulateMedia({ colorScheme: 'light' });
@@ -228,11 +232,12 @@ test('editor: the margin lists the examples in force under the decisions, and on
   await expect(page.getByRole('tab', { name: /修正事例/ })).toHaveAttribute('aria-selected', 'true');
   expect(new URL(page.url()).hash).toBe('#/ledger/examples');
 
-  // Narrower: the chip's list carries the same section.
+  // Narrower: the same inspector toggle opens the overlay drawer on the right.
   await page.setViewportSize({ width: 820, height: 1180 });
   await page.goto(`${await editorBase()}/`);
-  await page.getByTestId('judgments-chip').click();
-  const pop = page.getByTestId('judgments-pop');
+  await expect(page.locator('.ProseMirror')).toBeVisible();
+  if ((await page.getByTestId('judgments-rail').count()) === 0) await page.getByTestId('inspector-toggle').click();
+  const pop = page.getByTestId('judgments-rail');
   await expect(pop.getByTestId('rail-examples').locator('li')).toHaveCount(1);
   const popBox = (await pop.boundingBox())!;
   expect(popBox.x).toBeGreaterThanOrEqual(0); expect(popBox.x + popBox.width).toBeLessThanOrEqual(820);
@@ -478,6 +483,7 @@ test.describe('gate round 2', () => {
     await save.getByRole('button', { name: '残す', exact: true }).click();
     await expect(save.getByRole('status')).toHaveText(/事例に残しました/);
     await page.getByRole('button', { name: '編集を再開する' }).click();
+    await page.getByTestId('inspector-toggle').click();
     const examples = page.getByTestId('judgments-rail').getByTestId('rail-examples');
     await expect(examples.locator('li')).toHaveCount(1);
     await expect(examples.locator('ins')).toHaveText('The opening line. one');

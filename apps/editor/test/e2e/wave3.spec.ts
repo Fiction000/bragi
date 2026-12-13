@@ -127,22 +127,18 @@ test.describe('the ledger', () => {
     await page.keyboard.press('/');
     await expect(page.getByRole('searchbox', { name: '判断ルールを探す' })).toBeFocused();
     expect(new URL(page.url()).hash).toBe('#/ledger');
-    // The sidebar's hint names what / finds here.
-    await expect(page.locator('.side-find')).toHaveText('/で判断ルールを探す');
     await page.getByRole('tab', { name: /修正事例/ }).click();
     await expect(page.locator('.example-card')).toHaveCount(3);
     await page.locator('body').click({ position: { x: 600, y: 10 } });
     await page.keyboard.press('/');
     await expect(page.getByRole('searchbox', { name: '修正事例を探す' })).toBeFocused();
     expect(new URL(page.url()).hash).toBe('#/ledger/examples');
-    await expect(page.locator('.side-find')).toHaveText('/で修正事例を探す');
     // The list's own / still works on the list.
     await page.goto(`${lib.origin}/#/all`);
     await expect(page.locator('.q-row').first()).toBeVisible();
     await page.locator('body').click({ position: { x: 600, y: 10 } });
     await page.keyboard.press('/');
     await expect(page.getByRole('searchbox', { name: '記事を探す' })).toBeFocused();
-    await expect(page.locator('.side-find')).toHaveText('/で記事を探す');
   });
 
   test('R2-F15/F14 the examples tab searches, filters by scope on the same track as the rules, and retires through the same dialog', async ({ browser }) => {
@@ -230,14 +226,12 @@ test.describe('the list', () => {
     await expect(trigger).toBeFocused();
   });
 
-  test('R2-B6/B7 on a phone the row ⋯ and the row arrow read clearly by day and by night', async ({ browser }) => {
+  test('R2-B6/B7 on a phone the row ⋯ reads clearly by day and by night and row → arrows are removed', async ({ browser }) => {
     for (const scheme of ['light', 'dark'] as const) {
       const page = await open(browser, `${lib.origin}/#/all`, 390, scheme);
       await expect(page.locator('.q-row').first()).toBeVisible();
       expect(await contrastOf(page.locator('.q-row-menu-trigger').first()), `⋯ ${scheme}`).toBeGreaterThanOrEqual(4.5);
-      const go = page.locator('.q-go').filter({ hasText: '→' }).first();
-      expect(await go.count(), `→ ${scheme}`).toBeGreaterThan(0);
-      expect(await contrastOf(go), `→ ${scheme}`).toBeGreaterThanOrEqual(4.5);
+      await expect(page.locator('.q-go')).toHaveCount(0);
       await shot(page, `dash-all-390-${scheme}.png`);
     }
   });
@@ -266,18 +260,18 @@ test.describe('the list', () => {
     await shot(page, 'drawer-synced-390-light.png');
   });
 
-  test('R2-F21 the sidebar\'s two key caps share one border; phones show no key hints', async ({ browser }) => {
+  test('R2-F21 the sidebar\'s key caps stay quiet; phones show no proposal key hints', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/`);
-    const [find, help] = await Promise.all([page.locator('.side-find kbd').evaluate(el => getComputedStyle(el).borderTopColor), page.locator('.side-help-key').evaluate(el => getComputedStyle(el).borderTopColor)]);
-    expect(find).toBe(help);
+    await expect(page.locator('.side-search kbd')).toBeVisible();
+    await expect(page.locator('.side-help-key')).toBeVisible();
     const phone = await open(browser, `${lib.origin}/#/proposals`, 390);
     await expect(phone.locator('li.cand-row').first()).toBeVisible();
-    await expect(phone.locator('.cand-keys')).toBeHidden();
+    await expect(phone.locator('.cand-detail-foot kbd').first()).toBeHidden();
   });
 
   test('R2-F14 a candidate\'s scope choices sit on a sunken track apart from the 範囲 label', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/proposals`);
-    const scope = page.locator('li.cand-row').first().getByRole('radiogroup', { name: '範囲' });
+    const scope = page.getByTestId('cand-detail').getByRole('radiogroup', { name: '範囲' });
     await expect(scope.locator('.seg-track [role="radio"]')).toHaveCount(2);
     expect(await scope.locator('.seg-track').evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
     await shot(page, 'proposals-1440-light.png');
@@ -350,34 +344,11 @@ test.describe('the editor', () => {
     }
   });
 
-  test('R2-B5 the first-use tip never covers a margin note or the text while the article scrolls', async ({ browser }) => {
+  test('R2-B5 the persistent bottom-right tip card is removed so nothing covers notes or text while scrolling', async ({ browser }) => {
     await addNotes(lib, [2, 12]);
     for (const width of [1440, 1280, 1200, 1024] as const) {
       const page = await openEditor(browser, width);
-      const max = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
-      let seen = 0, firstSeen = -1;
-      for (let y = 0; y <= max; y += 120) {
-        await page.evaluate(top => scrollTo(0, top), y);
-        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-        const hit = await page.evaluate(() => {
-          const tip = document.querySelector('.editor-tip');
-          if (!tip) return null;
-          const t = tip.getBoundingClientRect();
-          return [...document.querySelectorAll('.notes-layer .note, .ProseMirror, .judgments-rail')].map(el => el.getBoundingClientRect())
-            .filter(b => b.width && b.height && b.left < t.right && b.right > t.left && b.top < t.bottom && b.bottom > t.top).length;
-        });
-        if (hit === null) continue;
-        seen += 1;
-        if (firstSeen < 0) firstSeen = y;
-        expect(hit, `tip at ${width}, scrolled ${y}`).toBe(0);
-      }
-      if (width === 1440) {
-        expect(seen).toBeGreaterThan(0);
-        // The evidence shows the tip where it was first free to appear.
-        await page.evaluate(top => scrollTo({ top, behavior: 'instant' }), firstSeen);
-        await expect(page.locator('.editor-tip')).toBeVisible();
-        await shot(page, 'editor-tip-1440-light.png');
-      }
+      await expect(page.locator('.editor-tip')).toHaveCount(0);
     }
   });
 
@@ -434,52 +405,42 @@ test.describe('the editor', () => {
     await expect(list.getByRole('option')).toHaveCount(4);
   });
 
-  test('R2-F16 the judgments list under the chip closes with × or Escape back to the chip, and fades while more lies below', async ({ browser }) => {
+  test('R2-F16 the right inspector closes with × or Escape back to the toggle, and keeps dialogs on top', async ({ browser }) => {
     await addVersion(lib);
     const page = await openEditor(browser, 1024);
-    const chip = page.getByTestId('judgments-chip');
-    await chip.click();
-    const pop = page.getByTestId('judgments-pop');
-    await expect(pop).toBeVisible();
-    await expect(pop).toHaveClass(/has-more/);
+    const toggle = page.getByTestId('inspector-toggle');
+    await toggle.click();
+    const drawer = page.getByTestId('judgments-rail');
+    await expect(drawer).toBeVisible();
     await shot(page, 'editor-judgments-pop-1024-light.png');
     await page.keyboard.press('Escape');
-    await expect(pop).toHaveCount(0);
-    await expect(chip).toBeFocused();
-    await chip.click();
-    await pop.getByRole('button', { name: '閉じる' }).click();
-    await expect(pop).toHaveCount(0);
-    await expect(chip).toBeFocused();
-    // Escape inside a dialog opened over the card closes only the dialog.
-    await chip.click();
+    await expect(drawer).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+    await toggle.click();
+    await drawer.getByRole('button', { name: '閉じる' }).click();
+    await expect(drawer).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+    // Escape inside a dialog opened over the inspector closes only the dialog.
+    await toggle.click();
     await page.keyboard.press('ControlOrMeta+o');
     const switcher = page.getByRole('dialog', { name: /原稿を開く|版/ });
     await expect(switcher).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(switcher).toHaveCount(0);
-    await expect(pop).toBeVisible();
+    await expect(drawer).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(pop).toHaveCount(0);
+    await expect(drawer).toHaveCount(0);
     const phone = await openEditor(browser, 390);
-    await phone.getByTestId('judgments-chip').click();
-    const close = phone.getByTestId('judgments-pop').getByRole('button', { name: '閉じる' });
+    await phone.getByTestId('inspector-toggle').click();
+    const close = phone.getByTestId('judgments-rail').getByRole('button', { name: '閉じる' });
     const box = await rect(close);
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
-    await expect(phone.getByTestId('judgments-pop')).toHaveClass(/has-more/);
-    // The fade is drawn inside the card, which stays opaque: the article never shows through its foot.
-    const card = await phone.getByTestId('judgments-pop').evaluate(el => ({ mask: getComputedStyle(el).maskImage, fade: getComputedStyle(el, '::after').backgroundImage, bg: getComputedStyle(el).backgroundColor }));
-    expect(card.mask).toBe('none');
-    expect(card.fade).toContain('linear-gradient');
-    expect(card.bg).not.toMatch(/rgba\(.*, 0\)|transparent/);
-    // The title's rule runs under the × too.
-    const head = await rect(phone.getByTestId('judgments-pop').locator('.judgments-head'));
-    expect(head.x + head.width).toBeGreaterThanOrEqual(box.x + box.width - 1);
-    expect(head.y + head.height).toBeGreaterThanOrEqual(box.y + box.height);
     await shot(phone, 'editor-judgments-pop-390-light.png');
   });
 
-  test('R2-F17 the margin\'s examples read as prose, without Markdown marks', async ({ browser }) => {
+  test('R2-F17 the inspector\'s examples read as prose, without Markdown marks', async ({ browser }) => {
     const page = await openEditor(browser, 1440);
+    await page.getByTestId('inspector-toggle').click();
     const examples = page.getByTestId('rail-examples');
     await expect(examples).toContainText('参照中の修正事例');
     await expect(examples).toContainText('言い切る形に直した');
@@ -556,7 +517,7 @@ test.describe('44px for the thumb', () => {
     await page.keyboard.press('End');
     await expect(page.locator('.section-pill.is-start')).toBeVisible();
     report.pill = await smallTargets(page);
-    await page.getByTestId('judgments-chip').click();
+    await page.getByTestId('inspector-toggle').click();
     report.judgments = await smallTargets(page);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '編集メニュー' }).click();

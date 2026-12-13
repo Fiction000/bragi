@@ -302,11 +302,13 @@ test('diff legend tracks changed paragraph count, explains the brass margin mark
   await expect(popover).toHaveText('左の真鍮の線＝元稿から変えた段落');
 
   const changedStyle = await editor.locator('[data-changed="true"]').first().evaluate(el => ({
-    width: getComputedStyle(el, '::before').width,
-    before: getComputedStyle(el, '::before').backgroundColor,
+    bg: getComputedStyle(el).backgroundColor,
+    shadow: getComputedStyle(el).boxShadow,
+    before: getComputedStyle(el, '::before').content,
   }));
-  expect(changedStyle.width).toBe('2px');
-  expect(changedStyle.before).toBe('rgb(139, 103, 45)');
+  expect(changedStyle.bg).not.toBe('rgba(0, 0, 0, 0)');
+  expect(changedStyle.shadow).toContain('inset');
+  expect(changedStyle.before).toBe('none');
 
   const p1 = editor.locator('p').nth(1);
   await p1.click();

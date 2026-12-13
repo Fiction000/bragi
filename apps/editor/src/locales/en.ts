@@ -1368,6 +1368,23 @@ const en: Record<keyof typeof ja, Message> = {
   "copy.spread.wordSelectAria": "Select {text}",
   "copy.spread.otherHeading": "Other copy on this screen",
   "copy.spread.shotLoadFailed": "Could not load the screenshot. You can still edit the copy below.",
+  "side.searchPlaceholder": "Search drafts & decisions",
+  "side.library": "Library",
+  "inspector.toggle": "Decisions & edits",
+  "inspector.toggleCount": "Decisions & edits {n}",
+  "inspector.tabJudgments": "Active decisions",
+  "inspector.tabChanges": "Changes",
+  "inspector.examplesAll": { one: "{n} reference example · View all", other: "{n} reference examples · View all" },
+  "inspector.noChanges": "No edits yet",
+  "inspector.noJudgments": "No active decisions for this draft",
+  "inspector.aria": "Decisions and changes inspector",
+  "queue.evidenceHead": { one: "Edit behind this decision ({n})", other: "Edits behind this decision ({n})" },
+  "queue.adoptHint": "Accepted rules enter the ledger for future drafts",
+  "queue.prev": "Previous candidate",
+  "queue.next": "Next candidate",
+  "queue.counter": "{current} / {total}",
+  "settings.lede": "Manage where you write, notifications, and display preferences.",
+  "settings.display.title": "Display",
 };
 
 export default en;

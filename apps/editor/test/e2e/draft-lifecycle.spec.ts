@@ -157,6 +157,7 @@ test('dashboard create -> editor input -> finish -> reflected in list and on dis
 
   await page.getByRole('link', { name: '一覧へ' }).or(page.getByRole('link', { name: '下書き一覧へ戻る' })).first().click();
   await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+  await page.getByTestId('side-library-toggle').click();
   await page.locator('nav.side a[data-view="finished"]').click();
   await expect(page.locator('[data-section="finished"]')).toContainText('朝の新規記事');
   expect(errors).toEqual([]);

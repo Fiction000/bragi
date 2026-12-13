@@ -159,8 +159,8 @@ test('390px first-step card stacks its words over its one way in, with the close
   expect(openBox!.x + openBox!.width).toBeLessThanOrEqual(390);
   expect(closeBox!.x + closeBox!.width).toBeLessThanOrEqual(390);
   expect(closeBox!.width).toBeGreaterThanOrEqual(44);
-  // The rows under it keep their full width: the card is not squeezed into one of them.
-  expect((await page.locator('.q-row .q-title').first().boundingBox())!.width).toBeGreaterThanOrEqual(240);
+  // The rows under it keep readable title room on 1-line layout alongside the ring, menu trigger, and timestamp.
+  expect((await page.locator('.q-row .q-title').first().boundingBox())!.width).toBeGreaterThanOrEqual(200);
 });
 
 test('390px editor keeps its text gutter, a 44px note lane on the right, and the plus-layer inside the viewport', async ({ page }) => {
@@ -259,6 +259,7 @@ test('keyboard focus uses the unified ink ring on light surfaces and high-contra
   expect(summaryFocus.outlineStyle).toBe('solid');
   expect(summaryFocus.outlineColor).toBe('rgb(43, 39, 35)');
 
+  await page.getByTestId('side-library-toggle').click();
   await page.locator('nav.side a[data-view="all"]').click();
   await page.getByText('Bragi へようこそ').first().click();
   const p = page.locator('.ProseMirror p').first();

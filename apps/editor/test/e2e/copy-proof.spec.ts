@@ -425,7 +425,7 @@ test('sidebar offers the demo without registering a catalog', async ({ browser, 
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${app.origin}/?lang=ja`);
-    await expect(page.locator('#side-group-drafts')).toBeVisible();
+    await page.getByTestId('side-library-toggle').click();
     await expect(page.locator('#side-group-copy')).toBeVisible();
     await expect(page.locator('a[data-copy-catalog]')).toHaveCount(0);
     await page.getByRole('link', { name: '画面の文言を試しに直す' }).click();
@@ -441,8 +441,9 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
   const page = await context.newPage();
 
   try {
-    // 1. Sidebar entry shows "画面の文言" with catalog label + count, clicking opens full-width CopyProof
+    // 1. Sidebar entry shows "画面の文言" inside ライブラリ with catalog label + count, clicking opens full-width CopyProof
     await page.goto(`${app.origin}/?lang=ja&mode=proof`);
+    await page.getByTestId('side-library-toggle').click();
     await expect(page.locator('#side-group-copy')).toHaveText('画面の文言');
     const sideLink = page.locator(`a[data-copy-catalog="${app.catalogId}"]`);
     await expect(sideLink).toContainText('サンプル アプリ');
@@ -1163,6 +1164,7 @@ test('regression [Gate R2 #1]: unmount flushes debounced edit with keepalive, be
 
     // 2. Navigate from dashboard -> catalog -> edit Cancel in 300ms debounce -> browser Back must also keepalive-flush
     await page.goto(`${app.origin}/?lang=ja&mode=proof`);
+    await page.getByTestId('side-library-toggle').click();
     await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
@@ -1494,6 +1496,7 @@ test('regression [Gate R3 #1]: canLeave guards pending debounce and in-flight PU
     page.on('dialog', acceptUnload);
     await page.goto(`${app.origin}/?lang=ja&mode=proof`);
     page.off('dialog', acceptUnload);
+    await page.getByTestId('side-library-toggle').click();
     await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 

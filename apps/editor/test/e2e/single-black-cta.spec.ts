@@ -347,13 +347,13 @@ for (const scheme of ['light', 'dark'] as const) {
         await expect(page.locator('.cand-row')).toHaveCount(0);
         await maybeShot(page, `dashboard-${scheme}-${vp.width}`);
 
-        // P2-8: the 採否待ち view keeps 採る secondary and 見送る quiet: nothing black but the plain sidebar's 新しく書く.
+        // Plan C 採否待ち: 採る A in the detail pane is the single obsidian primary; 新しく書く steps down to outline.
         await page.goto(`${app.origin}/?lang=ja#/proposals`);
         await expect(page.locator('.cand-view li.cand-row').first()).toBeVisible();
         await settled(page);
         const pending = await visibleAccentElements(page);
-        expect(pending.hits.filter(h => !h.selector.includes('side-new')), `採否待ち (${scheme} ${vp.width}) visible --accent elements`).toHaveLength(0);
-        expect(pending.hits.length).toBeLessThanOrEqual(1);
+        expect(pending.hits.length, `採否待ち (${scheme} ${vp.width}) visible --accent elements: ${JSON.stringify(pending.hits)}`).toBeLessThanOrEqual(1);
+        if (pending.hits.length === 1) expect(pending.hits[0].selector).toContain('cand-adopt');
         await noOverflow(page, `proposals ${scheme} ${vp.width}`);
         await maybeShot(page, `proposals-${scheme}-${vp.width}`);
       }

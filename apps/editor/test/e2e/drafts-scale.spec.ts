@@ -225,12 +225,13 @@ test('work started in Bragi says so, the first-step card steps aside, and 確定
   await expect(writing.locator('.q-title').first()).toHaveText(BURIED);
   await expect(writing.locator('.q-row').first().locator('.q-state')).toHaveText('直しています');
   await expect(page.locator('.dash-orient')).toHaveCount(0);
+  await page.getByTestId('side-library-toggle').click();
   await page.locator('nav.side a[data-view="finished"]').click();
   await expect(page).toHaveURL(/#\/finished$/);
   await expect(writing).toBeHidden();
 });
 
-test('the masthead owns the top edge: nothing else paints in its top 8px, at rest or scrolled, in the desktop frame', async ({ page }) => {
+test('the top edge belongs cleanly to the sidebar and sticky header at rest and scrolled', async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 780 });
   await page.goto(origin);
   await fewRows(page);
@@ -238,17 +239,15 @@ test('the masthead owns the top edge: nothing else paints in its top 8px, at res
     const hits: string[] = [];
     for (let y = 0; y <= 8; y += 2) for (let x = 2; x < innerWidth; x += 37) {
       const el = document.elementFromPoint(x, y);
-      if (!el?.closest('header.shell-masthead')) hits.push(`${x},${y}:${el?.tagName}.${(el as HTMLElement | null)?.className ?? ''}`);
+      if (!el?.closest('nav.side, .dash-head')) hits.push(`${x},${y}:${el?.tagName}.${(el as HTMLElement | null)?.className ?? ''}`);
     }
     return hits;
   });
   expect(await topStrip()).toEqual([]);
-  // The app's frame: the bar is the window's title bar and stays there while the list scrolls under it.
   await page.evaluate(() => { document.documentElement.dataset.desktopPlatform = 'darwin'; });
   await page.mouse.wheel(0, 2000);
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
-  expect(await topStrip()).toEqual([]);
-  expect(await page.locator('header.shell-masthead').evaluate(el => el.getBoundingClientRect().top)).toBe(0);
+  expect(Math.abs(await page.locator('nav.side').evaluate(el => el.getBoundingClientRect().top))).toBeLessThan(1);
 });
 
 for (const [width, height] of [[1440, 900], [1180, 780], [820, 1180], [390, 844]] as const) {

@@ -103,6 +103,8 @@ export const draftSchema = z.object({
   dueFrom: z.string().nullable(),
   /** folder: found by scanning; manual: registered in drafts.index.yaml. */
   source: z.enum(['folder', 'manual']),
+  /** Whether the article is tied to a GitHub repository (e.g. `repo` in article.yaml or drafts.index.yaml). */
+  hasRepo: z.boolean().optional(),
   prs: z.array(prInfoSchema),
   editorRuns: z.array(editorRunSchema),
   overridden: z.boolean(),

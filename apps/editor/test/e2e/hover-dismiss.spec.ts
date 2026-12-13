@@ -128,9 +128,11 @@ test('desktop hover dismiss: quiet right metadata, left ○→✓ hover & keyboa
   await expect(dismissBtn.locator('.q-dismiss-check')).toHaveCSS('opacity', '1');
   await expect(dismissBtn.locator('.q-dismiss-tip')).toHaveCSS('opacity', '1');
 
-  // Clicking dismiss does NOT open the editor; removes the row, persists archived, and shows fixed bottom toast
+  // Clicking dismiss does NOT open the editor or change URL/hash; removes the row, persists archived, and shows fixed bottom toast
+  const urlBeforeDismiss = page.url();
   await dismissBtn.click();
   await expect(page.locator('.ProseMirror')).toHaveCount(0);
+  expect(page.url()).toBe(urlBeforeDismiss);
   await expect(pendingRow).toHaveCount(0);
   const toast = page.getByTestId('archive-toast');
   await expect(toast).toBeVisible();
@@ -169,6 +171,36 @@ test('desktop hover dismiss: quiet right metadata, left ○→✓ hover & keyboa
   await page.reload();
   await expect(page.locator('.q-row[data-slug="pending-note"]')).toHaveCount(1);
   await expect(page.locator('.q-row[data-slug="zenn-in-progress"]')).toHaveCount(0);
+
+  // Navigating to an article while an undo toast is visible clears the toast cleanly
+  await page.locator('.q-row[data-slug="pending-note"] button.q-dismiss').click();
+  await expect(toast).toBeVisible();
+  await page.locator('.q-row[data-slug="repo-batch"] a.open').click();
+  await expect(page.locator('.ProseMirror')).toBeVisible();
+  await expect(toast).toHaveCount(0);
+});
+
+test('repo-backed draft with no PR yet: client opens v4 and shows 0/2 when v3 is only 1/2 finished (matching core)', async ({ page }) => {
+  const dir = path.join(drafts, 'repo-v3-partial');
+  await writeRun(dir, 'editor-run-v3', [
+    { id: 'page-1', title: 'LP Page 1 v3', medium: 'LP', finished: true, edited: true, finishedAt: '2026-12-12T12:47:02.000Z' },
+    { id: 'page-2', title: 'LP Page 2 v3', medium: 'LP', finished: false },
+  ], { listedAt: new Date('2026-12-12T09:19:16.000Z') });
+  await writeRun(dir, 'editor-run-v4', [
+    { id: 'page-1', title: 'LP Page 1 v4', medium: 'LP', finished: false },
+    { id: 'page-2', title: 'LP Page 2 v4', medium: 'LP', finished: false },
+  ], { listedAt: new Date('2026-12-12T12:44:34.000Z') });
+  await writeFile(path.join(dir, 'article.yaml'), 'medium: LP\nrepo: example/site\n');
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${origin}/?lang=ja`);
+  const row = page.locator('.q-row[data-slug="repo-v3-partial"]');
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('LP Page 1 v4');
+  await expect(row.getByTestId('draft-progress')).toHaveText('0/2');
+  await row.locator('a.open').click();
+  await expect(page.locator('.ProseMirror')).toBeVisible();
+  await expect(page.locator('.doc-title')).toContainText('LP Page 1 v4');
 });
 
 test('touch-only phone (390px) and touch-only tablet (1024px): hover-none keeps static ring and exposes 44px ⋯ menu dismiss + undo toast', async ({ browser }) => {

@@ -322,9 +322,41 @@ test('item 204: versioned run confirmed AFTER an untouched newer run was listed 
     const by = Object.fromEntries(result.drafts.map((d) => [d.slug, d]));
 
     assert.deepEqual([by['site-story'].stage, by['site-story'].waitingOn], ['pr-unknown', 'agent']);
+    assert.equal(by['site-story'].hasRepo, true);
     assert.deepEqual([by['non-repo-copy'].stage, by['non-repo-copy'].waitingOn], ['confirmed', 'none']);
+    assert.equal(by['non-repo-copy'].hasRepo, undefined);
     assert.deepEqual([by['genuine-new-rev'].stage, by['genuine-new-rev'].waitingOn], ['awaiting-confirm', 'author']);
     assert.deepEqual([by['edited-newer-rev'].stage, by['edited-newer-rev'].waitingOn], ['awaiting-confirm', 'author']);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('item 204 review regression: repo-backed draft with no PR keeps v4 active when v3 is only 1/2 finished and exposes hasRepo/listedAt/finishedAt', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-item204-repo-parity-'));
+  try {
+    const root = path.join(tmp, 'drafts');
+    const dir = path.join(root, 'repo-partial-v3');
+    await writeRun(dir, 'editor-run-v3', [
+      { id: 'page-1', title: 'Page 1 v3', medium: 'LP', finished: true, edited: true, finishedAt: '2026-12-12T12:47:02.000Z' },
+      { id: 'page-2', title: 'Page 2 v3', medium: 'LP', finished: false },
+    ], { listedAt: new Date('2026-12-12T09:19:16.000Z') });
+    await writeRun(dir, 'editor-run-v4', [
+      { id: 'page-1', title: 'Page 1 v4', medium: 'LP', finished: false },
+      { id: 'page-2', title: 'Page 2 v4', medium: 'LP', finished: false },
+    ], { listedAt: new Date('2026-12-12T12:44:34.000Z') });
+    await writeFile(path.join(dir, 'article.yaml'), 'medium: LP\nrepo: example/site\n');
+
+    const result = await scanDrafts(root, { indexFile: null, github: async () => ({ 'example/site': [] }) });
+    scanResultSchema.parse(result);
+    const d = result.drafts[0];
+    assert.equal(d.hasRepo, true);
+    assert.equal(d.prs.length, 0);
+    assert.equal(d.stage, 'awaiting-confirm');
+    assert.equal(d.waitingOn, 'author');
+    assert.equal(d.title, 'Page 1 v4');
+    assert.ok(d.editorRuns.every((r) => typeof r.listedAt === 'string'));
+    assert.equal(d.editorRuns.find((r) => r.relPath.endsWith('v3'))?.targets[0].finishedAt, '2026-12-12T12:47:02.000Z');
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

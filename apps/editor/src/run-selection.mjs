@@ -97,7 +97,8 @@ export function isRunFinished(run, defaultSelection = 'all') {
   return required.length > 0 ? required.every(t => Boolean(t.finished)) : targets.some(t => Boolean(t.finished));
 }
 
-const defaultSelectionOf = draft => (draft?.prs?.length ? 'all' : 'any');
+/** Mirrors packages/core/src/stage.ts: repo-backed or PR-linked drafts default to 'all', others to 'any'. */
+export const defaultSelectionOf = draft => (draft?.hasRepo || draft?.prs?.length ? 'all' : 'any');
 
 /** The active run to open when clicking a draft row: first unfinished active run, else first active run. */
 export function openRunOf(draft) {

@@ -406,6 +406,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       due,
       dueFrom,
       source: m.source,
+      ...(hasRepo ? { hasRepo: true } : {}),
       prs,
       editorRuns: m.editorRuns,
       overridden: m.override?.stage !== undefined || m.override?.waiting_on !== undefined,

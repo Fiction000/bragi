@@ -26,7 +26,7 @@ type Pr = { url: string; number: number; state: 'open' | 'merged' | 'closed' | '
 type Run = { key: string; relPath: string; selection?: 'any' | 'all'; listedAt?: string; targets: { id: string; title: string; finished: boolean; optional?: boolean; editedAt?: string; finishedAt?: string }[] };
 type Draft = {
   slug: string; title: string; medium: string | null; stage: string; stageLabel: string; waitingOn: 'agent' | 'author' | 'ci' | 'none';
-  openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
+  openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; hasRepo?: boolean; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
   updatedAt?: string; edited?: boolean; folder?: string; file?: string;
 };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; limits: { files: boolean; deeper: boolean }; git?: GitState | null };
@@ -269,6 +269,10 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   // New draft can be pressed once the list has been read and nothing is in flight; a list that goes away takes that back.
   useEffect(() => { onCreatable?.(Boolean(scan) && !busy); }, [scan, busy, onCreatable]);
   useEffect(() => () => onCreatable?.(false), [onCreatable]);
+  // Clear any archive toast when leaving the list for an article or another view.
+  useEffect(() => {
+    if (!active) { setLast(null); setToastPaused(false); }
+  }, [active]);
   // Auto-dismiss the bottom archive toast after TOAST_MS unless hovered, focused, or busy.
   useEffect(() => {
     if (!last || toastPaused || busy) return;

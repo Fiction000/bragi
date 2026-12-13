@@ -52,7 +52,7 @@ test('local setup, channels, MCP, return checks and a human-approved decision', 
     await expect(page.locator('.hub-flow-card')).toHaveCount(3);
     await expect(page.locator('.hub-flow')).toContainText('1 チャンネル接続中');
     await expect(page.locator('.hub-flow')).toContainText(/\d+ 件検出済み/);
-    await expect(page.locator('.hub-flow')).toContainText('元ファイル書き戻し');
+    await expect(page.locator('.hub-flow')).toContainText(ja['hub.flow.3.write']);
     await page.getByText(/チャンネルを追加/).click();
     const form = page.locator('.hub details form').first();
     for (const [kind, name, folder] of [['notes', 'X', ''], ['blog', '週末のブログ', repo], ['json', 'アプリ', repo]]) {

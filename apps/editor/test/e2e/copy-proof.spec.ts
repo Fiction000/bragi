@@ -420,13 +420,16 @@ test('static CSS contract: copy-proof.css satisfies all §7.10 design invariants
   expect(css).not.toMatch(/var\(--shadow-md\)/);
 });
 
-test('sidebar hides copy group when 0 catalogs exist', async ({ browser, page }) => {
+test('sidebar offers the demo without registering a catalog', async ({ browser, page }) => {
   const app = await startCopyFixture(browser, { withCatalog: false });
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${app.origin}/?lang=ja`);
     await expect(page.locator('#side-group-drafts')).toBeVisible();
-    await expect(page.locator('#side-group-copy')).toHaveCount(0);
+    await expect(page.locator('#side-group-copy')).toBeVisible();
+    await expect(page.locator('a[data-copy-catalog]')).toHaveCount(0);
+    await page.getByRole('link', { name: '画面の文言を試しに直す' }).click();
+    await expect(page.getByTestId('spread-target')).toBeVisible();
   } finally {
     await app.close();
   }

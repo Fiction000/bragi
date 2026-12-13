@@ -41,6 +41,7 @@ import {
   renderStaticWithPlaceholders,
   type DraftEdit,
 } from './copy-line';
+import { demoShots } from './copy-demo';
 import './copy-spread.css';
 
 const DESKTOP_SHOT_WIDTH = 440;
@@ -140,6 +141,7 @@ interface AnchoredSpreadItem {
 }
 
 export interface CopySpreadViewProps {
+  demo?: boolean;
   catalog: CopyCatalog;
   activeBucket: ScreenBucket;
   primaryLocale: string;
@@ -165,6 +167,7 @@ export interface CopySpreadViewProps {
 }
 
 export default function CopySpreadView({
+  demo,
   catalog,
   activeBucket,
   primaryLocale,
@@ -187,7 +190,9 @@ export default function CopySpreadView({
   focusRequestTick,
   bannerNode,
 }: CopySpreadViewProps) {
-  const resolvedTheme = useResolvedTheme();
+  const appTheme = useResolvedTheme();
+  const [previewTheme, setPreviewTheme] = useState<ShotTheme>();
+  const resolvedTheme = previewTheme ?? appTheme;
   const isNarrow = useIsNarrowViewport();
   const [activeLang, setActiveLang] = useState<string>(primaryLocale);
   const [shotNatural, setShotNatural] = useState<{ shotId: string; width: number; height: number } | null>(null);
@@ -231,7 +236,8 @@ export default function CopySpreadView({
   }, [activeBucket.shotId, activeBucket.shotVariants, activeLang, resolvedTheme, primaryLocale]);
 
   const activeShotId = resolvedShot?.shot_id ?? activeBucket.shotId ?? '';
-  const shotUrl = activeShotId ? `/api/copy/shots/${encodeURIComponent(activeShotId)}` : '';
+  const demoShot = demo ? demoShots.get(activeShotId) : undefined;
+  const shotUrl = demo ? demoShot?.url : activeShotId ? `/api/copy/shots/${encodeURIComponent(activeShotId)}` : '';
 
   // Reset image failure state whenever activeShotId or shotUrl changes
   useEffect(() => {
@@ -394,7 +400,7 @@ export default function CopySpreadView({
   // Desk geometry (matches Phase 1C B1/B2 at 1440x900: viewLeft=300, viewTop=24, viewW=442, viewH=792, slipLeft=806)
   const viewWidth = DESKTOP_SHOT_WIDTH + 2;
   const viewTop = 24;
-  const viewHeight = Math.max(320, Math.min(792, Math.floor(deskSize.height - 48)));
+  const viewHeight = Math.max(320, Math.min(demo && desktopShotHeight ? desktopShotHeight + 2 : 792, Math.floor(deskSize.height - 48)));
   const leaderGap = deskSize.width >= 1200 ? 64 : 40;
   const viewLeft = deskSize.width >= 1400
     ? 300
@@ -636,6 +642,7 @@ export default function CopySpreadView({
             style={{
               fontSize: `${geom.fontSize}px`,
               fontWeight: geom.fontWeight,
+              color: demoShot?.ink,
             }}
           >
             {liveText}
@@ -1156,11 +1163,46 @@ export default function CopySpreadView({
     );
   };
 
+  const languageControl = secondaryLocale && (
+    <div className="cs-mast-seg" role="group" aria-label={t('copy.spread.langGroup')} data-testid="spread-lang-seg">
+      <button
+        type="button"
+        aria-pressed={activeLang === primaryLocale}
+        onClick={() => setActiveLang(primaryLocale)}
+      >
+        {primaryLocale === 'ja' ? t('copy.spread.langJa') : primaryLocale}
+      </button>
+      <button
+        type="button"
+        aria-pressed={activeLang === secondaryLocale}
+        onClick={() => setActiveLang(secondaryLocale)}
+      >
+        {secondaryLocale === 'en' ? t('copy.spread.langEn') : secondaryLocale}
+      </button>
+    </div>
+  );
   const canFlipScreen = allNavScreens.length > 1;
   const canStepEntry = anchoredItems.length > 1;
 
   return (
     <>
+      {demo ? (
+        <header className="cp-mast cs-demo">
+          <button type="button" className="cp-mast-back" aria-label={t('copy.back')} onClick={onBack}>←</button>
+          <div className="cp-mast-space">
+            <h1 className="cp-mast-title">{catalog.label}</h1>
+            <span className="cp-mast-count">{t('copy.demo.note')}</span>
+          </div>
+          {languageControl}
+          <div className="cs-mast-seg" role="group" aria-label={t('settings.theme.title')}>
+            {(['light', 'dark'] as const).map(theme => (
+              <button type="button" key={theme} aria-pressed={resolvedTheme === theme} onClick={() => setPreviewTheme(theme)}>
+                {t(theme === 'light' ? 'settings.theme.light' : 'settings.theme.dark')}
+              </button>
+            ))}
+          </div>
+        </header>
+      ) : <>
       <header className="cp-mast">
         <button type="button" className="cp-mast-back" onClick={onBack}>← {t('copy.back')}</button>
         <span className="cp-mast-sep" aria-hidden="true" />
@@ -1185,24 +1227,7 @@ export default function CopySpreadView({
           </button>
         </span>
         <span className="cp-mast-space" />
-        {secondaryLocale && (
-          <div className="cs-mast-seg" role="group" aria-label={t('copy.spread.langGroup')} data-testid="spread-lang-seg">
-            <button
-              type="button"
-              aria-pressed={activeLang === primaryLocale}
-              onClick={() => setActiveLang(primaryLocale)}
-            >
-              {primaryLocale === 'ja' ? t('copy.spread.langJa') : primaryLocale}
-            </button>
-            <button
-              type="button"
-              aria-pressed={activeLang === secondaryLocale}
-              onClick={() => setActiveLang(secondaryLocale)}
-            >
-              {secondaryLocale === 'en' ? t('copy.spread.langEn') : secondaryLocale}
-            </button>
-          </div>
-        )}
+        {languageControl}
         <span className="cp-mast-count" data-testid="copy-count">
           {changedCount > 0 ? (
             <>
@@ -1253,6 +1278,7 @@ export default function CopySpreadView({
         </span>
       </header>
 
+      </>}
       {bannerNode}
 
       {/* Exclusive mount: render desktop spread OR mobile spread (never both simultaneously) */}
@@ -1445,7 +1471,7 @@ export default function CopySpreadView({
         </main>
       )}
 
-      <div className="cp-dock">
+      {!demo && <div className="cp-dock">
         {blockingCount > 0 && (
           <p className="cp-dock-block">{t('copy.blockingHint', { n: blockingCount })}</p>
         )}
@@ -1459,7 +1485,7 @@ export default function CopySpreadView({
             ? t(isSnapshot ? 'copy.submit.webhookCount' : 'copy.submit.prCount', { n: changedCount })
             : t(isSnapshot ? 'copy.submit.webhook' : 'copy.submit.pr')}
         </button>
-      </div>
+      </div>}
     </>
   );
 }

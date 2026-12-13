@@ -81,7 +81,7 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
         <p className="side-group" id={drawer ? 'drawer-group-judgments' : 'side-group-judgments'}>{t('side.group.judgments')}</p>
         <ul aria-labelledby={drawer ? 'drawer-group-judgments' : 'side-group-judgments'}>{judgments.map(link)}</ul>
       </>}
-      {copyCatalogs && copyCatalogs.length > 0 && <>
+      {copyCatalogs && <>
         <p className="side-group" id={drawer ? 'drawer-group-copy' : 'side-group-copy'}>{t('side.group.copy')}</p>
         <ul aria-labelledby={drawer ? 'drawer-group-copy' : 'side-group-copy'}>
           {copyCatalogs.map(cat => {
@@ -92,6 +92,10 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
               <span className="side-count figures">{cat.entry_count}</span>
             </a></li>;
           })}
+          <li><a className="side-item is-quiet" href="/#/copy-demo"
+            onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick('#/copy-demo'); }}>
+            <span className="side-label">{t('copy.demo.open')}</span>
+          </a></li>
         </ul>
       </>}
     </div>

@@ -611,3 +611,45 @@
     height: 36px;
   }
 }
+
+.cp-mast.cs-demo {
+  display: flex;
+}
+
+@media (max-width: 1023px) {
+  .cp-mast.cs-demo {
+    height: auto;
+    min-height: 56px;
+    padding: var(--space-2) var(--space-3);
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .cs-demo .cp-mast-space {
+    flex-basis: 170px;
+  }
+
+  .cs-demo .cs-mast-seg button {
+    min-height: 36px;
+  }
+
+  .cs-demo ~ .cs-mobile {
+    max-width: 400px;
+    margin: 0 auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .cs-demo .cp-mast-space {
+    flex-basis: calc(100% - 56px);
+  }
+
+  .cs-demo .cs-mast-seg button {
+    padding: 0 var(--space-2);
+    min-height: 40px;
+  }
+
+  .cs-demo ~ .cs-mobile .cs-preview {
+    height: clamp(260px, 44dvh, 410px);
+  }
+}

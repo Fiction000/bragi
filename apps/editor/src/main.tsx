@@ -329,15 +329,15 @@ function Root() {
   if (relocating && !editorRoute) return <Setup relocate onCancel={() => setRelocating(false)} onDone={startOverInNewPlace} />;
   // The workspace's mode is read before the welcome screen gives way, so the transition lands on the list and not on a blank page.
   if (!editorRoute && (setup || canRescope) && page === '#/setup') return <Onboarding initial={setup} />;
-  if (setup && !editorRoute) return <Setup onDone={() => readMode().then(m => runViewTransition(() => applyMode(m), 'forward'))} />;
+  const demo = copyRoute && page === '#/copy-demo';
+  if (setup && !editorRoute && !demo) return <Setup onDone={() => readMode().then(m => runViewTransition(() => applyMode(m), 'forward'))} />;
   const activeCopyCatalogId = copyParsed?.catalogId ?? copyCatalogs[0]?.catalog_id ?? null;
+  const backFromCopy = () => go(dashboard ? hashOf(backView) : '#/');
+  const proof = copyRoute && (demo
+    ? <CopyProof key="demo" demo catalogId={null} screen={null} onNavigate={go} onBack={backFromCopy} />
+    : <CopyProof key={`catalog:${activeCopyCatalogId ?? ''}`} catalogId={activeCopyCatalogId} screen={copyParsed?.screen ?? null} onNavigate={go} onBack={backFromCopy} onChanged={refreshCounts} />);
   if (dashboard === false && !editorRoute) {
-    if (copyRoute) {
-      return <>
-        <CopyProof key={activeCopyCatalogId ?? ''} catalogId={activeCopyCatalogId} screen={copyParsed?.screen ?? null} onNavigate={go} onBack={() => go('#/')} onChanged={refreshCounts} />
-        {help.dialog}
-      </>;
-    }
+    if (proof) return <>{proof}{help.dialog}</>;
     return <><App onHelp={help.show} />{help.dialog}</>;
   }
   const list = isListView(view) ? view : null;
@@ -352,7 +352,7 @@ function Root() {
   </>;
   return <>
     {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} copyCatalogs={copyCatalogs} go={go} onNew={newDraft} onHelp={help.show} canNew={canCreate} switchable={canRescope} hidden={editorRoute || copyRoute}>{content}</Shell> : content}
-    {copyRoute && <CopyProof key={activeCopyCatalogId ?? ''} catalogId={activeCopyCatalogId} screen={copyParsed?.screen ?? null} onNavigate={go} onBack={() => go(hashOf(backView))} onChanged={refreshCounts} />}
+    {proof}
     {editorRoute && <App key={pathname} onBack={backToList} backLabel={showShell ? viewLabel(backView, drafts) : undefined} backHref={`/${hashOf(backView)}`} onOpen={navigateWith} onLedger={ledgerOn ? () => go('#/ledger') : undefined} onExamples={ledgerOn ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} onHelp={help.show} />}
     {help.dialog}
   </>;

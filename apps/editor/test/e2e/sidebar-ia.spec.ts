@@ -363,3 +363,15 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   });
 }
+
+test('returning from the journal demo keeps the draft search', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(origin + '/#/all');
+  const find = page.getByRole('searchbox');
+  await find.fill('合成');
+  await item(page, /画面の文言を試しに直す/).click();
+  await expect(page.getByTestId('spread-target')).toBeVisible();
+  await page.locator('.cs-demo .cp-mast-back').click();
+  await expect(page).toHaveURL(origin + '/#/all');
+  await expect(find).toHaveValue('合成');
+});

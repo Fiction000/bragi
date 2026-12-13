@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-Bragi is currently in pre-1.0 development. Security fixes are applied to the latest code on `main` and the most recent pre-release tag.
+Bragi is currently in pre-1.0 development. Security fixes are applied to `main` and the most recent release.
 
 | Version | Supported |
 | --- | --- |
-| `main` / latest `0.1.x` | Yes |
-| Older tags or snapshots | No |
+| `main` and the latest release (currently `v0.1.0-beta.2`) | Yes |
+| Older releases | No |
 
 ## Reporting a Vulnerability
 
@@ -22,10 +22,12 @@ Report vulnerabilities privately using **GitHub Private Vulnerability Reporting 
    - Minimal reproduction steps or a proof-of-concept using synthetic data (never include real API keys, tokens, or private manuscripts).
    - Any suggested mitigation or patch, if known.
 
+If the form is unavailable, open a public issue titled "Security contact request" **without any details**, and a maintainer will reply with a private channel.
+
 ## Response Policy
 
-- **Acknowledgment**: Maintainers aim to acknowledge private reports within **3 business days**.
-- **Triage and assessment**: We will confirm reproducibility, assess severity, and share an initial response plan within **7 days**.
+- **Acknowledgment**: We aim to acknowledge private reports within **3 business days**.
+- **Triage and assessment**: We aim to confirm reproducibility, assess severity, and share an initial response plan within **7 days**.
 - **Remediation and disclosure**: Once a fix is verified, we will coordinate a release and publish a GitHub Security Advisory crediting the reporter (unless you prefer to remain anonymous). Please allow a reasonable coordinated disclosure window before sharing details publicly.
 
 ## Security Model and Scope

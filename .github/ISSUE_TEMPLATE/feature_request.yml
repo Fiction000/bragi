@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for suggesting an improvement to Bragi! Please share the workflow problem you are trying to solve.
+        Describe the workflow problem you are trying to solve and how you would like Bragi to handle it.
 
   - type: textarea
     id: problem
@@ -35,12 +35,13 @@ body:
   - type: dropdown
     id: component
     attributes:
-      label: Target area
+      label: Component
       options:
         - Editor UI / Local Server
         - CLI (bragi)
         - MCP Server
         - Desktop App
+        - Store / Sync Engine
         - Decision Ledger / Proposals
         - Copy Proofing
         - Documentation

@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug! Please fill in the details below so we can reproduce and fix it quickly.
+        Please fill in the details below so we can reproduce the bug.
         If this is a security vulnerability, please use [GitHub Security Advisories](https://github.com/Fiction000/bragi/security/advisories/new) instead of a public issue.
 
   - type: textarea
@@ -42,12 +42,14 @@ body:
     attributes:
       label: Component
       options:
-        - Editor UI / Local Server (@wle/editor)
-        - CLI (bragi / @wle/core)
-        - MCP Server (@wle/mcp)
-        - Desktop App (apps/desktop)
-        - Store / Sync Engine (@wle/store)
+        - Editor UI / Local Server
+        - CLI (bragi)
+        - MCP Server
+        - Desktop App
+        - Store / Sync Engine
+        - Decision Ledger / Proposals
         - Copy Proofing
+        - Documentation
         - Other
     validations:
       required: true
@@ -65,20 +67,29 @@ body:
       required: true
 
   - type: input
-    id: version
+    id: bragi_version
     attributes:
-      label: Bragi version and Node.js version
-      description: Output of `git rev-parse --short HEAD` (or release tag) and `node -v`.
-      placeholder: "e.g. v0.1.0-beta.2 / Node v22.18.0"
+      label: Bragi version
+      description: Release tag (for example `v0.1.0-beta.2`) or, if you built from source, the output of `git rev-parse --short HEAD`.
+      placeholder: "e.g. v0.1.0-beta.2"
     validations:
       required: true
+
+  - type: input
+    id: node_version
+    attributes:
+      label: "Node.js version (`node -v`)"
+      description: Output of `node -v` (leave blank if you use the standalone desktop app).
+      placeholder: "e.g. v22.18.0"
+    validations:
+      required: false
 
   - type: textarea
     id: doctor_output
     attributes:
       label: "`bragi doctor` output"
       description: |
-        Run `node packages/core/src/bragi.ts doctor` (or `npx bragi doctor`) and paste the output below.
+        From a cloned repo, run `npx bragi doctor` (after `npm ci --ignore-scripts`) and paste the output. If you use the desktop app and cannot run it, say so.
         `bragi doctor` is read-only and never prints secrets, though you may redact personal folder names if you prefer.
       placeholder: |
         [PASS] config       Loaded config (bragi.config.json)

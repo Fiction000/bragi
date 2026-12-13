@@ -1311,6 +1311,12 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
                 return response(res, 200, { ok: true, workspace: workspaceTag() });
               } finally { settingUp = false; }
             }
+            if (body?.action === 'agents' && (!plainRoot || !ledgerDir)) {
+              const launch = mcpLaunch({ configFile, here: root, env: serverEnv });
+              const previewEnv = { ...serverEnv };
+              delete previewEnv.BRAGI_CONFIG;
+              return response(res, 200, await agents({ ...options, env: previewEnv, launch, editorUrl: 'http://127.0.0.1:' + actualPort }, 'agents'));
+            }
             if (!plainRoot || !ledgerDir) return response(res, 409, { code: 'changed' });
             const context = { ...options, root: plainRoot, ledger: ledgerDir };
             if (body?.action === 'list') return response(res, 200, { ...(await channelList(context)), workspace: workspaceTag() });

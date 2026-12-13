@@ -42,7 +42,7 @@ export function HttpMcpSection() {
   </div>;
 }
 
-export function WebhooksSection({ Row, canRegister = true, finishWorkspace }: { finishWorkspace?: string; Row: (p: { id: string; title: string; children: React.ReactNode }) => React.ReactElement; canRegister?: boolean }) {
+export function WebhooksSection({ Row, canRegister = true, finishWorkspace, onCount }: { finishWorkspace?: string; Row: (p: { id: string; title: string; children: React.ReactNode }) => React.ReactElement; canRegister?: boolean; onCount?: (count: number) => void }) {
   const [data, setData] = useState<Webhooks | null>(null);
   const [absent, setAbsent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,6 +55,9 @@ export function WebhooksSection({ Row, canRegister = true, finishWorkspace }: { 
     fetch('/api/webhooks').then(async r => { if (!live) return; if (r.status === 404) setAbsent(true); else if (r.ok) { const answer = await r.json(); if (live) setData(answer); } }).catch(() => {});
     return () => { live = false; };
   }, []);
+  useEffect(() => {
+    if (data) onCount?.(data.endpoints.filter(e => e.enabled).length);
+  }, [data, onCount]);
   if (absent || !data) return null;
   const send = async (url: string, body: unknown, done?: (answer: Webhooks & { replayed?: number }) => string) => {
     if (sending.current) return false;

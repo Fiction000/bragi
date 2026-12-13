@@ -116,3 +116,39 @@ test('only the guided edit produces a local proposal, never an unrelated manuscr
     assert.equal((await result(source.replace(lesson.before, lesson.after)))[0].rule, lesson.rule);
   }
 });
+
+test('pre-start agents preview is read-only, then zero-config start opens sample and connects detected agent', async t => {
+  const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-prestart-')));
+  const configFile = path.join(home, 'app', 'bragi.config.json');
+  await mkdir(path.join(home, '.cursor'));
+  const env = { BRAGI_CONFIG: configFile, HOME: home, PATH: '', APPDATA: home };
+  const server = await createEditorServer({
+    port: 0, github: null, desktopToken: null, webhookUrl: null, distill: null,
+    setup: { configFile, home, env, secrets: testSecrets(), lookup: { home, systemDirs: [] } },
+  });
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); await rm(home, { recursive: true, force: true }); });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const url = origin + '/api/setup/integrations';
+  const post = async (body, status = 200) => {
+    const r = await fetch(url, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await r.json();
+    assert.equal(r.status, status, JSON.stringify(data));
+    return data;
+  };
+  // Before start: agents inspection works without an existing config file and writes nothing.
+  const preview = await post({ action: 'agents' }, 200);
+  const cursorRow = preview.rows.find(r => r.id === 'cursor');
+  assert.equal(cursorRow?.detected, true);
+  await assert.rejects(() => readFile(configFile, 'utf8'));
+  // Mutations are still refused before start.
+  await post({ action: 'connect', client: 'cursor' }, 409);
+  // Zero-config start creates ~/Documents/Bragi and returns workspace tag for sample + connect.
+  const started = await post({ action: 'start', folder: '', lang: 'ja' }, 200);
+  assert.ok(started.workspace);
+  const sample = await post({ action: 'sample', workspace: started.workspace, lang: 'ja' }, 201);
+  assert.match(sample.url, /^\/r\/[^/]+\//);
+  const connected = await post({ action: 'connect', workspace: started.workspace, client: 'cursor' }, 200);
+  const after = connected.rows.find(r => r.id === 'cursor');
+  assert.equal(after?.mcp, 'current');
+  assert.equal(after?.skill, 'current');
+});

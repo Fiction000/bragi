@@ -201,10 +201,11 @@ test('mouse click on > ライブラリ and sidebar items leaves zero outline/bor
     focusVisible: false,
   });
 
-  // Mouse click on a sidebar nav item: zero focus ring / outline / border
+  // Mouse click on a sidebar nav item: preserves DOM focus for continuity while showing zero outline/border/box-shadow
   const proposals = side.locator('a.side-item[data-view="proposals"]');
   await proposals.click();
   await expect(proposals).toHaveAttribute('aria-current', 'page');
+  await expect(proposals).toBeFocused();
   const afterNavClick = await proposals.evaluate(el => {
     const s = getComputedStyle(el);
     return {
@@ -221,30 +222,20 @@ test('mouse click on > ライブラリ and sidebar items leaves zero outline/bor
     focusVisible: false,
   });
 
-  // Keyboard Tab navigation MUST activate :focus-visible with a clear outline ring
-  let hitLibWithFocusVisible = false;
-  for (let i = 0; i < 12; i++) {
-    await page.keyboard.press('Tab');
-    const state = await page.evaluate(() => {
-      const a = document.activeElement as HTMLElement | null;
-      if (!a) return null;
-      const s = getComputedStyle(a);
-      return {
-        testId: a.getAttribute('data-testid'),
-        focusVisible: a.matches(':focus-visible'),
-        outlineStyle: s.outlineStyle,
-        outlineWidth: parseFloat(s.outlineWidth),
-      };
-    });
-    if (state?.testId === 'side-library-toggle') {
-      expect(state.focusVisible).toBe(true);
-      expect(state.outlineStyle).toBe('solid');
-      expect(state.outlineWidth).toBeGreaterThanOrEqual(2);
-      hitLibWithFocusVisible = true;
-      break;
-    }
-  }
-  expect(hitLibWithFocusVisible, 'keyboard Tab must reach side-library-toggle with :focus-visible ring').toBe(true);
+  // Single deterministic Tab from proposals moves directly to side-library-toggle with :focus-visible ring
+  await page.keyboard.press('Tab');
+  await expect(lib).toBeFocused();
+  const afterTab = await lib.evaluate(el => {
+    const s = getComputedStyle(el);
+    return {
+      focusVisible: el.matches(':focus-visible'),
+      outlineStyle: s.outlineStyle,
+      outlineWidth: parseFloat(s.outlineWidth),
+    };
+  });
+  expect(afterTab.focusVisible).toBe(true);
+  expect(afterTab.outlineStyle).toBe('solid');
+  expect(afterTab.outlineWidth).toBeGreaterThanOrEqual(2);
 });
 
 test('PR #160 hover-dismiss and undo toast remain intact on slim rows, and 390px mobile has zero overflow in light & dark', async ({ page }) => {

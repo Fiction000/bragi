@@ -470,7 +470,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
             className="q-group-toggle"
             aria-expanded={!collapsed}
             aria-controls={panelId}
-            onClick={e => { if (e.detail > 0) e.currentTarget.blur(); toggleGroup(collapseKey); }}
+            onClick={() => toggleGroup(collapseKey)}
           >
             <svg className="q-group-chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
               <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />

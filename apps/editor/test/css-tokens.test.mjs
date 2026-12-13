@@ -248,55 +248,114 @@ test('prefers-reduced-motion: reduce fallback and html/body overflow-x: clip exi
   );
 });
 
-test('no bare outline: none outside the explicit writing-canvas and bordered-note allowlist', () => {
-  // Only the full-page writing canvas (.ProseMirror:focus, caret indicates focus) and
-  // margin note textarea (.note textarea:focus, bordered focus indicator) may suppress outline.
-  const ALLOWED_OUTLINE_NONE = new Map([
-    ['style.css::.ProseMirror:focus', () => true],
-    ['style.css::.note textarea:focus', body => /\bborder-bottom-color\s*:/i.test(body)],
-  ]);
+const ALLOWED_OUTLINE_NONE = new Map([
+  ['style.css::.ProseMirror:focus', () => true],
+  ['style.css::.note textarea:focus', body => /\bborder-bottom-color\s*:/i.test(body)],
+]);
 
-  const splitSelectors = sel => {
-    const out = [];
-    let cur = '';
-    let depth = 0;
-    for (const ch of sel) {
-      if (ch === '(') depth += 1;
-      else if (ch === ')') depth = Math.max(0, depth - 1);
-      if (ch === ',' && depth === 0) {
-        if (cur.trim()) out.push(cur.trim());
-        cur = '';
-      } else {
-        cur += ch;
-      }
+function splitSelectors(sel) {
+  const out = [];
+  let cur = '';
+  let depth = 0;
+  for (const ch of sel) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' && depth === 0) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
     }
-    if (cur.trim()) out.push(cur.trim());
-    return out;
-  };
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
 
+function hasGenuineFocusVisibleOutline(blocks) {
+  for (const { selector, body } of blocks) {
+    if (!/\boutline\s*:/i.test(body)) continue;
+    if (/\boutline\s*:\s*(?:none|0(?:\s*;|\s*$))/i.test(body)) continue;
+    const parts = splitSelectors(selector);
+    for (const part of parts) {
+      // Strip :not(...) arguments so :focus:not(:focus-visible) cannot satisfy the check.
+      const withoutNot = part.replace(/:not\([^)]*\)/g, '');
+      if (/:focus-visible\b/.test(withoutNot)) return true;
+    }
+  }
+  return false;
+}
+
+function findBareOutlineViolations(file, rawCss) {
+  const css = stripComments(rawCss);
+  const blocks = extractRuleBlocks(css);
+  const hasVisibleFocusRing = hasGenuineFocusVisibleOutline(blocks);
   const violations = [];
-  for (const file of listCssFiles()) {
-    const css = stripComments(readCss(file));
-    const blocks = extractRuleBlocks(css);
-    for (const { selector, body } of blocks) {
-      if (!/\boutline\s*:\s*(?:none|0(?:\s*;|\s*$))/i.test(body)) continue;
-      const parts = splitSelectors(selector);
-      for (const part of parts) {
-        if (/:focus:not\(:focus-visible\)\s*$/.test(part)) {
-          if (!/:focus-visible\b/.test(css)) {
-            violations.push(`${file}: :focus:not(:focus-visible) without matching :focus-visible`);
-          }
-          continue;
+  for (const { selector, body } of blocks) {
+    if (!/\boutline\s*:\s*(?:none|0(?:\s*;|\s*$))/i.test(body)) continue;
+    const parts = splitSelectors(selector);
+    for (const part of parts) {
+      if (/:focus:not\(:focus-visible\)\s*$/.test(part)) {
+        if (!hasVisibleFocusRing) {
+          violations.push(`${file}: :focus:not(:focus-visible) without matching :focus-visible`);
         }
-        const key = `${file}::${part}`;
-        const check = ALLOWED_OUTLINE_NONE.get(key);
-        if (!check || !check(body)) {
-          violations.push(`${file}: disallowed outline:none on "${part}"`);
-        }
+        continue;
+      }
+      const key = `${file}::${part}`;
+      const check = ALLOWED_OUTLINE_NONE.get(key);
+      if (!check || !check(body)) {
+        violations.push(`${file}: disallowed outline:none on "${part}"`);
       }
     }
   }
+  return violations;
+}
+
+test('no bare outline: none outside the explicit writing-canvas and bordered-note allowlist', () => {
+  // Only the full-page writing canvas (.ProseMirror:focus, caret indicates focus) and
+  // margin note textarea (.note textarea:focus, bordered focus indicator) may suppress outline.
+  const violations = [];
+  for (const file of listCssFiles()) {
+    violations.push(...findBareOutlineViolations(file, readCss(file)));
+  }
   assert.deepEqual(violations, [], `Found bare outline: none violations:\n${violations.join('\n')}`);
+});
+
+test(':focus:not(:focus-visible) outline suppression requires a genuine visible :focus-visible rule', () => {
+  const onlyNegated = '.x:focus:not(:focus-visible) { outline: none; }';
+  assert.deepEqual(
+    findBareOutlineViolations('fixture.css', onlyNegated),
+    ['fixture.css: :focus:not(:focus-visible) without matching :focus-visible'],
+    'must fail when stylesheet has only :focus:not(:focus-visible) and no genuine :focus-visible rule',
+  );
+
+  const noOutlineOnFocusVisible = `
+    .x:focus:not(:focus-visible) { outline: none; }
+    .x:focus-visible { background: var(--side-hover); }
+  `;
+  assert.deepEqual(
+    findBareOutlineViolations('fixture.css', noOutlineOnFocusVisible),
+    ['fixture.css: :focus:not(:focus-visible) without matching :focus-visible'],
+    'must fail when :focus-visible does not declare a visible outline',
+  );
+
+  const outlineNoneFocusVisible = `
+    .x:focus:not(:focus-visible) { outline: none; }
+    .x:focus-visible { outline: none; }
+  `;
+  assert.deepEqual(
+    findBareOutlineViolations('fixture.css', outlineNoneFocusVisible),
+    [
+      'fixture.css: :focus:not(:focus-visible) without matching :focus-visible',
+      'fixture.css: disallowed outline:none on ".x:focus-visible"',
+    ],
+    'must fail when :focus-visible itself suppresses outline',
+  );
+
+  const validPair = `
+    .x:focus:not(:focus-visible) { outline: none; }
+    .x:focus-visible { outline: var(--focus-ring); }
+  `;
+  assert.deepEqual(findBareOutlineViolations('fixture.css', validPair), []);
 });
 
 test('dark-surface controls use --focus-ring-inverse on :focus-visible', () => {

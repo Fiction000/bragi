@@ -87,14 +87,13 @@ function Synced({ at, loaded, reload }: { at: string; loaded: Date; reload?: () 
   if (!reload) return null;
   const hhmm = loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' });
   const tip = t('dash.reloadTip', { time: hhmm });
-  const run = (e: MouseEvent<HTMLButtonElement>) => {
-    if (e.detail > 0) e.currentTarget.blur();
+  const run = () => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     void reload().catch(() => {}).finally(() => { running.current = false; setBusy(false); });
   };
-  return <button type="button" className="shell-synced is-button" data-loaded-at={at} aria-busy={busy} aria-label={tip} title={tip} onClick={run}>
+  return <button type="button" className="shell-synced is-button" data-loaded-at={at} aria-busy={busy} aria-label={busy ? t('dash.reloading') : tip} title={tip} onClick={run}>
     <RefreshIcon />
   </button>;
 }
@@ -122,7 +121,7 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
   const current = view === 'examples' ? 'ledger' : view;
   const panelId = drawer ? 'drawer-library-panel' : 'side-library-panel';
   const link = (item: Item) => <li key={item.view}><a className={`side-item${item.quiet ? ' is-quiet' : ''}`} href={`/${hashOf(item.view)}`} aria-current={item.view === current ? 'page' : undefined} data-view={item.view}
-    onClick={e => { if (!plainClick(e)) return; e.preventDefault(); if (e.detail > 0) e.currentTarget.blur(); pick(hashOf(item.view)); }}>
+    onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hashOf(item.view)); }}>
     <BragiIcon name={viewIconFor(item.view)} size={14} className="side-icon" /><span className="side-label">{viewLabel(item.view, drafts)}</span>
     {item.count !== undefined && <span className={`${item.badge ? 'side-badge' : 'side-count'} figures`}>{item.count}</span>}
   </a></li>;
@@ -142,7 +141,7 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
     <div className="side-groups">
       <ul className="side-primary" aria-label={t('side.group.drafts')}>{primary.map(link)}</ul>
       {hasSecondary && <div className="side-library">
-        <button type="button" className="side-library-toggle" data-testid="side-library-toggle" aria-expanded={libraryOpen} aria-controls={panelId} onClick={e => { if (e.detail > 0) e.currentTarget.blur(); onToggleLibrary(); }}>
+        <button type="button" className="side-library-toggle" data-testid="side-library-toggle" aria-expanded={libraryOpen} aria-controls={panelId} onClick={onToggleLibrary}>
           <ChevronIcon />
           <span className="side-library-label">{t('side.library')}</span>
         </button>
@@ -155,14 +154,14 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
             {copyCatalogs.map(cat => {
               const hash = copyHashOf(cat.catalog_id);
               return <li key={cat.catalog_id}><a className="side-item" href={`/${hash}`} data-copy-catalog={cat.catalog_id}
-                onClick={e => { if (!plainClick(e)) return; e.preventDefault(); if (e.detail > 0) e.currentTarget.blur(); pick(hash); }}>
+                onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hash); }}>
                 <BragiIcon name="ui-copy" size={14} className="side-icon" />
                 <span className="side-label">{cat.label}</span>
                 <span className="side-count figures">{cat.entry_count}</span>
               </a></li>;
             })}
             <li><a className="side-item is-quiet" href="/#/copy-demo"
-              onClick={e => { if (!plainClick(e)) return; e.preventDefault(); if (e.detail > 0) e.currentTarget.blur(); pick('#/copy-demo'); }}>
+              onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick('#/copy-demo'); }}>
               <BragiIcon name="ui-copy" size={14} className="side-icon" />
               <span className="side-label">{t('copy.demo.open')}</span>
             </a></li>

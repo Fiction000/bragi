@@ -202,14 +202,14 @@ test('settings: copySources defaults to empty array and validates typed entries'
         files: ['App/Localizable.xcstrings'],
         screenshots: 'docs/copy-shots',
         locales: ['ja', 'en'],
-        github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+        github: { owner: 'example-org', repo: 'sample-app', base: 'main' },
       },
       {
         id: 'site_web',
         label: 'example.dev',
         adapter: 'snapshot',
         repo: 'relative/site',
-        github: { owner: 'Fiction000', repo: 'example.dev', base: 'master' },
+        github: { owner: 'example-org', repo: 'example.dev', base: 'master' },
       },
     ],
   }, (file) => {
@@ -224,14 +224,14 @@ test('settings: copySources defaults to empty array and validates typed entries'
       files: ['App/Localizable.xcstrings'],
       screenshots: 'docs/copy-shots',
       locales: ['ja', 'en'],
-      github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+      github: { owner: 'example-org', repo: 'sample-app', base: 'main' },
     });
     assert.deepEqual(s.copySources[1], {
       id: 'site_web',
       label: 'example.dev',
       adapter: 'snapshot',
       repo: path.join(path.resolve('/v'), 'relative/site'),
-      github: { owner: 'Fiction000', repo: 'example.dev', base: 'master' },
+      github: { owner: 'example-org', repo: 'example.dev', base: 'master' },
     });
   });
 });

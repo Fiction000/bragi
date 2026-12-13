@@ -153,15 +153,29 @@ function tryReclaimStaleLock(lockPath: string, staleLockMs: number): boolean {
   try { unlinkSync(lockPath); return true; } catch { return false; }
 }
 
-function withMigrationLock<T>(file: string, work: () => T, options?: MigrateStateOptions): T {
+export interface MigrationLockHooks {
+  openLock?: (lockPath: string) => number;
+  platform?: NodeJS.Platform;
+  sleep?: (ms: number) => void;
+}
+
+export function withMigrationLock<T>(
+  file: string,
+  work: () => T,
+  options?: MigrateStateOptions,
+  hooks?: MigrationLockHooks,
+): T {
   const lockPath = `${file}.migrate.lock`;
   const timeoutMs = options?.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
   const staleLockMs = options?.staleLockMs ?? DEFAULT_STALE_LOCK_MS;
+  const platform = hooks?.platform ?? process.platform;
+  const openLock = hooks?.openLock ?? ((p: string) => openSync(p, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600));
+  const sleep = hooks?.sleep ?? sleepSync;
   const deadline = Date.now() + timeoutMs;
   let acquired = false;
   for (let attempt = 0; ; attempt++) {
     try {
-      const fd = openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+      const fd = openLock(lockPath);
       try {
         writeSync(fd, JSON.stringify({ pid: process.pid, createdAt: Date.now() }));
       } finally {
@@ -170,18 +184,22 @@ function withMigrationLock<T>(file: string, work: () => T, options?: MigrateStat
       acquired = true;
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
-      if (tryReclaimStaleLock(lockPath, staleLockMs)) continue;
+      const code = (error as NodeJS.ErrnoException)?.code;
+      // On Windows NTFS, concurrent openSync(O_CREAT|O_EXCL) while another process is unlinking the lock file
+      // can return EPERM (STATUS_DELETE_PENDING), EBUSY, or EACCES transiently.
+      const retryable = code === 'EEXIST' || (platform === 'win32' && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'));
+      if (!retryable) throw error;
+      if (code === 'EEXIST' && tryReclaimStaleLock(lockPath, staleLockMs)) continue;
       if (Date.now() >= deadline) {
         throw new StoreError('STORE_BUSY', `${path.basename(file)} migration lock is held by another connection; nothing was changed`, { cause: error });
       }
-      sleepSync(Math.min(5 + attempt * 5, 25));
+      sleep(Math.min(5 + attempt * 5, 25));
     }
   }
   try {
     return work();
   } finally {
-    if (acquired) rmSync(lockPath, { force: true });
+    if (acquired) rmSync(lockPath, { force: true, maxRetries: 5, retryDelay: 20 });
   }
 }
 
@@ -212,7 +230,7 @@ export function backupBeforeForwardMigration(db: DatabaseSync, file: string, old
       }
     }
   } finally {
-    for (const f of [tmp, `${tmp}-wal`, `${tmp}-shm`, `${tmp}-journal`]) rmSync(f, { force: true });
+    for (const f of [tmp, `${tmp}-wal`, `${tmp}-shm`, `${tmp}-journal`]) rmSync(f, { force: true, maxRetries: 5, retryDelay: 20 });
   }
 }
 

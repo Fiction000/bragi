@@ -2,29 +2,59 @@ name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   test:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.18'
-      - run: npm ci --ignore-scripts
-      - run: npm run build
-      - run: npm run typecheck
-      - run: npm test
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+
+      - name: Install workspace dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build editor frontend
+        run: npm run build
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+
+      - name: Run unit and integration tests
+        run: npm test
+
       # The MCP server the desktop app ships and registers: bundled here, then registered in a temporary home and asked for
       # get_context. Electron itself is not downloaded.
-      - run: npm ci --ignore-scripts --prefix apps/desktop
-      - run: npm run bundle --prefix apps/desktop
-      - run: npm run smoke:mcp --prefix apps/desktop
+      - name: Install desktop dependencies
+        run: npm ci --ignore-scripts --prefix apps/desktop
+
+      - name: Bundle desktop server and MCP
+        run: npm run bundle --prefix apps/desktop
+
+      - name: Run desktop MCP smoke test
+        run: npm run smoke:mcp --prefix apps/desktop

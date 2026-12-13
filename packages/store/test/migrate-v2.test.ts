@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { constants, existsSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -8,7 +8,7 @@ import {
   sha256Hex, STATE_MIGRATIONS, STATE_SCHEMA_VERSION, StoreError, upsertWebhookEndpoint, verifyBragiWebhookSignature,
   webhookIdempotencyKey, type DatabaseSync, type Store,
 } from '../src/index.ts';
-import { migrateState, stateVersion } from '../src/migrate.ts';
+import { migrateState, stateVersion, withMigrationLock } from '../src/migrate.ts';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { tmpdir } from './helpers.ts';
@@ -673,5 +673,83 @@ test('migrate v1→v2 (9): two workspaces sharing one stateDir produce distinct 
     } finally {
       b.close();
     }
+  }
+});
+
+test('migrate lock (10): Windows transient EPERM/EBUSY/EACCES retries and succeeds; timeout yields STORE_BUSY; POSIX EPERM fails fast', async () => {
+  const dir = await tmpdir('wle-win-lock-');
+  const file = path.join(dir, `${KEY}.state.sqlite`);
+  const makeErr = (code: string) => Object.assign(new Error(`${code}: open`), { code });
+
+  // 1. Windows transient EPERM -> EBUSY -> EACCES recovers on the 4th attempt and cleans up lock file.
+  const transientCodes = ['EPERM', 'EBUSY', 'EACCES'];
+  const sleeps: number[] = [];
+  let attempts = 0;
+  let workCalls = 0;
+  const res = withMigrationLock(
+    file,
+    () => {
+      workCalls++;
+      assert.ok(existsSync(`${file}.migrate.lock`), 'lock file must exist while work runs');
+      return 'ok';
+    },
+    { lockTimeoutMs: 5_000 },
+    {
+      platform: 'win32',
+      sleep: (ms) => { sleeps.push(ms); },
+      openLock: (lockPath) => {
+        const idx = attempts++;
+        if (idx < transientCodes.length) throw makeErr(transientCodes[idx]!);
+        return openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+      },
+    },
+  );
+  assert.equal(res, 'ok');
+  assert.equal(workCalls, 1);
+  assert.equal(attempts, 4);
+  assert.deepEqual(sleeps, [5, 10, 15]);
+  assert.equal(existsSync(`${file}.migrate.lock`), false, 'lock file removed after work');
+
+  // 2. Windows persistent EPERM past lockTimeoutMs throws STORE_BUSY preserving the EPERM cause.
+  let busyAttempts = 0;
+  assert.throws(
+    () => withMigrationLock(
+      file,
+      () => 'never',
+      { lockTimeoutMs: 15 },
+      {
+        platform: 'win32',
+        openLock: () => {
+          busyAttempts++;
+          throw makeErr('EPERM');
+        },
+      },
+    ),
+    (err: unknown) => err instanceof StoreError && err.code === 'STORE_BUSY' && (err.cause as NodeJS.ErrnoException)?.code === 'EPERM',
+  );
+  assert.ok(busyAttempts >= 2, `expected retries before deadline, got ${busyAttempts}`);
+
+  // 3. POSIX (linux/darwin) EPERM is a real permission failure and must rethrow immediately without retrying.
+  for (const plat of ['linux', 'darwin'] as const) {
+    let posixAttempts = 0;
+    const posixSleeps: number[] = [];
+    assert.throws(
+      () => withMigrationLock(
+        file,
+        () => 'never',
+        { lockTimeoutMs: 5_000 },
+        {
+          platform: plat,
+          sleep: (ms) => { posixSleeps.push(ms); },
+          openLock: () => {
+            posixAttempts++;
+            throw makeErr('EPERM');
+          },
+        },
+      ),
+      (err: unknown) => (err as NodeJS.ErrnoException)?.code === 'EPERM',
+    );
+    assert.equal(posixAttempts, 1, `${plat} must not retry EPERM`);
+    assert.deepEqual(posixSleeps, [], `${plat} must not sleep on EPERM`);
   }
 });

@@ -14,7 +14,7 @@ const hasRun = async dir => (await fs.readdir(dir).catch(() => [])).some(name =>
  * One per workspace bridge. `bump()` after Bragi writes into the runs; `moved()` after it adds, renames or removes a file.
  * The signature is the index version (files written outside Bragi) and the run revision (Bragi's own writes): O(1).
  */
-export function createRunIndex({ bridge, root, draftsRoot, list = listScoped }) {
+export function createRunIndex({ bridge, root, draftsRoot, list = listScoped, materialize: materializeRun = materialize }) {
   const engine = bridge.syncEngine();
   if (!engine) throw new Error('The workspace store is closed');
   // listingGen moves with every moved(): a listing read before it is never cached after it.
@@ -52,7 +52,7 @@ export function createRunIndex({ bridge, root, draftsRoot, list = listScoped }) 
         if (!(await hasRun(path.join(runsDir, slugFor(rel))))) continue;
         if (closed) return;
         // Only a pass that wrote a version moves the revision (a run equal to its file, as after a save, stays put).
-        if (await materialize(root, rel).catch(() => false)) revision++;
+        if (await materializeRun(root, rel).catch(() => false)) revision++;
       }
     }
   }

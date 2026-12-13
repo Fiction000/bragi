@@ -118,6 +118,55 @@ span.doc-title {
   margin: 0 0 30px;
 }
 
+.ProseMirror ul[data-type="taskList"] {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 var(--space-5);
+}
+
+.ProseMirror ul[data-type="taskList"] > li {
+  display: grid;
+  grid-template-columns: 1.5em minmax(0, 1fr);
+}
+
+.ProseMirror ul[data-type="taskList"] > li > label {
+  display: flex;
+  align-items: center;
+  height: 1lh;
+  cursor: pointer;
+}
+
+.ProseMirror ul[data-type="taskList"] input {
+  margin: 0;
+  accent-color: var(--accent-mark);
+  cursor: pointer;
+}
+
+.ProseMirror ul[data-type="taskList"] > li > div > :is(p, ul[data-type="taskList"]) {
+  margin: 0;
+}
+
+.ProseMirror .bold-boundary {
+  text-decoration: underline wavy var(--accent-mark) 1px;
+  text-underline-offset: 0.25em;
+  cursor: pointer;
+}
+
+.bold-fix {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px 12px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: 500 var(--text-sm)/1.5 var(--font-sans);
+  cursor: pointer;
+}
+
+.bold-fix:hover { background: var(--sunken); }
+
 .ProseMirror h1,
 .ProseMirror h2,
 .ProseMirror h3 {

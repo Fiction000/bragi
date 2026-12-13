@@ -1,3 +1,5 @@
+import { boldBoundaries } from './bold-boundary.mjs';
+
 // Text is written with as few backslashes as the file needs. Whether a character really would be read as
 // syntax depends on its neighbours, so each paragraph is written plainly first and read back; where it does not
 // read back the same, its text nodes are marked `strict` and every markdown character gets its backslash.
@@ -24,12 +26,13 @@ const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
 
 // `before` and `after` are the characters around the text in its paragraph: '' where the paragraph starts or ends,
 // and null where a neighbour of other formatting touches it (what gets written between is not known here).
-export function lenientText(text, before = '', after = '') {
+export function lenientText(text, before = '', after = '', keepPairs = true) {
+  const literal = keepPairs && text.includes('**') ? new Set(boldBoundaries(text).flatMap(({ from, to }) => [from, to - 2])) : null;
   const chars = [...text];
   let out = '';
   let runEscaped = false;
   const plainBrackets = wikilinkBrackets(chars, after);
-  for (let i = 0; i < chars.length; i++) {
+  for (let i = 0, offset = 0; i < chars.length; offset += chars[i].length, i++) {
     const char = chars[i];
     const next = i === chars.length - 1 ? after : chars[i + 1];
     if (char === '*' || char === '_' || char === '~') {
@@ -37,7 +40,7 @@ export function lenientText(text, before = '', after = '') {
       let end = i;
       while (chars[end + 1] === char) end++;
       const outside = [i === 0 ? before : chars[i - 1], end === chars.length - 1 ? after : chars[end + 1]];
-      runEscaped = outside.includes(null) || delimits(char, outside[0], outside[1]);
+      runEscaped = !literal?.has(offset) && (outside.includes(null) || delimits(char, outside[0], outside[1]));
       out += runEscaped ? `\\${char}` : char;
     } else if (char === '`') out += '\\`';
     else if (char === '\\') out += next === null || next === '' || ASCII_PUNCTUATION.test(next) ? '\\\\' : '\\';

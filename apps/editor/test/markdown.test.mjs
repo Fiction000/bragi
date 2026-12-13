@@ -339,3 +339,48 @@ test('the source blocks of a document the schema builds but does not accept are 
   assert.deepEqual(sourceBlocks(reading(source => manager.parse(source)), schema, '# a\n\nb'), ['# a', 'b']);
   assert.equal(sourceBlocks(reading(() => invalid), schema, 'x'), null);
 });
+
+for (const source of [
+  '**機能（ベータ）**は', '**「見出し」**の', '**注記】**が', '本文の**『題名』**。', '前**【注記】**後',
+  ...[...'はのがをにともで'].map(particle => `**foo)**${particle}`),
+  '**機能（ベータ）**は、**「見出し」**の下です。',
+]) {
+  test(`punctuation boundary stays editable and literal: ${source}`, () => {
+    const value = parsed(source);
+    assert.equal(value.content[0].type, 'paragraph');
+    assert.equal(textOf(value), source);
+    assert.equal(emphasis(value), '');
+    assert.equal(write(value), source);
+  });
+}
+
+test('editing nearby prose leaves ambiguous stars, real bold, links and code intact', () => {
+  const source = '前文。**機能（ベータ）**は **正常** と `**例）**は` と [資料](https://example.org) を参照。';
+  const value = parsed(source);
+  assert.equal(value.content[0].type, 'paragraph');
+  assert.equal(emphasis(value), '正:bold 常:bold');
+  value.content[0].content[0].text = value.content[0].content[0].text.replace('前文', '序文');
+  assert.equal(write(value), source.replace('前文', '序文'));
+});
+
+test('a code span between ambiguous pairs stays code without extra escapes', () => {
+  const source = '**「見出し」**の `**通常）**は` も**（機能）**は';
+  const value = parsed(source);
+  assert.equal(value.content[0].type, 'paragraph');
+  assert.equal(value.content[0].content[1].marks[0].type, 'code');
+  assert.equal(write(value), source);
+});
+
+test('bold boundaries do not unlock HTML, footnote definitions or fenced code', () => {
+  const source = '**注記】**が残る。\n\n<details>**例）**は</details>\n\n[^1]: **注記】**が残る。\n\n```md\n**foo)**は\n```';
+  const value = parsed(source);
+  assert.deepEqual(value.content.map(node => node.type), ['paragraph', 'protectedBlock', 'protectedBlock', 'codeBlock']);
+  assert.equal(write(value), source);
+});
+
+test('explicitly escaped stars remain editable with their escapes', () => {
+  const source = String.raw`\*\*例）\*\*は文字どおり。`;
+  const value = parsed(source);
+  assert.equal(value.content[0].type, 'paragraph');
+  assert.equal(write(value), source);
+});

@@ -11,6 +11,7 @@ import { buildAgentInstructionsPrompt } from './agent-prompt';
 import { copyTextToClipboard } from './clipboard';
 import { getTheme, setTheme, THEME_MODES, type ThemeMode } from './theme';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
+import { BragiIcon } from './icons';
 import { clientName, McpSnippets, reason as mcpReason, useMcpClients } from './connect';
 import type { Scope } from './setup';
 import { useSlidingIndicator } from './view-transition';
@@ -160,7 +161,7 @@ function McpRow() {
         <div className="settings-client-line">
           <span className="settings-client-name">{clientName(c)}</span>
           <span className="settings-client-actions">
-            {c.state === 'current' && <><span className="settings-done" data-testid={`registered-${c.id}`}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>{t('settings.mcp.done')}</span>
+            {c.state === 'current' && <><span className="settings-done" data-testid={`registered-${c.id}`}><BragiIcon name="editor-done" size={15} />{t('settings.mcp.done')}</span>
               <button type="button" className="btn-quiet" disabled={off} onClick={() => void unregister(c.id)}>{t('settings.mcp.remove')}</button></>}
             {c.state === 'unavailable' && <span className="settings-client-missing">{t('connect.state.unavailable')}</span>}
             {c.state === 'error' && <button type="button" className="btn-secondary" disabled={off} onClick={recheck}>{t('connect.recheck')}</button>}

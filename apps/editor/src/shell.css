@@ -362,8 +362,21 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   color: var(--ink-strong);
 }
 
-.shell-gear {
+.bragi-icon {
   flex: none;
+}
+
+.side-icon {
+  color: var(--ink-muted);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.side-item:hover .side-icon {
+  color: var(--ink);
+}
+
+.side-item[aria-current="page"] .side-icon {
+  color: var(--accent-text);
 }
 
 .side-item.side-help {
@@ -751,10 +764,17 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
 }
 
 .top .doc-medium {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: none;
   color: var(--on-accent-muted);
   font: var(--text-xs) var(--font-sans);
   white-space: nowrap;
+}
+
+.top .doc-medium-icon {
+  color: var(--on-accent-muted);
 }
 
 /* Below 1180px the title needs the room; the medium is still named in the ⋯ menu's version line. */
@@ -843,8 +863,16 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   background: var(--bar-brass);
 }
 
+.top .source-toggle {
+  gap: 6px;
+}
+
 /* The primary on obsidian is paper: the one light surface in the bar. */
 .top .finish-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   flex: none;
   box-sizing: border-box;
   height: 32px;
@@ -1386,6 +1414,7 @@ html[data-desktop-platform="darwin"] header.shell-masthead {
   }
 
   .top .finish-primary {
+    gap: 5px;
     height: 44px;
     min-height: 44px;
     margin-left: 0;

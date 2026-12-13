@@ -235,8 +235,8 @@
 
 .ledger-views button {
   display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-2);
+  align-items: center;
+  gap: 6px;
   min-height: 40px;
   padding: var(--space-2) 0;
   border: 0;
@@ -247,9 +247,19 @@
   transition: color var(--dur-fast) var(--ease-out);
 }
 
+.ledger-tab-icon {
+  color: var(--ink-muted);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
 .ledger-views button:hover,
 .ledger-views button[aria-selected="true"] {
   color: var(--ink-strong);
+}
+
+.ledger-views button:hover .ledger-tab-icon,
+.ledger-views button[aria-selected="true"] .ledger-tab-icon {
+  color: currentColor;
 }
 
 .ledger-views button:focus-visible {

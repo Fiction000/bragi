@@ -1,6 +1,8 @@
 import { typing } from './slash-find';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { CloseIcon } from './close-icon';
+import { BragiIcon } from './icons';
+import { channelIconFor, viewIconFor } from './icon-resolve';
 import './dashboard.css';
 import ActivityLog from './activity-log';
 import { t, getLang, localeTag, type MessageKey } from './i18n';
@@ -248,8 +250,9 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     // A new read of the list (another place, a file changed) asks again: the text may now be found in other files.
   }, [words, scan?.plain, scan?.root, scan?.signature]);
   const heading = viewLabel(shownView, scan && { plain: Boolean(scan.plain), author: authorOf(scan.author) });
-  if (!scan && failure) return <main className="dash"><h1 className="dash-view-title">{heading}</h1><LoadError what={t('dash.what')} failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /></main>;
-  if (!scan) return <main className="dash" aria-busy="true"><h1 className="dash-view-title">{heading}</h1><Loading /></main>;
+  const viewIcon = viewIconFor(shownView);
+  if (!scan && failure) return <main className="dash"><h1 className="dash-view-title"><BragiIcon name={viewIcon} size={18} className="dash-view-icon" /><span>{heading}</span></h1><LoadError what={t('dash.what')} failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /></main>;
+  if (!scan) return <main className="dash" aria-busy="true"><h1 className="dash-view-title"><BragiIcon name={viewIcon} size={18} className="dash-view-icon" /><span>{heading}</span></h1><Loading /></main>;
   const setArchived = async (slugs: string[], archived: boolean, label: string, undo = false) => {
     setBusy(true); setActionError(''); setLifecycleNotice(''); changes.current++;
     const done: string[] = [];
@@ -402,8 +405,9 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
             onClick={() => toggleGroup(collapseKey)}
           >
             <svg className="q-group-chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-              <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
+            <BragiIcon name={channelIconFor(group.key)} size={14} className="q-group-icon" />
             <span className="q-group-name">{group.label}</span>
             <span className="q-group-count figures">{group.items.length}</span>
           </button>
@@ -426,7 +430,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   // Shown exactly when `q` can narrow anything, or when CMS grouping can be switched on/off.
   const toolbar: ReactNode = (tools || showOrder) && <div className="dash-tools" role={tools ? 'search' : undefined}>
     {tools && <label className="dash-find">
-      <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
+      <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.25" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" /></svg>
       <span className="sr-only">{t('dash.find.label')}</span>
       <input ref={findRef} type="search" value={text} placeholder={t('dash.find.placeholder')} aria-keyshortcuts="/" autoComplete="off" spellCheck={false}
         onChange={e => narrow({ text: e.target.value })}
@@ -453,7 +457,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const liveView = shownView === 'mine' || shownView === 'all';
   return <main className="dash" data-view={shownView}>
     <div className="dash-head">
-      <h1 id="dash-view-title" className="dash-view-title">{heading}<span className="dash-view-count figures">{total}</span></h1>
+      <h1 id="dash-view-title" className="dash-view-title"><BragiIcon name={viewIcon} size={18} className="dash-view-icon" /><span>{heading}</span><span className="dash-view-count figures">{total}</span></h1>
       <div className="dash-head-right">
         {shownView === 'published' && published.length > 0 && <button type="button" className="q-archive q-bulk" disabled={busy} onClick={() => setBulkAsk({ slugs: published.map(d => d.slug), label: t('dash.published', { n: published.length }) })}>{t('dash.archivePublished')}</button>}
         {toolbar}

@@ -5,7 +5,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRunIndex } from '../run-index.mjs';
-import { materialize, serialized } from '../plain.mjs';
+import { materialize } from '../plain.mjs';
 import { listScoped } from '../scope.mjs';
 
 async function folder(files) {
@@ -51,13 +51,20 @@ test('two lists at once after an outside edit both wait for the opened run to be
     const s = standIn(root);
     await materialize(root, 'a.md');
     await materialize(root, 'b.md');
-    const index = createRunIndex({ bridge: s.bridge, root, draftsRoot: s.draftsRoot });
+    let started, release;
+    const onStart = new Promise(r => { started = r; });
+    const hold = new Promise(r => { release = r; });
+    const index = createRunIndex({
+      bridge: s.bridge,
+      root,
+      draftsRoot: s.draftsRoot,
+      materialize: async (r, rel) => { started(); await hold; return materialize(r, rel); },
+    });
     await writeFile(path.join(root, 'a.md'), '# A edited\n');
     s.emit(['a.md']);
-    // Hold the run writes behind one that has not finished.
-    let release;
-    void serialized(() => new Promise(r => { release = r; }));
+    // Hold the first materialize until both callers are waiting and b.md has been emitted.
     const first = index.follow();
+    await onStart;
     let secondDone = false;
     const second = index.follow().then(() => { secondDone = true; });
     await turns();
@@ -78,14 +85,20 @@ test('a pass that outlives its index writes no further run: the files after the 
     const s = standIn(root);
     await materialize(root, 'a.md');
     await materialize(root, 'b.md');
-    const index = createRunIndex({ bridge: s.bridge, root, draftsRoot: s.draftsRoot });
+    let started, release;
+    const onStart = new Promise(r => { started = r; });
+    const hold = new Promise(r => { release = r; });
+    const index = createRunIndex({
+      bridge: s.bridge,
+      root,
+      draftsRoot: s.draftsRoot,
+      materialize: async (r, rel) => { started(); await hold; return materialize(r, rel); },
+    });
     await writeFile(path.join(root, 'a.md'), '# A edited\n');
     await writeFile(path.join(root, 'b.md'), '# B edited\n');
     s.emit(['a.md', 'b.md']);
-    let release;
-    void serialized(() => new Promise(r => { release = r; }));
     const pass = index.follow();
-    await turns();
+    await onStart;
     index.close();
     release();
     await pass;

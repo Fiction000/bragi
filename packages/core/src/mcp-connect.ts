@@ -604,6 +604,7 @@ export function cliMcpLaunch({
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     ...(mcpEntry ? [path.resolve(mcpEntry)] : []),
+    path.resolve(here, 'mcp.mjs'),
     path.resolve(here, '../../../apps/mcp/src/server.ts'),
     path.resolve(here, '../../../apps/desktop/bundle/mcp.mjs'),
   ];

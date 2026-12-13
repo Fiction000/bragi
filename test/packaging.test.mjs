@@ -1,0 +1,224 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import YAML from 'yaml';
+import { checkReleaseVersion } from '../scripts/check-release-version.mjs';
+import { auditTarballManifest } from '../scripts/smoke-pack.mjs';
+import { parseChecksumsFile, renderUpdatedCask, renderUpdatedFormula, updateHomebrewFiles } from '../packaging/homebrew/update-formula.mjs';
+
+const execFileAsync = promisify(execFile);
+const repoRoot = path.resolve(import.meta.dirname, '..');
+
+test('checkReleaseVersion accepts matching repo version and rejects mismatches or bad tags', async () => {
+  const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
+  const ok = await checkReleaseVersion({ tag: `v${pkg.version}`, repoRoot });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.version, pkg.version);
+  assert.equal(ok.tarballName, `bragi-cms-${pkg.version}.tgz`);
+  assert.equal(ok.dmgName, `Bragi-${pkg.version}-arm64.dmg`);
+  assert.equal(ok.prerelease, pkg.version.includes('-'));
+
+  await assert.rejects(() => checkReleaseVersion({ tag: '0.1.0', repoRoot }), /Invalid release tag/);
+  await assert.rejects(() => checkReleaseVersion({ tag: 'v9.9.9', repoRoot }), /Version mismatch/);
+});
+
+test('checkReleaseVersion detects prerelease tags when all manifests match', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-ver-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const ver = '0.2.0-beta.1';
+  const files = [
+    ['package.json', { name: 'bragi-cms', version: ver }],
+    ['apps/desktop/package.json', { name: 'bragi-desktop', version: ver }],
+    ['packages/core/package.json', { name: '@wle/core', version: ver }],
+    ['packages/store/package.json', { name: '@wle/store', version: ver }],
+    ['apps/mcp/package.json', { name: '@wle/mcp', version: ver }],
+  ];
+  for (const [rel, obj] of files) {
+    const abs = path.join(tmp, rel);
+    await mkdir(path.dirname(abs), { recursive: true });
+    await writeFile(abs, JSON.stringify(obj, null, 2));
+  }
+  const r = await checkReleaseVersion({ tag: `v${ver}`, repoRoot: tmp });
+  assert.equal(r.prerelease, true);
+  assert.equal(r.version, ver);
+});
+
+test('package.json publishConfig does not hardcode provenance (controlled by workflow flag)', async () => {
+  const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
+  assert.equal(pkg.publishConfig?.access, 'public');
+  assert.equal('provenance' in (pkg.publishConfig ?? {}), false, 'publishConfig.provenance breaks private-repo dry runs');
+});
+
+test('auditTarballManifest enforces required runtime files and rejects forbidden artifacts', () => {
+  const good = [
+    'package/package.json',
+    'package/LICENSE',
+    'package/README.md',
+    'package/bragi.config.example.json',
+    'package/dist/bragi.mjs',
+    'package/dist/mcp.mjs',
+    'package/dist/server.mjs',
+    'package/dist/index.mjs',
+    'package/dist/dist/index.html',
+    'package/dist/dist/assets/index-abc123.js',
+    'package/dist/contracts/review.schema.json',
+    'package/dist/contracts/ask.schema.json',
+    'package/dist/contracts/distill.schema.json',
+    'package/dist/contracts/edit-single.schema.json',
+    'package/dist/contracts/edit-multi.schema.json',
+    'package/dist/contracts/edit-image.schema.json',
+  ];
+  const clean = auditTarballManifest(good);
+  assert.deepEqual(clean.missing, []);
+  assert.deepEqual(clean.forbidden, []);
+
+  const missingUi = auditTarballManifest(good.filter((f) => !f.endsWith('index.html')));
+  assert.deepEqual(missingUi.missing, ['package/dist/dist/index.html']);
+
+  const leaking = auditTarballManifest([
+    ...good,
+    'package/.env',
+    'package/bragi.config.json',
+    'package/packages/core/test/foo.test.ts',
+    'package/secret.p12',
+  ]);
+  assert.equal(leaking.forbidden.length, 4);
+});
+
+test('updateHomebrewFiles updates Formula and Cask from SHA256SUMS.txt, respects --dry-run, and passes ruby -c', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-brew-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const formulaPath = path.join(tmp, 'bragi.rb');
+  const caskPath = path.join(tmp, 'bragi.cask.rb');
+  const sumsPath = path.join(tmp, 'SHA256SUMS.txt');
+
+  await cp(path.join(repoRoot, 'packaging/homebrew/bragi.rb'), formulaPath);
+  await cp(path.join(repoRoot, 'packaging/homebrew/bragi.cask.rb'), caskPath);
+
+  const tgzSha = 'a'.repeat(64);
+  const dmgSha = 'b'.repeat(64);
+  await writeFile(sumsPath, `${tgzSha}  bragi-cms-0.2.0.tgz\n${dmgSha}  Bragi-0.2.0-arm64.dmg\n`);
+
+  assert.equal(parseChecksumsFile(await readFile(sumsPath, 'utf8')).get('bragi-cms-0.2.0.tgz'), tgzSha);
+
+  const beforeFormula = await readFile(formulaPath, 'utf8');
+  const dry = await updateHomebrewFiles({
+    version: 'v0.2.0',
+    formulaPath,
+    caskPath,
+    checksumsPath: sumsPath,
+    dryRun: true,
+  });
+  assert.equal(dry.dryRun, true);
+  assert.equal(await readFile(formulaPath, 'utf8'), beforeFormula);
+
+  const real = await updateHomebrewFiles({
+    version: '0.2.0',
+    formulaPath,
+    caskPath,
+    checksumsPath: sumsPath,
+  });
+  assert.equal(real.ok, true);
+  const afterFormula = await readFile(formulaPath, 'utf8');
+  const afterCask = await readFile(caskPath, 'utf8');
+  assert.match(afterFormula, new RegExp(`url "https://github\\.com/Fiction000/bragi/releases/download/v0\\.2\\.0/bragi-cms-0\\.2\\.0\\.tgz"`));
+  assert.match(afterFormula, new RegExp(`sha256 "${tgzSha}"`));
+  assert.match(afterCask, /version "0\.2\.0"/);
+  assert.match(afterCask, new RegExp(`sha256 "${dmgSha}"`));
+
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    await execFileAsync('ruby', ['-c', formulaPath]);
+    await execFileAsync('ruby', ['-c', caskPath]);
+  }
+
+  assert.throws(() => renderUpdatedFormula(afterFormula, { url: 'http://insecure.example/a.tgz', sha256: tgzSha }), /https:\/\//);
+  assert.throws(() => renderUpdatedCask(afterCask, { version: '0.2.0', sha256: 'not-hex' }), /64 lowercase hex/);
+});
+
+test('build-dist deletes stale files in an isolated output directory without touching repo dist/', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-build-dist-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const tmpOut = path.join(tmp, 'out');
+  const tmpEditorDist = path.join(tmp, 'editor-dist');
+  await mkdir(path.join(tmpEditorDist, 'assets'), { recursive: true });
+  await writeFile(path.join(tmpEditorDist, 'index.html'), '<!doctype html><html><body>ok</body></html>\n');
+  await writeFile(path.join(tmpEditorDist, 'assets', 'index-test.js'), 'console.log("ok");\n');
+
+  const stalePath = path.join(tmpOut, 'stale-packaging-sentinel.mjs');
+  await mkdir(tmpOut, { recursive: true });
+  await writeFile(stalePath, '// should be deleted by build-dist\n');
+
+  await execFileAsync(
+    process.execPath,
+    [path.join(repoRoot, 'scripts', 'build-dist.mjs'), '--out-dir', tmpOut, '--editor-dist', tmpEditorDist],
+    { cwd: repoRoot },
+  );
+
+  await assert.rejects(() => readFile(stalePath), { code: 'ENOENT' });
+  const bragiHead = (await readFile(path.join(tmpOut, 'bragi.mjs'), 'utf8')).slice(0, 40);
+  assert.ok(bragiHead.startsWith('#!/usr/bin/env node\n'));
+  const copiedHtml = await readFile(path.join(tmpOut, 'dist', 'index.html'), 'utf8');
+  assert.match(copiedHtml, /<!doctype html>/);
+});
+
+test('release.yml enforces human approval gate, OIDC npm >= 11.5.1, tag ref checkout, and safe Homebrew tap updates', async () => {
+  const raw = await readFile(path.join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+  const wf = YAML.parse(raw);
+
+  // 1. publish-npm must NOT run on tag push; only on release:published or explicit workflow_dispatch publish_npm
+  const publishJob = wf.jobs['publish-npm'];
+  assert.ok(publishJob, 'publish-npm job exists');
+  assert.doesNotMatch(String(publishJob.if), /startsWith\(github\.ref,\s*'refs\/tags\/v'\)/, 'tag push must never auto-publish to npm');
+  assert.match(String(publishJob.if), /github\.event_name == 'release'/, 'publish-npm should run on published release');
+  assert.match(String(publishJob.if), /inputs\.publish_npm == true/, 'publish-npm should allow explicit workflow_dispatch');
+
+  // 2. OIDC path must install npm >= 11.5.1 and avoid setup-node writing an empty NODE_AUTH_TOKEN .npmrc
+  const setupNodeStep = publishJob.steps.find((s) => typeof s.uses === 'string' && s.uses.startsWith('actions/setup-node@'));
+  assert.ok(setupNodeStep, 'publish-npm sets up Node');
+  assert.equal(setupNodeStep.with?.['registry-url'], undefined, 'setup-node must not write empty NODE_AUTH_TOKEN into .npmrc');
+  const publishScript = publishJob.steps.map((s) => s.run ?? '').join('\n');
+  assert.match(publishScript, /npm@\^?11\.5\.1/, 'OIDC path must upgrade npm to >= 11.5.1');
+  assert.match(publishScript, /sha256sum/, 'release:published path must verify tarball SHA256 against SHA256SUMS.txt');
+
+  // 3. workflow_dispatch checkout must pin ref to inputs.tag when building a release (non-dry-run)
+  for (const jobName of ['verify-version', 'npm-package', 'desktop-macos']) {
+    const job = wf.jobs[jobName];
+    const checkout = job.steps.find((s) => typeof s.uses === 'string' && s.uses.startsWith('actions/checkout@'));
+    assert.ok(checkout?.with?.ref, `${jobName} checkout must set ref for workflow_dispatch tag consistency`);
+    assert.match(String(checkout.with.ref), /inputs\.tag/, `${jobName} checkout ref must honor inputs.tag`);
+  }
+  const verifyScript = wf.jobs['verify-version'].steps.map((s) => s.run ?? '').join('\n');
+  assert.match(verifyScript, /refs\/tags\//, 'verify-version must assert checked-out HEAD matches target tag commit');
+
+  // 4. update-homebrew-tap skips prereleases, rejects drafts, guards dry-run, and passes auth via GIT_CONFIG_* env
+  const brewJob = wf.jobs['update-homebrew-tap'];
+  assert.match(String(brewJob.if), /prerelease != true/, 'update-homebrew-tap must skip prerelease GitHub Releases');
+  assert.match(String(brewJob.if), /inputs\.allow_unsigned_dry_run != true/, 'update-homebrew-tap must not run on unsigned dry-run');
+  const brewScript = brewJob.steps.map((s) => s.run ?? '').join('\n');
+  assert.doesNotMatch(brewScript, /x-access-token:\$\{?HOMEBREW_TAP_TOKEN\}?@github\.com/, 'never embed token in git clone URL');
+  assert.doesNotMatch(brewScript, /git\s+-c\s+["']?http\.https:\/\/github\.com\/\.extraheader/, 'never expose git auth header in process argv');
+  assert.match(brewScript, /GIT_CONFIG_COUNT=1/, 'authenticate git via GIT_CONFIG_COUNT env var');
+  assert.match(brewScript, /GIT_CONFIG_KEY_0=["']?http\.https:\/\/github\.com\/\.extraheader["']?/, 'set GIT_CONFIG_KEY_0 to GitHub extraheader');
+  assert.match(brewScript, /GIT_CONFIG_VALUE_0=/, 'set GIT_CONFIG_VALUE_0 for git auth header');
+  assert.match(brewScript, /gh release view[\s\S]*--json\s+isDraft,isPrerelease/, 'update-homebrew-tap must inspect isDraft and isPrerelease via gh release view');
+  assert.match(brewScript, /IS_DRAFT.*true/, 'update-homebrew-tap must reject draft releases');
+
+  // 5. allow_unsigned_dry_run=true must force signed=false and never create/update Draft GitHub Release
+  const secretsStep = wf.jobs['desktop-macos'].steps.find((s) => s.id === 'secrets_check');
+  assert.ok(secretsStep?.run, 'desktop-macos secrets_check step exists');
+  const allowIdx = secretsStep.run.indexOf('ALLOW_UNSIGNED');
+  const signedTrueIdx = secretsStep.run.indexOf('signed=true');
+  assert.ok(allowIdx !== -1 && signedTrueIdx !== -1 && allowIdx < signedTrueIdx, 'desktop-macos must force signed=false on allow_unsigned_dry_run before checking secrets');
+  const draftReleaseStep = wf.jobs['draft-release'].steps.find((s) => String(s.name).includes('Create or update Draft GitHub Release'));
+  assert.ok(draftReleaseStep, 'draft-release creation step exists');
+  assert.match(String(draftReleaseStep.if), /inputs\.allow_unsigned_dry_run != true/, 'draft-release must explicitly guard against allow_unsigned_dry_run=true');
+
+  // 6. workflow_dispatch update_homebrew-only skips build/sign/draft jobs
+  for (const jobName of ['verify-version', 'npm-package', 'desktop-macos', 'draft-release']) {
+    assert.match(String(wf.jobs[jobName].if), /inputs\.update_homebrew/, `${jobName} should gate out update_homebrew-only dispatch`);
+  }
+});

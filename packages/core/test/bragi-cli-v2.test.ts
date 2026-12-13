@@ -346,6 +346,13 @@ test('bragi as a process: stdout is exactly one JSON value, messages go to stder
     e.code === 2 && e.stderr.startsWith('usage: bragi context <draft> | bragi list |'));
   const legacy = await run(process.execPath, ['src/bragi.ts', 'list', '--drafts-root', w.drafts], { env });
   assert.match(legacy.stdout, /deciding-sample/);
+  const ver = await run(process.execPath, ['src/bragi.ts', '--version'], { env });
+  assert.match(ver.stdout, /^bragi \d+\.\d+\.\d+/);
+  const shortVer = await run(process.execPath, ['src/bragi.ts', '-v'], { env });
+  assert.equal(shortVer.stdout, ver.stdout);
+  const help = await run(process.execPath, ['src/bragi.ts', '--help'], { env });
+  assert.match(help.stdout, /bragi doctor/);
+  assert.match(help.stdout, /bragi submit/);
 });
 
 test('patch apply: what changes while the person reads the prompt is checked again after "y"; nothing is written and the proposal keeps its state', async t => {

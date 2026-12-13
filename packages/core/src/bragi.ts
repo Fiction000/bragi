@@ -7,14 +7,61 @@
 //   bragi edit-volume <dir> how much the author changed each confirmed draft (a run folder, or a folder searched for finished.json). A record only: no comparison, no cause
 // Options: --drafts-root <dir> --ledger <dir> --tasknotes <dir> --drafts-index <file> --github (ask GitHub; off by default) --json (candidates, recurrence)
 // The agent-protocol commands (submit, connect, doctor, docs, patch, decision, review, webhook, index, mcp, import, copy) live in cli-commands.ts; `bragi submit --help`.
+import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { createGhGraphql } from './github.ts';
 import { getCandidates, getContextWithMedium, getRecurrence, listDraftLines } from './service.ts';
 import { getEditVolume, renderEditVolume } from './edit-volume.ts';
-import { createInterface } from 'node:readline';
 import { CLI_GROUPS, commandWords, runCli } from './cli-commands.ts';
 import { MAX_SUBMIT_CONTENT_BYTES } from './submit.ts';
 import { BragiToolError } from '@wle/store';
+
+function readBragiVersion(): string {
+  for (const rel of ['../package.json', '../../package.json']) {
+    try {
+      const raw = readFileSync(new URL(rel, import.meta.url), 'utf8');
+      const parsed = JSON.parse(raw) as { version?: unknown };
+      if (typeof parsed.version === 'string' && parsed.version.trim()) return parsed.version.trim();
+    } catch {
+      // try next candidate
+    }
+  }
+  return '0.0.0-dev';
+}
+
+function topLevelHelp(version: string): string {
+  return [
+    `bragi ${version} — local-first editorial CMS and decision ledger CLI`,
+    '',
+    'usage:',
+    '  bragi <command> [options]',
+    '  bragi --version | -v',
+    '  bragi --help | -h',
+    '',
+    'agent & workspace commands (pass `<command> --help` for details):',
+    '  bragi submit <file|->        submit a draft and optional review report',
+    '  bragi connect                register Bragi MCP server and workflow skill with clients',
+    '  bragi doctor                 diagnose config, folders, ledger, MCP server, clients, and editor',
+    '  bragi docs <list|read>       list or read workspace documents',
+    '  bragi patch <propose|list|apply>  manage text patch proposals',
+    '  bragi decision <list|propose>     inspect or propose ledger decisions',
+    '  bragi review record          record a structured review result',
+    '  bragi webhook <test|replay>  test or replay webhook outbox events',
+    '  bragi index <check|rebuild>  inspect or rebuild the workspace SQLite index',
+    '  bragi mcp token <show|rotate>     manage the local HTTP MCP bearer token',
+    '  bragi import apple-notes     import Apple Notes into a workspace folder',
+    '  bragi copy <list|read|snapshot|changes|writeback>  manage UI copy catalogs',
+    '',
+    'read-only ledger & report commands:',
+    '  bragi context <draft>        print decisions applying to a draft',
+    '  bragi list                   list drafts and stages',
+    '  bragi candidates <draft>     extract candidate decisions from review reports',
+    '  bragi recurrence [draft]     count recurring findings per active decision',
+    '  bragi edit-volume <dir>      report edit volume for finished drafts',
+    '',
+  ].join('\n');
+}
 
 async function readStdinCapped(): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -42,6 +89,10 @@ if (CLI_GROUPS.has(commandWords(argv)[0] ?? '')) {
     }),
     readStdin: readStdinCapped,
   });
+} else if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v' || argv[0] === '-V')) {
+  process.stdout.write(`bragi ${readBragiVersion()}\n`);
+} else if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
+  process.stdout.write(topLevelHelp(readBragiVersion()));
 } else await legacy();
 
 async function legacy() {

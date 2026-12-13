@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { CloseIcon } from './close-icon';
 import ConfirmDialog from './confirm-dialog';
+import { BragiIcon, type BragiIconName } from './icons';
+import { ledgerScopeIconFor } from './icon-resolve';
 import './dashboard.css';
 import { t, tLabel } from './i18n';
 import { formatLedgerSource, formatScope } from './display-names';
@@ -72,7 +74,7 @@ function FilterSelect({ label, options, value, onChange }: { label: string; opti
 export function FindBox({ inputRef, value, onChange, label, placeholder }: { inputRef: RefObject<HTMLInputElement | null>; value: string; onChange: (v: string) => void; label: string; placeholder: string }) {
   useSlashFind(inputRef);
   return <label className="dash-find ledger-find">
-    <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
+    <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.25" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" /></svg>
     <span className="sr-only">{label}</span>
     <input ref={inputRef} type="search" value={value} placeholder={placeholder} aria-keyshortcuts="/" autoComplete="off" spellCheck={false}
       onChange={e => onChange(e.target.value)} onKeyDown={e => { if (e.key === 'Escape' && value) { e.preventDefault(); onChange(''); } }} />
@@ -86,11 +88,14 @@ export type LedgerView = 'rules' | 'examples';
 // The two views of the judgments ledger, one sliding underline between them: the rules and the golden examples.
 function ViewSwitch({ view, rules, examples, onView }: { view: LedgerView; rules: number; examples: number | undefined; onView: (v: LedgerView) => void }) {
   const ref = useSlidingIndicator<HTMLDivElement>(view);
-  const tabs: [LedgerView, string, number | undefined][] = [['rules', t('ledger.view.rules'), rules], ['examples', t('ledger.view.examples'), examples]];
+  const tabs: [LedgerView, BragiIconName, string, number | undefined][] = [
+    ['rules', 'ledger', t('ledger.view.rules'), rules],
+    ['examples', 'editor-source', t('ledger.view.examples'), examples],
+  ];
   const keys = roving(tabs.map(([id]) => id), view, onView);
   return <div className="ledger-views" role="tablist" aria-label={t('ledger.view.aria')} onKeyDown={keys.onKeyDown} ref={ref}>
-    {tabs.map(([id, label, n]) => <button key={id} type="button" role="tab" id={`ledger-view-${id}`} aria-selected={view === id} tabIndex={keys.tabIndex(id)} aria-controls="ledger-view-panel" data-indicator-on={view === id || undefined} onClick={() => onView(id)}>
-      {label}{n !== undefined && <span className="ledger-views-count figures">{n}</span>}</button>)}
+    {tabs.map(([id, icon, label, n]) => <button key={id} type="button" role="tab" id={`ledger-view-${id}`} aria-selected={view === id} tabIndex={keys.tabIndex(id)} aria-controls="ledger-view-panel" data-indicator-on={view === id || undefined} onClick={() => onView(id)}>
+      <BragiIcon name={icon} size={14} className="ledger-tab-icon" />{label}{n !== undefined && <span className="ledger-views-count figures">{n}</span>}</button>)}
     <span className="slide-indicator is-underline ledger-views-indicator" aria-hidden="true" />
   </div>;
 }
@@ -206,7 +211,7 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
       <table className="decision-table">
         <thead><tr><th className="col-scope">{t('col.scope')}</th><th className="col-kind">{t('col.kind')}</th><th className="col-body">{t('col.decision')}</th><th className="col-date">{t('col.decided')}</th><th className="col-source">{t('col.source')}</th><th className="col-action"><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
         <tbody className="stagger">{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope} data-kind={d.meta.kind} className={leaving === d.meta.id ? 'is-leaving' : undefined}>
-          <td className="cell-scope" data-kind-label={kindLabel(d.meta.kind)}>{scopeLabel(d.meta, titles)}</td>
+          <td className="cell-scope" data-kind-label={kindLabel(d.meta.kind)}><BragiIcon name={ledgerScopeIconFor(d.meta.scope)} size={14} className="cell-scope-icon" />{scopeLabel(d.meta, titles)}</td>
           <td className="cell-kind">{kindLabel(d.meta.kind)}</td>
           <td className="ledger-body"><Markdown text={d.body} /></td>
           <td className="nowrap cell-date"><span className="figures">{d.meta.decided_at}</span><small>{d.meta.decided_by}</small></td>

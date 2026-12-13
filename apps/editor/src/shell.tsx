@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNo
 import { t, localeTag } from './i18n';
 import { BrandEmblem, BrandWordmark } from './brand-mark';
 import { CloseIcon } from './close-icon';
+import { BragiIcon } from './icons';
+import { viewIconFor } from './icon-resolve';
 import { copyHashOf, hashOf, isListView, viewCount, viewLabel, type DraftsSummary, type View } from './routes';
 import { GitBadge, useWorkspaces, WorkspaceBar } from './workspaces';
 import { HelpIcon } from './help';
@@ -23,9 +25,8 @@ export type CopyCatalogSummary = {
   available: boolean;
 };
 
-type Item = { view: View; count?: number; badge?: boolean; quiet?: boolean; gear?: boolean };
+type Item = { view: View; count?: number; badge?: boolean; quiet?: boolean };
 
-const Gear = () => <svg className="shell-gear" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" d="M6.7 1.5h2.6l.4 1.7 1.2.7 1.7-.5 1.3 2.2-1.3 1.2v1.4l1.3 1.2-1.3 2.2-1.7-.5-1.2.7-.4 1.7H6.7l-.4-1.7-1.2-.7-1.7.5-1.3-2.2 1.3-1.2V6.8L2.1 5.6l1.3-2.2 1.7.5 1.2-.7z" /><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>;
 const SidebarIcon = () => <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M7.5 3.5v13" stroke="currentColor" strokeWidth="1.4" /></svg>;
 
 // Cmd/Ctrl/Shift/Alt or a non-primary click keeps the browser's own link behavior (new tab, new window).
@@ -48,7 +49,7 @@ function groups(drafts: DraftsSummary | undefined, ledger: boolean, counts: Judg
     ? (['mine', 'finished', 'all'] as const).map(view => ({ view, count: viewCount(view, c) }))
     : (['mine', 'agents', 'others', 'published', 'all'] as const).filter(view => view !== 'others' || c.rest > 0).map(view => ({ view, count: viewCount(view, c) }));
   const judgments: Item[] | null = ledger ? [{ view: 'proposals', count: counts.proposals || undefined, badge: true }, { view: 'ledger', count: counts.ledger }] : null;
-  const foot: Item[] = [{ view: 'archived', count: c?.archived, quiet: true }, { view: 'settings', gear: true }];
+  const foot: Item[] = [{ view: 'archived', count: c?.archived, quiet: true }, { view: 'settings' }];
   return { draftItems, judgments, foot };
 }
 
@@ -69,7 +70,7 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
   const current = view === 'examples' ? 'ledger' : view;
   const link = (item: Item) => <li key={item.view}><a className={`side-item${item.quiet ? ' is-quiet' : ''}`} href={`/${hashOf(item.view)}`} aria-current={item.view === current ? 'page' : undefined} data-view={item.view}
     onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hashOf(item.view)); }}>
-    {item.gear && <Gear />}<span className="side-label">{viewLabel(item.view, drafts)}</span>
+    <BragiIcon name={viewIconFor(item.view)} size={15} className="side-icon" /><span className="side-label">{viewLabel(item.view, drafts)}</span>
     {item.count !== undefined && <span className={`${item.badge ? 'side-badge' : 'side-count'} figures`}>{item.count}</span>}
   </a></li>;
   return <>
@@ -88,12 +89,14 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
             const hash = copyHashOf(cat.catalog_id);
             return <li key={cat.catalog_id}><a className="side-item" href={`/${hash}`} data-copy-catalog={cat.catalog_id}
               onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hash); }}>
+              <BragiIcon name="ui-copy" size={15} className="side-icon" />
               <span className="side-label">{cat.label}</span>
               <span className="side-count figures">{cat.entry_count}</span>
             </a></li>;
           })}
           <li><a className="side-item is-quiet" href="/#/copy-demo"
             onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick('#/copy-demo'); }}>
+            <BragiIcon name="ui-copy" size={15} className="side-icon" />
             <span className="side-label">{t('copy.demo.open')}</span>
           </a></li>
         </ul>
@@ -157,7 +160,7 @@ function Synced({ at, loaded, reload }: { at: string; loaded: Date; reload?: () 
   </button>;
 }
 
-const RefreshIcon = () => <svg className="shell-synced-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" /><path d="M13.5 2.5v3h-3" /></svg>;
+const RefreshIcon = () => <svg className="shell-synced-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" /><path d="M13.5 2.5v3h-3" /></svg>;
 
 export default function Shell({ view, drafts, ledger, counts, copyCatalogs, go, onNew, onHelp, canNew = false, switchable = false, hidden, children }: { view: View; drafts?: DraftsSummary; ledger: boolean; counts: JudgmentCounts; copyCatalogs?: CopyCatalogSummary[]; go: (hash: string) => void; onNew: () => void; onHelp?: () => void; canNew?: boolean; switchable?: boolean; hidden: boolean; children: ReactNode }) {
   const [drawer, setDrawer] = useState(false);

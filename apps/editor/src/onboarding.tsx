@@ -47,7 +47,7 @@ function FinishRow({ children }: { children: React.ReactNode }) {
 }
 
 const BEATS: { num: string; icon: BragiIconName; titleKey: 'hub.beat.1.title' | 'hub.beat.2.title' | 'hub.beat.3.title'; bodyKey: 'hub.beat.1.body' | 'hub.beat.2.body' | 'hub.beat.3.body' }[] = [
-  { num: '01', icon: 'agent', titleKey: 'hub.beat.1.title', bodyKey: 'hub.beat.1.body' },
+  { num: '01', icon: 'agent-ci', titleKey: 'hub.beat.1.title', bodyKey: 'hub.beat.1.body' },
   { num: '02', icon: 'edit-pen', titleKey: 'hub.beat.2.title', bodyKey: 'hub.beat.2.body' },
   { num: '03', icon: 'ledger', titleKey: 'hub.beat.3.title', bodyKey: 'hub.beat.3.body' },
 ];
@@ -193,7 +193,7 @@ export default function Onboarding({ initial }: { initial: boolean }) {
         <div className="hub-cta-box">
           <div className="hub-cta-row">
             <button type="button" className="btn-primary hub-btn-icon" disabled={busy} onClick={() => void startWithSample()}>
-              <BragiIcon name="check" size={15} />
+              <BragiIcon name="editor-done" size={15} />
               <span>{t('hub.cta.sample')} →</span>
             </button>
             <a className="btn-secondary hub-btn-icon" href="#/copy-demo">
@@ -222,7 +222,7 @@ export default function Onboarding({ initial }: { initial: boolean }) {
                   <strong className="hub-connect-title">{agent.name}</strong>
                   <p className="hub-connect-desc">{t('hub.connect.agentDesc')}</p>
                   {ready ? (
-                    <span className="hub-card-done"><BragiIcon name="check" size={14} />{t('hub.current')}</span>
+                    <span className="hub-card-done"><BragiIcon name="editor-done" size={14} />{t('hub.current')}</span>
                   ) : (
                     <button type="button" className="hub-card-action" disabled={busy} onClick={() => void connectInitialAgent(agent.id)}>
                       {t('hub.connect.oneClick')} →
@@ -381,7 +381,7 @@ export default function Onboarding({ initial }: { initial: boolean }) {
               const ready = isAgentReady(r);
               return <div className="hub-line" key={r.id}>
                 <div className="hub-line-main">
-                  <span className="hub-row-icon"><BragiIcon name="agent" size={16} /></span>
+                  <span className="hub-row-icon"><BragiIcon name="agent-ci" size={16} /></span>
                   <div>
                     <strong>{r.name}</strong> <span>{t(r.detected ? 'hub.found' : 'hub.missing')}</span>
                     <small className={ready ? 'hub-agent-meta is-ready' : 'hub-agent-meta'}>
@@ -392,7 +392,7 @@ export default function Onboarding({ initial }: { initial: boolean }) {
                   </div>
                 </div>
                 <button className="btn-secondary hub-btn-icon" disabled={busy || !r.detected || r.mcp === 'unavailable' || r.delegates?.length === 0 || ready} onClick={() => check(r.id)}>
-                  {ready && <BragiIcon name="check" size={14} />}
+                  {ready && <BragiIcon name="editor-done" size={14} />}
                   <span>{t(ready ? 'hub.current' : 'hub.connect')}</span>
                 </button>
               </div>;

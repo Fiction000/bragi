@@ -171,11 +171,25 @@ test('editor paper bar, closed-by-default right inspector, Plan C proposals, Pla
   await toggle.click();
   const rail = page.getByTestId('judgments-rail');
   await expect(rail).toBeVisible();
+  await expect(rail).toHaveAttribute('aria-label', '判断と変更のパネル');
+  const tabJudgments = rail.getByRole('tab', { name: /適用中の判断/ });
+  const tabChanges = rail.getByRole('tab', { name: /変更/ });
+  await expect(tabJudgments).toHaveAttribute('aria-controls', 'insp-panel-judgments');
+  await expect(rail.locator('#insp-panel-judgments')).toHaveAttribute('aria-labelledby', 'insp-tab-judgments');
   // draft-01 receives the 1 global rule + 3 draft-specific rules (4 active judgments)
   await expect(rail.locator('li[data-decision-id]')).toHaveCount(4);
-  await rail.getByRole('tab', { name: /変更/ }).click();
+  await tabChanges.click();
+  await expect(tabChanges).toHaveAttribute('aria-controls', 'insp-panel-changes');
+  await expect(rail.locator('#insp-panel-changes')).toHaveAttribute('aria-labelledby', 'insp-tab-changes');
   await expect(rail.locator('.insp-empty')).toBeVisible();
   await page.reload();
+  await expect(page.getByTestId('judgments-rail')).toBeVisible();
+  // Escape respects defaultPrevented from inner overlays/popovers
+  await page.evaluate(() => {
+    const blockOnce = (e: KeyboardEvent) => { if (e.key === 'Escape') e.preventDefault(); };
+    window.addEventListener('keydown', blockOnce, { capture: true, once: true });
+  });
+  await page.keyboard.press('Escape');
   await expect(page.getByTestId('judgments-rail')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('judgments-rail')).toHaveCount(0);
@@ -203,12 +217,21 @@ test('editor paper bar, closed-by-default right inspector, Plan C proposals, Pla
   const firstChip = page.locator('.decision-table .scope-chip').first();
   await expect(firstChip).toHaveAttribute('title', /.+/);
 
-  // 390px mobile zero horizontal overflow across all main routes
+  // Settings: language and theme visual labels are aria-hidden so h2 is not double-announced
+  await page.goto(`${origin}/?lang=ja#/settings`);
+  await expect(page.locator('[data-section="language"] .settings-name')).toHaveAttribute('aria-hidden', 'true');
+  await expect(page.locator('[data-section="theme"] .settings-name')).toHaveAttribute('aria-hidden', 'true');
+
+  // 390px mobile zero horizontal overflow across all main routes + SR h1 kept on proposals
   await page.setViewportSize({ width: 390, height: 844 });
   for (const hash of ['', '#/proposals', '#/ledger', '#/settings']) {
     await page.goto(`${origin}/?lang=ja${hash}`);
     await expect(page.locator('main:visible').first()).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, `390px overflow on ${hash || '#/'}`).toBeLessThanOrEqual(0);
+    if (hash === '#/proposals') {
+      const h1 = page.getByRole('heading', { level: 1, name: /採否待ち/ });
+      await expect(h1).toHaveCount(1);
+    }
   }
 });

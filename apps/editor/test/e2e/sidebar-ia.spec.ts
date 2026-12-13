@@ -154,7 +154,7 @@ test('採否待ち: seven candidates fit in 900px, a decision takes one off the 
   await expect(rows).toHaveCount(7);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*7/);
   const detail = page.getByTestId('cand-detail');
-  await expect(detail).toContainText('採ると判断台帳に入り、次の執筆から効きます');
+  await expect(detail).toContainText('採ると判断台帳に入り、次の執筆から反映されます');
   const last = (await rows.last().boundingBox())!;
   expect(last.y + last.height).toBeLessThanOrEqual(900);
   console.log(`IA-2 rows: first y=${Math.round((await rows.first().boundingBox())!.y)}, last bottom=${Math.round(last.y + last.height)}`);

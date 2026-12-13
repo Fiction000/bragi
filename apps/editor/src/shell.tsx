@@ -121,6 +121,7 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
     {item.count !== undefined && <span className={`${item.badge ? 'side-badge' : 'side-count'} figures`}>{item.count}</span>}
   </a></li>;
   const hasSecondary = secondaryDrafts.length > 0 || secondaryLedger.length > 0 || Boolean(copyCatalogs) || secondaryArchived.length > 0;
+  const copyGroupId = drawer ? 'drawer-group-copy' : 'side-group-copy';
   return <>
     {!drawer && <div className="side-brand">
       <BrandHome go={pick} />
@@ -143,8 +144,8 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
           {secondaryDrafts.length > 0 && <ul>{secondaryDrafts.map(link)}</ul>}
           {secondaryLedger.length > 0 && <ul>{secondaryLedger.map(link)}</ul>}
           {copyCatalogs && <div className="side-sub">
-            <div className="side-subhead" id="side-group-copy">{t('side.group.copy')}</div>
-            <ul aria-labelledby="side-group-copy">
+            <div className="side-subhead" id={copyGroupId}>{t('side.group.copy')}</div>
+            <ul aria-labelledby={copyGroupId}>
             {copyCatalogs.map(cat => {
               const hash = copyHashOf(cat.catalog_id);
               return <li key={cat.catalog_id}><a className="side-item" href={`/${hash}`} data-copy-catalog={cat.catalog_id}

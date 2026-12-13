@@ -119,6 +119,7 @@ export function EditorInspector({ open, onClose, items, examples = [], state, so
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape' && !document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
         e.preventDefault();
         onClose();
@@ -133,16 +134,16 @@ export function EditorInspector({ open, onClose, items, examples = [], state, so
   return <aside className="editor-inspector" data-testid="judgments-rail" aria-label={t('inspector.aria')}>
     <div className="insp-head">
       <div className="insp-tabs" role="tablist" aria-label={t('inspector.aria')}>
-        <button type="button" role="tab" aria-selected={tab === 'judgments'} className={`insp-tab${tab === 'judgments' ? ' is-on' : ''}`} onClick={() => setTab('judgments')}>
+        <button id="insp-tab-judgments" type="button" role="tab" aria-selected={tab === 'judgments'} aria-controls="insp-panel-judgments" className={`insp-tab${tab === 'judgments' ? ' is-on' : ''}`} onClick={() => setTab('judgments')}>
           {t('inspector.tabJudgments')} <span className="figures">{items.length}</span>
         </button>
-        <button type="button" role="tab" aria-selected={tab === 'changes'} className={`insp-tab${tab === 'changes' ? ' is-on' : ''}`} onClick={() => setTab('changes')}>
+        <button id="insp-tab-changes" type="button" role="tab" aria-selected={tab === 'changes'} aria-controls="insp-panel-changes" className={`insp-tab${tab === 'changes' ? ' is-on' : ''}`} onClick={() => setTab('changes')}>
           {t('inspector.tabChanges')} <span className="figures">{changedCount}</span>
         </button>
       </div>
       <button type="button" className="insp-close" aria-label={t('action.close')} onClick={onClose}><CloseIcon /></button>
     </div>
-    {tab === 'judgments' ? <div className="insp-body" role="tabpanel">
+    {tab === 'judgments' ? <div id="insp-panel-judgments" className="insp-body" role="tabpanel" aria-labelledby="insp-tab-judgments">
       {items.length > 0 ? <section className="insp-section">
         <h3 className="insp-section-head">{t('rail.title')}<span className="judgments-count figures">{items.length}</span></h3>
         <Rows items={items} state={state} linked={linked} onLink={onLink} />
@@ -150,7 +151,7 @@ export function EditorInspector({ open, onClose, items, examples = [], state, so
         : examples.length === 0 && <p className="insp-empty">{t('inspector.noJudgments')}</p>}
       <Examples examples={examples} onExamples={onExamples} />
       {onLedger && <a className="judgments-ledger" href="/#/ledger" onClick={openLedger}>{t('rail.ledger')}</a>}
-    </div> : <div className="insp-body" role="tabpanel">
+    </div> : <div id="insp-panel-changes" className="insp-body" role="tabpanel" aria-labelledby="insp-tab-changes">
       {edits.passages.length === 0 ? <p className="insp-empty">{t('inspector.noChanges')}</p>
         : <ol className="insp-changes">{edits.passages.map(p => <li key={p.id} className="insp-change-item">
           <p>{compactSegments(p.segments).map((s, i) => s.type === 'del' ? <del key={i}>{s.text}</del> : s.type === 'ins' ? <ins key={i}>{s.text}</ins> : <span key={i}>{s.text}</span>)}</p>

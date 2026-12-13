@@ -62,8 +62,6 @@ import { useFocusTrap } from './focus-trap';
 import { getJson, failureOf, loadFailure, Loading, LoadError, type LoadFailure } from './load-state';
 import { COMPACT_HEADERS, expandRow } from './compact-rows.mjs';
 
-// What the first-use tip must never cover (see its placement in the editor).
-const TIP_OBSTACLES = '.editor-shell, .ProseMirror, .judgments-rail, .notes-layer .note, .review-cluster, .ask-card, .diff-legend-popover, .judgments-pop, .mobile-editor-menu, .save-notice';
 type Note = { id: string; anchor: { blockIndex: number; text: string }; body: string };
 type State = { markdown: string; notes: Note[] };
 type Target = { id: string; title: string; medium: string; version: string; finished: boolean };
@@ -117,7 +115,6 @@ const reviewAnchorMarker = Extension.create({
   },
 });
 // The margin's write-a-reason button: a pen over a line, so it never reads as the text's own + (insert a block).
-const TIP_KEY = 'bragi.editorTip.dismissed';
 const NoteIcon = () => <svg className="note-icon" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11.6 3.2l3.2 3.2-7.3 7.3-3.9.7.7-3.9z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /><path d="M10.2 4.6l3.2 3.2" stroke="currentColor" strokeWidth="1.3" /><path d="M3 16.2h12" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>;
 const BubbleIcon = () => <svg className="review-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11h0A1.5 1.5 0 0 1 2.5 9.5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
 // Whether a click on a proposal's yellow words may open them for editing; the editor fills this in with its own state.
@@ -433,6 +430,9 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   // From 1200px the cards stand in the right margin beside their paragraph; narrower, the same cards open under it.
   const [wideReview, setWideReview] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
   useEffect(() => { const query = window.matchMedia('(min-width: 1200px)'); const change = () => setWideReview(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
+  // When the right inspector is open, margin review cards need 1560px so they stay aligned with review-cards.css.
+  const [extraWideReview, setExtraWideReview] = useState(() => window.matchMedia('(min-width: 1560px)').matches);
+  useEffect(() => { const query = window.matchMedia('(min-width: 1560px)'); const change = () => setExtraWideReview(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
   const [plusTops, setPlusTops] = useState<{ index: number; top: number }[]>([]);
   const [activeBlock, setActiveBlock] = useState(-1);
   const [inlineRange, setInlineRange] = useState<InlineRange>();
@@ -512,11 +512,6 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   }, []);
   const [searchText, setSearchText] = useState('');
   const searchErrorId = useId();
-  // The first-run tip under the masthead: one line, gone for good once dismissed.
-  const [tipShown, setTipShown] = useState(() => { try { return localStorage.getItem(TIP_KEY) !== '1'; } catch { return true; } });
-  // The tip goes in whichever margin beside the text is wide enough, and nowhere when neither is: it never covers the article.
-  const [tipSide, setTipSide] = useState<'left' | 'right' | null>(null);
-  const dismissTip = () => { try { localStorage.setItem(TIP_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setTipShown(false); };
   const [replaceText, setReplaceText] = useState('');
   const [bulkOptions, setBulkOptions] = useState({ caseSensitive: false, wordBoundary: false, regex: false, excludeCode: true });
   const [selectedHits, setSelectedHits] = useState<boolean[]>([]);
@@ -587,35 +582,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     onUpdate: ({ editor: e, transaction, appendedTransactions }) => { const changes = [transaction, ...appendedTransactions].filter(tr => tr.docChanged); if (loading.current || e.view.composing || changes.length > 0 && changes.every(isViewOnly)) return; composing.current = false; writer.current.touch(); markChanged(e, source); dispatch({ type: 'edit' }); planSave(); },
   });
   const editorRef = useRef(editor); editorRef.current = editor;
-  const tipRef = useRef<HTMLParagraphElement>(null);
-  // The tip's last measured height: while it waits it has no box, and guessing a different one could flip it back and forth.
-  const tipHeight = useRef(120);
-  useEffect(() => {
-    if (!tipShown || !editor) return;
-    // The tip takes a bottom corner whose 240px column is clear, with 8px to spare, of everything a writer reads or presses
-    // beside the text: the text column, the rail, every margin note and review card, and an open card or popover. Measured
-    // from their boxes on each frame something moves; with neither corner clear, the tip waits.
-    const place = () => {
-      if (editor.view.dom.getBoundingClientRect().width === 0) return setTipSide(null);
-      if (tipRef.current?.offsetHeight) tipHeight.current = tipRef.current.offsetHeight;
-      const height = tipHeight.current, top = innerHeight - 16 - height, bottom = innerHeight - 16;
-      const boxes = [...document.querySelectorAll(TIP_OBSTACLES)].map(el => el.getBoundingClientRect()).filter(box => box.width > 0 && box.height > 0);
-      const clear = (left: number) => left >= 0 && left + 240 <= innerWidth
-        && boxes.every(box => box.right <= left - 8 || box.left >= left + 248 || box.bottom <= top - 8 || box.top >= bottom);
-      setTipSide(clear(innerWidth - 256) ? 'right' : clear(16) ? 'left' : null);
-    };
-    let frame = 0;
-    const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
-    place();
-    // Panels open, notes move and the text grows without a resize: any change under the app is looked at on the next frame.
-    // The tip's own changes are not a reason to move it.
-    const observer = new MutationObserver(records => { if (records.some(r => !tipRef.current?.contains(r.target))) soon(); });
-    observer.observe(editor.view.dom.closest('.app') ?? document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
-    addEventListener('resize', soon);
-    addEventListener('scroll', soon, { capture: true, passive: true });
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); removeEventListener('resize', soon); removeEventListener('scroll', soon, { capture: true }); };
-  }, [tipShown, editor]);
-  const reviewWide = wideReview && (!inspectorOpen || (typeof window !== 'undefined' && window.innerWidth >= 1560));
+  const reviewWide = wideReview && (!inspectorOpen || extraWideReview);
   useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, reviewWide, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, reviewWide, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
   useEffect(() => () => stopInlineRun(), []);

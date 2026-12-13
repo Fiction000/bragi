@@ -202,7 +202,7 @@ function LanguageRow({ onLang }: { onLang: () => void }) {
   return <Row id="language" title={t('settings.lang.title')}>
     <div className="settings-line">
       <div className="settings-main">
-        <p className="settings-name">{t('settings.lang.title')}</p>
+        <p className="settings-name" aria-hidden="true">{t('settings.lang.title')}</p>
       </div>
       <div className="settings-actions">
         <div className="settings-segments" role="radiogroup" aria-label={t('settings.lang.title')} onKeyDown={keys.onKeyDown} ref={segments}>
@@ -223,7 +223,7 @@ function ThemeRow() {
   return <Row id="theme" title={t('settings.theme.title')}>
     <div className="settings-line">
       <div className="settings-main">
-        <p className="settings-name">{t('settings.theme.title')}</p>
+        <p className="settings-name" aria-hidden="true">{t('settings.theme.title')}</p>
         <p className="settings-sub">{t('settings.theme.hint')}</p>
       </div>
       <div className="settings-actions">

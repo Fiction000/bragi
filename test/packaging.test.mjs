@@ -5,6 +5,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import YAML from 'yaml';
 import { checkReleaseVersion } from '../scripts/check-release-version.mjs';
 import { auditTarballManifest } from '../scripts/smoke-pack.mjs';
 import { parseChecksumsFile, renderUpdatedCask, renderUpdatedFormula, updateHomebrewFiles } from '../packaging/homebrew/update-formula.mjs';
@@ -44,6 +45,12 @@ test('checkReleaseVersion detects prerelease tags when all manifests match', asy
   const r = await checkReleaseVersion({ tag: `v${ver}`, repoRoot: tmp });
   assert.equal(r.prerelease, true);
   assert.equal(r.version, ver);
+});
+
+test('package.json publishConfig does not hardcode provenance (controlled by workflow flag)', async () => {
+  const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
+  assert.equal(pkg.publishConfig?.access, 'public');
+  assert.equal('provenance' in (pkg.publishConfig ?? {}), false, 'publishConfig.provenance breaks private-repo dry runs');
 });
 
 test('auditTarballManifest enforces required runtime files and rejects forbidden artifacts', () => {
@@ -132,12 +139,70 @@ test('updateHomebrewFiles updates Formula and Cask from SHA256SUMS.txt, respects
   assert.throws(() => renderUpdatedCask(afterCask, { version: '0.2.0', sha256: 'not-hex' }), /64 lowercase hex/);
 });
 
-test('build-dist deletes stale files in dist/ before compiling', async () => {
-  const stalePath = path.join(repoRoot, 'dist', 'stale-packaging-sentinel.mjs');
-  await mkdir(path.dirname(stalePath), { recursive: true });
+test('build-dist deletes stale files in an isolated output directory without touching repo dist/', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-build-dist-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const tmpOut = path.join(tmp, 'out');
+  const tmpEditorDist = path.join(tmp, 'editor-dist');
+  await mkdir(path.join(tmpEditorDist, 'assets'), { recursive: true });
+  await writeFile(path.join(tmpEditorDist, 'index.html'), '<!doctype html><html><body>ok</body></html>\n');
+  await writeFile(path.join(tmpEditorDist, 'assets', 'index-test.js'), 'console.log("ok");\n');
+
+  const stalePath = path.join(tmpOut, 'stale-packaging-sentinel.mjs');
+  await mkdir(tmpOut, { recursive: true });
   await writeFile(stalePath, '// should be deleted by build-dist\n');
-  await execFileAsync(process.execPath, [path.join(repoRoot, 'scripts', 'build-dist.mjs')], { cwd: repoRoot });
+
+  await execFileAsync(
+    process.execPath,
+    [path.join(repoRoot, 'scripts', 'build-dist.mjs'), '--out-dir', tmpOut, '--editor-dist', tmpEditorDist],
+    { cwd: repoRoot },
+  );
+
   await assert.rejects(() => readFile(stalePath), { code: 'ENOENT' });
-  const bragiHead = (await readFile(path.join(repoRoot, 'dist', 'bragi.mjs'), 'utf8')).slice(0, 40);
+  const bragiHead = (await readFile(path.join(tmpOut, 'bragi.mjs'), 'utf8')).slice(0, 40);
   assert.ok(bragiHead.startsWith('#!/usr/bin/env node\n'));
+  const copiedHtml = await readFile(path.join(tmpOut, 'dist', 'index.html'), 'utf8');
+  assert.match(copiedHtml, /<!doctype html>/);
+});
+
+test('release.yml enforces human approval gate, OIDC npm >= 11.5.1, tag ref checkout, and safe Homebrew tap updates', async () => {
+  const raw = await readFile(path.join(repoRoot, '.github/workflows/release.yml'), 'utf8');
+  const wf = YAML.parse(raw);
+
+  // 1. publish-npm must NOT run on tag push; only on release:published or explicit workflow_dispatch publish_npm
+  const publishJob = wf.jobs['publish-npm'];
+  assert.ok(publishJob, 'publish-npm job exists');
+  assert.doesNotMatch(String(publishJob.if), /startsWith\(github\.ref,\s*'refs\/tags\/v'\)/, 'tag push must never auto-publish to npm');
+  assert.match(String(publishJob.if), /github\.event_name == 'release'/, 'publish-npm should run on published release');
+  assert.match(String(publishJob.if), /inputs\.publish_npm == true/, 'publish-npm should allow explicit workflow_dispatch');
+
+  // 2. OIDC path must install npm >= 11.5.1 and avoid setup-node writing an empty NODE_AUTH_TOKEN .npmrc
+  const setupNodeStep = publishJob.steps.find((s) => typeof s.uses === 'string' && s.uses.startsWith('actions/setup-node@'));
+  assert.ok(setupNodeStep, 'publish-npm sets up Node');
+  assert.equal(setupNodeStep.with?.['registry-url'], undefined, 'setup-node must not write empty NODE_AUTH_TOKEN into .npmrc');
+  const publishScript = publishJob.steps.map((s) => s.run ?? '').join('\n');
+  assert.match(publishScript, /npm@\^?11\.5\.1/, 'OIDC path must upgrade npm to >= 11.5.1');
+  assert.match(publishScript, /sha256sum/, 'release:published path must verify tarball SHA256 against SHA256SUMS.txt');
+
+  // 3. workflow_dispatch checkout must pin ref to inputs.tag when building a release (non-dry-run)
+  for (const jobName of ['verify-version', 'npm-package', 'desktop-macos']) {
+    const job = wf.jobs[jobName];
+    const checkout = job.steps.find((s) => typeof s.uses === 'string' && s.uses.startsWith('actions/checkout@'));
+    assert.ok(checkout?.with?.ref, `${jobName} checkout must set ref for workflow_dispatch tag consistency`);
+    assert.match(String(checkout.with.ref), /inputs\.tag/, `${jobName} checkout ref must honor inputs.tag`);
+  }
+  const verifyScript = wf.jobs['verify-version'].steps.map((s) => s.run ?? '').join('\n');
+  assert.match(verifyScript, /refs\/tags\//, 'verify-version must assert checked-out HEAD matches target tag commit');
+
+  // 4. update-homebrew-tap skips prereleases and never embeds token in git clone URL
+  const brewJob = wf.jobs['update-homebrew-tap'];
+  assert.match(String(brewJob.if), /prerelease != true/, 'update-homebrew-tap must skip prerelease GitHub Releases');
+  const brewScript = brewJob.steps.map((s) => s.run ?? '').join('\n');
+  assert.doesNotMatch(brewScript, /x-access-token:\$\{?HOMEBREW_TAP_TOKEN\}?@github\.com/, 'never embed token in git clone URL');
+  assert.match(brewScript, /http\.https:\/\/github\.com\/\.extraheader/, 'authenticate git via extraheader instead of .git/config URL');
+
+  // 5. workflow_dispatch update_homebrew-only skips build/sign/draft jobs
+  for (const jobName of ['verify-version', 'npm-package', 'desktop-macos', 'draft-release']) {
+    assert.match(String(wf.jobs[jobName].if), /inputs\.update_homebrew/, `${jobName} should gate out update_homebrew-only dispatch`);
+  }
 });

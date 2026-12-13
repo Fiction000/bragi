@@ -10,12 +10,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build/verify (e.g. v0.1.0; defaults to v<package.json version>)'
+        description: 'Release tag to build/verify (e.g. v0.1.0; must exist as a git tag unless allow_unsigned_dry_run=true)'
         required: false
         type: string
         default: ''
       allow_unsigned_dry_run:
-        description: 'Allow ad-hoc unsigned macOS dry-run when Apple secrets are not yet configured (skips Draft Release & npm publish)'
+        description: 'Allow ad-hoc unsigned macOS dry-run on the current branch when Apple secrets are not yet configured (skips Draft Release & npm publish)'
         required: false
         type: boolean
         default: false
@@ -39,7 +39,9 @@ concurrency:
 
 jobs:
   verify-version:
-    if: github.event_name != 'release'
+    if: >-
+      github.event_name != 'release' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true && inputs.publish_npm != true && inputs.allow_unsigned_dry_run != true)
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.check.outputs.tag }}
@@ -48,36 +50,70 @@ jobs:
       package_name: ${{ steps.check.outputs.package_name }}
       tarball_name: ${{ steps.check.outputs.tarball_name }}
       dmg_name: ${{ steps.check.outputs.dmg_name }}
+      checkout_ref: ${{ steps.check.outputs.checkout_ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_unsigned_dry_run != true && inputs.tag != '') && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.18'
       - id: check
-        name: Verify version consistency across package.json and Desktop app
+        name: Verify version consistency and tag-to-commit integrity
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF: ${{ github.ref }}
           INPUT_TAG: ${{ inputs.tag }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned_dry_run }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "push" ]; then
             TARGET_TAG="$REF_NAME"
-          elif [ -n "$INPUT_TAG" ]; then
-            TARGET_TAG="$INPUT_TAG"
+            CHECKOUT_REF="$GITHUB_REF"
+          elif [ "$ALLOW_UNSIGNED" = "true" ]; then
+            if [ -n "$INPUT_TAG" ]; then
+              TARGET_TAG="$INPUT_TAG"
+            else
+              PKG_VER="$(node -p "require('./package.json').version")"
+              TARGET_TAG="v${PKG_VER}"
+            fi
+            CHECKOUT_REF="$GITHUB_REF"
           else
-            PKG_VER="$(node -p "require('./package.json').version")"
-            TARGET_TAG="v${PKG_VER}"
+            if [ -n "$INPUT_TAG" ]; then
+              TARGET_TAG="$INPUT_TAG"
+            else
+              PKG_VER="$(node -p "require('./package.json').version")"
+              TARGET_TAG="v${PKG_VER}"
+            fi
+            git fetch --tags --force origin
+            TAG_COMMIT="$(git rev-parse --verify "refs/tags/${TARGET_TAG}^{commit}" 2>/dev/null || true)"
+            if [ -z "$TAG_COMMIT" ]; then
+              echo "::error::Tag ${TARGET_TAG} does not exist on origin. Create and push the tag before running a signed release workflow_dispatch."
+              exit 1
+            fi
+            HEAD_COMMIT="$(git rev-parse HEAD)"
+            if [ "$HEAD_COMMIT" != "$TAG_COMMIT" ]; then
+              echo "::error::Checked-out HEAD (${HEAD_COMMIT}) does not match tag ${TARGET_TAG} (${TAG_COMMIT}). Pass tag=${TARGET_TAG} or push the tag directly."
+              exit 1
+            fi
+            CHECKOUT_REF="refs/tags/${TARGET_TAG}"
           fi
           node scripts/check-release-version.mjs --tag "$TARGET_TAG" --github-output "$GITHUB_OUTPUT"
+          echo "checkout_ref=${CHECKOUT_REF}" >> "$GITHUB_OUTPUT"
 
   npm-package:
     needs: verify-version
-    if: github.event_name != 'release'
+    if: >-
+      github.event_name != 'release' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true && inputs.publish_npm != true && inputs.allow_unsigned_dry_run != true)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_unsigned_dry_run != true && inputs.tag != '') && format('refs/tags/{0}', inputs.tag) || needs.verify-version.outputs.checkout_ref }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.18'
@@ -109,12 +145,16 @@ jobs:
 
   desktop-macos:
     needs: verify-version
-    if: github.event_name != 'release'
+    if: >-
+      github.event_name != 'release' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true && inputs.publish_npm != true && inputs.allow_unsigned_dry_run != true)
     runs-on: macos-15
     outputs:
       signed: ${{ steps.secrets_check.outputs.signed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_unsigned_dry_run != true && inputs.tag != '') && format('refs/tags/{0}', inputs.tag) || needs.verify-version.outputs.checkout_ref }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.18'
@@ -247,12 +287,16 @@ jobs:
 
   draft-release:
     needs: [verify-version, npm-package, desktop-macos]
-    if: github.event_name != 'release'
+    if: >-
+      github.event_name != 'release' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true && inputs.publish_npm != true && inputs.allow_unsigned_dry_run != true)
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify-version.outputs.checkout_ref }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.18'
@@ -335,58 +379,136 @@ jobs:
   publish-npm:
     needs: [verify-version, npm-package, desktop-macos, draft-release]
     if: >-
-      github.event_name != 'release' &&
-      needs.desktop-macos.outputs.signed == 'true' &&
+      always() &&
       (
-        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
-        (github.event_name == 'workflow_dispatch' && inputs.publish_npm == true)
+        (github.event_name == 'release' && github.event.action == 'published') ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          inputs.publish_npm == true &&
+          inputs.allow_unsigned_dry_run != true &&
+          needs.verify-version.result == 'success' &&
+          needs.npm-package.result == 'success' &&
+          needs.desktop-macos.result == 'success' &&
+          needs.draft-release.result == 'success' &&
+          needs.desktop-macos.outputs.signed == 'true'
+        )
       )
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || needs.verify-version.outputs.checkout_ref }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.18'
-          registry-url: 'https://registry.npmjs.org'
-      - name: Download verified npm tarball
+      - name: Download verified npm tarball artifact (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-tarball
           path: release-assets
-      - name: Publish tarball to npmjs.org (token or OIDC provenance)
+      - name: Download and verify published release tarball (release:published)
+        id: release_asset
+        if: github.event_name == 'release'
         shell: bash
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_OIDC_ENABLED: ${{ vars.BRAGI_NPM_OIDC_ENABLED }}
-          REPO_PRIVATE: ${{ github.event.repository.private }}
-          TARBALL_NAME: ${{ needs.verify-version.outputs.tarball_name }}
-          PRERELEASE: ${{ needs.verify-version.outputs.prerelease }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if [ -z "${NODE_AUTH_TOKEN:-}" ] && [ "${NPM_OIDC_ENABLED:-}" != "true" ]; then
+          node scripts/check-release-version.mjs --tag "$TAG" --github-output "$GITHUB_OUTPUT"
+          TARBALL_NAME="$(grep '^tarball_name=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2-)"
+          mkdir -p release-assets
+          gh release download "$TAG" \
+            --repo "$REPO" \
+            --pattern "$TARBALL_NAME" \
+            --pattern SHA256SUMS.txt \
+            --dir release-assets
+          (
+            cd release-assets
+            awk -v f="${TARBALL_NAME}" '$2 == f || $2 == ("*" f) { print }' SHA256SUMS.txt > tarball.sha256
+            test "$(wc -l < tarball.sha256)" -eq 1
+            sha256sum --check tarball.sha256
+          )
+          node scripts/smoke-pack.mjs "release-assets/${TARBALL_NAME}"
+      - name: Publish tarball to npmjs.org (separated token vs OIDC >= 11.5.1 paths)
+        shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_OIDC_ENABLED: ${{ vars.BRAGI_NPM_OIDC_ENABLED }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_TARBALL: ${{ needs.verify-version.outputs.tarball_name }}
+          DISPATCH_PRERELEASE: ${{ needs.verify-version.outputs.prerelease }}
+          RELEASE_TARBALL: ${{ steps.release_asset.outputs.tarball_name }}
+          RELEASE_PRERELEASE: ${{ steps.release_asset.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "release" ]; then
+            TARBALL_NAME="$RELEASE_TARBALL"
+            PRERELEASE="$RELEASE_PRERELEASE"
+          else
+            TARBALL_NAME="$DISPATCH_TARBALL"
+            PRERELEASE="$DISPATCH_PRERELEASE"
+          fi
+
+          DIST_TAG_ARGS=()
+          if [ "$PRERELEASE" = "true" ]; then
+            DIST_TAG_ARGS=(--tag next)
+          fi
+
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            NPMRC_PATH="${RUNNER_TEMP}/bragi-publish.npmrc"
+            umask 077
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$NPMRC_PATH"
+            PROVENANCE_ARGS=()
+            if [ "$REPO_PRIVATE" != "true" ]; then
+              PROVENANCE_ARGS=(--provenance)
+            fi
+            npm publish "release-assets/${TARBALL_NAME}" \
+              --userconfig "$NPMRC_PATH" \
+              --registry https://registry.npmjs.org \
+              --access public \
+              "${PROVENANCE_ARGS[@]}" \
+              "${DIST_TAG_ARGS[@]}"
+          elif [ "${NPM_OIDC_ENABLED:-}" = "true" ]; then
+            if [ "$REPO_PRIVATE" = "true" ]; then
+              echo "::error::npm OIDC Trusted Publishing requires a public repository."
+              exit 1
+            fi
+            unset NODE_AUTH_TOKEN NPM_TOKEN
+            npm install -g 'npm@^11.5.1'
+            hash -r
+            npm --version
+            npm publish "release-assets/${TARBALL_NAME}" \
+              --registry https://registry.npmjs.org \
+              --access public \
+              --provenance \
+              "${DIST_TAG_ARGS[@]}"
+          else
             echo "Skipping npm publish: neither secrets.NPM_TOKEN nor vars.BRAGI_NPM_OIDC_ENABLED=true is configured." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          EXTRA_ARGS=()
-          if [ "$REPO_PRIVATE" != "true" ]; then
-            EXTRA_ARGS+=(--provenance)
-          fi
-          if [ "$PRERELEASE" = "true" ]; then
-            EXTRA_ARGS+=(--tag next)
-          fi
-          npm publish "release-assets/${TARBALL_NAME}" --access public "${EXTRA_ARGS[@]}"
+      - name: Clean up temporary npmrc
+        if: always()
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/bragi-publish.npmrc"
 
   update-homebrew-tap:
     if: >-
-      (github.event_name == 'release' && github.event.action == 'published') ||
+      (github.event_name == 'release' && github.event.action == 'published' && github.event.release.prerelease != true) ||
       (github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true)
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || ((inputs.tag != '') && inputs.tag || github.ref) }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.18'
@@ -416,6 +538,11 @@ jobs:
           fi
 
           VERSION="${TARGET_TAG#v}"
+          if [[ "$VERSION" == *-* ]]; then
+            echo "Skipping Homebrew tap update for prerelease version ${TARGET_TAG}." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           PACKAGE_NAME="$(node -p "require('./package.json').name")"
 
           mkdir -p "${RUNNER_TEMP}/release-meta"
@@ -424,8 +551,13 @@ jobs:
             --pattern SHA256SUMS.txt \
             --dir "${RUNNER_TEMP}/release-meta"
 
+          AUTH_B64="$(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::${AUTH_B64}"
+          GIT_AUTH_HEADER="AUTHORIZATION: basic ${AUTH_B64}"
+
           TAP_DIR="${RUNNER_TEMP}/homebrew-tap"
-          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${HOMEBREW_TAP_REPO}.git" "$TAP_DIR"
+          git -c "http.https://github.com/.extraheader=${GIT_AUTH_HEADER}" \
+            clone "https://github.com/${HOMEBREW_TAP_REPO}.git" "$TAP_DIR"
 
           mkdir -p "${TAP_DIR}/Formula" "${TAP_DIR}/Casks"
           if [ ! -f "${TAP_DIR}/Formula/bragi.rb" ]; then
@@ -455,4 +587,4 @@ jobs:
           fi
           git add Formula/bragi.rb Casks/bragi.rb
           git commit -m "bragi ${VERSION}"
-          git push origin HEAD
+          git -c "http.https://github.com/.extraheader=${GIT_AUTH_HEADER}" push origin HEAD

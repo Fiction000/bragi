@@ -78,9 +78,11 @@ export const editorRunSchema = z.object({
   /** Opaque, URL-safe id of the run folder, derived from its path under the root. Only scanned runs have one. */
   key: z.string().regex(/^[A-Za-z0-9_-]+$/),
   relPath: z.string(),
-  /** Completion rule for multi-target runs: "any" (finish any one variant) or "all" (default: all non-optional targets). */
+  /** Completion rule for multi-target runs: "any" (finish any one variant) or "all" (all non-optional targets). When omitted, non-repo runs default to "any" and repo/PR runs default to "all". */
   selection: z.enum(['any', 'all']).optional(),
-  targets: z.array(z.object({ id: z.string(), title: z.string(), medium: z.string().nullable(), finished: z.boolean(), optional: z.boolean().optional(), placeholders: z.array(z.string()), agentRevision: z.boolean().optional(), verified: z.boolean().optional(), version: z.string().optional(), editedAt: z.string().optional() })),
+  /** mtime of editor-targets.json (ISO). Used to detect when an older run was finished after an untouched newer run was listed. */
+  listedAt: z.string().optional(),
+  targets: z.array(z.object({ id: z.string(), title: z.string(), medium: z.string().nullable(), finished: z.boolean(), optional: z.boolean().optional(), placeholders: z.array(z.string()), agentRevision: z.boolean().optional(), verified: z.boolean().optional(), version: z.string().optional(), editedAt: z.string().optional(), finishedAt: z.string().optional() })),
 });
 export type EditorRun = z.infer<typeof editorRunSchema>;
 

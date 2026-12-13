@@ -246,13 +246,134 @@
 .q-openable:hover,
 .q-row:focus-within {
   background: var(--hold);
+  z-index: 10;
 }
 
-.q-ring {
+.q-lead {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+}
+
+.q-ring,
+.q-ring-static {
   flex: none;
   width: 14px;
   height: 14px;
   display: block;
+}
+
+.q-ring-touch {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+}
+
+/* Plan A left-icon dismiss: quiet progress ring at rest, morphs to circle-check with tooltip on hover or focus-visible. */
+.dash button.q-dismiss {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: -7px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.dash button.q-dismiss .q-ring {
+  position: absolute;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+
+.dash button.q-dismiss .q-dismiss-check {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  display: block;
+  opacity: 0;
+  transform: scale(0.76);
+  color: var(--ink-strong);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .q-row:hover button.q-dismiss:not(:hover):not(:focus-visible) .q-ring circle:first-child {
+    stroke: var(--ink-muted);
+  }
+}
+
+.dash button.q-dismiss:hover:not(:disabled),
+.dash button.q-dismiss:focus-visible {
+  background: var(--sunken);
+}
+
+.dash button.q-dismiss:hover:not(:disabled) .q-ring,
+.dash button.q-dismiss:focus-visible .q-ring {
+  opacity: 0;
+  transform: scale(0.76);
+}
+
+.dash button.q-dismiss:hover:not(:disabled) .q-dismiss-check,
+.dash button.q-dismiss:focus-visible .q-dismiss-check {
+  opacity: 1;
+  transform: scale(1);
+  color: var(--accent-text);
+}
+
+.dash button.q-dismiss:active:not(:disabled) .q-dismiss-check {
+  transform: scale(0.92);
+}
+
+.dash button.q-dismiss:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+.dash button.q-dismiss:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.q-dismiss-tip {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--masthead);
+  color: var(--on-masthead);
+  font: 500 11px/1.4 var(--font-sans);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  box-shadow: var(--shadow-md);
+  translate: 0 3px;
+  transition: opacity var(--dur-fast) var(--ease-out), translate var(--dur-fast) var(--ease-out), visibility var(--dur-fast);
+}
+
+.dash button.q-dismiss:hover:not(:disabled) .q-dismiss-tip,
+.dash button.q-dismiss:focus-visible .q-dismiss-tip {
+  opacity: 1;
+  visibility: visible;
+  translate: 0 0;
 }
 
 .q-body {
@@ -567,6 +688,85 @@
   margin: calc(-1 * var(--space-2)) 0 var(--space-4);
   color: var(--ink-muted);
   font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+/* Bottom undo toast after archiving/restoring a row. */
+.dash-toast {
+  position: fixed;
+  bottom: var(--space-5);
+  left: 50%;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(640px, calc(100vw - 2 * var(--space-4)));
+  padding: 8px 10px 8px 16px;
+  border-radius: var(--radius-md);
+  background: var(--masthead);
+  color: var(--on-masthead);
+  font: 13px/1.45 var(--font-sans);
+  box-shadow: var(--shadow-md);
+  translate: -50% 0;
+  animation: dash-toast-in var(--dur-mid) var(--ease-out) both;
+}
+
+@media (min-width: 1024px) {
+  .shell-main .dash-toast {
+    left: calc(50% + 110px);
+    max-width: min(640px, calc(100vw - 220px - 2 * var(--space-5)));
+  }
+}
+
+.dash-toast-text {
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: auto-phrase;
+}
+
+.dash-toast-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--masthead-rule);
+}
+
+.dash button.dash-toast-undo {
+  flex: none;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--bar-brass);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.dash button.dash-toast-undo:hover:not(:disabled) {
+  background: var(--bar-tint-hover);
+}
+
+.dash button.dash-toast-undo:focus-visible {
+  outline: var(--focus-ring-inverse);
+  outline-offset: 2px;
+}
+
+.dash button.dash-toast-undo:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@keyframes dash-toast-in {
+  from {
+    opacity: 0;
+    translate: -50% 8px;
+  }
+  to {
+    opacity: 1;
+    translate: -50% 0;
+  }
 }
 
 .dash button.q-undo {
@@ -2417,16 +2617,20 @@
   }
 }
 
-/* 片付ける on a phone (F30): the row is the thumb's open surface, so the bare action leaves it for the row's ⋯ menu.
-   Wider screens keep the quiet inline action and the menu holds only what it held before. */
+/* 片付ける on touch-only / phone screens: the row is the thumb's open surface, so the left icon stays static
+   and the row's ⋯ menu holds the 44px 片付ける action. Hover-capable wide screens use the left ○→✓ icon button. */
 .q-row .q-menu-archive,
 .q-row .q-row-menu.is-phone-only {
   display: none;
 }
 
-@media (max-width: 760px) {
-  .q-row .q-archive.is-row-inline {
+@media (max-width: 760px), (hover: none) {
+  .dash .q-row button.q-dismiss {
     display: none;
+  }
+
+  .q-ring-touch {
+    display: inline-flex;
   }
 
   .q-row .q-row-menu.is-phone-only {
@@ -2451,6 +2655,19 @@
 
   .q-row .row-menu-list [role="menuitem"] {
     min-height: 44px;
+  }
+}
+
+@media (max-width: 760px) {
+  .dash-toast {
+    bottom: var(--space-4);
+    width: calc(100vw - 2 * var(--space-4));
+    justify-content: space-between;
+  }
+
+  .dash button.dash-toast-undo {
+    min-height: 44px;
+    padding: 0 12px;
   }
 
   /* The list's own search, folder and order are thumb-sized too. */

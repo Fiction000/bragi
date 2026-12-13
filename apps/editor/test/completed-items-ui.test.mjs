@@ -63,4 +63,23 @@ test('run-selection helpers: openRunOf, targetProgressOf, pickInitialTarget, slu
   const rootKey = Buffer.from('single-slug', 'utf8').toString('base64url');
   assert.equal(mod.slugFromApiBase(`/r/${rootKey}`), 'single-slug');
   assert.equal(mod.slugFromApiBase(''), null);
+
+  // item 204: activeEditorRuns selects older run confirmed AFTER an untouched newer run was listed
+  const olderConfirmedAfterUntouched = [
+    { key: 'k3', relPath: 'site/editor-run-v3', listedAt: '2026-12-12T09:19:16.000Z', targets: [{ id: 'p', finished: true, finishedAt: '2026-12-12T12:47:02.000Z', editedAt: '2026-12-12T12:47:02.000Z' }] },
+    { key: 'k4', relPath: 'site/editor-run-v4', listedAt: '2026-12-12T12:44:34.000Z', targets: [{ id: 'p', finished: false }] },
+  ];
+  assert.equal(mod.activeEditorRuns(olderConfirmedAfterUntouched)[0]?.key, 'k3');
+
+  // Genuine newer run created after finish still wins
+  const newerCreatedAfterFinish = [
+    { key: 'k2', relPath: 'note/editor-run-v2', listedAt: '2026-11-29T05:35:44.000Z', targets: [{ id: 'p', finished: true, finishedAt: '2026-11-29T06:52:24.000Z' }] },
+    { key: 'k3', relPath: 'note/editor-run-v3', listedAt: '2026-11-29T08:57:34.000Z', targets: [{ id: 'p', finished: false }] },
+  ];
+  assert.equal(mod.activeEditorRuns(newerCreatedAfterFinish)[0]?.key, 'k3');
+
+  // isRunFinished honors defaultSelection="any" for non-repo runs when selection is omitted
+  assert.equal(mod.isRunFinished({ targets: [{ id: 'a', finished: true }, { id: 'b', finished: false }] }, 'any'), true);
+  assert.equal(mod.isRunFinished({ selection: 'all', targets: [{ id: 'a', finished: true }, { id: 'b', finished: false }] }, 'any'), false);
+  assert.equal(mod.isRunFinished({ targets: [{ id: 'a', finished: false }, { id: 'b', optional: true, finished: true }] }, 'any'), false);
 });

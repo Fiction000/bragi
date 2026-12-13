@@ -19,7 +19,7 @@ import { loadSettings } from './config.ts';
 import { WAITING_FOR_STAGE, type EditorRun, type Override, type PrInfo, type Stage, type WaitingOn } from './schema.ts';
 
 export type ReportFact = { file: string; status: string | null; mtimeMs: number; questionIds: string[] };
-export type StageRun = Pick<EditorRun, 'relPath' | 'targets' | 'selection'>;
+export type StageRun = Pick<EditorRun, 'relPath' | 'targets' | 'selection' | 'listedAt'>;
 
 export type StageFacts = {
   reports: ReportFact[];
@@ -51,40 +51,110 @@ export function parseRunVersion(relPath: string): { group: string; version: numb
   return null;
 }
 
+const parseIsoMs = (iso: string | undefined): number | null => {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? null : ms;
+};
+
+type VersionedRunCandidate = Pick<EditorRun, 'relPath'> & {
+  listedAt?: string;
+  selection?: 'any' | 'all';
+  targets?: readonly { id?: string; finished?: boolean; optional?: boolean; editedAt?: string; finishedAt?: string }[];
+};
+
+const isUntouchedRun = (run: VersionedRunCandidate): boolean =>
+  Array.isArray(run.targets) && run.targets.length > 0 && run.targets.every((t) => !t.finished && !t.editedAt);
+
+const latestFinishedAtMs = (run: VersionedRunCandidate): number | null => {
+  let latest: number | null = null;
+  for (const t of run.targets ?? []) {
+    if (!t.finished) continue;
+    const ms = parseIsoMs(t.finishedAt);
+    if (ms !== null && (latest === null || ms > latest)) latest = ms;
+  }
+  return latest;
+};
+
 /**
- * Keeps only the numerically latest run in each versioned sequence (`editor-run-v1..v10`, `v1..v10`).
+ * Keeps only the effective latest run in each versioned sequence (`editor-run-v1..v10`, `v1..v10`).
+ * Normally the numerically highest version wins; however, if that highest version is completely untouched
+ * (no edits and no finished targets) and an older version in the same sequence was confirmed AFTER the
+ * newer version's `editor-targets.json` was listed, the confirmed run wins.
  * An unversioned run with the same prefix as a versioned group (e.g. `editor-run` next to `editor-run-v2`) is superseded.
  * Distinct non-versioned runs (e.g. `run-a`, `run-b`) are preserved intact.
  */
-export function activeEditorRuns<T extends Pick<EditorRun, 'relPath'>>(runs: readonly T[]): T[] {
-  const bestByGroup = new Map<string, { version: number; index: number }>();
+export function activeEditorRuns<T extends VersionedRunCandidate>(
+  runs: readonly T[],
+  defaultSelection: 'any' | 'all' = 'all',
+): T[] {
+  const membersByGroup = new Map<string, { version: number; index: number }[]>();
   const parsed = runs.map((r, index) => {
     const info = parseRunVersion(r.relPath);
     if (info) {
-      const prev = bestByGroup.get(info.group);
-      if (!prev || info.version >= prev.version) bestByGroup.set(info.group, { version: info.version, index });
+      const list = membersByGroup.get(info.group);
+      if (list) list.push({ version: info.version, index });
+      else membersByGroup.set(info.group, [{ version: info.version, index }]);
     }
     return info;
   });
-  if (bestByGroup.size === 0) return [...runs];
+  if (membersByGroup.size === 0) return [...runs];
+
+  const winnerByGroup = new Map<string, number>();
+  for (const [group, members] of membersByGroup) {
+    let best = members[0];
+    for (const m of members) {
+      if (m.version >= best.version) best = m;
+    }
+    let chosenIndex = best.index;
+    const bestRun = runs[best.index];
+    const bestListedMs = isUntouchedRun(bestRun) ? parseIsoMs(bestRun.listedAt) : null;
+    if (bestListedMs !== null) {
+      let bestConfirmed: { index: number; finishedAtMs: number; version: number } | null = null;
+      for (const m of members) {
+        if (m.index === best.index) continue;
+        const cand = runs[m.index];
+        if (!cand.targets || !isRunFinished({ targets: cand.targets, selection: cand.selection }, defaultSelection)) continue;
+        const finMs = latestFinishedAtMs(cand);
+        if (finMs !== null && finMs > bestListedMs) {
+          if (!bestConfirmed || finMs > bestConfirmed.finishedAtMs || (finMs === bestConfirmed.finishedAtMs && m.version > bestConfirmed.version)) {
+            bestConfirmed = { index: m.index, finishedAtMs: finMs, version: m.version };
+          }
+        }
+      }
+      if (bestConfirmed) chosenIndex = bestConfirmed.index;
+    }
+    winnerByGroup.set(group, chosenIndex);
+  }
+
   return runs.filter((r, index) => {
     const info = parsed[index];
-    if (info) return bestByGroup.get(info.group)?.index === index;
-    return !bestByGroup.has(r.relPath);
+    if (info) return winnerByGroup.get(info.group) === index;
+    return !winnerByGroup.has(r.relPath);
   });
 }
 
-/** Whether a single editor run satisfies its completion rule (`selection` and per-target `optional`). */
-export function isRunFinished(run: Pick<StageRun, 'targets' | 'selection'>): boolean {
+/** Whether a single editor run satisfies its completion rule (`selection`, per-target `optional`, and `defaultSelection`). */
+export function isRunFinished(
+  run: { targets: readonly { finished?: boolean; optional?: boolean }[]; selection?: 'any' | 'all' },
+  defaultSelection: 'any' | 'all' = 'all',
+): boolean {
   if (run.targets.length === 0) return false;
-  if (run.selection === 'any') return run.targets.some((t) => t.finished);
+  if (run.selection === 'any') return run.targets.some((t) => Boolean(t.finished));
   const required = run.targets.filter((t) => !t.optional);
-  return required.length > 0 ? required.every((t) => t.finished) : run.targets.some((t) => t.finished);
+  const mode = run.selection ?? defaultSelection;
+  if (mode === 'any') {
+    return (required.length > 0 ? required : run.targets).some((t) => Boolean(t.finished));
+  }
+  return required.length > 0 ? required.every((t) => Boolean(t.finished)) : run.targets.some((t) => Boolean(t.finished));
 }
 
 /** How many unfinished targets still block this run (0 once finished). */
-export function unfinishedCountForRun(run: Pick<StageRun, 'targets' | 'selection'>): number {
-  if (isRunFinished(run)) return 0;
+export function unfinishedCountForRun(
+  run: { targets: readonly { finished?: boolean; optional?: boolean }[]; selection?: 'any' | 'all' },
+  defaultSelection: 'any' | 'all' = 'all',
+): number {
+  if (isRunFinished(run, defaultSelection)) return 0;
   if (run.selection === 'any') return run.targets.filter((t) => !t.finished).length;
   const required = run.targets.filter((t) => !t.optional);
   return (required.length > 0 ? required : run.targets).filter((t) => !t.finished).length;
@@ -95,15 +165,16 @@ export function deriveStage(facts: StageFacts): StageResult {
   const warnings: string[] = [];
   const L = facts.labels ?? loadSettings().stageLabels;
   const report = latestReviewReport(facts.reports);
-  const activeRuns = activeEditorRuns(facts.editorRuns);
+  const defaultSelection: 'any' | 'all' = !facts.hasRepo && facts.prs.length === 0 ? 'any' : 'all';
+  const activeRuns = activeEditorRuns(facts.editorRuns, defaultSelection);
   const targets = activeRuns.flatMap((r) => r.targets);
   const known = facts.prs.filter((p) => p.state !== 'unknown');
   const merged = known.filter((p) => p.state === 'merged');
   const open = known.filter((p) => p.state === 'open');
   const unchecked = facts.prs.length > 0 && known.length === 0;
 
-  const finished = activeRuns.length > 0 && targets.length > 0 && activeRuns.every((r) => isRunFinished(r));
-  const unfinishedCount = activeRuns.reduce((n, r) => n + unfinishedCountForRun(r), 0);
+  const finished = activeRuns.length > 0 && targets.length > 0 && activeRuns.every((r) => isRunFinished(r, defaultSelection));
+  const unfinishedCount = activeRuns.reduce((n, r) => n + unfinishedCountForRun(r, defaultSelection), 0);
   const openPr = [...open].sort((x, y) => y.number - x.number)[0];
 
   let stage: Stage;

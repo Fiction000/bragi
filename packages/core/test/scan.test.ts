@@ -36,8 +36,11 @@ test('stage: latest review report needs_input -> 著者判断待ち, with the nu
   assert.equal(stageOf({ reports: [report('needs_input', { mtimeMs: 1 }), report('needs_edit', { mtimeMs: 2 })] })[0], 'writing');
 });
 
-test('stage: an editor run with an open target -> 著者確定待ち, and it beats an older needs_input report', () => {
-  assert.deepEqual(stageOf({ editorRuns: [run(true, false)], reports: [report('needs_input')] }), ['awaiting-confirm', 'author']);
+test('stage: an unfinished editor run -> 著者確定待ち, and it beats an older needs_input report', () => {
+  assert.deepEqual(stageOf({ editorRuns: [run(false)], reports: [report('needs_input')] }), ['awaiting-confirm', 'author']);
+  assert.deepEqual(stageOf({ editorRuns: [run(true, false)], hasRepo: true, reports: [report('needs_input')] }), ['awaiting-confirm', 'author']);
+  assert.deepEqual(stageOf({ editorRuns: [{ ...run(true, false), selection: 'all' }], reports: [report('needs_input')] }), ['awaiting-confirm', 'author']);
+  assert.deepEqual(stageOf({ editorRuns: [run(true, false)], reports: [report('needs_input')] }), ['confirmed', 'none']);
 });
 
 test('stage: every target finished and no repo/PR -> 確定済み (none); with repo or closed-only PR -> PR不明 (agent)', () => {

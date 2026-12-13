@@ -88,6 +88,18 @@ const newestMs = async (files: string[]) => {
   return newest;
 };
 
+async function readFinishedMeta(file: string): Promise<{ finished: boolean; finishedAt?: string }> {
+  const read = await readText(file);
+  if (!read) return { finished: false };
+  try {
+    const parsed = JSON.parse(read.text);
+    if (typeof parsed?.finishedAt === 'string' && !Number.isNaN(Date.parse(parsed.finishedAt))) {
+      return { finished: true, finishedAt: parsed.finishedAt };
+    }
+  } catch { /* fall back to file mtime */ }
+  return { finished: true, finishedAt: new Date(read.mtimeMs).toISOString() };
+}
+
 async function findEditorRuns(root: string, articleDir: string, author: string, depth = 0): Promise<EditorRun[]> {
   const runs: EditorRun[] = [];
   const listing = await readText(path.join(articleDir, 'editor-targets.json'));
@@ -103,18 +115,26 @@ async function findEditorRuns(root: string, articleDir: string, author: string, 
       const targets = [];
       for (const t of parsed.data.targets) {
         const editedMs = await editorWrittenMs(path.join(articleDir, '05_final', 'editor', t.id));
+        const fin = await readFinishedMeta(path.join(articleDir, '05_final', 'editor', t.id, 'finished.json'));
         targets.push({
           id: t.id,
           title: t.title,
           medium: t.medium ?? null,
-          finished: await exists(path.join(articleDir, '05_final', 'editor', t.id, 'finished.json')),
+          finished: fin.finished,
+          ...(fin.finishedAt ? { finishedAt: fin.finishedAt } : {}),
           ...(t.optional === true ? { optional: true } : {}),
           placeholders: findPlaceholders(await targetText(articleDir, t.id, t.source), author),
           ...(t.agentRevision === true ? { agentRevision: true, verified: t.verified === true, ...(typeof t.version === 'string' ? { version: t.version } : {}) } : {}),
           ...(editedMs !== null ? { editedAt: new Date(editedMs).toISOString() } : {}),
         });
       }
-      runs.push({ key: encodeRunKey(relPath), relPath, ...(parsed.data.selection ? { selection: parsed.data.selection } : {}), targets });
+      runs.push({
+        key: encodeRunKey(relPath),
+        relPath,
+        ...(parsed.data.selection ? { selection: parsed.data.selection } : {}),
+        listedAt: new Date(listing.mtimeMs).toISOString(),
+        targets,
+      });
     }
     return runs;
   }
@@ -346,9 +366,11 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
     const guessed = prs.filter((p) => p.via !== 'record');
     if (guessed.length > 0 && !hasRecord(m.record)) warnings.push(`PR ${guessed.map((p) => `#${p.number}`).join('・')} は記録（article.yaml）がなく、${guessed.some((p) => p.via === 'branch') ? '報告の記載かブランチ名' : '報告の記載'}から推測した`);
 
-    const activeRuns = activeEditorRuns(m.editorRuns);
+    const hasRepo = m.record.repo != null;
+    const defaultSelection: 'any' | 'all' = !hasRepo && prs.length === 0 ? 'any' : 'all';
+    const activeRuns = activeEditorRuns(m.editorRuns, defaultSelection);
     const placeholders = activeRuns.flatMap((r) => r.targets.flatMap((t) => t.placeholders));
-    const result = deriveStage({ reports: ev.reports, editorRuns: activeRuns, prs, hasRepo: m.record.repo !== null, override: m.override, placeholders, labels });
+    const result = deriveStage({ reports: ev.reports, editorRuns: activeRuns, prs, hasRepo, override: m.override, placeholders, labels });
 
     let due: string | null = null;
     let dueFrom: string | null = null;
@@ -391,7 +413,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       reasons: result.reasons,
       warnings: [...warnings, ...result.warnings],
       ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}),
-      edited: activeRuns.some((r) => !isRunFinished(r) && r.targets.some((t) => !t.finished && t.editedAt !== undefined)),
+      edited: activeRuns.some((r) => !isRunFinished(r, defaultSelection) && r.targets.some((t) => !t.finished && t.editedAt !== undefined)),
     }));
   }
   return scanResultSchema.parse({ root, author, scannedAt: now.toISOString(), drafts, skippedFiles, warnings: scanWarnings, github: githubStatus });

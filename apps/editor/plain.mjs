@@ -157,7 +157,10 @@ const versionOf = run => Number(/\/v(\d+)$/.exec(run.relPath)?.[1] ?? 0);
 // version says. Earlier versions are history, so the list neither opens them nor takes their titles.
 export function plainDrafts(drafts) {
   return drafts.map(draft => {
-    const latest = draft.editorRuns.toSorted((a, b) => versionOf(b) - versionOf(a))[0];
+    const rawLatest = draft.editorRuns.toSorted((a, b) => versionOf(b) - versionOf(a))[0];
+    const latest = rawLatest
+      ? (({ listedAt: _listedAt, ...run }) => ({ ...run, targets: run.targets.map(({ finishedAt: _finishedAt, ...t }) => t) }))(rawLatest)
+      : undefined;
     const finished = Boolean(latest?.targets.length) && latest.targets.every(t => t.finished);
     const edited = Boolean(latest?.targets.some(t => !t.finished && t.editedAt));
     return { ...draft, title: latest?.targets[0]?.title ?? draft.title, editorRuns: latest ? [latest] : [], stage: finished ? 'finished' : 'writing', stageLabel: '', waitingOn: finished ? 'none' : 'author', reasons: [], edited };

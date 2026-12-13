@@ -44,12 +44,12 @@ test.beforeEach(async () => {
   drafts = path.join(tmp, 'drafts');
   await mkdir(drafts, { recursive: true });
 
-  // 1. Multi-target partially finished (default all-required): 1/3 finished
+  // 1. Multi-target partially finished (explicit selection="all"): 1/3 finished
   await writeRun(path.join(drafts, 'partial-multi'), 'editor-run', [
     { id: 'x-post-a', title: '本命ポスト A', finished: true, body: '# 本命ポスト A\n\n完了済み本文。\n' },
     { id: 'x-post-b', title: 'コンパクト版 B', finished: false, body: '# コンパクト版 B\n\n未確定本文。\n' },
     { id: 'linkedin-l', title: 'LinkedIn 版 L', finished: false, body: '# LinkedIn 版 L\n\n未確定本文。\n' },
-  ]);
+  ], { selection: 'all' });
 
   // 2. Non-PR selection=any with 1 finished target -> confirmed (not in mine or agents)
   await writeRun(

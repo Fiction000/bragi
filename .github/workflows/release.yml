@@ -68,8 +68,13 @@ jobs:
           GITHUB_REF: ${{ github.ref }}
           INPUT_TAG: ${{ inputs.tag }}
           ALLOW_UNSIGNED: ${{ inputs.allow_unsigned_dry_run }}
+          UPDATE_HOMEBREW: ${{ inputs.update_homebrew }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_UNSIGNED" = "true" ] && [ "$UPDATE_HOMEBREW" = "true" ]; then
+            echo "::error::Cannot combine allow_unsigned_dry_run=true with update_homebrew=true. Run update_homebrew=true only against an existing published release."
+            exit 1
+          fi
           if [ "$EVENT_NAME" = "push" ]; then
             TARGET_TAG="$REF_NAME"
             CHECKOUT_REF="$GITHUB_REF"
@@ -171,6 +176,11 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_UNSIGNED" = "true" ]; then
+            echo "::notice::allow_unsigned_dry_run=true requested; forcing ad-hoc unsigned dry-run build (signed=false)."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           missing=()
           for key in MACOS_CERT_P12_BASE64 MACOS_CERT_PASSWORD APPLE_API_KEY_P8_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER; do
             if [ -z "${!key:-}" ]; then
@@ -179,9 +189,6 @@ jobs:
           done
           if [ "${#missing[@]}" -eq 0 ]; then
             echo "signed=true" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_UNSIGNED" = "true" ]; then
-            echo "::warning::Apple signing/notarization secrets missing (${missing[*]}). Running ad-hoc unsigned dry-run."
-            echo "signed=false" >> "$GITHUB_OUTPUT"
           else
             echo "::error::Missing required Apple signing/notarization secrets: ${missing[*]}"
             exit 1
@@ -332,7 +339,7 @@ jobs:
             --checksums release-assets/SHA256SUMS.txt \
             --dry-run
       - name: Create or update Draft GitHub Release (human approval required to publish)
-        if: needs.desktop-macos.outputs.signed == 'true'
+        if: needs.desktop-macos.outputs.signed == 'true' && inputs.allow_unsigned_dry_run != true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -369,7 +376,7 @@ jobs:
               --generate-notes
           fi
       - name: Upload checksums artifact on unsigned dry-run
-        if: needs.desktop-macos.outputs.signed != 'true'
+        if: needs.desktop-macos.outputs.signed != 'true' || inputs.allow_unsigned_dry_run == true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-checksums-dry-run
@@ -501,7 +508,7 @@ jobs:
   update-homebrew-tap:
     if: >-
       (github.event_name == 'release' && github.event.action == 'published' && github.event.release.prerelease != true) ||
-      (github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true)
+      (github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true && inputs.allow_unsigned_dry_run != true)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -543,6 +550,18 @@ jobs:
             exit 0
           fi
 
+          RELEASE_META="$(gh release view "$TARGET_TAG" --repo "$REPO" --json isDraft,isPrerelease)"
+          IS_DRAFT="$(node -e "console.log(Boolean(JSON.parse(process.argv[1]).isDraft))" "$RELEASE_META")"
+          IS_PRERELEASE="$(node -e "console.log(Boolean(JSON.parse(process.argv[1]).isPrerelease))" "$RELEASE_META")"
+          if [ "$IS_DRAFT" = "true" ]; then
+            echo "::error::Release ${TARGET_TAG} is still a draft. Publish the GitHub Release before updating the Homebrew tap."
+            exit 1
+          fi
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            echo "Skipping Homebrew tap update for prerelease ${TARGET_TAG}." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           PACKAGE_NAME="$(node -p "require('./package.json').name")"
 
           mkdir -p "${RUNNER_TEMP}/release-meta"
@@ -556,8 +575,10 @@ jobs:
           GIT_AUTH_HEADER="AUTHORIZATION: basic ${AUTH_B64}"
 
           TAP_DIR="${RUNNER_TEMP}/homebrew-tap"
-          git -c "http.https://github.com/.extraheader=${GIT_AUTH_HEADER}" \
-            clone "https://github.com/${HOMEBREW_TAP_REPO}.git" "$TAP_DIR"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="${GIT_AUTH_HEADER}" \
+            git clone "https://github.com/${HOMEBREW_TAP_REPO}.git" "$TAP_DIR"
 
           mkdir -p "${TAP_DIR}/Formula" "${TAP_DIR}/Casks"
           if [ ! -f "${TAP_DIR}/Formula/bragi.rb" ]; then
@@ -587,4 +608,7 @@ jobs:
           fi
           git add Formula/bragi.rb Casks/bragi.rb
           git commit -m "bragi ${VERSION}"
-          git -c "http.https://github.com/.extraheader=${GIT_AUTH_HEADER}" push origin HEAD
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="${GIT_AUTH_HEADER}" \
+            git push origin HEAD

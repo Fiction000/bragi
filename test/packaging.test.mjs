@@ -194,14 +194,30 @@ test('release.yml enforces human approval gate, OIDC npm >= 11.5.1, tag ref chec
   const verifyScript = wf.jobs['verify-version'].steps.map((s) => s.run ?? '').join('\n');
   assert.match(verifyScript, /refs\/tags\//, 'verify-version must assert checked-out HEAD matches target tag commit');
 
-  // 4. update-homebrew-tap skips prereleases and never embeds token in git clone URL
+  // 4. update-homebrew-tap skips prereleases, rejects drafts, guards dry-run, and passes auth via GIT_CONFIG_* env
   const brewJob = wf.jobs['update-homebrew-tap'];
   assert.match(String(brewJob.if), /prerelease != true/, 'update-homebrew-tap must skip prerelease GitHub Releases');
+  assert.match(String(brewJob.if), /inputs\.allow_unsigned_dry_run != true/, 'update-homebrew-tap must not run on unsigned dry-run');
   const brewScript = brewJob.steps.map((s) => s.run ?? '').join('\n');
   assert.doesNotMatch(brewScript, /x-access-token:\$\{?HOMEBREW_TAP_TOKEN\}?@github\.com/, 'never embed token in git clone URL');
-  assert.match(brewScript, /http\.https:\/\/github\.com\/\.extraheader/, 'authenticate git via extraheader instead of .git/config URL');
+  assert.doesNotMatch(brewScript, /git\s+-c\s+["']?http\.https:\/\/github\.com\/\.extraheader/, 'never expose git auth header in process argv');
+  assert.match(brewScript, /GIT_CONFIG_COUNT=1/, 'authenticate git via GIT_CONFIG_COUNT env var');
+  assert.match(brewScript, /GIT_CONFIG_KEY_0=["']?http\.https:\/\/github\.com\/\.extraheader["']?/, 'set GIT_CONFIG_KEY_0 to GitHub extraheader');
+  assert.match(brewScript, /GIT_CONFIG_VALUE_0=/, 'set GIT_CONFIG_VALUE_0 for git auth header');
+  assert.match(brewScript, /gh release view[\s\S]*--json\s+isDraft,isPrerelease/, 'update-homebrew-tap must inspect isDraft and isPrerelease via gh release view');
+  assert.match(brewScript, /IS_DRAFT.*true/, 'update-homebrew-tap must reject draft releases');
 
-  // 5. workflow_dispatch update_homebrew-only skips build/sign/draft jobs
+  // 5. allow_unsigned_dry_run=true must force signed=false and never create/update Draft GitHub Release
+  const secretsStep = wf.jobs['desktop-macos'].steps.find((s) => s.id === 'secrets_check');
+  assert.ok(secretsStep?.run, 'desktop-macos secrets_check step exists');
+  const allowIdx = secretsStep.run.indexOf('ALLOW_UNSIGNED');
+  const signedTrueIdx = secretsStep.run.indexOf('signed=true');
+  assert.ok(allowIdx !== -1 && signedTrueIdx !== -1 && allowIdx < signedTrueIdx, 'desktop-macos must force signed=false on allow_unsigned_dry_run before checking secrets');
+  const draftReleaseStep = wf.jobs['draft-release'].steps.find((s) => String(s.name).includes('Create or update Draft GitHub Release'));
+  assert.ok(draftReleaseStep, 'draft-release creation step exists');
+  assert.match(String(draftReleaseStep.if), /inputs\.allow_unsigned_dry_run != true/, 'draft-release must explicitly guard against allow_unsigned_dry_run=true');
+
+  // 6. workflow_dispatch update_homebrew-only skips build/sign/draft jobs
   for (const jobName of ['verify-version', 'npm-package', 'desktop-macos', 'draft-release']) {
     assert.match(String(wf.jobs[jobName].if), /inputs\.update_homebrew/, `${jobName} should gate out update_homebrew-only dispatch`);
   }

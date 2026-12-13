@@ -652,11 +652,15 @@ test('25 片付け: a row is put away and comes back; published can be put away 
   await page.goto(`${origin}/#/agents`);
   const row = page.getByRole('main').locator('[data-slug="writing-sample"]');
   const action = row.getByRole('button', { name: /を片付ける$/ });
-  await expect(action).toHaveCSS('opacity', '0');
-  await row.hover();
-  await expect(action).toHaveCSS('opacity', '1');
+  await expect(row.locator('.q-row-end .q-archive')).toHaveCount(0);
+  await expect(action.locator('.q-ring')).toHaveCSS('opacity', '1');
+  await expect(action.locator('.q-dismiss-check')).toHaveCSS('opacity', '0');
+  await action.hover();
+  await expect(action.locator('.q-dismiss-check')).toHaveCSS('opacity', '1');
+  await expect(action.locator('.q-dismiss-tip')).toHaveCSS('opacity', '1');
   await page.screenshot({ path: path.join(EVIDENCE, '25-archive-hover.png') });
   await action.click();
+  await expect(page.getByTestId('archive-toast')).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'を片付けました' })).toBeVisible();
   await expect(row).toHaveCount(0);
   expect(JSON.parse(await readFile(override, 'utf8'))).toEqual({ archived: true });

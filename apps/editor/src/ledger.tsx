@@ -158,7 +158,7 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
   const [runs, setRuns] = useState<Record<string, string>>();
   useEffect(() => {
     let live = true;
-    getJson<{ drafts: { slug: string; title: string; medium: string | null; archived?: boolean; editorRuns?: { key: string; relPath?: string; selection?: 'any' | 'all'; targets: { finished?: boolean; optional?: boolean }[] }[] }[] }>('/api/dashboard', b => Array.isArray(b.drafts)).then(b => {
+    getJson<{ drafts: { slug: string; title: string; medium: string | null; archived?: boolean; hasRepo?: boolean; prs?: unknown[]; editorRuns?: { key: string; relPath?: string; listedAt?: string; selection?: 'any' | 'all'; targets: { finished?: boolean; optional?: boolean; editedAt?: string; finishedAt?: string }[] }[] }[] }>('/api/dashboard', b => Array.isArray(b.drafts)).then(b => {
       if (!live) return;
       setTitles(Object.fromEntries(b.drafts.map(d => [d.slug, d.title])));
       setRuns(Object.fromEntries(b.drafts.flatMap(d => { const run = openRunOf(d); return run ? [[d.slug, `/r/${run.key}/`]] : []; })));

@@ -23,10 +23,10 @@ import { VirtualRows } from './virtual-rows';
 type Ci = { state: 'success' | 'failure' | 'pending' | 'none'; total: number; failing: string[]; pending: number };
 type Gate = { verdict: 'MERGE_OK' | 'NEEDS_AUTHOR' | 'MANUAL_CHECK' | 'BLOCKED'; headSha: string | null; stale: boolean; at: string; url: string | null };
 type Pr = { url: string; number: number; state: 'open' | 'merged' | 'closed' | 'unknown'; error?: string; via?: 'record' | 'report' | 'branch'; branch?: string; ci?: Ci | null; gate?: Gate | null; unresolvedReviews?: number | null };
-type Run = { key: string; relPath: string; selection?: 'any' | 'all'; targets: { id: string; title: string; finished: boolean; optional?: boolean }[] };
+type Run = { key: string; relPath: string; selection?: 'any' | 'all'; listedAt?: string; targets: { id: string; title: string; finished: boolean; optional?: boolean; editedAt?: string; finishedAt?: string }[] };
 type Draft = {
   slug: string; title: string; medium: string | null; stage: string; stageLabel: string; waitingOn: 'agent' | 'author' | 'ci' | 'none';
-  openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
+  openDecisions: number | null; placeholders: string[]; due: string | null; dueFrom: string | null; source: 'folder' | 'manual'; hasRepo?: boolean; prs: Pr[]; editorRuns: Run[]; overridden: boolean; archived: boolean; reasons: string[]; warnings: string[];
   updatedAt?: string; edited?: boolean; folder?: string; file?: string;
 };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; limits: { files: boolean; deeper: boolean }; git?: GitState | null };
@@ -35,6 +35,7 @@ type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; fol
 type Scan = { root: string; author: string; scannedAt: string; drafts: Draft[]; skippedFiles: string[]; warnings: string[]; scope?: ScanScope; plain?: boolean; signature?: string; github?: 'off' | 'ok' | 'failed' | 'pending' };
 const WATCH_MS = 1000;
 const GITHUB_WAIT_MS = 1500;
+const TOAST_MS = 6000;
 const HINT_KEY = 'bragi.hint.review.dismissed';
 const hintDismissed = () => { try { return localStorage.getItem(HINT_KEY) === '1'; } catch { return false; } };
 const safeLocalStorage = (): Storage | null => (typeof localStorage !== 'undefined' ? localStorage : null);
@@ -84,7 +85,7 @@ const menuKeys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
 // put away) or all of the live ones under small headings. It stays mounted while another view or an article is on screen, so each
 // view keeps its own search, its pages and (in main.tsx) its scroll; `view` is null while it is hidden behind another view.
 // `creating`: the sidebar's New draft was pressed; the new-draft dialog opens over this list, and `onCreateClose` hears it close.
-function ProgressRing({ progress, done, editing }: { progress: { done: number; total: number } | null; done: boolean; editing: boolean }) {
+function ProgressRing({ progress, done, editing, className = 'q-ring' }: { progress: { done: number; total: number } | null; done: boolean; editing: boolean; className?: string }) {
   const ratio = progress && progress.total > 0 ? Math.max(0, Math.min(1, progress.done / progress.total)) : done ? 1 : 0;
   let sector: ReactNode = null;
   if (ratio >= 1) {
@@ -99,9 +100,16 @@ function ProgressRing({ progress, done, editing }: { progress: { done: number; t
   } else if (editing) {
     sector = <circle cx="7" cy="7" r="2" fill="var(--accent-mark)" />;
   }
-  return <svg className="q-ring" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
-    <circle cx="7" cy="7" r="5.5" fill="none" stroke={ratio > 0 || editing ? 'var(--accent-mark)' : 'var(--rule)'} strokeWidth="1.2" />
+  return <svg className={className} viewBox="0 0 14 14" width="14" height="14" aria-hidden="true" focusable="false">
+    <circle cx="7" cy="7" r="5.5" fill="none" stroke={ratio > 0 || editing ? 'var(--accent-mark)' : 'var(--rule)'} strokeWidth="1.25" />
     {sector}
+  </svg>;
+}
+
+function DismissCheckIcon() {
+  return <svg className="q-dismiss-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <circle cx="8" cy="8" r="5.75" />
+    <path d="M5.5 8.15 7.25 9.9 10.6 6.25" />
   </svg>;
 }
 
@@ -111,8 +119,10 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  // The last archive or restore, for the one-line notice and its undo.
-  const [last, setLast] = useState<{ slugs: string[]; archived: boolean; label: string } | null>(null);
+  // The last archive or restore, for the bottom undo toast.
+  const [last, setLast] = useState<{ id: number; slugs: string[]; archived: boolean; label: string } | null>(null);
+  const toastSeq = useRef(0);
+  const [toastPaused, setToastPaused] = useState(false);
   // Archiving every published row asks first: it moves them all at once.
   const [bulkAsk, setBulkAsk] = useState<{ slugs: string[]; label: string } | null>(null);
   const [lifecycleNotice, setLifecycleNotice] = useState('');
@@ -259,6 +269,17 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   // New draft can be pressed once the list has been read and nothing is in flight; a list that goes away takes that back.
   useEffect(() => { onCreatable?.(Boolean(scan) && !busy); }, [scan, busy, onCreatable]);
   useEffect(() => () => onCreatable?.(false), [onCreatable]);
+  // Clear any archive toast when leaving the list for an article or another view.
+  useEffect(() => {
+    if (!active) { setLast(null); setToastPaused(false); }
+  }, [active]);
+  // Auto-dismiss the bottom archive toast after TOAST_MS unless hovered, focused, or busy.
+  useEffect(() => {
+    if (!last || toastPaused || busy) return;
+    const id = last.id;
+    const due = setTimeout(() => setLast(cur => (cur?.id === id ? null : cur)), TOAST_MS);
+    return () => clearTimeout(due);
+  }, [last, toastPaused, busy]);
   // A press of New draft clears the last notice, as the dialog's own button did.
   useEffect(() => { if (creating) { setActionError(''); setLifecycleNotice(''); } }, [creating]);
   // The words are also looked for in the files' text, by the server's index. Each change of the words cancels the read
@@ -289,7 +310,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       changes.current++;
       setScan(s => s && { ...s, drafts: s.drafts.map(d => done.includes(d.slug) ? { ...d, archived } : d) });
       // A batch that stopped part way still offers to undo the rows it did move.
-      setLast(undo || done.length === 0 ? null : { slugs: done, archived, label: done.length === slugs.length ? label : t('dash.partialLabel', { n: done.length }) });
+      setToastPaused(false);
+      setLast(undo || done.length === 0 ? null : { id: ++toastSeq.current, slugs: done, archived, label: done.length === slugs.length ? label : t('dash.partialLabel', { n: done.length }) });
       setBusy(false);
     }
   };
@@ -362,12 +384,28 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     const menuOpen = openMenuSlug === d.slug;
     const canManage = Boolean(scan.plain && !d.archived && run);
     const menuArchive = !d.archived;
+    const isDone = d.stage === 'published' || d.stage === 'confirmed' || d.stage === 'finished';
     const hasInlineMeta = Boolean(d.folder || state || meta.length > 0 || (!scan.plain && d.openDecisions != null && d.openDecisions > 0) || d.overridden || d.source === 'manual' || d.warnings.length > 0 || d.prs.length > 0);
     return <li className={`q-row${href ? ' q-openable' : ''}${menuOpen ? ' is-menu-open' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
-      <ProgressRing progress={progress} done={d.stage === 'published' || d.stage === 'finished'} editing={Boolean(d.edited)} />
+      {!d.archived ? <span className="q-lead">
+        <button
+          type="button"
+          className="q-dismiss"
+          disabled={busy}
+          aria-label={t('dash.archiveAria', { title: d.title })}
+          title={t('dash.archive')}
+          onClick={e => { e.preventDefault(); e.stopPropagation(); void setArchived([d.slug], true, t('dash.quoteTitle', { title: d.title })); }}
+        >
+          <ProgressRing progress={progress} done={isDone} editing={Boolean(d.edited)} />
+          <DismissCheckIcon />
+          <span className="q-dismiss-tip" aria-hidden="true">{t('dash.archive')}</span>
+        </button>
+        <span className="q-ring-touch" aria-hidden="true">
+          <ProgressRing progress={progress} done={isDone} editing={Boolean(d.edited)} className="q-ring-static" />
+        </span>
+      </span> : <ProgressRing progress={progress} done={isDone} editing={Boolean(d.edited)} />}
       <div className="q-body">
         <Title className="q-title">{href ? <a className="open" href={href} onClick={open(href)}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</Title>
-        {progress && <span className="q-progress figures" data-testid="draft-progress">{progress.done}/{progress.total}</span>}
         {hasInlineMeta && <p className="q-meta">
           {d.folder ? <span className="q-folder">{folderLabel(d.folder)}</span> : null}
           {state}
@@ -386,7 +424,8 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       </div>
       <div className="q-row-end">
         {resumable && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={open(href)}>{t('dash.row.resume')}</a>}
-        <button type="button" className={`q-archive${menuArchive ? ' is-row-inline' : ''}`} disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
+        {d.archived && <button type="button" className="q-archive" disabled={busy} aria-label={t('dash.restoreAria', { title: d.title })} onClick={e => { e.preventDefault(); e.stopPropagation(); void setArchived([d.slug], false, t('dash.quoteTitle', { title: d.title })); }}>{t('dash.restore')}</button>}
+        {progress && <span className="q-progress figures" data-testid="draft-progress">{progress.done}/{progress.total}</span>}
         {(canManage || menuArchive) && <div className={`row-menu q-row-menu${canManage ? '' : ' is-phone-only'}`}>
           <button type="button" className="row-menu-trigger q-row-menu-trigger" disabled={busy} aria-label={t('draft.rowActions', { title: d.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={e => { menuTrigger.current = e.currentTarget; setOpenMenuSlug(menuOpen ? null : d.slug); }}>⋯</button>
           {menuOpen && <div className="row-menu-list" role="menu" aria-label={t('draft.rowActions', { title: d.title })} ref={focusFirstItem} onKeyDown={menuKeys}>
@@ -495,9 +534,6 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     {narrowed && <p className="dash-find-count" role="status">{t('dash.find.count', { n: found, total })}</p>}
     {actionError && <p className="q-notice dash-error" role="alert">{actionError}</p>}
     {lifecycleNotice && !actionError && !last && <p className="q-notice" role="status">{lifecycleNotice}</p>}
-    {last && <p className="q-notice" role="status">
-      {<>{t(last!.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last!.label })}<button type="button" className="q-undo" disabled={busy} onClick={() => void setArchived(last!.slugs, !last!.archived, last!.label, true)}>{t('action.undo')}</button></>}
-    </p>}
     {orient && orientRun && liveView && active && <section className="dash-orient" aria-labelledby="dash-orient-title">
       <div className="dash-orient-text">
         <h2 className="dash-orient-title" id="dash-orient-title">{t('dash.hint.heading')}</h2>
@@ -555,6 +591,20 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
         void refresh();
       }}
     />}
+    {last && <div
+      className="dash-toast"
+      role="status"
+      aria-live="polite"
+      data-testid="archive-toast"
+      onMouseEnter={() => setToastPaused(true)}
+      onMouseLeave={() => setToastPaused(false)}
+      onFocus={() => setToastPaused(true)}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setToastPaused(false); }}
+    >
+      <span className="dash-toast-text">{t(last.archived ? 'dash.noticeArchived' : 'dash.noticeRestored', { label: last.label })}</span>
+      <span className="dash-toast-sep" aria-hidden="true" />
+      <button type="button" className="dash-toast-undo" disabled={busy} onClick={() => void setArchived(last.slugs, !last.archived, last.label, true)}>{t('action.undo')}</button>
+    </div>}
   </main>;
 }
 

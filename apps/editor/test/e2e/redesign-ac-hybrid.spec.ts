@@ -29,6 +29,7 @@ async function setupFixture() {
     const title = `原稿タイトル ${i + 1}：静かな設計の検証`;
     const body = `# ${title}\n\n最初の段落です。余白と密度のバランスを確かめます。\n\n二つ目の段落です。変更の記録も確認します。\n`;
     await writeFile(path.join(dir, 'editor-targets.json'), JSON.stringify({
+      ...(i % 3 === 0 ? { selection: 'all' } : {}),
       targets: [
         { id: 'main-v1', title, medium, version: 'review', source: '05_final/article.md' },
         ...(i % 3 === 0 ? [{ id: 'sub-v1', title: `${title}（要約）`, medium, version: 'review', source: '05_final/article.md' }] : []),

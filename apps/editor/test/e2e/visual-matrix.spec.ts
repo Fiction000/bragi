@@ -26,7 +26,7 @@ const FINDINGS = [
 
 const FILESYSTEM_PATH = /(\/Users\/|\/var\/folders\/|\/private\/var\/|\/tmp\/)/;
 const RAW_DECISION_ID = /\bD-\d{4}-\d{2}-\d{2}-/;
-const MIDDOT = /[\u00B7\u30FB]/;
+const MIDDOT = /\u00B7|\s\u30FB\s/;
 const METADATA = '.top, .shell-masthead, .mhead, .protected-head, .review-card-head, .judgments-list, .finish-diff-head, .judgment-meta, .doc-medium';
 const rgb = (hex: string) => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
 
@@ -202,10 +202,13 @@ for (const viewport of WIDTHS) {
         await expect(card).toBeVisible();
         // The decision a proposal followed reads as its statement, never as its id.
         await expect(card.locator('.review-effective strong')).toHaveText(HEARSAY);
-        if (viewport.width >= 1424) await expect(page.getByTestId('judgments-rail')).toBeVisible();
-        else await expect(page.getByTestId('judgments-chip')).toBeVisible();
+        // Plan 2 (A+C): right inspector is closed by default and opens via the top bar toggle.
+        await expect(page.getByTestId('inspector-toggle')).toBeVisible();
+        await expect(page.getByTestId('judgments-rail')).toHaveCount(0);
         await proveState(page, errors, 'b1a-editor-review', viewport);
-        if (viewport.width < 1424) { await page.getByTestId('judgments-chip').click(); await expect(page.getByTestId('judgments-pop')).toBeVisible(); await proveState(page, errors, 'b1d-judgments-chip', viewport); }
+        await page.getByTestId('inspector-toggle').click();
+        await expect(page.getByTestId('judgments-rail')).toBeVisible();
+        await proveState(page, errors, 'b1d-inspector-open', viewport);
       } finally { await app.close(); }
     });
 
@@ -334,10 +337,16 @@ test.describe('dark', () => {
           await page.getByRole('button', { name: '確定して直し終える' }).click();
           await expect(page.locator('article.judgment').first()).toBeVisible();
         }
-        const look = await page.evaluate(() => ({ paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim().toLowerCase(), body: getComputedStyle(document.body).backgroundColor, masthead: getComputedStyle(document.querySelector('header.top, .shell-masthead')!).backgroundColor }));
+        const look = await page.evaluate(() => ({
+          paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim().toLowerCase(),
+          body: getComputedStyle(document.body).backgroundColor,
+          topBar: document.querySelector('header.top') ? getComputedStyle(document.querySelector('header.top')!).backgroundColor : null,
+          side: document.querySelector('nav.side') ? getComputedStyle(document.querySelector('nav.side')!).backgroundColor : null,
+        }));
         expect(look.paper).toBe('#1b1815');
         expect(look.body).toBe(DARK.paper);
-        expect(look.masthead).toBe(DARK.masthead);
+        if (look.topBar) expect(look.topBar).toBe(DARK.paper);
+        if (look.side) expect(look.side).toBe(rgb('#161311'));
         await proveState(page, errors, `dark-${state.screen}`, viewport);
         if (process.env.BRAGI_EVIDENCE_DIR) {
           await mkdir(process.env.BRAGI_EVIDENCE_DIR, { recursive: true });

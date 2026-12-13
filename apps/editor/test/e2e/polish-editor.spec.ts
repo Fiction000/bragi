@@ -187,6 +187,7 @@ test.describe('decisions rail and cards', () => {
     await startReview(page);
     const first = card(page, 'f1');
     await expect(first).toBeVisible();
+    await page.getByTestId('inspector-toggle').click();
     await settled(page);
     const rail = page.getByTestId('judgments-rail');
     const cited = rail.locator(`li[data-decision-id="${MEDIUM}"]`);
@@ -221,22 +222,22 @@ test.describe('decisions rail and cards', () => {
     expect(errors).toEqual([]);
   });
 
-  test('820: the chip opens the same list in place, and its rows light the card too', async ({ page }) => {
+  test('820: the inspector toggle opens the drawer in place, and its rows light the card too', async ({ page }) => {
     const errors = watchErrors(page);
     await page.setViewportSize({ width: 820, height: 1180 });
     await page.goto(app.editor);
     await startReview(page);
     await expect(card(page, 'f1')).toBeVisible();
-    const chip = page.getByTestId('judgments-chip');
-    const chipBox = await chip.boundingBox();
-    await chip.click();
-    const pop = page.getByTestId('judgments-pop');
-    await expect(pop).toBeVisible();
-    expect(await chip.boundingBox()).toEqual(chipBox);
-    await pop.locator(`li[data-decision-id="${MEDIUM}"]`).hover();
+    const toggle = page.getByTestId('inspector-toggle');
+    const toggleBox = await toggle.boundingBox();
+    await toggle.click();
+    const drawer = page.getByTestId('judgments-rail');
+    await expect(drawer).toBeVisible();
+    expect(await toggle.boundingBox()).toEqual(toggleBox);
+    await drawer.locator(`li[data-decision-id="${MEDIUM}"]`).hover();
     await expect(card(page, 'f1')).toHaveClass(/is-linked/);
     await page.keyboard.press('Escape');
-    await expect(pop).toHaveCount(0);
+    await expect(drawer).toHaveCount(0);
     await expect(card(page, 'f1')).not.toHaveClass(/is-linked/);
     expect(errors).toEqual([]);
   });
@@ -357,6 +358,7 @@ test.describe('list navigation', () => {
     await page.goto(app.origin);
     await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
     const nav = page.locator('nav.side');
+    await nav.getByTestId('side-library-toggle').click();
     const ledger = nav.locator('a[data-view="ledger"]'), mine = nav.locator('a[data-view="mine"]');
     await ledger.dblclick();
     await expect(page.getByRole('heading', { name: '判断台帳', exact: true })).toBeVisible();

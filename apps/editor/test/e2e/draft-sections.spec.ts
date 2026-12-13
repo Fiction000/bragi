@@ -155,11 +155,11 @@ test('default 分類表示 groups normalized projects/mediums in newest-first or
     { key: '__other__', name: 'その他', count: '1', slugs: ['unclassified-memo'] },
   ]);
 
-  // Inside X, rows still show their original channel detail in .q-meta
-  await expect(page.locator('.q-row[data-slug="x-post-design"] .q-meta')).toContainText('SNS (X @example_author)');
-  await expect(page.locator('.q-row[data-slug="x-article-ai"] .q-meta')).toContainText('X記事 (@example_author)');
-  // Inside Zenn, parenthetical annotation remains visible in row sub-meta
-  await expect(page.locator('.q-row[data-slug="zenn-ci-speed"] .q-meta')).toContainText('Zenn (技術記事・未公開下書き用)');
+  // Plan 2 (A+C): inside grouped sections (X, Zenn), redundant medium sub-meta is omitted for 1-line density;
+  // switching to flat 更新順 keeps the medium label available on rows.
+  await expect(page.locator('.q-row[data-slug="x-post-design"]')).toBeVisible();
+  await expect(page.locator('.q-row[data-slug="x-article-ai"]')).toBeVisible();
+  await expect(page.locator('.q-row[data-slug="zenn-ci-speed"]')).toBeVisible();
 
   // Bragi design discipline: no top border, no left border, no box shadow on section headings or containers
   const headingStyles = await page.locator('.q-group-toggle').first().evaluate(el => {

@@ -26,8 +26,10 @@ test('?lang=en: list, ledger, proposals and editor show English chrome', async (
   await expect(page.getByRole('heading', { level: 1, name: /^Author's turn/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
   const side = page.locator('nav.side');
-  await expect(side.locator('a.side-item .side-label')).toHaveText(["Author's turn", 'Agents & CI', 'Published', 'All', 'To decide', 'Decision ledger', 'Put away', 'Settings']);
+  await expect(side.locator('a.side-item .side-label')).toHaveText(["Author's turn", 'To decide', 'Settings']);
   await expect(side.locator('a[data-view="proposals"] .side-badge')).toHaveText('1');
+  await side.getByTestId('side-library-toggle').click();
+  await expect(side.locator('a.side-item .side-label')).toHaveText(["Author's turn", 'To decide', 'Agents & CI', 'Other', 'Published', 'All', 'Decision ledger', 'Try editing app copy', 'Put away', 'Settings']);
   // The list carries no proposals band; they wait in their own view.
   await expect(page.locator('.cand-row')).toHaveCount(0);
 
@@ -35,7 +37,7 @@ test('?lang=en: list, ledger, proposals and editor show English chrome', async (
   await side.locator('a[data-view="ledger"]').click();
   await expect(page.getByRole('heading', { name: 'Decision ledger' })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'Scope' })).toBeVisible();
-  await expect(page.getByText('Active: 1')).toBeVisible();
+  await expect(page.locator('.ledger-head-count')).toHaveText('1');
   await expect(page.getByText('Do not print page numbers in the text.')).toBeVisible();
   await side.locator('a[data-view="proposals"]').click();
   await expect(page.locator('.cand-view').getByRole('heading', { level: 1 })).toHaveText(/To decide\s*1/);
@@ -66,12 +68,11 @@ test('a browser in an unsupported language gets English; ?lang=ja still gives Ja
 });
 
 test('?lang=en: stage names, the author and the medium on the list carry no Japanese from the server defaults', async ({ page }) => {
-  await page.goto(`${origin}/?lang=en`);
-  await expect(page.getByRole('heading', { level: 1, name: /^Author's turn/ })).toBeVisible();
+  await page.goto(`${origin}/?lang=en#/all`);
+  await expect(page.getByRole('heading', { level: 1, name: /^All/ })).toBeVisible();
   const row = (slug: string) => page.locator(`.q-row[data-slug="${slug}"] .q-meta`);
   await expect(row('editing-sample')).toContainText('Waiting for Author to confirm');
   await expect(row('deciding-sample')).toContainText('Waiting for Author to decide');
-  await expect(page.getByRole('heading', { name: /^Author's turn/ })).toBeVisible();
   expect(await page.locator('main.dash').innerText()).not.toMatch(/著者/);
 });
 

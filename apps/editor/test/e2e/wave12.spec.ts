@@ -37,11 +37,11 @@ const rect = async (l: Locator) => (await l.boundingBox())!;
 const overlap = (a: Box, b: Box) =>
   Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
 const noOverflow = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-/** The open margin rail on the left, or null when it is folded away. */
+/** The open right inspector panel, or null when closed. */
 const railBox = (page: Page) => page.evaluate(() => {
-  const el = document.querySelector('.judgments-rail');
+  const el = document.querySelector('[data-testid="judgments-rail"]');
   const r = el?.getBoundingClientRect();
-  return r && r.width > 0 && r.height > 0 && r.left < window.innerWidth / 2 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
+  return r && r.width > 0 && r.height > 0 ? { x: r.x, y: r.y, width: r.width, height: r.height } : null;
 });
 const headerBottom = (page: Page) => page.evaluate(() => document.querySelector('header.top')!.getBoundingClientRect().bottom);
 /** WCAG contrast of an element's text (or one of its pseudo elements) against the backgrounds painted behind it, opacity applied. */
@@ -103,9 +103,8 @@ test.describe('the desktop link popover', () => {
       await settled(page);
       const box = await rect(popover);
       const rail = await railBox(page);
-      if (size.width === DESKTOP.width && !top) expect(rail, 'the rail is open at 1440').not.toBeNull();
-      expect(box.x, 'never clipped on the left, never on the rail').toBeGreaterThanOrEqual(rail ? rail.x + rail.width : 8);
-      expect(box.x + box.width, 'never clipped on the right').toBeLessThanOrEqual(size.width - 8);
+      expect(box.x, 'never clipped on the left').toBeGreaterThanOrEqual(8);
+      expect(box.x + box.width, 'never clipped on the right').toBeLessThanOrEqual(rail ? rail.x : size.width - 8);
       expect(box.y, 'never over the top bar').toBeGreaterThanOrEqual(await headerBottom(page));
       expect(box.y + box.height).toBeLessThanOrEqual(size.height - 8);
       if (rail) expect(overlap(box, rail)).toBe(0);
@@ -142,8 +141,7 @@ test.describe('＋ on an empty line', () => {
       const box = await rect(plus);
       const prose = await rect(page.locator('.ProseMirror'));
       const rail = await railBox(page);
-      if (size.width === DESKTOP.width) expect(rail, 'the rail is open at 1440').not.toBeNull();
-      if (rail) expect(overlap(box, rail), 'never on the rail').toBe(0);
+      if (rail) expect(overlap(box, rail), 'never on the inspector').toBe(0);
       expect(box.x + box.width, 'never on the text').toBeLessThanOrEqual(prose.x);
       expect(prose.x - (box.x + box.width), 'right beside the line').toBeLessThanOrEqual(16);
       // Level with the empty line it opens a menu for.
@@ -154,8 +152,8 @@ test.describe('＋ on an empty line', () => {
       const menu = page.locator('.writer-insert-menu');
       await expect(menu).toBeVisible();
       const m = await rect(menu);
-      expect(m.x).toBeGreaterThanOrEqual(rail ? rail.x + rail.width : 8);
-      expect(m.x + m.width).toBeLessThanOrEqual(size.width - 8);
+      expect(m.x).toBeGreaterThanOrEqual(8);
+      expect(m.x + m.width).toBeLessThanOrEqual(rail ? rail.x : size.width - 8);
       expect(m.y).toBeGreaterThanOrEqual(await headerBottom(page));
       expect(m.y + m.height).toBeLessThanOrEqual(size.height - 8);
     });
@@ -163,8 +161,9 @@ test.describe('＋ on an empty line', () => {
 });
 
 test.describe('the desktop selection toolbar at the start of a line', () => {
-  test('R11-F3 never lands on the open rail', async ({ browser }) => {
+  test('R11-F3 never lands on the open right inspector', async ({ browser }) => {
     const page = await openEditor(browser, DESKTOP);
+    await page.getByTestId('inspector-toggle').click();
     await page.locator('.ProseMirror p').first().click();
     await selectStart(page);
     const tools = formatBar(page);
@@ -172,10 +171,10 @@ test.describe('the desktop selection toolbar at the start of a line', () => {
     await settled(page);
     const box = await rect(tools);
     const rail = await railBox(page);
-    expect(rail, 'the rail is open at 1440').not.toBeNull();
-    expect(box.x).toBeGreaterThanOrEqual(rail!.x + rail!.width);
+    expect(rail, 'the right inspector is open at 1440').not.toBeNull();
     expect(overlap(box, rail!)).toBe(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(DESKTOP.width - 8);
+    expect(box.x).toBeGreaterThanOrEqual(8);
+    expect(box.x + box.width).toBeLessThanOrEqual(rail!.x + 1);
     expect(box.y).toBeGreaterThanOrEqual(await headerBottom(page));
     await shot(page, 'sel-toolbar-left-1440-light.png');
   });

@@ -194,16 +194,22 @@ function LanguageRow({ onLang }: { onLang: () => void }) {
   const current = getLang();
   const choose = (lang: Lang) => {
     if (lang === current) return;
-    // The same remembered choice ?lang= makes, so the next start opens in it too.
     try { localStorage.setItem(LANG_STORAGE_KEY, lang); } catch { /* the choice then lasts for this page only */ }
     setLang(lang); onLang();
   };
   const segments = useSlidingIndicator<HTMLDivElement>(current);
   const keys = roving(LANGS.map(l => l.id), current, choose);
   return <Row id="language" title={t('settings.lang.title')}>
-    <div className="settings-segments" role="radiogroup" aria-label={t('settings.lang.title')} onKeyDown={keys.onKeyDown} ref={segments}>
-      {LANGS.map(l => <button key={l.id} type="button" role="radio" aria-checked={current === l.id} tabIndex={keys.tabIndex(l.id)} lang={l.id} className={current === l.id ? 'on' : undefined} data-indicator-on={current === l.id || undefined} onClick={() => choose(l.id)}>{l.label}</button>)}
-      <span className="slide-indicator settings-thumb" aria-hidden="true" />
+    <div className="settings-line">
+      <div className="settings-main">
+        <p className="settings-name" aria-hidden="true">{t('settings.lang.title')}</p>
+      </div>
+      <div className="settings-actions">
+        <div className="settings-segments" role="radiogroup" aria-label={t('settings.lang.title')} onKeyDown={keys.onKeyDown} ref={segments}>
+          {LANGS.map(l => <button key={l.id} type="button" role="radio" aria-checked={current === l.id} tabIndex={keys.tabIndex(l.id)} lang={l.id} className={current === l.id ? 'on' : undefined} data-indicator-on={current === l.id || undefined} onClick={() => choose(l.id)}>{l.label}</button>)}
+          <span className="slide-indicator settings-thumb" aria-hidden="true" />
+        </div>
+      </div>
     </div>
   </Row>;
 }
@@ -215,11 +221,18 @@ function ThemeRow() {
   const keys = roving(THEME_MODES, mode, choose);
   const segments = useSlidingIndicator<HTMLDivElement>(mode);
   return <Row id="theme" title={t('settings.theme.title')}>
-    <div className="settings-segments" role="radiogroup" aria-label={t('settings.theme.title')} onKeyDown={keys.onKeyDown} ref={segments}>
-      {THEME_MODES.map(m => <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={keys.tabIndex(m)} data-theme-choice={m} className={mode === m ? 'on' : undefined} data-indicator-on={mode === m || undefined} onClick={() => choose(m)}>{t(`settings.theme.${m}` as MessageKey)}</button>)}
-      <span className="slide-indicator settings-thumb" aria-hidden="true" />
+    <div className="settings-line">
+      <div className="settings-main">
+        <p className="settings-name" aria-hidden="true">{t('settings.theme.title')}</p>
+        <p className="settings-sub">{t('settings.theme.hint')}</p>
+      </div>
+      <div className="settings-actions">
+        <div className="settings-segments" role="radiogroup" aria-label={t('settings.theme.title')} onKeyDown={keys.onKeyDown} ref={segments}>
+          {THEME_MODES.map(m => <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={keys.tabIndex(m)} data-theme-choice={m} className={mode === m ? 'on' : undefined} data-indicator-on={mode === m || undefined} onClick={() => choose(m)}>{t(`settings.theme.${m}` as MessageKey)}</button>)}
+          <span className="slide-indicator settings-thumb" aria-hidden="true" />
+        </div>
+      </div>
     </div>
-    <p className="settings-sub settings-hint">{t('settings.theme.hint')}</p>
   </Row>;
 }
 
@@ -245,14 +258,17 @@ export default function Settings({ desktop, activity, onRescope, onRelocate, onL
     return () => { live = false; };
   }, [attempt]);
   return <main className="dash settings" data-testid="settings">
-    <h1>{t('settings.title')}</h1>
-    {scan ? <Row id="where" title={t('settings.where.title')}><Workspace scan={scan} onRescope={desktop ? onRescope : undefined} onRelocate={desktop ? onRelocate : undefined} /></Row>
-      : failure ? <Row id="where" title={t('settings.where.title')}><LoadError what={t('settings.where.title')} failure={failure} onRetry={() => setAttempt(n => n + 1)} /></Row> : null}
-    {desktop && <AgentRow />}
-    {desktop && <McpRow />}
-    <WebhooksSection Row={Row} canRegister={desktop} />
-    <LanguageRow onLang={onLang} />
-    <ThemeRow />
-    {desktop && activity && <ActivityRow />}
+    <div className="settings-wrap">
+      <h1>{t('settings.title')}</h1>
+      <p className="settings-lede">{t('settings.lede')}</p>
+      {scan ? <Row id="where" title={t('settings.where.title')}><Workspace scan={scan} onRescope={desktop ? onRescope : undefined} onRelocate={desktop ? onRelocate : undefined} /></Row>
+        : failure ? <Row id="where" title={t('settings.where.title')}><LoadError what={t('settings.where.title')} failure={failure} onRetry={() => setAttempt(n => n + 1)} /></Row> : null}
+      {desktop && <AgentRow />}
+      {desktop && <McpRow />}
+      <WebhooksSection Row={Row} canRegister={desktop} />
+      <LanguageRow onLang={onLang} />
+      <ThemeRow />
+      {desktop && activity && <ActivityRow />}
+    </div>
   </main>;
 }

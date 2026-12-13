@@ -262,7 +262,7 @@ test('12 market Markdown supported syntax round-trips byte-for-byte except edite
   await expect(editor().locator('blockquote')).toContainText('書かれていないことも');
   await expect(editor().locator('a')).toHaveAttribute('href', 'https://example.com/market');
   await expect(editor().locator('strong')).toContainText('最後の一軒');
-  const p = editor().locator('p').first(); await p.click(); await page.keyboard.press('End'); await page.keyboard.insertText('改');
+  const p = editor().locator('p').first(); await p.click(); await page.keyboard.press('Meta+ArrowRight'); await page.keyboard.press('End'); await page.keyboard.insertText('改');
   await waitSaved();
   const result = await readFile(path.join(run, '05_final/editor/market-note/nat-final.md'), 'utf8');
   expect(result).toBe(original.replace('違う顔を見せます。', '違う顔を見せます。改'));
@@ -323,9 +323,10 @@ test('17 changed paragraph carries a brass margin mark beside its note', async (
   await waitSaved();
   await addReasonToChanged(); await page.getByLabel('理由').fill('橋の場面に音を足した。');
   await editor().locator('p').nth(3).click(); await waitSaved();
-  const changed = await editor().locator('[data-changed="true"]').first().evaluate(el => ({ width: getComputedStyle(el, '::before').width, before: getComputedStyle(el, '::before').backgroundColor }));
-  expect(changed.width).toBe('2px');
-  expect(changed.before).toBe('rgb(139, 103, 45)');
+  const changed = await editor().locator('[data-changed="true"]').first().evaluate(el => ({ bg: getComputedStyle(el).backgroundColor, shadow: getComputedStyle(el).boxShadow, before: getComputedStyle(el, '::before').content }));
+  expect(changed.bg).not.toBe('rgba(0, 0, 0, 0)');
+  expect(changed.shadow).toContain('inset');
+  expect(changed.before).toBe('none');
   await expect(page.getByText('橋の場面に音を足した。')).toBeVisible();
   const noteTop = await page.locator('.note').first().evaluate(el => el.getBoundingClientRect().top);
   const paraTop = await editor().locator('[data-changed="true"]').first().evaluate(el => el.getBoundingClientRect().top);
@@ -518,7 +519,7 @@ test('29 editor back navigation does not reload the document', async ({ browser:
   await expect(editor()).toBeVisible();
   const documents: string[] = [];
   page.on('request', request => { if (request.isNavigationRequest()) documents.push(request.url()); });
-  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
+  await page.locator('header.top a.masthead-back').click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
   expect(documents).toHaveLength(0);
@@ -535,12 +536,12 @@ test('30 editor back keeps the current unsaved-change confirmation', async ({ br
   await page.keyboard.insertText('未保存確認');
   // Wave 2: the question is Bragi's own dialog, not the browser's.
   const leave = page.getByRole('dialog', { name: '保存していない変更があります' });
-  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
+  await page.locator('header.top a.masthead-back').click();
   await expect(leave).toBeVisible();
   await leave.getByRole('button', { name: 'このページに残る' }).click();
   await expect(page).toHaveURL(/\/r\//);
   await expect(editor()).toContainText('未保存確認');
-  await page.locator('header.top').getByRole('link', { name: /Bragi/ }).click();
+  await page.locator('header.top a.masthead-back').click();
   await leave.getByRole('button', { name: '移動する' }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();

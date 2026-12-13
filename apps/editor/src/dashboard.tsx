@@ -84,7 +84,28 @@ const menuKeys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
 // put away) or all of the live ones under small headings. It stays mounted while another view or an article is on screen, so each
 // view keeps its own search, its pages and (in main.tsx) its scroll; `view` is null while it is hidden behind another view.
 // `creating`: the sidebar's New draft was pressed; the new-draft dialog opens over this list, and `onCreateClose` hears it close.
-export default function Dashboard({ view, editor = false, onOpen, onSummary, onFindAll, onRescope, activityLog = false, creating = false, onCreateClose, onCreatable }: { view: ListView | null; editor?: boolean; onOpen?: (path: string) => void; onSummary?: (summary: DraftsSummary) => void; onFindAll?: () => void; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean; creating?: boolean; onCreateClose?: () => void; onCreatable?: (ready: boolean) => void }) {
+function ProgressRing({ progress, done, editing }: { progress: { done: number; total: number } | null; done: boolean; editing: boolean }) {
+  const ratio = progress && progress.total > 0 ? Math.max(0, Math.min(1, progress.done / progress.total)) : done ? 1 : 0;
+  let sector: ReactNode = null;
+  if (ratio >= 1) {
+    sector = <circle cx="7" cy="7" r="3.6" fill="var(--accent-mark)" />;
+  } else if (ratio > 0) {
+    const angle = ratio * Math.PI * 2;
+    const r = 3.8;
+    const x = 7 + r * Math.sin(angle);
+    const y = 7 - r * Math.cos(angle);
+    const large = ratio > 0.5 ? 1 : 0;
+    sector = <path d={`M7 7 L7 ${7 - r} A${r} ${r} 0 ${large} 1 ${x.toFixed(2)} ${y.toFixed(2)} Z`} fill="var(--accent-mark)" />;
+  } else if (editing) {
+    sector = <circle cx="7" cy="7" r="2" fill="var(--accent-mark)" />;
+  }
+  return <svg className="q-ring" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+    <circle cx="7" cy="7" r="5.5" fill="none" stroke={ratio > 0 || editing ? 'var(--accent-mark)' : 'var(--rule)'} strokeWidth="1.2" />
+    {sector}
+  </svg>;
+}
+
+export default function Dashboard({ view, editor = false, onOpen, onSummary, onFindAll, searchTick = 0, onRescope, activityLog = false, creating = false, onCreateClose, onCreatable }: { view: ListView | null; editor?: boolean; onOpen?: (path: string) => void; onSummary?: (summary: DraftsSummary) => void; onFindAll?: () => void; searchTick?: number; onRescope?: (scope: RescopeScope) => void; activityLog?: boolean; creating?: boolean; onCreateClose?: () => void; onCreatable?: (ready: boolean) => void }) {
   const active = view !== null && !editor;
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
@@ -110,6 +131,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   // How many rows each section of each view shows; a new search or folder starts that view from its first page again.
   const [limits, setLimits] = useState<Record<string, number>>({});
   const findRef = useRef<HTMLInputElement>(null);
+  const [searchRevealed, setSearchRevealed] = useState(false);
   const shownView = view ?? 'mine';
   const text = texts[shownView] ?? '';
   const narrow = (patch: Partial<ListQuery>) => {
@@ -149,6 +171,11 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     return () => window.removeEventListener('keydown', onKey);
   }, [editor, view, onFindAll]);
   useEffect(() => { if (view && findOnShow.current) { findOnShow.current = false; findRef.current?.focus(); } }, [view]);
+  useEffect(() => {
+    if (!searchTick || editor) return;
+    setSearchRevealed(true);
+    requestAnimationFrame(() => findRef.current?.focus());
+  }, [searchTick, editor]);
   const mounted = useRef(true);
   const reading = useRef<Promise<void> | null>(null);
   const readAgain = useRef(false);
@@ -283,7 +310,7 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const live = shown.filter(d => d.stage !== 'published');
   // The tools follow the drafts the view draws from: what was put away has its own search once there are enough of them.
   const pool = shownView === 'archived' ? scan.drafts.filter(d => d.archived) : shown;
-  const tools = pool.length >= TOOLBAR_MIN;
+  const tools = pool.length >= TOOLBAR_MIN || searchRevealed || text.trim() !== '';
   const canGroup = !scan.plain;
   const showOrder = tools || (canGroup && pool.length >= 2);
   const order: ListOrder = showOrder ? resolveListOrder(storedOrder, Boolean(scan.plain)) : (canGroup ? 'category' : 'updated');
@@ -323,51 +350,53 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const row = (d: Draft) => {
     const run = openRun(d);
     const href = run ? `/r/${run.key}/` : undefined;
-    // A plain folder says only what tells rows apart: where the file is, when it moved, and a state worth reading. Untouched files say nothing more.
     const state = scan.plain && (d.stage === 'finished' ? <span className="q-state q-state-finished">{t('dash.row.finished')}</span>
       : d.openDecisions != null && d.openDecisions > 0 ? <span className="q-state q-state-open">{t('dash.row.open', { n: d.openDecisions })}</span>
       : d.edited ? <span className="q-state q-state-editing">{t('dash.row.editing')}</span> : null);
-    const meta = scan.plain ? [] : [d.medium && mediumLabel(d.medium), stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
+    // Subtract redundant metadata: omit medium when already grouped by category, and omit redundant stage label in single-queue 'mine' view.
+    const showMedium = !scan.plain && !grouped && Boolean(d.medium);
+    const showStage = !scan.plain && shownView !== 'mine' && shownView !== 'published' && shownView !== 'archived';
+    const meta = scan.plain ? [] : [showMedium && d.medium && mediumLabel(d.medium), showStage && stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
     const progress = scan.plain ? null : targetProgressOf(d);
-    // A finished row in a plain folder already names its way back in (the resume link), which is its arrow.
     const resumable = scan.plain && d.stage === 'finished' && href;
     const menuOpen = openMenuSlug === d.slug;
     const canManage = Boolean(scan.plain && !d.archived && run);
-    // On a phone the archive action is not a bare control on the row the thumb opens: it waits in the row's ⋯ menu.
     const menuArchive = !d.archived;
+    const hasInlineMeta = Boolean(d.folder || state || meta.length > 0 || (!scan.plain && d.openDecisions != null && d.openDecisions > 0) || d.overridden || d.source === 'manual' || d.warnings.length > 0 || d.prs.length > 0);
     return <li className={`q-row${href ? ' q-openable' : ''}${menuOpen ? ' is-menu-open' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage}>
+      <ProgressRing progress={progress} done={d.stage === 'published' || d.stage === 'finished'} editing={Boolean(d.edited)} />
       <div className="q-body">
-      <Title className="q-title">{href ? <a className="open" href={href} onClick={open(href)}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</Title>
-      <p className="q-meta">
-        {d.folder ? <span className="q-folder">{folderLabel(d.folder)}</span> : null}
-        {d.updatedAt && <time className="q-time figures" dateTime={d.updatedAt} title={t('dash.updatedTitle', { date: new Date(d.updatedAt).toLocaleString(localeTag()) })}>{relativeTime(d.updatedAt, now)}</time>}
-        {state}
-        {meta.length > 0 && <span className="q-meta-text" title={[d.reasons.join('\n'), d.dueFrom && t('dash.dueFrom', { source: d.dueFrom })].filter(Boolean).join('\n') || undefined}>{meta.join(t('sep'))}</span>}
-        {progress && <span className="badge q-progress" data-testid="draft-progress">{t('dash.progress', progress)}</span>}
-        {!scan.plain && d.openDecisions != null && d.openDecisions > 0 && <span className="badge" title={d.placeholders.length ? t('dash.placeholders', { items: d.placeholders.join(' / ') }) : undefined}>{t('dash.open', { n: d.openDecisions })}</span>}
-        {d.overridden && <span className="badge">{t('dash.manual')}</span>}
-        {d.source === 'manual' && <span className="badge" title={t('dash.handAddedTitle')}>{t('dash.handAdded')}</span>}
-        {d.warnings.length > 0 && <span className="badge warn" title={d.warnings.join('\n')}>{t('dash.check')}</span>}
-        {d.prs.map(p => <span className={`q-pr pr-${p.state}`} key={p.url}>
-          <a className="badge" href={p.url} target="_blank" rel="noreferrer" title={[p.error, p.via && p.via !== 'record' ? (p.via === 'branch' ? t('dash.viaBranch', { branch: p.branch ?? '' }) : t('dash.viaReport')) : ''].filter(Boolean).join('\n') || undefined}>PR #{p.number} {t(PR_STATE[p.state])}{p.via && p.via !== 'record' && t('dash.guess')}</a>
-          {p.state === 'open' && p.ci && <span className={`badge ci-${p.ci.state}`} title={p.ci.failing.length ? t('dash.ci.failing', { items: p.ci.failing.join(', ') }) : undefined}>{t(CI_LABEL[p.ci.state])}</span>}
-          {p.state === 'open' && (p.gate ? <a className={`badge gate-${p.gate.verdict}`} href={p.gate.url ?? undefined} target="_blank" rel="noreferrer" title={p.gate.stale ? t('dash.staleTitle') : undefined}>{t(GATE_LABEL[p.gate.verdict], { author: scan.author })}{p.gate.stale && t('dash.stale')}</a> : null)}
-          {p.state === 'open' && !!p.unresolvedReviews && <span className="badge">{t('dash.unresolved', { n: p.unresolvedReviews })}</span>}
-        </span>)}
-      </p>
+        <Title className="q-title">{href ? <a className="open" href={href} onClick={open(href)}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</Title>
+        {progress && <span className="q-progress figures" data-testid="draft-progress">{progress.done}/{progress.total}</span>}
+        {hasInlineMeta && <p className="q-meta">
+          {d.folder ? <span className="q-folder">{folderLabel(d.folder)}</span> : null}
+          {state}
+          {meta.length > 0 && <span className="q-meta-text" title={[d.reasons.join('\n'), d.dueFrom && t('dash.dueFrom', { source: d.dueFrom })].filter(Boolean).join('\n') || undefined}>{meta.join(t('sep'))}</span>}
+          {!scan.plain && d.openDecisions != null && d.openDecisions > 0 && <span className="badge" title={d.placeholders.length ? t('dash.placeholders', { items: d.placeholders.join(' / ') }) : undefined}>{t('dash.open', { n: d.openDecisions })}</span>}
+          {d.overridden && <span className="badge">{t('dash.manual')}</span>}
+          {d.source === 'manual' && <span className="badge" title={t('dash.handAddedTitle')}>{t('dash.handAdded')}</span>}
+          {d.warnings.length > 0 && <span className="badge warn" title={d.warnings.join('\n')}>{t('dash.check')}</span>}
+          {d.prs.map(p => <span className={`q-pr pr-${p.state}`} key={p.url}>
+            <a className="badge" href={p.url} target="_blank" rel="noreferrer" title={[p.error, p.via && p.via !== 'record' ? (p.via === 'branch' ? t('dash.viaBranch', { branch: p.branch ?? '' }) : t('dash.viaReport')) : ''].filter(Boolean).join('\n') || undefined}>PR #{p.number} {t(PR_STATE[p.state])}{p.via && p.via !== 'record' && t('dash.guess')}</a>
+            {p.state === 'open' && p.ci && <span className={`badge ci-${p.ci.state}`} title={p.ci.failing.length ? t('dash.ci.failing', { items: p.ci.failing.join(', ') }) : undefined}>{t(CI_LABEL[p.ci.state])}</span>}
+            {p.state === 'open' && (p.gate ? <a className={`badge gate-${p.gate.verdict}`} href={p.gate.url ?? undefined} target="_blank" rel="noreferrer" title={p.gate.stale ? t('dash.staleTitle') : undefined}>{t(GATE_LABEL[p.gate.verdict], { author: scan.author })}{p.gate.stale && t('dash.stale')}</a> : null)}
+            {p.state === 'open' && !!p.unresolvedReviews && <span className="badge">{t('dash.unresolved', { n: p.unresolvedReviews })}</span>}
+          </span>)}
+        </p>}
       </div>
-      {resumable && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={open(href)}>{t('dash.row.resume')}</a>}
-      <button type="button" className={`q-archive${menuArchive ? ' is-row-inline' : ''}`} disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
-      {(canManage || menuArchive) && <div className={`row-menu q-row-menu${canManage ? '' : ' is-phone-only'}`}>
-        <button type="button" className="row-menu-trigger q-row-menu-trigger" disabled={busy} aria-label={t('draft.rowActions', { title: d.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={e => { menuTrigger.current = e.currentTarget; setOpenMenuSlug(menuOpen ? null : d.slug); }}>⋯</button>
-        {menuOpen && <div className="row-menu-list" role="menu" aria-label={t('draft.rowActions', { title: d.title })} ref={focusFirstItem} onKeyDown={menuKeys}>
-          {canManage && <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); setActionError(''); setLifecycleNotice(''); setRenaming(d); }}>{t('draft.rename.action')}</button>}
-          {canManage && <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); void duplicateRow(d); }}>{t('draft.duplicate.action')}</button>}
-          {menuArchive && <button type="button" role="menuitem" className="q-menu-archive" aria-label={t('dash.archiveAria', { title: d.title })} onClick={() => { setOpenMenuSlug(null); void setArchived([d.slug], true, t('dash.quoteTitle', { title: d.title })); }}>{t('dash.archive')}</button>}
+      <div className="q-row-end">
+        {resumable && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={open(href)}>{t('dash.row.resume')}</a>}
+        <button type="button" className={`q-archive${menuArchive ? ' is-row-inline' : ''}`} disabled={busy} aria-label={t(d.archived ? 'dash.restoreAria' : 'dash.archiveAria', { title: d.title })} onClick={() => void setArchived([d.slug], !d.archived, t('dash.quoteTitle', { title: d.title }))}>{t(d.archived ? 'dash.restore' : 'dash.archive')}</button>
+        {(canManage || menuArchive) && <div className={`row-menu q-row-menu${canManage ? '' : ' is-phone-only'}`}>
+          <button type="button" className="row-menu-trigger q-row-menu-trigger" disabled={busy} aria-label={t('draft.rowActions', { title: d.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={e => { menuTrigger.current = e.currentTarget; setOpenMenuSlug(menuOpen ? null : d.slug); }}>⋯</button>
+          {menuOpen && <div className="row-menu-list" role="menu" aria-label={t('draft.rowActions', { title: d.title })} ref={focusFirstItem} onKeyDown={menuKeys}>
+            {canManage && <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); setActionError(''); setLifecycleNotice(''); setRenaming(d); }}>{t('draft.rename.action')}</button>}
+            {canManage && <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); void duplicateRow(d); }}>{t('draft.duplicate.action')}</button>}
+            {menuArchive && <button type="button" role="menuitem" className="q-menu-archive" aria-label={t('dash.archiveAria', { title: d.title })} onClick={() => { setOpenMenuSlug(null); void setArchived([d.slug], true, t('dash.quoteTitle', { title: d.title })); }}>{t('dash.archive')}</button>}
+          </div>}
         </div>}
-      </div>}
-      {/* A finished row keeps the empty arrow column, so every row's ⋯ stands on one line. */}
-      {href && <span className="q-go" aria-hidden="true">{resumable ? '' : '→'}</span>}
+        {d.updatedAt && <time className="q-time figures" dateTime={d.updatedAt} title={t('dash.updatedTitle', { date: new Date(d.updatedAt).toLocaleString(localeTag()) })}>{relativeTime(d.updatedAt, now)}</time>}
+      </div>
     </li>;
   };
   // A long section opens on its first page; the rest is one press away, and a search always looks through all of it.

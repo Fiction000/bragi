@@ -66,6 +66,7 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     await page.screenshot({ path: path.join(EVIDENCE, `lifecycle-finished-${lang}.png`), fullPage: true });
 
     await toList(page, d['completion.toDrafts']);
+    await page.getByTestId('side-library-toggle').click();
     await page.locator('nav.side a[data-view="all"]').click();
     const sections = () => page.locator('[data-section]').evaluateAll(items => items.map(item => item.getAttribute('data-section')));
     await expect(page.locator('[data-section="finished"] h2')).toContainText(d['dash.sectionFinished']);

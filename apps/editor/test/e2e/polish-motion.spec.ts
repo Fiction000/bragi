@@ -148,21 +148,23 @@ test.describe('the workspace', () => {
     await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
     expect(await page.evaluate(() => typeof (document as any).startViewTransition)).toBe('function');
     await current(page, 'mine');
+    await page.getByTestId('side-library-toggle').click();
     for (const [view, heading] of [['ledger', '判断台帳'], ['settings', '設定'], ['mine', /書いている/], ['ledger', '判断台帳'], ['finished', /確定済み/], ['mine', /書いている/]] as const) {
       await item(page, view).click();
       await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
       await current(page, view);
     }
     // Rapid presses while a transition runs: each lands, the last one wins, and nothing throws.
+    if ((await page.getByTestId('side-library-toggle').getAttribute('aria-expanded')) === 'false') await page.getByTestId('side-library-toggle').click();
     await item(page, 'ledger').click();
     await item(page, 'settings').click();
     await item(page, 'mine').click();
     await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
     await expect(page).not.toHaveURL(/settings|ledger/);
 
-    // The whole row opens the article, not only its title.
+    // The whole row opens the article, not only its title (and has no → arrow).
     const row = page.locator('.q-row', { hasText: '夜の鉄道を読む' });
-    await expect(row.locator('.q-go')).toBeVisible();
+    await expect(row.locator('.q-go')).toHaveCount(0);
     const box = (await row.boundingBox())!;
     // The page takes no pointer input while a transition runs, so a raw click waits for it to settle.
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.vt ?? null)).toBeNull();
@@ -177,7 +179,7 @@ test.describe('the workspace', () => {
     await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
     await page.getByRole('button', { name: '編集を再開する' }).click();
     await expect(page.locator('.ProseMirror')).toBeVisible();
-    await page.getByRole('link', { name: 'Bragi 下書きへ戻る' }).click();
+    await page.locator('header.top a.masthead-back').click();
     await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
     await expect(page.locator('.q-row:visible')).toHaveCount(Number(await item(page, 'mine').locator('.side-count').innerText()));
     expect(errors).toEqual([]);
@@ -200,7 +202,7 @@ test.describe('the workspace', () => {
       const before = await row.evaluate(el => getComputedStyle(el).backgroundColor);
       await row.hover();
       await expect.poll(() => row.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe(before);
-      await expect.poll(() => row.locator('.q-go').evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+      await expect(row.locator('.q-go')).toHaveCount(0);
       await page.mouse.move(0, 0);
       await noOverflow(page, `drafts ${scheme}`);
       await shot(page, `drafts-${scheme}-1440`);
@@ -235,6 +237,7 @@ test.describe('the workspace', () => {
       const start = (document as any).startViewTransition.bind(document);
       (document as any).startViewTransition = (update: () => void) => { w.transitions++; return start(update); };
     });
+    await page.getByTestId('side-library-toggle').click();
     await item(page, 'ledger').click();
     await expect(page.getByRole('heading', { name: '判断台帳' })).toBeVisible();
     await item(page, 'mine').click();
@@ -244,6 +247,7 @@ test.describe('the workspace', () => {
     expect(durations.map(d => parseFloat(d) * 1000).every(ms => ms <= 0.01)).toBe(true);
     // Without the preference the same press goes through a transition.
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+    if ((await page.getByTestId('side-library-toggle').getAttribute('aria-expanded')) === 'false') await page.getByTestId('side-library-toggle').click();
     await item(page, 'ledger').click();
     await expect(page.getByRole('heading', { name: '判断台帳' })).toBeVisible();
     expect(await page.evaluate(() => (window as any).transitions)).toBe(1);
@@ -268,21 +272,24 @@ test.describe('the 採否待ち view', () => {
       await shot(page, `proposals-${scheme}-1440`);
     }
     const view = page.locator('.cand-view');
+    const detail = page.getByTestId('cand-detail');
     const row = view.locator('li.cand-row', { hasText: '伝聞の語尾' });
     const other = view.locator('li.cand-row').filter({ hasNotText: '伝聞の語尾' });
     const otherTop = (await other.boundingBox())!.y;
-    // Wave 2: one click, no dialog; the toast says what was done and offers 元に戻す.
-    await row.getByRole('button', { name: '採る' }).click();
+    await row.click();
+    // Plan C master-detail: one click on 採る A in the detail pane, toast offers 元に戻す.
+    await detail.getByRole('button', { name: /採る/ }).click();
     await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
     await expect(badge).toHaveText('1');
     await expect(view.locator('li.cand-row')).toHaveCount(1);
     await expect(view.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*1/);
-    // The row below rose by the folded row's height.
+    // The row below rose by the removed row's height.
     expect((await other.boundingBox())!.y).toBeLessThan(otherTop);
-    await other.getByRole('button', { name: '見送る' }).click();
+    await detail.getByRole('button', { name: /見送る/ }).click();
     await expect(page.locator('.cand-toast')).toContainText('見送りました');
     await expect(badge).toHaveCount(0);
     await expect(view.locator('.cand-empty')).toContainText('いま採否を待っている判断はありません');
+    await page.getByTestId('side-library-toggle').click();
     await expect(page.locator('nav.side a[data-view="ledger"] .side-count')).toHaveText('1');
     await expect.poll(async () => (await readdir(app.led)).length).toBe(1);
     expect(errors).toEqual([]);

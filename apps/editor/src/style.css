@@ -99,8 +99,69 @@ span.doc-title {
 
 .editor-shell {
   width: min(684px, calc(100% - var(--space-6)));
-  margin: 58px auto 0;
+  margin: 44px auto 0;
+  padding-bottom: 120px;
   position: relative;
+}
+
+.editor-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 16px;
+  color: var(--ink-muted);
+  font: 12.5px/1.4 var(--font-sans);
+}
+
+.editor-meta-line .doc-medium {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.editor-meta-line .diff-legend {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.editor-meta-line .diff-legend-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: 12.5px/1.4 var(--font-sans);
+  cursor: pointer;
+}
+
+.editor-meta-line .diff-legend-trigger:hover {
+  color: var(--ink-strong);
+}
+
+.editor-meta-line .diff-legend-trigger:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.editor-meta-line .diff-legend-popover {
+  position: absolute;
+  z-index: 12;
+  top: calc(100% + 6px);
+  left: 0;
+  max-width: min(360px, calc(100vw - 32px));
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+  color: var(--ink-muted);
+  font: 12px/1.5 var(--font-sans);
+  white-space: nowrap;
 }
 
 .ProseMirror {
@@ -115,7 +176,7 @@ span.doc-title {
 }
 
 .ProseMirror p {
-  margin: 0 0 30px;
+  margin: 0 0 26px;
 }
 
 .ProseMirror ul[data-type="taskList"] {
@@ -170,8 +231,10 @@ span.doc-title {
 .ProseMirror h1,
 .ProseMirror h2,
 .ProseMirror h3 {
-  font: 500 var(--text-xl)/1.5 var(--font-serif);
-  margin: 0 0 30px;
+  font: 500 28px/1.55 var(--font-serif);
+  color: var(--ink-strong);
+  margin: 0 0 28px;
+  letter-spacing: 0.01em;
   overflow-wrap: break-word;
   min-width: 0;
 }
@@ -211,20 +274,12 @@ span.doc-title {
   }
 }
 
-/* A galley-proof revision mark in the margin: changed blocks keep the body weight, the brass rule carries the signal. */
+/* Changed blocks: warm --accent-wash with a subtle bottom brass underline (no left accent bar). */
 .ProseMirror [data-changed="true"] {
   position: relative;
-}
-
-.ProseMirror [data-changed="true"]::before {
-  content: "";
-  position: absolute;
-  left: -18px;
-  top: 0.2em;
-  bottom: 0.2em;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--accent-mark);
+  background: var(--accent-wash);
+  border-radius: 2px;
+  box-shadow: inset 0 -1.5px 0 var(--accent-mark);
 }
 
 .plus-layer {
@@ -250,74 +305,7 @@ span.doc-title {
   transition: opacity 0.12s;
 }
 
-/* The first-run tip: one quiet line over the text, dismissed for good with ×. */
-/* The first-use tip: a small note at the bottom of whichever margin beside the text is wide enough (view.tsx measures it).
-   Out of the flow, so the text never shifts for it, and never over the column. Phones do without it. */
-.editor-tip {
-  position: fixed;
-  bottom: var(--space-4);
-  z-index: 20;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1);
-  width: 240px;
-  margin: 0;
-  padding: var(--space-2) var(--space-1) var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--ink-muted);
-  font: var(--text-xs)/1.6 var(--font-sans);
-}
-
-.editor-tip-text {
-  flex: 1;
-  min-width: 0;
-  padding-top: 2px;
-}
-
-.editor-tip kbd {
-  font: inherit;
-  color: var(--ink);
-}
-
-.editor-tip-close {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--ink-muted);
-  cursor: pointer;
-}
-
-.editor-tip-close:hover {
-  background: var(--sunken);
-  color: var(--ink);
-}
-
-.editor-tip-close:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 0;
-}
-
-.editor-tip[data-side="left"] {
-  left: var(--space-4);
-}
-
-.editor-tip[data-side="right"] {
-  right: var(--space-4);
-}
-
-@media (max-width: 760px) {
-  .editor-tip {
-    display: none;
-  }
-}
+/* Editor hint card removed in Plan A: shortcuts live in the `?` Help dialog. */
 
 .add-note.visible,
 .add-note:focus-visible {
@@ -731,11 +719,7 @@ span.doc-title {
   }
 
   .ProseMirror h1 {
-    font-size: var(--text-xl);
-  }
-
-  .ProseMirror [data-changed="true"]::before {
-    left: -12px;
+    font-size: 24px;
   }
 
   .notes-layer {
@@ -1502,5 +1486,15 @@ span.doc-title {
 
   .add-note:not(.visible, :focus-visible) {
     pointer-events: none;
+  }
+
+  .top .inspector-toggle {
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .editor-meta-line .diff-legend-trigger {
+    min-height: 44px;
+    margin: -12px 0;
   }
 }

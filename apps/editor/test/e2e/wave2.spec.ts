@@ -63,6 +63,7 @@ test.describe('the editor of one run', () => {
     await expect(help).toBeVisible();
     await page.keyboard.press('Escape');
     await page.locator('.ProseMirror p').first().click();
+    await page.keyboard.press('Meta+ArrowRight');
     await page.keyboard.press('End');
     await page.keyboard.type('?');
     await expect(help).toHaveCount(0);
@@ -80,17 +81,7 @@ test.describe('the editor of one run', () => {
     const [headBox, pillBox] = [await h2.boundingBox(), await pill.boundingBox()];
     // On the heading's own line, or just above it when the line is full: never below, over the paragraph.
     expect(pillBox!.y).toBeLessThan(headBox!.y + headBox!.height);
-    // The tip says how to ask, and once closed it stays closed.
-    const tip = page.getByRole('note').filter({ hasText: '⌘K' });
-    await expect(tip).toBeVisible();
-    // A fixed note in the margin: it never sits over the article column.
-    const [tipBox, column] = [await tip.boundingBox(), await page.locator('.ProseMirror').boundingBox()];
-    // It sits in a margin, never over the text.
-    expect(tipBox!.x + tipBox!.width <= column!.x || tipBox!.x >= column!.x + column!.width).toBe(true);
-    await tip.getByRole('button', { name: 'このヒントを今後表示しない' }).click();
-    await expect(tip).toHaveCount(0);
-    await page.reload();
-    await expect(page.locator('.ProseMirror')).toBeVisible();
+    // Plan A: persistent bottom-right editor-tip card is removed (shortcuts live in ? help).
     await expect(page.locator('.editor-tip')).toHaveCount(0);
   });
 
@@ -166,7 +157,8 @@ test.describe('the editor of one run', () => {
     await page.keyboard.press('End');
     await page.keyboard.insertText('追記');
     await expect(page.locator('.diff-legend')).toBeVisible();
-    await page.getByTestId('source-toggle').click();
+    await page.locator('.top .mobile-menu-trigger').click();
+    await page.getByTestId('source-toggle-menu').click();
     await expect(page.locator('.source-textarea')).toBeVisible();
     await expect(page.locator('.diff-legend')).toHaveCount(0);
     await expect(page.locator('.protected-notice')).toHaveCount(0);
@@ -273,13 +265,13 @@ test.describe('the list, the ledger and Settings', () => {
   test('F21 a candidate shows its scope inline and is adopted with the scope picked there', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${origin}/#/proposals`);
-    const row = page.locator('li.cand-row').first();
-    await expect(row).toBeVisible();
-    const scope = row.getByRole('radiogroup', { name: '範囲' });
+    const detail = page.getByTestId('cand-detail');
+    await expect(detail).toBeVisible();
+    const scope = detail.getByRole('radiogroup', { name: '範囲' });
     await expect(scope.getByRole('radio', { checked: true })).toHaveText('記事');
     await scope.getByRole('radio', { name: '全体' }).click();
     await page.keyboard.press('Escape');
-    await row.focus();
+    await page.locator('li.cand-row').first().focus();
     await page.keyboard.press('a');
     await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
     await expect.poll(async () => (await readdir(led)).length, { timeout: 10_000 }).toBe(4);
@@ -296,7 +288,7 @@ test.describe('the list, the ledger and Settings', () => {
   const adoptOnly = async (page: Page) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${origin}/#/proposals`);
-    await page.locator('li.cand-row').first().getByRole('button', { name: '採る', exact: true }).click();
+    await page.getByTestId('cand-detail').getByRole('button', { name: /採る/ }).click();
     await expect(page.locator('.cand-toast')).toBeVisible();
   };
 
@@ -312,6 +304,7 @@ test.describe('the list, the ledger and Settings', () => {
     await slowAdopt(page);
     await adoptOnly(page);
     const side = page.getByRole('navigation', { name: 'ビューの切り替え' });
+    await side.getByTestId('side-library-toggle').click();
     await side.getByRole('link', { name: /判断台帳/ }).click();
     await side.getByRole('link', { name: /採否待ち/ }).click();
     await expect(page.locator('.cand-empty')).toBeVisible();
@@ -324,7 +317,7 @@ test.describe('the list, the ledger and Settings', () => {
   test('F27/F33 Settings splits the count; the masthead time reloads; loose files are listed with the reason', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(origin);
-    const reload = page.locator('header.shell-masthead').getByRole('button', { name: /読み込み直す/ });
+    const reload = page.locator('nav.side .side-brand').getByRole('button', { name: /読み込み直す/ });
     await expect(reload).toBeVisible();
     await expect(reload).toContainText('に読み込み');
     let reads = 0;
@@ -342,22 +335,25 @@ test.describe('the list, the ledger and Settings', () => {
     await expect(page.getByTestId('settings-split')).toHaveText(/^公開と下書き \d+ 本、片付けたもの \d+ 本$/);
   });
 
-  test('F25 the judgments rail collapses to one button and stays collapsed after a reload', async ({ page }) => {
+  test('F25 the right inspector starts closed, opens on toggle, and persists its state after a reload', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${origin}/#/all`);
     await page.locator('[data-slug="editing-sample"] a.open').click();
     await expect(page.locator('.ProseMirror')).toBeVisible();
-    const collapse = page.getByRole('button', { name: 'いま効いている判断をたたむ' });
-    await expect(collapse).toBeVisible();
-    await expect(page.locator('.judgments-rail')).not.toContainText('この記事ではまだ');
-    await collapse.click();
-    const expand = page.getByRole('button', { name: /^いま効いている判断（\d+）を開く$/ });
-    await expect(expand).toBeVisible();
+    const toggle = page.getByTestId('inspector-toggle');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('judgments-rail')).toHaveCount(0);
+    await toggle.click();
+    await expect(page.getByTestId('judgments-rail')).toBeVisible();
+    await expect(page.getByTestId('judgments-rail')).not.toContainText('この記事ではまだ');
     await page.reload();
     await expect(page.locator('.ProseMirror')).toBeVisible();
-    await expect(expand).toBeVisible();
-    await expand.click();
-    await expect(collapse).toBeVisible();
+    await expect(page.getByTestId('judgments-rail')).toBeVisible();
+    await toggle.click();
+    await expect(page.getByTestId('judgments-rail')).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('.ProseMirror')).toBeVisible();
+    await expect(page.getByTestId('judgments-rail')).toHaveCount(0);
   });
 });
 

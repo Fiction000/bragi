@@ -180,24 +180,25 @@
   clip: rect(0 0 0 0);
 }
 
-/* Queue (D-1..D-4) */
+/* Queue (Plan A: Linear-style 1-line high density) */
 .q-section {
-  margin-top: var(--space-5);
+  margin-top: 8px;
 }
 
 .q-section:first-of-type {
-  margin-top: 0;
+  margin-top: 8px;
 }
 
 .q-section > h2 {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin: 0;
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--border-strong);
-  font: 500 var(--text-xs)/1.5 var(--font-sans);
-  color: var(--ink);
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin: 10px 0 0;
+  padding: 0 28px;
+  border-bottom: 0;
+  font: 500 12px/1 var(--font-sans);
+  color: var(--ink-muted);
 }
 
 .q-agents > h2,
@@ -220,24 +221,14 @@
 .q-row {
   position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-4);
-  margin: 0 calc(-1 * var(--space-3));
-  padding: var(--space-4) var(--space-3);
-  border-radius: var(--radius-sm);
-  transition: background-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
-}
-
-/* The row rule is inset to the text column, so the hover wash can be wider than the rule without breaking the column. */
-.q-row::before {
-  content: '';
-  position: absolute;
-  left: var(--space-3);
-  right: var(--space-3);
-  bottom: 0;
-  height: 1px;
-  background: var(--border);
-  transition: opacity var(--dur-fast) var(--ease-out);
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 28px;
+  border-radius: 0;
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
 /* The whole row opens the article: the title link reaches over it, and every other control sits above that reach. */
@@ -245,7 +236,6 @@
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: inherit;
 }
 
 .q-row :is(a:not(.open), button, .q-meta-text) {
@@ -253,50 +243,45 @@
   z-index: 1;
 }
 
-.q-openable:hover {
-  background: var(--surface);
+.q-openable:hover,
+.q-row:focus-within {
+  background: var(--hold);
 }
 
-.q-openable:hover::before,
-.q-row:has(+ .q-openable:hover)::before {
-  opacity: 0;
-}
-
-.q-openable:has(a.open:active) {
-  scale: 0.995;
-}
-
-.q-go {
+.q-ring {
   flex: none;
-  align-self: center;
-  width: 1.2em;
-  text-align: center;
-  color: var(--ink-muted);
-  font: var(--text-base)/1 var(--font-sans);
-  transition: translate var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-}
-
-.q-openable:hover .q-go,
-.q-openable:focus-within .q-go {
-  color: var(--ink);
-  translate: 3px 0;
+  width: 14px;
+  height: 14px;
+  display: block;
 }
 
 .q-body {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
 }
 
 .q-title {
   margin: 0;
-  font: 400 var(--text-base)/1.5 var(--font-display);
-  overflow-wrap: break-word;
-  text-wrap: balance;
+  font: 400 15px/1.3 var(--font-display);
+  color: var(--ink-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
 .q-title a {
-  color: var(--ink);
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-strong);
   text-decoration: none;
 }
 
@@ -309,14 +294,32 @@
   outline-offset: var(--focus-offset);
 }
 
-.q-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-  margin: var(--space-1) 0 0;
+.q-progress {
+  flex: none;
+  font: 12px/1 var(--font-sans);
   color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
+}
+
+.q-meta {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  margin: 0;
+  color: var(--ink-muted);
+  font: 12px/1.4 var(--font-sans);
+  white-space: nowrap;
+}
+
+.q-row-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
 }
 
 /* Status marks on a row: a small dot and a word, not boxed chips. Brass marks what wants the writer. */
@@ -358,39 +361,38 @@
 
 .q-empty {
   margin: 0;
-  padding: var(--space-3) 0;
+  padding: 24px 28px;
   color: var(--ink-muted);
   font: var(--text-sm)/1.6 var(--font-serif);
 }
 
 .q-published {
-  margin-top: var(--space-3);
+  margin-top: 8px;
 }
 
 .q-published > h2 {
   border-bottom: 0;
-  padding: 0;
 }
 
 .q-published > ul {
-  border-top: 1px solid var(--border-strong);
+  border-top: 0;
 }
 
-/* Quiet letterpress category sections: hairline bottom rule only, no top border, no left bar, no shadow. */
+/* Quiet Linear-style category headers: small muted label + count, no horizontal line. */
 .q-group {
-  margin-top: var(--space-5);
+  margin-top: 10px;
 }
 
 .q-group:first-child {
-  margin-top: 0;
+  margin-top: 10px;
 }
 
 .dash[data-view="all"] .q-group {
-  margin-top: var(--space-4);
+  margin-top: 10px;
 }
 
 .dash[data-view="all"] .q-group:first-of-type {
-  margin-top: var(--space-2);
+  margin-top: 4px;
 }
 
 .q-group-head {
@@ -400,29 +402,28 @@
 .dash .q-group-toggle {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 8px;
   width: 100%;
-  min-height: 32px;
-  padding: var(--space-2) 0 calc(var(--space-2) - 1px);
+  height: 34px;
+  min-height: 34px;
+  padding: 0 28px;
   border: 0;
-  border-bottom: 1px solid var(--border);
   background: transparent;
-  color: var(--ink);
-  font: 500 var(--text-xs)/1.5 var(--font-sans);
+  color: var(--ink-muted);
+  font: 500 12px/1 var(--font-sans);
   letter-spacing: 0.02em;
   text-align: left;
   cursor: pointer;
-  transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+  transition: color var(--dur-fast) var(--ease-out);
 }
 
 .dash .q-group-toggle:hover {
   color: var(--ink-strong);
-  border-bottom-color: var(--rule);
 }
 
 .dash .q-group-toggle:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
+  outline-offset: -2px;
   border-radius: var(--radius-sm);
 }
 
@@ -441,7 +442,7 @@
 }
 
 .q-group-icon {
-  color: var(--accent-mark);
+  display: none;
 }
 
 .q-group-name {
@@ -530,12 +531,13 @@
 }
 
 @media (hover: hover) {
-  .q-row .q-archive {
+  .q-row .q-archive,
+  .q-row .q-row-menu-trigger {
     opacity: 0;
   }
 }
 
-/* The row's ⋯ is always in full muted ink (4.5:1 on paper by day and by night) and darkens when its row is pointed at. */
+/* The row's ⋯ darkens and reveals when its row is hovered or focused. */
 @media (hover: hover) and (pointer: fine) and (min-width: 761px) {
   .q-row:is(:hover, :focus-within) .q-row-menu-trigger {
     color: var(--ink);
@@ -620,24 +622,112 @@
   text-wrap: pretty;
 }
 
-/* Ledger and proposals (D-10..D-12): one table type; phones stack each row. */
-.ledger header {
-  align-items: flex-end;
+/* Ledger (Plan A: 2-row header, tr-only --hair rules, 1-line scope chips, hover/focus-only retire button). */
+.dash.ledger header.ledger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 52px;
+  min-height: 52px;
+  margin: 0;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.ledger-head-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.dash.ledger header.ledger-head h1 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font: 500 18px/1 var(--font-display);
+  color: var(--ink-strong);
+  white-space: nowrap;
+}
+
+.ledger-head-count {
+  font: 400 16px/1 var(--font-display);
+  color: var(--ink-muted);
 }
 
 .ledger-head-side {
   display: flex;
   align-items: center;
-  gap: var(--space-5);
+  gap: 16px;
+  flex: none;
+}
+
+.dash.ledger .ledger-views {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--sunken);
+  position: relative;
+}
+
+.dash.ledger .ledger-views button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 12.5px/1 var(--font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dash.ledger .ledger-views button[aria-selected="true"] {
+  background: var(--paper);
+  color: var(--ink-strong);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+:root[data-theme="dark"] .dash.ledger .ledger-views button[aria-selected="true"] {
+  background: var(--surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dash.ledger .ledger-views button[aria-selected="true"] {
+    background: var(--surface);
+  }
+}
+
+.dash.ledger .ledger-views .ledger-tab-icon,
+.dash.ledger .ledger-views .ledger-views-indicator {
+  display: none;
+}
+
+.dash.ledger .ledger-views-count {
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .dash .ledger-toggle {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 6px;
   margin: 0;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
+  font: 12px/1.5 var(--font-sans);
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -650,55 +740,84 @@
   margin: -2px 0 var(--space-3);
 }
 
-.decision-table thead th {
-  border-bottom: 1px solid var(--border-strong);
-}
-
-.decision-table td {
-  padding: var(--space-3) var(--space-2);
-  border-bottom: 1px solid var(--border);
-  font: var(--text-sm)/1.5 var(--font-sans);
-  vertical-align: top;
-}
-
-/* The decision itself owns the width (at least half the table on a desktop); the columns round it stay narrow and wrap,
-   so a long article title in 範囲 or 出どころ can never squeeze the rule. The widths sit on the header cells, not on <col>s:
-   a hidden column then takes its width with it, and no other column can slide onto it. */
 .decision-table {
   table-layout: fixed;
   width: 100%;
+  border-collapse: collapse;
 }
 
-.decision-table th.col-scope { width: 156px; }
-.decision-table th.col-kind { width: 96px; }
-.decision-table th.col-date { width: 100px; }
-.decision-table th.col-source { width: 112px; }
-.decision-table th.col-action { width: 72px; }
+.decision-table tr {
+  border-bottom: 1px solid var(--hair);
+}
 
 .decision-table thead th {
-  padding-left: var(--space-2);
-  padding-right: var(--space-2);
+  border: 0;
+  padding: 10px 12px;
+  font: 500 11.5px/1 var(--font-sans);
+  color: var(--ink-muted);
+  letter-spacing: 0.03em;
+  text-align: left;
+  white-space: nowrap;
 }
 
+.decision-table td {
+  border: 0;
+  padding: 12px 12px;
+  font: 13px/1.5 var(--font-sans);
+  vertical-align: top;
+}
+
+.decision-table th:first-child,
+.decision-table td:first-child {
+  padding-left: 28px;
+}
+
+.decision-table th:last-child,
+.decision-table td:last-child {
+  padding-right: 28px;
+}
+
+.decision-table th.col-scope { width: 152px; }
+.decision-table th.col-kind { width: 108px; }
+.decision-table th.col-date { width: 112px; }
+.decision-table th.col-action { width: 88px; }
+
 .decision-table .cell-scope {
-  max-width: 200px;
-  white-space: normal;
-  overflow-wrap: anywhere;
   color: var(--ink);
 }
 
+.scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 136px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 3px;
+  background: var(--sunken);
+  color: var(--ink);
+  font: 12px/1 var(--font-sans);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.scope-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .decision-table .cell-scope-icon {
-  display: inline-block;
-  vertical-align: -2px;
-  margin-right: 6px;
+  flex: none;
   color: var(--ink-muted);
 }
 
 .decision-table .cell-kind {
+  color: var(--ink-muted);
   overflow-wrap: anywhere;
 }
 
-/* A kind is one word: 事実の方針 never leaves 針 alone on a second line. */
 @media (min-width: 1000px) {
   .decision-table .cell-kind {
     white-space: nowrap;
@@ -706,28 +825,32 @@
 }
 
 .dash .ledger-body {
-  color: var(--ink);
+  color: var(--ink-strong);
   overflow-wrap: anywhere;
 }
 
 .dash .ledger-body p {
-  margin: 0 0 var(--space-1);
-  font: var(--text-sm)/1.65 var(--font-sans);
+  margin: 0 0 2px;
+  font: 400 14.5px/1.7 var(--font-serif);
+  color: var(--ink-strong);
 }
 
 .dash .ledger-body p + p {
   color: var(--ink-muted);
-  font-size: var(--text-xs);
-  line-height: 1.6;
+  font: 400 12px/1.6 var(--font-sans);
 }
 
 .dash .ledger-body p:last-child {
   margin: 0;
 }
 
+.ledger-row-source {
+  margin-top: 3px;
+}
+
 .dash .ledger-body code {
   font-size: var(--text-xs);
-  background: var(--paper-muted);
+  background: var(--sunken);
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
 }
@@ -735,6 +858,11 @@
 .dash .nowrap,
 .dash td.nowrap small {
   white-space: nowrap;
+}
+
+.decision-table .cell-date {
+  color: var(--ink-muted);
+  font-size: 12.5px;
 }
 
 .dash td small {
@@ -745,24 +873,24 @@
 }
 
 .ledger-source {
-  display: block;
+  display: inline-block;
 }
 
-/* Plain words unless the article can be opened; then a real link with the link's own underline. */
 .ledger-source .source-name {
-  color: var(--ink);
-  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  font-size: 11.5px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
 .ledger-source a.source-name {
   text-decoration: underline;
-  text-decoration-color: var(--rule);
+  text-decoration-color: var(--border);
   text-underline-offset: 3px;
 }
 
 .ledger-source a.source-name:hover {
+  color: var(--ink-strong);
   text-decoration-color: currentColor;
 }
 
@@ -775,27 +903,39 @@
   text-align: right;
 }
 
-/* 取り消す: one quiet text action on the row, as on the examples' cards; the confirmation dialog still asks. */
+/* 取り消す: revealed only on row hover or keyboard focus-within (always visible on touch). */
 .dash button.ledger-retire {
-  min-height: 32px;
-  padding: 0 var(--space-1);
+  min-height: 28px;
+  padding: 0 6px;
   border: 0;
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
-  text-decoration: underline;
-  text-decoration-color: var(--border-strong);
-  text-underline-offset: 4px;
+  font: 12px/1.5 var(--font-sans);
+  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
+  transition: opacity var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .decision-table button.ledger-retire {
+    opacity: 0;
+  }
+
+  .decision-table tr:hover button.ledger-retire,
+  .decision-table tr:focus-within button.ledger-retire {
+    opacity: 1;
+  }
 }
 
 .dash button.ledger-retire:hover:not(:disabled) {
-  color: var(--ink);
-  text-decoration-color: currentColor;
+  color: var(--ink-strong);
+  text-decoration: underline;
 }
 
 .dash button.ledger-retire:focus-visible {
+  opacity: 1;
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
@@ -805,18 +945,44 @@
   cursor: default;
 }
 
-/* The rules' filter bar: find, then the scope and the kind as two short rows of choices, and the count while narrowed. */
+/* Compact row 2 filter bar inside ledger */
 .ledger-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2) var(--space-5);
-  margin: 0 0 var(--space-4);
+  gap: 8px 16px;
+  margin: 0;
+  padding: 10px 28px;
+  border-bottom: 1px solid var(--hair);
 }
 
 .ledger-tools .ledger-find {
-  flex: 1 1 240px;
-  max-width: 320px;
+  flex: 1 1 200px;
+  max-width: 280px;
+}
+
+.ledger-tools .ledger-find input {
+  height: 32px;
+  font-size: 12.5px;
+}
+
+.ledger-tools .ledger-filter button {
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.ledger-tools .ledger-filter-select .ledger-select select {
+  height: 32px;
+  font-size: 12.5px;
+}
+
+.ledger-view > .dash-empty,
+.ledger-view > .dash-nomatch,
+.ledger-view > .dash-error,
+.ledger-view > .dash-warnings {
+  margin-left: 28px;
+  margin-right: 28px;
 }
 
 .ledger-find-clear {
@@ -1107,10 +1273,24 @@
   }
 }
 
-/* Phones (D-11): each row stacks. */
+/* Phones (D-11): each row stacks cleanly with 16px horizontal padding. */
 @media (max-width: 760px) {
+  .dash.ledger header.ledger-head {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 44px;
+    padding: 10px 16px;
+    gap: 8px 12px;
+  }
+
+  .ledger-head-left {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
   .ledger-tools {
-    gap: var(--space-2) var(--space-4);
+    padding: 10px 16px;
+    gap: var(--space-2) var(--space-3);
   }
 
   .ledger-tools .ledger-find {
@@ -1128,19 +1308,32 @@
     right: 0;
   }
 
-  .ledger-filter button {
+  .dash.ledger .ledger-views button,
+  .ledger-tools .ledger-filter button {
     min-height: 44px;
   }
 
-  .ledger-filter-select .ledger-select select {
+  .ledger-tools .ledger-filter-select .ledger-select select {
     height: 44px;
   }
 
   .dash button.ledger-retire {
     min-height: 44px;
+    opacity: 1;
   }
 
-  /* The bar above names the page, so the header is one row: the count, then 取り消し済みも表示 at its end, over the rule. */
+  .decision-table tr {
+    padding: 12px 16px;
+  }
+
+  .decision-table th:first-child,
+  .decision-table td:first-child,
+  .decision-table th:last-child,
+  .decision-table td:last-child {
+    padding-left: 0;
+    padding-right: 0;
+  }
+
   .dash.ledger header {
     display: flex;
     flex-wrap: wrap;
@@ -1385,8 +1578,9 @@
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-.decision-table tbody tr:hover > td {
-  background: var(--surface);
+.decision-table tbody tr:hover > td,
+.decision-table tbody tr:focus-within > td {
+  background: var(--hold);
 }
 
 /* A phone's row is not a row of cells: one wash would show as patches between them, and a touch screen has no hover. */
@@ -1849,7 +2043,12 @@
 }
 
 .q-time {
+  min-width: 64px;
+  text-align: right;
+  font: 12px/1 var(--font-sans);
+  color: var(--ink-muted);
   white-space: nowrap;
+  flex: none;
 }
 
 .q-state {
@@ -1961,19 +2160,22 @@
   }
 
   .q-row {
-    gap: var(--space-1);
-    margin: 0 calc(-1 * var(--space-2));
-    padding: var(--space-4) var(--space-2);
-  }
-
-  .q-row::before {
-    left: var(--space-2);
-    right: var(--space-2);
+    gap: 10px;
+    margin: 0;
+    padding: 0 16px;
+    min-height: 48px;
+    height: auto;
   }
 
   .q-row .q-row-menu-trigger {
-    width: 28px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
+    color: var(--ink);
+    opacity: 1;
+  }
+
+  .q-time {
+    min-width: auto;
   }
 
   .dash-orient {
@@ -2015,44 +2217,49 @@
   }
 }
 
-/* The view in the sidebar frame (Figma IA-1, IA-3): a 960px column 48px from the sidebar. The heading names the view and its
-   count on the left, the find and the order sit on its right, and a 1px strong rule under them opens the rows. */
+/* The view in the unified workbench shell: full-bleed 52px header with --hair bottom rule, then 44px 1-line rows starting near Y=104px. */
 .shell-main .dash {
-  max-width: calc(960px + 96px);
-  padding: 30px 48px 80px;
+  max-width: none;
+  padding: 0 0 64px;
 }
 
-.shell-main .dash.cand-view,
+.shell-main .dash.cand-view {
+  max-width: none;
+  padding: 0;
+}
+
 .shell-main .dash.ledger {
-  max-width: calc(1080px + 96px);
+  max-width: none;
+  padding: 0 0 64px;
 }
 
 .dash .dash-head {
   flex-wrap: nowrap;
-  min-height: 36px;
+  height: 52px;
+  min-height: 52px;
   margin: 0;
-  padding: 0 0 var(--space-3);
-  border-bottom: 1px solid var(--border-strong);
+  padding: 0 28px;
+  border-bottom: 1px solid var(--hair);
 }
 
 .dash .dash-view-title {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  align-items: baseline;
+  gap: 10px;
   flex: none;
   margin: 0;
-  font: 500 var(--text-lg)/1.3 var(--font-display);
+  font: 500 18px/1 var(--font-display);
   color: var(--ink-strong);
 }
 
 .dash-view-icon {
-  color: var(--ink-muted);
+  display: none;
 }
 
 .dash-view-count {
-  margin-left: var(--space-1);
-  font: 400 var(--text-lg)/1 var(--font-display);
-  color: var(--ink);
+  margin-left: 0;
+  font: 400 16px/1 var(--font-display);
+  color: var(--ink-muted);
 }
 
 .dash .dash-head-right {
@@ -2068,7 +2275,45 @@
 }
 
 .dash .dash-head .dash-find {
-  flex: 0 1 300px;
+  flex: 0 1 240px;
+}
+
+.dash .dash-head .dash-find input {
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.dash .dash-head .dash-folder select {
+  height: 28px;
+  font-size: 12.5px;
+}
+
+.dash .dash-head .dash-seg {
+  height: 28px;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px;
+}
+
+.dash .dash-head .dash-seg::before {
+  border-color: var(--border);
+  border-radius: 3px;
+  background: var(--paper);
+}
+
+:root[data-theme="dark"] .dash .dash-head .dash-seg::before {
+  background: var(--surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dash .dash-head .dash-seg::before {
+    background: var(--surface);
+  }
+}
+
+.dash .dash-head .dash-seg button {
+  font-size: 12.5px;
+  padding: 0 10px;
 }
 
 .dash .dash-head .q-bulk {
@@ -2076,39 +2321,78 @@
 }
 
 .dash .dash-find-count {
-  margin: var(--space-2) 0 0;
+  margin: 8px 28px 0;
   text-align: right;
 }
 
 .dash .dash-head + .q-section,
 .dash .dash-head ~ .q-section:first-of-type {
-  margin-top: 0;
+  margin-top: 8px;
 }
 
 /* すべて: the small headings under the page's own. */
 .dash[data-view="all"] .q-section {
-  margin-top: var(--space-5);
+  margin-top: 12px;
 }
 
 .dash[data-view="all"] .q-section > h2 {
-  border-bottom-color: var(--border);
+  border-bottom: 0;
 }
 
 .dash-head ~ .q-notice,
 .dash-head ~ .dash-orient,
 .dash-head ~ .workspace-bar {
-  margin-top: var(--space-4);
+  margin: 16px 28px 0;
 }
 
-/* Under 1024px the header names the view (Figma IA-6), so the page's heading is left to assistive technology. */
+.dash > .dash-scope,
+.dash > .dash-warnings,
+.dash > .dash-foot,
+.dash > .dash-empty,
+.dash > .dash-nomatch {
+  margin-left: 28px;
+  margin-right: 28px;
+}
+
+/* Under 1024px the mobile header names the view, so the page's heading is left to assistive technology. */
 @media (max-width: 1023px) {
   .shell-main .dash {
-    padding: var(--space-4) var(--space-4) var(--space-6);
+    padding: 0 0 var(--space-6);
+  }
+
+  .dash .dash-head {
+    height: auto;
+    min-height: 0;
+    padding: 10px 16px;
+    flex-wrap: wrap;
+  }
+
+  .dash .dash-head:not(:has(.dash-head-right > *)) {
+    display: none;
+  }
+
+  .q-row,
+  .dash .q-group-toggle,
+  .q-section > h2 {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .dash-head ~ .q-notice,
+  .dash-head ~ .dash-orient,
+  .dash-head ~ .workspace-bar,
+  .dash > .dash-scope,
+  .dash > .dash-warnings,
+  .dash > .dash-foot,
+  .dash > .dash-empty,
+  .dash > .dash-nomatch {
+    margin-left: 16px;
+    margin-right: 16px;
   }
 
   .shell-main .dash .dash-view-title,
   .shell-main .dash.ledger > header h1,
-  .shell-main .dash.settings > h1,
+  .shell-main .dash.settings h1,
   .shell-main .dash h1.cand-title {
     position: absolute;
     width: 1px;
@@ -2116,10 +2400,6 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-
-  .dash .dash-head {
-    flex-wrap: wrap;
   }
 
   .dash .dash-head-right {
@@ -2165,13 +2445,18 @@
   .q-row .q-row-menu-trigger {
     width: 44px;
     height: 44px;
+    color: var(--ink);
+    opacity: 1;
   }
 
   .q-row .row-menu-list [role="menuitem"] {
     min-height: 44px;
   }
 
-  /* The list's own search and order are thumb-sized too. */
+  /* The list's own search, folder and order are thumb-sized too. */
+  .dash .dash-head .dash-find input,
+  .dash .dash-head .dash-folder select,
+  .dash .dash-head .dash-seg,
   .dash-find input,
   .dash-seg {
     height: 44px;
@@ -2259,8 +2544,8 @@
   }
 
   .q-title a.open {
-    display: inline-flex;
-    align-items: center;
+    display: block;
+    line-height: 44px;
     min-height: 44px;
     margin: -9px 0;
   }
@@ -2276,11 +2561,12 @@
     min-height: 44px;
   }
 
-  .ledger-filter button {
+  .dash.ledger .ledger-views button,
+  .ledger-tools .ledger-filter button {
     min-height: 44px;
   }
 
-  .ledger-filter-select .ledger-select select {
+  .ledger-tools .ledger-filter-select .ledger-select select {
     height: 44px;
   }
 }

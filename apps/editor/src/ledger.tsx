@@ -5,7 +5,7 @@ import { BragiIcon, type BragiIconName } from './icons';
 import { ledgerScopeIconFor } from './icon-resolve';
 import './dashboard.css';
 import { t, tLabel } from './i18n';
-import { formatLedgerSource, formatScope } from './display-names';
+import { formatLedgerSource, formatScope, mediumLabel } from './display-names';
 import { sourceDraft } from './provenance.mjs';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { afterProposalWrites } from './proposal-writes';
@@ -36,6 +36,14 @@ export function Markdown({ text }: { text: string }) {
 // The scope on one line: localized medium, article and title, or all.
 export function scopeLabel(m: { scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null }, titles?: Record<string, string>) {
   return formatScope(m, titles);
+}
+
+// Compact single-line chip label for the ledger table; full scope stays in the title attribute.
+function scopeChipLabel(m: { scope: 'draft' | 'medium' | 'global'; medium: string | null; draft: string | null }, titles?: Record<string, string>): string {
+  if (m.scope === 'global') return t('scope.global');
+  if (m.scope === 'medium') return m.medium ? mediumLabel(m.medium) : t('scope.medium');
+  const title = m.draft && titles && Object.hasOwn(titles, m.draft) ? titles[m.draft] : m.draft;
+  return title || t('scope.draft');
 }
 // Where a decision came from, in words: the article's title (the list's current one, else the one stored with the source),
 // else a localized source label; a drafts/ path whose article cannot be named says so instead of showing the path.
@@ -176,8 +184,8 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
     }
   }
 
-  if (!ledger && failure) return <main className="dash ledger"><header><h1>{t('ledger.title')}</h1></header><LoadError what={t('ledger.what')} failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
-  if (!ledger) return <main className="dash ledger" aria-busy="true"><header><h1>{t('ledger.title')}</h1></header><Loading /></main>;
+  if (!ledger && failure) return <main className="dash ledger"><header className="ledger-head"><div className="ledger-head-left"><h1>{t('ledger.title')}</h1></div></header><LoadError what={t('ledger.what')} failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
+  if (!ledger) return <main className="dash ledger" aria-busy="true"><header className="ledger-head"><div className="ledger-head-left"><h1>{t('ledger.title')}</h1></div></header><Loading /></main>;
   const listed = ledger.decisions.filter(d => showRetired || d.meta.status === 'active');
   // The filters offer only what the listed decisions hold; one no longer offered falls back to all.
   const scopes = SCOPE_ORDER.filter(sc => listed.some(d => d.meta.scope === sc));
@@ -192,10 +200,19 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
   const retired = ledger.decisions.length - ledger.decisions.filter(d => d.meta.status === 'active').length;
   const activeExamples = examples?.filter(e => e.status === 'active').length;
   const media = [...new Set([...drafts.map(d => d.medium), ...ledger.decisions.map(d => d.meta.medium), ...(examples ?? []).map(e => e.medium)].filter((m): m is string => Boolean(m)))].sort((a, b) => a.localeCompare(b, 'ja'));
+  const activeRules = ledger.decisions.length - retired;
   return <main className="dash ledger" data-view={view}>
-    <header><h1>{t('ledger.title')}</h1><div className="ledger-head-side"><p className="dash-meta">{view === 'examples' ? t('ledger.examplesActive', { n: activeExamples ?? 0 }) : <>{t('ledger.active', { n: ledger.decisions.length - retired })}{retired > 0 && t('ledger.retiredCount', { n: retired })}</>}</p>
-      <label className="ledger-toggle"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> {t('ledger.showRetired')}</label></div></header>
-    <ViewSwitch view={view} rules={ledger.decisions.length - retired} examples={activeExamples} onView={pick} />
+    <header className="ledger-head">
+      <div className="ledger-head-left">
+        <h1>{t('ledger.title')}</h1>
+        <span className="ledger-head-count figures">{view === 'examples' ? (activeExamples ?? 0) : activeRules}</span>
+        <ViewSwitch view={view} rules={activeRules} examples={activeExamples} onView={pick} />
+      </div>
+      <div className="ledger-head-side">
+        {retired > 0 && view === 'rules' && <p className="dash-meta">{t('ledger.retiredCount', { n: retired })}</p>}
+        <label className="ledger-toggle"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> {t('ledger.showRetired')}</label>
+      </div>
+    </header>
     <div key={view} id="ledger-view-panel" role="tabpanel" aria-labelledby={`ledger-view-${view}`} className="ledger-view">
     {view === 'examples' ? (examples ? <ExamplesView examples={examples} showRetired={showRetired} titles={titles} drafts={drafts} media={media} reload={loadExamples} onChange={putExample} />
       : examplesFailure ? <LoadError what={t('example.what')} failure={examplesFailure} retrying={examplesLoading} onRetry={() => void loadExamples()} /> : <Loading />) : <>
@@ -209,15 +226,23 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
     </div>}
     {shown.length > 0 ? (
       <table className="decision-table">
-        <thead><tr><th className="col-scope">{t('col.scope')}</th><th className="col-kind">{t('col.kind')}</th><th className="col-body">{t('col.decision')}</th><th className="col-date">{t('col.decided')}</th><th className="col-source">{t('col.source')}</th><th className="col-action"><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
-        <tbody className="stagger">{shown.map(d => <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope} data-kind={d.meta.kind} className={leaving === d.meta.id ? 'is-leaving' : undefined}>
-          <td className="cell-scope" data-kind-label={kindLabel(d.meta.kind)}><BragiIcon name={ledgerScopeIconFor(d.meta.scope)} size={14} className="cell-scope-icon" />{scopeLabel(d.meta, titles)}</td>
-          <td className="cell-kind">{kindLabel(d.meta.kind)}</td>
-          <td className="ledger-body"><Markdown text={d.body} /></td>
-          <td className="nowrap cell-date"><span className="figures">{d.meta.decided_at}</span><small>{d.meta.decided_by}</small></td>
-          <td className="cell-source"><Source source={d.meta.source} titles={titles} runs={runs} /></td>
-          <td className="cell-action">{d.meta.status === 'active' ? <button type="button" className="ledger-retire" disabled={busy} aria-label={t('ledger.retireAria', { rule: d.body.split(/\n/)[0].slice(0, 40) })} onClick={() => { if (!busy) setAsking(d); }}>{t('ledger.confirm')}</button> : <span className="tag">{t('ledger.retiredTag', { date: d.meta.retired_at ?? '' })}</span>}</td>
-        </tr>)}</tbody>
+        <thead><tr><th className="col-body">{t('col.decision')}</th><th className="col-scope">{t('col.scope')}</th><th className="col-kind">{t('col.kind')}</th><th className="col-date">{t('col.decided')}</th><th className="col-action"><span className="sr-only">{t('col.actions')}</span></th></tr></thead>
+        <tbody className="stagger">{shown.map(d => {
+          const fullScope = scopeLabel(d.meta, titles);
+          const chipText = scopeChipLabel(d.meta, titles);
+          return <tr key={d.meta.id} data-id={d.meta.id} data-status={d.meta.status} data-scope={d.meta.scope} data-kind={d.meta.kind} className={leaving === d.meta.id ? 'is-leaving' : undefined}>
+            <td className="ledger-body">
+              <Markdown text={d.body} />
+              <div className="ledger-row-source"><Source source={d.meta.source} titles={titles} runs={runs} /></div>
+            </td>
+            <td className="cell-scope" data-kind-label={kindLabel(d.meta.kind)}>
+              <span className="scope-chip" title={fullScope}><BragiIcon name={ledgerScopeIconFor(d.meta.scope)} size={12} className="cell-scope-icon" /><span className="scope-chip-text">{chipText}</span></span>
+            </td>
+            <td className="cell-kind">{kindLabel(d.meta.kind)}</td>
+            <td className="nowrap cell-date"><span className="figures">{d.meta.decided_at}</span></td>
+            <td className="cell-action">{d.meta.status === 'active' ? <button type="button" className="ledger-retire" disabled={busy} aria-label={t('ledger.retireAria', { rule: d.body.split(/\n/)[0].slice(0, 40) })} onClick={() => { if (!busy) setAsking(d); }}>{t('ledger.confirm')}</button> : <span className="tag">{t('ledger.retiredTag', { date: d.meta.retired_at ?? '' })}</span>}</td>
+          </tr>;
+        })}</tbody>
       </table>
     ) : narrowed && listed.length > 0 ? <div className="dash-nomatch ledger-nomatch" role="status">
       <p>{t('ledger.find.none')}</p>

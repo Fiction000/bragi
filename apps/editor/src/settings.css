@@ -1,40 +1,57 @@
-/* Settings (A-3): one 800px column, a label on the left and the content on the right, rules between the rows. */
-/* Settings starts at the same inset as every other view in the sidebar frame; only its column is narrower. */
-.dash.settings {
-  max-width: calc(800px + 96px);
+/* Settings (Plan A: centered 680px, section headings over --surface group cards with 1px --border and 6px radius,
+   2-column label/control alignment, zero top/left accent bands). */
+.shell-main .dash.settings {
+  max-width: none;
+  padding: 36px 28px 80px;
+}
+
+.settings-wrap {
+  width: min(680px, 100%);
+  margin: 0 auto;
 }
 
 .dash.settings h1 {
-  margin: 0;
-  padding-bottom: var(--space-5);
-  border-bottom: 1px solid var(--border-strong);
-  font: 500 var(--text-2xl)/1.4 var(--font-display);
+  margin: 0 0 6px;
+  padding: 0;
+  border-bottom: 0;
+  font: 500 26px/1.3 var(--font-serif);
+  color: var(--ink-strong);
+}
+
+.settings-lede {
+  margin: 0 0 26px;
+  color: var(--ink-muted);
+  font: 13px/1.5 var(--font-sans);
 }
 
 .settings-row {
-  display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
-  gap: var(--space-5);
-  padding: var(--space-5) 0;
-  border-bottom: 1px solid var(--border);
+  display: block;
+  margin-bottom: 24px;
+  padding: 0;
+  border-bottom: 0;
 }
 
 .dash.settings h2 {
-  margin: 0;
-  padding-top: var(--space-1);
-  font: 500 var(--text-sm)/1.6 var(--font-sans);
-  color: var(--ink);
+  margin: 0 0 10px 2px;
+  padding: 0;
+  font: 500 13px/1.3 var(--font-sans);
+  color: var(--ink-strong);
 }
 
 .settings-body {
   min-width: 0;
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
 }
 
 .settings-line {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
+  gap: 24px;
+  min-height: 30px;
 }
 
 .settings-main {
@@ -51,14 +68,15 @@
 
 .settings-name {
   margin: 0;
-  font: var(--text-base)/1.5 var(--font-serif);
+  color: var(--ink-strong);
+  font: 500 13.5px/1.45 var(--font-sans);
   overflow-wrap: anywhere;
 }
 
 .settings-sub {
-  margin: 0;
+  margin: 2px 0 0;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.6 var(--font-sans);
+  font: 12px/1.55 var(--font-sans);
 }
 
 .settings-lead {
@@ -92,23 +110,26 @@
 
 /* Buttons: Secondary is a flat 1px strong rule on the surface; Quiet is text only. */
 .settings .btn-secondary {
-  border-color: var(--border-strong);
-  background: var(--surface);
-  min-height: 40px;
-  padding: 0 18px;
+  border-color: var(--border);
+  background: var(--sunken);
+  color: var(--ink-strong);
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
 }
 
 .settings .btn-secondary:hover:not(:disabled) {
-  background: var(--paper-hover);
+  background: var(--hold);
 }
 
 .btn-quiet {
-  min-height: 40px;
+  min-height: 30px;
   padding: 0 var(--space-2);
   border: 0;
   background: transparent;
   color: var(--ink-muted);
-  font: var(--text-sm) var(--font-sans);
+  font: 13px var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -245,8 +266,8 @@
 }
 
 .settings-clients li {
-  padding: var(--space-2) 0;
-  border-top: 1px solid var(--border);
+  padding: 10px 0;
+  border-top: 1px solid var(--hair);
 }
 
 .settings-clients li:first-child {
@@ -292,9 +313,9 @@
 
 /* Agent instructions copy row inside MCP settings: quiet rule separator, no decorative header bar. */
 .settings-mcp-prompt {
-  margin-top: var(--space-4);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hair);
 }
 
 .settings-mcp-prompt-title {
@@ -326,18 +347,29 @@
   isolation: isolate;
   display: inline-flex;
   padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 0;
+  border-radius: 5px;
   background: var(--sunken);
 }
 
-/* The chosen segment's framed tile glides between segments once measured; until then the button frames itself. */
 .settings-thumb {
   z-index: -1;
   box-sizing: border-box;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
+}
+
+:root[data-theme="dark"] .settings-thumb,
+:root[data-theme="dark"] .settings-segments button.on {
+  background: var(--surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .settings-thumb,
+  :root:not([data-theme="light"]) .settings-segments button.on {
+    background: var(--surface);
+  }
 }
 
 .settings-segments.has-indicator button.on {
@@ -347,13 +379,13 @@
 
 .settings-segments button {
   position: relative;
-  min-height: 34px;
-  padding: 0 18px;
+  min-height: 26px;
+  padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: 3px;
   background: transparent;
   color: var(--ink-muted);
-  font: var(--text-sm) var(--font-sans);
+  font: 12.5px var(--font-sans);
   cursor: pointer;
 }
 
@@ -362,7 +394,7 @@
 }
 
 .settings-segments button.on {
-  border-color: var(--border-strong);
+  border-color: var(--border);
   background: var(--surface);
   color: var(--ink-strong);
   font-weight: 500;
@@ -483,28 +515,28 @@
 }
 
 @media (max-width: 760px) {
-  .dash.settings {
-    padding: var(--space-5) var(--space-4) 80px;
+  .shell-main .dash.settings {
+    padding: 16px 16px 64px;
   }
 
   .dash.settings h1 {
-    margin-top: var(--space-3);
-    padding-bottom: var(--space-4);
+    margin-top: 0;
+    font-size: 22px;
   }
 
-  .settings-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
+  .settings-body {
+    padding: 14px;
   }
 
   .settings-line {
     flex-direction: column;
     align-items: stretch;
+    gap: 12px;
   }
 
   .settings-actions {
     flex-wrap: wrap;
-    justify-content: space-between;
+    justify-content: flex-start;
   }
 
   .settings-cards {

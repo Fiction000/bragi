@@ -102,11 +102,11 @@ test('1440×900: the place, its branch and 新しく書く head the sidebar, the
   await expect(nav.getByTestId('git-state').locator('.git-ahead')).toHaveText('未送信 2 件');
   const create = nav.getByRole('button', { name: '新しく書く' });
   await expect(create).toBeVisible();
-  // The order of IA-5: the place, the branch, the button, then the drafts group; the button spans the sidebar's width.
+  // The order: the place, the branch, the button, then the primary inboxes; the button spans the sidebar's width.
   const y = async (l: ReturnType<Page['locator']>) => (await l.boundingBox())!.y;
   expect(await y(bar)).toBeLessThan(await y(nav.getByTestId('git-state')));
   expect(await y(nav.getByTestId('git-state'))).toBeLessThan(await y(create));
-  expect(await y(create)).toBeLessThan(await y(nav.locator('.side-group').first()));
+  expect(await y(create)).toBeLessThan(await y(nav.locator('.side-primary').first()));
   const [btn, items] = [(await create.boundingBox())!, (await nav.locator('.side-item').first().boundingBox())!];
   expect(Math.round(btn.width)).toBe(Math.round(items.width));
   // None of the three is said twice: the list pane has no place, no branch and no button of its own.

@@ -260,44 +260,34 @@ test.describe('help', () => {
 });
 
 test.describe('the editor bar and margins', () => {
-  test('R3-F5 on a phone the judgments chip names itself 判断 n, 44px tall, overlapping nothing', async ({ browser }) => {
+  test('R3-F5 on a phone the inspector toggle is a 44px target overlapping nothing', async ({ browser }) => {
     const page = await openEditor(browser, 390);
-    const chip = page.getByTestId('judgments-chip');
-    // The short word is drawn after the book; the long label is set aside.
-    await expect(chip.locator('.judgments-chip-label')).toBeHidden();
-    expect(await chip.evaluate(el => getComputedStyle(el, '::after').content)).toMatch(/^"判断 \d+"$/);
-    const box = await rect(chip);
+    const toggle = page.getByTestId('inspector-toggle');
+    await expect(toggle).toBeVisible();
+    const box = await rect(toggle);
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.x + box.width).toBeLessThanOrEqual(390);
-    for (const other of await page.locator('header.top :is(.save-state, .diff-legend-trigger, .doc-title, .mobile-menu-trigger, .finish-primary)').all()) {
+    for (const other of await page.locator('header.top :is(.save-state, .doc-title, .mobile-menu-trigger, .finish-primary)').all()) {
       if (!(await other.isVisible())) continue;
       const o = await rect(other);
       const area = Math.max(0, Math.min(o.x + o.width, box.x + box.width) - Math.max(o.x, box.x)) * Math.max(0, Math.min(o.y + o.height, box.y + box.height) - Math.max(o.y, box.y));
       expect(area).toBe(0);
     }
-    await expect(page.getByTestId('judgments-chip')).toHaveAttribute('aria-label', /効いている判断/);
     await shot(page, 'editor-bar-390-light.png');
     const wide = await openEditor(browser, 1440);
     await wide.setViewportSize({ width: 1100, height: 900 });
-    await expect(wide.getByTestId('judgments-chip')).toContainText('効いている判断');
+    await expect(wide.getByTestId('inspector-toggle')).toContainText('判断・変更');
   });
 
-  test('R3-F11 the phone bar drops the B emblem beside ←; the phone judgments list peeks; 1440 keeps the kept-blocks note apart', async ({ browser }) => {
+  test('R3-F11 the phone bar keeps ← back cleanly and opens the right inspector drawer without overflow', async ({ browser }) => {
     const page = await openEditor(browser, 390);
     await expect(page.locator('header.top .masthead-back')).toBeVisible();
-    await expect(page.locator('header.top .masthead-brand')).toBeHidden();
-    await page.getByTestId('judgments-chip').click();
-    const pop = page.getByTestId('judgments-pop');
-    await expect(pop).toHaveClass(/has-more/);
-    const max = await pop.evaluate(el => parseFloat(getComputedStyle(el).maxHeight));
-    expect(max).toBeLessThanOrEqual(Math.min(844 * 0.62, 460) + 1);
+    await page.getByTestId('inspector-toggle').click();
+    const drawer = page.getByTestId('judgments-rail');
+    await expect(drawer).toBeVisible();
+    const box = await rect(drawer);
+    expect(box.x + box.width).toBeLessThanOrEqual(390 + 1);
     await shot(page, 'editor-judgments-pop-390-light.png');
-    const wide = await openEditor(browser);
-    const notice = await rect(wide.locator('header.top .protected-notice'));
-    const right = await rect(wide.locator('header.top .masthead-right'));
-    expect(right.x - (notice.x + notice.width), 'room between the note and 保存済み').toBeGreaterThanOrEqual(16);
-    expect(await wide.locator('header.top .protected-notice').evaluate(el => getComputedStyle(el).borderRightStyle)).toBe('solid');
-    await shot(wide, 'editor-masthead-1440-light.png');
   });
 
   test('R3-F11/B1 heading jump leaves room for the dot, and a filter with no match leaves the combobox closed with nothing to point at', async ({ browser }) => {
@@ -378,13 +368,14 @@ test.describe('the list and the ledger', () => {
     await shot(page, 'dash-nomatch-390-light.png');
   });
 
-  test('R3-B4 on a desktop the row ⋯ reads at 4.5:1 at rest, by day and by night', async ({ browser }) => {
+  test('R3-B4 on a desktop the row ⋯ reveals on hover and reads at 4.5:1, by day and by night', async ({ browser }) => {
     const origin = await openPlain();
     for (const scheme of ['light', 'dark'] as const) {
       const page = await open(browser, `${origin}/#/all`, 1440, scheme);
-      await expect(page.locator('.q-row').first()).toBeVisible();
-      await page.mouse.move(0, 0);
-      const trigger = page.locator('.q-row-menu-trigger').first();
+      const row = page.locator('.q-row').first();
+      await expect(row).toBeVisible();
+      await row.hover();
+      const trigger = row.locator('.q-row-menu-trigger');
       await expect(trigger).toBeVisible();
       expect(await contrastOf(trigger), `⋯ ${scheme}`).toBeGreaterThanOrEqual(4.5);
       await shot(page, `dash-all-1440-${scheme}.png`);

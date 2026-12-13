@@ -38,6 +38,7 @@
 
   /* Borders and rules */
   --border: #D9D3C7;
+  --hair: #E4DED2;
   --rule: #BFB8AB;
   --border-strong: #1C1916;
 
@@ -115,6 +116,7 @@
     --accent-soft: #3A3222;
     --accent-wash: #2A2419;
     --border: #37312A;
+    --hair: #2E2924;
     --rule: #4F473E;
     --border-strong: #DBD5CA;
     --accent-border: #3A342D;
@@ -148,6 +150,7 @@
   --accent-soft: #3A3222;
   --accent-wash: #2A2419;
   --border: #37312A;
+  --hair: #2E2924;
   --rule: #4F473E;
   --border-strong: #DBD5CA;
   --accent-border: #3A342D;

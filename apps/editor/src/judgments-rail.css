@@ -1,22 +1,135 @@
-/* 「いま効いている判断」 (Figma B-1a, B-1b, B-1d). Left margin from 1424px; below that, one chip in the editor bar. */
+/* Right toggleable Inspector (Plan A: 360px --sunken right panel, closed by default, no left border). */
 
-.judgments-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin: 0;
-  color: var(--ink-strong);
-  font: 500 var(--text-xs)/1.5 var(--font-sans);
+.editor-workspace {
+  display: block;
+  min-height: calc(100dvh - 52px);
 }
 
-.judgments-head .three-strings {
-  align-self: center;
+.editor-workspace.is-inspector-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  align-items: start;
+}
+
+.editor-workspace-main {
+  min-width: 0;
+}
+
+.editor-inspector {
+  position: sticky;
+  top: 52px;
+  height: calc(100dvh - 52px);
+  overflow-y: auto;
+  padding: 18px 18px 32px;
+  background: var(--sunken);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.insp-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.insp-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 12.5px/1 var(--font-sans);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.insp-tab:hover {
   color: var(--ink-strong);
+}
+
+.insp-tab.is-on {
+  background: var(--paper);
+  color: var(--ink-strong);
+}
+
+:root[data-theme="dark"] .insp-tab.is-on {
+  background: var(--surface);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .insp-tab.is-on {
+    background: var(--surface);
+  }
+}
+
+.insp-tab:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.insp-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.insp-close:hover {
+  background: var(--paper);
+  color: var(--ink-strong);
+}
+
+.insp-close:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+
+.insp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.insp-section-head,
+.judgments-examples h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  padding: 0 6px;
+  color: var(--ink-muted);
+  font: 500 11.5px/1.3 var(--font-sans);
+  letter-spacing: 0.04em;
 }
 
 .judgments-count {
+  font: 400 11.5px/1 var(--font-sans);
   color: var(--ink-muted);
-  font-weight: 400;
+}
+
+.insp-empty {
+  margin: 12px 4px;
+  color: var(--ink-muted);
+  font: 13px/1.6 var(--font-sans);
 }
 
 .judgments-list {
@@ -27,26 +140,32 @@
   list-style: none;
 }
 
-/* Rows are divided by 1px rules only (Hallmark Floor: no coloured side stripes). */
 .judgments-list li {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--space-3) 0;
+  gap: 4px;
+  padding: 12px 6px;
   border-bottom: 1px solid var(--border);
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
-.judgments-list li:first-child {
-  border-top: 1px solid var(--border);
+.judgments-list li:last-child {
+  border-bottom: 0;
+}
+
+.judgments-list li.is-linked {
+  background: var(--paper);
+  border-radius: var(--radius-md);
+  border-bottom-color: transparent;
+  padding: 12px 10px;
 }
 
 .judgments-statement {
-  color: var(--ink-strong);
-  font: 400 var(--text-sm)/1.5 var(--font-serif);
+  color: var(--ink);
+  font: 400 13.5px/1.75 var(--font-serif);
   overflow-wrap: anywhere;
 }
 
-/* A long rule shows three lines; a press opens the rest and closes it again. */
 button.judgments-statement {
   display: -webkit-box;
   padding: 0;
@@ -69,100 +188,38 @@ button.judgments-statement:focus-visible {
   outline-offset: 2px;
 }
 
-/* The rail folds away with this; folded, it is one small button with the count. */
-.judgments-rail-toggle {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  margin-left: auto;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
+.judgments-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   color: var(--ink-muted);
-  cursor: pointer;
-  align-self: center;
-}
-
-.judgments-rail-toggle:hover {
-  background: var(--sunken);
-  color: var(--ink);
-}
-
-.judgments-rail-toggle:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 0;
-}
-
-.judgments-rail-toggle.is-open-button {
-  display: inline-flex;
-  gap: var(--space-2);
-  width: auto;
-  height: 32px;
-  margin: 0;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border);
-  color: var(--ink-strong);
-}
-
-.judgments-head.is-bare {
-  justify-content: flex-end;
-}
-
-/* The chip's popover keeps its own close; the fold is the wide margin's alone. */
-.judgments-pop .judgments-rail-toggle {
-  display: none;
-}
-
-.judgments-status {
-  color: var(--ink-muted);
-  font: 400 var(--text-xs)/1.5 var(--font-sans);
+  font: 11.5px/1.4 var(--font-sans);
 }
 
 .judgments-status.is-applied {
   color: var(--accent-text);
+  font-weight: 500;
 }
 
 .judgments-ledger {
+  display: inline-block;
+  padding: 4px 6px;
   color: var(--ink-muted);
-  font: 400 var(--text-xs)/1.5 var(--font-sans);
+  font: 12px/1.5 var(--font-sans);
   text-decoration: none;
 }
 
 .judgments-ledger:hover {
-  color: var(--ink);
+  color: var(--ink-strong);
   text-decoration: underline;
 }
 
-/* The golden examples handed to the agent: under the decisions, set off by one 1px rule; Before muted and struck, After in brass. */
 .judgments-examples {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding-top: var(--space-3);
+  gap: 6px;
+  padding-top: 8px;
   border-top: 1px solid var(--border);
-}
-
-/* After the decisions, their last row's rule already divides the two. */
-.judgments-list + .judgments-examples {
-  padding-top: var(--space-1);
-  border-top: 0;
-}
-
-.judgments-rail > .judgments-examples:first-child,
-.judgments-pop > .judgments-pop-close + .judgments-examples {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.judgments-sub {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin: 0;
-  color: var(--ink-strong);
-  font: 500 var(--text-xs)/1.5 var(--font-sans);
 }
 
 .judgments-example-list {
@@ -175,22 +232,27 @@ button.judgments-statement:focus-visible {
 
 .judgments-example-list a {
   display: block;
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--border);
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--hair);
   color: var(--ink);
-  font: 400 var(--text-xs)/1.6 var(--font-serif);
+  font: 400 12.5px/1.65 var(--font-serif);
   text-decoration: none;
   overflow-wrap: anywhere;
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 
+.judgments-example-list li:last-child a {
+  border-bottom: 0;
+}
+
 .judgments-example-list a:hover {
-  background: var(--accent-wash);
+  background: var(--paper);
+  border-radius: var(--radius-md);
 }
 
 .judgments-example-list a:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
+  outline-offset: 2px;
 }
 
 .judgments-example-list del {
@@ -204,222 +266,98 @@ button.judgments-statement:focus-visible {
 }
 
 .judgments-example-arrow {
-  margin: 0 var(--space-1);
+  margin: 0 4px;
   color: var(--ink-muted);
   font-family: var(--font-sans);
 }
 
-.judgments-example-tag,
-.judgments-example-more {
-  margin: 0;
+.judgments-example-tag {
   color: var(--ink-muted);
-  font: 400 var(--text-xs)/1.5 var(--font-sans);
+  font: 11.5px/1.5 var(--font-sans);
 }
 
-/* The chip and its list: below 1424px only. */
-.judgments-chip-box {
-  position: relative;
-  flex: none;
+.judgments-examples-all {
+  display: inline-block;
+  padding: 6px;
+  color: var(--ink-muted);
+  font: 12px/1.5 var(--font-sans);
+  text-decoration: none;
 }
 
-.judgments-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--accent-border);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--on-accent-muted);
-  font: 400 var(--text-xs)/1 var(--font-sans);
-  white-space: nowrap;
-  cursor: pointer;
+.judgments-examples-all:hover {
+  color: var(--ink-strong);
+  text-decoration: underline;
 }
 
-.judgments-chip:hover {
-  border-color: var(--on-accent-muted);
-  background: var(--accent-hover);
-  color: var(--ink-inverse);
-}
-
-.judgments-chip .three-strings {
-  color: currentColor;
-}
-
-.judgments-pop {
-  position: absolute;
-  top: calc(100% + var(--space-2));
-  right: 0;
-  z-index: 12;
+.insp-changes {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  width: min(340px, calc(100vw - 2 * var(--space-4)));
-  max-height: min(70vh, 480px);
-  overflow-y: auto;
-  padding: var(--space-4);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  box-shadow: var(--shadow-md);
-}
-
-/* The list's own close button: it rides at the top right while the list scrolls, over the first line's free end. */
-.judgments-pop-close {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  flex: none;
-  align-self: flex-end;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  margin: 0 0 calc(-28px - var(--space-3));
+  margin: 0;
   padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink-muted);
-  cursor: pointer;
+  list-style: none;
 }
 
-.judgments-pop-close:hover {
-  background: var(--sunken);
-  color: var(--ink);
-}
-
-.judgments-pop-close:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 0;
-}
-
-.judgments-pop > .judgments-pop-close + * {
-  padding-right: 36px;
-}
-
-/* The title row is as tall as the close button, so its rule runs the card's full width under the × as well. */
-.judgments-pop .judgments-head {
-  align-items: center;
-  min-height: 29px;
+.insp-change-item {
+  padding: 12px 6px;
   border-bottom: 1px solid var(--border);
 }
 
-.judgments-pop .judgments-list li:first-child {
-  border-top: 0;
+.insp-change-item:last-child {
+  border-bottom: 0;
 }
 
-/* More of the list lies below: its foot fades into the card, which stays opaque, so the article never shows through. */
-.judgments-pop.has-more::after {
-  content: '';
-  position: sticky;
-  bottom: calc(-1 * var(--space-4));
-  flex: none;
-  height: 40px;
-  margin: calc(-40px - var(--space-3)) calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
-  background: linear-gradient(to bottom, transparent, var(--surface));
-  pointer-events: none;
+.insp-change-item p {
+  margin: 0;
+  font: 400 13.5px/1.75 var(--font-serif);
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
-@media (max-width: 760px) {
-  .judgments-pop-close {
+.insp-change-item del {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.insp-change-item ins {
+  color: var(--accent-text);
+  text-decoration: none;
+  background: var(--accent-wash);
+  padding: 1px 2px;
+  border-radius: 2px;
+}
+
+@media (max-width: 1079px) {
+  .editor-workspace.is-inspector-open {
+    display: block;
+  }
+
+  .editor-inspector {
+    position: fixed;
+    top: 52px;
+    right: 0;
+    bottom: 0;
+    z-index: 25;
+    width: min(360px, 100vw);
+    height: auto;
+    box-shadow: var(--shadow-md);
+  }
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .insp-tab {
+    min-height: 44px;
+  }
+
+  .insp-close {
     width: 44px;
     height: 44px;
-    margin-bottom: calc(-44px - var(--space-3));
   }
 
-  .judgments-pop > .judgments-pop-close + * {
-    padding-right: 52px;
-  }
-
-  .judgments-pop .judgments-head {
-    min-height: 45px;
-  }
-
-  /* The list's links are thumb targets too: each example and the way to the ledger is a 44px row. */
-  .judgments-pop :is(.judgments-examples a, .judgments-ledger) {
+  .judgments-example-list a,
+  .judgments-examples-all,
+  .judgments-ledger {
     display: flex;
     align-items: center;
     min-height: 44px;
-  }
-}
-
-@media (max-width: 560px) {
-  /* A phone: the masthead has room for one short word, so the chip says 判断 and the count beside the book. */
-  .judgments-chip {
-    min-height: 36px;
-    padding: 0 var(--space-3);
-    gap: var(--space-2);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .judgments-chip-label {
-    display: none;
-  }
-
-  /* Drawn, not written: the button's name stays the full aria-label, and its text the full label. */
-  .judgments-chip::after {
-    content: attr(data-short);
-  }
-
-  /* A phone: the list spans the screen under the bar instead of hanging from a chip that may sit mid-bar. */
-  .judgments-chip-box {
-    position: static;
-  }
-
-  /* Hung from the whole bar (sticky, so it holds the list), under its status row whatever height that row has. */
-  /* Short enough that the rows under a heading run on into the fade at its foot rather than ending flush on a heading. */
-  .judgments-pop {
-    position: absolute;
-    top: calc(100% + var(--space-2));
-    right: var(--space-4);
-    left: var(--space-4);
-    width: auto;
-    max-height: min(62dvh, 460px);
-  }
-}
-
-.judgments-rail-slot {
-  display: none;
-}
-
-@media (min-width: 1424px) {
-  .judgments-chip-box {
-    display: none;
-  }
-
-  .judgments-rail-slot {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    right: calc(100% + var(--space-6));
-    display: block;
-    width: 216px;
-    pointer-events: none;
-  }
-
-  .judgments-rail {
-    position: sticky;
-    top: 88px;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    max-height: calc(100vh - 112px);
-    overflow-y: auto;
-    pointer-events: auto;
-  }
-
-  /* More below the fold of the rail: its foot fades out instead of being cut. */
-  .judgments-rail.has-more {
-    mask-image: linear-gradient(to bottom, var(--ink) calc(100% - 40px), transparent);
-  }
-
-  .judgments-rail-slot.is-collapsed {
-    width: auto;
-  }
-
-  .judgments-rail.is-collapsed {
-    align-items: flex-end;
   }
 }

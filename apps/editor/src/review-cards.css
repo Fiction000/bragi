@@ -453,6 +453,30 @@ button.review-pill:hover {
   }
 }
 
+/* When the 360px right inspector is open under 1560px, keep review cards inline under their paragraph so they never collide with the inspector. */
+@media (max-width: 1559px) {
+  .editor-workspace.is-inspector-open .review-slot {
+    height: auto;
+    margin: calc(-1 * var(--space-3)) 0 var(--space-5);
+  }
+
+  .editor-workspace.is-inspector-open .review-cluster {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+    width: auto;
+  }
+
+  .editor-workspace.is-inspector-open :is(.review-card, .review-cluster > .fold, .review-waiting, .review-status, .review-cluster > .review-btn, .review-waiting-note, .review-judgments, .review-error) {
+    grid-column: 1 / -1;
+  }
+
+  .editor-workspace.is-inspector-open :is(.review-card, .review-card-ghost, .review-waiting)::before {
+    display: none;
+  }
+}
+
 /* Narrower than 1200px: the same cards open directly under their paragraph at full column width. */
 @media (max-width: 1199px) {
   .review-slot {

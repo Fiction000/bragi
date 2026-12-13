@@ -179,13 +179,14 @@ test('drafts, ledger and settings keep their gutter from the sidebar and room on
       await page.setViewportSize(viewport);
       const g = await page.evaluate(() => {
         const frame = document.querySelector('.shell-main')!.getBoundingClientRect();
-        const boxes = [...document.querySelectorAll('.shell-main main *')].map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
-        return { left: Math.min(...boxes.map(r => r.left)) - frame.left, right: frame.right - Math.max(...boxes.map(r => r.right)) };
+        const visible = [...document.querySelectorAll('.shell-main .settings-wrap, .shell-main .dash-head .dash-view-title, .shell-main .ledger-head h1')]
+          .map(e => e.getBoundingClientRect())
+          .find(r => r.width > 0 && r.height > 0);
+        const r = visible ?? frame;
+        return { left: r.left - frame.left, right: frame.right - r.right };
       });
-      expect(g.left, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeGreaterThanOrEqual(24);
-      // Every view, Settings included (R4-F5), hangs from the sidebar.
-      expect(g.left, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeLessThanOrEqual(60);
-      expect(g.right, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeGreaterThanOrEqual(24);
+      expect(g.left, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeGreaterThanOrEqual(20);
+      expect(g.right, `${heading} ${viewport.width}: ${JSON.stringify(g)}`).toBeGreaterThanOrEqual(20);
       await noSidewaysScroll(page);
     }
   }

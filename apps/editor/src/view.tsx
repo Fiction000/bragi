@@ -40,7 +40,7 @@ import { cardEditKey, editedReplacements } from './card-edit.mjs';
 import ReviewPanel, { type ReviewAnchor, type ReviewView } from './review-panel';
 import { ThreeStrings } from './brand-mark';
 import { reviewHost } from './review-slot';
-import { JudgmentsChip, JudgmentsRail, NO_RAIL_STATE, useActiveJudgments, type RailState } from './judgments-rail';
+import { EditorInspector, NO_RAIL_STATE, useActiveJudgments, useInspectorOpen, type RailState } from './judgments-rail';
 import EditorMenu from './editor-menu';
 import { RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
 import HeadingJump, { collectHeadings, currentHeadingIndex, type HeadingItem, type JumpOrigin } from './heading-jump';
@@ -62,8 +62,6 @@ import { useFocusTrap } from './focus-trap';
 import { getJson, failureOf, loadFailure, Loading, LoadError, type LoadFailure } from './load-state';
 import { COMPACT_HEADERS, expandRow } from './compact-rows.mjs';
 
-// What the first-use tip must never cover (see its placement in the editor).
-const TIP_OBSTACLES = '.editor-shell, .ProseMirror, .judgments-rail, .notes-layer .note, .review-cluster, .ask-card, .diff-legend-popover, .judgments-pop, .mobile-editor-menu, .save-notice';
 type Note = { id: string; anchor: { blockIndex: number; text: string }; body: string };
 type State = { markdown: string; notes: Note[] };
 type Target = { id: string; title: string; medium: string; version: string; finished: boolean };
@@ -117,7 +115,6 @@ const reviewAnchorMarker = Extension.create({
   },
 });
 // The margin's write-a-reason button: a pen over a line, so it never reads as the text's own + (insert a block).
-const TIP_KEY = 'bragi.editorTip.dismissed';
 const NoteIcon = () => <svg className="note-icon" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11.6 3.2l3.2 3.2-7.3 7.3-3.9.7.7-3.9z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /><path d="M10.2 4.6l3.2 3.2" stroke="currentColor" strokeWidth="1.3" /><path d="M3 16.2h12" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>;
 const BubbleIcon = () => <svg className="review-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11h0A1.5 1.5 0 0 1 2.5 9.5z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
 // Whether a click on a proposal's yellow words may open them for editing; the editor fills this in with its own state.
@@ -433,6 +430,9 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   // From 1200px the cards stand in the right margin beside their paragraph; narrower, the same cards open under it.
   const [wideReview, setWideReview] = useState(() => window.matchMedia('(min-width: 1200px)').matches);
   useEffect(() => { const query = window.matchMedia('(min-width: 1200px)'); const change = () => setWideReview(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
+  // When the right inspector is open, margin review cards need 1560px so they stay aligned with review-cards.css.
+  const [extraWideReview, setExtraWideReview] = useState(() => window.matchMedia('(min-width: 1560px)').matches);
+  useEffect(() => { const query = window.matchMedia('(min-width: 1560px)'); const change = () => setExtraWideReview(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
   const [plusTops, setPlusTops] = useState<{ index: number; top: number }[]>([]);
   const [activeBlock, setActiveBlock] = useState(-1);
   const [inlineRange, setInlineRange] = useState<InlineRange>();
@@ -471,6 +471,12 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const cancelAskOpening = () => { askOpening.current.generation++; askOpening.current.abort?.abort(); askOpening.current.abort = undefined; };
   useEffect(() => () => cancelAskOpening(), []);
   // Where an article-wide card stands (shell coordinates): under the masthead as the page was when it opened.
+  const [inspectorOpen, toggleInspector, setInspectorOpen] = useInspectorOpen();
+  const inspectorToggleRef = useRef<HTMLButtonElement>(null);
+  const closeInspector = useCallback(() => {
+    setInspectorOpen(false);
+    requestAnimationFrame(() => inspectorToggleRef.current?.focus());
+  }, [setInspectorOpen]);
   const [askTop, setAskTop] = useState(0);
   const [askSheet, setAskSheet] = useState(() => window.matchMedia('(max-width: 760px)').matches);
   useEffect(() => { const query = window.matchMedia('(max-width: 760px)'); const change = () => setAskSheet(query.matches); query.addEventListener('change', change); return () => query.removeEventListener('change', change); }, []);
@@ -506,11 +512,6 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   }, []);
   const [searchText, setSearchText] = useState('');
   const searchErrorId = useId();
-  // The first-run tip under the masthead: one line, gone for good once dismissed.
-  const [tipShown, setTipShown] = useState(() => { try { return localStorage.getItem(TIP_KEY) !== '1'; } catch { return true; } });
-  // The tip goes in whichever margin beside the text is wide enough, and nowhere when neither is: it never covers the article.
-  const [tipSide, setTipSide] = useState<'left' | 'right' | null>(null);
-  const dismissTip = () => { try { localStorage.setItem(TIP_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setTipShown(false); };
   const [replaceText, setReplaceText] = useState('');
   const [bulkOptions, setBulkOptions] = useState({ caseSensitive: false, wordBoundary: false, regex: false, excludeCode: true });
   const [selectedHits, setSelectedHits] = useState<boolean[]>([]);
@@ -581,35 +582,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     onUpdate: ({ editor: e, transaction, appendedTransactions }) => { const changes = [transaction, ...appendedTransactions].filter(tr => tr.docChanged); if (loading.current || e.view.composing || changes.length > 0 && changes.every(isViewOnly)) return; composing.current = false; writer.current.touch(); markChanged(e, source); dispatch({ type: 'edit' }); planSave(); },
   });
   const editorRef = useRef(editor); editorRef.current = editor;
-  const tipRef = useRef<HTMLParagraphElement>(null);
-  // The tip's last measured height: while it waits it has no box, and guessing a different one could flip it back and forth.
-  const tipHeight = useRef(120);
-  useEffect(() => {
-    if (!tipShown || !editor) return;
-    // The tip takes a bottom corner whose 240px column is clear, with 8px to spare, of everything a writer reads or presses
-    // beside the text: the text column, the rail, every margin note and review card, and an open card or popover. Measured
-    // from their boxes on each frame something moves; with neither corner clear, the tip waits.
-    const place = () => {
-      if (editor.view.dom.getBoundingClientRect().width === 0) return setTipSide(null);
-      if (tipRef.current?.offsetHeight) tipHeight.current = tipRef.current.offsetHeight;
-      const height = tipHeight.current, top = innerHeight - 16 - height, bottom = innerHeight - 16;
-      const boxes = [...document.querySelectorAll(TIP_OBSTACLES)].map(el => el.getBoundingClientRect()).filter(box => box.width > 0 && box.height > 0);
-      const clear = (left: number) => left >= 0 && left + 240 <= innerWidth
-        && boxes.every(box => box.right <= left - 8 || box.left >= left + 248 || box.bottom <= top - 8 || box.top >= bottom);
-      setTipSide(clear(innerWidth - 256) ? 'right' : clear(16) ? 'left' : null);
-    };
-    let frame = 0;
-    const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
-    place();
-    // Panels open, notes move and the text grows without a resize: any change under the app is looked at on the next frame.
-    // The tip's own changes are not a reason to move it.
-    const observer = new MutationObserver(records => { if (records.some(r => !tipRef.current?.contains(r.target))) soon(); });
-    observer.observe(editor.view.dom.closest('.app') ?? document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
-    addEventListener('resize', soon);
-    addEventListener('scroll', soon, { capture: true, passive: true });
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); removeEventListener('resize', soon); removeEventListener('scroll', soon, { capture: true }); };
-  }, [tipShown, editor]);
-  useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, wideReview, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, wideReview, draft.markdown]);
+  const reviewWide = wideReview && (!inspectorOpen || extraWideReview);
+  useEffect(() => { if (!editor) return; editor.view.dispatch(editor.state.tr.setMeta(reviewAnchorKey, reviewAnchorDecorations(editor.state.doc, reviewAnchors, reviewView, reviewWide, id => reviewFindingFocus.current(id))).setMeta('addToHistory', false)); }, [editor, reviewAnchors, reviewView, reviewWide, draft.markdown]);
   useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
   useEffect(() => () => stopInlineRun(), []);
   // The card follows the page width, and an image that finishes loading (it grows from 0px) pushes the card under it.
@@ -2180,9 +2154,11 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     pending: suggestions.filter(item => item.status === 'pending' || item.status === 'adopted').length,
     review: reviewView?.count ?? 0,
   } : null;
+  const inspectorTotal = activeJudgments.length + count;
+  const inspectorHasData = activeJudgments.length > 0 || activeBrief.examples.length > 0 || count > 0;
   const askFinish = () => { if (!finishBlocked) { setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setFinishAsk(true); } };
   return <div className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left"><BrandHome go={onHome} back />{backLink}<span className="masthead-divider" aria-hidden="true" />{targets.length > 1 ? <button className="doc-title has-versions" aria-haspopup="dialog" aria-label={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}><span className="doc-title-text">{target.title}</span></button> : <span className="doc-title" title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })}><span className="doc-title-text">{target.title}</span></span>}<span className="doc-medium"><BragiIcon name={channelIconFor(target.medium)} size={13} className="doc-medium-icon" /><span>{mediumLabel(target.medium)}</span></span>{model.finish !== 'finished' && !sourceSession && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}</div>{protectedCount > 0 && !sourceSession && <span className="protected-notice" title={t('protected.notice', { n: protectedCount })}><ProtectedLock /><span className="protected-notice-text">{t('protected.notice', { n: protectedCount })}</span></span>}<div className="masthead-right"><span role="status" data-save-state={model.save} key={`save-${savePulse}`} className={`save-state ${model.save}${savePulse ? ' is-confirmed' : ''}`} title={t('save.shortcut')}>{statusText(model.save)}</span>{model.finish !== 'finished' && <JudgmentsChip items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}{model.finish !== 'finished' && <button type="button" className="source-toggle" data-testid="source-toggle" disabled={sourceBlocked} aria-pressed={Boolean(sourceSession)} title={t(sourceSession ? 'source.back' : 'source.open')} onClick={() => { if (sourceSession) exitSource(); else void openSource(); }}><BragiIcon name="editor-source" size={14} className="top-btn-icon" />{t(sourceSession ? 'source.back' : 'source.openShort')}</button>}<button type="button" ref={menuTriggerRef} className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-haspopup="menu" aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" aria-haspopup="dialog" disabled={finishBlocked} onClick={askFinish}><BragiIcon name="editor-done" size={14} className="top-btn-icon" />{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu switchable={targets.length > 1} version={t('doc.version', { medium: mediumLabel(target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} sourceDisabled={sourceBlocked} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left">{!backLink && <BrandHome go={onHome} back />}{backLink}{backLink && <span className="masthead-divider" aria-hidden="true" />}{targets.length > 1 ? <button className="doc-title has-versions" aria-haspopup="dialog" aria-label={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}><span className="doc-title-text">{target.title}</span></button> : <span className="doc-title" title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })}><span className="doc-title-text">{target.title}</span></span>}</div>{protectedCount > 0 && !sourceSession && <span className="protected-notice" title={t('protected.notice', { n: protectedCount })}><ProtectedLock /><span className="protected-notice-text">{t('protected.notice', { n: protectedCount })}</span></span>}<div className="masthead-right"><span role="status" data-save-state={model.save} key={`save-${savePulse}`} className={`save-state ${model.save}${savePulse ? ' is-confirmed' : ''}`} title={t('save.shortcut')}>{statusText(model.save)}</span>{model.finish !== 'finished' && sourceSession && <button type="button" className="source-toggle" data-testid="source-toggle" disabled={sourceBlocked} aria-pressed="true" title={t('source.back')} onClick={() => exitSource()}><BragiIcon name="editor-source" size={14} className="top-btn-icon" />{t('source.back')}</button>}{model.finish !== 'finished' && !sourceSession && <button type="button" ref={inspectorToggleRef} className="inspector-toggle" data-testid="inspector-toggle" aria-expanded={inspectorOpen} onClick={toggleInspector}>{inspectorHasData && <span className="inspector-dot" aria-hidden="true" />}<span>{inspectorTotal > 0 ? t('inspector.toggleCount', { n: inspectorTotal }) : t('inspector.toggle')}</span></button>}<button type="button" ref={menuTriggerRef} className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-haspopup="menu" aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" aria-haspopup="dialog" disabled={finishBlocked} onClick={askFinish}><BragiIcon name="editor-done" size={14} className="top-btn-icon" />{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu switchable={targets.length > 1} version={t('doc.version', { medium: mediumLabel(target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} sourceDisabled={sourceBlocked} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)}
       onDismiss={refocus => { setSheet('none'); setExpanded(false); if (refocus) menuTriggerRef.current?.focus(); }}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); menuTriggerRef.current?.focus(); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onToggleSource={() => { setSheet('none'); setExpanded(false); if (sourceSession) exitSource(); else void openSource(); }}
@@ -2236,7 +2212,9 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         {closeoutError && <p className="closeout-failed" role="alert" data-testid="closeout-error">{closeoutError}</p>}
         {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
       </div></section> : <>
-      <div className={`review-layout${!sourceSession && reviewView?.hostKey ? ' is-reviewing' : ''}${!sourceSession && (activeJudgments.length > 0 || activeBrief.examples.length > 0) ? ' has-rail' : ''}`}><div className="review-editor"><section className="editor-shell" ref={shellRef}>
+      <div className={`editor-workspace${!sourceSession && inspectorOpen ? ' is-inspector-open' : ''}`}>
+      <div className="editor-workspace-main">
+      <div className={`review-layout${!sourceSession && reviewView?.hostKey ? ' is-reviewing' : ''}`}><div className="review-editor"><section className="editor-shell" ref={shellRef}>
       {!sourceSession && suggestions.length > 0 && sheet !== 'search' && sheet !== 'menu' && sheet !== 'headings' && <div className={`suggestion-list${sheet === 'suggestions' && expanded ? ' is-open' : ''}`} aria-label={t('suggestion.aria')}><div className="suggestion-sheet-peek"><span>{t('suggestion.count', { n: suggestions.filter(item => item.status !== 'invalid').length })}</span><button type="button" disabled={!suggestions.some(item => item.status !== 'invalid')} onClick={focusNextSuggestion}>{t('action.next')}</button><button type="button" aria-label={t(sheet === 'suggestions' && expanded ? 'suggestion.close' : 'suggestion.open')} onClick={() => { setSheet(sheet === 'suggestions' && expanded ? 'none' : 'suggestions'); setExpanded(!(sheet === 'suggestions' && expanded)); }}>{t(sheet === 'suggestions' && expanded ? 'action.close' : 'action.open')}</button></div>{suggestions.map(suggestion => <article className={`suggestion-item ${suggestion.status}`} key={suggestion.id} data-suggestion-id={suggestion.id}><p>{suggestion.source === 'store_proposal' && <small className="suggestion-source" data-testid="store-proposal">{t('suggestion.fromAgent', { name: suggestion.author_agent ?? suggestion.author ?? '' })}</small>}{suggestion.status === 'adopted' && <span className="suggestion-state">{t('suggestion.editing')}</span>}<del>{suggestion.quote}</del><ins>{suggestion.status === 'adopted' ? suggestion.current : suggestion.replacement}</ins>{suggestion.status === 'invalid' && <strong>{t('suggestion.quoteChanged')}</strong>}{(suggestion.judgments ?? 0) > 0 && <small className="suggestion-judgments" data-testid="inline-judgments">{t('review.judgments', { n: suggestion.judgments ?? 0 })}</small>}</p><div className="suggestion-actions"><button type="button" className="btn-secondary" disabled={reviewApplyBusy || inlineBusy || suggestion.status === 'invalid' || readonly} onClick={() => acceptSuggestionFromPanel(suggestion.id)}>{t('action.adopt')}</button><button type="button" className="btn-quiet" onClick={() => rejectSuggestionFromPanel(suggestion.id)} disabled={reviewApplyBusy || inlineBusy || readonly}>{t('action.reject')}</button>{suggestion.status === 'pending' && !suggestion.formatted && suggestion.replacement !== '' && <button type="button" className="btn-quiet" disabled={reviewApplyBusy || readonly || inlineBusy} onClick={() => editSuggestionFromPanel(suggestion.id)}>{t('suggestion.edit')}</button>}{suggestion.status === 'adopted' && <button type="button" className="btn-quiet" disabled={reviewApplyBusy || inlineBusy || readonly || !suggestion.touched} onClick={() => resetSuggestionFromPanel(suggestion.id)}>{t('suggestion.reset')}</button>}</div></article>)}</div>}
       {sourceSession && <SourceView
         value={sourceSession.text}
@@ -2254,15 +2232,15 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         onSaveNow={() => { clearTimeout(timer.current); void save(); }}
       />}
       <div hidden={Boolean(sourceSession)}>
-        {/* A fixed note in the margin of a wide screen: showing or closing it never moves the text. */}
-        {tipShown && tipSide && !readonly && <p ref={tipRef} className="editor-tip" data-side={tipSide} role="note"><span className="editor-tip-text">{t('tip.editor')}</span><button type="button" className="editor-tip-close" aria-label={t('tip.dismiss')} onClick={dismissTip}><CloseIcon /></button></p>}
+        <div className="editor-meta-line">
+          {target.medium && <span className="doc-medium"><BragiIcon name={channelIconFor(target.medium)} size={13} className="doc-medium-icon" />{mediumLabel(target.medium)}</span>}
+          {!sourceSession && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}
+        </div>
         <FrontmatterDrawer key={`fm-${target.id}`} apiBase={apiBase} targetId={target.id} readonly={readonly || restoring} flushRef={frontmatterFlush} beforeWrite={settleFront} onFrontSync={(raw, revision) => { if (currentTarget.current?.id === target.id) syncFront(raw, revision); /* a late answer for an article since left */ }} refreshKey={frontRefresh} />
         <EditorContent editor={editor} />
         {commitNote !== null && !readonly && <CommitNote key={`note-${target.id}-${draftGen}`} value={commitNote} onChange={setCommitNote} />}
         <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy || (Boolean(inlineImage) && editor.state.selection instanceof NodeSelection)} onInlineRequest={openInlineRequest} onAsk={askEnabled ? () => void openAsk('auto') : undefined} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}><CloseIcon /></button></p>}
       </div>
-      {/* After the text in reading order (the article's own h1 leads the outline); CSS stands it in the left margin. */}
-      {!sourceSession && <JudgmentsRail items={activeJudgments} examples={activeBrief.examples} state={railState} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}
       {(inlineRange || inlineMulti || inlineImage || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult || imageResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} data-image={inlineImage ? 'true' : undefined} data-image-action={imageResult?.action} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !imageResult && !inlineComposing.current) void sendInlineRequest(); }}>
         <header><kbd className="inline-keycap">{t('inline.keycap')}</kbd>{inlineResult || imageResult ? <strong className="inline-asked">{(inlineResult ?? imageResult)!.request}</strong> : <strong>{t(inlineImage ? 'inline.imageHeading' : 'inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" aria-label={t('action.close')} onClick={cancelInlineRequest}><CloseIcon /></button></header>
         {inlineRange && inlineResult?.kind !== 'delete' && <p className="inline-quote"><q>{inlineRange.quote}</q></p>}
@@ -2305,6 +2283,9 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <div className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim() && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }} /><button type="button" className="note-remove" aria-label={t('note.remove')} disabled={reviewApplyBusy || readonly} onClick={() => removeNote(note.id)} onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }}><CloseIcon /></button></div>)}</div>}</section>
       </div>
       <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); forgetUnwritten(); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const rebased = createSourceSession(frontRef.current, markdown, pendingFrontRef.current); sourceSessionRef.current = rebased; setSourceSession(rebased); } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      </div>
+      </div>
+      {!sourceSession && <EditorInspector open={inspectorOpen} onClose={closeInspector} items={activeJudgments} examples={activeBrief.examples} state={railState} source={source} markdown={draft.markdown} changedCount={count} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}
       </div>
     </>}
     {switcher && <div className="switcher-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSwitcher(false); }}><DialogSection className="switcher" role="dialog" aria-modal="true" aria-label={t('switcher.title')}><header className="switcher-head"><h2>{t('switcher.title')}</h2><kbd className="switcher-kbd" aria-hidden="true">⌘O</kbd><button type="button" className="switcher-close" aria-label={t('action.close')} onClick={() => setSwitcher(false)}><CloseIcon /></button></header>{targets.map((item, i) => { const current = item.id === target.id; return <button key={item.id} aria-current={current || undefined} autoFocus={i === 0} onKeyDown={e => { const all = [...e.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>(':scope > button')]; if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); } }} onClick={() => void switchTo(item.id)}><span>{item.title}</span><small>{current && <span className="switcher-current">{t('switcher.current')}</span>}{t('doc.version', { medium: mediumLabel(item.medium), version: item.version })}</small></button>; })}</DialogSection></div>}

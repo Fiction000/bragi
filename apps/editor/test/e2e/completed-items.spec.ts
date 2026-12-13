@@ -89,9 +89,9 @@ test('dashboard shows multi-target progress, latest v10 title, excludes non-PR c
   await expect(rows).toHaveCount(2);
   await expect(page.locator('.q-row[data-slug="ab-confirmed"]')).toHaveCount(0);
 
-  // Multi-target row visibly displays 1/3 確定済み
+  // Multi-target row visibly displays compact fraction 1/3 alongside its progress ring
   const partialRow = page.locator('.q-row[data-slug="partial-multi"]');
-  await expect(partialRow.getByTestId('draft-progress')).toHaveText('1/3 確定済み');
+  await expect(partialRow.getByTestId('draft-progress')).toHaveText('1/3');
 
   // Single-target versioned row displays v10 title and no progress badge
   const versionedRow = page.locator('.q-row[data-slug="versioned-draft"]');

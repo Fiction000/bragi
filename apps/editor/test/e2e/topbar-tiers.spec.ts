@@ -75,33 +75,22 @@ for (const scheme of ['dark', 'light'] as const) {
     expect(status.tag).toBe('SPAN');
     expect(status.bg).toBe('rgba(0, 0, 0, 0)');
 
-    const legend = await look(page, '.top .diff-legend-trigger');
-    const source = await look(page, '.top .source-toggle');
+    // Plan A paper top bar: inspector toggle, overflow menu, and obsidian primary finish button.
+    const inspector = await look(page, '.top .inspector-toggle');
     const menu = await look(page, '.top .mobile-menu-trigger');
     const finish = await look(page, '.top .finish-primary');
-    for (const control of [legend, source, menu, finish]) {
-      expect(control.height).toBe(legend.height);
-      expect(control.radius).toBe(legend.radius);
+    for (const control of [inspector, menu, finish]) {
+      expect(control.height).toBe(finish.height);
     }
-    expect(source.weight).toBe(legend.weight);
-    // No wireframe boxes at rest: secondaries carry no outline border.
-    for (const control of [legend, source, menu]) expect(control.border.startsWith('0px')).toBe(true);
-    // The primary is the only filled light surface, with a lift the secondaries do not have.
-    expect(finish.bg).not.toBe(source.bg);
-    expect(finish.shadow).not.toBe('none');
-    expect(source.shadow).toBe('none');
+    expect(finish.bg).not.toBe(inspector.bg);
+    expect(inspector.shadow).toBe('none');
 
-    // 原文 on reads as on by tone, not by a border.
-    await page.getByTestId('source-toggle').click();
+    // 原文 lives in the ⋯ menu; turning it on shows the active toggle in the top bar.
+    await page.locator('.top .mobile-menu-trigger').click();
+    await page.getByTestId('source-toggle-menu').click();
     await expect(page.getByTestId('source-toggle')).toHaveAttribute('aria-pressed', 'true');
-    // The pointer still rests on it after the click: on must not fall back to the hover tint.
-    const toggleBg = async () => { await page.waitForTimeout(200); return (await look(page, '.top .source-toggle')).bg; };
-    const pressedUnderPointer = await toggleBg();
-    await page.mouse.move(640, 500);
-    const pressedAlone = await toggleBg();
-    expect(pressedAlone).not.toBe(source.bg);
-    expect(pressedUnderPointer).toBe(pressedAlone);
-    expect((await look(page, '.top .source-toggle')).border.startsWith('0px')).toBe(true);
+    const pressedAlone = (await look(page, '.top .source-toggle')).bg;
+    expect(pressedAlone).not.toBe(inspector.bg);
     await page.locator('.top .mobile-menu-trigger').hover();
     await shoot(page, `${scheme}-active`);
 

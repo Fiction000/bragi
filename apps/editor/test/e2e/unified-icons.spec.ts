@@ -164,6 +164,7 @@ test('sidebar, list sections, editor topbar, and decision ledger render unified 
   await expect(page.locator('.q-group')).toHaveCount(6);
 
   // 1. Sidebar icons: every nav item has a 1.25px Plan A icon, active item uses --accent-text
+  await page.getByTestId('side-library-toggle').click();
   const sideIcons = await page.locator('.shell-frame > nav.side a.side-item').evaluateAll(links =>
     links.map(a => ({
       view: a.getAttribute('data-view') ?? a.getAttribute('href'),
@@ -174,10 +175,10 @@ test('sidebar, list sections, editor topbar, and decision ledger render unified 
   );
   expect(sideIcons.map(s => [s.view, s.icon])).toEqual([
     ['mine', 'my-turn'],
+    ['proposals', 'proposals'],
     ['agents', 'agent-ci'],
     ['published', 'published'],
     ['all', 'all-drafts'],
-    ['proposals', 'proposals'],
     ['ledger', 'ledger'],
     ['/#/copy-demo', 'ui-copy'],
     ['archived', 'archived'],
@@ -220,14 +221,11 @@ test('sidebar, list sections, editor topbar, and decision ledger render unified 
   }
   await assertPlanAIcons(page, 'main.dash .bragi-icon');
 
-  // 3. Editor topbar (open garden.example draft)
+  // 3. Editor topbar & meta line (open garden.example draft)
   await page.locator('.q-row[data-slug="site-copy"] a.open').click();
   await expect(page.locator('.ProseMirror')).toBeVisible();
-  await expect(page.locator('.top .doc-medium .bragi-icon')).toHaveAttribute('data-icon', 'ch-site');
-  await expect(page.locator('.top .source-toggle .bragi-icon')).toHaveAttribute('data-icon', 'editor-source');
+  await expect(page.locator('.doc-medium .bragi-icon')).toHaveAttribute('data-icon', 'ch-site');
   await expect(page.locator('.top .finish-primary .bragi-icon')).toHaveAttribute('data-icon', 'editor-done');
-  // Brand mark ThreeStrings inside judgments chip stays intact (not replaced by .bragi-icon)
-  await expect(page.locator('.top .judgments-chip .bragi-icon')).toHaveCount(0);
   await assertPlanAIcons(page, '.top .bragi-icon');
 
   // 4. Decision ledger tabs + scope column

@@ -84,10 +84,10 @@ test('1440×900: the author queue alone, its first row above 180px and all seven
   expect(last.y + last.height).toBeLessThanOrEqual(900);
   expect(await page.evaluate(() => scrollY)).toBe(0);
   console.log(`IA-1 rows: first y=${Math.round(first.y)}, last bottom=${Math.round(last.y + last.height)}`);
-  // The selected item: selection wash, medium weight, strong ink, its count in --ink, and never a left rule.
+  // The selected item: subtle neutral wash (--side-active), medium weight, strong ink, its count in --ink, and never a left rule.
   const style = await mine.evaluate(el => { const s = getComputedStyle(el); const n = el.querySelector('.side-count'); return { weight: s.fontWeight, bg: s.backgroundColor, n: n && getComputedStyle(n).color }; });
-  const tokens = await page.evaluate(() => { const probe = document.createElement('i'); document.body.append(probe); const read = (v: string) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }; const out = { selection: read('--selection'), ink: read('--ink') }; probe.remove(); return out; });
-  expect(style).toEqual({ weight: '500', bg: tokens.selection, n: tokens.ink });
+  const tokens = await page.evaluate(() => { const probe = document.createElement('i'); document.body.append(probe); const read = (v: string) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }; const out = { sideActive: read('--side-active'), ink: read('--ink') }; probe.remove(); return out; });
+  expect(style).toEqual({ weight: '500', bg: tokens.sideActive, n: tokens.ink });
   for (const link of await nav.getByRole('link').all()) expect(await link.evaluate(el => [getComputedStyle(el).borderLeftWidth, getComputedStyle(el).borderLeftStyle])).toEqual(['0px', 'none']);
   // Plan 2 (A+C): primary section shows the two attention inboxes; secondary items sit inside ライブラリ.
   await expect(item(page, /^採否待ち\s*7$/)).toBeVisible();
@@ -190,7 +190,7 @@ test('採否待ち: seven candidates fit in 900px, a decision takes one off the 
 });
 
 test('an article hides the sidebar, and ← the author queue returns to the same view, search, order and scroll', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 420 });
+  await page.setViewportSize({ width: 1440, height: 360 });
   await page.goto(`${origin}/#/all`);
   const find = page.getByRole('searchbox');
   await page.getByRole('button', { name: '名前順' }).click();

@@ -193,9 +193,10 @@ test.describe('the workspace', () => {
       await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
       // The head names the view and its count, the same count as the sidebar; the load time sits at the masthead's right.
       await expect(page.locator('.dash-view-count')).toHaveText(await item(page, 'mine').locator('.side-count').innerText());
-      // Wave 2: the load time is also the reload button; the time is its visible text.
-      await expect(page.locator('.shell-synced time')).toHaveText(/^\d{2}:\d{2} に読み込み$/);
-      await expect(page.locator('.shell-synced')).toHaveAccessibleName(/読み込み直す/);
+      // Item 208: quiet 14px icon-only reload button; last-loaded timestamp lives in tooltip and aria-label.
+      await expect(page.locator('.side-brand')).not.toContainText('に読み込み');
+      await expect(page.locator('.shell-synced')).toHaveAccessibleName(/最終読み込み: \d{2}:\d{2}（再読み込み）/);
+      await expect(page.locator('.shell-synced')).toHaveAttribute('title', /最終読み込み: \d{2}:\d{2}（再読み込み）/);
       // The bottom keeps only the desktop log link, as one quiet line; the load time moved to the head.
       await expect(page.locator('main.dash > footer')).not.toContainText('読み込み');
       const row = page.locator('.q-row').first();

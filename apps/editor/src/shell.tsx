@@ -38,8 +38,8 @@ const writeLibraryOpen = (open: boolean) => {
 const isSecondaryView = (v: View) => v !== 'mine' && v !== 'proposals' && v !== 'settings';
 
 const SidebarIcon = () => <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M7.5 3.5v13" stroke="currentColor" strokeWidth="1.4" /></svg>;
-const SearchIcon = () => <svg className="side-search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6" /><path d="M10.4 10.4 14 14" /></svg>;
-const ChevronIcon = () => <svg className="side-library-chevron" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" /></svg>;
+const SearchIcon = () => <svg className="side-search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.6" /><path d="M10.4 10.4 14 14" /></svg>;
+const ChevronIcon = () => <svg className="side-library-chevron" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5 9 4.5" /></svg>;
 
 // Cmd/Ctrl/Shift/Alt or a non-primary click keeps the browser's own link behavior (new tab, new window).
 const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
@@ -80,20 +80,26 @@ function SideHead({ places, drafts, onNew, canNew }: { places: Places; drafts: D
   </div>;
 }
 
-// The time the list was read, and a way to read it again. Without a list mounted there is nothing to reload, so it is only the time.
+// Quiet 14px icon-only reload button; the last-loaded timestamp lives in its tooltip and accessible label.
 function Synced({ at, loaded, reload }: { at: string; loaded: Date; reload?: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
-  const time = <time dateTime={at}>{t('dash.loadedAt', { date: loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' }) })}</time>;
-  const full = t('dash.loadedAt', { date: loaded.toLocaleString(localeTag()) });
-  if (!reload) return <span className="shell-synced" title={full}>{time}</span>;
-  const run = () => { if (running.current) return; running.current = true; setBusy(true); void reload().catch(() => {}).finally(() => { running.current = false; setBusy(false); }); };
-  return <button type="button" className="shell-synced is-button" aria-busy={busy} title={full} onClick={run}>
-    <RefreshIcon />{busy ? <span>{t('dash.reloading')}</span> : time}<span className="sr-only">{t('dash.reload')}</span>
+  if (!reload) return null;
+  const hhmm = loaded.toLocaleTimeString(localeTag(), { hour: '2-digit', minute: '2-digit' });
+  const tip = t('dash.reloadTip', { time: hhmm });
+  const run = (e: MouseEvent<HTMLButtonElement>) => {
+    if (e.detail > 0) e.currentTarget.blur();
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    void reload().catch(() => {}).finally(() => { running.current = false; setBusy(false); });
+  };
+  return <button type="button" className="shell-synced is-button" data-loaded-at={at} aria-busy={busy} aria-label={tip} title={tip} onClick={run}>
+    <RefreshIcon />
   </button>;
 }
 
-const RefreshIcon = () => <svg className="shell-synced-icon" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" /><path d="M13.5 2.5v3h-3" /></svg>;
+const RefreshIcon = () => <svg className="shell-synced-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" /><path d="M13.5 2.5v3h-3" /></svg>;
 
 function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, onNew, canNew, onHelp, onSearch, loaded, libraryOpen, onToggleLibrary, drawer = false }: {
   view: View;
@@ -116,8 +122,8 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
   const current = view === 'examples' ? 'ledger' : view;
   const panelId = drawer ? 'drawer-library-panel' : 'side-library-panel';
   const link = (item: Item) => <li key={item.view}><a className={`side-item${item.quiet ? ' is-quiet' : ''}`} href={`/${hashOf(item.view)}`} aria-current={item.view === current ? 'page' : undefined} data-view={item.view}
-    onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hashOf(item.view)); }}>
-    <BragiIcon name={viewIconFor(item.view)} size={15} className="side-icon" /><span className="side-label">{viewLabel(item.view, drafts)}</span>
+    onClick={e => { if (!plainClick(e)) return; e.preventDefault(); if (e.detail > 0) e.currentTarget.blur(); pick(hashOf(item.view)); }}>
+    <BragiIcon name={viewIconFor(item.view)} size={14} className="side-icon" /><span className="side-label">{viewLabel(item.view, drafts)}</span>
     {item.count !== undefined && <span className={`${item.badge ? 'side-badge' : 'side-count'} figures`}>{item.count}</span>}
   </a></li>;
   const hasSecondary = secondaryDrafts.length > 0 || secondaryLedger.length > 0 || Boolean(copyCatalogs) || secondaryArchived.length > 0;
@@ -136,7 +142,7 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
     <div className="side-groups">
       <ul className="side-primary" aria-label={t('side.group.drafts')}>{primary.map(link)}</ul>
       {hasSecondary && <div className="side-library">
-        <button type="button" className="side-library-toggle" data-testid="side-library-toggle" aria-expanded={libraryOpen} aria-controls={panelId} onClick={onToggleLibrary}>
+        <button type="button" className="side-library-toggle" data-testid="side-library-toggle" aria-expanded={libraryOpen} aria-controls={panelId} onClick={e => { if (e.detail > 0) e.currentTarget.blur(); onToggleLibrary(); }}>
           <ChevronIcon />
           <span className="side-library-label">{t('side.library')}</span>
         </button>
@@ -149,15 +155,15 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
             {copyCatalogs.map(cat => {
               const hash = copyHashOf(cat.catalog_id);
               return <li key={cat.catalog_id}><a className="side-item" href={`/${hash}`} data-copy-catalog={cat.catalog_id}
-                onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hash); }}>
-                <BragiIcon name="ui-copy" size={15} className="side-icon" />
+                onClick={e => { if (!plainClick(e)) return; e.preventDefault(); if (e.detail > 0) e.currentTarget.blur(); pick(hash); }}>
+                <BragiIcon name="ui-copy" size={14} className="side-icon" />
                 <span className="side-label">{cat.label}</span>
                 <span className="side-count figures">{cat.entry_count}</span>
               </a></li>;
             })}
             <li><a className="side-item is-quiet" href="/#/copy-demo"
-              onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick('#/copy-demo'); }}>
-              <BragiIcon name="ui-copy" size={15} className="side-icon" />
+              onClick={e => { if (!plainClick(e)) return; e.preventDefault(); if (e.detail > 0) e.currentTarget.blur(); pick('#/copy-demo'); }}>
+              <BragiIcon name="ui-copy" size={14} className="side-icon" />
               <span className="side-label">{t('copy.demo.open')}</span>
             </a></li>
             </ul>

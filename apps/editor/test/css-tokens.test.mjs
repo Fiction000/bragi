@@ -189,9 +189,13 @@ test('dark tokens: the OS media query and data-theme="dark" declare the same nam
   assert.match(mediaBlock, /:root:not\(\[data-theme="light"\]\)\s*\{/);
   const fromMedia = parseDecls(declarationsAfter(mediaBlock, ':root:not([data-theme="light"])'));
   const fromAttr = parseDecls(declarationsAfter(css, ':root[data-theme="dark"]'));
-  assert.equal(fromMedia.size, 29, 'Brand Book 9 + --hair: 29 tokens, plus color-scheme, is its 30 declarations');
+  assert.equal(fromMedia.size, 33, 'Brand Book 9 + --hair + 4 Linear neutral surface tokens: 33 tokens, plus color-scheme');
   assert.deepEqual([...fromAttr.entries()].sort(), [...fromMedia.entries()].sort());
   for (const [name, hex] of Object.entries(DARK)) assert.equal(fromAttr.get(name)?.toUpperCase(), hex, name);
+  assert.equal(fromAttr.get('--side-hover'), 'rgba(236, 231, 222, 0.045)');
+  assert.equal(fromAttr.get('--side-active'), 'rgba(236, 231, 222, 0.07)');
+  assert.equal(fromAttr.get('--list-band')?.toUpperCase(), '#211E1B');
+  assert.equal(fromAttr.get('--row-hover')?.toUpperCase(), '#221F1C');
   assert.equal(fromAttr.get('--scrim'), 'rgba(0, 0, 0, 0.56)');
   assert.equal(fromAttr.get('--shadow-md'), '0 12px 32px rgba(0, 0, 0, 0.48)');
   assert.equal(fromAttr.get('--focus-ring'), '2px solid var(--ink-strong)');
@@ -252,14 +256,38 @@ test('no bare outline: none outside the explicit writing-canvas and bordered-not
     ['style.css::.note textarea:focus', body => /\bborder-bottom-color\s*:/i.test(body)],
   ]);
 
+  const splitSelectors = sel => {
+    const out = [];
+    let cur = '';
+    let depth = 0;
+    for (const ch of sel) {
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth = Math.max(0, depth - 1);
+      if (ch === ',' && depth === 0) {
+        if (cur.trim()) out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  };
+
   const violations = [];
   for (const file of listCssFiles()) {
     const css = stripComments(readCss(file));
     const blocks = extractRuleBlocks(css);
     for (const { selector, body } of blocks) {
       if (!/\boutline\s*:\s*(?:none|0(?:\s*;|\s*$))/i.test(body)) continue;
-      const parts = selector.split(',').map(s => s.trim());
+      const parts = splitSelectors(selector);
       for (const part of parts) {
+        if (/:focus:not\(:focus-visible\)\s*$/.test(part)) {
+          if (!/:focus-visible\b/.test(css)) {
+            violations.push(`${file}: :focus:not(:focus-visible) without matching :focus-visible`);
+          }
+          continue;
+        }
         const key = `${file}::${part}`;
         const check = ALLOWED_OUTLINE_NONE.get(key);
         if (!check || !check(body)) {

@@ -123,6 +123,7 @@ export default {
   "settings.where.split": "公開と下書き {active} 本、片付けたもの {archived} 本",
   "dash.skipped.why": "記事はフォルダごとに読みます。フォルダに入っていない単独のファイルは一覧に出ません。",
   "dash.reload": "読み込み直す",
+  "dash.reloadTip": "最終読み込み: {time}（再読み込み）",
   "dash.reloading": "更新中…",
   "rail.collapse": "いま効いている判断をたたむ",
   "rail.expand": "いま効いている判断（{n}）を開く",

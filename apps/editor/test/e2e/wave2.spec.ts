@@ -317,9 +317,10 @@ test.describe('the list, the ledger and Settings', () => {
   test('F27/F33 Settings splits the count; the masthead time reloads; loose files are listed with the reason', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(origin);
-    const reload = page.locator('nav.side .side-brand').getByRole('button', { name: /読み込み直す/ });
+    const reload = page.locator('nav.side .side-brand').getByRole('button', { name: /最終読み込み: \d{2}:\d{2}（再読み込み）/ });
     await expect(reload).toBeVisible();
-    await expect(reload).toContainText('に読み込み');
+    await expect(reload).toHaveText('');
+    await expect(reload).toHaveAttribute('title', /最終読み込み: \d{2}:\d{2}（再読み込み）/);
     let reads = 0;
     page.on('request', r => { if (new URL(r.url()).pathname === '/api/dashboard') reads += 1; });
     await reload.click();

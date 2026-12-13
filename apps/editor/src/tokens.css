@@ -27,6 +27,11 @@
   /* The section a review is working on right now */
   --hold: #F1EAD8;
   --selection: #E7DDC8;
+  /* Linear-grade neutral surface tints (light theme). */
+  --side-hover: rgba(28, 25, 22, 0.045);
+  --side-active: rgba(28, 25, 22, 0.07);
+  --list-band: #EFECE5;
+  --row-hover: #EEEBE3;
 
   /* Ink */
   --ink: #2B2723;
@@ -113,6 +118,10 @@
     --sunken: #161311;
     --hold: #2C261B;
     --selection: #4A3D26;
+    --side-hover: rgba(236, 231, 222, 0.045);
+    --side-active: rgba(236, 231, 222, 0.07);
+    --list-band: #211E1B;
+    --row-hover: #221F1C;
     --accent-soft: #3A3222;
     --accent-wash: #2A2419;
     --border: #37312A;
@@ -147,6 +156,10 @@
   --sunken: #161311;
   --hold: #2C261B;
   --selection: #4A3D26;
+  --side-hover: rgba(236, 231, 222, 0.045);
+  --side-active: rgba(236, 231, 222, 0.07);
+  --list-band: #211E1B;
+  --row-hover: #221F1C;
   --accent-soft: #3A3222;
   --accent-wash: #2A2419;
   --border: #37312A;
@@ -182,6 +195,10 @@ body {
 /* Numerals in the UI line up in columns. */
 body {
   font-variant-numeric: tabular-nums;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus:not(:focus-visible) {
+  outline: none;
 }
 
 :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {

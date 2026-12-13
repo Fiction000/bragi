@@ -572,6 +572,7 @@ const en: Record<keyof typeof ja, Message> = {
   "toolbar.body": "Body text",
   "toolbar.h2": "Heading 2",
   "toolbar.h3": "Heading 3",
+  "toolbar.fixBold": "Fix bold formatting",
   "toolbar.bold": "Bold",
   "toolbar.italic": "Italic",
   "toolbar.editLink": "Edit link",

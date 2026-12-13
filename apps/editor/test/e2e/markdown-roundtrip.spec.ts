@@ -182,8 +182,21 @@ test('fixing a flagged span is one undoable edit and survives reload', async ({ 
   await expect(flagged.first()).toHaveCSS('text-decoration-style', 'wavy');
   await expect(root.locator('strong')).toHaveText(['通常']);
   await expect(root.locator('code')).toHaveText('**例）**は');
+  await flagged.nth(1).evaluate(span => {
+    const range = document.createRange();
+    range.selectNodeContents(span);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    span.closest<HTMLElement>('.ProseMirror')!.focus();
+  });
+  await page.keyboard.press('Meta+k');
+  await expect(page.getByRole('dialog', { name: 'インライン依頼' }).locator('q')).toHaveText('**「見出し」**');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'インライン依頼' })).toBeHidden();
   const fix = page.getByRole('button', { name: '太字として整える' });
   await flagged.first().click();
+  await expect(fix).toBeVisible();
   await fix.click();
   await expect(root.locator('strong')).toHaveText(['機能（ベータ）', '通常']);
   await expect(root.locator('p[data-changed="true"]')).toHaveCount(1);
@@ -191,20 +204,19 @@ test('fixing a flagged span is one undoable edit and survives reload', async ({ 
   await expect(flagged).toHaveCount(3);
   await expect(root.locator('[data-changed="true"]')).toHaveCount(0);
   await flagged.first().click();
+  await expect(fix).toBeVisible();
   await fix.click();
   await flagged.last().focus();
   await page.keyboard.press('Enter');
   await expect(fix).toBeFocused();
   await page.keyboard.press('Enter');
   const repaired = sources.polish.replace('**は、', '** は、').replace('本文の**', '本文の **');
-  await expect.poll(() => saved('polish')).toBe(repaired);
+  await settled(page);
+  expect(await saved('polish')).toBe(repaired);
   await page.reload();
   await expect(root.locator('strong')).toHaveText(['機能（ベータ）', '『題名』', '通常']);
   await expect(flagged).toHaveText(['**「見出し」**']);
   await expect(root.locator('.protected-block')).toHaveCount(0);
-  await flagged.first().selectText();
-  await page.keyboard.press('Meta+k');
-  await expect(page.getByRole('dialog', { name: 'インライン依頼' }).locator('q')).toHaveText('**「見出し」**');
 });
 
 for (const width of [390, 768, 1440]) {
@@ -235,7 +247,14 @@ for (const width of [390, 768, 1440]) {
     expect(rows[1].left).toBeGreaterThan(rows[0].left);
     expect(rows[2].left).toBe(rows[0].left);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await editor(page).locator('.bold-boundary').nth(1).click();
+    const fix = page.locator('.bold-fix');
+    await expect(fix).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: path.join(evidence, `editor-fix-${width}.png`) });
+    await page.keyboard.press('Escape');
+    await expect(fix).toBeHidden();
     await items.first().locator('input').first().check();
-    await expect.poll(() => saved('polish')).toBe(sources.polish.replace('- [ ]', '- [x]'));
+    await settled(page);
+    expect(await saved('polish')).toBe(sources.polish.replace('- [ ]', '- [x]'));
   });
 }

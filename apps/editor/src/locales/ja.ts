@@ -569,6 +569,7 @@ export default {
   "toolbar.body": "本文",
   "toolbar.h2": "見出し2",
   "toolbar.h3": "見出し3",
+  "toolbar.fixBold": "太字として整える",
   "toolbar.bold": "太字",
   "toolbar.italic": "斜体",
   "toolbar.editLink": "リンクを編集",

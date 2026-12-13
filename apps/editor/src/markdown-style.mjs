@@ -1,3 +1,4 @@
+import { literalBoldPairs } from './bold-boundary.mjs';
 import { Extension } from '@tiptap/core';
 import { Bold } from '@tiptap/extension-bold';
 import { HardBreak } from '@tiptap/extension-hard-break';
@@ -156,10 +157,14 @@ export const styledTaskItem = TaskItem.extend({
 // Bragi's images are inline, so an image alone on its line stays in its paragraph; the stock paragraph would lift it
 // out to the document, where an inline node cannot stand and the editor would fold neighbouring images together.
 const imageParagraph = Paragraph.extend({
+  addAttributes: () => ({ escapedStars: { default: false, rendered: false, keepOnSplit: false } }),
   parseMarkdown: (token, helpers) => {
     const tokens = token.tokens ?? [];
     if (tokens.length === 1 && tokens[0].type === 'image') return helpers.createNode('paragraph', undefined, helpers.parseInline(tokens));
-    return Paragraph.config.parseMarkdown(token, helpers);
+    const literal = literalBoldPairs(token, helpers);
+    const paragraph = Paragraph.config.parseMarkdown(literal, helpers);
+    if (literal === token && token.text?.includes('\\*\\*')) paragraph.attrs = { escapedStars: true };
+    return paragraph;
   },
 });
 

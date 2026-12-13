@@ -87,7 +87,7 @@ function encodeText(text, node, parentNode) {
   const index = parentNode.content.indexOf(node);
   if (index < 0) return strictText(text);
   const [before, after] = neighbours(parentNode.content, index);
-  return lenientText(text, before, after);
+  return lenientText(text, before, after, parentNode?.type === 'paragraph' && !parentNode.attrs?.escapedStars && !node.marks?.length);
 }
 
 const kept = (raw) => ({ type: 'protected', raw, text: raw });

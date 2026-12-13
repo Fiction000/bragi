@@ -362,3 +362,25 @@ test('editing nearby prose leaves ambiguous stars, real bold, links and code int
   value.content[0].content[0].text = value.content[0].content[0].text.replace('前文', '序文');
   assert.equal(write(value), source.replace('前文', '序文'));
 });
+
+test('a code span between ambiguous pairs stays code without extra escapes', () => {
+  const source = '**「見出し」**の `**通常）**は` も**（機能）**は';
+  const value = parsed(source);
+  assert.equal(value.content[0].type, 'paragraph');
+  assert.equal(value.content[0].content[1].marks[0].type, 'code');
+  assert.equal(write(value), source);
+});
+
+test('bold boundaries do not unlock HTML, footnote definitions or fenced code', () => {
+  const source = '**注記】**が残る。\n\n<details>**例）**は</details>\n\n[^1]: **注記】**が残る。\n\n```md\n**foo)**は\n```';
+  const value = parsed(source);
+  assert.deepEqual(value.content.map(node => node.type), ['paragraph', 'protectedBlock', 'protectedBlock', 'codeBlock']);
+  assert.equal(write(value), source);
+});
+
+test('explicitly escaped stars remain editable with their escapes', () => {
+  const source = String.raw`\*\*例）\*\*は文字どおり。`;
+  const value = parsed(source);
+  assert.equal(value.content[0].type, 'paragraph');
+  assert.equal(write(value), source);
+});

@@ -1,3 +1,4 @@
+import { boldFix } from './bold-fix';
 // The heavier mincho is the editor's alone (the heading the caret is under); the list never draws it, so it loads with this file.
 import '@fontsource/shippori-mincho/600.css';
 import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type CSSProperties } from 'react';
@@ -551,7 +552,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   // The text was replaced as a whole (another article, a backup, an applied review): nothing typed is left to write.
   const forgetUnwritten = () => writer.current.forget();
   const editor = useEditor({
-    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, changedMarker, reviewAnchorMarker, settledMarker, ProposalQuote, ProposalAdopted, suggestionExtension, askTargetExtension],
+    extensions: [...markdownExtensions({ codeBlock: LanguageCodeBlockExtension, footnote: FootnoteRefExtension, protectedBlock: ProtectedBlockExtension, image: ImageExtension.configure({ resolveSrc: (src: string) => imageUrlFor(src, { apiBase, targetId: targetIdRef.current }) }) }), imageDropExtension((e, files, pos) => addImages(e as never, files, pos)), ShieldedMarkdown, boldFix(() => proposalGate.canOpen()), changedMarker, reviewAnchorMarker, settledMarker, ProposalQuote, ProposalAdopted, suggestionExtension, askTargetExtension],
     content: '',
     onTransaction: ({ editor: e, transaction }) => {
       setSuggestions(suggestionsFor(e));

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Report
+    url: https://github.com/Fiction000/bragi/security/advisories/new
+    about: Please report security vulnerabilities privately via GitHub Security Advisories rather than opening a public issue.
+  - name: Documentation & Usage Guide
+    url: https://github.com/Fiction000/bragi#readme
+    about: Check the README for setup, configuration, CLI, and MCP documentation before opening an issue.

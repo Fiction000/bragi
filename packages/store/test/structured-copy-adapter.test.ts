@@ -88,7 +88,7 @@ test('StructuredCopyAdapter: xcstrings read -> plan -> worktree commitAndOpenPr 
     repoRoot: repoDir,
     fileRel: 'App/Localizable.xcstrings',
     locales: ['ja', 'en'],
-    github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+    github: { owner: 'example-org', repo: 'sample-app', base: 'main' },
   });
 
   assert.equal(adapter.kind, 'xcstrings');
@@ -133,7 +133,7 @@ test('StructuredCopyAdapter: xcstrings read -> plan -> worktree commitAndOpenPr 
   const ghCalls: Array<{ args: readonly string[]; input?: string }> = [];
   const execGh: ExecGh = async (args, opts) => {
     ghCalls.push({ args, input: opts.input });
-    return { code: 0, stdout: 'https://github.com/Fiction000/sample-app/pull/42\n', stderr: '' };
+    return { code: 0, stdout: 'https://github.com/example-org/sample-app/pull/42\n', stderr: '' };
   };
 
   const prRes = await adapter.commitAndOpenPr(plan, {
@@ -147,7 +147,7 @@ test('StructuredCopyAdapter: xcstrings read -> plan -> worktree commitAndOpenPr 
 
   assert.equal(prRes.action, 'created');
   assert.equal(prRes.number, 42);
-  assert.equal(prRes.url, 'https://github.com/Fiction000/sample-app/pull/42');
+  assert.equal(prRes.url, 'https://github.com/example-org/sample-app/pull/42');
   assert.equal(prRes.branch, 'bragi/copy-sample-20261212');
   assert.equal(prRes.base, 'main');
   assert.equal(prRes.content_hash, plan.after_hash);
@@ -192,7 +192,7 @@ test('StructuredCopyAdapter: json read -> plan -> worktree commitAndOpenPr E2E',
     repoRoot: repoDir,
     fileRel: 'site/copy.json',
     locales: ['ja'],
-    github: { owner: 'Fiction000', repo: 'web-site', base: 'main' },
+    github: { owner: 'example-org', repo: 'web-site', base: 'main' },
   });
 
   const { catalog, content_hash } = await adapter.read();
@@ -208,7 +208,7 @@ test('StructuredCopyAdapter: json read -> plan -> worktree commitAndOpenPr E2E',
 
   const execGh: ExecGh = async () => ({
     code: 0,
-    stdout: 'https://github.com/Fiction000/web-site/pull/7\n',
+    stdout: 'https://github.com/example-org/web-site/pull/7\n',
     stderr: '',
   });
 
@@ -240,7 +240,7 @@ test('StructuredCopyAdapter: refuses confirmed !== true and main/master branches
     kind: 'json',
     repoRoot: repoDir,
     fileRel: 'site/copy.json',
-    github: { owner: 'Fiction000', repo: 'web-site', base: 'main' },
+    github: { owner: 'example-org', repo: 'web-site', base: 'main' },
   });
 
   const { catalog, content_hash } = await adapter.read();
@@ -253,7 +253,7 @@ test('StructuredCopyAdapter: refuses confirmed !== true and main/master branches
   let ghCalled = false;
   const execGh: ExecGh = async () => {
     ghCalled = true;
-    return { code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/99\n', stderr: '' };
+    return { code: 0, stdout: 'https://github.com/example-org/web-site/pull/99\n', stderr: '' };
   };
 
   await assert.rejects(
@@ -364,7 +364,7 @@ test('StructuredCopyAdapter: retry with same branch after gh failure succeeds an
     kind: 'json',
     repoRoot: repoDir,
     fileRel: 'site/copy.json',
-    github: { owner: 'Fiction000', repo: 'web-site', base: 'main' },
+    github: { owner: 'example-org', repo: 'web-site', base: 'main' },
   });
 
   const { catalog, content_hash } = await adapter.read();
@@ -402,7 +402,7 @@ test('StructuredCopyAdapter: retry with same branch after gh failure succeeds an
       body: 'Attempt 2 without overwrite opt-in',
       confirmed: true,
       worktreeBaseDir,
-      execGh: async () => ({ code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/55\n', stderr: '' }),
+      execGh: async () => ({ code: 0, stdout: 'https://github.com/example-org/web-site/pull/55\n', stderr: '' }),
     }),
     (err: unknown) => err instanceof SourceError && err.code === 'PUSH_REJECTED',
   );
@@ -415,7 +415,7 @@ test('StructuredCopyAdapter: retry with same branch after gh failure succeeds an
     confirmed: true,
     allowOverwriteExistingBranch: true,
     worktreeBaseDir,
-    execGh: async () => ({ code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/55\n', stderr: '' }),
+    execGh: async () => ({ code: 0, stdout: 'https://github.com/example-org/web-site/pull/55\n', stderr: '' }),
   });
   assert.equal(pr.action, 'created');
   assert.equal(pr.number, 55);
@@ -443,7 +443,7 @@ test('StructuredCopyAdapter: existingPrNumber updates an existing remote PR bran
     kind: 'json',
     repoRoot: repoDir,
     fileRel: 'site/copy.json',
-    github: { owner: 'Fiction000', repo: 'web-site', base: 'main' },
+    github: { owner: 'example-org', repo: 'web-site', base: 'main' },
   });
 
   const { catalog, content_hash } = await adapter.read();
@@ -461,7 +461,7 @@ test('StructuredCopyAdapter: existingPrNumber updates an existing remote PR bran
     body: 'v1',
     confirmed: true,
     worktreeBaseDir,
-    execGh: async () => ({ code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/42\n', stderr: '' }),
+    execGh: async () => ({ code: 0, stdout: 'https://github.com/example-org/web-site/pull/42\n', stderr: '' }),
   });
   assert.equal(pr1.action, 'created');
   assert.equal(pr1.number, 42);
@@ -481,7 +481,7 @@ test('StructuredCopyAdapter: existingPrNumber updates an existing remote PR bran
     worktreeBaseDir,
     execGh: async (args) => {
       ghCalls.push(args);
-      return { code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/42\n', stderr: '' };
+      return { code: 0, stdout: 'https://github.com/example-org/web-site/pull/42\n', stderr: '' };
     },
   });
   assert.equal(pr2.action, 'updated');
@@ -517,7 +517,7 @@ test('StructuredCopyAdapter: rejects branch === baseBranch, non-bragi/ branches,
     kind: 'json',
     repoRoot: repoDir,
     fileRel: 'site/copy.json',
-    github: { owner: 'Fiction000', repo: 'web-site', base: 'develop' },
+    github: { owner: 'example-org', repo: 'web-site', base: 'develop' },
   });
 
   const { catalog, content_hash } = await adapter.read();
@@ -530,7 +530,7 @@ test('StructuredCopyAdapter: rejects branch === baseBranch, non-bragi/ branches,
   let ghCalled = false;
   const execGh: ExecGh = async () => {
     ghCalled = true;
-    return { code: 0, stdout: 'https://github.com/Fiction000/web-site/pull/99\n', stderr: '' };
+    return { code: 0, stdout: 'https://github.com/example-org/web-site/pull/99\n', stderr: '' };
   };
 
   // 1. branch === baseBranch (`develop`) must be rejected

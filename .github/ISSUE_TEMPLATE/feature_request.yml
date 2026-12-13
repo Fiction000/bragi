@@ -1,0 +1,57 @@
+name: Feature request
+description: Suggest an improvement or new capability for Bragi
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement to Bragi! Please share the workflow problem you are trying to solve.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or workflow gap
+      description: What problem are you trying to solve, or what feels difficult today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe how you would like Bragi to work.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Have you considered any workarounds or alternative designs?
+    validations:
+      required: false
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Target area
+      options:
+        - Editor UI / Local Server
+        - CLI (bragi)
+        - MCP Server
+        - Desktop App
+        - Decision Ledger / Proposals
+        - Copy Proofing
+        - Documentation
+        - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Mockups, examples, or references that help explain the request.
+    validations:
+      required: false

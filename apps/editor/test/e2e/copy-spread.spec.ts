@@ -260,7 +260,7 @@ async function startSpreadFixture(
   const ghCalls: { args: string[]; input?: string }[] = [];
   const execGh = async (args: string[], opts?: { input?: string }) => {
     ghCalls.push({ args, input: opts?.input });
-    return { code: 0, stdout: 'https://github.com/Fiction000/sample-app/pull/303\n', stderr: '' };
+    return { code: 0, stdout: 'https://github.com/example-org/sample-app/pull/303\n', stderr: '' };
   };
 
   const server = await createEditorServer({
@@ -282,7 +282,7 @@ async function startSpreadFixture(
       files: ['App/Localizable.xcstrings'],
       screenshots: 'docs/copy-shots',
       locales: ['ja', 'en'],
-      github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+      github: { owner: 'example-org', repo: 'sample-app', base: 'main' },
     }],
     copyWorktreeBaseDir: worktreeBaseDir,
     copyExecGh: execGh,

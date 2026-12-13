@@ -157,7 +157,7 @@ async function startCopyFixture(browser: Browser, { withCatalog = true } = {}): 
   await mkdir(shotsDir, { recursive: true });
   await mkdir(path.join(repoDir, 'App'), { recursive: true });
   const baseXcstrings = JSON.parse(await readFile(FIXTURE_XCSTRINGS, 'utf8'));
-  // Add a primary-locale plural-only entry (ja.plural.other without ja.unit, matching kotori's "%lld books")
+  // Add a primary-locale plural-only entry (ja.plural.other without ja.unit, e.g. "%lld books")
   baseXcstrings.strings['%lld books'] = {
     localizations: {
       en: {
@@ -195,7 +195,7 @@ async function startCopyFixture(browser: Browser, { withCatalog = true } = {}): 
   const ghCalls: { args: string[]; input?: string }[] = [];
   const execGh = async (args: string[], opts?: { input?: string }) => {
     ghCalls.push({ args, input: opts?.input });
-    return { code: 0, stdout: 'https://github.com/Fiction000/sample-app/pull/202\n', stderr: '' };
+    return { code: 0, stdout: 'https://github.com/example-org/sample-app/pull/202\n', stderr: '' };
   };
 
   const mcpToken = randomBytes(24).toString('base64url');
@@ -208,7 +208,7 @@ async function startCopyFixture(browser: Browser, { withCatalog = true } = {}): 
         files: ['App/Localizable.xcstrings'],
         screenshots: 'docs/copy-shots',
         locales: ['ja', 'en'],
-        github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+        github: { owner: 'example-org', repo: 'sample-app', base: 'main' },
       }]
     : [];
 

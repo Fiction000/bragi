@@ -130,7 +130,7 @@ async function setupCopyEnv(t, { mode = 'cms', publicHost = null, desktopToken =
   const ghCalls = [];
   const execGh = async (args, opts) => {
     ghCalls.push({ args, input: opts?.input });
-    return { code: 0, stdout: 'https://github.com/Fiction000/sample-app/pull/101\n', stderr: '' };
+    return { code: 0, stdout: 'https://github.com/example-org/sample-app/pull/101\n', stderr: '' };
   };
 
   const sentWebhooks = [];
@@ -149,7 +149,7 @@ async function setupCopyEnv(t, { mode = 'cms', publicHost = null, desktopToken =
       files: ['App/Localizable.xcstrings'],
       screenshots: 'docs/copy-shots',
       locales: ['ja', 'en'],
-      github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+      github: { owner: 'example-org', repo: 'sample-app', base: 'main' },
     },
   ];
 
@@ -401,7 +401,7 @@ test('copy-api: edit autosave, CAS 409, undo DELETE, meta PUT, blocking 422, con
   );
   assert.equal(prSubmit.status, 200, prSubmit.text);
   assert.equal(prSubmit.json.change_set.status, 'written_back');
-  assert.equal(prSubmit.json.pr.url, 'https://github.com/Fiction000/sample-app/pull/101');
+  assert.equal(prSubmit.json.pr.url, 'https://github.com/example-org/sample-app/pull/101');
   assert.equal(env.ghCalls.length, 1);
   // Checkout file untouched
   assert.deepEqual(await readFile(path.join(env.repoDir, 'App', 'Localizable.xcstrings')), diskBefore);
@@ -1079,12 +1079,12 @@ test('copy-api: PR #144 Round 2 blockers (concurrent submit lock 409, branch ===
         repo: repoDir,
         files: ['App/Localizable.xcstrings'],
         locales: ['ja', 'en'],
-        github: { owner: 'Fiction000', repo: 'sample-app', base: 'develop' },
+        github: { owner: 'example-org', repo: 'sample-app', base: 'develop' },
       },
     ],
     copyWorktreeBaseDir: worktreeBaseDir,
     copyExecGit,
-    copyExecGh: async () => ({ code: 0, stdout: 'https://github.com/Fiction000/sample-app/pull/202\n', stderr: '' }),
+    copyExecGh: async () => ({ code: 0, stdout: 'https://github.com/example-org/sample-app/pull/202\n', stderr: '' }),
     mcpToken,
   });
   t.after(async () => {
@@ -1271,14 +1271,14 @@ test('copy-api: PR #144 Round 3 lock-boundary regressions (in-flight PUT body du
         repo: repoDir,
         files: ['App/Localizable.xcstrings'],
         locales: ['ja', 'en'],
-        github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+        github: { owner: 'example-org', repo: 'sample-app', base: 'main' },
       },
     ],
     copyWorktreeBaseDir: worktreeBaseDir,
     copyExecGit,
     copyExecGh: async () => {
       ghCallCount++;
-      return { code: 0, stdout: 'https://github.com/Fiction000/sample-app/pull/303\n', stderr: '' };
+      return { code: 0, stdout: 'https://github.com/example-org/sample-app/pull/303\n', stderr: '' };
     },
   });
   t.after(async () => {
@@ -1476,7 +1476,7 @@ test('copy-api: PR submit catch preserves original error even if failed transiti
         repo: repoDir,
         files: ['App/Localizable.xcstrings'],
         locales: ['ja', 'en'],
-        github: { owner: 'Fiction000', repo: 'sample-app', base: 'main' },
+        github: { owner: 'example-org', repo: 'sample-app', base: 'main' },
       },
     ],
     copyWorktreeBaseDir: worktreeBaseDir,

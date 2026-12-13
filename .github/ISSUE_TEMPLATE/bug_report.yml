@@ -1,0 +1,97 @@
+name: Bug report
+description: Report a bug in Bragi (CLI, MCP server, local editor, or desktop app)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please fill in the details below so we can reproduce and fix it quickly.
+        If this is a security vulnerability, please use [GitHub Security Advisories](https://github.com/Fiction000/bragi/security/advisories/new) instead of a public issue.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps to reproduce the issue.
+      placeholder: |
+        1. Run `...`
+        2. Open `...`
+        3. Observe `...`
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Editor UI / Local Server (@wle/editor)
+        - CLI (bragi / @wle/core)
+        - MCP Server (@wle/mcp)
+        - Desktop App (apps/desktop)
+        - Store / Sync Engine (@wle/store)
+        - Copy Proofing
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS
+        - Linux
+        - Windows
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Bragi version and Node.js version
+      description: Output of `git rev-parse --short HEAD` (or release tag) and `node -v`.
+      placeholder: "e.g. v0.1.0-beta.2 / Node v22.18.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor_output
+    attributes:
+      label: "`bragi doctor` output"
+      description: |
+        Run `node packages/core/src/bragi.ts doctor` (or `npx bragi doctor`) and paste the output below.
+        `bragi doctor` is read-only and never prints secrets, though you may redact personal folder names if you prefer.
+      placeholder: |
+        [PASS] config       Loaded config (bragi.config.json)
+        [PASS] folders      drafts, ledger, and proposals folders are ready
+        ...
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context or logs
+      description: Screenshots, error messages, or relevant config snippets (redact any personal paths or credentials).
+    validations:
+      required: false

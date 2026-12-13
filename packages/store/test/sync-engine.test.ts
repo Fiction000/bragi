@@ -172,8 +172,9 @@ test('ADR-003: doc_id follows a moved file by content hash, an edited move by in
     await writeFile(v('Notes/g2.md'), '---\nguid: G-1\n---\n# G edited\n');
     await rm(v('Notes/g.md'));
     // An unrelated file appears as another goes: a new document, the old one deleted.
-    await rm(v('Notes/x.md'));
+    // Create y.md before unlinking x.md so Linux tmpfs/ext4 cannot recycle x.md's inode for y.md.
     await writeFile(v('Notes/y.md'), '# Y\n');
+    await rm(v('Notes/x.md'));
     await e.reconcile();
     assert.equal(idOf(w.store, 'Notes/moved/a2.md'), a);
     assert.equal(idOf(w.store, 'Notes/b2.md'), b);

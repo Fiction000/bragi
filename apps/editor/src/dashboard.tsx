@@ -10,6 +10,7 @@ import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { GitBadge, type GitState } from './workspaces';
 import { EMPTY_QUERY, MAX_ROWS, PAGE, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, queueCounts, queueOf, relativeTime, sortDrafts, type ListQuery, type SortKey } from './drafts-view';
+import { groupDraftsByCategory, readStoredListOrder, resolveListOrder, writeStoredListOrder, type ListOrder } from './draft-sections';
 import { QUEUES, viewCount, viewLabel, type DraftsSummary, type ListView, type QueueId } from './routes';
 import { CreateDraftDialog, RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
 import ConfirmDialog from './confirm-dialog';
@@ -34,8 +35,7 @@ const WATCH_MS = 1000;
 const GITHUB_WAIT_MS = 1500;
 const HINT_KEY = 'bragi.hint.review.dismissed';
 const hintDismissed = () => { try { return localStorage.getItem(HINT_KEY) === '1'; } catch { return false; } };
-const SORT_KEY = 'bragi.drafts.sort';
-const savedSort = (): SortKey => { try { return localStorage.getItem(SORT_KEY) === 'name' ? 'name' : 'updated'; } catch { return 'updated'; } };
+const safeLocalStorage = (): Storage | null => (typeof localStorage !== 'undefined' ? localStorage : null);
 // Below this many drafts the whole list fits in a glance, and search, folders and sort would only be furniture.
 const TOOLBAR_MIN = 8;
 // The server's stage names and the default author come in Japanese; they read in the writer's language unless the settings changed them.
@@ -101,7 +101,9 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const [attempt, setAttempt] = useState(0);
   const [hint, setHint] = useState(!hintDismissed());
   // The folder and the order are one choice for the whole list; the search words belong to each view.
-  const [query, setQuery] = useState<Omit<ListQuery, 'text'>>(() => ({ ...EMPTY_QUERY, sort: savedSort() }));
+  const [query, setQuery] = useState<Omit<ListQuery, 'text'>>(() => ({ ...EMPTY_QUERY }));
+  const [storedOrder, setStoredOrder] = useState<ListOrder | null>(() => readStoredListOrder(safeLocalStorage()));
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [texts, setTexts] = useState<Partial<Record<ListView, string>>>({});
   // How many rows each section of each view shows; a new search or folder starts that view from its first page again.
   const [limits, setLimits] = useState<Record<string, number>>({});
@@ -114,7 +116,17 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
     setQuery(q => ({ ...q, ...rest }));
     if (words !== undefined) setLimits(l => Object.fromEntries(Object.entries(l).filter(([k]) => !k.startsWith(`${shownView}:`))));
     if (patch.folder !== undefined) setLimits({});
-    if (patch.sort) try { localStorage.setItem(SORT_KEY, patch.sort); } catch { /* the order resets next time */ }
+  };
+  const chooseOrder = (next: ListOrder) => {
+    setStoredOrder(next);
+    writeStoredListOrder(safeLocalStorage(), next);
+  };
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
   };
   // `/` finds, as in most lists; it never steals a key from a field the writer is typing in, nor reaches under a dialog.
   // From a view with no search (the candidates, Settings) it opens the All view and finds there; the ledger is never left for it.
@@ -269,14 +281,19 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   // The tools follow the drafts the view draws from: what was put away has its own search once there are enough of them.
   const pool = shownView === 'archived' ? scan.drafts.filter(d => d.archived) : shown;
   const tools = pool.length >= TOOLBAR_MIN;
+  const canGroup = !scan.plain;
+  const showOrder = tools || (canGroup && pool.length >= 2);
+  const order: ListOrder = showOrder ? resolveListOrder(storedOrder, Boolean(scan.plain)) : (canGroup ? 'category' : 'updated');
+  const grouped = canGroup && order === 'category';
+  const flatSort: SortKey = order === 'name' ? 'name' : 'updated';
   const folders = folderCounts(pool);
   // The sidebar is the one switch between states now, so the list itself narrows only by words and folder.
-  const q: ListQuery = effectiveQuery({ ...query, text }, { toolbar: tools, folders, pills: false });
+  const q: ListQuery = effectiveQuery({ ...query, text, sort: flatSort }, { toolbar: tools, folders, pills: false });
   const narrowed = isNarrowed(q);
   const inQueue = (id: QueueId) => {
     const inBody = scan.plain && bodyHits && bodyHits.words === q.text.trim() ? bodyHits.slugs : null;
-    const items = sortDrafts(scan.drafts.filter(d => queueOf(d) === id && (matches(d, q) || (inBody?.has(d.slug) && matches(d, { ...q, text: '' })))), q.sort);
-    return id === 'agents' ? items.sort((a, b) => AGENT_ORDER[a.waitingOn] - AGENT_ORDER[b.waitingOn]) : items;
+    const items = sortDrafts(scan.drafts.filter(d => queueOf(d) === id && (matches(d, q) || (inBody?.has(d.slug) && matches(d, { ...q, text: '' })))), flatSort);
+    return id === 'agents' && !grouped ? items.sort((a, b) => AGENT_ORDER[a.waitingOn] - AGENT_ORDER[b.waitingOn]) : items;
   };
   const sections = QUEUES[shownView].map(id => ({ id, items: inQueue(id) }));
   const found = sections.reduce((n, s) => n + s.items.length, 0);
@@ -294,8 +311,12 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   const orientRun = orient ? openRun(orient) : undefined;
   const open = (href: string) => (e: MouseEvent) => { if (onOpen && !newTab(e)) { e.preventDefault(); onOpen(href); } };
   const now = new Date();
-  // A one-queue view has no section headings under its h1, so its rows are h2; under a section heading they are h3.
-  const Title = sections.length === 1 ? 'h2' : 'h3';
+  // Keep headings strictly sequential with no skipped levels:
+  // single-queue flat: h1 -> h2; single-queue grouped: h1 -> h2 (category) -> h3;
+  // all-queues flat: h1 -> h2 (queue) -> h3; all-queues grouped: h1 -> h2 (queue) -> h3 (category) -> h4.
+  const single = sections.length === 1;
+  const GroupHeading = single ? 'h2' : 'h3';
+  const Title = single ? (grouped ? 'h3' : 'h2') : (grouped ? 'h4' : 'h3');
   const row = (d: Draft) => {
     const run = openRun(d);
     const href = run ? `/r/${run.key}/` : undefined;
@@ -364,20 +385,47 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
   };
   const sectionId = (id: QueueId) => SECTION[id][scan.plain ? 'plain' : 'cms'];
   const sectionLabel = (id: QueueId) => viewLabel(id === 'author' ? 'mine' : id === 'agents' ? 'agents' : id === 'rest' ? (scan.plain ? 'finished' : 'others') : id, { plain: Boolean(scan.plain), author });
+  const renderQueueBody = (id: QueueId, items: Draft[]) => {
+    if (!grouped) return page(id, items, true);
+    const groups = groupDraftsByCategory(items);
+    return groups.map((group, index) => {
+      const collapseKey = `${shownView}:${id}:${group.key}`;
+      const collapsed = collapsedGroups.has(collapseKey);
+      const panelId = `q-panel-${shownView}-${id}-${index}`;
+      return <div className={`q-group${collapsed ? ' is-collapsed' : ''}`} data-category={group.key} key={group.key}>
+        <GroupHeading className="q-group-head">
+          <button
+            type="button"
+            className="q-group-toggle"
+            aria-expanded={!collapsed}
+            aria-controls={panelId}
+            onClick={() => toggleGroup(collapseKey)}
+          >
+            <svg className="q-group-chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+              <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span className="q-group-name">{group.label}</span>
+            <span className="q-group-count figures">{group.items.length}</span>
+          </button>
+        </GroupHeading>
+        {!collapsed && <div id={panelId} className="q-group-body">{page(`${id}:${group.key}`, group.items, true)}</div>}
+      </div>;
+    });
+  };
   // A view of one queue is that queue: its heading is the page's. The All view keeps the queue order under small headings.
-  const single = sections.length === 1;
   const queue = ({ id, items }: { id: QueueId; items: Draft[] }) => single
     ? <section className={`q-section q-${sectionId(id)}`} aria-labelledby="dash-view-title" data-section={sectionId(id)} key={id}>
-      {items.length ? page(id, items, true) : <p className="q-empty">{t('dash.sectionEmpty')}</p>}
+      {items.length ? renderQueueBody(id, items) : <p className="q-empty">{t('dash.sectionEmpty')}</p>}
     </section>
     : items.length > 0 && <section className={`q-section q-${sectionId(id)}`} aria-labelledby={`q-${id}`} data-section={sectionId(id)} key={id}>
       <h2 id={`q-${id}`}>{sectionLabel(id)}<span className="q-count figures">{items.length}</span></h2>
-      {page(id, items, true)}
+      {renderQueueBody(id, items)}
     </section>;
   const clear = () => { narrow({ text: '', folder: null }); findRef.current?.focus(); };
-  // Shown exactly when `q` can narrow anything, so a filter that is on always has its control and its reset on screen.
-  const toolbar: ReactNode = tools && <div className="dash-tools" role="search">
-    <label className="dash-find">
+  const orderChoices: readonly ListOrder[] = canGroup ? ['category', 'updated', 'name'] : ['updated', 'name'];
+  // Shown exactly when `q` can narrow anything, or when CMS grouping can be switched on/off.
+  const toolbar: ReactNode = (tools || showOrder) && <div className="dash-tools" role={tools ? 'search' : undefined}>
+    {tools && <label className="dash-find">
       <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
       <span className="sr-only">{t('dash.find.label')}</span>
       <input ref={findRef} type="search" value={text} placeholder={t('dash.find.placeholder')} aria-keyshortcuts="/" autoComplete="off" spellCheck={false}
@@ -385,17 +433,17 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
         onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); if (text) narrow({ text: '' }); else e.currentTarget.blur(); } }} />
       {text ? <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { narrow({ text: '' }); findRef.current?.focus(); }}><CloseIcon /></button>
         : <kbd className="dash-find-key" aria-hidden="true">/</kbd>}
-    </label>
-    {folders.length >= 2 && <label className="dash-folder">
+    </label>}
+    {tools && folders.length >= 2 && <label className="dash-folder">
       <span className="sr-only">{t('dash.find.folder')}</span>
       <select value={q.folder === null ? '*' : `f:${q.folder}`} onChange={e => narrow({ folder: e.target.value === '*' ? null : e.target.value.slice(2) })}>
         <option value="*">{t('dash.find.allFolders', { n: pool.length })}</option>
         {folders.map(f => <option key={f.folder} value={`f:${f.folder}`}>{t('dash.find.folderOption', { folder: folderLabel(f.folder), n: f.n })}</option>)}
       </select>
     </label>}
-    <div className="dash-seg dash-sort" role="group" aria-label={t('dash.find.sort')} data-on={query.sort}>
-      {(['updated', 'name'] as const).map(k => <button type="button" key={k} aria-pressed={query.sort === k} onClick={() => narrow({ sort: k })}>{t(`dash.sort.${k}`)}</button>)}
-    </div>
+    {showOrder && <div className={`dash-seg dash-sort${canGroup ? ' is-three' : ''}`} role="group" aria-label={t('dash.find.sort')} data-on={order}>
+      {orderChoices.map(k => <button type="button" key={k} aria-pressed={order === k} onClick={() => chooseOrder(k)}>{t(`dash.sort.${k}`)}</button>)}
+    </div>}
   </div>;
   const createFolders = scan.scope?.folders && scan.scope.folders.length > 0
     ? scan.scope.folders

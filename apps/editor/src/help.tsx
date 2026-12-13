@@ -101,4 +101,4 @@ export function useHelp() {
 }
 
 /** The quiet question-mark the sidebar foot and other frames use to open help. */
-export const HelpIcon = () => <svg className="help-icon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.25" /><path d="M6.5 6.4a1.65 1.65 0 1 1 2.4 1.45c-.55.28-.9.62-.9 1.15v.25" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" /><circle cx="8" cy="11.2" r=".7" fill="currentColor" /></svg>;
+export const HelpIcon = () => <svg className="help-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.25" /><path d="M6.5 6.4a1.65 1.65 0 1 1 2.4 1.45c-.55.28-.9.62-.9 1.15v.25" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" /><circle cx="8" cy="11.2" r=".7" fill="currentColor" /></svg>;

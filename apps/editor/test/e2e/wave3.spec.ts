@@ -241,9 +241,11 @@ test.describe('the list', () => {
     await expect(page.locator('.q-row').first()).toBeVisible();
     await page.getByRole('button', { name: 'メニューを開く' }).click();
     const drawer = page.getByRole('dialog', { name: /メニュー|ナビゲーション|サイドバー/ });
-    const reload = page.locator('.drawer-foot').getByRole('button', { name: /読み込み直す/ });
+    const reload = page.locator('.drawer-foot button.shell-synced');
     await expect(reload).toBeVisible();
-    await expect(reload).toContainText('に読み込み');
+    await expect(reload).toHaveText('');
+    await expect(reload).toHaveAccessibleName(/最終読み込み: \d{2}:\d{2}（再読み込み）/);
+    await expect(reload).toHaveAttribute('title', /最終読み込み: \d{2}:\d{2}（再読み込み）/);
     const box = await rect(reload);
     expect(box.height).toBeGreaterThanOrEqual(44);
     let reads = 0;
@@ -252,8 +254,10 @@ test.describe('the list', () => {
     const read = page.waitForResponse(r => new URL(r.url()).pathname === '/api/dashboard');
     await reload.dblclick();
     await expect(reload).toHaveAttribute('aria-busy', 'true');
+    await expect(reload).toHaveAccessibleName('更新中…');
     await read;
     await expect(reload).toHaveAttribute('aria-busy', 'false', { timeout: 5000 });
+    await expect(reload).toHaveAccessibleName(/最終読み込み: \d{2}:\d{2}（再読み込み）/);
     expect(reads).toBe(1);
     await expect(drawer).toBeVisible();
     await page.unroute('**/api/dashboard');

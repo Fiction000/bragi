@@ -126,6 +126,7 @@ const en: Record<keyof typeof ja, Message> = {
   "settings.where.split": "{active} published or in draft, {archived} put away",
   "dash.skipped.why": "Articles are read one folder each. A file on its own, outside a folder, is not listed.",
   "dash.reload": "Reload",
+  "dash.reloadTip": "Last loaded: {time} (Reload)",
   "dash.reloading": "Reloading…",
   "rail.collapse": "Fold away the decisions in effect",
   "rail.expand": "Show the decisions in effect ({n})",

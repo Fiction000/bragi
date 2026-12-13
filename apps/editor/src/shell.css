@@ -129,19 +129,21 @@ a.masthead-brand:focus-visible {
   outline-offset: var(--focus-offset);
 }
 
+/* Quiet 14px icon-only reload button beside the wordmark; timestamp lives in its tooltip and aria-label. */
 .shell-synced {
   color: var(--ink-muted);
   font: 11.5px/1 var(--font-sans);
   white-space: nowrap;
 }
 
-/* The read time is also the way to read again: a quiet button beside the wordmark, busy while it reads. */
 .shell-synced.is-button {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
   min-height: 26px;
-  padding: 0 6px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
@@ -151,7 +153,12 @@ a.masthead-brand:focus-visible {
 
 .shell-synced.is-button:hover {
   color: var(--ink-strong);
-  background: var(--paper);
+  background: var(--side-hover);
+}
+
+.shell-synced.is-button:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
 }
 
 .shell-synced.is-button:focus-visible {
@@ -190,13 +197,18 @@ a.masthead-brand:focus-visible {
   display: flex;
   flex-direction: column;
   height: 100dvh;
-  padding: 14px 10px 12px;
+  padding: 12px 10px 10px;
   gap: 2px;
   overflow-y: auto;
   background: var(--sunken);
   border-right: 0;
-  font: 13.5px/1.4 var(--font-sans);
+  font: 13px/1.35 var(--font-sans);
   color: var(--ink);
+}
+
+.side :is(a, button):focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
 }
 
 .side ul {
@@ -210,7 +222,7 @@ a.masthead-brand:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: 2px 8px 12px;
+  padding: 2px 4px 10px 8px;
 }
 
 .side-brand .brand-wordmark {
@@ -222,12 +234,12 @@ a.masthead-brand:focus-visible {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 30px;
-  margin: 0 0 12px;
+  height: 28px;
+  margin: 0 0 8px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--paper);
+  background: transparent;
   color: var(--ink-muted);
   font: 13px/1 var(--font-sans);
   text-align: left;
@@ -237,12 +249,12 @@ a.masthead-brand:focus-visible {
 
 .side-search:hover {
   color: var(--ink-strong);
-  background: var(--surface);
+  background: var(--side-hover);
 }
 
 .side-search:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 .side-search-icon {
@@ -263,11 +275,9 @@ a.masthead-brand:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 22px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 3px;
-  background: var(--sunken);
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
   color: var(--ink-muted);
   font: 11px/1 var(--font-mono);
 }
@@ -347,11 +357,11 @@ a.masthead-brand:focus-visible {
 .side-primary {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .side-library {
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .side-library-toggle {
@@ -360,21 +370,22 @@ a.masthead-brand:focus-visible {
   gap: 6px;
   width: 100%;
   height: 28px;
+  min-height: 28px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--ink-muted);
-  font: 500 11.5px/1 var(--font-sans);
-  letter-spacing: 0.04em;
+  font: 500 12.5px/1 var(--font-sans);
+  letter-spacing: 0.01em;
   text-align: left;
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
 .side-library-toggle:hover {
-  color: var(--ink);
-  background: var(--accent-wash);
+  color: var(--ink-strong);
+  background: var(--side-hover);
 }
 
 .side-library-toggle:focus-visible {
@@ -395,44 +406,60 @@ a.masthead-brand:focus-visible {
 .side-library-panel {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   padding-top: 2px;
+}
+
+.side-library-panel ul,
+.side-foot ul {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .side-sub {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .side-subhead {
   padding: 6px 8px 2px;
   color: var(--ink-muted);
-  font: 500 11px/1.2 var(--font-sans);
-  letter-spacing: 0.04em;
+  font: 500 11.5px/1.2 var(--font-sans);
+  letter-spacing: 0.02em;
 }
 
 .side-item {
   display: flex;
   align-items: center;
-  gap: 9px;
-  min-height: 30px;
-  margin: 1px 0;
+  gap: 8px;
+  height: 28px;
+  min-height: 28px;
+  margin: 0;
   padding: 0 8px;
+  border: 0;
   border-radius: var(--radius-md);
   color: var(--ink);
+  font-size: 13px;
+  line-height: 1.3;
   text-decoration: none;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .side-item:hover {
-  background: var(--accent-wash);
+  background: var(--side-hover);
+  color: var(--ink-strong);
 }
 
 .side-item[aria-current="page"] {
-  background: var(--selection);
+  background: var(--side-active);
   color: var(--ink-strong);
   font-weight: 500;
+}
+
+.side-item[aria-current="page"]:hover {
+  background: var(--side-active);
 }
 
 .side-item:focus-visible {
@@ -451,7 +478,7 @@ a.masthead-brand:focus-visible {
 .side-count {
   flex: none;
   color: var(--ink-muted);
-  font: 12px/1 var(--font-sans);
+  font: 11.5px/1 var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -462,7 +489,7 @@ a.masthead-brand:focus-visible {
 .side-badge {
   flex: none;
   color: var(--accent-text);
-  font: 500 12px/1 var(--font-sans);
+  font: 500 11.5px/1 var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -501,7 +528,7 @@ a.masthead-brand:focus-visible {
 }
 
 .side-item.side-help:hover {
-  background: var(--accent-wash);
+  background: var(--side-hover);
 }
 
 .side-help .help-icon {
@@ -512,10 +539,9 @@ a.masthead-brand:focus-visible {
   flex: none;
   display: inline-grid;
   place-items: center;
-  min-width: 18px;
-  height: 18px;
-  border-radius: 3px;
-  background: var(--paper);
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
   color: var(--ink-muted);
   font: 11px/1 var(--font-mono);
 }
@@ -696,14 +722,14 @@ a.masthead-brand:focus-visible {
   }
 
   .drawer-foot .shell-synced.is-button {
-    width: 100%;
+    width: 44px;
+    height: 44px;
     min-height: 44px;
-    gap: var(--space-2);
   }
 
   .drawer-foot .shell-synced.is-button:hover {
-    background: var(--paper);
-    color: var(--ink);
+    background: var(--side-hover);
+    color: var(--ink-strong);
   }
 
   .drawer-foot .shell-synced.is-button:focus-visible {
@@ -726,6 +752,7 @@ a.masthead-brand:focus-visible {
   .side.is-drawer .side-search,
   .side.is-drawer .side-library-toggle,
   .side.is-drawer .ws-toggle {
+    height: auto;
     min-height: 44px;
   }
 

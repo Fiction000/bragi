@@ -16,6 +16,7 @@ import { ConflictPanel } from './conflict-panel';
 import { useFocusTrap } from './focus-trap';
 import type { ConflictResolution, ConflictView } from './conflict-resolve.mjs';
 import CopyConfirm from './copy-confirm';
+import { loadCopyDemo } from './copy-demo';
 import CopySpreadView from './copy-spread';
 import { EditableCopyLine, renderStaticWithPlaceholders, type DraftEdit } from './copy-line';
 import { extractShotAnchor } from './copy-anchor';
@@ -271,18 +272,18 @@ function ShotLightbox({
 const plainClick = (e: ReactMouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
 export default function CopyProof({
+  demo = false,
   catalogId,
   screen,
   onNavigate,
   onBack,
   onChanged,
 }: {
-  catalogId: string | null;
   screen: string | null;
   onNavigate: (hash: string) => void;
   onBack: () => void;
   onChanged?: () => void;
-}) {
+} & ({ demo: true; catalogId: null } | { demo?: false; catalogId: string | null })) {
   const [catalog, setCatalog] = useState<CopyCatalog | null>(null);
   const [metaRows, setMetaRows] = useState<CopyEntryMetaRow[]>([]);
   const [shots, setShots] = useState<CopyShotRow[]>([]);
@@ -912,13 +913,21 @@ export default function CopyProof({
     setPlan(null);
     setConflicts([]);
     setConfirmError(null);
+    if (demo) {
+      const sample = loadCopyDemo();
+      setCatalog(sample.catalog);
+      setMetaRows(sample.meta);
+      setShots(sample.shots);
+      setLoading(false);
+      return;
+    }
     if (!catalogId) {
       setCatalog(null);
       setLoading(false);
       return;
     }
     void loadCatalog(catalogId);
-  }, [catalogId, loadCatalog]);
+  }, [catalogId, demo, loadCatalog]);
 
   useEffect(() => {
     document.title = t('app.pageTitle', { name: catalog?.label ?? t('side.group.copy') });
@@ -955,7 +964,7 @@ export default function CopyProof({
       return false;
     });
   }, [activeBucket, isUnscreenedView]);
-  const useSpread = !forceProof && hasSpreadAnchors;
+  const useSpread = (demo || !forceProof) && hasSpreadAnchors;
   const primaryLocale = catalog ? primaryLocaleOf(catalog) : 'ja';
   const secondaryLocale = catalog ? secondaryLocaleOf(catalog) : null;
 
@@ -1002,7 +1011,7 @@ export default function CopyProof({
 
   const handleEditChange = useCallback((entry: CopyEntry, locale: string, form: string, nextValue: string) => {
     const cid = catalogIdRef.current;
-    if (!catalog || !cid) return;
+    if (!catalog || (!cid && !demo)) return;
     const key = makeChangeKey(entry.id, locale, form);
     const rawBefore = readEntryValue(entry, locale, form);
     const baselineShown = readDisplayBaseline(entry, locale, form);
@@ -1037,17 +1046,18 @@ export default function CopyProof({
 
     setDrafts(prev => {
       const next = new Map(prev);
-      next.set(key, { entry_id: entry.id, locale, form, before: beforeToSend, after: nextValue, check, saving: true, saveError: false });
+      next.set(key, { entry_id: entry.id, locale, form, before: beforeToSend, after: nextValue, check, saving: Boolean(cid), saveError: false });
       return next;
     });
 
+    if (!cid) return;
     pendingPayloadRef.current.set(key, { catalogId: cid, entry, locale, form, before: beforeToSend, after: nextValue });
     const timer = setTimeout(() => {
       timersRef.current.delete(key);
       void saveEditNow(entry, locale, form, beforeToSend, nextValue, cid);
     }, 300);
     timersRef.current.set(key, timer);
-  }, [catalog, deleteEditNow, saveEditNow]);
+  }, [catalog, deleteEditNow, demo, saveEditNow]);
 
   const handleEditCommit = useCallback((entry: CopyEntry, locale: string, form: string) => {
     const key = makeChangeKey(entry.id, locale, form);
@@ -1393,7 +1403,7 @@ export default function CopyProof({
     </ul>
   );
 
-  if (!catalogId || (!loading && !catalog)) {
+  if ((!demo && !catalogId) || (!loading && !catalog)) {
     return (
       <div className="cp-root">
         <header className="cp-mast">
@@ -1464,6 +1474,7 @@ export default function CopyProof({
     >
       {!loading && catalog && useSpread ? (
         <CopySpreadView
+          demo={demo}
           catalog={catalog}
           activeBucket={activeBucket}
           primaryLocale={primaryLocale}
@@ -1482,8 +1493,15 @@ export default function CopyProof({
           onOpenSearch={() => setSearchOpen(true)}
           onEditChange={handleEditChange}
           onEditCommit={handleEditCommit}
-          onEditCancel={handleEditCancel}
-          onDeleteEdit={(entryId, locale, form) => void deleteEditNow(entryId, locale, form)}
+          onEditCancel={demo ? handleEditChange : handleEditCancel}
+          onDeleteEdit={(entryId, locale, form) => {
+            if (!demo) return void deleteEditNow(entryId, locale, form);
+            setDrafts(prev => {
+              const next = new Map(prev);
+              next.delete(makeChangeKey(entryId, locale, form));
+              return next;
+            });
+          }}
           focusRequestTick={spreadFocusTick}
           bannerNode={bannerNode}
         />

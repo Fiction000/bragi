@@ -296,6 +296,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
           <span className="setup-sample-go" aria-hidden="true">→</span>
         </button>
         {!relocate && <div className="hub-actions hub-links">
+          {!rescope && <a className="hub-link" href="#/copy-demo">{t('copy.demo.open')} →</a>}
           <a className="hub-link" href="#/setup">{t('hub.title')} →</a>
           {!facts.missingFolder && <button type="button" className="setup-link" disabled={busy} onClick={tryLesson}>{t('hub.quick')}</button>}
         </div>}

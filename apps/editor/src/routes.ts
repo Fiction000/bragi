@@ -48,7 +48,7 @@ const PLAIN_ONLY: readonly View[] = ['finished'];
 export const hashOf = (view: View) => HASH[view];
 export const isListView = (view: View): view is ListView => view in QUEUES;
 export function viewOf(hash: string, plain: boolean): View {
-  if (parseCopyHash(hash)) return 'copy';
+  if (hash === '#/copy-demo' || parseCopyHash(hash)) return 'copy';
   const view = BY_HASH.get(hash) ?? 'mine';
   return (plain ? CMS_ONLY : PLAIN_ONLY).includes(view) ? 'mine' : view;
 }

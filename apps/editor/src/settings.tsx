@@ -17,7 +17,7 @@ import type { Scope } from './setup';
 import { useSlidingIndicator } from './view-transition';
 import { roving } from './roving';
 import { GitBadge, useWorkspaces, WorkspaceRows, type GitState } from './workspaces';
-import { initialAgent, probeFailureText, SettingsAgentPicker, type AgentOption } from './agent-picker';
+import { probeFailureText, SettingsAgentPicker, type AgentOption } from './agent-picker';
 import type { AgentFailure } from './agent-error';
 import { HttpMcpSection, WebhooksSection } from './webhooks-settings';
 
@@ -94,8 +94,8 @@ function AgentRow() {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const [attempt, setAttempt] = useState(0);
-  // The card of the agent in use, even one no longer found here (it is drawn off); with none in use, the first one usable.
-  const take = useCallback((b: AgentAnswer) => { setAgent(b); setChoice(b.agent.mode ?? initialAgent(b.agents, null, null)); }, []);
+  // The card of the agent in use, or null when none is configured yet so either card can be picked cleanly.
+  const take = useCallback((b: AgentAnswer) => { setAgent(b); setChoice(b.agent.mode); }, []);
   useEffect(() => {
     let live = true;
     getJson<AgentAnswer>('/api/settings', b => typeof b.agent === 'object' && Array.isArray(b.agents)).then(b => { if (live) { take(b); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); });

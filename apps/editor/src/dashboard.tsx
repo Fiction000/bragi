@@ -546,7 +546,13 @@ export default function Dashboard({ view, editor = false, onOpen, onSummary, onF
       </div>
       <button type="button" className="dash-orient-close" aria-label={t('dash.hint.dismiss')} onClick={() => { try { localStorage.setItem(HINT_KEY, '1'); } catch { /* it comes back next time, which is harmless */ } setHint(false); }}><CloseIcon /></button>
     </section>}
-    {scan.drafts.length === 0 ? <p className="dash-empty">{t('dash.emptyRoot', { root: scan.plain ? scan.scope?.root ?? '' : scan.root })}</p>
+    {scan.drafts.length === 0 ? <div className="dash-empty">
+      <p>{t('dash.emptyRoot', { root: scan.plain ? scan.scope?.root ?? '' : scan.root })}</p>
+      {!scan.plain && <div className="dash-empty-hints">
+        <p>{t('dash.emptyHintSubmit', { cmd: 'bragi submit <file.md>' })}</p>
+        <p>{t('dash.emptyHintMore', { connect: 'bragi connect', desktop: 'node apps/editor/server.mjs --desktop' })}</p>
+      </div>}
+    </div>
       : narrowed && found === 0 ? <div className="dash-nomatch" role="status">
         <p>{t('dash.find.none')}</p>
         <button type="button" onClick={clear}>{t('dash.find.clear')}</button>

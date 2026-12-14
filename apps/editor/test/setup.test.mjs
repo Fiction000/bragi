@@ -440,3 +440,51 @@ test('an empty folder gets both sample articles, a folder with writing gets none
     assert.deepEqual((await readdir(empty)).filter(n => n.endsWith('.md')).sort(), SAMPLE.en.map(a => a.name).sort());
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
+
+test('setup without an agent creates the sample workspace with no CLI or API key and clears inherited agent env', async () => {
+  const { tmp } = await scratch();
+  try {
+    const h = path.join(tmp, 'home');
+    await mkdir(h);
+    const configFile = path.join(tmp, 'bragi.config.json');
+    const env = { PATH: '', BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: '/old/claude' };
+    let probed = false;
+    const done = await applySetup({
+      configFile,
+      sample: true,
+      agent: 'none',
+      lang: 'ja',
+      env,
+      home: h,
+      lookup: { home: h, systemDirs: [] },
+      probe: async () => { probed = true; },
+    });
+    assert.equal(probed, false);
+    assert.equal(done.sample, SAMPLE.ja[0].name);
+    assert.deepEqual(done.samples, SAMPLE.ja.map(a => a.name));
+    assert.equal(env.BRAGI_AGENT, undefined);
+    assert.equal(env.BRAGI_CLAUDE_BIN, undefined);
+    const saved = JSON.parse(await readFile(configFile, 'utf8'));
+    assert.equal('agent' in saved, false);
+    assert.equal('claudeBin' in saved, false);
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('server.mjs exits 1 with a clean human-readable message and no stack trace when unconfigured', async () => {
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const run = promisify(execFile);
+  const env = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' };
+  const entry = path.resolve(import.meta.dirname, '../server.mjs');
+  await assert.rejects(
+    run(process.execPath, [entry, '--port', '0'], { env }),
+    err => {
+      assert.equal(err.code, 1);
+      assert.match(err.stderr, /Bragi is not configured/);
+      assert.match(err.stderr, /BRAGI_VAULT/);
+      assert.match(err.stderr, /--desktop/);
+      assert.doesNotMatch(err.stderr, /\n\s+at\s+/);
+      return true;
+    },
+  );
+});

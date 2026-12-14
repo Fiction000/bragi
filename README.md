@@ -37,7 +37,7 @@ Published on GitHub. The packages are `private` on purpose: nothing here is mean
 
 Node.js 22.18 or newer (the code runs as TypeScript with the types stripped) and npm. `gh` is optional. With it, the editor's list shows PR state, CI and review-gate verdicts; `bragi` and the MCP server show them too when you pass `--github`. Without it, the list still shows, with PR state marked unknown.
 
-The editor's interface and the generated reports are in Japanese. The names of stages and of the author are settings (below); the rest of the interface text is not yet translatable.
+The editor's interface supports Japanese and English (`BRAGI_LANG` / `lang`, `?lang=`, or Settings). Stage names and the author name are settings (below); default CLI and generated report headings use Japanese conventions.
 
 ## Install
 
@@ -49,6 +49,35 @@ npm test && npm run typecheck
 ```
 
 Below, `bragi` stands for `node packages/core/src/bragi.ts`, run from the checkout. Inside the checkout, `npx bragi` runs the same file.
+
+## Quickstart
+
+### Fastest way to try Bragi (interactive wizard + sample articles)
+
+```sh
+BRAGI_CONFIG=/tmp/bragi-try.config.json node apps/editor/server.mjs --desktop
+```
+
+Open `http://127.0.0.1:4317` in a browser. Choose **Try a sample first** (or pick a plain Markdown folder, Obsidian vault, or GitHub repo), then choose an agent — or choose **Start without an agent** to explore the editor and decision ledger first and configure an agent later in Settings (`#/settings`).
+
+### CLI & existing vault
+
+```sh
+mkdir -p ~/notes/blog/drafts
+export BRAGI_VAULT=~/notes
+export BRAGI_DRAFTS=blog/drafts
+export BRAGI_LEDGER=blog/decisions
+export BRAGI_PROPOSALS=blog/proposed
+export BRAGI_AUTHOR=Sam
+
+node packages/core/src/bragi.ts doctor                      # check config, folders, ledger, MCP clients, and editor
+node packages/core/src/bragi.ts submit ./my-post.md         # register a draft and print its editor URL
+node packages/core/src/bragi.ts list                        # list drafts and stages (add --json for JSON)
+node packages/core/src/bragi.ts connect                     # register Bragi MCP server and workflow skill with clients
+npm start                                                   # start the list and editor at http://127.0.0.1:4317
+```
+
+Run `node packages/core/src/bragi.ts --help` for the full command list (including `submit`, `connect`, `doctor`, `docs`, `patch`, `decision`, `review`, `list`, `context`, `candidates`, `recurrence`, and `edit-volume`).
 
 ## Configure
 
@@ -88,12 +117,15 @@ A starting point is in `bragi.config.example.json`. Keep your own copy outside t
 You keep notes in `~/notes`. Articles live in `~/notes/blog/drafts`, and you want the decisions in `~/notes/blog/decisions`:
 
 ```sh
+mkdir -p ~/notes/blog/drafts
 export BRAGI_VAULT=~/notes
 export BRAGI_DRAFTS=blog/drafts
 export BRAGI_LEDGER=blog/decisions
 export BRAGI_PROPOSALS=blog/proposed
 export BRAGI_AUTHOR=Sam
 
+node packages/core/src/bragi.ts doctor                     # verify folders and setup
+node packages/core/src/bragi.ts submit ./my-post.md        # optional: submit a first Markdown draft
 node packages/core/src/bragi.ts list                       # one line per article; the first column is its slug
 npm start                                                  # the list and the editor, http://127.0.0.1:4317
 ```
@@ -279,17 +311,18 @@ Read-only (`readOnlyHint`):
 | `get_candidates` | the questions of one article's review reports as candidate decisions |
 | `get_recurrence` | how many articles each active decision recurs in |
 
-The one write:
+Writes (neither writes the ledger or adopts/finishes a draft):
 
 | tool | effect |
 |---|---|
 | `propose_decision` | creates one file in the proposals folder. Never touches the ledger and never reaches `get_context` until a person adopts it |
+| `submit_draft` | submits an inline Markdown draft (and optional copy-review report) into Bragi and returns a clickable editor URL. Refuses by default when uncommitted human edits exist |
 
 Unknown ids come back as an error that lists the known ones. `stdout` carries only the protocol.
 
 ## The editor
 
-The screens, from a made-up vault (the interface text is Japanese, as noted above). The list:
+The screens below show the Japanese interface from a made-up vault (switch to English with `BRAGI_LANG=en`, `?lang=en`, or Settings). The list:
 
 ![The list of drafts: five made-up articles with their medium, stage, who each waits on, open decisions and due date.](docs/images/list.png)
 
@@ -306,7 +339,7 @@ An adopted candidate becomes a ledger file; a decision you no longer want is ret
 
 ### A plain folder of Markdown (the desktop app)
 
-`node apps/editor/server.mjs --desktop` takes everything from the file named by `BRAGI_CONFIG`. When that file is missing or has no `vault`, `/` shows a first-launch screen: choose a folder and an agent (the Claude Code CLI if it is found, or an Anthropic API key, saved to Keychain on macOS). It writes `{"layout": "plain", "vault": <folder>, ...}` and switches to the list without a restart; an empty folder gets one sample article.
+`node apps/editor/server.mjs --desktop` takes everything from the file named by `BRAGI_CONFIG`. When that file is missing or has no `vault`, `/` shows a first-launch screen: choose a folder (or try a sample first) and an agent (the Claude Code CLI if found, an Anthropic API key saved to Keychain on macOS, or start without an agent and configure one later in Settings). It writes `{"layout": "plain", "vault": <folder>, ...}` and switches to the list without a restart; an empty folder gets sample articles.
 
 In the plain layout every `.md` in the folder (three levels deep, at most 500; dot folders and `node_modules` skipped) is an article. Bragi keeps its own state in `<folder>/.bragi/`: one run per version under `runs/`, the ledger, the candidates, and `backups/`. Your file is written only when you finish, after a copy of the old file goes to `backups/`; if the file changed elsewhere since the version started, it is left alone and the next list opens the change as a new version. A finished version takes no more saves, also after a restart; "Reopen for editing" on its screen starts the next version from your file. The list shows two groups, writing and finished, and picks up files added, changed or deleted in the folder within about a second while it is on screen. Decisions in the ledger that apply to an article are added to the in-editor agent's prompt, and the review panel says how many.
 

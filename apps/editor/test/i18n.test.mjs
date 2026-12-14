@@ -118,3 +118,15 @@ test('ja copy: Before/After labels are localized, rename title/submit match in j
   const bad = Object.entries(ja).filter(([, value]) => UNSPACED_UNIT.test(value)).map(([key, value]) => `${key}: ${value}`);
   assert.deepEqual(bad, []);
 });
+
+test('user-facing locales contain no internal Orca references and include Mode A empty-state guidance', () => {
+  for (const [lang, dict] of [['ja', ja], ['en', en]]) {
+    const leaks = Object.entries(dict)
+      .filter(([, value]) => forms(value).some(text => /\borca\b/i.test(text)))
+      .map(([key]) => `${lang}:${key}`);
+    assert.deepEqual(leaks, []);
+    assert.ok(dict['dash.emptyHintSubmit'].includes('{cmd}'), `${lang}: submit hint`);
+    assert.ok(dict['dash.emptyHintMore'].includes('{connect}') && dict['dash.emptyHintMore'].includes('{desktop}'), `${lang}: connect/desktop hint`);
+    assert.ok(dict['setup.agent.none.name'].trim().length > 0, `${lang}: no-agent setup option`);
+  }
+});

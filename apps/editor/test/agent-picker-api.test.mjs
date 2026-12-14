@@ -171,6 +171,41 @@ test('first launch: the probe sees the key entered, and a passing probe sets up'
   });
 });
 
+test('first launch: starting without an agent (none/null) skips probe, creates sample workspace, and allows configuring an agent later', async () => {
+  await withHome(async home => {
+    const app = await desktop(home, {
+      ready: false,
+      withClaude: false,
+      probe: async () => { throw new ProviderError('not_logged_in', 'claude-cli'); },
+    });
+    try {
+      const answer = await app.post('/api/setup', { sample: true, agent: 'none', lang: 'en' });
+      assert.equal(answer.status, 200, answer.text);
+      assert.deepEqual(app.probed, [], 'no probe is invoked when starting without an agent');
+      assert.equal(answer.body.sample, 'Welcome to Bragi.md');
+      assert.equal((await app.get('/api/setup')).body.needed, false);
+      const saved = JSON.parse(await readFile(app.configFile, 'utf8'));
+      assert.equal('agent' in saved, false, 'agent key is omitted when starting without an agent');
+      const settings = await app.get('/api/settings');
+      assert.equal(settings.status, 200);
+      assert.equal(settings.body.agent.mode, null);
+    } finally { await app.close(); }
+  });
+  await withHome(async home => {
+    const app = await desktop(home, { ready: false, withClaude: false });
+    try {
+      const answer = await app.post('/api/setup', { sample: true, agent: null, lang: 'ja' });
+      assert.equal(answer.status, 200, answer.text);
+      assert.deepEqual(app.probed, []);
+      assert.equal(answer.body.sample, 'Bragi へようこそ.md');
+      const configured = await app.post('/api/settings/agent', { agent: 'anthropic', apiKey: CANARY });
+      assert.equal(configured.status, 200, configured.text);
+      assert.equal(configured.body.agent.mode, 'anthropic');
+      assert.equal(JSON.parse(await readFile(app.configFile, 'utf8')).agent, 'anthropic');
+    } finally { await app.close(); }
+  });
+});
+
 // The registry's own probe, which the desktop app hands the server: the candidate key against a stand-in API.
 test('registry.probe checks the key entered against the API, and says only the kind when it is refused', async () => {
   const seen = [];

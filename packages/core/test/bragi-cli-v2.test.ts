@@ -353,6 +353,34 @@ test('bragi as a process: stdout is exactly one JSON value, messages go to stder
   const help = await run(process.execPath, ['src/bragi.ts', '--help'], { env });
   assert.match(help.stdout, /bragi doctor/);
   assert.match(help.stdout, /bragi submit/);
+  // No-args usage prints full help summary including modern commands (submit, connect, doctor).
+  await assert.rejects(run(process.execPath, ['src/bragi.ts'], { env }), (e: { code: number; stderr: string }) => {
+    assert.equal(e.code, 2);
+    assert.match(e.stderr, /bragi submit/);
+    assert.match(e.stderr, /bragi connect/);
+    assert.match(e.stderr, /bragi doctor/);
+    assert.match(e.stderr, /bragi --help/);
+    return true;
+  });
+  // bragi list handles a missing drafts directory cleanly without raw ENOENT/realpath noise.
+  const missingDrafts = path.join(w.tmp, 'not-created-yet', 'drafts');
+  const missingList = await run(process.execPath, ['src/bragi.ts', 'list', '--drafts-root', missingDrafts], { env });
+  assert.equal(missingList.stdout, '');
+  assert.match(missingList.stderr, /drafts directory does not exist yet/);
+  assert.match(missingList.stderr, /bragi submit/);
+  assert.doesNotMatch(missingList.stderr, /ENOENT|realpath/);
+  const missingListJson = await run(process.execPath, ['src/bragi.ts', 'list', '--drafts-root', missingDrafts, '--json'], { env });
+  assert.equal(missingListJson.stdout, '[]\n');
+  assert.equal(missingListJson.stderr, '');
+  // bragi list on an existing empty drafts directory gives a stderr hint while keeping --json strictly [].
+  const emptyDrafts = path.join(w.tmp, 'empty-drafts');
+  await mkdir(emptyDrafts, { recursive: true });
+  const emptyList = await run(process.execPath, ['src/bragi.ts', 'list', '--drafts-root', emptyDrafts], { env });
+  assert.equal(emptyList.stdout, '');
+  assert.match(emptyList.stderr, /bragi submit/);
+  const emptyListJson = await run(process.execPath, ['src/bragi.ts', 'list', '--drafts-root', emptyDrafts, '--json'], { env });
+  assert.equal(emptyListJson.stdout, '[]\n');
+  assert.equal(emptyListJson.stderr, '');
 });
 
 test('patch apply: what changes while the person reads the prompt is checked again after "y"; nothing is written and the proposal keeps its state', async t => {

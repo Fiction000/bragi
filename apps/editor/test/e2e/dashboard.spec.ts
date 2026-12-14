@@ -119,6 +119,9 @@ test('20b empty states: nothing for the author, all published, and no drafts at 
   await page.goto(origin);
   await page.reload();
   await expect(page.getByText(/に記事のフォルダがありません。/)).toBeVisible();
+  await expect(page.locator('.dash-empty-hints')).toContainText('bragi submit <file.md>');
+  await expect(page.locator('.dash-empty-hints')).toContainText('bragi connect');
+  await expect(page.locator('.dash-empty-hints')).toContainText('--desktop');
   await expect(page.getByText('未公開の下書きはありません。')).toHaveCount(0);
 });
 

@@ -7,11 +7,12 @@
 //   bragi edit-volume <dir> how much the author changed each confirmed draft (a run folder, or a folder searched for finished.json). A record only: no comparison, no cause
 // Options: --drafts-root <dir> --ledger <dir> --tasknotes <dir> --drafts-index <file> --github (ask GitHub; off by default) --json (candidates, recurrence)
 // The agent-protocol commands (submit, connect, doctor, docs, patch, decision, review, webhook, index, mcp, import, copy) live in cli-commands.ts; `bragi submit --help`.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
+import { defaultDraftsRoot } from './config.ts';
 import { createGhGraphql } from './github.ts';
-import { getCandidates, getContextWithMedium, getRecurrence, listDraftLines } from './service.ts';
+import { getCandidates, getContextWithMedium, getRecurrence, listDraftLines, listDrafts } from './service.ts';
 import { getEditVolume, renderEditVolume } from './edit-volume.ts';
 import { CLI_GROUPS, commandWords, runCli } from './cli-commands.ts';
 import { MAX_SUBMIT_CONTENT_BYTES } from './submit.ts';
@@ -89,6 +90,9 @@ if (CLI_GROUPS.has(commandWords(argv)[0] ?? '')) {
     }),
     readStdin: readStdinCapped,
   });
+} else if (argv.length === 0) {
+  process.stderr.write(topLevelHelp(readBragiVersion()));
+  process.exitCode = 2;
 } else if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v' || argv[0] === '-V')) {
   process.stdout.write(`bragi ${readBragiVersion()}\n`);
 } else if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
@@ -112,10 +116,36 @@ try {
     if (r.medium === null) process.stderr.write(`bragi: medium is unknown for ${arg}: add \`medium:\` to article.yaml\n`);
   }
   else if (command === 'list') {
-    const r = await listDraftLines(options);
-    for (const line of r.lines) process.stdout.write(`${line}\n`);
-    // stderr only: stdout stays the lines a machine reads.
-    for (const note of r.notes) process.stderr.write(`bragi: ${note}\n`);
+    const target = options.draftsRoot ?? defaultDraftsRoot();
+    try {
+      if (values.json) {
+        const r = await listDrafts(options);
+        process.stdout.write(`${JSON.stringify(r.drafts, null, 2)}\n`);
+      } else {
+        const r = await listDraftLines(options);
+        for (const line of r.lines) process.stdout.write(`${line}\n`);
+        // stderr only: stdout stays the lines a machine reads.
+        for (const note of r.notes) process.stderr.write(`bragi: ${note}\n`);
+        if (r.lines.length === 0) {
+          process.stderr.write(
+            `bragi: no drafts found in ${target}. Submit a draft with \`bragi submit <file.md>\` or create an article folder there.\n`,
+          );
+        }
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code === 'ENOENT' && !existsSync(target)) {
+        if (values.json) {
+          process.stdout.write('[]\n');
+        } else {
+          process.stderr.write(
+            `bragi: drafts directory does not exist yet: ${target}\n` +
+            `Create it (\`mkdir -p "${target}"\`) or submit your first draft with \`bragi submit <file.md>\`.\n`,
+          );
+        }
+        return;
+      }
+      throw e;
+    }
   } else if (command === 'candidates' && arg) {
     const r = await getCandidates(options, arg);
     process.stdout.write(values.json ? `${JSON.stringify(r, null, 2)}\n` : r.text);
@@ -126,7 +156,10 @@ try {
     const r = await getEditVolume(arg);
     process.stdout.write(values.json ? `${JSON.stringify(r, null, 2)}\n` : renderEditVolume(r));
   } else {
-    process.stderr.write('usage: bragi context <draft> | bragi list | bragi candidates <draft> | bragi recurrence [draft] | bragi edit-volume <run-or-folder>  [--drafts-root dir] [--ledger dir] [--tasknotes dir] [--drafts-index file] [--github] [--json]\n');
+    process.stderr.write(
+      'usage: bragi context <draft> | bragi list | bragi candidates <draft> | bragi recurrence [draft] | bragi edit-volume <run-or-folder>  [--drafts-root dir] [--ledger dir] [--tasknotes dir] [--drafts-index file] [--github] [--json]\n' +
+      '       bragi submit <file|-> | bragi connect | bragi doctor | bragi --help\n',
+    );
     process.exitCode = command ? 2 : values.help ? 0 : 2;
   }
 } catch (e) {

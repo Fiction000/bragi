@@ -557,5 +557,29 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.locator('.q-row')).toHaveCount(2);
       await expect(page.getByRole('link', { name: d['dash.hint.title'] })).toHaveCount(0);
     });
+
+    test('starting without an agent completes Step 3 without Claude login or API key, opens the sample list, and leaves Settings ready', async ({ page }) => {
+      await page.route('**/api/setup', async route => {
+        if (route.request().method() !== 'GET') return route.continue();
+        const real = await route.fetch();
+        return route.fulfill({ response: real, json: notFound(await real.json()) });
+      });
+      await page.goto(`${origin}/?lang=${lang}`);
+      await page.getByRole('button', { name: d['setup.sample.link'] }).click();
+      await expect(page.getByRole('heading', { name: d['setup.agent.title'] })).toBeVisible();
+      await expect(page.getByRole('button', { name: d['setup.start'] })).toBeDisabled();
+      await page.getByRole('radio', { name: d['setup.agent.none.name'] }).check();
+      await expect(page.getByRole('button', { name: d['setup.start'] })).toBeEnabled();
+      await page.getByRole('button', { name: d['setup.start'] }).click();
+
+      await expect(page.locator('.q-row')).toHaveCount(2);
+      const saved = JSON.parse(await readFile(path.join(home, 'Library', 'Bragi', 'bragi.config.json'), 'utf8'));
+      expect('agent' in saved).toBe(false);
+
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      const cards = page.getByRole('radiogroup', { name: d['settings.agent.title'] });
+      await expect(cards.getByRole('radio', { name: /Claude Code/ })).not.toBeChecked();
+      await expect(cards.getByRole('radio', { name: d['settings.agent.api'] })).not.toBeChecked();
+    });
   });
 }

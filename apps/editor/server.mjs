@@ -1410,7 +1410,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           dashboard = true;
           await runIndexForCurrent();
           missingFolder = null; settingsReset = false;
-          activityLog?.record('setup_done', { kind: done.scope?.kind ?? 'folder', agent: done.settings.agent, sample: Boolean(done.sample) });
+          activityLog?.record('setup_done', { kind: done.scope?.kind ?? 'folder', ...(done.settings.agent ? { agent: done.settings.agent } : {}), sample: Boolean(done.sample) });
           return response(res, 200, { folder: done.root, sample: done.sample, scope: done.scope });
         } finally { settingUp = false; }
       }
@@ -1836,22 +1836,34 @@ if (isDirectServerInvocation()) {
     })();
   } else {
     // --run alone keeps the original behaviour (the editor at /). Without --run, or with --drafts-root, / is the read-only list.
-    const run = option('--run');
-    const draftsRoot = option('--drafts-root') ?? (run ? undefined : defaultDraftsRoot());
-    const ledgerDir = draftsRoot === undefined ? null : (option('--ledger') ?? defaultLedgerDir());
-    const prRepos = args.flatMap((a, i) => (a === '--pr-repo' ? [args[i + 1]] : []));
-    const publicHost = option('--public-host');
-    const verifyAccess = publicHost ? createAccessVerifier({
-      teamDomain: option('--access-team'),
-      audience: option('--access-aud'),
-      emails: args.flatMap((a, i) => (a === '--access-email' ? [args[i + 1]] : [])),
-    }) : null;
-    // A server logs nothing unless it is told where to.
-    const activityPath = option('--activity-log');
-    if (args.includes('--activity-log') && (!activityPath || activityPath.startsWith('--'))) started = Promise.reject(new Error('--activity-log needs a file path'));
-    else started = createEditorServer({ run, draftsRoot, port, prRepos, ledgerDir, proposalsDir: option('--proposals') ?? null, draftsIndex: option('--drafts-index') ?? undefined, taskNotesDir: option('--tasknotes') ?? undefined, publicHost, verifyAccess, activityLog: createActivityLog(activityPath && path.resolve(activityPath)), storeDir: resolveStoreDir({ env: process.env }) });
+    started = (async () => {
+      const run = option('--run');
+      const draftsRoot = option('--drafts-root') ?? (run ? undefined : defaultDraftsRoot());
+      const ledgerDir = draftsRoot === undefined ? null : (option('--ledger') ?? defaultLedgerDir());
+      const prRepos = args.flatMap((a, i) => (a === '--pr-repo' ? [args[i + 1]] : []));
+      const publicHost = option('--public-host');
+      const verifyAccess = publicHost ? createAccessVerifier({
+        teamDomain: option('--access-team'),
+        audience: option('--access-aud'),
+        emails: args.flatMap((a, i) => (a === '--access-email' ? [args[i + 1]] : [])),
+      }) : null;
+      // A server logs nothing unless it is told where to.
+      const activityPath = option('--activity-log');
+      if (args.includes('--activity-log') && (!activityPath || activityPath.startsWith('--'))) throw new Error('--activity-log needs a file path');
+      return createEditorServer({ run, draftsRoot, port, prRepos, ledgerDir, proposalsDir: option('--proposals') ?? null, draftsIndex: option('--drafts-index') ?? undefined, taskNotesDir: option('--tasknotes') ?? undefined, publicHost, verifyAccess, activityLog: createActivityLog(activityPath && path.resolve(activityPath)), storeDir: resolveStoreDir({ env: process.env }) });
+    })();
   }
   started.then(server => {
     process.stdout.write(`Local Editor listening at http://127.0.0.1:${server.address().port}\n`);
-  }).catch(error => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; });
+  }).catch(error => {
+    if (error instanceof ConfigError) {
+      process.stderr.write(
+        `Bragi is not configured: ${error.message}\n` +
+        `Set BRAGI_VAULT / BRAGI_CONFIG (or pass --drafts-root), or run with --desktop (with BRAGI_CONFIG=<path>) for the interactive setup wizard.\n`,
+      );
+    } else {
+      process.stderr.write(`${error.message}\n`);
+    }
+    process.exitCode = 1;
+  });
 }

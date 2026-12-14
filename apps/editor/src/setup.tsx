@@ -3,7 +3,7 @@ import { getLang, t, type MessageKey } from './i18n';
 import { isImeComposing } from './ime.mjs';
 import { BrandEmblem, BrandWordmark, ThreeStrings } from './brand-mark';
 import { useSlidingIndicator } from './view-transition';
-import { initialAgent, probeFailureText, SetupAgentPicker, type AgentOption } from './agent-picker';
+import { initialAgent, NO_AGENT, probeFailureText, SetupAgentPicker, type AgentOption } from './agent-picker';
 import './setup.css';
 
 type Kind = 'obsidian' | 'github' | 'folder';
@@ -193,7 +193,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
     try {
       await post('/api/setup', {
         ...(sample ? { sample: true } : { folder: info!.root, ...(scope ? { scope } : {}) }),
-        agent, apiKey: facts?.agents.find(o => o.agent === agent)?.kind === 'apiKey' ? apiKey.trim() || undefined : undefined, lang: getLang(),
+        agent, apiKey: agent !== NO_AGENT && facts?.agents.find(o => o.agent === agent)?.kind === 'apiKey' ? apiKey.trim() || undefined : undefined, lang: getLang(),
       });
       onDone();
     } catch (e) { setError((e as Error).message); hold(false); }
@@ -241,7 +241,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   else if (step === 'scope') {
     primary = { label: rescope ? t('setup.rescope.save') : relocate ? t('setup.relocate.open') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : relocate ? void openPlace(false) : (setError(''), setChosenCount(count), setStep('agent'))) };
   } else {
-    const ready = chosen && (chosen.kind === 'cli' ? chosen.detected : chosen.keyConfigured || apiKey.trim() !== '');
+    const ready = agent === NO_AGENT || Boolean(chosen && (chosen.kind === 'cli' ? chosen.detected : chosen.keyConfigured || apiKey.trim() !== ''));
     primary = { label: t('setup.start'), disabled: busy || !ready, run: () => void submit() };
   }
 
@@ -353,7 +353,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
       </>}
       {step === 'agent' && <>
         <h1>{t('setup.agent.title')}</h1>
-        <SetupAgentPicker options={facts.agents} choice={agent} onChoose={setAgent} busy={busy} checking={busy} title={t('setup.agent.title')} keychain={facts.keychain}
+        <SetupAgentPicker options={facts.agents} choice={agent} onChoose={setAgent} busy={busy} checking={busy && agent !== NO_AGENT} title={t('setup.agent.title')} keychain={facts.keychain}
           apiKey={apiKey} onApiKey={setApiKey} looking={looking} onLookAgain={() => { if (lookingRef.current) return; setError(''); void loadFacts(); }} />
       </>}
       </div>

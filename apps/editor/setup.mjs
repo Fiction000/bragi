@@ -18,6 +18,7 @@ import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings
 // The runs server is chosen through the environment only. The short name is what the settings file has always said (§4.7).
 const PICKABLE = DESCRIPTORS.filter(d => d.detect || d.key);
 export const AGENTS = PICKABLE.map(d => d.name);
+export const NO_AGENT = 'none';
 const pickable = agent => PICKABLE.find(d => d.name === agent) ?? null;
 const LAYOUT = { drafts: `${STATE_DIR}/runs`, ledger: `${STATE_DIR}/ledger`, proposals: `${STATE_DIR}/proposals` };
 
@@ -213,17 +214,24 @@ const placeSettings = ({ root, scope, git }) => ({ layout: 'plain', vault: root,
 export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja', scope: rawScope = null, sample: wantSample = false, env = process.env, lookup = {}, home = os.homedir(), secrets = defaultSecrets(), probe = null }) {
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
   const checked = await checkPlace({ folder, scope: rawScope, sample: wantSample, env, home });
-  const { descriptor, bin: claudeBin, key } = await checkAgent({ agent, apiKey, env, lookup, secrets, probe });
+  const noAgent = agent === null || agent === NO_AGENT;
+  const { descriptor, bin: claudeBin, key } = noAgent
+    ? { descriptor: null, bin: null, key: null }
+    : await checkAgent({ agent, apiKey, env, lookup, secrets, probe });
   // Kept by the store, and held in this process's memory so it is used at once, even over an older one in the environment.
   if (key) await secrets.set(descriptor.key.keychainAccount, key);
   const placed = await preparePlace(checked, { sample: wantSample, lang, env, home });
   const previous = await savedSettings(configFile);
   const kept = Object.fromEntries(Object.entries(previous).filter(([key]) => !CHOSEN.includes(key)));
-  const settings = { ...kept, ...placeSettings(placed), agent, ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}) };
+  const settings = { ...kept, ...placeSettings(placed), ...(!noAgent ? { agent } : {}), ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}) };
   settings.recentWorkspaces = rememberWorkspace(previous, settings);
   await fs.mkdir(path.dirname(configFile), { recursive: true });
   await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');
   applyAgentSettings(settings, env, { override: true });
+  if (noAgent) {
+    delete env.BRAGI_AGENT;
+    delete env.BRAGI_CLAUDE_BIN;
+  }
   return { root: placed.root, sample: placed.sample, samples: placed.samples, settings, scope: placed.scope, git: placed.git };
 }
 

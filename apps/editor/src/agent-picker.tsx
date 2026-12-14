@@ -19,6 +19,8 @@ export type AgentOption = {
   keyPrefixes?: string[];
 };
 
+export const NO_AGENT = 'none';
+
 const usable = (o: AgentOption) => o.kind === 'apiKey' || o.detected;
 
 /**
@@ -26,7 +28,7 @@ const usable = (o: AgentOption) => o.kind === 'apiKey' || o.detected;
  * only CLI found here; else the key card when no CLI is found. Two CLIs found and nothing saved: the writer picks.
  */
 export function initialAgent(options: AgentOption[], saved: string | null | undefined, current: string | null): string | null {
-  for (const name of [current, saved]) if (name && options.some(o => o.agent === name && usable(o))) return name;
+  for (const name of [current, saved]) if (name && (name === NO_AGENT || options.some(o => o.agent === name && usable(o)))) return name;
   const found = options.filter(o => o.kind === 'cli' && o.detected);
   if (found.length === 1) return found[0].agent;
   return found.length === 0 ? options.find(o => o.kind === 'apiKey')?.agent ?? null : null;
@@ -45,11 +47,13 @@ const Checking = () => <p className="agent-picker-checking" aria-live="polite">{
 
 function Radio({ checked, disabled }: { checked: boolean; disabled?: boolean }) { return <span className={`setup-radio${checked ? ' on' : ''}${disabled ? ' off' : ''}`} aria-hidden="true" />; }
 
-/** First launch: a card per provider, the key field inside the key card. */
-export function SetupAgentPicker({ options, choice, onChoose, busy, title, checking, keychain, apiKey, onApiKey, looking, onLookAgain }: Common & {
-  keychain: boolean; apiKey: string; onApiKey: (value: string) => void; looking: boolean; onLookAgain: () => void;
+/** First launch: a card per provider, plus an optional start-without-agent card so fresh users are never blocked. */
+export function SetupAgentPicker({ options, choice, onChoose, busy, title, checking, keychain, apiKey, onApiKey, looking, onLookAgain, allowNone = true }: Common & {
+  keychain: boolean; apiKey: string; onApiKey: (value: string) => void; looking: boolean; onLookAgain: () => void; allowNone?: boolean;
 }) {
-  return <><div className={`setup-cards${options.length === 2 ? ' two' : ''} agent-picker`} role="radiogroup" aria-label={title}>
+  const cardCount = options.length + (allowNone ? 1 : 0);
+  const noneOn = choice === NO_AGENT;
+  return <><div className={`setup-cards${cardCount === 2 ? ' two' : ''} agent-picker`} role="radiogroup" aria-label={title}>
     {options.map(o => {
       const on = choice === o.agent, off = !usable(o);
       return <label key={o.id} className={`setup-card${on ? ' on' : ''}${off ? ' unavailable' : ''}`} data-agent={o.agent}>
@@ -73,6 +77,13 @@ export function SetupAgentPicker({ options, choice, onChoose, busy, title, check
           <button type="button" className="setup-link small" disabled={looking} onClick={e => { e.preventDefault(); onLookAgain(); }}>{t('setup.claude.retry')}</button></span></>}
       </label>;
     })}
+    {allowNone && <label key={NO_AGENT} className={`setup-card${noneOn ? ' on' : ''}`} data-agent={NO_AGENT}>
+      <input type="radio" name="agent" className="setup-card-input" checked={noneOn} onChange={() => onChoose(NO_AGENT)} disabled={busy} aria-label={t('setup.agent.none.name')} />
+      <Radio checked={noneOn} />
+      <span className="setup-card-head"><strong>{t('setup.agent.none.name')}</strong></span>
+      <span className="setup-opens">{t('setup.agent.none.opens')}</span>
+      <span className="setup-who">{t('setup.agent.none.note')}</span>
+    </label>}
   </div>{checking && <Checking />}</>;
 }
 

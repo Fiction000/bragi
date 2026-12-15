@@ -1,10 +1,10 @@
 <div align="center">
 
 <p>
-  <img src="docs/images/readme-hero.png" alt="Bragi — Write with AI, grow together. Local-first Agent-Human CMS that turns your edits into a Decision Ledger." width="100%">
+  <img src="docs/images/readme-hero.png" alt="Bragi — Your edits, remembered by AI. Write with AI. Keep your voice. Local-first Agent-Human CMS with a Decision Ledger." width="100%">
 </p>
 
-**Write with AI, grow together.** — Local-first Agent-Human CMS that turns your edits into a Decision Ledger and teaches AI agents your writing style across every medium.
+**Your edits, remembered by AI.** Write with AI. Keep your voice. — Local-first Agent-Human CMS that turns your edits into a Decision Ledger and teaches AI agents your writing style across every medium.
 
 <p>
   <a href="https://github.com/Fiction000/bragi/actions/workflows/ci.yml"><img src="https://github.com/Fiction000/bragi/actions/workflows/ci.yml/badge.svg" alt="CI (Linux, macOS, Windows)"></a>

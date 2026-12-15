@@ -3,6 +3,7 @@
 // organized into three layers: Voice, Style, and Audience (with explicit observed vs inferred provenance).
 import { effectiveAudienceStatus, resolveDecisionLayer, type Decision, type Layer } from './ledger.ts';
 import { examplesFor, type Example } from './examples.ts';
+import { sameMedium } from './medium.ts';
 
 export type ContextTarget = { draft: string; medium: string | null };
 
@@ -10,7 +11,7 @@ export function decisionsFor(decisions: Decision[], target: ContextTarget): { gl
   const active = decisions.filter((d) => d.meta.status === 'active');
   return {
     global: active.filter((d) => d.meta.scope === 'global'),
-    medium: active.filter((d) => d.meta.scope === 'medium' && target.medium !== null && d.meta.medium === target.medium),
+    medium: active.filter((d) => d.meta.scope === 'medium' && sameMedium(d.meta.medium, target.medium)),
     draft: active.filter((d) => d.meta.scope === 'draft' && d.meta.draft === target.draft),
   };
 }
@@ -64,6 +65,7 @@ export function renderContext(decisions: Decision[], target: ContextTarget, exam
 }
 
 export const MAX_CONTEXT_EXAMPLES = 12;
+export const MAX_GLOBAL_FALLBACK_EXAMPLES = 3;
 const MAX_SNIPPET = 600;
 
 const snippet = (s: string) => (s.length > MAX_SNIPPET ? `${s.slice(0, MAX_SNIPPET)}…` : s);
@@ -73,7 +75,10 @@ const SCOPE_LABEL = { draft: 'この記事', medium: '媒体', global: '全体' 
 /** Golden examples as their own section after the decisions; nothing at all when none apply, so the context reads as before. */
 function renderExamples(examples: Example[], target: ContextTarget): string {
   const g = examplesFor(examples, target);
-  const list = [...g.draft, ...g.medium, ...g.global].slice(0, MAX_CONTEXT_EXAMPLES);
+  const primary = [...g.draft, ...g.medium].slice(0, MAX_CONTEXT_EXAMPLES);
+  const globalLimit = Math.min(MAX_GLOBAL_FALLBACK_EXAMPLES, MAX_CONTEXT_EXAMPLES - primary.length);
+  const globalKept = g.global.slice(0, globalLimit);
+  const list = [...primary, ...globalKept];
   if (list.length === 0) return '';
   const entries = list.map((e) => [
     `### ${e.meta.id}（${SCOPE_LABEL[e.meta.scope]}${e.meta.scope === 'medium' ? `：${e.meta.medium}` : ''}）${e.meta.source_title ? `　記事: ${e.meta.source_title}` : ''}`,
@@ -87,9 +92,19 @@ function renderExamples(examples: Example[], target: ContextTarget): string {
     ...(e.why ? ['', `Why: ${snippet(e.why.replace(/\s+/g, ' '))}`] : []),
     '',
   ].join('\n'));
+  const totalAvailable = g.draft.length + g.medium.length + g.global.length;
+  const hitTotalCap = list.length === MAX_CONTEXT_EXAMPLES && list.length < totalAvailable;
+  const hitGlobalCap = globalKept.length < g.global.length && globalKept.length === MAX_GLOBAL_FALLBACK_EXAMPLES;
+  const capSuffix = hitTotalCap && hitGlobalCap
+    ? `、新しい順に ${MAX_CONTEXT_EXAMPLES}件まで・全体は ${MAX_GLOBAL_FALLBACK_EXAMPLES}件まで`
+    : hitTotalCap
+      ? `、新しい順に ${MAX_CONTEXT_EXAMPLES}件まで`
+      : hitGlobalCap
+        ? `、全体は新しい順に ${MAX_GLOBAL_FALLBACK_EXAMPLES}件まで`
+        : '';
   return [
     '', '## 具体的な修正事例集（Golden Examples: Before → After）', '',
-    `書き手が自分で直した実例 ${list.length}件（この記事 ${g.draft.length}・媒体 ${g.medium.length}・全体 ${g.global.length}${list.length < g.draft.length + g.medium.length + g.global.length ? `、新しい順に ${MAX_CONTEXT_EXAMPLES}件まで` : ''}）。声・リズム・削り方の手本として読み、文をそのまま写さないこと。`, '',
+    `書き手が自分で直した実例 ${list.length}件（この記事 ${g.draft.length}・媒体 ${g.medium.length}・全体 ${g.global.length}${capSuffix}）。声・リズム・削り方の手本として読み、文をそのまま写さないこと。`, '',
     ...entries,
   ].join('\n').trimEnd() + '\n';
 }

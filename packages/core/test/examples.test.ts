@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   createDecision, createExample, examplesDirFor, examplesFor, getContext, loadExamples, loadLedger, parseExample, renderContext,
-  restoreExample, retireExample, serializeExample, MAX_CONTEXT_EXAMPLES, type ExampleInput, type NewExample,
+  restoreExample, retireExample, serializeExample, MAX_CONTEXT_EXAMPLES, MAX_GLOBAL_FALLBACK_EXAMPLES, type ExampleInput, type NewExample,
 } from '../src/index.ts';
 
 const drafts = path.resolve('test/fixtures/drafts');
@@ -204,7 +204,9 @@ test('context: with no examples the Markdown is exactly as before; with examples
     assert.match(await getContext(o, 'deciding-sample'), /> 読めなかった事例ファイル 1件\n> - E-2026-12-07-bad\.md：frontmatter/);
     await rm(path.join(E, 'E-2026-12-07-bad.md'));
 
-    for (let i = 0; i < MAX_CONTEXT_EXAMPLES + 3; i++) await createExample(E, add({ before: `b${i}`, after: `a${i}`, decided_at: '2026-12-01' }));
+    for (let i = 0; i < MAX_CONTEXT_EXAMPLES + 3; i++) {
+      await createExample(E, add({ scope: 'medium', medium: '解説記事', before: `b${i}`, after: `a${i}`, decided_at: '2026-12-01' }));
+    }
     const many = await getContext(o, 'deciding-sample');
     assert.equal(many.match(/^### E-/gm)!.length, MAX_CONTEXT_EXAMPLES);
     assert.match(many, /新しい順に 12件まで/);
@@ -212,5 +214,90 @@ test('context: with no examples the Markdown is exactly as before; with examples
     const long = 'あ'.repeat(2000);
     await createExample(E, add({ scope: 'draft', draft: 'deciding-sample', before: long, after: 'い' }));
     assert.ok(!(await getContext(o, 'deciding-sample')).includes(long), 'a long text is cut for the prompt');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('examplesFor: matches SNS（X @sample_writer） and X（@sample_writer） in both directions while keeping distinct media isolated', async () => {
+  const { dir, E } = await tmp();
+  try {
+    const mk = async (slug: string, at: string, medium: string) =>
+      (await createExample(E, add({ scope: 'medium', medium, slug, decided_at: at, before: slug, after: `${slug}!` }))).example.meta.id;
+    await mk('sns-x', '2026-12-04', 'SNS（X @sample_writer）');
+    await mk('plain-x', '2026-12-05', 'X（@sample_writer）');
+    await mk('zenn', '2026-12-06', 'Zenn');
+    await mk('kotori', '2026-12-06', 'Kotori');
+    await mk('journal', '2026-12-06', '文芸誌');
+
+    const { examples } = await loadExamples(E);
+    assert.deepEqual(
+      examplesFor(examples, { draft: 'p', medium: 'SNS（X @sample_writer）' }).medium.map((e) => e.meta.id),
+      ['E-2026-12-05-plain-x', 'E-2026-12-04-sns-x'],
+    );
+    assert.deepEqual(
+      examplesFor(examples, { draft: 'p', medium: 'X（@sample_writer）' }).medium.map((e) => e.meta.id),
+      ['E-2026-12-05-plain-x', 'E-2026-12-04-sns-x'],
+    );
+    assert.deepEqual(examplesFor(examples, { draft: 'z', medium: 'Zenn' }).medium.map((e) => e.meta.id), ['E-2026-12-06-zenn']);
+    assert.deepEqual(examplesFor(examples, { draft: 'k', medium: 'Kotori' }).medium.map((e) => e.meta.id), ['E-2026-12-06-kotori']);
+    assert.deepEqual(examplesFor(examples, { draft: 's', medium: '文芸誌' }).medium.map((e) => e.meta.id), ['E-2026-12-06-journal']);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('renderContext: caps global fallback examples at MAX_GLOBAL_FALLBACK_EXAMPLES while letting draft+medium use up to MAX_CONTEXT_EXAMPLES', async () => {
+  assert.equal(MAX_GLOBAL_FALLBACK_EXAMPLES, 3);
+  const { dir, E } = await tmp();
+  try {
+    // 12 global examples with distinct dates so newest-first ordering is unambiguous.
+    for (let i = 1; i <= 12; i++) {
+      const day = String(i).padStart(2, '0');
+      await createExample(E, add({ scope: 'global', slug: `g-${day}`, decided_at: `2026-12-${day}`, before: `gb-${day}`, after: `ga-${day}` }));
+    }
+    // 10 medium examples for Kotori, 12 medium examples for 文芸誌, 0 for Zenn.
+    for (let i = 1; i <= 10; i++) {
+      const day = String(i).padStart(2, '0');
+      await createExample(E, add({ scope: 'medium', medium: 'Kotori', slug: `k-${day}`, decided_at: `2026-11-${day}`, before: `kb-${day}`, after: `ka-${day}` }));
+    }
+    for (let i = 1; i <= 12; i++) {
+      const day = String(i).padStart(2, '0');
+      await createExample(E, add({ scope: 'medium', medium: '文芸誌', slug: `p-${day}`, decided_at: `2026-10-${day}`, before: `pb-${day}`, after: `pa-${day}` }));
+    }
+
+    const { examples } = await loadExamples(E);
+
+    // 0 medium examples (Zenn): only the 3 newest global examples are included, never 12.
+    const zennMd = renderContext([], { draft: 'zenn-post', medium: 'Zenn' }, examples);
+    const zennIds = [...zennMd.matchAll(/^### (E-[^\s（]+)/gm)].map((m) => m[1]);
+    assert.deepEqual(zennIds, ['E-2026-12-12-g-12', 'E-2026-12-11-g-11', 'E-2026-12-10-g-10']);
+    assert.match(zennMd, /実例 3件（この記事 0・媒体 0・全体 12、全体は新しい順に 3件まで）/);
+
+    // 10 medium examples (Kotori): all 10 medium + min(3, 12 - 10) = 2 newest global = 12 total.
+    const kotoriMd = renderContext([], { draft: 'kotori-post', medium: 'Kotori' }, examples);
+    const kotoriIds = [...kotoriMd.matchAll(/^### (E-[^\s（]+)/gm)].map((m) => m[1]);
+    assert.equal(kotoriIds.length, MAX_CONTEXT_EXAMPLES);
+    assert.equal(kotoriIds.filter((id) => id.includes('-k-')).length, 10);
+    assert.deepEqual(kotoriIds.slice(10), ['E-2026-12-12-g-12', 'E-2026-12-11-g-11']);
+    assert.match(kotoriMd, /実例 12件（この記事 0・媒体 10・全体 12、新しい順に 12件まで）/);
+
+    // 12 medium examples (文芸誌): all 12 medium + 0 global = 12 total.
+    const journalMd = renderContext([], { draft: 'journal-post', medium: '文芸誌' }, examples);
+    const journalIds = [...journalMd.matchAll(/^### (E-[^\s（]+)/gm)].map((m) => m[1]);
+    assert.equal(journalIds.length, MAX_CONTEXT_EXAMPLES);
+    assert.equal(journalIds.filter((id) => id.includes('-p-')).length, 12);
+    assert.equal(journalIds.filter((id) => id.includes('-g-')).length, 0);
+    assert.match(journalMd, /実例 12件（この記事 0・媒体 12・全体 12、新しい順に 12件まで）/);
+
+    // 9 medium examples + 12 global: 9 medium + 3 global = 12 total (both caps hit).
+    const nineKotori = examples.filter((e) => e.meta.id !== 'E-2026-11-01-k-01');
+    const nineMd = renderContext([], { draft: 'kotori-post', medium: 'Kotori' }, nineKotori);
+    const nineIds = [...nineMd.matchAll(/^### (E-[^\s（]+)/gm)].map((m) => m[1]);
+    assert.equal(nineIds.length, MAX_CONTEXT_EXAMPLES);
+    assert.equal(nineIds.filter((id) => id.includes('-k-')).length, 9);
+    assert.deepEqual(nineIds.slice(9), ['E-2026-12-12-g-12', 'E-2026-12-11-g-11', 'E-2026-12-10-g-10']);
+    assert.match(nineMd, /実例 12件（この記事 0・媒体 9・全体 12、新しい順に 12件まで・全体は 3件まで）/);
+
+    // <= 3 global examples with 0 medium: all included, no cap note.
+    const twoGlobal = examples.filter((e) => e.meta.id === 'E-2026-12-12-g-12' || e.meta.id === 'E-2026-12-11-g-11');
+    const smallMd = renderContext([], { draft: 'zenn-post', medium: 'Zenn' }, twoGlobal);
+    assert.match(smallMd, /実例 2件（この記事 0・媒体 0・全体 2）。/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

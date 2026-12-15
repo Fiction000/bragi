@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { readArticleYaml, scanDrafts } from '../src/index.ts';
+import { normalizeMediumKey, readArticleYaml, sameMedium, scanDrafts } from '../src/index.ts';
 
 const run = promisify(execFile);
 
@@ -128,4 +128,44 @@ test('status.override.json: a refused file names the offending key', async () =>
     const w = (await mediumOf(drafts, 'override-20260101'))?.warnings.join() ?? '';
     assert.match(w, /status\.override\.json を読めなかった（無視）: unknown key surprise/);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('medium normalization: SNS/X wrapper, fullwidth parens, spacing, and case match without over-matching distinct media', () => {
+  // Equivalent X handle forms all collapse to the same key.
+  const xVariants = [
+    'SNS（X @sample_writer）',
+    'X（@sample_writer）',
+    'X (@sample_writer)',
+    'X(@sample_writer)',
+    'X @sample_writer',
+    'SNS (X  @sample_writer)',
+    'SNS（X　@sample_writer）',
+    'SNS（X（@sample_writer））',
+    'sns(x @sample_writer)',
+  ];
+  for (const a of xVariants) {
+    assert.equal(normalizeMediumKey(a), 'x @sample_writer', a);
+    for (const b of xVariants) {
+      assert.equal(sameMedium(a, b), true, `${a} should match ${b}`);
+    }
+  }
+
+  // Distinct media remain strictly isolated.
+  const distinct = ['Zenn', 'Kotori', '文芸誌', 'example.dev', 'X（@sample_writer）', 'X（@other_handle）', 'X', 'SNS', 'SNS（Threads @sample_writer）'];
+  for (let i = 0; i < distinct.length; i++) {
+    for (let j = 0; j < distinct.length; j++) {
+      assert.equal(sameMedium(distinct[i], distinct[j]), i === j, `${distinct[i]} vs ${distinct[j]}`);
+    }
+  }
+
+  // Case/width normalization for non-SNS media.
+  assert.equal(sameMedium('Zenn', 'zenn'), true);
+  assert.equal(sameMedium('Ｋｏｔｏｒｉ', 'Kotori'), true);
+  assert.equal(sameMedium('SNS（a） + SNS（b）', 'a) + sns(b'), false);
+
+  // Null/empty inputs never match.
+  assert.equal(sameMedium(null, 'Zenn'), false);
+  assert.equal(sameMedium('Zenn', null), false);
+  assert.equal(sameMedium(null, null), false);
+  assert.equal(sameMedium('   ', '   '), false);
 });

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { z } from 'zod';
 import { DATE, ID as DECISION_ID, SCOPES, VAULT_KEYS, summarizeError, vaultMetaSchema } from './ledger.ts';
+import { sameMedium } from './medium.ts';
 
 export const EXAMPLE_ID = /^E-\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]{0,80}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,80}$/;
@@ -249,7 +250,7 @@ export function examplesFor(examples: Example[], target: { draft: string; medium
   const active = examples.filter((e) => e.meta.status === 'active').sort(newestFirst);
   return {
     draft: active.filter((e) => e.meta.scope === 'draft' && e.meta.draft === target.draft),
-    medium: active.filter((e) => e.meta.scope === 'medium' && target.medium !== null && e.meta.medium === target.medium),
+    medium: active.filter((e) => e.meta.scope === 'medium' && sameMedium(e.meta.medium, target.medium)),
     global: active.filter((e) => e.meta.scope === 'global'),
   };
 }

@@ -1,12 +1,10 @@
 <div align="center">
 
-<img src="apps/desktop/build/icon.svg" width="96" height="96" alt="Bragi">
+<p>
+  <img src="docs/images/readme-hero.png" alt="Bragi — Write with AI, grow together. Local-first Agent-Human CMS that turns your edits into a Decision Ledger." width="100%">
+</p>
 
-# Bragi
-
-### Write with AI, grow together.
-
-Local-first Agent-Human CMS that turns your edits into a Decision Ledger and teaches AI agents your writing style across every medium.
+**Write with AI, grow together.** — Local-first Agent-Human CMS that turns your edits into a Decision Ledger and teaches AI agents your writing style across every medium.
 
 <p>
   <a href="https://github.com/Fiction000/bragi/actions/workflows/ci.yml"><img src="https://github.com/Fiction000/bragi/actions/workflows/ci.yml/badge.svg" alt="CI (Linux, macOS, Windows)"></a>
@@ -55,6 +53,10 @@ Local-first Agent-Human CMS that turns your edits into a Decision Ledger and tea
 ---
 
 ## How it works in 3 steps
+
+<p align="center">
+  <img src="docs/images/readme-loop.png" alt="The Bragi Feedback Loop: Edit in Bragi -> Distill Diff -> Adopt into Decision Ledger -> Next Draft via MCP" width="100%">
+</p>
 
 | 1. Download &amp; open a sample | 2. Connect your AI agent in 1 click | 3. Edit, Finish, Adopt → AI remembers |
 | :--- | :--- | :--- |

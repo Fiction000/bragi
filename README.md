@@ -1,17 +1,121 @@
+<div align="center">
+
+<img src="apps/desktop/build/icon.svg" width="96" height="96" alt="Bragi">
+
 # Bragi
 
-Bragi keeps the decisions an author has made about their writing, and puts them in front of the agents that help write it.
+### Write with AI, grow together.
 
-It is a small set of local tools over plain files:
+Local-first Agent-Human CMS that turns your edits into a Decision Ledger and teaches AI agents your writing style across every medium.
 
-- a **decision ledger**: one Markdown file per decision ("never state a feeling the source table does not give"), kept in a folder you own;
-- **`bragi`**, a command-line reader, and an **MCP server** (Model Context Protocol) that give an agent the decisions that apply to one article (global, per medium, per article);
-- a read-only **list of drafts** with the stage each one has reached, and a **local editor** for the manuscript, which also holds the one screen where a decision is made;
-- **candidates**: questions a review report raised, and decisions an agent proposes. Candidates are not decisions.
+<p>
+  <a href="https://github.com/Fiction000/bragi/actions/workflows/ci.yml"><img src="https://github.com/Fiction000/bragi/actions/workflows/ci.yml/badge.svg" alt="CI (Linux, macOS, Windows)"></a>
+  <a href="https://www.npmjs.com/package/bragi-cms"><img src="https://img.shields.io/npm/v/bragi-cms?label=npm&color=cb3837" alt="npm version"></a>
+  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-1A1815?logo=apple&logoColor=white" alt="macOS Apple Silicon">
+  <img src="https://img.shields.io/badge/node-%3E%3D22.18-339933?logo=nodedotjs&logoColor=white" alt="Node >=22.18">
+  <img src="https://img.shields.io/badge/runtime%20deps-0-23201C" alt="0 runtime dependencies">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+</p>
 
-Everything is a file in your folders. There is no database and no hosted service; the editor listens on `127.0.0.1` only. The `bragi` command and the MCP server read GitHub (through your own `gh` login) only when you pass `--github`. The editor asks GitHub for PR state when it loads the list, if `--pr-repo` is given or an article names a repository or a PR (details under "More about the list").
+<br>
 
-## The idea
+<p>
+  <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.2/Bragi-0.1.0-arm64.dmg">
+    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.1.0--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.1.0-arm64.dmg)">
+  </a>
+</p>
+
+**Signed &amp; notarized for macOS Apple Silicon (macOS 14+)** — zero terminal required.
+
+[All Releases](https://github.com/Fiction000/bragi/releases) · [How it works](#how-it-works-in-3-steps) · [CLI &amp; Other OS](#cli) · [Technical Reference](#technical-reference)
+
+</div>
+
+---
+
+<p align="center">
+  <img src="docs/images/list.png" alt="Bragi drafts list showing five articles with medium, stage, waiting-on status, open decisions, and due date">
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/proposals.png" alt="Bragi candidates screen showing proposals from an agent with Adopt and Reject buttons">
+      <p align="center"><sub><b>Proposals</b> — Agent &amp; edit-distilled candidates wait here until you decide.</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/ledger.png" alt="Bragi decision ledger showing active decisions and one retired decision">
+      <p align="center"><sub><b>Decision Ledger</b> — Adopted rules live as plain Markdown files; retire any rule in two lines.</sub></p>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>Screenshots show the Japanese UI on a sample vault. Switch to English anytime via <code>BRAGI_LANG=en</code>, <code>?lang=en</code>, or Settings.</sub></p>
+
+---
+
+## How it works in 3 steps
+
+| 1. Download &amp; open a sample | 2. Connect your AI agent in 1 click | 3. Edit, Finish, Adopt → AI remembers |
+| :--- | :--- | :--- |
+| Install [`Bragi-0.1.0-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.2/Bragi-0.1.0-arm64.dmg) and launch **Bragi**. Choose **Try a sample first** — or point it at any plain Markdown folder, Obsidian vault, or GitHub repo. | Open **Connect agent** (`#/connect`) to wire up **Claude Code**, **Claude Desktop**, **Cursor**, or **Codex** over local MCP in one click (plus copy-paste JSON for Windsurf, Zed, and Gemini CLI). | Edit your manuscript and click **Finish**. Bragi distills your edits into candidate rules (and agents can propose candidates too). Click **Adopt** to write one ledger file — every next draft's `get_context` call applies it automatically. |
+
+<p align="center">
+  <img src="docs/diagrams/overview.svg" alt="Bragi's parts: an agent reaches the MCP server, you use the editor and the command line, and everything lands in plain folders. The only path into the ledger runs through the editor.">
+</p>
+
+> Dashed lines read; thick lines write. An agent can read drafts and the ledger and can write one thing: a candidate in the `proposals/` folder. Only the editor writes to the ledger, and only when you press **Adopt**.
+
+<p align="center">
+  <img src="docs/diagrams/decision-life.svg" width="420" alt="A review report raises a question and you answer it. An agent proposes the answer as a candidate. You adopt it in the editor, it becomes a ledger file, and get_context puts it into the next article's brief. If the same finding comes back, recurrence counts it; if the reason is gone, you retire it.">
+</p>
+
+---
+
+## Why Bragi?
+
+| Decision Ledger (1 file per rule) | Human-only write boundary via MCP | Local-first privacy |
+| :--- | :--- | :--- |
+| Every editorial judgment ("never state a feeling the source table does not give") is stored as one plain Markdown file (`D-YYYY-MM-DD-<slug>.md`) scoped to `global`, `medium`, or `draft`. Diffable in Git, readable in Obsidian, and retirable without deleting history. | An agent may read your ledger and propose a candidate, which lands in a separate folder the ledger reader never touches. The MCP server has **no tool to adopt, reject, or write the ledger** — no prompt can make it mutate your rules. | Everything is plain files in folders you own. No database, no hosted service, no telemetry. The editor binds strictly to `127.0.0.1` (with optional Cloudflare Access for self-hosted remote access). |
+
+---
+
+<a id="cli"></a>
+
+## CLI &amp; Other OS (Linux / Windows)
+
+Prefer the terminal or running on Linux / Windows? Install the zero-dependency bundle (`bragi`, `bragi-cms`, `bragi-mcp`, `bragi-editor`) via **npm**, **Homebrew**, or from source. Requires **Node.js 22.18+** (`gh` is optional for GitHub PR state).
+
+```sh
+# npm (macOS, Linux, Windows)
+npm install -g bragi-cms
+bragi --help
+
+# Or run without installing globally
+npx bragi-cms --help
+
+# Homebrew (macOS / Linux)
+brew install fiction000/tap/bragi
+```
+
+**From source:**
+
+```sh
+git clone https://github.com/Fiction000/bragi.git && cd bragi
+npm ci --ignore-scripts
+npm run build          # builds the editor frontend and dist/ bundle
+npm test && npm run typecheck
+```
+
+> **Distribution note:** The root CLI and editor bundle is distributed publicly as `bragi-cms` on npm and via Homebrew (`fiction000/tap`); internal workspace packages (`@wle/*`, `bragi-desktop`) remain `private`. When running from a source checkout without a global install, substitute `node packages/core/src/bragi.ts` (or `npx bragi` after `npm run build`) wherever `bragi` appears below.
+
+---
+
+## Technical Reference
+
+Everything in Bragi is inspectable plain files: a **decision ledger**, the **`bragi`** CLI and **MCP server**, a read-only **list of drafts** and **local editor**, and **candidates** waiting for your decision.
+
+### The idea &amp; security boundary
 
 Only a person turns a judgement into a rule.
 
@@ -19,40 +123,18 @@ An agent may read the ledger. An agent may propose a decision, and the proposal 
 
 Because a rule that outlives its reason does harm, a decision can be retired. Retiring edits two lines of one file (on the editor's ledger screen, `#/ledger`), and a retired decision is never handed to an agent.
 
-## How it works
+Everything is a file in your folders. There is no database and no hosted service; the editor listens on `127.0.0.1` only. The `bragi` command and the MCP server read GitHub (through your own `gh` login) only when you pass `--github`. The editor asks GitHub for PR state when it loads the list, if `--pr-repo` is given or an article names a repository or a PR (details under "Drafts folder layout, stages &amp; list rules").
 
-![Bragi's parts: an agent reaches the MCP server, you use the editor and the command line, and everything lands in plain folders. The only path into the ledger runs through the editor.](docs/diagrams/overview.svg)
+<details>
+<summary><strong>Quickstart: interactive wizard, CLI &amp; existing vault, manual MCP setup</strong></summary>
 
-Dashed lines read; thick lines write. An agent can read drafts and the ledger and can write one thing: a candidate in the proposals folder. Only the editor writes to the ledger, and only when you press a button.
+### Requirements
 
-One decision's life, from a review question to a rule that reaches the next article:
-
-<img src="docs/diagrams/decision-life.svg" width="420" alt="A review report raises a question and you answer it. An agent proposes the answer as a candidate. You adopt it in the editor, it becomes a ledger file, and get_context puts it into the next article's brief. If the same finding comes back, recurrence counts it; if the reason is gone, you retire it.">
-
-## Status
-
-Published on GitHub. The packages are `private` on purpose: nothing here is meant for `npm publish`. Use it from a checkout.
-
-## Requirements
-
-Node.js 22.18 or newer (the code runs as TypeScript with the types stripped) and npm. `gh` is optional. With it, the editor's list shows PR state, CI and review-gate verdicts; `bragi` and the MCP server show them too when you pass `--github`. Without it, the list still shows, with PR state marked unknown.
+Node.js 22.18 or newer (source runs as TypeScript with the types stripped) and npm. `gh` is optional. With it, the editor's list shows PR state, CI and review-gate verdicts; `bragi` and the MCP server show them too when you pass `--github`. Without it, the list still shows, with PR state marked unknown.
 
 The editor's interface supports Japanese and English (`BRAGI_LANG` / `lang`, `?lang=`, or Settings). Stage names and the author name are settings (below); default CLI and generated report headings use Japanese conventions.
 
-## Install
-
-```sh
-git clone https://github.com/Fiction000/bragi.git && cd bragi
-npm ci --ignore-scripts
-npm run build          # the editor's front end
-npm test && npm run typecheck
-```
-
-Below, `bragi` stands for `node packages/core/src/bragi.ts`, run from the checkout. Inside the checkout, `npx bragi` runs the same file.
-
-## Quickstart
-
-### Fastest way to try Bragi (interactive wizard + sample articles)
+### Fastest way to try Bragi from source (interactive wizard + sample articles)
 
 ```sh
 BRAGI_CONFIG=/tmp/bragi-try.config.json node apps/editor/server.mjs --desktop
@@ -60,7 +142,7 @@ BRAGI_CONFIG=/tmp/bragi-try.config.json node apps/editor/server.mjs --desktop
 
 Open `http://127.0.0.1:4317` in a browser. Choose **Try a sample first** (or pick a plain Markdown folder, Obsidian vault, or GitHub repo), then choose an agent — or choose **Start without an agent** to explore the editor and decision ledger first and configure an agent later in Settings (`#/settings`).
 
-### CLI & existing vault
+### CLI &amp; existing vault
 
 ```sh
 mkdir -p ~/notes/blog/drafts
@@ -70,49 +152,16 @@ export BRAGI_LEDGER=blog/decisions
 export BRAGI_PROPOSALS=blog/proposed
 export BRAGI_AUTHOR=Sam
 
-node packages/core/src/bragi.ts doctor                      # check config, folders, ledger, MCP clients, and editor
-node packages/core/src/bragi.ts submit ./my-post.md         # register a draft and print its editor URL
-node packages/core/src/bragi.ts list                        # list drafts and stages (add --json for JSON)
-node packages/core/src/bragi.ts connect                     # register Bragi MCP server and workflow skill with clients
-npm start                                                   # start the list and editor at http://127.0.0.1:4317
+bragi doctor                      # check config, folders, ledger, MCP clients, and editor
+bragi submit ./my-post.md         # register a draft and print its editor URL
+bragi list                        # list drafts and stages (add --json for JSON)
+bragi connect                     # register Bragi MCP server and workflow skill with clients
+bragi-editor                      # start the list and editor at http://127.0.0.1:4317 (or `npm start` from source)
 ```
 
-Run `node packages/core/src/bragi.ts --help` for the full command list (including `submit`, `connect`, `doctor`, `docs`, `patch`, `decision`, `review`, `list`, `context`, `candidates`, `recurrence`, and `edit-volume`).
+Run `bragi --help` (or `node packages/core/src/bragi.ts --help` from source) for the full command list (including `submit`, `connect`, `doctor`, `docs`, `patch`, `decision`, `review`, `list`, `context`, `candidates`, `recurrence`, and `edit-volume`).
 
-## Configure
-
-Nothing is found by a built-in path. Point Bragi at your folders with environment variables, or with one JSON file named by `BRAGI_CONFIG`. Precedence, highest first: a command-line flag, the environment, the file, the default.
-
-| environment | file key | meaning | default |
-|---|---|---|---|
-| `BRAGI_CONFIG` | | path of a JSON file with the keys in this table | none |
-| `BRAGI_VAULT` | `vault` | the folder everything else is under | none |
-| `BRAGI_DRAFTS` | `drafts` | folder with one sub-folder per article | `drafts` |
-| `BRAGI_LEDGER` | `ledger` | the decision ledger | `ledger` |
-| `BRAGI_PROPOSALS` | `proposals` | proposed decisions, outside the ledger | `proposals` |
-| `BRAGI_TASKNOTES` | `taskNotes` | notes with `key`, `kanban`, `due` and `status` in their front matter, for due dates | none |
-| `BRAGI_TASK_IDS` | `taskIds` | regular expressions for the task ids an article's files may mention (environment: separated by `\|\|\|`) | none |
-| `BRAGI_AUTHOR` | `author` | what the deciding person is called in labels and in `decided_by` | `著者` |
-| `BRAGI_TIMEZONE` | | IANA time zone for the dates written into files | the machine's |
-| `BRAGI_LANG` | `lang` | the editor's interface language, `ja` or `en`; a `?lang=` choice in the browser still wins | the browser's language, else English |
-| `BRAGI_DISTILL` | | `claude` distils judgments from your edits after a finish with the Claude Code CLI, whatever `BRAGI_AGENT` is; environment only | the agent `BRAGI_AGENT` chooses |
-| `BRAGI_DISTILL_MODEL` | | the model for that distillation (Claude Code CLI or Anthropic API) | the CLI's default; for the API, `BRAGI_AGENT_MODEL` |
-| `BRAGI_AGENT` | | the agent behind ⌘K edits and section review: `claude` (Claude Code CLI, `BRAGI_CLAUDE_BIN`), `anthropic` (Anthropic API; key in `BRAGI_ANTHROPIC_API_KEY` or the macOS Keychain item `security add-generic-password -s bragi -a anthropic-api-key -w`) or `hermes` (`BRAGI_HERMES_API_URL` and `BRAGI_HERMES_API_KEY`, loopback only); environment only | `hermes` when its URL and key are set, otherwise off |
-| `BRAGI_ANTHROPIC_BASE_URL` | | another endpoint for `BRAGI_AGENT=anthropic` that speaks the Messages API | `https://api.anthropic.com` |
-| `BRAGI_AGENT_MODEL` | | the model for `BRAGI_AGENT=claude` or `anthropic` | the CLI's default; `claude-opus-5-5` for the API |
-| | `stageLabels` | names of the stages; `{author}` is replaced by the author | see below |
-
-A relative path is resolved against the vault; an absolute path stands alone. With nothing configured, `bragi` exits 1 and says which setting is missing.
-
-Command-line flags differ by tool:
-
-- `bragi`: `--drafts-root`, `--ledger`, `--tasknotes`, `--drafts-index`, `--github`, `--json`.
-- MCP server: `--drafts-root`, `--ledger`, `--proposals`, `--tasknotes`, `--drafts-index`, `--github`, `--pr-repo owner/name`.
-- Editor: `--drafts-root`, `--ledger`, `--proposals`, `--tasknotes`, `--drafts-index`, `--pr-repo owner/name`, `--port`, `--run <dir>`, `--public-host` (with the `--access-*` flags below). It has no `--github`.
-
-A starting point is in `bragi.config.example.json`. Keep your own copy outside the repository or under the name `bragi.config.json`, which `.gitignore` excludes.
-
-## The smallest setup on an existing vault
+### The smallest setup on an existing vault
 
 You keep notes in `~/notes`. Articles live in `~/notes/blog/drafts`, and you want the decisions in `~/notes/blog/decisions`:
 
@@ -150,7 +199,7 @@ EOF
 node packages/core/src/bragi.ts context my-post-20261101   # prints the decision (the headings are in Japanese)
 ```
 
-`scope: global` applies the decision to every article. The file name must be `<id>.md`. The other fields are described under "The ledger".
+`scope: global` applies the decision to every article. The file name must be `<id>.md`. The other fields are described under "Decision ledger schema, candidates, distillation, recurrence &amp; edit volume".
 
 An entry for the same setup, to put in the configuration of an MCP-capable client (where it goes depends on the client):
 
@@ -166,7 +215,46 @@ It does not pass `--github`, so PRs show as unknown through MCP. To ask GitHub, 
 
 Bragi never creates your folders on a read. The proposals folder is created the first time an agent proposes something.
 
-## What a drafts folder looks like
+</details>
+
+<details>
+<summary><strong>Configuration: environment variables, config JSON &amp; CLI flags</strong></summary>
+
+Nothing is found by a built-in path. Point Bragi at your folders with environment variables, or with one JSON file named by `BRAGI_CONFIG`. Precedence, highest first: a command-line flag, the environment, the file, the default.
+
+| environment | file key | meaning | default |
+|---|---|---|---|
+| `BRAGI_CONFIG` | | path of a JSON file with the keys in this table | none |
+| `BRAGI_VAULT` | `vault` | the folder everything else is under | none |
+| `BRAGI_DRAFTS` | `drafts` | folder with one sub-folder per article | `drafts` |
+| `BRAGI_LEDGER` | `ledger` | the decision ledger | `ledger` |
+| `BRAGI_PROPOSALS` | `proposals` | proposed decisions, outside the ledger | `proposals` |
+| `BRAGI_TASKNOTES` | `taskNotes` | notes with `key`, `kanban`, `due` and `status` in their front matter, for due dates | none |
+| `BRAGI_TASK_IDS` | `taskIds` | regular expressions for the task ids an article's files may mention (environment: separated by `\|\|\|`) | none |
+| `BRAGI_AUTHOR` | `author` | what the deciding person is called in labels and in `decided_by` | `著者` |
+| `BRAGI_TIMEZONE` | | IANA time zone for the dates written into files | the machine's |
+| `BRAGI_LANG` | `lang` | the editor's interface language, `ja` or `en`; a `?lang=` choice in the browser still wins | the browser's language, else English |
+| `BRAGI_DISTILL` | | `claude` distils judgments from your edits after a finish with the Claude Code CLI, whatever `BRAGI_AGENT` is; environment only | the agent `BRAGI_AGENT` chooses |
+| `BRAGI_DISTILL_MODEL` | | the model for that distillation (Claude Code CLI or Anthropic API) | the CLI's default; for the API, `BRAGI_AGENT_MODEL` |
+| `BRAGI_AGENT` | | the agent behind ⌘K edits and section review: `claude` (Claude Code CLI, `BRAGI_CLAUDE_BIN`), `anthropic` (Anthropic API; key in `BRAGI_ANTHROPIC_API_KEY` or the macOS Keychain item `security add-generic-password -s bragi -a anthropic-api-key -w`) or `hermes` (`BRAGI_HERMES_API_URL` and `BRAGI_HERMES_API_KEY`, loopback only); environment only | `hermes` when its URL and key are set, otherwise off |
+| `BRAGI_ANTHROPIC_BASE_URL` | | another endpoint for `BRAGI_AGENT=anthropic` that speaks the Messages API | `https://api.anthropic.com` |
+| `BRAGI_AGENT_MODEL` | | the model for `BRAGI_AGENT=claude` or `anthropic` | the CLI's default; `claude-opus-5-5` for the API |
+| | `stageLabels` | names of the stages; `{author}` is replaced by the author | see below |
+
+A relative path is resolved against the vault; an absolute path stands alone. With nothing configured, `bragi` exits 1 and says which setting is missing.
+
+Command-line flags differ by tool:
+
+- `bragi`: `--drafts-root`, `--ledger`, `--tasknotes`, `--drafts-index`, `--github`, `--json`.
+- MCP server: `--drafts-root`, `--ledger`, `--proposals`, `--tasknotes`, `--drafts-index`, `--github`, `--pr-repo owner/name`.
+- Editor: `--drafts-root`, `--ledger`, `--proposals`, `--tasknotes`, `--drafts-index`, `--pr-repo owner/name`, `--port`, `--run <dir>`, `--public-host` (with the `--access-*` flags below). It has no `--github`.
+
+A starting point is in `bragi.config.example.json`. Keep your own copy outside the repository or under the name `bragi.config.json`, which `.gitignore` excludes.
+
+</details>
+
+<details>
+<summary><strong>Drafts folder layout, stages &amp; list rules</strong></summary>
 
 One folder directly under the drafts root is one article. The slug is the folder name.
 
@@ -198,7 +286,7 @@ The stage is derived from these files and never written by hand. The furthest pr
 | `writing` | 執筆中 (writing) | none of the above |
 | `awaiting-pr` | PR待ち (awaiting a PR) | never derived; only `status.override.json` can set it |
 
-A PR whose state `gh` could not read is treated as open. The stage keys are what `stageLabels` and `status.override.json` use. The gate verdict is read from a PR comment (format under "Conventions of your workflow"); any `NEEDS_<WORD>` is reported as `NEEDS_AUTHOR`. The rules are in `packages/core/src/stage.ts` and are pinned by `packages/core/test/scan.test.ts`.
+A PR whose state `gh` could not read is treated as open. The stage keys are what `stageLabels` and `status.override.json` use. The gate verdict is read from a PR comment (format under "Workflow conventions"); any `NEEDS_<WORD>` is reported as `NEEDS_AUTHOR`. The rules are in `packages/core/src/stage.ts` and are pinned by `packages/core/test/scan.test.ts`.
 
 Rename a stage in the config file:
 
@@ -228,7 +316,10 @@ More about the list:
 
 The list only reads: `/api/dashboard` accepts GET, the scan opens files for reading, and the UI sends no other request.
 
-## Conventions of your workflow (optional)
+</details>
+
+<details>
+<summary><strong>Workflow conventions (optional): review reports, findings tables, review-gate comments, editor runs, placeholders</strong></summary>
 
 The list reads some file names and formats by fixed rules. Bragi does not create these files, and none is required.
 
@@ -259,7 +350,12 @@ The list reads some file names and formats by fixed rules. Bragi does not create
   `id` is lower-case letters, digits and hyphens (up to 64) and unique. `title`, `medium` and `version` are strings. `source` is a path relative to the folder of `editor-targets.json`, without `..`, to a file inside it. The editor needs all five; the list itself reads `id`, `title`, `medium` and `source`. The editor writes `05_final/editor/<id>/nat-final.md`, `nat-notes.json` and, when the author finishes, `finished.json`. These names are fixed. Without `editor-targets.json` the article has no editor run and cannot be opened for editing.
 - **Placeholders.** A `〔label〕` in the manuscript is an open decision when the label starts with the author's name (`BRAGI_AUTHOR`) or contains `要確認`, `要入力`, `未記入`, `TBD` or `TODO`. Other labels, such as `〔図1：キャプション〕`, are not counted.
 
-## The ledger
+</details>
+
+<details>
+<summary><strong>Decision ledger schema, candidates, distillation, recurrence &amp; edit volume</strong></summary>
+
+### The ledger
 
 One decision, one file, `D-<date>-<slug>.md`, in the ledger folder:
 
@@ -283,9 +379,9 @@ State only the feelings the source table gives. Leave out "surprised" and "cast 
 
 Unknown keys are an error, except common note-taking metadata (`tags`, `created`, `updated`, `agent_generated`, `aliases`, `owner`, `sources`, `project`), which is accepted and ignored. A file that cannot be read is reported with the reason and does not stop the others. Creating a decision never overwrites a file; retiring changes the status line and adds `retired_at`. The id is `D-YYYY-MM-DD-<slug>` (lower-case letters, digits and hyphens in the slug), and the file name must be `<id>.md`; a file whose name differs is reported as unreadable.
 
-## Candidates
+### Candidates
 
-A candidate is not a decision. There are two kinds.
+A candidate is not a decision. There are three sources:
 
 - **From a review report.** `bragi candidates <slug>` (and the `get_candidates` tool) lists the questions (`Q01`, `Q02`…) in an article's review reports. Each is `in-ledger` (a decision's `source` already cites it), `answered` (the report carries an answer) or `open`. Nothing is written.
 - **From an agent.** `propose_decision` writes `P-<date>-<slug>.md` in the proposals folder, with the same fields a decision has plus `proposed_by`, `proposed_at` and `status: pending | adopted | rejected`. It is validated with the ledger's own schema first. The same wording for the same scope returns the existing proposal. The editor shows the folder at `#/proposals`, where the person adopts or rejects (`GET /api/proposals`, `POST /api/proposals/adopt|reject`). Adopting may name another scope (`{"id", "scope", "medium"?, "draft"?}`); a scope the decision cannot hold is a 400.
@@ -293,13 +389,16 @@ A candidate is not a decision. There are two kinds.
 
 `bragi recurrence [slug]` counts in how many articles the findings of the review reports fall under each active decision, by fixed rules, tried in this order: the decision's id named in the finding, the decision's check regex, a phrase in 「」 brackets from the decision's text, a tag. No model is involved. The tags are six built-in topics (`unsourced-feeling-evaluation`, `superlative`, `translator-intent`, `reread-invite`, `edition-claim`, `secondary-source`), matched against the decision's text and the finding with Japanese patterns, defined in `packages/core/src/recurrence.ts`. A decision's `tags:` key is not used, and no setting adds a topic. A decision's own article is not counted: it is the one named by the decision's `draft` key, or else by the `drafts/<slug>/` part of its `source`.
 
-## Edit volume
+### Edit volume
 
 `bragi edit-volume <dir>` shows how much the author changed each confirmed draft: it compares the source file named in a run's `editor-targets.json` with the editor's `nat-final.md` and prints the sentences and characters of both, the number of sentences changed, and the characters added and removed (`--json` prints the same as JSON). Give it one run folder, or a folder to search; every run found under it is listed, a target with no `finished.json` shows as 未確定 (not confirmed), and a target whose source file is missing or was edited after confirming shows the reason and no numbers. The output is a record of the amount and does not say what caused it.
 
-## MCP tools
+</details>
 
-`node apps/mcp/src/server.ts`, over stdio. Flags: `--drafts-root --ledger --proposals --tasknotes --drafts-index --pr-repo --github`.
+<details>
+<summary><strong>MCP tools reference (stdio)</strong></summary>
+
+`bragi-mcp` (or `node apps/mcp/src/server.ts` from source), over stdio. Flags: `--drafts-root --ledger --proposals --tasknotes --drafts-index --pr-repo --github`.
 
 Read-only (`readOnlyHint`):
 
@@ -320,22 +419,14 @@ Writes (neither writes the ledger or adopts/finishes a draft):
 
 Unknown ids come back as an error that lists the known ones. `stdout` carries only the protocol.
 
-## The editor
+</details>
 
-The screens below show the Japanese interface from a made-up vault (switch to English with `BRAGI_LANG=en`, `?lang=en`, or Settings). The list:
+<details>
+<summary><strong>Editor, desktop app (plain folder layout, activation log, agent connect) &amp; Cloudflare Access</strong></summary>
 
-![The list of drafts: five made-up articles with their medium, stage, who each waits on, open decisions and due date.](docs/images/list.png)
+### Editor server
 
-An agent's candidates wait on their own screen until you adopt or reject them:
-
-![The candidates screen: two proposals from an agent, each with an adopt and a reject button.](docs/images/proposals.png)
-
-An adopted candidate becomes a ledger file; a decision you no longer want is retired, not deleted:
-
-![The ledger screen: three active decisions, one of them just adopted, and one retired decision shown greyed out.](docs/images/ledger.png)
-
-
-`npm start` serves the list at `/`; each article's manuscript opens at `/r/<key>/`. The server binds only to `127.0.0.1` (port 4317, or `--port`). Original files stay untouched: edits and reasons are stored under `05_final/editor/<id>/`, and finishing is an explicit action; autosave alone never marks a draft finished. A key is opaque and never a path; only runs the scanner found can be opened. `npm start -- --run <dir>` opens a single run.
+`bragi-editor` (or `npm start` from source) serves the list at `/`; each article's manuscript opens at `/r/<key>/`. The server binds only to `127.0.0.1` (port 4317, or `--port`). Original files stay untouched: edits and reasons are stored under `05_final/editor/<id>/`, and finishing is an explicit action; autosave alone never marks a draft finished. A key is opaque and never a path; only runs the scanner found can be opened. `npm start -- --run <dir>` opens a single run.
 
 ### A plain folder of Markdown (the desktop app)
 
@@ -357,7 +448,7 @@ Activation is: app start, setup, a first request to the agent, a first adopted c
 
 ### Connect your agent (the desktop app)
 
-Once a folder is chosen, the desktop app has a page at `#/connect` ("Connect agent") with one button each for Claude Code and Claude Desktop. It adds or updates `mcpServers.bragi` in that program's user settings and leaves every other key and server as it is:
+Once a folder is chosen, the desktop app has a page at `#/connect` ("Connect agent") with 1-click setup for Claude Code, Claude Desktop, Cursor, and Codex (plus manual JSON snippets for Windsurf, Zed, Gemini CLI, and other MCP clients). For JSON-configured clients, it adds or updates `mcpServers.bragi` in that program's user settings and leaves every other key and server as it is:
 
 | client | file |
 |---|---|
@@ -372,7 +463,10 @@ The entry starts the MCP server shipped inside the app, with the app's own execu
 
 `--public-host <name>` makes the server also answer for that hostname (for example through a Cloudflare Tunnel to the loopback port). It must come with `--access-team <team>.cloudflareaccess.com`, `--access-aud <application AUD>` and one or more `--access-email <owner>`; without them the server does not start. Every request with that Host needs a `Cf-Access-Jwt-Assertion` signed by the team (RS256, keys from `/cdn-cgi/access/certs`), for that AUD, unexpired, from a listed email; service tokens are refused. Writes also need `Origin: https://<name>`. Requests to `127.0.0.1` keep working.
 
-## Develop
+</details>
+
+<details>
+<summary><strong>Development, architecture &amp; signed macOS distribution</strong></summary>
 
 ```sh
 npm test            # packages/core, apps/editor, apps/mcp, apps/desktop
@@ -425,6 +519,10 @@ Instead of a profile, `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_IS
 
 `build/entitlements.mac.plist` grants `com.apple.security.cs.allow-jit` and nothing else. V8 cannot start under the hardened runtime without it, in the window or in the MCP server that runs the app as Node (`ELECTRON_RUN_AS_NODE=1`).
 
-## Licence
+</details>
 
-MIT, see `LICENSE`.
+---
+
+## License
+
+MIT, see [LICENSE](LICENSE).

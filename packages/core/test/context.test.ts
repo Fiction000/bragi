@@ -138,3 +138,33 @@ test('context: organizes active decisions into Voice / Style / Audience layers, 
     assert.doesNotMatch(tamperedMd, /D-2026-12-12-tampered（[^）]*観測事実/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('context: decisionsFor matches SNS（X @sample_writer） and X（@sample_writer） in both directions while keeping distinct media isolated', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wle-ctx-medium-alias-'));
+  const L = path.join(dir, 'ledger');
+  try {
+    await createDecision(L, mk('D-2026-12-10-sns-x', { scope: 'medium', draft: null, medium: 'SNS（X @sample_writer）', body: 'X投稿は1段落を短く切る。' }));
+    await createDecision(L, mk('D-2026-12-11-plain-x', { scope: 'medium', draft: null, medium: 'X（@sample_writer）', body: '冒頭1文目で論点を置く。' }));
+    await createDecision(L, mk('D-2026-12-11-zenn', { scope: 'medium', draft: null, medium: 'Zenn', body: 'Zenn向けコード例を載せる。' }));
+    await createDecision(L, mk('D-2026-12-11-kotori', { scope: 'medium', draft: null, medium: 'Kotori', body: 'Kotori向けトーン。' }));
+    await createDecision(L, mk('D-2026-12-11-journal', { scope: 'medium', draft: null, medium: '文芸誌', body: '文芸誌向けトーン。' }));
+    await createDecision(L, mk('D-2026-12-11-site', { scope: 'medium', draft: null, medium: 'example.dev', body: 'example.dev向けトーン。' }));
+
+    const { decisions } = await loadLedger(L);
+    const snsTarget = decisionsFor(decisions, { draft: 'x-post', medium: 'SNS（X @sample_writer）' });
+    assert.deepEqual(snsTarget.medium.map((d) => d.meta.id), ['D-2026-12-10-sns-x', 'D-2026-12-11-plain-x']);
+
+    const xTarget = decisionsFor(decisions, { draft: 'x-post', medium: 'X（@sample_writer）' });
+    assert.deepEqual(xTarget.medium.map((d) => d.meta.id), ['D-2026-12-10-sns-x', 'D-2026-12-11-plain-x']);
+
+    assert.deepEqual(decisionsFor(decisions, { draft: 'z', medium: 'Zenn' }).medium.map((d) => d.meta.id), ['D-2026-12-11-zenn']);
+    assert.deepEqual(decisionsFor(decisions, { draft: 'k', medium: 'Kotori' }).medium.map((d) => d.meta.id), ['D-2026-12-11-kotori']);
+    assert.deepEqual(decisionsFor(decisions, { draft: 'p', medium: '文芸誌' }).medium.map((d) => d.meta.id), ['D-2026-12-11-journal']);
+    assert.deepEqual(decisionsFor(decisions, { draft: 'd', medium: 'example.dev' }).medium.map((d) => d.meta.id), ['D-2026-12-11-site']);
+
+    const md = renderContext(decisions, { draft: 'x-post', medium: 'X（@sample_writer）' });
+    assert.match(md, /有効な判断 2件（全体 0・媒体 2・この記事 0）/);
+    assert.ok(md.includes('D-2026-12-10-sns-x') && md.includes('D-2026-12-11-plain-x'));
+    assert.ok(!md.includes('D-2026-12-11-zenn') && !md.includes('D-2026-12-11-kotori') && !md.includes('D-2026-12-11-journal'));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

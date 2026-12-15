@@ -31,24 +31,45 @@ One decision's life, from a review question to a rule that reaches the next arti
 
 ## Status
 
-Published on GitHub. The packages are `private` on purpose: nothing here is meant for `npm publish`. Use it from a checkout.
+Published on GitHub. The root CLI and editor bundle is distributed as `bragi-cms` on npm and via Homebrew (`fiction000/tap`); the internal workspace packages (`@wle/*`, `bragi-desktop`) remain `private`.
 
 ## Requirements
 
-Node.js 22.18 or newer (the code runs as TypeScript with the types stripped) and npm. `gh` is optional. With it, the editor's list shows PR state, CI and review-gate verdicts; `bragi` and the MCP server show them too when you pass `--github`. Without it, the list still shows, with PR state marked unknown.
+Node.js 22.18 or newer (source runs as TypeScript with the types stripped) and npm. `gh` is optional. With it, the editor's list shows PR state, CI and review-gate verdicts; `bragi` and the MCP server show them too when you pass `--github`. Without it, the list still shows, with PR state marked unknown.
 
 The editor's interface supports Japanese and English (`BRAGI_LANG` / `lang`, `?lang=`, or Settings). Stage names and the author name are settings (below); default CLI and generated report headings use Japanese conventions.
 
 ## Install
 
+### npm
+
+```sh
+npm install -g bragi-cms
+```
+
+Installs the `bragi` (alias `bragi-cms`), `bragi-mcp`, and `bragi-editor` commands. To run without installing globally:
+
+```sh
+npx bragi-cms --help
+```
+
+### Homebrew (macOS)
+
+```sh
+brew install fiction000/tap/bragi          # CLI, MCP server, and local editor
+brew install --cask fiction000/tap/bragi   # macOS desktop app (Apple Silicon, macOS 14+)
+```
+
+### From source
+
 ```sh
 git clone https://github.com/Fiction000/bragi.git && cd bragi
 npm ci --ignore-scripts
-npm run build          # the editor's front end
+npm run build          # the editor's front end and dist/ bundle
 npm test && npm run typecheck
 ```
 
-Below, `bragi` stands for `node packages/core/src/bragi.ts`, run from the checkout. Inside the checkout, `npx bragi` runs the same file.
+If `bragi-cms` is not installed globally, run `node packages/core/src/bragi.ts` from the checkout wherever `bragi` appears below (after `npm run build`, `npx bragi` runs the built `./dist/bragi.mjs`).
 
 ## Quickstart
 

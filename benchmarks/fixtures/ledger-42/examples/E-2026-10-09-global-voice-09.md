@@ -1,0 +1,28 @@
+---
+id: E-2026-10-09-global-voice-09
+scope: global
+medium: null
+draft: null
+status: active
+decided_by: SampleAuthor
+decided_at: 2026-10-09
+source: drafts/sample-09/editor#E01
+source_title: "Editorial Sample 09"
+linked_decision: D-2026-09-03-no-hype-superlatives
+---
+
+### Before
+
+```
+This groundbreaking workflow update left everyone amazed in scenario 9.
+```
+
+### After
+
+```
+This workflow update cut context size by half in scenario 9.
+```
+
+### Why
+
+Replace unverified feelings and hype adjectives with observable outcomes.

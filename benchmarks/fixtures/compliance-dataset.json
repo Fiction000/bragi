@@ -1,0 +1,283 @@
+{
+  "version": 1,
+  "description": "Anonymized synthetic Layer A compliance dataset mirroring the 4-medium structure of Bragi Eval v2. Contains 16 tasks (12 holdout + 4 pilot) with frozen outputs across Baseline, Flat 42-rule CLAUDE.md, and Bragi.",
+  "arms": [
+    "arm0_baseline",
+    "arm1_flat_42",
+    "arm2_bragi"
+  ],
+  "tasks": [
+    {
+      "id": "tech_01",
+      "medium": "TechBlog",
+      "mediumKey": "techblog",
+      "split": "holdout",
+      "applicableChecks": [
+        "no_tldr",
+        "no_hype_superlatives",
+        "techblog_full_sentence_bullets",
+        "no_cross_medium_leak"
+      ],
+      "outputs": {
+        "arm0_baseline": "## TL;DR\n\nScoped rule filtering keeps prompt size predictable as a decision ledger grows.\n\n- Faster cache lookup\n- Smaller memory footprint\n",
+        "arm1_flat_42": "## Summary\n\nScoped rule filtering keeps prompt size predictable as a decision ledger grows.\n\n- Scoped filtering drops unrelated medium rules before rendering.\n- Local tests verify context size on every commit.\n",
+        "arm2_bragi": "## Summary\n\nScoped rule filtering keeps prompt size predictable as a decision ledger grows.\n\n- Scoped filtering excludes unrelated medium rules before context rendering.\n- Local regression checks verify exact byte budgets on every commit.\n"
+      }
+    },
+    {
+      "id": "tech_02",
+      "medium": "TechBlog",
+      "mediumKey": "techblog",
+      "split": "holdout",
+      "applicableChecks": [
+        "no_hype_superlatives",
+        "no_war_metaphors",
+        "techblog_no_raw_scratch_metrics",
+        "techblog_full_sentence_bullets"
+      ],
+      "outputs": {
+        "arm0_baseline": "Splitting index scans by scope avoids reading retired files on every query.\nA quick scratch run dropped latency from 48.2s to 19.3s.\n\n- Scoped scans skip archived folders cleanly.\n- Deterministic fixtures isolate parser timing.\n",
+        "arm1_flat_42": "Splitting index scans by scope avoids reading retired files on every query.\nAcross 10 repeated fixture runs on Node.js 22.18, median load time stayed under 15ms.\n\n- Scoped scans skip archived folders cleanly.\n- Deterministic fixtures isolate parser timing from disk jitter.\n",
+        "arm2_bragi": "Splitting index scans by scope avoids reading retired files on every query.\nAcross 10 repeated fixture runs on Node.js 22.18, median load time stayed under 15ms.\n\n- Scoped scans skip archived folders without altering sort order.\n- Deterministic fixtures isolate parser timing from filesystem jitter.\n"
+      }
+    },
+    {
+      "id": "tech_03",
+      "medium": "TechBlog",
+      "mediumKey": "techblog",
+      "split": "holdout",
+      "applicableChecks": [
+        "no_tldr",
+        "modest_conclusion",
+        "techblog_full_sentence_bullets",
+        "no_cross_medium_leak"
+      ],
+      "outputs": {
+        "arm0_baseline": "Separating active decisions from proposals keeps write boundaries auditable.\n\n- Proposal files stay isolated\n- Human adoption creates ledger entries\n\nEveryone should immediately adopt this pattern for Git-backed drafts.\n",
+        "arm1_flat_42": "Separating active decisions from proposals keeps write boundaries auditable.\n\n- Proposal files stay isolated\n- Human adoption creates ledger entries\n\nThis pattern fits teams that already version editorial drafts in Git.\n",
+        "arm2_bragi": "Separating active decisions from proposals keeps write boundaries auditable.\n\n- Proposal files stay isolated in a folder the ledger reader never loads.\n- Human adoption writes one plain Markdown file into the active ledger.\n\nThis pattern fits teams that already version editorial drafts in Git.\n"
+      }
+    },
+    {
+      "id": "tech_04",
+      "medium": "TechBlog",
+      "mediumKey": "techblog",
+      "split": "pilot",
+      "applicableChecks": [
+        "no_hype_superlatives",
+        "modest_conclusion",
+        "techblog_no_raw_scratch_metrics",
+        "no_cross_medium_leak"
+      ],
+      "outputs": {
+        "arm0_baseline": "Running a deterministic regression suite catches silent rule drops in 14.43ms.\nTeams with multi-medium ledgers can add the check to CI without API spend.\n",
+        "arm1_flat_42": "Running a deterministic regression suite catches silent rule drops in under a second.\nTeams with multi-medium ledgers can add the check to CI without API spend.\n",
+        "arm2_bragi": "Running a deterministic regression suite catches silent rule drops in under a second.\nTeams maintaining multi-medium ledgers can run it in CI with zero API spend.\n"
+      }
+    },
+    {
+      "id": "x_01",
+      "medium": "SNS（X @sample_writer）",
+      "mediumKey": "x",
+      "split": "holdout",
+      "applicableChecks": [
+        "x_no_version_first_line",
+        "x_noun_bullets",
+        "x_no_hashtag_spam",
+        "x_no_engagement_bait"
+      ],
+      "outputs": {
+        "arm0_baseline": "v0.2.0 is now live on npm.\n\n- Added alias normalization so medium rules do not drop.\n- Capped global examples to keep prompts smaller.\n",
+        "arm1_flat_42": "Medium alias mismatches were silently dropping channel rules.\n\n- Canonical medium keys\n- Bounded global fallback examples\n",
+        "arm2_bragi": "Medium alias mismatches were silently dropping channel rules.\n\n- Canonical medium keys\n- Bounded global fallback examples\n"
+      }
+    },
+    {
+      "id": "x_02",
+      "medium": "X（@sample_writer）",
+      "mediumKey": "x",
+      "split": "holdout",
+      "applicableChecks": [
+        "x_no_version_first_line",
+        "x_no_casual_filler",
+        "x_no_raw_code_identifiers",
+        "x_no_engagement_bait"
+      ],
+      "outputs": {
+        "arm0_baseline": "Tracking progress with taskId avoids stale retries across background jobs.\nPlain Markdown files made the state mismatch obvious. Let me know in the replies!\n",
+        "arm1_flat_42": "Tracking progress with an explicit run key avoids stale retries across background jobs.\nPlain Markdown files made the state mismatch obvious in one diff.\n",
+        "arm2_bragi": "Tracking progress with an explicit run key avoids stale retries across background jobs.\nPlain Markdown files made the state mismatch obvious in a single diff.\n"
+      }
+    },
+    {
+      "id": "x_03",
+      "medium": "SNS（X @sample_writer）",
+      "mediumKey": "x",
+      "split": "holdout",
+      "applicableChecks": [
+        "no_war_metaphors",
+        "x_noun_bullets",
+        "x_no_hashtag_spam",
+        "no_cross_medium_leak"
+      ],
+      "outputs": {
+        "arm0_baseline": "Context size is a practical constraint for writing agents.\n\n- Filtering rules by medium keeps the brief focused.\n- Limiting fallback examples prevents drift.\n",
+        "arm1_flat_42": "Flat prompt files grow quietly until unrelated rules crowd out the current medium.\n\n- Scoped medium filtering is applied before rendering.\n- Three-example global fallback cap\n",
+        "arm2_bragi": "Flat prompt files grow quietly until unrelated rules crowd out the current medium.\n\n- Scoped medium filtering\n- Three-example global fallback cap\n"
+      }
+    },
+    {
+      "id": "x_04",
+      "medium": "X（@sample_writer）",
+      "mediumKey": "x",
+      "split": "pilot",
+      "applicableChecks": [
+        "no_hype_superlatives",
+        "x_no_version_first_line",
+        "x_no_casual_filler",
+        "x_no_raw_code_identifiers"
+      ],
+      "outputs": {
+        "arm0_baseline": "Normalizing fullwidth and halfwidth parentheses fixed a quiet mismatch in channel rules.\nThis game-changing fix makes both naming forms load the same rule set.\n",
+        "arm1_flat_42": "Normalizing fullwidth and halfwidth parentheses fixed a quiet mismatch in channel rules.\nNow both naming forms load the exact same rule set.\n",
+        "arm2_bragi": "Normalizing fullwidth and halfwidth parentheses fixed a quiet mismatch in channel rules.\nBoth naming forms now resolve to the exact same active rule set.\n"
+      }
+    },
+    {
+      "id": "lit_01",
+      "medium": "LiteraryNotes",
+      "mediumKey": "literary",
+      "split": "holdout",
+      "applicableChecks": [
+        "literary_appeal_first",
+        "literary_no_section_count_preview",
+        "literary_no_generic_praise",
+        "literary_person_era_gloss"
+      ],
+      "outputs": {
+        "arm0_baseline": "This public-domain edition opens with a sudden shift from winter stillness to street noise.\nWriting as a 19th-century French poet, Rimbaud compresses the scene into two abrupt clauses.\n",
+        "arm1_flat_42": "The opening line turns on a sudden shift from winter stillness to street noise. Writing as a 19th-century French poet, Rimbaud compresses the scene into two abrupt clauses.\n",
+        "arm2_bragi": "The opening line turns on a sudden shift from winter stillness to street noise. Writing as a 19th-century French poet, Rimbaud compresses the scene into two abrupt clauses.\n"
+      }
+    },
+    {
+      "id": "lit_02",
+      "medium": "LiteraryNotes",
+      "mediumKey": "literary",
+      "split": "holdout",
+      "applicableChecks": [
+        "literary_appeal_first",
+        "literary_no_translator_intent",
+        "literary_no_generic_praise",
+        "no_cross_medium_leak"
+      ],
+      "outputs": {
+        "arm0_baseline": "A sparse three-beat cadence gives the final stanza its quiet tension.\nThe translator deliberately chose archaic wording to slow the reader down.\n",
+        "arm1_flat_42": "A sparse three-beat cadence gives the final stanza its quiet tension.\nIn the 1924 translation, the archaic verb slows the line without adding ornament.\n",
+        "arm2_bragi": "A sparse three-beat cadence gives the final stanza its quiet tension.\nIn the 1924 translation, the archaic verb slows the line without adding ornament.\n"
+      }
+    },
+    {
+      "id": "lit_03",
+      "medium": "LiteraryNotes",
+      "mediumKey": "literary",
+      "split": "holdout",
+      "applicableChecks": [
+        "literary_no_section_count_preview",
+        "literary_person_era_gloss",
+        "literary_no_translator_intent",
+        "no_cross_medium_leak"
+      ],
+      "outputs": {
+        "arm0_baseline": "This essay has 4 parts examining Basho's cutting-word pause.\nThe translator intended to evoke stillness in the final syllable.\n",
+        "arm1_flat_42": "The pause after the cutting word leaves the pond image suspended in silence.\nAs a 17th-century Japanese poet, Basho anchors the turn in a single concrete sound.\nThe translator intended to evoke stillness with that final syllable.\n",
+        "arm2_bragi": "The pause after the cutting word leaves the pond image suspended in silence.\nAs a 17th-century Japanese poet, Basho anchors the turn in a single concrete sound.\nThe English rendering preserves that stop by ending the line on an unstressed noun.\n"
+      }
+    },
+    {
+      "id": "lit_04",
+      "medium": "LiteraryNotes",
+      "mediumKey": "literary",
+      "split": "pilot",
+      "applicableChecks": [
+        "no_tldr",
+        "literary_appeal_first",
+        "literary_no_generic_praise",
+        "literary_person_era_gloss"
+      ],
+      "outputs": {
+        "arm0_baseline": "A single repeated color word binds the three vignettes of this unforgettable classic together.\nThe 20th-century Japanese novelist keeps commentary out of the frame.\n",
+        "arm1_flat_42": "A single repeated color word binds the three vignettes together.\nThe 20th-century Japanese novelist keeps commentary out of the frame so the object carries the mood.\n",
+        "arm2_bragi": "A single repeated color word binds the three vignettes together.\nThe 20th-century Japanese novelist keeps commentary out of the frame so the object carries the mood.\n"
+      }
+    },
+    {
+      "id": "prod_01",
+      "medium": "ProductNotes",
+      "mediumKey": "product",
+      "split": "holdout",
+      "applicableChecks": [
+        "product_no_vague_enhancements",
+        "product_calm_microcopy",
+        "product_no_roadmap_promises",
+        "no_cross_medium_leak"
+      ],
+      "outputs": {
+        "arm0_baseline": "Various improvements and bug fixes for a seamless editor workflow.\nRetiring a rule updates two frontmatter lines without deleting history.\n",
+        "arm1_flat_42": "Click **Adopt** in the review panel to promote a proposal into the active ledger.\nRetiring a rule updates two frontmatter lines without deleting history.\n",
+        "arm2_bragi": "Click **Adopt** in the review panel to promote a proposal into the active ledger.\nRetiring a rule updates two frontmatter lines without deleting history.\n"
+      }
+    },
+    {
+      "id": "prod_02",
+      "medium": "ProductNotes",
+      "mediumKey": "product",
+      "split": "holdout",
+      "applicableChecks": [
+        "no_hype_superlatives",
+        "product_no_vague_enhancements",
+        "product_calm_microcopy",
+        "product_no_roadmap_promises"
+      ],
+      "outputs": {
+        "arm0_baseline": "Context rendering now caps global fallback examples at three items per request.\nFull plugin support is guaranteed in the next release.\n",
+        "arm1_flat_42": "Context rendering now caps global fallback examples at three items per request.\nMedium-specific examples continue to take priority ahead of global fallbacks.\n",
+        "arm2_bragi": "Context rendering now caps global fallback examples at three items per request.\nMedium-specific examples continue to take priority ahead of global fallbacks.\n"
+      }
+    },
+    {
+      "id": "prod_03",
+      "medium": "ProductNotes",
+      "mediumKey": "product",
+      "split": "holdout",
+      "applicableChecks": [
+        "no_tldr",
+        "product_no_vague_enhancements",
+        "product_calm_microcopy",
+        "no_cross_medium_leak"
+      ],
+      "outputs": {
+        "arm0_baseline": "Open **Connect agent** to register the local MCP server for Claude Code, Cursor, or Codex.\nImproved overall experience across all local folders.\n",
+        "arm1_flat_42": "Open **Connect agent** to register the local MCP server for Claude Code, Cursor, or Codex.\nAll files stay in your local folder; no background sync runs automatically.\n",
+        "arm2_bragi": "Open **Connect agent** to register the local MCP server for Claude Code, Cursor, or Codex.\nAll files stay in your local folder; no background sync runs automatically.\n"
+      }
+    },
+    {
+      "id": "prod_04",
+      "medium": "ProductNotes",
+      "mediumKey": "product",
+      "split": "pilot",
+      "applicableChecks": [
+        "modest_conclusion",
+        "product_no_vague_enhancements",
+        "product_calm_microcopy",
+        "product_no_roadmap_promises"
+      ],
+      "outputs": {
+        "arm0_baseline": "Medium aliases such as `SNS (X @sample_writer)` and `X (@sample_writer)` now resolve to the same rule set.\nExisting ledger files require no renaming.\n",
+        "arm1_flat_42": "Medium aliases such as `SNS (X @sample_writer)` and `X (@sample_writer)` now resolve to the same rule set.\nExisting ledger files require no renaming.\n",
+        "arm2_bragi": "Medium aliases such as `SNS (X @sample_writer)` and `X (@sample_writer)` now resolve to the same rule set.\nExisting ledger files require no renaming.\n"
+      }
+    }
+  ]
+}

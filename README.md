@@ -25,7 +25,7 @@
 
 **Signed &amp; notarized for macOS Apple Silicon (macOS 14+)** — zero terminal required.
 
-[All Releases](https://github.com/Fiction000/bragi/releases) · [How it works](#how-it-works-in-3-steps) · [CLI &amp; Other OS](#cli) · [Technical Reference](#technical-reference)
+[All Releases](https://github.com/Fiction000/bragi/releases) · [How it works](#how-it-works-in-3-steps) · [Measured Results](#measured-results) · [CLI &amp; Other OS](#cli) · [Technical Reference](#technical-reference)
 
 </div>
 
@@ -79,6 +79,27 @@
 | Decision Ledger (1 file per rule) | Human-only write boundary via MCP | Local-first privacy |
 | :--- | :--- | :--- |
 | Every editorial judgment ("never state a feeling the source table does not give") is stored as one plain Markdown file (`D-YYYY-MM-DD-<slug>.md`) scoped to `global`, `medium`, or `draft`. Diffable in Git, readable in Obsidian, and retirable without deleting history. | An agent may read your ledger and propose a candidate, which lands in a separate folder the ledger reader never touches. The MCP server has **no tool to adopt, reject, or write the ledger** — no prompt can make it mutate your rules. | Everything is plain files in folders you own. No database, no hosted service, no telemetry. The editor binds strictly to `127.0.0.1` (with optional Cloudflare Access for self-hosted remote access). |
+
+---
+
+## Measured Results
+
+Evaluated on a 42-rule multi-medium decision ledger across **36 tasks** in 4 media (**24 unseen holdout**), **120 generations** (`gemini-4-neon-medium`), **144 blind cross-family judge comparisons** (Anthropic Claude 5.5, AB/BA position-swapped), and **10 blind human-author pairs**.
+
+| Comparison | Context size (chars) | Deterministic compliance | Blind cross-family judge (AB/BA) |
+| :--- | :--- | :--- | :--- |
+| **Bragi vs No-Rules Baseline** | `7,506–13,656` vs `0` | **98.7% vs 70.1%** (**+28.6 pp**, 95% CI `[+21.3, +36.1 pp]`, `P(>0) = 1.0000`, `n=36`) | **24–0** (**100.0%** win rate, 100% position consistency, `+4.21/15 pts`, 24 unseen tasks) |
+| **Bragi vs Flat 42-rule `CLAUDE.md`** | **7,506–13,656 vs 22,504** (**39–67% fewer chars**) | **98.7% vs 97.6%** (`+1.1 pp`, `n=36`) | **50.0%** win rate (`12W–12T–12L`, `+0.29/15 pts`, `n=36`) |
+| **Bragi vs Flat 120-rule `CLAUDE.md`** *(synthetic scale stress, 12 unseen)* | **7,506–13,656 vs 51,252** (**73–85% fewer chars**, up to **6.8× leaner**) | `97.7%` vs `99.1%` (`n=12`) | **62.5%** win rate (`6W–3T–3L`, `+0.67/15 pts`, `P(>0) = 0.885`; vs Flat 42 on the same 12 tasks: `4W–5T–3L`, `+0.46/15 pts`) |
+
+- **Author blind calibration (Pilot v1, pre-PR #164, 10 pairs):** **70.0%** win rate (**7–3** overall; **4–2** vs flat 42-rule `CLAUDE.md`).
+- **Conditions &amp; calibration limits:** Flat `CLAUDE.md` arms concatenated the 42 (or 120) rule files without Golden Examples, while Bragi v2 also included filtered Golden Examples (up to 3 global fallbacks); the 120-rule arm is a synthetic stress file (42 real rules + 78 synthetic rules from 13 cross-medium templates). On near-tied outputs where explicit rules were already satisfied, LLM judge agreement with subtle author preference was low (50% on decided pairs in v1; `κ = −0.087` on v2 calibration), so judge scores are reported alongside deterministic compliance, context size, and author blind wins rather than standalone.
+
+Run the **$0 local deterministic regression suite** (`< 1s`, zero network/LLM calls) and read the full methodology in [`benchmarks/README.md`](benchmarks/README.md):
+
+```sh
+npm run benchmark
+```
 
 ---
 

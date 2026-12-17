@@ -23,13 +23,13 @@ test.afterEach(async () => { await new Promise(r => server.close(r)); await rm(t
 test('?lang=en: list, ledger, proposals and editor show English chrome', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${origin}/?lang=en`);
-  await expect(page.getByRole('heading', { level: 1, name: /^Author's turn/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^Drafts/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
   const side = page.locator('nav.side');
-  await expect(side.locator('a.side-item .side-label')).toHaveText(["Author's turn", 'To decide', 'Settings']);
+  await expect(side.locator('a.side-item .side-label')).toHaveText(['Drafts', 'To decide', 'Settings']);
   await expect(side.locator('a[data-view="proposals"] .side-badge')).toHaveText('1');
   await side.getByTestId('side-library-toggle').click();
-  await expect(side.locator('a.side-item .side-label')).toHaveText(["Author's turn", 'To decide', 'Agents & CI', 'Other', 'Published', 'All', 'Decision ledger', 'Try editing app copy', 'Put away', 'Settings']);
+  await expect(side.locator('a.side-item .side-label')).toHaveText(['Drafts', 'To decide', 'Done', 'All', 'Decision ledger', 'Try editing app copy', 'Put away', 'Settings']);
   // The list carries no proposals band; they wait in their own view.
   await expect(page.locator('.cand-row')).toHaveCount(0);
 
@@ -61,9 +61,9 @@ test('a browser in an unsupported language gets English; ?lang=ja still gives Ja
   const french = await browser.newContext({ locale: 'fr-FR' });
   const frPage = await french.newPage();
   await frPage.goto(origin);
-  await expect(frPage.getByRole('heading', { level: 1, name: /^Author's turn/ })).toBeVisible();
+  await expect(frPage.getByRole('heading', { level: 1, name: /^Drafts/ })).toBeVisible();
   await frPage.goto(`${origin}/?lang=ja`);
-  await expect(frPage.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+  await expect(frPage.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
   await french.close();
 });
 

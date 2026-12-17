@@ -86,6 +86,7 @@ async function createDraftFixtures(root: string, nowMs: number) {
     }
     await utimes(md, ts, ts);
     await utimes(brief, ts, ts);
+    await utimes(path.join(runDir, 'editor-targets.json'), ts, ts);
   }
 }
 
@@ -131,7 +132,7 @@ test('default 分類表示 groups normalized projects/mediums in newest-first or
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
 
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/の番\s*14$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^下書き\s*15$/);
   const sort = page.getByRole('group', { name: '並べ方' });
   await expect(sort.getByRole('button')).toHaveText(['分類表示', '更新順', '名前順']);
   await expect(sort.getByRole('button', { name: '分類表示' })).toHaveAttribute('aria-pressed', 'true');
@@ -149,6 +150,7 @@ test('default 分類表示 groups normalized projects/mediums in newest-first or
     { key: 'site:garden.example', name: 'garden.example', count: '3', slugs: ['site-workflow', 'site-typography', 'site-archive'] },
     { key: 'zenn', name: 'Zenn', count: '3', slugs: ['zenn-ci-speed', 'zenn-sqlite-fts', 'zenn-ts-strip'] },
     { key: 'x', name: 'X', count: '3', slugs: ['x-post-design', 'x-article-ai', 'x-post-books'] },
+    { key: 'custom:vault guide', name: 'Vault Guide', count: '1', slugs: ['agent-guide'] },
     { key: 'medium:note', name: 'ノート', count: '2', slugs: ['note-reading', 'note-daily'] },
     { key: 'custom:文芸ノート', name: '文芸ノート', count: '1', slugs: ['lit-essay'] },
     { key: 'custom:booklog', name: 'Booklog', count: '1', slugs: ['app-release'] },
@@ -216,7 +218,7 @@ test('1-click switching between 分類表示 / 更新順 / 名前順 persists ac
   await page.goto(origin);
 
   const sort = page.getByRole('group', { name: '並べ方' });
-  await expect(page.locator('.q-group')).toHaveCount(7);
+  await expect(page.locator('.q-group')).toHaveCount(8);
 
   // Switch to 更新順
   await sort.getByRole('button', { name: '更新順' }).click();
@@ -237,7 +239,7 @@ test('1-click switching between 分類表示 / 更新順 / 名前順 persists ac
   await expect(page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '名前順' })).toHaveAttribute('aria-pressed', 'true');
   await page.reload();
   await expect(page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '名前順' })).toHaveAttribute('aria-pressed', 'true');
-  const titles = await page.locator('.q-title').allInnerTexts();
+  const titles = await page.locator('.q-row[data-waiting="author"] .q-title').allInnerTexts();
   expect(await page.evaluate(list => {
     const c = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
     return list.every((t, i) => i === 0 || c.compare(list[i - 1], t) <= 0);
@@ -245,10 +247,10 @@ test('1-click switching between 分類表示 / 更新順 / 名前順 persists ac
 
   // Switch back to 分類表示 and reload
   await page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '分類表示' }).click();
-  await expect(page.locator('.q-group')).toHaveCount(7);
+  await expect(page.locator('.q-group')).toHaveCount(8);
   await page.reload();
   await expect(page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '分類表示' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.q-group')).toHaveCount(7);
+  await expect(page.locator('.q-group')).toHaveCount(8);
 });
 
 test('search filter hides empty sections, updates per-section counts, handles 0 matches, and other tabs render cleanly', async ({ page }) => {
@@ -259,7 +261,7 @@ test('search filter hides empty sections, updates per-section counts, handles 0 
   await find.fill('SQLite');
   await expect(page.locator('.q-group')).toHaveCount(1);
   await expect(page.locator('.q-group[data-category="zenn"] .q-group-count')).toHaveText('1');
-  await expect(page.locator('.dash-find-count')).toHaveText('14 件中 1 件');
+  await expect(page.locator('.dash-find-count')).toHaveText('17 件中 1 件');
 
   // Searching by normalized category/medium name narrows to matching section
   await find.fill('note');
@@ -271,11 +273,12 @@ test('search filter hides empty sections, updates per-section counts, handles 0 
   await expect(page.locator('.q-group')).toHaveCount(0);
   await expect(page.locator('.dash-nomatch')).toContainText('条件に合う記事はありません。');
   await page.getByRole('button', { name: '絞り込みを戻す' }).click();
-  await expect(page.locator('.q-group')).toHaveCount(7);
+  await expect(page.locator('.q-group')).toHaveCount(8);
 
-  // Other CMS tabs render cleanly with grouped sections and no errors
+  // Other CMS tabs render cleanly with grouped sections and no errors (including legacy redirects)
   for (const [hash, expectedCategory] of [
     ['#/agents', 'custom:vault guide'],
+    ['#/done', 'custom:short verse'],
     ['#/published', 'custom:short verse'],
     ['#/all', 'site:garden.example'],
     ['#/archived', 'zenn'],
@@ -292,7 +295,7 @@ test('responsive light & dark screenshots across 390px, 768px, and 1440px with n
     for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
       await page.goto(origin);
-      await expect(page.locator('.q-group')).toHaveCount(7);
+      await expect(page.locator('.q-group')).toHaveCount(8);
       // Wait for animations to settle before inspecting geometry / capturing screenshot
       await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
       await expectNoOverflowOrClipping(page, width, `${scheme}-${width}`);

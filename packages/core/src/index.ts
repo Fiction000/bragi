@@ -1,4 +1,5 @@
 export * from './config.ts';
+export * from './lifecycle.ts';
 export * from './schema.ts';
 export * from './stage.ts';
 export * from './pr.ts';
@@ -18,7 +19,7 @@ export * from './candidates.ts';
 export * from './recurrence.ts';
 export * from './proposals.ts';
 export * from './edit-volume.ts';
-export { setArchived } from './archive.ts';
+export { setArchived, type ArchivedValue } from './archive.ts';
 export * from './judgments.ts';
 export * from './review.ts';
 export * from './copy-service.ts';

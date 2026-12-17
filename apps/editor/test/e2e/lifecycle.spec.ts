@@ -69,10 +69,10 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     await page.getByTestId('side-library-toggle').click();
     await page.locator('nav.side a[data-view="all"]').click();
     const sections = () => page.locator('[data-section]').evaluateAll(items => items.map(item => item.getAttribute('data-section')));
-    await expect(page.locator('[data-section="finished"] h2')).toContainText(d['dash.sectionFinished']);
+    await expect(page.locator('[data-section="done"] h2')).toContainText(d['side.done']);
     // すべて draws only the piles that hold something; the sidebar names the plain folder's two piles and nothing of agents.
-    expect(await sections()).toEqual(['finished']);
-    await expect(page.locator('nav.side a.side-item .side-label').first()).toHaveText(d['dash.sectionWriting']);
+    expect(await sections()).toEqual(['done']);
+    await expect(page.locator('nav.side a.side-item .side-label').first()).toHaveText(d['side.drafts']);
     const everything = () => page.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll('[title]')].map(el => el.getAttribute('title'))].join('\n'));
     for (const banned of [d['dash.sectionAgents'], d['dash.stage.pr-unknown'], 'PR不明', 'エージェント・CI']) expect(await everything()).not.toContain(banned);
     await page.screenshot({ path: path.join(EVIDENCE, `lifecycle-list-${lang}.png`), fullPage: true });
@@ -98,7 +98,7 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     expect(await readFile(path.join(root, 'first.md'), 'utf8')).toBe('# First\n\nThe opening line. one two\n');
     expect(await readdir(path.join(root, '.bragi', 'backups'))).toHaveLength(2);
     await toList(page, d['completion.toDrafts']);
-    await expect(page.locator('[data-section="finished"] .q-row')).toHaveCount(1);
+    await expect(page.locator('[data-section="done"] .q-row')).toHaveCount(1);
   });
 }
 
@@ -151,8 +151,8 @@ test('focus and visibility changes read the server-mode list once, and server mo
   await expect(page.locator('.q-row')).toHaveCount(10, { timeout: 2000 });
   await page.waitForTimeout(500);
   expect(calls).toEqual(['/api/dashboard']);
-  await expect(page.locator('[data-section="agents"] h2')).toContainText(ja['dash.sectionAgents']);
-  await expect(page.locator('.q-row[data-slug="confirmed-sample"]')).toContainText('確定済み');
+  await expect(page.locator('[data-section="done"] h2')).toContainText(ja['side.done']);
+  await expect(page.locator('.q-row[data-slug="confirmed-sample"]')).toBeVisible();
 });
 
 test('a list read that started before a put-away does not bring the article back', async ({ page }) => {

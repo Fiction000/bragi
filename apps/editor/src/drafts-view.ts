@@ -9,7 +9,7 @@ export type StatusFilter = 'all' | 'writing' | 'finished';
 export type ListQuery = { text: string; folder: string | null; sort: SortKey; status: StatusFilter };
 export const EMPTY_QUERY: ListQuery = { text: '', folder: null, sort: 'updated', status: 'all' };
 
-export type Listed = { slug: string; title: string; stage: string; medium?: string | null; folder?: string; updatedAt?: string; edited?: boolean };
+export type Listed = { slug: string; title: string; stage: string; lifecycle?: 'draft' | 'done'; medium?: string | null; folder?: string; updatedAt?: string; lastActivityAt?: string | null; edited?: boolean; untouched?: boolean };
 
 export const PAGE = 40;
 
@@ -36,12 +36,21 @@ export function windowOf(heights: readonly (number | null)[], from: number, to: 
   return { start, end, top, bottom };
 }
 
-export type Queued = Listed & { waitingOn: 'agent' | 'author' | 'ci' | 'none'; archived?: boolean };
-/** The one queue an article stands in: put away, published, the author's turn, nobody's (or finished), or an agent's and CI's. */
-export const queueOf = (d: Queued): QueueId => (d.archived ? 'archived' : d.stage === 'published' ? 'published' : d.waitingOn === 'author' ? 'author' : d.waitingOn === 'none' ? 'rest' : 'agents');
+export type Queued = Listed & { waitingOn?: 'agent' | 'author' | 'ci' | 'none'; archived?: boolean };
+const DONE_STAGES = new Set(['published', 'confirmed', 'finished', 'pr-unknown', 'awaiting-pr', 'gate-ci', 'merge-ready']);
+/** The one queue an article stands in: archived, done, or draft. */
+export const queueOf = (d: Queued): QueueId => {
+  if (d.archived) return 'archived';
+  if (d.lifecycle === 'done') return 'done';
+  if (d.lifecycle === 'draft') return 'draft';
+  return DONE_STAGES.has(d.stage) ? 'done' : 'draft';
+};
 export function queueCounts(drafts: readonly Queued[]): QueueCounts {
-  const counts: QueueCounts = { author: 0, agents: 0, rest: 0, published: 0, archived: 0 };
-  for (const d of drafts) counts[queueOf(d)]++;
+  const counts: QueueCounts = { draft: 0, done: 0, archived: 0 };
+  for (const d of drafts) {
+    if (d.untouched && !d.archived) continue;
+    counts[queueOf(d)]++;
+  }
   return counts;
 }
 
@@ -53,7 +62,10 @@ const collator = () => {
   if (!c) collators.set(lang, c = new Intl.Collator(lang, { numeric: true, sensitivity: 'base' }));
   return c;
 };
-const updatedMs = (d: Listed) => (d.updatedAt ? Date.parse(d.updatedAt) || 0 : 0);
+const updatedMs = (d: Listed) => {
+  const iso = d.lastActivityAt ?? d.updatedAt;
+  return iso ? Date.parse(iso) || 0 : 0;
+};
 
 /** Newest first, or by name; ties fall back to the title and then the slug, so the order never shuffles between reads. */
 export function sortDrafts<T extends Listed>(drafts: readonly T[], sort: SortKey): T[] {
@@ -64,7 +76,7 @@ export function sortDrafts<T extends Listed>(drafts: readonly T[], sort: SortKey
   return dated.sort((a, b) => b.ms - a.ms || byName(a.d, b.d)).map(x => x.d);
 }
 
-export const statusOf = (d: Listed): Exclude<StatusFilter, 'all'> => (d.stage === 'finished' ? 'finished' : 'writing');
+export const statusOf = (d: Listed): Exclude<StatusFilter, 'all'> => (d.lifecycle === 'done' || d.stage === 'finished' ? 'finished' : 'writing');
 
 const fold = (s: string) => s.normalize('NFKC').toLowerCase();
 // What a search looks through, folded once per row. A read of the list brings new row objects, so a changed title is never stale.
@@ -127,19 +139,55 @@ export function folderCounts(drafts: readonly Listed[]): { folder: string; n: nu
 /** A folder path as the writer reads it: `Agent / Notes`, never a path with slashes jammed together. */
 export const folderLabel = (folder: string) => (folder === '' ? t('dash.find.top') : folder.split('/').join(' / '));
 
-/** just now, 12 min ago, 3 hours ago, yesterday, Dec 5, Oct 2025: the same steps in each language. */
-export function relativeTime(iso: string | undefined, now: Date = new Date()): string {
+export type AgeTone = 'normal' | 'muted' | 'stale';
+export type AgeInfo = { label: string; days: number | null; tone: AgeTone; title?: string };
+
+/** Formats a short calendar date (e.g. Dec 18) for auto-archive labels. */
+export function formatShortDate(iso: string | null | undefined, now: Date = new Date()): string {
   if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const options: Intl.DateTimeFormatOptions = d.getFullYear() === now.getFullYear()
+    ? { month: getLang() === 'ja' ? 'long' : 'short', day: 'numeric' }
+    : { year: 'numeric', month: getLang() === 'ja' ? 'long' : 'short', day: 'numeric' };
+  return d.toLocaleDateString(localeTag(), options);
+}
+
+/**
+ * Elapsed time display used across every list row:
+ * - < 24h: just now / N min ago / N hours ago
+ * - 1-6 days: Nd ago (normal)
+ * - >= 7 days: Nd ago (muted)
+ * - draft >= inactiveDays: Nd ago (stale accent)
+ * - missing/invalid date: No date (muted, never considered old)
+ */
+export function ageInfo(
+  iso: string | null | undefined,
+  now: Date = new Date(),
+  options: { isDraft?: boolean; inactiveDays?: number | null } = {},
+): AgeInfo {
+  if (!iso) return { label: t('age.unknown'), days: null, tone: 'muted' };
   const then = new Date(iso);
   const ms = now.getTime() - then.getTime();
-  if (Number.isNaN(ms)) return '';
-  const min = Math.floor(ms / 60_000);
-  if (min < 1) return t('dash.ago.now');
-  if (min < 60) return t('dash.ago.min', { n: min });
-  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((startOfDay(now) - startOfDay(then)) / 86_400_000);
-  if (days <= 0) return t('dash.ago.hour', { n: Math.max(1, Math.floor(min / 60)) });
-  if (days === 1) return t('dash.ago.yesterday');
-  const options: Intl.DateTimeFormatOptions = then.getFullYear() === now.getFullYear() ? { month: getLang() === 'ja' ? 'long' : 'short', day: 'numeric' } : { year: 'numeric', month: getLang() === 'ja' ? 'long' : 'short' };
-  return then.toLocaleDateString(localeTag(), options);
+  if (Number.isNaN(ms)) return { label: t('age.unknown'), days: null, tone: 'muted' };
+  const safeMs = Math.max(0, ms);
+  const min = Math.floor(safeMs / 60_000);
+  if (min < 1) return { label: t('dash.ago.now'), days: 0, tone: 'normal' };
+  if (min < 60) return { label: t('dash.ago.min', { n: min }), days: 0, tone: 'normal' };
+  const hours = Math.floor(safeMs / 3_600_000);
+  if (hours < 24) return { label: t('dash.ago.hour', { n: hours }), days: 0, tone: 'normal' };
+  const days = Math.max(1, Math.floor(safeMs / 86_400_000));
+  const isStale = Boolean(options.isDraft && options.inactiveDays != null && days >= options.inactiveDays);
+  const tone: AgeTone = isStale ? 'stale' : days >= 7 ? 'muted' : 'normal';
+  return {
+    label: t('age.days', { n: days }),
+    days,
+    tone,
+    ...(isStale ? { title: t('age.staleTitle', { n: days }) } : {}),
+  };
+}
+
+/** just now, 12 min ago, 3 hours ago, 3d ago, or No date. */
+export function relativeTime(iso: string | null | undefined, now: Date = new Date()): string {
+  return ageInfo(iso, now).label;
 }

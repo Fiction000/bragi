@@ -58,15 +58,24 @@ test('片付け: POST /api/drafts/archive flags one article and only its overrid
     assert.equal((await post({ slug: 'nope', archived: true })).status, 404);
     assert.deepEqual(await snapshot(t.drafts), before, 'refusals write nothing');
 
-    assert.equal((await post({ slug: 'writing-sample', archived: true })).status, 200);
+    const archRes = await post({ slug: 'writing-sample', archived: true });
+    assert.equal(archRes.status, 200);
+    assert.equal((await archRes.json()).previous, null);
     const changed = (await snapshot(t.drafts)).filter(l => !before.includes(l));
     assert.deepEqual(changed.map(l => path.relative(t.drafts, l.split(' ')[0]).split(path.sep).join('/')), ['writing-sample/status.override.json']);
     const by = Object.fromEntries((await (await t.api('/api/dashboard')).json()).drafts.map(d => [d.slug, d]));
     assert.equal(by['writing-sample'].archived, true);
     assert.equal(by['editing-sample'].archived, false);
 
-    assert.equal((await post({ slug: 'writing-sample', archived: false })).status, 200);
-    assert.deepEqual(await snapshot(t.drafts), before, 'undo leaves the folder as it was');
+    const optOutRes = await post({ slug: 'writing-sample', archived: false });
+    assert.equal(optOutRes.status, 200);
+    assert.equal((await optOutRes.json()).previous, true);
+    assert.deepEqual(JSON.parse(await readFile(path.join(t.drafts, 'writing-sample/status.override.json'), 'utf8')), { archived: false });
+
+    const clearRes = await post({ slug: 'writing-sample', archived: null });
+    assert.equal(clearRes.status, 200);
+    assert.equal((await clearRes.json()).previous, false);
+    assert.deepEqual(await snapshot(t.drafts), before, 'undo to null leaves the folder as it was');
   } finally { await t.close(); }
 });
 

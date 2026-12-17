@@ -27,10 +27,7 @@ const MEDIUM_ICON: Readonly<Record<string, BragiIconName>> = {
 
 const VIEW_ICON: Readonly<Record<View, BragiIconName>> = {
   mine: 'my-turn',
-  agents: 'agent-ci',
-  others: 'others',
-  finished: 'published',
-  published: 'published',
+  done: 'published',
   all: 'all-drafts',
   proposals: 'proposals',
   ledger: 'ledger',

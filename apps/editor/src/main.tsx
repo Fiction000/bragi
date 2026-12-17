@@ -32,7 +32,7 @@ import Setup, { type Scope } from './setup';
 import CopyProof from './copy-proof';
 import { startOverInNewPlace } from './workspaces';
 import Shell, { type CopyCatalogSummary, type JudgmentCounts } from './shell';
-import { copyHashOf, hashOf, isListView, parseCopyHash, viewLabel, viewOf, type DraftsSummary, type View } from './routes';
+import { canonicalHash, copyHashOf, hashOf, isListView, parseCopyHash, viewLabel, viewOf, type DraftsSummary, type View } from './routes';
 import { queueCounts } from './drafts-view';
 import { confirmLeave, updateApiBase } from './base';
 import { applyTheme, getTheme } from './theme';
@@ -201,8 +201,15 @@ function Root() {
   }, [editorRoute, dashboard, shellMode, pathname]);
   const showShell = dashboard ?? shellMode?.dashboard ?? false;
   const ledgerOn = dashboard !== undefined ? ledger : Boolean(shellMode?.ledger);
-  // The old address #/connect is Settings now.
-  useEffect(() => { if (!editorRoute && dashboard && page === '#/connect') location.replace('#/settings'); }, [page, dashboard, editorRoute]);
+  // Redirect retired legacy hashes (#/published, #/others, #/finished -> #/done; #/agents -> #/; #/connect -> #/settings).
+  useEffect(() => {
+    if (editorRoute || !dashboard) return;
+    const target = canonicalHash(page);
+    if (!target) return;
+    history.replaceState(history.state, '', target);
+    shownHash.current = target;
+    setPage(target);
+  }, [page, dashboard, editorRoute]);
   // The sidebar's judgment counts are cheap file reads; refresh them on every page change and after a change there.
   // A late answer from an earlier page is dropped, and a failed read keeps the last good number.
   const [countTick, setCountTick] = useState(0);
@@ -351,7 +358,7 @@ function Root() {
   const list = isListView(view) ? view : null;
   const other = !editorRoute && !copyRoute && dashboard;
   const content = <>
-    {dashboard && dashboardOpened && <div className="shell-list" style={list && !editorRoute && !copyRoute ? undefined : { display: 'none' }}><Dashboard key={refresh} view={list} editor={editorRoute || copyRoute} onOpen={navigateWith} onSummary={onSummary} onFindAll={findAll} searchTick={searchTick} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} creating={creating} onCreateClose={createClosed} onCreatable={setCanCreate} /></div>}
+    {dashboard && dashboardOpened && <div className="shell-list" style={list && !editorRoute && !copyRoute ? undefined : { display: 'none' }}><Dashboard key={refresh} view={list} editor={editorRoute || copyRoute} onOpen={navigateWith} onNavigate={go} onSummary={onSummary} onFindAll={findAll} searchTick={searchTick} onRescope={canRescope ? setRescope : undefined} activityLog={activityLog} creating={creating} onCreateClose={createClosed} onCreatable={setCanCreate} /></div>}
     {other && view === 'proposals' && <CandidateQueue onPending={onPending} onWritten={refreshCounts} onLedger={() => go(hashOf('ledger'))} />}
     {/* #/ledger/examples is the same view opened on its examples; switching there only rewrites the address. */}
     {other && (view === 'ledger' || view === 'examples') && <Ledger onChanged={refreshCounts} view={view === 'examples' ? 'examples' : 'rules'} onView={v => { const hash = hashOf(v === 'examples' ? 'examples' : 'ledger'); history.replaceState(history.state, '', hash); shownHash.current = hash; setPage(hash); }} />}

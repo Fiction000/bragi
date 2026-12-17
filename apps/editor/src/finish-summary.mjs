@@ -90,7 +90,11 @@ export function pickNextDraft(drafts, hereKey) {
   const here = String(hereKey ?? '').replace(/\/$/, '');
   const sameRun = key => `/r/${encodeURIComponent(key)}` === here || `/r/${key}` === here;
   const pick = [...(drafts ?? [])]
-    .filter(d => d.waitingOn === 'author' && d.stage !== 'published' && !d.archived)
+    .filter(d => {
+      if (d.archived || d.untouched) return false;
+      if (d.lifecycle) return d.lifecycle === 'draft';
+      return d.waitingOn === 'author' && d.stage !== 'published';
+    })
     .sort((x, y) => x.title.localeCompare(y.title, 'ja'))
     .map(d => {
       const mode = defaultSelectionOf(d);

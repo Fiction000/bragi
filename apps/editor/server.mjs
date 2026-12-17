@@ -22,7 +22,7 @@ import { commitFile, gitStatusSummary, pushCurrentBranch, pushRefusal, pushState
 import { FrontmatterError, frontRevision, inferWorkspaceSchema, parseFrontmatter, patchFrontmatter, splitFrontmatter } from './frontmatter.mjs';
 import { listScoped } from './scope.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
-import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyLocation, applyScope, applySetup, applyWorkspace, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
+import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyHygiene, applyLocation, applyScope, applySetup, applyWorkspace, hygieneStatus, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
 import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
 import { registry, resolveDistill } from './providers/registry.mjs';
 import { ACCOUNTS, brokerBackend, createSecretStore, defaultSecrets, desktopChannel, useSecrets } from './secrets.mjs';
@@ -30,7 +30,7 @@ import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalE
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { compactRow } from './src/compact-rows.mjs';
-import { createGhGraphql, createLocalFsAdapter, decodeRunKey, detectDialectProfile, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff } from '@wle/core';
+import { createGhGraphql, createLocalFsAdapter, decodeRunKey, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff } from '@wle/core';
 import { BragiToolError, generateUlid, replayDeadOutboxEvents, setWebhookEndpointEnabled } from '@wle/core';
 // Where an agent woken by review.requested reads the article back: Bragi's Streamable HTTP MCP (apps/mcp --http). No token.
 const MCP_HTTP = { http_url: 'http://127.0.0.1:4328/mcp', server_name: 'writing-local-editor' };
@@ -935,12 +935,12 @@ async function handleFrontmatter({ req, res, url, runDir, target, reviewOptions,
 
 // The list hides the runs of files that are gone or out of range (nothing is deleted); the answer also says what the range
 // holds and whether a limit cut it, so the screen never shows a short list without saying so.
-async function withScope(scan, scope, listing, root, env, placed = null) {
+async function withScope(scan, scope, listing, root, env, placed = null, hygiene = DEFAULT_HYGIENE) {
   const slugs = new Set(listing.files.map(slugFor));
   const status = await gitStatusSummary(root, { env });
   // The remote's name is not part of the list: nothing on the page needs it.
   const git = status && { branch: status.branch, detached: status.detached, ahead: status.ahead, hasUpstream: status.hasUpstream };
-  return { ...scan, drafts: placed ?? await placeDrafts(root, plainDrafts(scan.drafts.filter(d => slugs.has(d.slug))), listing.files), plain: true, scope: { kind: scope?.kind ?? null, folders: scope?.folders ?? null, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}), root: path.basename(root), count: listing.files.length, limits: listing.limits, git } };
+  return { ...scan, drafts: placed ?? await placeDrafts(root, plainDrafts(scan.drafts.filter(d => slugs.has(d.slug))), listing.files, { hygiene }), plain: true, scope: { kind: scope?.kind ?? null, folders: scope?.folders ?? null, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}), root: path.basename(root), count: listing.files.length, limits: listing.limits, git } };
 }
 
 const STATIC_TYPES = { '.png': 'image/png', '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
@@ -1437,6 +1437,23 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           return response(res, 500, { error: 'Could not do that', code: 'failed' });
         }
       }
+      // Draft hygiene settings: readable in both desktop and server modes; writable when a settings file is configured.
+      if (rawPath === '/api/settings/hygiene') {
+        if (req.method !== 'GET' && req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
+        const env = setup?.env ?? serverEnv;
+        const configFile = setup?.configFile || env.BRAGI_CONFIG || null;
+        if (req.method === 'GET') return response(res, 200, hygieneStatus({ configFile, env }));
+        const body = await readBody(req);
+        try {
+          return await serializeScope(async () => {
+            const done = await applyHygiene({ configFile, hygiene: body });
+            return response(res, 200, done);
+          });
+        } catch (error) {
+          if (!error.code || !error.status) throw error;
+          return response(res, error.status, { error: error.message, code: error.code });
+        }
+      }
       // Settings (desktop app only): which agent runs, and the key behind it. The key is only ever received, never sent.
       if (rawPath === '/api/settings' || rawPath.startsWith('/api/settings/')) {
         if (!setup || (rawPath !== '/api/settings' && rawPath !== '/api/settings/agent')) return response(res, 404, { error: 'Not found' });
@@ -1534,6 +1551,20 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       }
       if (req.method === 'GET' && rawPath === '/api/dashboard') {
         if (!dashboard) return response(res, 404, { error: 'No drafts folder is configured' });
+        const env = setup?.env ?? serverEnv;
+        const configFile = setup?.configFile || env.BRAGI_CONFIG || null;
+        const { hygiene, writable: hygieneWritable } = hygieneStatus({ configFile, env });
+        const now = new Date();
+        const annotateActiveWork = async (draftList, runsDir) => Promise.all(draftList.map(async d => {
+          if (d.untouched) return d;
+          const active = await hasActiveRunWork(path.join(runsDir, d.slug)).catch(() => false);
+          if (!active) return d;
+          const arch = effectiveArchiveState({ ...d, aiWorking: true }, hygiene, now);
+          const next = { ...d, aiWorking: true, archived: arch.archived };
+          if (arch.archivedBy) next.archivedBy = arch.archivedBy; else delete next.archivedBy;
+          if (arch.autoArchivedAt) next.autoArchivedAt = arch.autoArchivedAt; else delete next.autoArchivedAt;
+          return next;
+        }));
         const index = plainRoot ? await runIndexForCurrent() : null;
         if (index) {
           const epoch = workspaceEpoch, moved = () => epoch !== workspaceEpoch;
@@ -1544,8 +1575,9 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             await index.ready();
             await index.follow();
             const signature = index.signature();
-            const { scan, drafts, listing } = await index.dashboard(range, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex, reviewResults: index.bridge.listReviewResults({ slugForPath: slugFor }) });
-            const body = { ...(await withScope(scan, range, listing, root, setup?.env ?? process.env, drafts)), signature };
+            const { scan, drafts, listing } = await index.dashboard(range, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex, reviewResults: index.bridge.listReviewResults({ slugForPath: slugFor }), hygiene, now });
+            const annotated = await annotateActiveWork(drafts, runs);
+            const body = { ...(await withScope(scan, range, listing, root, env, annotated, hygiene)), hygiene, hygieneWritable, signature };
             if (moved()) return response(res, 503, { error: 'The writing folder is changing' });
             keyed.clear();
             // The page asks by header, so the address (and anything that matches on it) stays /api/dashboard.
@@ -1569,9 +1601,14 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           keyed.clear();
         }
         try {
+          const runsDir = draftsRoot;
           const reviewResults = (await bridgeForCurrent())?.listReviewResults({ slugForPath: slugFor });
-          const scan = await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex, reviewResults });
-          return response(res, 200, listing ? { ...(await withScope(scan, scope, listing, plainRoot, setup?.env ?? process.env)), signature } : scan);
+          const scan = await scanDrafts(runsDir, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex, reviewResults, hygiene, now });
+          if (listing) {
+            const scoped = await withScope(scan, scope, listing, plainRoot, env, null, hygiene);
+            return response(res, 200, { ...scoped, drafts: await annotateActiveWork(scoped.drafts, runsDir), hygiene, hygieneWritable, signature });
+          }
+          return response(res, 200, { ...scan, drafts: await annotateActiveWork(scan.drafts, runsDir), hygiene, hygieneWritable });
         } catch (error) { if (await leftForSetup(res)) return; return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
       }
       // What an open plain list asks every second: has any file been added, removed or written since it was read?
@@ -1612,10 +1649,14 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       if (rawPath === '/api/drafts/archive') {
         if (!dashboard || req.method !== 'POST') return response(res, 404, { error: 'Not found' });
         const body = await readBody(req);
-        if (typeof body?.slug !== 'string' || typeof body?.archived !== 'boolean') return response(res, 400, { error: 'Expected { slug, archived }' });
-        if (plainRoot) await (await runIndexForCurrent())?.ensure(body.slug, scope);
-        await setArchived(draftsRoot, body.slug, body.archived, { indexFile: draftsIndex });
-        return response(res, 200, { slug: body.slug, archived: body.archived });
+        if (typeof body?.slug !== 'string' || (typeof body?.archived !== 'boolean' && body?.archived !== null)) {
+          return response(res, 400, { error: 'Expected { slug, archived: boolean | null }' });
+        }
+        const index = plainRoot ? await runIndexForCurrent() : null;
+        if (index) await index.ensure(body.slug, scope);
+        const { previous } = await setArchived(draftsRoot, body.slug, body.archived, { indexFile: draftsIndex });
+        index?.bump();
+        return response(res, 200, { slug: body.slug, archived: body.archived, previous });
       }
       // Draft lifecycle (plain workspaces only): create, duplicate and rename without ever deleting files.
       if ((dashboard || req.method !== 'GET') && (rawPath === '/api/drafts/create' || rawPath === '/api/drafts/duplicate' || rawPath === '/api/drafts/rename')) {

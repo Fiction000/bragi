@@ -557,3 +557,20 @@
     min-height: 44px;
   }
 }
+
+/* PR 1: Hygiene settings rows */
+.settings-hygiene-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-hygiene-sep {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-segments button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

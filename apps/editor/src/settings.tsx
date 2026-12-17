@@ -3,6 +3,7 @@
 // drawn, nor are changing the range and opening another place; the workspace row and the language are always there.
 // No path of this machine and no key is ever drawn.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DEFAULT_HYGIENE, isAutoArchived, type HygieneDays, type HygieneDraftInput, type HygieneSettings } from '@wle/core/lifecycle';
 import './dashboard.css';
 import './settings.css';
 import './connect.css';
@@ -23,7 +24,9 @@ import { HttpMcpSection, WebhooksSection } from './webhooks-settings';
 
 type AgentAnswer = { agent: { mode: string | null }; agents: AgentOption[] };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; git?: GitState | null };
-type Scan = { root: string; drafts: { archived?: boolean }[]; scope?: ScanScope };
+type Scan = { root: string; drafts: (HygieneDraftInput & { archived?: boolean })[]; scope?: ScanScope; hygiene?: HygieneSettings; hygieneWritable?: boolean };
+type HygieneAnswer = { hygiene: HygieneSettings; writable: boolean };
+const HYGIENE_CHOICES: readonly HygieneDays[] = [null, 7, 14, 30];
 type Desktop = { revealActivityLog?: () => Promise<boolean>; revealWorkspace?: () => Promise<boolean> };
 const desktopApi = () => (window as unknown as { bragiDesktop?: Desktop }).bragiDesktop;
 
@@ -190,6 +193,144 @@ function McpRow() {
   </Row>;
 }
 
+function HygieneRow({ scan }: { scan?: Scan }) {
+  const [saved, setSaved] = useState<HygieneSettings>(() => scan?.hygiene ?? DEFAULT_HYGIENE);
+  const [writable, setWritable] = useState<boolean>(() => Boolean(scan?.hygieneWritable));
+  const [pendingAuto, setPendingAuto] = useState<HygieneDays | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [loaded, setLoaded] = useState(Boolean(scan?.hygiene));
+  // Monotonic generation counter: any save() advances genRef so a slower mount GET cannot clobber newer saved state.
+  const genRef = useRef(0);
+  const scanRef = useRef(scan);
+  scanRef.current = scan;
+
+  useEffect(() => {
+    if (!loaded && genRef.current === 0 && scan?.hygiene) {
+      setSaved(scan.hygiene);
+      setWritable(Boolean(scan.hygieneWritable));
+      setLoaded(true);
+    }
+  }, [loaded, scan?.hygiene, scan?.hygieneWritable]);
+
+  useEffect(() => {
+    let live = true;
+    const gen = genRef.current;
+    getJson<HygieneAnswer>('/api/settings/hygiene', b => typeof b.hygiene === 'object' && b.hygiene !== null)
+      .then(b => {
+        if (!live || genRef.current !== gen) return;
+        setSaved(b.hygiene);
+        setWritable(Boolean(b.writable));
+        setLoaded(true);
+      })
+      .catch(() => {
+        const fallback = scanRef.current;
+        if (live && genRef.current === gen && fallback?.hygiene) {
+          setSaved(fallback.hygiene);
+          setWritable(Boolean(fallback.hygieneWritable));
+          setLoaded(true);
+        }
+      });
+    return () => { live = false; };
+  }, []);
+
+  const save = useCallback(async (next: HygieneSettings) => {
+    const gen = ++genRef.current;
+    setBusy(true); setError('');
+    try {
+      const r = await fetch('/api/settings/hygiene', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (genRef.current === gen) setError(body.error || `HTTP ${r.status}`);
+        return;
+      }
+      if (genRef.current === gen) {
+        setSaved(body.hygiene ?? next);
+        setPendingAuto(undefined);
+      }
+    } catch (e) {
+      if (genRef.current === gen) setError((e as Error).message);
+    } finally {
+      if (genRef.current === gen) setBusy(false);
+    }
+  }, []);
+
+  const displayAuto = pendingAuto !== undefined ? pendingAuto : saved.autoArchiveDoneDays;
+  const now = new Date();
+  const previewCount = displayAuto !== null && scan?.drafts
+    ? scan.drafts.filter(d => isAutoArchived(d, { autoArchiveDoneDays: displayAuto }, now)).length
+    : null;
+  const needsConfirm = writable && pendingAuto !== undefined && pendingAuto !== saved.autoArchiveDoneDays && pendingAuto !== null;
+  const autoKey = (v: HygieneDays) => (v === null ? 'off' : String(v));
+  const autoLabel = (v: HygieneDays) => (v === null ? t('settings.hygiene.off') : t('settings.hygiene.days', { n: v }));
+
+  const chooseAuto = (next: HygieneDays) => {
+    if (!writable || busy) return;
+    if (next === null) {
+      setPendingAuto(undefined);
+      if (saved.autoArchiveDoneDays !== null) void save({ ...saved, autoArchiveDoneDays: null });
+      return;
+    }
+    if (next === saved.autoArchiveDoneDays) {
+      setPendingAuto(undefined);
+      return;
+    }
+    // Show live preview count before enabling auto-archive.
+    setPendingAuto(next);
+  };
+
+  const chooseDraft = (next: HygieneDays) => {
+    if (!writable || busy || next === saved.inactiveDraftDays) return;
+    void save({ ...saved, inactiveDraftDays: next });
+  };
+
+  const autoKeys = roving(HYGIENE_CHOICES.map(autoKey), autoKey(displayAuto), k => chooseAuto(k === 'off' ? null : (Number(k) as HygieneDays)));
+  const draftKeys = roving(HYGIENE_CHOICES.map(autoKey), autoKey(saved.inactiveDraftDays), k => chooseDraft(k === 'off' ? null : (Number(k) as HygieneDays)));
+
+  if (!loaded) return null;
+
+  return <Row id="hygiene" title={t('settings.hygiene.title')}>
+    <div className="settings-hygiene-list">
+      <div className="settings-line">
+        <div className="settings-main">
+          <p className="settings-name">{t('settings.hygiene.auto')}</p>
+          {previewCount !== null && <p className="settings-sub" data-testid="hygiene-auto-preview">{t('settings.hygiene.preview', { n: previewCount })}</p>}
+        </div>
+        <div className="settings-actions">
+          <div className="settings-segments" role="radiogroup" aria-label={t('settings.hygiene.auto')} onKeyDown={autoKeys.onKeyDown} data-testid="hygiene-auto-group">
+            {HYGIENE_CHOICES.map(v => {
+              const id = autoKey(v);
+              const on = displayAuto === v;
+              return <button key={id} type="button" role="radio" aria-checked={on} tabIndex={autoKeys.tabIndex(id)} disabled={!writable || busy} data-hygiene-auto={id} className={on ? 'on' : undefined} onClick={() => chooseAuto(v)}>{autoLabel(v)}</button>;
+            })}
+          </div>
+          {needsConfirm && <button type="button" className="btn-secondary" data-testid="hygiene-auto-apply" disabled={busy} onClick={() => void save({ ...saved, autoArchiveDoneDays: pendingAuto! })}>{t('clean.apply')}</button>}
+        </div>
+      </div>
+      <div className="settings-line settings-hygiene-sep">
+        <div className="settings-main">
+          <p className="settings-name">{t('settings.hygiene.draft')}</p>
+        </div>
+        <div className="settings-actions">
+          <div className="settings-segments" role="radiogroup" aria-label={t('settings.hygiene.draft')} onKeyDown={draftKeys.onKeyDown} data-testid="hygiene-draft-group">
+            {HYGIENE_CHOICES.map(v => {
+              const id = autoKey(v);
+              const on = saved.inactiveDraftDays === v;
+              return <button key={id} type="button" role="radio" aria-checked={on} tabIndex={draftKeys.tabIndex(id)} disabled={!writable || busy} data-hygiene-draft={id} className={on ? 'on' : undefined} onClick={() => chooseDraft(v)}>{autoLabel(v)}</button>;
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+    {!writable && <p className="settings-note" data-testid="hygiene-readonly-note">{t('settings.hygiene.file')}</p>}
+    {error && <p className="settings-problem" role="alert">{error}</p>}
+  </Row>;
+}
+
 function LanguageRow({ onLang }: { onLang: () => void }) {
   const current = getLang();
   const choose = (lang: Lang) => {
@@ -265,6 +406,7 @@ export default function Settings({ desktop, activity, onRescope, onRelocate, onL
         : failure ? <Row id="where" title={t('settings.where.title')}><LoadError what={t('settings.where.title')} failure={failure} onRetry={() => setAttempt(n => n + 1)} /></Row> : null}
       {desktop && <AgentRow />}
       {desktop && <McpRow />}
+      <HygieneRow scan={scan} />
       <WebhooksSection Row={Row} canRegister={desktop} />
       <LanguageRow onLang={onLang} />
       <ThemeRow />

@@ -17,10 +17,11 @@ export function expandRow(c) {
   if (c.c !== 1) return c;
   const placeholders = c.placeholders ?? [];
   const row = {
-    slug: c.slug, title: c.title, medium: 'article', stage: 'writing', stageLabel: '', waitingOn: 'author',
+    slug: c.slug, title: c.title, medium: 'article', stage: 'writing', stageLabel: '', lifecycle: 'draft', waitingOn: 'author',
     openDecisions: placeholders.length, placeholders, due: null, dueFrom: null, source: 'folder', prs: [],
     editorRuns: [{ key: b64url(`${c.slug}/v1`), relPath: `${c.slug}/v1`, targets: [{ id: 'text', title: c.title, medium: 'article', finished: false, placeholders }] }],
-    overridden: false, archived: false, reasons: [], warnings: [], edited: false, folder: c.folder, file: c.file,
+    overridden: false, archived: false, untouched: true, reasons: [], warnings: [], edited: false, folder: c.folder, file: c.file,
+    lastActivityAt: c.updatedAt ?? null,
   };
   if (c.updatedAt !== undefined) row.updatedAt = c.updatedAt;
   return row;

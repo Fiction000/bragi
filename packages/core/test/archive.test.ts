@@ -21,12 +21,19 @@ test('archive: a folder article is put away in status.override.json, keeps its o
     const file = path.join(root, 'override-sample', 'status.override.json');
     const before = JSON.parse(await readFile(file, 'utf8'));
     assert.deepEqual(await archivedSlugs(root), []);
-    await setArchived(root, 'override-sample', true);
+    const r1 = await setArchived(root, 'override-sample', true);
+    assert.deepEqual(r1, { previous: null });
     assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { ...before, archived: true });
     assert.deepEqual(await archivedSlugs(root), ['override-sample']);
-    await setArchived(root, 'override-sample', true);   // a repeat changes nothing
+    const r2 = await setArchived(root, 'override-sample', true);   // a repeat changes nothing
+    assert.deepEqual(r2, { previous: true });
     assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { ...before, archived: true });
-    await setArchived(root, 'override-sample', false);
+    const r3 = await setArchived(root, 'override-sample', false);  // explicit opt-out of auto-archive
+    assert.deepEqual(r3, { previous: true });
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { ...before, archived: false });
+    assert.deepEqual(await archivedSlugs(root), []);
+    const r4 = await setArchived(root, 'override-sample', null);   // remove key to follow settings
+    assert.deepEqual(r4, { previous: false });
     assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), before);
     assert.deepEqual(await archivedSlugs(root), []);
   } finally { await rm(tmp, { recursive: true, force: true }); }
@@ -42,6 +49,8 @@ test('archive: without an override file one is created, and removed again when n
     assert.equal(d?.archived, true);
     assert.equal(d?.overridden, false, 'archiving is not a hand-set stage');
     await setArchived(root, 'writing-sample', false);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { archived: false });
+    await setArchived(root, 'writing-sample', null);
     await assert.rejects(readFile(file, 'utf8'), { code: 'ENOENT' });
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
@@ -58,6 +67,9 @@ test('archive: a hand-registered article is put away in drafts.index.yaml, comme
     assert.match(text, /archived: true/);
     assert.deepEqual(await archivedSlugs(root), ['manual-1']);
     await setArchived(root, 'manual-1', false);
+    assert.match(await readFile(index, 'utf8'), /archived: false/);
+    assert.deepEqual(await archivedSlugs(root), []);
+    await setArchived(root, 'manual-1', null);
     assert.doesNotMatch(await readFile(index, 'utf8'), /archived/);
     assert.deepEqual(await archivedSlugs(root), []);
   } finally { await rm(tmp, { recursive: true, force: true }); }

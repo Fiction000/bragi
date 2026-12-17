@@ -4,7 +4,7 @@
 // its run would say before anyone opened it.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { encodeRunKey, findPlaceholders, scanDrafts } from '@wle/core';
+import { DEFAULT_HYGIENE, effectiveArchiveState, encodeRunKey, findPlaceholders, scanDrafts } from '@wle/core';
 import { listScoped } from './scope.mjs';
 import { materialize, plainDrafts, RUNS_DIR, slugFor, TARGET_ID } from './plain.mjs';
 
@@ -64,10 +64,10 @@ export function createRunIndex({ bridge, root, draftsRoot, list = listScoped, ma
     // The author comes with the list (one settings read), not from a read of the settings file per row.
     const placeholders = doc?.marks?.length ? findPlaceholders(doc.marks.join('\n'), file.author) : [];
     return {
-      slug, title, medium: 'article', path: path.join(file.runsReal, slug), stage: 'writing', stageLabel: '', waitingOn: 'author',
+      slug, title, medium: 'article', path: path.join(file.runsReal, slug), stage: 'writing', stageLabel: '', lifecycle: 'draft', waitingOn: 'author',
       openDecisions: placeholders.length, placeholders, due: null, dueFrom: null, source: 'folder', prs: [],
       editorRuns: [{ key: encodeRunKey(`${slug}/v1`), relPath: `${slug}/v1`, targets: [{ id: TARGET_ID, title, medium: 'article', finished: false, placeholders }] }],
-      overridden: false, archived: false, reasons: [], warnings: [], edited: false,
+      overridden: false, archived: false, untouched: true, reasons: [], warnings: [], edited: false,
     };
   }
 
@@ -105,14 +105,31 @@ export function createRunIndex({ bridge, root, draftsRoot, list = listScoped, ma
       const bySlug = new Map(plainDrafts(scan.drafts).map(d => [d.slug, d]));
       const docs = new Map(bridge.indexedDocs().map(d => [d.rel, d]));
       const file = { runsReal: scan.root, author: scan.author };
+      const hygiene = scanOptions?.hygiene ?? scan.hygiene ?? DEFAULT_HYGIENE;
+      const now = scanOptions?.now ?? new Date();
       // The listing already holds each file's slug (a hash): it is not worked out again per list.
       const drafts = await Promise.all([...listed.slugs].map(async ([slug, rel]) => {
         const doc = docs.get(rel), dir = path.posix.dirname(rel);
         const draft = bySlug.get(slug) ?? synthesized(rel, slug, doc, file);
         const fileMs = doc ? doc.updatedMs : await fs.stat(path.join(root, rel)).then(s => s.mtimeMs, () => 0);
-        const editedMs = Math.max(0, ...draft.editorRuns.flatMap(r => r.targets.map(t => (Date.parse(t.editedAt ?? '') || 0))));
+        const editedMs = Math.max(0, ...draft.editorRuns.flatMap(r => r.targets.flatMap(t => [Date.parse(t.editedAt ?? '') || 0, Date.parse(t.finishedAt ?? '') || 0])));
         const updatedMs = Math.max(fileMs, editedMs);
-        return { ...draft, folder: dir === '.' ? '' : dir, file: path.posix.basename(rel), ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}) };
+        const lastActivityAt = updatedMs > 0 ? new Date(updatedMs).toISOString() : null;
+        const arch = effectiveArchiveState({ ...draft, lastActivityAt }, hygiene, now);
+        const placed = {
+          ...draft,
+          folder: dir === '.' ? '' : dir,
+          file: path.posix.basename(rel),
+          archived: arch.archived,
+          lastActivityAt,
+        };
+        if (lastActivityAt) placed.updatedAt = lastActivityAt;
+        else delete placed.updatedAt;
+        if (arch.archivedBy) placed.archivedBy = arch.archivedBy;
+        else delete placed.archivedBy;
+        if (arch.autoArchivedAt) placed.autoArchivedAt = arch.autoArchivedAt;
+        else delete placed.autoArchivedAt;
+        return placed;
       }));
       drafts.sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
       return { scan, drafts, listing: listed };

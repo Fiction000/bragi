@@ -27,6 +27,7 @@ export type EditorMenuProps = {
   requestReviewBusy?: boolean;
   onRename?: () => void;
   onDuplicate?: () => void;
+  onArchive?: () => void;
   draftActionBusy?: boolean;
   onList: () => void;
   onHelp?: () => void;
@@ -71,6 +72,7 @@ export default function EditorMenu(p: EditorMenuProps) {
         : { key: 'switch', label: t('menu.switch'), kbd: '⌘O', onSelect: p.onSwitch },
       ...(p.onRename ? [{ key: 'rename', label: t('draft.rename.action'), disabled: p.draftActionBusy, onSelect: p.onRename }] : []),
       ...(p.onDuplicate ? [{ key: 'duplicate', label: t('draft.duplicate.action'), disabled: p.draftActionBusy, onSelect: p.onDuplicate }] : []),
+      ...(p.onArchive ? [{ key: 'archive', label: t('dash.archive'), disabled: p.draftActionBusy, onSelect: p.onArchive }] : []),
       ...(p.showList ? [{ key: 'list', label: t('nav.toList'), href: '/', onSelect: p.onList }] : []),
     ] },
     { key: 'view', label: t('menu.group.view'), entries: [
@@ -88,7 +90,7 @@ export default function EditorMenu(p: EditorMenuProps) {
   const item = (entry: Entry): ReactNode => {
     const body = <><span className="menu-label">{entry.label}</span>{entry.kbd && <kbd aria-hidden="true">{entry.kbd}</kbd>}{entry.note && <span className="menu-note">{entry.note}</span>}</>;
     if (entry.href) return <a key={entry.key} role="menuitem" tabIndex={-1} className="to-list" href={entry.href} onClick={e => { if (!plainClick(e)) return; e.preventDefault(); entry.onSelect(); }} onKeyDown={e => { if (e.key === ' ') { e.preventDefault(); entry.onSelect(); } }}>{body}</a>;
-    return <button key={entry.key} type="button" role="menuitem" tabIndex={-1} data-testid={entry.key === 'source' ? 'source-toggle-menu' : undefined} disabled={entry.disabled} aria-keyshortcuts={entry.kbd ? entry.kbd.replace('⌘', 'Meta+').replace('⇧', 'Shift+') : undefined} onClick={entry.onSelect}>{body}</button>;
+    return <button key={entry.key} type="button" role="menuitem" tabIndex={-1} data-testid={entry.key === 'source' ? 'source-toggle-menu' : entry.key === 'archive' ? 'editor-menu-archive' : undefined} disabled={entry.disabled} aria-keyshortcuts={entry.kbd ? entry.kbd.replace('⌘', 'Meta+').replace('⇧', 'Shift+') : undefined} onClick={entry.onSelect}>{body}</button>;
   };
   return <div className="mobile-editor-menu" ref={box} onKeyDown={onKeyDown}>
     <div className="menu-version"><small>{t('menu.version')}</small><p>{p.version}</p></div>

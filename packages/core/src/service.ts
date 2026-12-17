@@ -10,6 +10,7 @@ import { buildCandidates, renderCandidates } from './candidates.ts';
 import { countRecurrence, renderRecurrence, reviewResultReports } from './recurrence.ts';
 import { proposalsDirFor, proposeDecision, type ProposalInput } from './proposals.ts';
 import type { GithubClient } from './github.ts';
+import type { HygieneSettings } from './lifecycle.ts';
 import type { Draft } from './schema.ts';
 import { renderListLines } from './list.ts';
 
@@ -30,19 +31,27 @@ export type ServiceOptions = {
   unopened?: () => Promise<UnopenedDoc[]>;
   /** Reviews recorded in the sidecar store, by article slug: they count in the stage and in recurrence like reports. */
   reviewResults?: ReadonlyMap<string, readonly ReviewResultSummary[]>;
+  /** Override hygiene settings (defaults to loadSettings().hygiene). */
+  hygiene?: HygieneSettings;
+  /** Override current time for deterministic tests. */
+  now?: Date;
 };
 
 export type UnopenedDoc = { slug: string; title: string; folder: string; placeholders: string[]; updatedMs: number };
 
 /** The row a never-opened file stands as: the author's turn, writing, nothing decided yet. */
-const unopenedDraft = (u: UnopenedDoc, draftsRoot: string): Draft => ({
-  slug: u.slug, title: u.title, medium: 'article', path: path.join(draftsRoot, u.slug), stage: 'writing', stageLabel: '', waitingOn: 'author',
-  openDecisions: u.placeholders.length, placeholders: u.placeholders, due: null, dueFrom: null, source: 'folder', prs: [], editorRuns: [],
-  overridden: false, archived: false, reasons: [], warnings: [], folder: u.folder, ...(u.updatedMs > 0 ? { updatedAt: new Date(u.updatedMs).toISOString() } : {}),
-});
+const unopenedDraft = (u: UnopenedDoc, draftsRoot: string): Draft => {
+  const lastActivityAt = u.updatedMs > 0 ? new Date(u.updatedMs).toISOString() : null;
+  return {
+    slug: u.slug, title: u.title, medium: 'article', path: path.join(draftsRoot, u.slug), stage: 'writing', stageLabel: '', lifecycle: 'draft', waitingOn: 'author',
+    openDecisions: u.placeholders.length, placeholders: u.placeholders, due: null, dueFrom: null, source: 'folder', prs: [], editorRuns: [],
+    overridden: false, archived: false, untouched: true, reasons: [], warnings: [], folder: u.folder,
+    ...(lastActivityAt ? { updatedAt: lastActivityAt } : {}), lastActivityAt,
+  };
+};
 
 const scan = async (o: ServiceOptions) => {
-  const s = await scanDrafts(o.draftsRoot ?? defaultDraftsRoot(), { github: o.github ?? null, prRepos: o.prRepos ?? [], taskNotesDir: o.taskNotesDir === undefined ? defaultTaskNotesDir() : o.taskNotesDir, indexFile: o.draftsIndex, reviewResults: o.reviewResults });
+  const s = await scanDrafts(o.draftsRoot ?? defaultDraftsRoot(), { github: o.github ?? null, prRepos: o.prRepos ?? [], taskNotesDir: o.taskNotesDir === undefined ? defaultTaskNotesDir() : o.taskNotesDir, indexFile: o.draftsIndex, reviewResults: o.reviewResults, hygiene: o.hygiene, now: o.now });
   if (!o.unopened) return s;
   // A run, once made, speaks for its file; the index adds only the files nobody has opened yet.
   const seen = new Set(s.drafts.map((d) => d.slug));
@@ -52,12 +61,38 @@ const scan = async (o: ServiceOptions) => {
 
 export async function listDrafts(o: ServiceOptions = {}) {
   const s = await scan(o);
-  return { root: s.root, scannedAt: s.scannedAt, warnings: s.warnings, drafts: s.drafts.map((d) => ({ slug: d.slug, title: d.title, medium: d.medium, stage: d.stage, stageLabel: d.stageLabel, waitingOn: d.waitingOn, openDecisions: d.openDecisions, due: d.due, prs: d.prs.map((p) => ({ number: p.number, state: p.state, url: p.url })) })) };
+  return {
+    root: s.root,
+    scannedAt: s.scannedAt,
+    warnings: s.warnings,
+    drafts: s.drafts.map((d) => ({
+      slug: d.slug,
+      title: d.title,
+      medium: d.medium,
+      stage: d.stage,
+      stageLabel: d.stageLabel,
+      lifecycle: d.lifecycle,
+      waitingOn: d.waitingOn,
+      openDecisions: d.openDecisions,
+      due: d.due,
+      archived: d.archived,
+      ...(d.archivedBy ? { archivedBy: d.archivedBy } : {}),
+      ...(d.prUnchecked ? { prUnchecked: true } : {}),
+      lastActivityAt: d.lastActivityAt ?? d.updatedAt ?? null,
+      prs: d.prs.map((p) => ({
+        number: p.number,
+        state: p.state,
+        url: p.url,
+        ...(p.via ? { via: p.via } : {}),
+        ...(p.mergedAt ? { mergedAt: p.mergedAt } : {}),
+      })),
+    })),
+  };
 }
 
 /** The lines `bragi list` prints (tab-separated), plus notes for stderr. Read-only. */
-export async function listDraftLines(o: ServiceOptions = {}) {
-  return renderListLines(await scan(o));
+export async function listDraftLines(o: ServiceOptions & { includeArchived?: boolean } = {}) {
+  return renderListLines(await scan(o), { includeArchived: o.includeArchived });
 }
 
 export class UnknownDraft extends Error {

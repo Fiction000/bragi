@@ -39,7 +39,7 @@ export function registerLegacyTools(server: McpServer, options: ServiceOptions):
   const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
   server.registerTool('list_drafts', {
-    description: 'List every article under the drafts folder: slug, title, medium, stage, who is waiting, open decisions, due date, PRs. archived: true means the author put it away (片付け); treat it as not needing work. Read-only.',
+    description: 'List every article under the drafts folder: slug, title, medium, stage, lifecycle (draft/done), who is waiting, open decisions, due date, lastActivityAt, prUnchecked, PRs, and archived/archivedBy (author/auto). archived: true means it is archived; treat it as not needing work. Read-only.',
     inputSchema: {}, annotations: readOnly,
   }, async () => { try { return text(JSON.stringify(await listDrafts(options), null, 2)); } catch (e) { return failure(e); } });
 

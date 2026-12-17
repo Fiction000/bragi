@@ -12,14 +12,14 @@ import path from 'node:path';
 import { sha256Hex } from '@wle/store';
 
 export const BRAGI_SKILL_NAME = 'bragi-workflow';
-export const BRAGI_SKILL_VERSION = 1;
+export const BRAGI_SKILL_VERSION = 2;
 
 const MANAGED_MARKER_RE = /\n<!-- bragi-managed: v(\d+) sha256=([0-9a-f]{16}) -->\r?\n?$/;
 
 const SKILL_BODY = `---
 name: bragi-workflow
 description: Standard Agent-Human writing workflow using Bragi MCP tools and CLI. Load before drafting, revising, or submitting articles, social posts, or UI copy to Bragi.
-bragi_managed_version: 1
+bragi_managed_version: 2
 ---
 
 # Bragi Workflow (Agent-Human Writing Protocol)
@@ -31,6 +31,7 @@ Use this workflow whenever writing, reviewing, or revising articles, posts, or U
 1. **Local-first**: manuscripts, runs, and the decision ledger are plain files.
 2. **Human approval only**: never write directly to the decision ledger folder, never adopt or reject proposals, and never mark a draft finished. Only the human author does so in the Bragi UI.
 3. **Protect uncommitted edits**: if \`submit_draft\` or \`bragi submit\` returns \`UNCOMMITTED_EDITS_EXIST\`, stop and ask the author to finish or discard their in-progress edits in Bragi instead of overwriting.
+4. **Skip archived drafts**: treat any draft with \`archived: true\` in \`list_drafts\` as put away by the author — do not work on, revise, or pick it up unless the author explicitly asks.
 
 ## Step-by-Step Protocol
 

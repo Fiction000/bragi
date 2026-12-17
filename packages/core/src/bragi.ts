@@ -103,7 +103,7 @@ async function legacy() {
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { 'drafts-root': { type: 'string' }, ledger: { type: 'string' }, tasknotes: { type: 'string' }, 'drafts-index': { type: 'string' }, github: { type: 'boolean', default: false }, json: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' } },
+  options: { 'drafts-root': { type: 'string' }, ledger: { type: 'string' }, tasknotes: { type: 'string' }, 'drafts-index': { type: 'string' }, github: { type: 'boolean', default: false }, archived: { type: 'boolean', default: false }, json: { type: 'boolean', default: false }, help: { type: 'boolean', short: 'h' } },
 });
 const options = { draftsRoot: values['drafts-root'], ledgerDir: values.ledger, taskNotesDir: values.tasknotes, draftsIndex: values['drafts-index'], github: values.github ? createGhGraphql() : null };
 const [command, arg] = positionals;
@@ -122,7 +122,7 @@ try {
         const r = await listDrafts(options);
         process.stdout.write(`${JSON.stringify(r.drafts, null, 2)}\n`);
       } else {
-        const r = await listDraftLines(options);
+        const r = await listDraftLines({ ...options, includeArchived: values.archived });
         for (const line of r.lines) process.stdout.write(`${line}\n`);
         // stderr only: stdout stays the lines a machine reads.
         for (const note of r.notes) process.stderr.write(`bragi: ${note}\n`);
@@ -157,7 +157,7 @@ try {
     process.stdout.write(values.json ? `${JSON.stringify(r, null, 2)}\n` : renderEditVolume(r));
   } else {
     process.stderr.write(
-      'usage: bragi context <draft> | bragi list | bragi candidates <draft> | bragi recurrence [draft] | bragi edit-volume <run-or-folder>  [--drafts-root dir] [--ledger dir] [--tasknotes dir] [--drafts-index file] [--github] [--json]\n' +
+      'usage: bragi context <draft> | bragi list | bragi candidates <draft> | bragi recurrence [draft] | bragi edit-volume <run-or-folder>  [--drafts-root dir] [--ledger dir] [--tasknotes dir] [--drafts-index file] [--github] [--archived] [--json]\n' +
       '       bragi submit <file|-> | bragi connect | bragi doctor | bragi --help\n',
     );
     process.exitCode = command ? 2 : values.help ? 0 : 2;

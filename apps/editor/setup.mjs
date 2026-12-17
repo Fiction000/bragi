@@ -3,6 +3,7 @@
 import { promises as fs, constants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_HYGIENE, isValidHygieneDays, loadSettings } from '@wle/core';
 import { atomicWrite, atomicWriteOnce } from './atomic.mjs';
 import { checkScope, folderTree, hasObsidian, listScoped, NARROW_FROM, obsidianFolders, suggestedFolders } from './scope.mjs';
 import { detectGit, excludeBragi } from './git.mjs';
@@ -332,6 +333,42 @@ export async function agentStatus({ env = process.env, secrets = defaultSecrets(
   const agents = await agentOptions({ env, secrets, lookup });
   const mode = AGENTS.includes(env.BRAGI_AGENT) ? env.BRAGI_AGENT : null;
   return { agent: { mode, claudeFound: agents.some(a => a.id === 'claude-cli' && a.detected), keyConfigured: await hasAnthropicKey(env, secrets) }, agents };
+}
+
+/** Reads the current hygiene settings (and whether a settings file is available to save changes). */
+export function hygieneStatus({ configFile = null, env = process.env } = {}) {
+  const effectiveEnv = configFile ? { ...env, BRAGI_CONFIG: configFile } : env;
+  try {
+    const settings = loadSettings(effectiveEnv);
+    return { hygiene: settings.hygiene ?? { ...DEFAULT_HYGIENE }, writable: Boolean(configFile || env.BRAGI_CONFIG) };
+  } catch {
+    return { hygiene: { ...DEFAULT_HYGIENE }, writable: Boolean(configFile || env.BRAGI_CONFIG) };
+  }
+}
+
+/** Validates and writes the `hygiene` block into the configured settings file without touching other keys. */
+export async function applyHygiene({ configFile, hygiene }) {
+  if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 409, 'noConfigFile');
+  if (!hygiene || typeof hygiene !== 'object' || Array.isArray(hygiene)) {
+    throw fail('Expected { autoArchiveDoneDays, inactiveDraftDays }', 400, 'invalidHygiene');
+  }
+  let saved;
+  try {
+    saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') saved = {};
+    else throw fail('Cannot read settings file', 409, 'unreadableConfig');
+  }
+  const current = hygieneStatus({ configFile }).hygiene;
+  const nextAuto = hygiene.autoArchiveDoneDays === undefined ? current.autoArchiveDoneDays : hygiene.autoArchiveDoneDays;
+  const nextDraft = hygiene.inactiveDraftDays === undefined ? current.inactiveDraftDays : hygiene.inactiveDraftDays;
+  if (!isValidHygieneDays(nextAuto) || !isValidHygieneDays(nextDraft)) {
+    throw fail('Hygiene days must be null, 7, 14, or 30', 400, 'invalidHygiene');
+  }
+  const nextHygiene = { autoArchiveDoneDays: nextAuto, inactiveDraftDays: nextDraft };
+  await fs.mkdir(path.dirname(configFile), { recursive: true });
+  await atomicWrite(configFile, JSON.stringify({ ...saved, hygiene: nextHygiene }, null, 2) + '\n');
+  return { hygiene: nextHygiene, writable: true };
 }
 
 /**

@@ -791,7 +791,7 @@ async function submitCms(draftsRootInput: string, parsed: ParsedInput, baseUrl: 
         version: versionLabel,
         source: '05_final/draft.md',
       };
-      await atomicWriteFile(path.join(stagingDir, 'editor-targets.json'), JSON.stringify({ targets: [targetObj] }, null, 2) + '\n', 0o644);
+      await atomicWriteFile(path.join(stagingDir, 'editor-targets.json'), JSON.stringify({ createdBy: 'submit', targets: [targetObj] }, null, 2) + '\n', 0o644);
 
       // 6. Optional review report placement (never overwrites existing report with different content).
       let reviewReportFile: string | null = null;
@@ -1001,7 +1001,7 @@ async function submitPlain(vaultRootInput: string, scope: Scope | null, parsed: 
         origin: relFile,
         originSha256: parsed.sourceSha,
       };
-      await atomicWriteFile(path.join(stagingDir, 'editor-targets.json'), JSON.stringify({ targets: [targetObj] }, null, 2) + '\n', 0o644);
+      await atomicWriteFile(path.join(stagingDir, 'editor-targets.json'), JSON.stringify({ createdBy: 'submit', targets: [targetObj] }, null, 2) + '\n', 0o644);
 
       let reviewReportFile: string | null = null;
       if (parsed.reviewReportBytes !== null) {

@@ -127,7 +127,8 @@ async function runConnectCli(argv: string[], env: Record<string, string>) {
 
 test('bragi-workflow skill template contains no paths, usernames, or secrets and keeps BOM escape in mcp-connect.ts', async () => {
   const skill = renderBragiWorkflowSkill();
-  assert.match(skill, /bragi_managed_version:\s*1/);
+  assert.match(skill, /bragi_managed_version:\s*2/);
+  assert.match(skill, /archived: true/);
   assert.match(skill, /submit_draft/);
   assert.match(skill, /get_context/);
   for (const forbidden of [/\/Users\//i, /\/home\//i, /[A-Z]:\\/, /~\//, /\bsk-[a-z0-9_-]{6,}/i, /ANTHROPIC_API_KEY|BRAGI_DESKTOP_TOKEN/]) {

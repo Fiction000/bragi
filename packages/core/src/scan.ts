@@ -9,6 +9,7 @@ import { hasRecord, readArticleYaml, resolveRecord, type ArticleRecord } from '.
 import type { GithubClient, GithubResult, PrRequest } from './github.ts';
 import { matchPrsByBranch, prCandidates, unknownPr, type PrRef } from './pr.ts';
 import { activeEditorRuns, deriveStage, findPlaceholders, isRunFinished, type ReportFact } from './stage.ts';
+import { effectiveArchiveState, hasNewVersionSinceArchive, isPrUnchecked, lifecycleOf, type HygieneSettings } from './lifecycle.ts';
 import { loadSettings } from './config.ts';
 import { draftSchema, overrideSchema, scanResultSchema, type Draft, type EditorRun, type Override, type PrInfo, type ScanResult } from './schema.ts';
 import { dueFromNotes, loadTaskNotes, mentionedIds, type TaskNote } from './tasknotes.ts';
@@ -21,8 +22,13 @@ const SKIP = new Set(['node_modules', '05_final', 'out', 'evidence']);
 
 const targetsFileSchema = z.object({
   selection: z.enum(['any', 'all']).optional(),
+  createdBy: z.string().optional(),
   targets: z.array(z.object({ id: z.string(), title: z.string(), medium: z.string().optional(), source: z.string().optional(), optional: z.boolean().optional() }).passthrough()),
-});
+}).passthrough();
+
+const CREATED_BY = new Set(['open', 'create', 'submit', 'duplicate'] as const);
+type CreatedBy = 'open' | 'create' | 'submit' | 'duplicate';
+const parseCreatedBy = (v: string | undefined): CreatedBy | undefined => (v && (CREATED_BY as Set<string>).has(v) ? (v as CreatedBy) : undefined);
 
 export const encodeRunKey = (relPath: string) => Buffer.from(relPath, 'utf8').toString('base64url');
 export const decodeRunKey = (key: string) => Buffer.from(key, 'base64url').toString('utf8');
@@ -128,10 +134,12 @@ async function findEditorRuns(root: string, articleDir: string, author: string, 
           ...(editedMs !== null ? { editedAt: new Date(editedMs).toISOString() } : {}),
         });
       }
+      const createdBy = parseCreatedBy(parsed.data.createdBy);
       runs.push({
         key: encodeRunKey(relPath),
         relPath,
         ...(parsed.data.selection ? { selection: parsed.data.selection } : {}),
+        ...(createdBy ? { createdBy } : {}),
         listedAt: new Date(listing.mtimeMs).toISOString(),
         targets,
       });
@@ -198,10 +206,11 @@ type Material = {
   files: string[]; // absolute paths
   editorRuns: EditorRun[];
   override: Override | null;
+  overrideUpdatedAt: string | null;
   /** The record of repo, branch and PR numbers (article.yaml, or the same fields in drafts.index.yaml). */
   record: ArticleRecord;
   dueFromIndex: string | null;
-  archived: boolean;
+  archivedExplicit: boolean | null;
   warnings: string[];
 };
 
@@ -247,7 +256,9 @@ async function folderMaterial(root: string, slug: string, author: string): Promi
     const fromOverride = resolveRecord({ repo: record.repo ?? undefined, branch: record.branch ?? undefined, pr: [override.pr] }).record;
     record = { ...record, prs: [...record.prs, ...fromOverride.prs] };
   }
-  return { slug, dir, source: 'folder', title: null, medium: null, articleMedium: article?.medium ?? null, files: names.map((n) => path.join(dir, n)), editorRuns: await findEditorRuns(root, dir, author), override, record, dueFromIndex: null, archived: override?.archived === true, warnings };
+  const overrideUpdatedAt = overrideFile ? new Date(overrideFile.mtimeMs).toISOString() : null;
+  const archivedExplicit = typeof override?.archived === 'boolean' ? override.archived : null;
+  return { slug, dir, source: 'folder', title: null, medium: null, articleMedium: article?.medium ?? null, files: names.map((n) => path.join(dir, n)), editorRuns: await findEditorRuns(root, dir, author), override, overrideUpdatedAt, record, dueFromIndex: null, archivedExplicit, warnings };
 }
 
 async function manualMaterial(entry: IndexEntry): Promise<Material> {
@@ -260,7 +271,8 @@ async function manualMaterial(entry: IndexEntry): Promise<Material> {
   }
   const { record, problems } = resolveRecord({ repo: entry.repo, branch: entry.branch, pr: entry.pr });
   warnings.push(...problems);
-  return { slug: entry.slug, dir: entry.dirAbs, source: 'manual', title: entry.title, medium: entry.medium ?? null, articleMedium: null, files, editorRuns: [], override: null, record, dueFromIndex: entry.due ?? null, archived: entry.archived === true, warnings };
+  const archivedExplicit = typeof entry.archived === 'boolean' ? entry.archived : null;
+  return { slug: entry.slug, dir: entry.dirAbs, source: 'manual', title: entry.title, medium: entry.medium ?? null, articleMedium: null, files, editorRuns: [], override: null, overrideUpdatedAt: null, record, dueFromIndex: entry.due ?? null, archivedExplicit, warnings };
 }
 
 export type ScanOptions = {
@@ -274,6 +286,8 @@ export type ScanOptions = {
   indexFile?: string | null;
   /** Reviews an agent recorded in the sidecar store (state.review_results), by article slug. Each counts as one more copy-review report. */
   reviewResults?: ReadonlyMap<string, readonly ReviewResultSummary[]>;
+  /** Override hygiene settings (defaults to loadSettings().hygiene). */
+  hygiene?: HygieneSettings;
   now?: Date;
 };
 
@@ -291,8 +305,9 @@ export const reviewResultFacts = (results: readonly ReviewResultSummary[] = []):
   results.map((r) => ({ file: `review_results/${r.review_result_id}`, status: r.status, mtimeMs: Date.parse(r.created_at) || 0, questionIds: r.questions.map((q) => q.id) }));
 
 export async function scanDrafts(rootInput: string, options: ScanOptions = {}): Promise<ScanResult> {
-  const { github = null, prRepos = [], taskNotesDir = null, now = new Date() } = options;
-  const { stageLabels: labels, author, taskIdPatterns } = loadSettings();
+  const settings = loadSettings();
+  const { github = null, prRepos = [], taskNotesDir = null, now = new Date(), hygiene = settings.hygiene } = options;
+  const { stageLabels: labels, author, taskIdPatterns } = settings;
   const root = await fs.realpath(rootInput);
   const scanWarnings: string[] = [];
   const entries = await fs.readdir(root, { withFileTypes: true });
@@ -390,9 +405,41 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
     }
 
     const first = activeRuns[0]?.targets[0];
-    const activeTargets = activeRuns.flatMap((r) => r.targets);
-    const editedMs = activeTargets.map((t) => (Date.parse(t.editedAt ?? '') || 0));
-    const updatedMs = Math.max(0, (await newestMs(m.files)) ?? 0, ...editedMs);
+    const allTargets = m.editorRuns.flatMap((r) => r.targets);
+    const targetMs = allTargets.flatMap((t) => [Date.parse(t.editedAt ?? '') || 0, Date.parse(t.finishedAt ?? '') || 0]);
+    const listedMs = m.editorRuns.map((r) => Date.parse(r.listedAt ?? '') || 0);
+    const updatedMs = Math.max(0, (await newestMs(m.files)) ?? 0, ...targetMs, ...listedMs);
+    const lastActivityAt = updatedMs > 0 ? new Date(updatedMs).toISOString() : null;
+    const edited = activeRuns.some((r) => !isRunFinished(r, defaultSelection) && r.targets.some((t) => !t.finished && t.editedAt !== undefined));
+    const lifecycleInput = {
+      stage: result.stage,
+      overrideStage: m.override?.stage ?? null,
+      overrideUpdatedAt: m.overrideUpdatedAt,
+      overridden: m.override?.stage !== undefined || m.override?.waiting_on !== undefined,
+      prs,
+      editorRuns: m.editorRuns,
+      hasRepo,
+    };
+    const lifecycle = lifecycleOf(lifecycleInput);
+    const prUnchecked = isPrUnchecked(lifecycleInput);
+    const arch = effectiveArchiveState(
+      {
+        ...lifecycleInput,
+        lifecycle,
+        archivedExplicit: m.archivedExplicit,
+        prUnchecked,
+        due,
+        edited,
+        lastActivityAt,
+      },
+      hygiene,
+      now,
+    );
+    const hasNewVersion = hasNewVersionSinceArchive({
+      ...lifecycleInput,
+      archivedExplicit: m.archivedExplicit,
+      archivedBy: arch.archivedBy,
+    });
     drafts.push(draftSchema.parse({
       slug: m.slug,
       title: m.title ?? first?.title ?? m.slug,
@@ -400,6 +447,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       path: m.dir,
       stage: result.stage,
       stageLabel: labels[result.stage],
+      lifecycle,
       waitingOn: result.waitingOn,
       openDecisions: result.openDecisions,
       placeholders,
@@ -410,12 +458,20 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       prs,
       editorRuns: m.editorRuns,
       overridden: m.override?.stage !== undefined || m.override?.waiting_on !== undefined,
-      archived: m.archived,
+      ...(m.override?.stage ? { overrideStage: m.override.stage } : {}),
+      ...(m.overrideUpdatedAt ? { overrideUpdatedAt: m.overrideUpdatedAt } : {}),
+      archived: arch.archived,
+      ...(arch.archivedBy ? { archivedBy: arch.archivedBy } : {}),
+      ...(m.archivedExplicit !== null ? { archivedExplicit: m.archivedExplicit } : {}),
+      ...(arch.autoArchivedAt ? { autoArchivedAt: arch.autoArchivedAt } : {}),
+      ...(prUnchecked ? { prUnchecked: true } : {}),
+      ...(hasNewVersion ? { hasNewVersion: true } : {}),
       reasons: result.reasons,
       warnings: [...warnings, ...result.warnings],
-      ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}),
-      edited: activeRuns.some((r) => !isRunFinished(r, defaultSelection) && r.targets.some((t) => !t.finished && t.editedAt !== undefined)),
+      ...(lastActivityAt ? { updatedAt: lastActivityAt } : {}),
+      lastActivityAt,
+      edited,
     }));
   }
-  return scanResultSchema.parse({ root, author, scannedAt: now.toISOString(), drafts, skippedFiles, warnings: scanWarnings, github: githubStatus });
+  return scanResultSchema.parse({ root, author, scannedAt: now.toISOString(), drafts, skippedFiles, warnings: scanWarnings, github: githubStatus, hygiene });
 }

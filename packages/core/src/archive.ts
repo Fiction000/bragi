@@ -37,44 +37,53 @@ function serial<T>(file: string, task: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function archiveFolder(dir: string, archived: boolean) {
+export type ArchivedValue = boolean | null;
+
+async function archiveFolder(dir: string, archived: ArchivedValue): Promise<{ previous: ArchivedValue }> {
   const file = path.join(dir, OVERRIDE);
   const text = await readOptional(file);
   let current: Record<string, unknown> = {};
   if (text !== null) {
     try { current = overrideSchema.parse(JSON.parse(text)); } catch { throw fail(409, `${OVERRIDE} を読めないので触らない`); }
   }
+  const previous: ArchivedValue = typeof current.archived === 'boolean' ? current.archived : null;
   const { archived: _was, ...rest } = current;
-  const next = archived ? { ...rest, archived: true } : rest;
+  const next = archived === null ? rest : { ...rest, archived };
   if (Object.keys(next).length === 0) {
     if (text !== null) await fs.rm(file);
-    return;
+    return { previous };
   }
   await replaceFile(file, JSON.stringify(next, null, 2) + '\n');
+  return { previous };
 }
 
-async function archiveIndexEntry(indexFile: string, slug: string, archived: boolean): Promise<boolean> {
+async function archiveIndexEntry(indexFile: string, slug: string, archived: ArchivedValue): Promise<{ found: boolean; previous: ArchivedValue }> {
   const text = await readOptional(indexFile);
-  if (text === null) return false;
+  if (text === null) return { found: false, previous: null };
   const doc = parseDocument(text);
   if (doc.errors.length) throw fail(409, `${path.basename(indexFile)} を読めないので触らない`);
   const list = doc.get('drafts');
-  if (!isSeq(list)) return false;
+  if (!isSeq(list)) return { found: false, previous: null };
   const entry = list.items.find((item) => isMap(item) && item.get('slug') === slug);
-  if (!isMap(entry)) return false;
-  if (archived ? entry.get('archived') === true : !entry.has('archived')) return true;
-  if (archived) entry.set('archived', true);
-  else entry.delete('archived');
+  if (!isMap(entry)) return { found: false, previous: null };
+  const rawPrev = entry.get('archived');
+  const previous: ArchivedValue = typeof rawPrev === 'boolean' ? rawPrev : null;
+  if (archived === previous) return { found: true, previous };
+  if (archived === null) entry.delete('archived');
+  else entry.set('archived', archived);
   await replaceFile(indexFile, doc.toString());
-  return true;
+  return { found: true, previous };
 }
 
-export async function setArchived(root: string, slug: string, archived: boolean, options: { indexFile?: string | null } = {}): Promise<void> {
+export async function setArchived(root: string, slug: string, archived: ArchivedValue, options: { indexFile?: string | null } = {}): Promise<{ previous: ArchivedValue }> {
   if (!SLUG.test(slug)) throw fail(400, 'bad slug');
   const dir = path.join(root, slug);
   const isFolder = await fs.stat(dir).then((s) => s.isDirectory(), () => false);
   if (isFolder) return serial(path.join(dir, OVERRIDE), () => archiveFolder(dir, archived));
   const indexFile = options.indexFile === undefined ? path.join(root, INDEX_FILE_NAME) : options.indexFile;
-  if (indexFile && (await serial(indexFile, () => archiveIndexEntry(indexFile, slug, archived)))) return;
+  if (indexFile) {
+    const res = await serial(indexFile, () => archiveIndexEntry(indexFile, slug, archived));
+    if (res.found) return { previous: res.previous };
+  }
   throw fail(404, 'article not found');
 }

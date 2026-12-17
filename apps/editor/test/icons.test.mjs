@@ -122,10 +122,7 @@ test('viewIconFor and ledgerScopeIconFor map every sidebar view and ledger scope
   const { viewIconFor, ledgerScopeIconFor } = await import('../src/icon-resolve.ts');
 
   assert.equal(viewIconFor('mine'), 'my-turn');
-  assert.equal(viewIconFor('agents'), 'agent-ci');
-  assert.equal(viewIconFor('others'), 'others');
-  assert.equal(viewIconFor('finished'), 'published');
-  assert.equal(viewIconFor('published'), 'published');
+  assert.equal(viewIconFor('done'), 'published');
   assert.equal(viewIconFor('all'), 'all-drafts');
   assert.equal(viewIconFor('proposals'), 'proposals');
   assert.equal(viewIconFor('ledger'), 'ledger');

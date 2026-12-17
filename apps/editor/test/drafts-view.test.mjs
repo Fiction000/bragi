@@ -43,17 +43,18 @@ test('folder labels never show a raw path, and relative times read naturally in 
   assert.equal(relativeTime(ago(20_000), now), 'たった今');
   assert.equal(relativeTime(ago(12 * 60_000), now), '12 分前');
   assert.equal(relativeTime(ago(3 * 3_600_000), now), '3 時間前');
-  assert.equal(relativeTime(new Date(2026, 11, 6, 23, 0).toISOString(), now), '昨日');
-  assert.equal(relativeTime(new Date(2026, 11, 5, 9, 0).toISOString(), now), '12月5日');
-  assert.equal(relativeTime(new Date(2025, 9, 3).toISOString(), now), '2025年10月');
-  assert.equal(relativeTime(undefined, now), '');
+  assert.equal(relativeTime(ago(30 * 3_600_000), now), '1 日前');
+  assert.equal(relativeTime(ago(3 * 86_400_000), now), '3 日前');
+  assert.equal(relativeTime(ago(14 * 86_400_000), now), '14 日前');
+  assert.equal(relativeTime(undefined, now), '更新日不明');
   setLang('en');
   assert.equal(relativeTime(ago(20_000), now), 'just now');
   assert.equal(relativeTime(ago(12 * 60_000), now), '12 min ago');
   assert.equal(relativeTime(ago(3_600_000), now), '1 hour ago');
-  assert.equal(relativeTime(new Date(2026, 11, 6, 23, 0).toISOString(), now), 'yesterday');
-  assert.equal(relativeTime(new Date(2026, 11, 5).toISOString(), now), 'Dec 5');
-  assert.equal(relativeTime(new Date(2025, 9, 3).toISOString(), now), 'Oct 2025');
+  assert.equal(relativeTime(ago(30 * 3_600_000), now), '1d ago');
+  assert.equal(relativeTime(ago(3 * 86_400_000), now), '3d ago');
+  assert.equal(relativeTime(ago(14 * 86_400_000), now), '14d ago');
+  assert.equal(relativeTime(undefined, now), 'No date');
   setLang('ja');
 });
 

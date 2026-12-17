@@ -149,7 +149,7 @@ test.describe('the margin pen', () => {
 test.describe('the tab title', () => {
   test('R4-F3 every view and the open article name themselves in the tab', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/`, { width: 1440, height: 900 });
-    await expect(page).toHaveTitle(/^.+の番 — Bragi$/);
+    await expect(page).toHaveTitle('下書き — Bragi');
     for (const [hash, name] of [['#/all', 'すべて'], ['#/archived', '片付けたもの'], ['#/proposals', '採否待ち'], ['#/ledger', '判断台帳'], ['#/ledger/examples', '修正事例'], ['#/settings', '設定']]) {
       await page.goto(`${lib.origin}/${hash}`);
       await expect(page, hash).toHaveTitle(`${name} — Bragi`);
@@ -173,7 +173,7 @@ test.describe('settings', () => {
       await expect(ledger).toBeVisible();
       const ledgerX = (await rect(ledger)).x;
       await page.goto(`${lib.origin}/#/`);
-      const dash = page.getByRole('heading', { level: 1, name: /^著者の番/ });
+      const dash = page.getByRole('heading', { level: 1, name: /^下書き/ });
       await expect(dash).toBeVisible();
       const dashX = (await rect(dash)).x;
       await page.goto(`${lib.origin}/#/settings`);

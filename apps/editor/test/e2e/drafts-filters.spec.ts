@@ -19,10 +19,10 @@ test('archiving the last draft of the chosen folder falls back to every folder, 
   origin = `http://127.0.0.1:${server.address().port}`;
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(origin);
+  await page.goto(`${origin}/#/all`);
   const folder = page.getByRole('combobox', { name: 'フォルダ' });
   await folder.selectOption({ label: 'Solo（1）' });
-  const rows = page.locator('[data-section="writing"] .q-row');
+  const rows = page.locator('[data-section="untouched"] .q-row');
   await expect(rows).toHaveCount(1);
   await page.getByRole('button', { name: 'ひとつだけの記事を片付ける' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'ひとつだけの記事' })).toBeVisible();
@@ -53,9 +53,11 @@ test('a search left on when the last live draft is archived keeps its box and it
   await page.getByRole('button', { name: /live-one.*を片付ける/ }).click();
   await expect(find).toBeVisible();
   await expect(find).toHaveValue('live-one');
-  await page.getByRole('button', { name: '絞り込みを戻す' }).click();
+  // Search always includes archived drafts, tagged with アーカイブ.
+  await expect(page.getByTestId('search-archived-tag')).toBeVisible();
+  await page.locator('.ledger-find-clear').click();
   await expect(find).toHaveValue('');
-  await expect(page.locator('[data-section="published"] .q-row')).toHaveCount(9);
+  await expect(page.locator('[data-section="done"] .q-row')).toHaveCount(9);
 });
 
 test('/ finds only when no dialog is open', async ({ page }) => {

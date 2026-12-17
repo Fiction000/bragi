@@ -18,6 +18,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { parseHygieneSettings, type HygieneSettings } from './lifecycle.ts';
 
 export const DEFAULT_AUTHOR = '著者';
 const DEFAULT_RELATIVE = { drafts: 'drafts', ledger: 'ledger', proposals: 'proposals' } as const;
@@ -124,6 +125,8 @@ const fileSchema = z
     writingChannels: z.unknown(),
     // Base URL of the Bragi editor used when returning clickable links (e.g. http://127.0.0.1:4327 or https://editor.example.com).
     editorUrl: z.string().min(1),
+    // Draft hygiene settings (parsed permissively so invalid values warn and fall back to defaults instead of blocking startup).
+    hygiene: z.unknown(),
   })
   .partial();
 
@@ -157,6 +160,8 @@ export type Settings = {
   copySources: CopySourceConfig[];
   /** Base URL of the Bragi editor when configured via BRAGI_EDITOR_URL or editorUrl; null otherwise. */
   editorUrl: string | null;
+  /** Draft hygiene settings (auto-archive done drafts and inactive draft nudges). */
+  hygiene: HygieneSettings;
   /** What was ignored in the settings file. Names keys, never their values. */
   warnings: string[];
 };
@@ -280,6 +285,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
       ...(src.github !== undefined ? { github: { ...src.github } } : {}),
     });
   }
+  const { hygiene, warnings: hygieneWarnings } = parseHygieneSettings(file.hygiene);
   return {
     vault,
     draftsRoot: abs(vault, drafts),
@@ -300,7 +306,8 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     git: file.git ?? null,
     copySources,
     editorUrl,
-    warnings,
+    hygiene,
+    warnings: [...warnings, ...hygieneWarnings],
   };
 }
 

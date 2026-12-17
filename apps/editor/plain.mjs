@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { atomicWrite, atomicWriteOnce, claimName, syncDir } from './atomic.mjs';
 import { extractFrontmatterTitle, splitFrontmatter } from './frontmatter.mjs';
 import { frontMatches, listScoped } from './scope.mjs';
-import { createLocalFsAdapter, detectDialectProfile, encodeRunKey, SourceError } from '@wle/core';
+import { createLocalFsAdapter, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, lifecycleOf, SourceError } from '@wle/core';
 import { filenameFromTitle, normalizeFilenameKey, stemOfFilename, validateExplicitFilename } from './src/draft-filename.mjs';
 
 export const STATE_DIR = '.bragi';
@@ -56,40 +56,41 @@ async function readFinished(runDir) {
   catch { return null; }
 }
 
-async function createVersion(articleDir, n, relPath, bytes) {
+async function createVersion(articleDir, n, relPath, bytes, createdBy = 'open') {
   const runDir = path.join(articleDir, `v${n}`);
   await fs.mkdir(runDir, { recursive: true });
   await atomicWrite(path.join(runDir, 'source.md'), bytes);
   const target = { id: TARGET_ID, title: titleFor(relPath, bytes.toString('utf8')), medium: 'article', version: `v${n}`, source: 'source.md', origin: relPath, originSha256: sha256(bytes) };
-  await atomicWrite(path.join(runDir, 'editor-targets.json'), JSON.stringify({ targets: [target] }, null, 2) + '\n');
+  const payload = createdBy && createdBy !== 'open' ? { createdBy, targets: [target] } : { targets: [target] };
+  await atomicWrite(path.join(runDir, 'editor-targets.json'), JSON.stringify(payload, null, 2) + '\n');
   return runDir;
 }
 
 // Brings one file's runs up to date. Idempotent: run twice on the same files, it changes nothing the second time.
 // A new version starts when there is none, or when the file changed after the latest version was finished.
 // An unfinished version nobody has edited yet follows the file; one with edits is left alone (finish then reports a conflict).
-async function syncFile(root, relPath) {
+async function syncFile(root, relPath, { createdBy = 'open' } = {}) {
   const file = path.join(root, relPath);
   const stat = await fs.stat(file);
   if (stat.size > MAX_BYTES) return false;
   const bytes = await fs.readFile(file);
   const articleDir = path.join(root, RUNS_DIR, slugFor(relPath));
   const list = await versions(articleDir);
-  if (list.length === 0) { await createVersion(articleDir, 1, relPath, bytes); return true; }
+  if (list.length === 0) { await createVersion(articleDir, 1, relPath, bytes, createdBy); return true; }
   const latest = list.at(-1), runDir = path.join(articleDir, `v${latest}`);
   const target = await readRun(runDir);
   const sha = sha256(bytes);
-  if (!target) { await createVersion(articleDir, latest + 1, relPath, bytes); return true; }
+  if (!target) { await createVersion(articleDir, latest + 1, relPath, bytes, createdBy); return true; }
   // Finished first: a file put back to the text the version started from is still a change from the finished text.
   const finished = await readFinished(runDir);
   if (finished) {
     if (sha === finished.finalSha256) return false;
-    await createVersion(articleDir, latest + 1, relPath, bytes);
+    await createVersion(articleDir, latest + 1, relPath, bytes, createdBy);
     return true;
   }
   if (sha === target.originSha256) return false;
   if (await exists(path.join(runDir, '05_final', 'editor', TARGET_ID, 'nat-final.md'))) return false;
-  await createVersion(articleDir, latest, relPath, bytes);
+  await createVersion(articleDir, latest, relPath, bytes, createdBy);
   return true;
 }
 
@@ -114,10 +115,15 @@ export const signedSync = (rootInput, scope = null) => serialized(async () => ({
 export const materialize = (rootInput, relPath) => serialized(async () => syncFile(await fs.realpath(rootInput), relPath));
 
 // After a write that adds a file: the whole range copied (eager), or only that file's run made when the range holds it (lazy).
-async function syncAdded(root, scope, relPath, lazy) {
-  if (!lazy) return syncNow(root, scope);
+async function syncAdded(root, scope, relPath, lazy, { createdBy = 'open' } = {}) {
+  if (!lazy) {
+    const listing = await listScoped(root, scope);
+    await fs.mkdir(path.join(root, RUNS_DIR), { recursive: true });
+    if (listing.files.includes(relPath)) await syncFile(root, relPath, { createdBy });
+    return syncNow(root, scope);
+  }
   const listing = await listScoped(root, scope);
-  if (listing.files.includes(relPath)) await syncFile(root, relPath);
+  if (listing.files.includes(relPath)) await syncFile(root, relPath, { createdBy });
   return listing;
 }
 
@@ -154,16 +160,49 @@ export async function workspaceSignature(rootInput, scope = null) {
 const versionOf = run => Number(/\/v(\d+)$/.exec(run.relPath)?.[1] ?? 0);
 
 // A plain folder has no pull requests or agent queue: an article is being written or it is finished, as its latest
-// version says. Earlier versions are history, so the list neither opens them nor takes their titles.
+// version (or an explicit status.override.json stage) says. Earlier versions are history, so the list neither opens
+// them nor takes their titles. Untouched files (opened-only with no edits, creation, or submission provenance) stay
+// out of the Drafts count.
 export function plainDrafts(drafts) {
   return drafts.map(draft => {
     const rawLatest = draft.editorRuns.toSorted((a, b) => versionOf(b) - versionOf(a))[0];
     const latest = rawLatest
-      ? (({ listedAt: _listedAt, ...run }) => ({ ...run, targets: run.targets.map(({ finishedAt: _finishedAt, ...t }) => t) }))(rawLatest)
+      ? (({ listedAt: _listedAt, createdBy, ...run }) => ({
+          ...run,
+          ...(createdBy && createdBy !== 'open' ? { createdBy } : {}),
+          targets: run.targets.map(({ finishedAt: _finishedAt, ...t }) => t),
+        }))(rawLatest)
       : undefined;
-    const finished = Boolean(latest?.targets.length) && latest.targets.every(t => t.finished);
+    const latestFinished = Boolean(latest?.targets.length) && latest.targets.every(t => t.finished);
     const edited = Boolean(latest?.targets.some(t => !t.finished && t.editedAt));
-    return { ...draft, title: latest?.targets[0]?.title ?? draft.title, editorRuns: latest ? [latest] : [], stage: finished ? 'finished' : 'writing', stageLabel: '', waitingOn: finished ? 'none' : 'author', reasons: [], edited };
+    const lifecycle = lifecycleOf({
+      stage: latestFinished ? 'finished' : 'writing',
+      overrideStage: draft.overrideStage ?? null,
+      overrideUpdatedAt: draft.overrideUpdatedAt ?? null,
+      overridden: draft.overridden,
+      prs: draft.prs,
+      editorRuns: rawLatest ? [rawLatest] : [],
+    });
+    const isDone = lifecycle === 'done';
+    const hasBragiProvenance = draft.editorRuns.some(
+      r => r.createdBy === 'create' || r.createdBy === 'submit' || r.createdBy === 'duplicate',
+    );
+    const untouched = !isDone && !edited && draft.archivedExplicit !== true && !draft.overridden && !hasBragiProvenance;
+    const stage = draft.overrideStage ?? (isDone ? 'finished' : 'writing');
+    const out = {
+      ...draft,
+      title: latest?.targets[0]?.title ?? draft.title,
+      editorRuns: latest ? [latest] : [],
+      stage,
+      stageLabel: '',
+      lifecycle,
+      waitingOn: isDone ? 'none' : 'author',
+      reasons: [],
+      edited,
+    };
+    if (untouched) out.untouched = true;
+    else delete out.untouched;
+    return out;
   });
 }
 
@@ -171,17 +210,32 @@ export function plainDrafts(drafts) {
  * Where each listed article sits and when it last changed: the writer's own file (Obsidian, Finder, sync) or the editor's
  * last save, whichever is newer. The snapshot inside .bragi is not asked, since every untouched file got one at the same sync.
  */
-export async function placeDrafts(rootInput, drafts, files) {
+export async function placeDrafts(rootInput, drafts, files, { hygiene = DEFAULT_HYGIENE, now = new Date() } = {}) {
   const root = await fs.realpath(rootInput);
   const relOf = new Map(files.map(rel => [slugFor(rel), rel]));
   return Promise.all(drafts.map(async draft => {
     const rel = relOf.get(draft.slug);
     if (rel === undefined) return draft;
     const fileMs = await fs.stat(path.join(root, rel)).then(s => s.mtimeMs, () => 0);
-    const editedMs = Math.max(0, ...draft.editorRuns.flatMap(r => r.targets.map(t => (Date.parse(t.editedAt ?? '') || 0))));
+    const editedMs = Math.max(0, ...draft.editorRuns.flatMap(r => r.targets.flatMap(t => [Date.parse(t.editedAt ?? '') || 0, Date.parse(t.finishedAt ?? '') || 0])));
     const updatedMs = Math.max(fileMs, editedMs);
+    const lastActivityAt = updatedMs > 0 ? new Date(updatedMs).toISOString() : null;
     const dir = path.posix.dirname(rel);
-    return { ...draft, folder: dir === '.' ? '' : dir, file: path.posix.basename(rel), ...(updatedMs > 0 ? { updatedAt: new Date(updatedMs).toISOString() } : {}) };
+    const arch = effectiveArchiveState({ ...draft, lastActivityAt }, hygiene, now);
+    const placed = {
+      ...draft,
+      folder: dir === '.' ? '' : dir,
+      file: path.posix.basename(rel),
+      archived: arch.archived,
+      lastActivityAt,
+    };
+    if (lastActivityAt) placed.updatedAt = lastActivityAt;
+    else delete placed.updatedAt;
+    if (arch.archivedBy) placed.archivedBy = arch.archivedBy;
+    else delete placed.archivedBy;
+    if (arch.autoArchivedAt) placed.autoArchivedAt = arch.autoArchivedAt;
+    else delete placed.autoArchivedAt;
+    return placed;
   }));
 }
 
@@ -500,7 +554,7 @@ async function createDraftNow(rootInput, input, scope, lazy, sampleBody) {
     if (!chosenName) throw fail('Could not allocate a unique file name', 'exists', 409);
   }
   const relPath = folder === '' ? chosenName : `${folder}/${chosenName}`;
-  await syncAdded(root, scope, relPath, lazy);
+  await syncAdded(root, scope, relPath, lazy, { createdBy: 'create' });
   const slug = slugFor(relPath);
   const latest = (await versions(path.join(root, RUNS_DIR, slug))).at(-1);
   if (latest === undefined) {
@@ -535,14 +589,14 @@ async function duplicateDraftNow(rootInput, slug, scope, lazy) {
   }
   if (!copyName) throw fail('Could not allocate a copy file name', 'exists', 409);
   const newRel = info.folder === '' ? copyName : `${info.folder}/${copyName}`;
-  const listing = await syncAdded(root, scope, newRel, lazy);
+  const listing = await syncAdded(root, scope, newRel, lazy, { createdBy: 'duplicate' });
   const newSlug = slugFor(newRel);
   const scopedFolders = scope == null || scope.folders == null ? null : scope.folders;
   const inNestedScopeFolder = Array.isArray(scopedFolders) && !scopedFolders.includes(info.folder);
   if (inNestedScopeFolder && !listing.limits.files) {
     const head = copyBytes.subarray(0, 16 * 1024).toString('utf8');
     if (!scope.frontmatter || frontMatches(head, scope.frontmatter)) {
-      await syncFile(root, newRel);
+      await syncFile(root, newRel, { createdBy: 'duplicate' });
     }
   }
   const latest = (await versions(path.join(root, RUNS_DIR, newSlug))).at(-1);

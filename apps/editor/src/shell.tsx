@@ -57,12 +57,14 @@ export function BrandHome({ go, back = false, tone = 'ink' }: { go?: (hash: stri
 function partitionItems(drafts: DraftsSummary | undefined, ledger: boolean, counts: JudgmentCounts) {
   const c = drafts?.counts;
   const primary: Item[] = [];
-  if (c) primary.push({ view: 'mine', count: viewCount('mine', c) });
+  if (c) primary.push({ view: 'mine', count: viewCount('mine', c) || undefined });
   if (ledger) primary.push({ view: 'proposals', count: counts.proposals || undefined, badge: true });
 
-  const secondaryDrafts: Item[] = !c ? [] : drafts.plain
-    ? (['finished', 'all'] as const).map(view => ({ view, count: viewCount(view, c) }))
-    : (['agents', 'others', 'published', 'all'] as const).filter(view => view !== 'others' || c.rest > 0).map(view => ({ view, count: viewCount(view, c) }));
+  // PR 1: replace retired queues (agents/others/published/finished) with Done (no sidebar count badge) and All.
+  const secondaryDrafts: Item[] = !c ? [] : [
+    { view: 'done' },
+    { view: 'all', count: viewCount('all', c) },
+  ];
   const secondaryLedger: Item[] = ledger ? [{ view: 'ledger', count: counts.ledger }] : [];
   const secondaryArchived: Item[] = [{ view: 'archived', count: c?.archived, quiet: true }];
   const foot: Item[] = [{ view: 'settings', quiet: true }];
@@ -264,7 +266,7 @@ export default function Shell({ view, drafts, ledger, counts, copyCatalogs, go, 
   }, [drawer]);
   useEffect(() => { if (hidden) setDrawer(false); }, [hidden]);
   const label = viewLabel(view, drafts);
-  const count = isListView(view) ? (drafts && viewCount(view, drafts.counts)) : view === 'proposals' ? counts.proposals : undefined;
+  const count = isListView(view) && view !== 'done' ? (drafts && viewCount(view, drafts.counts)) : view === 'proposals' ? counts.proposals : undefined;
   const pending = ledger ? counts.proposals ?? 0 : 0;
   const loaded = drafts?.scannedAt ? new Date(drafts.scannedAt) : null;
   return <div className="shell" style={hidden ? { display: 'none' } : undefined}>

@@ -13,9 +13,13 @@ export const FAILED_LABEL = '照合失敗';
 
 const dependsOnGithub = (d: Draft): boolean => !d.overridden && (d.stage === 'pr-unknown' || d.prs.some((p) => p.state === 'unknown'));
 
-export function renderListLines(scan: Pick<ScanResult, 'drafts' | 'github' | 'warnings'>): { lines: string[]; notes: string[] } {
+export function renderListLines(
+  scan: Pick<ScanResult, 'drafts' | 'github' | 'warnings'>,
+  options: { includeArchived?: boolean } = {},
+): { lines: string[]; notes: string[] } {
   const label = scan.github === 'off' ? UNVERIFIED_LABEL : scan.github === 'failed' ? FAILED_LABEL : null;
-  const lines = scan.drafts.map((d) => {
+  const visible = options.includeArchived ? scan.drafts : scan.drafts.filter((d) => !d.archived);
+  const lines = visible.map((d) => {
     const unverified = label !== null && dependsOnGithub(d);
     return [d.slug, d.medium ?? '-', unverified ? label : d.stageLabel, unverified ? '-' : d.waitingOn, d.due ?? '-'].join('\t');
   });

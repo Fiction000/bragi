@@ -119,7 +119,7 @@ test('dashboard create -> editor input -> finish -> reflected in list and on dis
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
-  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /下書き/ })).toBeVisible();
 
   await page.getByRole('button', { name: '新しく書く' }).click();
   const dialog = page.locator('dialog.draft-dialog[open]');
@@ -156,10 +156,10 @@ test('dashboard create -> editor input -> finish -> reflected in list and on dis
   expect(diskText).toContain('新しく書いた本文の段落です。');
 
   await page.getByRole('link', { name: '一覧へ' }).or(page.getByRole('link', { name: '下書き一覧へ戻る' })).first().click();
-  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /下書き/ })).toBeVisible();
   await page.getByTestId('side-library-toggle').click();
-  await page.locator('nav.side a[data-view="finished"]').click();
-  await expect(page.locator('[data-section="finished"]')).toContainText('朝の新規記事');
+  await page.locator('nav.side a[data-view="done"]').click();
+  await expect(page.locator('[data-section="done"]')).toContainText('朝の新規記事');
   expect(errors).toEqual([]);
 });
 
@@ -328,7 +328,7 @@ test('responsive layout and themes: zero overflow and zero console errors across
     for (const vp of viewports) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto(origin);
-      await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: /下書き/ })).toBeVisible();
       // 新しく書く heads the sidebar; under 1024px the sidebar is the drawer behind the menu button.
       const newButton = async () => {
         if (vp.width < 1024) await page.locator('.mhead-menu').click();

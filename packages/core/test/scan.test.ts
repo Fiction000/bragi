@@ -415,10 +415,18 @@ test('updatedAt and edited: the newest write to the article or its editor state,
     await writeFile(path.join(article, 'editor-targets.json'), JSON.stringify({ targets: [{ id: 'text', title: 'A', source: 'brief.md' }] }));
     const old = new Date('2026-01-02T03:04:05Z');
     await utimes(path.join(article, 'brief.md'), old, old);
+    await utimes(path.join(article, 'editor-targets.json'), old, old);
     let a = bySlug(await scanDrafts(root, { indexFile: null })).a;
     assert.equal(a.updatedAt, old.toISOString());
+    assert.equal(a.lastActivityAt, old.toISOString());
     assert.equal(a.edited, false);
     assert.equal(a.editorRuns[0].targets[0].editedAt, undefined);
+
+    const listedLater = new Date('2026-02-03T04:05:06Z');
+    await utimes(path.join(article, 'editor-targets.json'), listedLater, listedLater);
+    a = bySlug(await scanDrafts(root, { indexFile: null })).a;
+    assert.equal(a.updatedAt, listedLater.toISOString(), 'listedAt is included in lastActivityAt / updatedAt');
+    assert.equal(a.lastActivityAt, listedLater.toISOString());
 
     const editor = path.join(article, '05_final', 'editor', 'text', 'reviews');
     await mkdir(editor, { recursive: true });

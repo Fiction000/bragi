@@ -1716,7 +1716,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     } catch { if (stillHere()) setReopening('failed'); }
     finally { reopeningRef.current = false; }
   };
-  const closeoutSlug = !plainDraft ? slugFromApiBase(apiBase) : null;
+  const closeoutSlug = slugFromApiBase(apiBase);
   const closeOut = async () => {
     if (closingOutRef.current || !closeoutSlug || !target) return;
     closingOutRef.current = true;
@@ -1724,6 +1724,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const stillHere = () => mounted.current && targetIdRef.current === id && draftGenRef.current === gen;
     setClosingOut('busy');
     setCloseoutError('');
+    setDraftActionError('');
     try {
       const r = await fetch('/api/drafts/archive', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slug: closeoutSlug, archived: true }) });
       if (!r.ok) {
@@ -1739,6 +1740,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         const msg = error instanceof Error && error.message.trim() ? t('completion.closeoutError', { error: error.message.trim() }) : t('completion.closeoutFailed');
         setClosingOut('failed');
         setCloseoutError(msg);
+        if (model.finish !== 'finished') setDraftActionError(msg);
       }
     } finally {
       closingOutRef.current = false;
@@ -2170,7 +2172,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       onAsk={askEnabled ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void openAsk('article'); } : undefined}
       onRename={plainDraft ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setDraftActionError(''); setRenameOpen(true); } : undefined}
       onDuplicate={plainDraft ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void duplicateDraftInEditor(); } : undefined}
-      draftActionBusy={draftActionBusy}
+      onArchive={closeoutSlug ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void closeOut(); } : undefined}
+      draftActionBusy={draftActionBusy || closingOut === 'busy'}
       onHelp={onHelp ? () => { setSheet('none'); setExpanded(false); menuTriggerRef.current?.focus(); onHelp(); } : undefined}
       onList={() => { setSheet('none'); goBack(); }} />}
     {model.save === 'failed' && <aside className="error save-notice" role="alert" aria-label={t('save.failed')}><strong>{t('save.failed')}</strong><p>{t('save.keptHere')}</p><button onClick={() => void save()}>{t('action.retry')}</button></aside>}
@@ -2205,7 +2208,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
               : <a className="btn-primary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!, 'forward'); }}>{t('completion.next.try')}</a>}
             <p>{t('completion.next.hint', { title: next.title })}</p></div>
             : apiBase && <a className="btn-primary" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('completion.toDrafts')}</a>}
-          {Boolean(nextTarget && closeoutSlug) && <button type="button" className="btn-secondary completion-closeout" data-testid="completion-closeout" disabled={closingOut === 'busy'} aria-busy={closingOut === 'busy'} onClick={() => void closeOut()}>{t(closingOut === 'busy' ? 'completion.closeoutBusy' : 'completion.closeout')}</button>}
+          {Boolean(closeoutSlug) && <button type="button" className="btn-secondary completion-closeout" data-testid="completion-closeout" disabled={closingOut === 'busy'} aria-busy={closingOut === 'busy'} onClick={() => void closeOut()}>{t(closingOut === 'busy' ? 'completion.closeoutBusy' : 'completion.closeout')}</button>}
           <div className="completion-quiet">
             {next && apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('nav.toList')}</a>}
             {reopenable && <button type="button" className="reopen-draft" disabled={reopening === 'busy'} onClick={() => void reopen()}>{t('completion.reopen')}</button>}</div></div>

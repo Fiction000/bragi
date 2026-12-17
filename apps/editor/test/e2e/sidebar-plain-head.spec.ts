@@ -94,7 +94,7 @@ test('1440×900: the place, its branch and 新しく書く head the sidebar, the
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(`${origin}/`);
-  await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
   const nav = side(page);
   const bar = nav.getByTestId('workspace-bar');
   await expect(bar.locator('.ws-toggle .ws-name')).toHaveText('ブログ原稿');
@@ -135,7 +135,7 @@ test('1440×900: the place, its branch and 新しく書く head the sidebar, the
   expect((await blacks(page)).length).toBeLessThanOrEqual(1);
   await side(page).getByRole('button', { name: '新しく書く' }).click();
   await expect(page.locator('dialog.draft-dialog[open]')).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });
 
@@ -143,7 +143,7 @@ test('390×844: the drawer opens on the same block, switches the place, and 新�
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(`${origin}/`);
-  await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeAttached();
+  await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeAttached();
   // At this width the list shows none of the three; they wait in the drawer.
   await expect(page.locator('.shell-main').getByRole('button', { name: '新しく書く' })).toHaveCount(0);
   await page.locator('.mhead-menu').click();
@@ -182,7 +182,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
   test(`English at ${width}: every sidebar label, the place and 新しく書く fit without clipping`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto(`${origin}/?lang=en`);
-    await expect(page.getByRole('heading', { level: 1, name: /Writing/ })).toBeAttached();
+    await expect(page.getByRole('heading', { level: 1, name: /^Drafts/ })).toBeAttached();
     if (width < 1024) await page.locator('.mhead-menu').click();
     const nav = width < 1024 ? drawer(page) : side(page);
     await expect(nav.getByRole('button', { name: 'New draft' })).toBeVisible();
@@ -202,8 +202,9 @@ test('片付けたもの: eight put away and two out still get the search and th
   await expect(page.getByRole('heading', { level: 1, name: /片付けたもの\s*8/ })).toBeVisible();
   await expect(page.locator('.dash-tools')).toBeVisible();
   await page.goto(`${origin}/#/`);
-  await expect(page.getByRole('heading', { level: 1, name: /書いている\s*2/ })).toBeVisible();
-  await expect(page.locator('.dash-tools')).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
+  // Workspace still has 10 total drafts (8 archived + 2 untouched), so search stays available so archived drafts are findable.
+  await expect(page.locator('.dash-tools')).toBeVisible();
 });
 
 test('a new-draft dialog left by the back button does not open again on its own when the list comes back', async ({ page }) => {
@@ -212,14 +213,14 @@ test('a new-draft dialog left by the back button does not open again on its own 
   await page.goto(`${origin}/#/settings`);
   await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
   await side(page).locator('.side-item[data-view="mine"]').click();
-  await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
   await side(page).getByRole('button', { name: '新しく書く' }).click();
   await expect(dialog).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
   await expect(dialog).toHaveCount(0);
   await page.goForward();
-  await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
   await page.waitForTimeout(400);
   await expect(dialog, 'the press before leaving is over').toHaveCount(0);
 });
@@ -232,7 +233,7 @@ test('新しく書く waits for the list: off while it cannot be read, and a pre
   await page.route('**/api/dashboard', route => (failing ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"down"}' }) : route.continue()));
   // An article opened by its address: the shell reads the list's summary, then the list itself is read on the way back.
   await page.goto(`${origin}/r/${drafts[0].editorRuns[0].key}/`);
-  await expect(page.locator('a.masthead-back')).toHaveText(/書いている/);
+  await expect(page.locator('a.masthead-back')).toHaveText(/下書き/);
   failing = true;
   await page.locator('a.masthead-back').click();
   await expect(page.locator('.shell-main .load-error')).toBeVisible();

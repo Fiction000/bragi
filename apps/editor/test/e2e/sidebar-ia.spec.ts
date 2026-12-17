@@ -69,14 +69,14 @@ test('1440×900: the author queue alone, its first row above 180px and all seven
   const box = (await nav.boundingBox())!;
   expect([Math.round(box.x), Math.round(box.width)]).toEqual([0, 220]);
   expect(Math.round(box.y)).toBe(0);
-  const mine = item(page, /の番/);
+  const mine = item(page, /^下書き/);
   await expect(mine).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/の番\s*7$/);
-  // One job per screen: only the author's rows, none of the agents' or the published ones.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^下書き\s*8$/);
+  // One job per screen: only drafts, none of the done or archived ones.
   const rows = page.getByRole('main').locator('.q-row');
-  await expect(rows).toHaveCount(7);
-  expect(new Set(await rows.evaluateAll(list => list.map(r => r.getAttribute('data-waiting'))))).toEqual(new Set(['author']));
-  await expect(page.getByRole('main').locator('[data-section="agents"], [data-section="published"]')).toHaveCount(0);
+  await expect(rows).toHaveCount(8);
+  expect(new Set(await rows.evaluateAll(list => list.map(r => r.getAttribute('data-lifecycle'))))).toEqual(new Set(['draft']));
+  await expect(page.getByRole('main').locator('[data-section="done"], [data-section="archived"]')).toHaveCount(0);
   await expect(page.locator('.cand-banner, .cand-compact, .cand-row')).toHaveCount(0);
   const first = (await rows.first().boundingBox())!;
   const last = (await rows.last().boundingBox())!;
@@ -103,8 +103,7 @@ test('every sidebar item has its own address, back and forward follow it, and th
   await page.goto(origin);
   await side(page).getByTestId('side-library-toggle').click();
   const steps: [RegExp, string, RegExp][] = [
-    [/^エージェント・CI/, '#/agents', /^エージェント・CI/],
-    [/^公開済み/, '#/published', /^公開済み/],
+    [/^完了$/, '#/done', /^完了$/],
     [/^すべて/, '#/all', /^すべて/],
     [/^片付けたもの/, '#/archived', /^片付けたもの/],
     [/^採否待ち/, '#/proposals', /採否待ち/],
@@ -126,19 +125,26 @@ test('every sidebar item has its own address, back and forward follow it, and th
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*7/);
   await page.goForward();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^判断台帳/);
-  // The published queue keeps its quiet bulk action at the heading; put-away rows offer 戻す.
+  // Legacy #/published redirects to #/done, which carries bulk archive; archived rows offer 戻す.
   await page.goto(`${origin}/#/published`);
-  await expect(page.getByRole('main').locator('.q-row')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: /^公開済みを(まとめて)?片付ける$/ })).toBeVisible();
+  await expect(page).toHaveURL(`${origin}/#/done`);
+  await expect(page.getByRole('main').locator('.q-row')).toHaveCount(4);
+  await expect(page.getByTestId('archive-all-done')).toBeVisible();
   await page.goto(`${origin}/#/archived`);
   await expect(page.getByRole('main').locator('.q-row').getByRole('button', { name: '戻す' })).toBeVisible();
-  // すべて keeps the queue order under small headings, and leaves put-away work out.
+  // すべて keeps draft then done order under small headings, and leaves archived out.
   await page.goto(`${origin}/#/all`);
   const sections = await page.getByRole('main').locator('[data-section]').evaluateAll(list => list.map(s => s.getAttribute('data-section')));
-  expect(sections[0]).toBe('author');
-  expect(sections.at(-1)).toBe('published');
+  expect(sections[0]).toBe('draft');
+  expect(sections.at(-1)).toBe('done');
   expect(sections).not.toContain('archived');
-  // Old addresses.
+  // Legacy redirects.
+  await page.goto(`${origin}/#/agents`);
+  await expect(page).toHaveURL(`${origin}/#/`);
+  await page.goto(`${origin}/#/others`);
+  await expect(page).toHaveURL(`${origin}/#/done`);
+  await page.goto(`${origin}/#/finished`);
+  await expect(page).toHaveURL(`${origin}/#/done`);
   await page.goto(`${origin}/#/connect`);
   await expect(page).toHaveURL(`${origin}/#/settings`);
   await expect(item(page, /^設定/)).toHaveAttribute('aria-current', 'page');
@@ -218,15 +224,15 @@ test('an article hides the sidebar, and ← the author queue returns to the same
   await expect(page.locator('.ProseMirror')).toBeVisible();
   await page.goBack();
   await expect(find).toHaveValue('合成');
-  // Each view keeps its own search: the author queue starts empty.
-  await item(page, /の番/).click();
+  // Each view keeps its own search: the drafts view starts empty.
+  await item(page, /^下書き/).click();
   await expect(find).toHaveValue('');
   await page.getByRole('navigation', { name: 'ビューの切り替え' }).getByRole('link', { name: /^すべて/ }).click();
   await expect(find).toHaveValue('合成');
-  // From the author queue, the way back is named after it.
-  await item(page, /の番/).click();
+  // From the drafts view, the way back is named after it.
+  await item(page, /^下書き/).click();
   await page.getByRole('main').locator('.q-row a.open').first().click();
-  await expect(page.getByRole('link', { name: /の番へ戻る$/ })).toHaveText(/^← .+の番$/);
+  await expect(page.getByRole('link', { name: /^下書きへ戻る$/ })).toHaveText('← 下書き');
 });
 
 test('/ finds from a list, jumps to すべて from views without a search, and does nothing under a dialog; Esc clears then leaves', async ({ page }) => {
@@ -278,7 +284,7 @@ for (const [width, height] of [[390, 844], [820, 1180]] as const) {
     const head = page.locator('.mhead');
     await expect(head).toBeVisible();
     expect(Math.round((await head.boundingBox())!.height)).toBe(52);
-    await expect(head).toContainText(/の番\s*7/);
+    await expect(head).toContainText(/下書き\s*8/);
     const menu = head.getByRole('button', { name: 'メニューを開く' });
     const m = (await menu.boundingBox())!;
     expect([m.width, m.height]).toEqual([44, 44]);
@@ -306,10 +312,10 @@ for (const [width, height] of [[390, 844], [820, 1180]] as const) {
     // Choosing an item closes the drawer and opens the view.
     await menu.click();
     await drawer.getByTestId('side-library-toggle').click();
-    await drawer.getByRole('link', { name: /^公開済み/ }).click();
+    await drawer.getByRole('link', { name: /^完了$/ }).click();
     await expect(drawer).toBeHidden();
-    await expect(page).toHaveURL(`${origin}/#/published`);
-    await expect(head).toContainText(/公開済み\s*1/);
+    await expect(page).toHaveURL(`${origin}/#/done`);
+    await expect(head).toContainText(/完了/);
     // The scrim closes it too.
     await menu.click();
     await page.mouse.click(width - 10, height / 2);
@@ -362,7 +368,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     if (width < 1024) await page.locator('.mhead-menu').click();
     const nav = page.locator(width < 1024 ? '#side-drawer nav.side' : '.shell-frame > nav.side');
     await nav.getByTestId('side-library-toggle').click();
-    await expect(nav.getByRole('link', { name: /Agents & CI/ })).toBeVisible();
+    await expect(nav.getByRole('link', { name: /^Done$/ })).toBeVisible();
     const clipped = await nav.evaluate(root => [...root.querySelectorAll<HTMLElement>('.side-item, .side-label, .side-group')]
       .filter(e => e.scrollWidth > e.clientWidth + 0.5 || e.getBoundingClientRect().right > root.getBoundingClientRect().right + 0.5).map(e => e.textContent));
     expect(clipped).toEqual([]);

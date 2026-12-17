@@ -18,6 +18,7 @@ export type RawPr = {
   url: string;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
   isDraft: boolean;
+  mergedAt?: string | null;
   headRefName: string;
   headRefOid: string;
   commits?: { nodes: { commit: { oid: string; statusCheckRollup: { state: string; contexts?: { nodes: RawContext[] } } | null } }[] };
@@ -27,7 +28,7 @@ export type RawPr = {
 type RawContext = { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null } | { __typename: 'StatusContext'; context: string; state: string };
 
 const PR_FIELDS = `fragment PrF on PullRequest {
-  number title url state isDraft headRefName headRefOid
+  number title url state isDraft mergedAt headRefName headRefOid
   commits(last:1){ nodes { commit { oid statusCheckRollup { state contexts(first:100){ nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } }
   comments(last:30){ nodes { body createdAt url } }
   reviewThreads(first:100){ nodes { isResolved } }
@@ -99,6 +100,7 @@ export function prInfoOf(repo: string, raw: RawPr): PrInfo {
     repo,
     title: raw.title,
     isDraft: raw.isDraft,
+    ...(raw.mergedAt ? { mergedAt: raw.mergedAt } : {}),
     branch: raw.headRefName,
     headSha: raw.headRefOid,
     ci: ciOf(raw),

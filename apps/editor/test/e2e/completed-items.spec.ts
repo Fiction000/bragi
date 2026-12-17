@@ -98,13 +98,12 @@ test('dashboard shows multi-target progress, latest v10 title, excludes non-PR c
   await expect(versionedRow).toContainText('最新 v10 タイトル');
   await expect(versionedRow.getByTestId('draft-progress')).toHaveCount(0);
 
-  // Non-PR confirmed draft is not in agents, and appears as 確定済み in all (rest section)
+  // Non-PR confirmed draft is not in drafts (#/agents redirects to #/), and appears in Done (#/done) and All (#/all)
   await page.goto(`${origin}/#/agents`);
   await expect(page.locator('.q-row[data-slug="ab-confirmed"]')).toHaveCount(0);
   await page.goto(`${origin}/#/all`);
-  const confirmedRow = page.locator('[data-section="rest"] .q-row[data-slug="ab-confirmed"]');
+  const confirmedRow = page.locator('[data-section="done"] .q-row[data-slug="ab-confirmed"]');
   await expect(confirmedRow).toBeVisible();
-  await expect(confirmedRow).toContainText('確定済み');
 
   // Opening partial-multi lands on the first UNFINISHED target (x-post-b), NOT finished x-post-a
   await page.goto(origin);
@@ -126,7 +125,7 @@ test('completion-screen closeout button handles error cleanly and archives + ret
 
   const closeoutBtn = page.getByTestId('completion-closeout');
   await expect(closeoutBtn).toBeVisible();
-  await expect(closeoutBtn).toHaveText('この記事を完了にする（残りは使わない）');
+  await expect(closeoutBtn).toHaveText('アーカイブ');
 
   // 1. Error path: server returns 500 -> error shown, stays on completion screen, button re-enabled
   await page.route('**/api/drafts/archive', async route => {

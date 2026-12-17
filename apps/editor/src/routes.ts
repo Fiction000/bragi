@@ -1,12 +1,12 @@
 // The views the sidebar switches between, the address each one owns, and which queues of the drafts list each one draws.
 // One table, so the sidebar, the hash router, the list and the editor's way back all read the same names.
-import { t, type MessageKey } from './i18n';
-import type { GitState } from './workspaces';
+import { t, type MessageKey } from './i18n.ts';
+import type { GitState } from './workspaces.tsx';
 
-/** A queue is where an article stands; every article is in exactly one. */
-export type QueueId = 'author' | 'agents' | 'rest' | 'published' | 'archived';
-/** The views that draw rows of the drafts list. `finished` is the plain folder's name for the `rest` queue. */
-export type ListView = 'mine' | 'agents' | 'others' | 'finished' | 'published' | 'all' | 'archived';
+/** A queue is where an article stands; every article (except untouched plain files) is in exactly one. */
+export type QueueId = 'draft' | 'done' | 'archived';
+/** The views that draw rows of the drafts list. */
+export type ListView = 'mine' | 'done' | 'all' | 'archived';
 export type View = ListView | 'proposals' | 'ledger' | 'examples' | 'settings' | 'copy';
 export type CopyRoute = { catalogId: string | null; screen: string | null };
 export type QueueCounts = Record<QueueId, number>;
@@ -14,10 +14,29 @@ export type QueueCounts = Record<QueueId, number>;
 export type DraftsSummary = { plain: boolean; author: string; counts: QueueCounts; scannedAt?: string; git?: GitState | null; reload?: () => Promise<unknown> };
 
 const HASH: Record<View, string> = {
-  mine: '#/', agents: '#/agents', others: '#/others', finished: '#/finished', published: '#/published', all: '#/all', archived: '#/archived',
+  mine: '#/', done: '#/done', all: '#/all', archived: '#/archived',
   proposals: '#/proposals', ledger: '#/ledger', examples: '#/ledger/examples', settings: '#/settings', copy: '#/copy',
 };
-const BY_HASH = new Map<string, View>([...Object.entries(HASH).map(([v, h]) => [h, v as View] as const), ['', 'mine'], ['#', 'mine'], ['#/connect', 'settings']]);
+
+/** Legacy hashes kept as compatibility redirects (design doc 1.5). */
+const LEGACY_REDIRECTS: Readonly<Record<string, string>> = {
+  '#/published': '#/done',
+  '#/others': '#/done',
+  '#/finished': '#/done',
+  '#/agents': '#/',
+  '#/connect': '#/settings',
+};
+
+const BY_HASH = new Map<string, View>([
+  ...Object.entries(HASH).map(([v, h]) => [h, v as View] as const),
+  ['', 'mine'],
+  ['#', 'mine'],
+  ['#/published', 'done'],
+  ['#/others', 'done'],
+  ['#/finished', 'done'],
+  ['#/agents', 'mine'],
+  ['#/connect', 'settings'],
+]);
 
 const COPY_HASH_RE = /^#\/copy(?:\/([^/?#]+)(?:\/([^/?#]+))?)?\/?$/;
 
@@ -38,27 +57,37 @@ export function copyHashOf(catalogId: string, screen?: string | null): string {
 }
 
 export const QUEUES: Record<ListView, QueueId[]> = {
-  mine: ['author'], agents: ['agents'], others: ['rest'], finished: ['rest'], published: ['published'], archived: ['archived'],
-  all: ['author', 'agents', 'rest', 'published'],
+  mine: ['draft'],
+  done: ['done'],
+  archived: ['archived'],
+  all: ['draft', 'done'],
 };
-// A plain folder has no agents and no CI; a CMS has no "finished" pile. An address from the other kind opens the first view.
-const CMS_ONLY: readonly View[] = ['agents', 'others', 'published'];
-const PLAIN_ONLY: readonly View[] = ['finished'];
 
 export const hashOf = (view: View) => HASH[view];
 export const isListView = (view: View): view is ListView => view in QUEUES;
-export function viewOf(hash: string, plain: boolean): View {
+
+/** Returns the canonical hash when `hash` is a retired legacy URL, or null otherwise. */
+export function canonicalHash(hash: string): string | null {
+  return Object.hasOwn(LEGACY_REDIRECTS, hash) ? LEGACY_REDIRECTS[hash] : null;
+}
+
+export function viewOf(hash: string, _plain = false): View {
   if (hash === '#/copy-demo' || parseCopyHash(hash)) return 'copy';
-  const view = BY_HASH.get(hash) ?? 'mine';
-  return (plain ? CMS_ONLY : PLAIN_ONLY).includes(view) ? 'mine' : view;
+  return BY_HASH.get(hash) ?? 'mine';
 }
 
 /** The name a view goes by in the sidebar, the list heading, the phone header and the editor's way back. */
-export function viewLabel(view: View, drafts: Pick<DraftsSummary, 'plain' | 'author'> | undefined): string {
-  if (view === 'mine') return drafts?.plain ? t('dash.sectionWriting') : drafts ? t('dash.sectionAuthor', { author: drafts.author }) : t('dash.title');
-  const keys: Record<Exclude<View, 'mine'>, MessageKey> = {
-    agents: 'dash.sectionAgents', others: 'dash.sectionRest', finished: 'dash.sectionFinished', published: 'side.published', all: 'side.all', archived: 'side.archived',
-    proposals: 'side.proposals', ledger: 'ledger.title', examples: 'ledger.title', settings: 'settings.title', copy: 'side.group.copy',
+export function viewLabel(view: View, _drafts?: Pick<DraftsSummary, 'plain' | 'author'>): string {
+  const keys: Record<View, MessageKey> = {
+    mine: 'side.drafts',
+    done: 'side.done',
+    all: 'side.all',
+    archived: 'side.archived',
+    proposals: 'side.proposals',
+    ledger: 'ledger.title',
+    examples: 'ledger.title',
+    settings: 'settings.title',
+    copy: 'side.group.copy',
   };
   return t(keys[view]);
 }

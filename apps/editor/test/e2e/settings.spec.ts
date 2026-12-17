@@ -310,7 +310,7 @@ test.describe('layout', () => {
       const main = await page.locator('main.settings').boundingBox();
       if (width === 1440) expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).fontSize)).toBe('26px');
       const rows = page.locator('.settings-row');
-      expect(await rows.count()).toBe(7); // the Webhooks row (item 121 PR 4B)
+      expect(await rows.count()).toBe(8); // includes Keeping drafts tidy (PR 1) and Webhooks (item 121 PR 4B)
       if (width === 1440) {
         // Plan A Settings: centered 680px column (.settings-wrap) with 2-column label/control rows.
         const wrap = await page.locator('.settings-wrap').boundingBox();
@@ -338,7 +338,7 @@ test.describe('server mode', () => {
     await page.goto(`${origin}/#/settings`);
     await expect(page.getByRole('heading', { level: 1, name: ja['settings.title'] })).toBeVisible();
     await expect(page.getByTestId('settings-workspace')).toBeVisible();
-    await expect(page.locator('.settings-row')).toHaveCount(3);
+    await expect(page.locator('.settings-row')).toHaveCount(4); // workspace, hygiene (read-only), language, theme
     await expect(page.getByRole('button', { name: ja['dash.scope.change'] })).toHaveCount(0);
     await expect(page.getByRole('button', { name: ja['settings.reveal'] })).toHaveCount(0);
     await expect(page.getByText(ja['settings.mcp.title'])).toHaveCount(0);

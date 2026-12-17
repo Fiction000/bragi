@@ -180,12 +180,19 @@ export async function hasActiveReviews(articleDir) {
   for (const file of reviewSessionQueues.keys()) {
     if (inside(articleDir, file)) return true;
   }
-  let versions;
-  try { versions = await fs.readdir(articleDir, { withFileTypes: true }); }
+  let entries;
+  try { entries = await fs.readdir(articleDir, { withFileTypes: true }); }
   catch (error) { if (error.code === 'ENOENT') return false; throw error; }
-  for (const ver of versions) {
-    if (!ver.isDirectory() || !/^v\d+$/.test(ver.name)) continue;
-    const editorDir = path.join(articleDir, ver.name, '05_final', 'editor');
+  const editorDirs = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    if (entry.name === '05_final') {
+      editorDirs.push(path.join(articleDir, '05_final', 'editor'));
+    } else {
+      editorDirs.push(path.join(articleDir, entry.name, '05_final', 'editor'));
+    }
+  }
+  for (const editorDir of editorDirs) {
     let targets;
     try { targets = await fs.readdir(editorDir, { withFileTypes: true }); }
     catch (error) { if (error.code === 'ENOENT') continue; throw error; }

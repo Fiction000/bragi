@@ -53,6 +53,18 @@ export const gateSchema = z.object({
   url: z.string().nullable(),
 });
 
+export const LIFECYCLES = ['draft', 'done'] as const;
+export const lifecycleSchema = z.enum(LIFECYCLES);
+export type LifecycleStage = z.infer<typeof lifecycleSchema>;
+
+export const archivedBySchema = z.enum(['author', 'auto']);
+
+export const hygieneDaysSchema = z.union([z.literal(7), z.literal(14), z.literal(30), z.null()]);
+export const hygieneSettingsSchema = z.object({
+  autoArchiveDoneDays: hygieneDaysSchema,
+  inactiveDraftDays: hygieneDaysSchema,
+});
+
 export const prInfoSchema = z.object({
   url: z.url(),
   number: z.number().int(),
@@ -61,6 +73,7 @@ export const prInfoSchema = z.object({
   repo: z.string().optional(),
   title: z.string().optional(),
   isDraft: z.boolean().optional(),
+  mergedAt: z.string().nullable().optional(),
   headSha: z.string().optional(),
   /** CI result of the head commit. */
   ci: ciSchema.nullable().optional(),
@@ -82,6 +95,8 @@ export const editorRunSchema = z.object({
   selection: z.enum(['any', 'all']).optional(),
   /** mtime of editor-targets.json (ISO). Used to detect when an older run was finished after an untouched newer run was listed. */
   listedAt: z.string().optional(),
+  /** Provenance of the run folder in plain-folder workspaces (`open` is opened-only; `create`/`submit`/`duplicate` enter Drafts immediately). */
+  createdBy: z.enum(['open', 'create', 'submit', 'duplicate']).optional(),
   targets: z.array(z.object({ id: z.string(), title: z.string(), medium: z.string().nullable(), finished: z.boolean(), optional: z.boolean().optional(), placeholders: z.array(z.string()), agentRevision: z.boolean().optional(), verified: z.boolean().optional(), version: z.string().optional(), editedAt: z.string().optional(), finishedAt: z.string().optional() })),
 });
 export type EditorRun = z.infer<typeof editorRunSchema>;
@@ -93,6 +108,8 @@ export const draftSchema = z.object({
   path: z.string(),
   stage: stageSchema,
   stageLabel: z.string(),
+  /** 2-stage lifecycle: draft or done. */
+  lifecycle: lifecycleSchema,
   waitingOn: waitingOnSchema,
   /** Open questions in a needs_input report plus 〔<author>の…〕 placeholders left in the text. null: nothing to count from. */
   openDecisions: z.number().int().nullable(),
@@ -108,12 +125,32 @@ export const draftSchema = z.object({
   prs: z.array(prInfoSchema),
   editorRuns: z.array(editorRunSchema),
   overridden: z.boolean(),
-  /** Put away by the author (status.override.json or drafts.index.yaml `archived: true`); the list folds it. */
+  /** Hand-set stage from status.override.json when present. */
+  overrideStage: stageSchema.optional(),
+  /** mtime of status.override.json (ISO) when present. */
+  overrideUpdatedAt: z.string().optional(),
+  /** Effective archive state (manual or computed auto-archive). */
   archived: z.boolean(),
+  /** Who archived the draft when archived is true: 'author' (manual) or 'auto' (computed from hygiene settings). */
+  archivedBy: archivedBySchema.optional(),
+  /** Explicit persisted archive setting on disk: true = manual archive, false = opted out of auto-archive, omitted = follow settings. */
+  archivedExplicit: z.boolean().optional(),
+  /** ISO timestamp when an auto-archived done draft crossed the configured threshold. */
+  autoArchivedAt: z.string().optional(),
+  /** True when a recorded PR could not be checked on GitHub and no editor finish record exists. */
+  prUnchecked: z.boolean().optional(),
+  /** True when a manually archived draft received a newer unfinished run after being archived. */
+  hasNewVersion: z.boolean().optional(),
+  /** True while Bragi has active in-process AI/editor work running on this article. */
+  aiWorking: z.boolean().optional(),
+  /** True for untouched files in a plain folder that have never been created, submitted, or edited in Bragi. */
+  untouched: z.boolean().optional(),
   /** One line per step of the derivation, so a wrong stage can be traced. */
   reasons: z.array(z.string()),
   /** The last write to the article's files or to its editor state (ISO). Absent when nothing could be read. */
   updatedAt: z.string().optional(),
+  /** max(editedAt, finishedAt, listedAt, .md mtime) as ISO, or null when no date could be read. */
+  lastActivityAt: z.string().nullable().optional(),
   /** An unfinished editor target holds the writer's edits or a review: work started in Bragi, not just a file on disk. */
   edited: z.boolean().optional(),
   /** Where the article sits inside the writer's folder, forward slashes, "" at the top. Only a plain folder has one. */
@@ -134,5 +171,7 @@ export const scanResultSchema = z.object({
   warnings: z.array(z.string()),
   /** Did this scan read PR state from GitHub? off: GitHub was not asked. failed: it was asked and could not answer. ok: it answered (or there was nothing to look up). */
   github: z.enum(['off', 'ok', 'failed', 'pending']),
+  /** Active hygiene settings applied to this scan. */
+  hygiene: hygieneSettingsSchema.optional(),
 });
 export type ScanResult = z.infer<typeof scanResultSchema>;

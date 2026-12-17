@@ -58,12 +58,14 @@ async function seedDrafts(root: string, nowMs: number) {
       source: '05_final/draft.md',
     };
     if (item.medium !== null) target.medium = item.medium;
-    await writeFile(path.join(runDir, 'editor-targets.json'), JSON.stringify({ targets: [target] }));
+    const targetsPath = path.join(runDir, 'editor-targets.json');
+    await writeFile(targetsPath, JSON.stringify({ targets: [target] }));
     const md = path.join(runDir, '05_final', 'draft.md');
     await writeFile(md, `# ${item.title}\n\n静かな紙面で推敲するための本文テキストです。\n\n二つ目の段落でリズムを確かめます。\n`);
     const brief = path.join(dir, 'brief.md');
     await writeFile(brief, `# ${item.title}\n`);
     if (item.archived) await writeFile(path.join(dir, 'status.override.json'), JSON.stringify({ archived: true }));
+    await utimes(targetsPath, ts, ts);
     await utimes(md, ts, ts);
     await utimes(brief, ts, ts);
   }
@@ -176,8 +178,7 @@ test('sidebar, list sections, editor topbar, and decision ledger render unified 
   expect(sideIcons.map(s => [s.view, s.icon])).toEqual([
     ['mine', 'my-turn'],
     ['proposals', 'proposals'],
-    ['agents', 'agent-ci'],
-    ['published', 'published'],
+    ['done', 'published'],
     ['all', 'all-drafts'],
     ['ledger', 'ledger'],
     ['/#/copy-demo', 'ui-copy'],

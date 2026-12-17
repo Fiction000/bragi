@@ -679,7 +679,7 @@ test('25 片付け: a row is put away and comes back; published can be put away 
   const doneRows = page.getByRole('main').locator('.q-row[data-slug]');
   await expect(doneRows).toHaveCount(4);
   await page.getByTestId('archive-all-done').click();
-  const ask = page.getByRole('dialog', { name: /^公開済み \d+ 件を片付けますか？$/ });
+  const ask = page.getByRole('dialog', { name: /^完了した原稿 \d+ 件をアーカイブしますか？$/ });
   await expect(ask).toBeVisible();
   await ask.getByRole('button', { name: 'やめる' }).click();
   await expect(ask).toHaveCount(0);

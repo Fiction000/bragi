@@ -1555,9 +1555,9 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         const configFile = setup?.configFile || env.BRAGI_CONFIG || null;
         const { hygiene, writable: hygieneWritable } = hygieneStatus({ configFile, env });
         const now = new Date();
-        const annotateActiveWork = async (draftList) => Promise.all(draftList.map(async d => {
+        const annotateActiveWork = async (draftList, runsDir) => Promise.all(draftList.map(async d => {
           if (d.untouched) return d;
-          const active = await hasActiveRunWork(path.join(draftsRoot, d.slug)).catch(() => false);
+          const active = await hasActiveRunWork(path.join(runsDir, d.slug)).catch(() => false);
           if (!active) return d;
           const arch = effectiveArchiveState({ ...d, aiWorking: true }, hygiene, now);
           const next = { ...d, aiWorking: true, archived: arch.archived };
@@ -1576,7 +1576,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             await index.follow();
             const signature = index.signature();
             const { scan, drafts, listing } = await index.dashboard(range, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex, reviewResults: index.bridge.listReviewResults({ slugForPath: slugFor }), hygiene, now });
-            const annotated = await annotateActiveWork(drafts);
+            const annotated = await annotateActiveWork(drafts, runs);
             const body = { ...(await withScope(scan, range, listing, root, env, annotated, hygiene)), hygiene, hygieneWritable, signature };
             if (moved()) return response(res, 503, { error: 'The writing folder is changing' });
             keyed.clear();
@@ -1601,13 +1601,14 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           keyed.clear();
         }
         try {
+          const runsDir = draftsRoot;
           const reviewResults = (await bridgeForCurrent())?.listReviewResults({ slugForPath: slugFor });
-          const scan = await scanDrafts(draftsRoot, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex, reviewResults, hygiene, now });
+          const scan = await scanDrafts(runsDir, { github: gh, prRepos, taskNotesDir: notesDir, indexFile: draftsIndex, reviewResults, hygiene, now });
           if (listing) {
             const scoped = await withScope(scan, scope, listing, plainRoot, env, null, hygiene);
-            return response(res, 200, { ...scoped, drafts: await annotateActiveWork(scoped.drafts), hygiene, hygieneWritable, signature });
+            return response(res, 200, { ...scoped, drafts: await annotateActiveWork(scoped.drafts, runsDir), hygiene, hygieneWritable, signature });
           }
-          return response(res, 200, { ...scan, drafts: await annotateActiveWork(scan.drafts), hygiene, hygieneWritable });
+          return response(res, 200, { ...scan, drafts: await annotateActiveWork(scan.drafts, runsDir), hygiene, hygieneWritable });
         } catch (error) { if (await leftForSetup(res)) return; return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
       }
       // What an open plain list asks every second: has any file been added, removed or written since it was read?

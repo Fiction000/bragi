@@ -40,6 +40,7 @@ export type LifecycleInput = {
   stage?: string;
   overrideStage?: string | null;
   overrideUpdatedAt?: string | null;
+  archivedUpdatedAt?: string | null;
   overridden?: boolean;
   prs?: readonly PrLike[];
   editorRuns?: readonly RunLike[];
@@ -287,12 +288,13 @@ export function isPrUnchecked(input: LifecycleInput): boolean {
 export function hasNewVersionSinceArchive(input: LifecycleInput & { archivedExplicit?: boolean | null; archivedBy?: ArchivedBy }): boolean {
   const isManual = input.archivedExplicit === true || input.archivedBy === 'author';
   if (!isManual) return false;
-  const ovMs = parseIsoMs(input.overrideUpdatedAt);
-  if (ovMs === null) return false;
+  const archiveIso = input.archivedUpdatedAt !== undefined ? input.archivedUpdatedAt : input.overrideUpdatedAt;
+  const archiveMs = parseIsoMs(archiveIso);
+  if (archiveMs === null) return false;
   const defaultSel = defaultSelectionFor(input);
   const active = activeRunsOf(input.editorRuns ?? [], defaultSel);
   const unfinishedMs = latestUnfinishedListedMs(active, defaultSel);
-  return unfinishedMs !== null && unfinishedMs > ovMs;
+  return unfinishedMs !== null && unfinishedMs > archiveMs;
 }
 
 /**

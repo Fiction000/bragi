@@ -349,3 +349,181 @@ test('PR1 visual matrix: desktop (1440px) & mobile (390px), JA/EN, light/dark sc
     await fx.close();
   }
 });
+
+test('B3 regression: background github=pending refresh does not bounce auto-archived PR-merged row into Done, and never re-archives a manually restored row', async ({ page }) => {
+  const fx = await makeCmsFixture();
+  try {
+    // Enable 14-day auto-archive so done-merged-22d is auto-archived (archivedBy: 'auto')
+    const enableRes = await fetch(`${fx.origin}/api/settings/hygiene`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: fx.origin },
+      body: JSON.stringify({ autoArchiveDoneDays: 14, inactiveDraftDays: 14 }),
+    });
+    expect(enableRes.status).toBe(200);
+
+    let mode: 'ok' | 'pending' | 'pending-restored' = 'ok';
+    let pendingServed = 0;
+    await page.route('**/api/dashboard', async route => {
+      const resp = await route.fetch();
+      const body = await resp.json();
+      if (mode === 'pending' || mode === 'pending-restored') {
+        pendingServed++;
+        body.github = 'pending';
+        body.drafts = body.drafts.map((d: Record<string, unknown>) => {
+          if (d.slug !== 'done-merged-22d') return d;
+          const base = {
+            ...d,
+            lifecycle: 'draft',
+            stage: 'awaiting-confirm',
+            archived: false,
+            prUnchecked: true,
+            prs: [{ url: 'https://github.com/example/site/pull/165', number: 165, state: 'unknown', repo: 'example/site', via: 'record' }],
+          };
+          delete (base as Record<string, unknown>).archivedBy;
+          delete (base as Record<string, unknown>).autoArchivedAt;
+          if (mode === 'pending-restored') {
+            (base as Record<string, unknown>).archivedExplicit = false;
+          }
+          return base;
+        });
+      }
+      await route.fulfill({ response: resp, json: body });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${fx.origin}/?lang=ja#/done`);
+    await expect(page.locator('.q-row[data-slug="done-open-pr"]')).toBeVisible();
+    // Auto-archived PR-merged row is NOT in Done initially
+    await expect(page.locator('.q-row[data-slug="done-merged-22d"]')).toHaveCount(0);
+
+    // Trigger background refresh returning github='pending' -> must NOT bounce done-merged-22d into Done!
+    mode = 'pending';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => pendingServed).toBeGreaterThanOrEqual(1);
+    await page.waitForTimeout(150);
+    await expect(page.locator('.q-row[data-slug="done-merged-22d"]')).toHaveCount(0);
+
+    // If the user explicitly restored the row (archivedExplicit: false), pending refresh must keep it visible in Done!
+    mode = 'pending-restored';
+    const beforeRestored = pendingServed;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => pendingServed).toBeGreaterThan(beforeRestored);
+    await expect(page.locator('.q-row[data-slug="done-merged-22d"]')).toBeVisible();
+  } finally {
+    await fx.close();
+  }
+});
+
+test('B4 regression: partial Undo failure keeps remaining entries in toast, reports actual reverted count, and completes on retry', async ({ page }) => {
+  const fx = await makeCmsFixture();
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${fx.origin}/?lang=ja#/done`);
+    await expect(page.locator('.q-row[data-slug]')).toHaveCount(3);
+
+    // Archive all 3 done drafts
+    await page.getByTestId('archive-all-done').click();
+    await page.getByRole('dialog').getByRole('button', { name: '片付ける' }).click();
+    await expect(page.locator('.q-row[data-slug]')).toHaveCount(0);
+    await expect(page.locator('.dash-toast')).toBeVisible();
+
+    // Intercept Undo POST /api/drafts/archive: 1st succeeds, 2nd & 3rd fail once, then subsequent calls succeed.
+    let undoCalls = 0;
+    let failRemaining = true;
+    await page.route('**/api/drafts/archive', async route => {
+      const reqBody = route.request().postDataJSON();
+      if (reqBody.archived === null) {
+        undoCalls++;
+        if (failRemaining && undoCalls >= 2) {
+          await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'simulated disk busy' }) });
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    await page.locator('.dash-toast').getByRole('button', { name: '元に戻す' }).click();
+    // Error message must report actual reverted count (1), NOT 0!
+    await expect(page.locator('.dash-error[role="alert"]')).toContainText('1 件は戻しましたが');
+    // Toast stays visible for the remaining 2 un-reverted drafts
+    await expect(page.locator('.dash-toast')).toBeVisible();
+    await expect(page.locator('.dash-toast')).toContainText('2 件');
+    await expect(page.locator('.q-row[data-slug]')).toHaveCount(1);
+
+    // Retry Undo -> remaining 2 drafts are restored cleanly and toast closes!
+    failRemaining = false;
+    await page.locator('.dash-toast').getByRole('button', { name: '元に戻す' }).click();
+    await expect(page.locator('.dash-toast')).toHaveCount(0);
+    await expect(page.locator('.q-row[data-slug]')).toHaveCount(3);
+  } finally {
+    await fx.close();
+  }
+});
+
+test('Hardening #4: stale mount GET /api/settings/hygiene resolving after POST save does not overwrite saved hygiene settings', async ({ page }) => {
+  const fx = await makeCmsFixture();
+  try {
+    let releaseStaleGet!: () => void;
+    const staleGetHeld = new Promise<void>(resolve => { releaseStaleGet = resolve; });
+    let getCount = 0;
+    await page.route('**/api/settings/hygiene', async route => {
+      if (route.request().method() === 'GET') {
+        getCount++;
+        if (getCount === 1) {
+          // Hold the initial GET so it resolves AFTER the user saves a new setting.
+          const resp = await route.fetch();
+          const body = await resp.json();
+          await staleGetHeld;
+          await route.fulfill({ response: resp, json: body });
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${fx.origin}/?lang=ja#/`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^下書き\s*3$/);
+    await page.getByRole('link', { name: '設定' }).click();
+    // Hygiene section renders immediately from scan while mount GET /api/settings/hygiene is held in flight
+    const hygieneSection = page.locator('section[data-section="hygiene"]');
+    await expect(hygieneSection).toBeVisible();
+    await expect.poll(() => getCount).toBe(1);
+    // Save inactiveDraftDays = 30 while initial GET (carrying inactiveDraftDays = 14) is still pending
+    await hygieneSection.locator('button[data-hygiene-draft="30"]').click();
+    await expect(hygieneSection.locator('button[data-hygiene-draft="30"]')).toHaveAttribute('aria-checked', 'true');
+
+    // Now let the stale mount GET (14) resolve -> UI must stay at 30!
+    releaseStaleGet();
+    await page.waitForTimeout(250);
+    await expect(hygieneSection.locator('button[data-hygiene-draft="30"]')).toHaveAttribute('aria-checked', 'true');
+  } finally {
+    await fx.close();
+  }
+});
+
+test('Hardening #3: bulk archive intersects selectedSlugs with currently visible rows when a search filter narrows the list', async ({ page }) => {
+  const fx = await makeCmsFixture();
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${fx.origin}/?lang=ja#/`);
+    // Enter select mode and select 2 drafts (ai-active-draft and stale-draft-18d)
+    await page.getByTestId('select-mode-toggle').click();
+    await page.locator('.q-row[data-slug="ai-active-draft"] .q-select-box').check();
+    await page.locator('.q-row[data-slug="stale-draft-18d"] .q-select-box').check();
+    await expect(page.getByTestId('archive-selected')).toContainText('2');
+
+    // Narrow via search to only stale-draft-18d -> selection count & bulk archive must intersect to 1 visible row only
+    await page.getByTestId('side-search').click();
+    await page.getByRole('searchbox').fill('18日間止まっている');
+    await expect(page.getByTestId('archive-selected')).toContainText('1');
+    await page.getByTestId('archive-selected').click();
+
+    // Clear search -> ai-active-draft must STILL be unarchived in Drafts!
+    await page.getByRole('searchbox').fill('');
+    await expect(page.locator('.q-row[data-slug="ai-active-draft"]')).toBeVisible();
+    await expect(page.locator('.q-row[data-slug="stale-draft-18d"]')).toHaveCount(0);
+  } finally {
+    await fx.close();
+  }
+});

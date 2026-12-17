@@ -43,12 +43,17 @@ async function versions(articleDir) {
   return entries.filter(e => e.isDirectory() && /^v\d+$/.test(e.name)).map(e => Number(e.name.slice(1))).sort((a, b) => a - b);
 }
 
-async function readRun(runDir) {
+async function readListing(runDir) {
   try {
     const listing = JSON.parse(await fs.readFile(path.join(runDir, 'editor-targets.json'), 'utf8'));
     const target = listing.targets?.[0];
-    return target?.origin ? target : null;
+    if (!target?.origin) return null;
+    return { target, createdBy: typeof listing.createdBy === 'string' ? listing.createdBy : undefined };
   } catch { return null; }
+}
+
+async function readRun(runDir) {
+  return (await readListing(runDir))?.target ?? null;
 }
 
 async function readFinished(runDir) {
@@ -78,19 +83,23 @@ async function syncFile(root, relPath, { createdBy = 'open' } = {}) {
   const list = await versions(articleDir);
   if (list.length === 0) { await createVersion(articleDir, 1, relPath, bytes, createdBy); return true; }
   const latest = list.at(-1), runDir = path.join(articleDir, `v${latest}`);
-  const target = await readRun(runDir);
+  const existing = await readListing(runDir);
+  const target = existing?.target ?? null;
+  const effectiveCreatedBy = createdBy !== 'open'
+    ? createdBy
+    : (existing?.createdBy && existing.createdBy !== 'open' ? existing.createdBy : 'open');
   const sha = sha256(bytes);
-  if (!target) { await createVersion(articleDir, latest + 1, relPath, bytes, createdBy); return true; }
+  if (!target) { await createVersion(articleDir, latest + 1, relPath, bytes, effectiveCreatedBy); return true; }
   // Finished first: a file put back to the text the version started from is still a change from the finished text.
   const finished = await readFinished(runDir);
   if (finished) {
     if (sha === finished.finalSha256) return false;
-    await createVersion(articleDir, latest + 1, relPath, bytes, createdBy);
+    await createVersion(articleDir, latest + 1, relPath, bytes, effectiveCreatedBy);
     return true;
   }
   if (sha === target.originSha256) return false;
   if (await exists(path.join(runDir, '05_final', 'editor', TARGET_ID, 'nat-final.md'))) return false;
-  await createVersion(articleDir, latest, relPath, bytes, createdBy);
+  await createVersion(articleDir, latest, relPath, bytes, effectiveCreatedBy);
   return true;
 }
 
@@ -184,10 +193,13 @@ export function plainDrafts(drafts) {
       editorRuns: rawLatest ? [rawLatest] : [],
     });
     const isDone = lifecycle === 'done';
-    const hasBragiProvenance = draft.editorRuns.some(
-      r => r.createdBy === 'create' || r.createdBy === 'submit' || r.createdBy === 'duplicate',
+    const hasBragiHistory = draft.editorRuns.some(
+      r => r.createdBy === 'create'
+        || r.createdBy === 'submit'
+        || r.createdBy === 'duplicate'
+        || r.targets.some(t => t.finished || Boolean(t.editedAt)),
     );
-    const untouched = !isDone && !edited && draft.archivedExplicit !== true && !draft.overridden && !hasBragiProvenance;
+    const untouched = !isDone && !edited && draft.archivedExplicit !== true && !draft.overridden && !hasBragiHistory;
     const stage = draft.overrideStage ?? (isDone ? 'finished' : 'writing');
     const out = {
       ...draft,

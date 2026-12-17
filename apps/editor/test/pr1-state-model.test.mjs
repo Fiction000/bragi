@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
+import { syncWorkspace } from '../plain.mjs';
 import { canonicalHash, viewOf } from '../src/routes.ts';
 import { queueCounts, queueOf } from '../src/drafts-view.ts';
 
@@ -237,6 +238,103 @@ test('PR1 plain mode respects status.override.json stage and bumps index signatu
     assert.equal(r3.body.previous, false);
     const s4 = (await app.get('/api/dashboard/signature')).body.signature;
     assert.notEqual(s4, s3);
+  } finally {
+    await app.close();
+  }
+});
+
+test('B1 regression: external edit on a newly created or duplicated plain draft preserves createdBy and keeps it in Drafts', async () => {
+  const app = await startPlainServer({ files: { 'existing.md': '# Existing\n\nBody.\n' } });
+  try {
+    const created = await app.post('/api/drafts/create', { title: 'Fresh Draft' });
+    assert.equal(created.status, 201);
+    const init = (await app.get('/api/dashboard')).body;
+    const existing = init.drafts.find(d => d.title === 'Existing');
+    const dup = await app.post('/api/drafts/duplicate', { slug: existing.slug });
+    assert.equal(dup.status, 200);
+
+    // Before external edits: 2 Bragi-created drafts (Fresh Draft + Existing copy), 1 untouched (Existing).
+    const before = (await app.get('/api/dashboard')).body;
+    assert.deepEqual(queueCounts(before.drafts), { draft: 2, done: 0, archived: 0 });
+    const createdRow = before.drafts.find(d => d.slug === created.body.slug);
+    const dupRow = before.drafts.find(d => d.slug === dup.body.slug);
+    assert.equal(createdRow.untouched, undefined);
+    assert.equal(dupRow.untouched, undefined);
+
+    // Externally edit both .md files before opening/saving in Bragi, then run syncWorkspace.
+    await writeFile(path.join(app.vault, createdRow.file), '# Fresh Draft\n\nEdited externally in Obsidian.\n');
+    await writeFile(path.join(app.vault, dupRow.file), '# Existing\n\nCopy edited externally.\n');
+    await syncWorkspace(app.vault);
+
+    const after = (await app.get('/api/dashboard')).body;
+    assert.deepEqual(queueCounts(after.drafts), { draft: 2, done: 0, archived: 0 }, 'externally edited created/duplicated drafts must stay in Drafts count');
+    assert.equal(after.drafts.find(d => d.slug === created.body.slug).untouched, undefined);
+    assert.equal(after.drafts.find(d => d.slug === dup.body.slug).untouched, undefined);
+  } finally {
+    await app.close();
+  }
+});
+
+test('B2 regression: finishing v1 and then externally editing the file produces a draft v2 that stays out of untouched', async () => {
+  const app = await startPlainServer({ files: { 'story.md': '# Story\n\nFirst draft.\n' } });
+  try {
+    const init = (await app.get('/api/dashboard')).body;
+    const story = init.drafts[0];
+    assert.equal(story.untouched, true);
+    const base = `/r/${story.editorRuns[0].key}`;
+    const opened = (await app.get(`${base}/api/drafts/text`)).body;
+    const saved = await app.put(`${base}/api/drafts/text`, {
+      state: { markdown: '# Story\n\nEdited in Bragi.\n', notes: [] },
+      baseRevision: opened.revision,
+    });
+    assert.equal(saved.status, 200);
+    const finished = await app.post(`${base}/api/drafts/text/finish`, { baseRevision: saved.body.revision });
+    assert.equal(finished.status, 200);
+
+    const afterFinish = (await app.get('/api/dashboard')).body;
+    assert.deepEqual(queueCounts(afterFinish.drafts), { draft: 0, done: 1, archived: 0 });
+
+    // Externally modify story.md -> syncWorkspace creates an unedited, unfinished v2.
+    await writeFile(path.join(app.vault, 'story.md'), '# Story\n\nEdited externally after finish.\n');
+    await syncWorkspace(app.vault);
+
+    const afterExternal = (await app.get('/api/dashboard')).body;
+    const row = afterExternal.drafts.find(d => d.slug === story.slug);
+    assert.equal(row.lifecycle, 'draft');
+    assert.equal(row.untouched, undefined, 'previously finished file must not vanish into untouched when v2 is created externally');
+    assert.deepEqual(queueCounts(afterExternal.drafts), { draft: 1, done: 0, archived: 0 });
+  } finally {
+    await app.close();
+  }
+});
+
+test('Hardening #1 & #2: POST /api/settings/hygiene enforces Origin + JSON CSRF guard and rejects non-plain-object config files', async () => {
+  const app = await startPlainServer({ files: { 'a.md': '# A\n' }, withConfig: true });
+  try {
+    // Bad Origin -> 403
+    const badOrigin = await fetch(app.origin + '/api/settings/hygiene', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://evil.example' },
+      body: JSON.stringify({ autoArchiveDoneDays: 14, inactiveDraftDays: 14 }),
+    });
+    assert.equal(badOrigin.status, 403);
+
+    // Non-JSON content-type -> 415
+    const badCt = await fetch(app.origin + '/api/settings/hygiene', {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain', origin: app.origin },
+      body: JSON.stringify({ autoArchiveDoneDays: 14, inactiveDraftDays: 14 }),
+    });
+    assert.equal(badCt.status, 415);
+
+    // Array / null JSON config file -> 409 unreadableConfig without corrupting the file
+    for (const raw of ['[]\n', 'null\n']) {
+      await writeFile(app.configFile, raw);
+      const r = await app.post('/api/settings/hygiene', { autoArchiveDoneDays: 14, inactiveDraftDays: 14 });
+      assert.equal(r.status, 409, `expected 409 for config ${raw.trim()}`);
+      assert.equal(r.body.code, 'unreadableConfig');
+      assert.equal(await readFile(app.configFile, 'utf8'), raw);
+    }
   } finally {
     await app.close();
   }

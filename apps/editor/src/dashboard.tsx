@@ -262,11 +262,19 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
             lastGithubRef.current = { root: read.root, bySlug };
           } else if (read.github === 'pending' && lastGithubRef.current?.root === read.root) {
             const prevMap = lastGithubRef.current.bySlug;
+            const autoEnabled = (read.hygiene?.autoArchiveDoneDays ?? null) !== null;
             drafts = expanded.map(d => {
               const prev = prevMap.get(d.slug);
               if (!prev) return d;
               // Preserve last settled GitHub state while pending to prevent rows jumping between Drafts and Done.
-              return { ...d, prs: prev.prs, lifecycle: prev.lifecycle, stage: prev.stage, stageLabel: prev.stageLabel, waitingOn: prev.waitingOn, prUnchecked: prev.prUnchecked };
+              const next: Draft = { ...d, prs: prev.prs, lifecycle: prev.lifecycle, stage: prev.stage, stageLabel: prev.stageLabel, waitingOn: prev.waitingOn, prUnchecked: prev.prUnchecked };
+              // Also preserve PR-merge-derived auto-archive while pending unless the author manually changed archive state or disabled auto-archive.
+              if (autoEnabled && prev.archived && prev.archivedBy === 'auto' && !d.archived && d.archivedExplicit === undefined) {
+                next.archived = true;
+                next.archivedBy = 'auto';
+                if (prev.autoArchivedAt) next.autoArchivedAt = prev.autoArchivedAt;
+              }
+              return next;
             });
           } else if (lastGithubRef.current && lastGithubRef.current.root !== read.root) {
             lastGithubRef.current = null;
@@ -377,6 +385,19 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
     } finally {
       changes.current++;
       const doneSet = new Set(done.map(e => e.slug));
+      if (lastGithubRef.current) {
+        for (const slug of doneSet) {
+          const cached = lastGithubRef.current.bySlug.get(slug);
+          if (cached) {
+            lastGithubRef.current.bySlug.set(slug, {
+              ...cached,
+              archived: targetValue === true,
+              archivedBy: targetValue === true ? 'author' : undefined,
+              autoArchivedAt: undefined,
+            });
+          }
+        }
+      }
       setScan(s => s && {
         ...s,
         drafts: s.drafts.map(d => {
@@ -405,15 +426,49 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
 
   const undoLastArchive = async (toast: ArchiveToast) => {
     setBusy(true); setActionError(''); setLifecycleNotice(''); changes.current++;
+    let reverted = 0;
+    const remaining: ArchiveEntry[] = [];
+    let firstError: Error | null = null;
     try {
       for (const entry of toast.entries) {
-        await postArchived(entry.slug, entry.previous);
+        try {
+          await postArchived(entry.slug, entry.previous);
+          reverted++;
+          if (lastGithubRef.current) {
+            const cached = lastGithubRef.current.bySlug.get(entry.slug);
+            if (cached) {
+              lastGithubRef.current.bySlug.set(entry.slug, {
+                ...cached,
+                archived: entry.previous === true,
+                archivedBy: entry.previous === true ? 'author' : undefined,
+                autoArchivedAt: undefined,
+              });
+            }
+          }
+        } catch (e) {
+          if (!firstError) firstError = e as Error;
+          remaining.push(entry);
+        }
       }
-    } catch (e) {
-      setActionError(t('dash.err.restore', { done: 0, error: (e as Error).message }));
+      if (firstError) {
+        const key = toast.archived
+          ? (reverted > 0 ? 'dash.err.restorePartial' : 'dash.err.restore')
+          : (reverted > 0 ? 'dash.err.archivePartial' : 'dash.err.archive');
+        setActionError(t(key, { done: reverted, failed: remaining.length, error: firstError.message }));
+      }
     } finally {
       changes.current++;
-      setLast(null);
+      if (remaining.length === 0) {
+        setLast(null);
+      } else {
+        setToastPaused(false);
+        setLast({
+          id: ++toastSeq.current,
+          entries: remaining,
+          archived: toast.archived,
+          label: t('dash.partialLabel', { n: remaining.length }),
+        });
+      }
       setBusy(false);
       void refresh();
     }
@@ -542,6 +597,10 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
     : [];
 
   const sections = QUEUES[shownView].map(id => ({ id, items: inQueue(id) }));
+  const visibleSelectableSlugs = new Set(
+    sections.flatMap(s => s.items).filter(d => !d.archived && !d.untouched).map(d => d.slug),
+  );
+  const activeSelectedSlugs = [...selectedSlugs].filter(slug => visibleSelectableSlugs.has(slug));
   const found = sections.reduce((n, s) => n + s.items.length, 0) + searchArchivedMatches.length + searchUntouchedMatches.length + allUntouchedMatches.length + filteredUntouched.length;
   const counts = queueCounts(scan.drafts);
   const total = viewCount(shownView, counts);
@@ -758,8 +817,8 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
       </div>
     </div>
     {selectMode && canSelectView && <div className="dash-select-bar" role="region" aria-label={t('clean.review')} data-testid="select-bar">
-      <button type="button" className="btn-primary dash-select-archive" data-testid="archive-selected" disabled={busy || selectedSlugs.size === 0} onClick={() => { const slugs = [...selectedSlugs]; void applyArchiveBatch(slugs, true, t('dash.partialLabel', { n: slugs.length })); }}>
-        {t('clean.archive', { n: selectedSlugs.size })}
+      <button type="button" className="btn-primary dash-select-archive" data-testid="archive-selected" disabled={busy || activeSelectedSlugs.length === 0} onClick={() => { const slugs = [...activeSelectedSlugs]; void applyArchiveBatch(slugs, true, t('dash.partialLabel', { n: slugs.length })); }}>
+        {t('clean.archive', { n: activeSelectedSlugs.length })}
       </button>
       <button type="button" className="btn-quiet dash-select-cancel" onClick={exitSelect}>{t('clean.cancel')}</button>
     </div>}

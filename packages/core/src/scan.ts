@@ -207,6 +207,7 @@ type Material = {
   editorRuns: EditorRun[];
   override: Override | null;
   overrideUpdatedAt: string | null;
+  archivedUpdatedAt: string | null;
   /** The record of repo, branch and PR numbers (article.yaml, or the same fields in drafts.index.yaml). */
   record: ArticleRecord;
   dueFromIndex: string | null;
@@ -256,9 +257,31 @@ async function folderMaterial(root: string, slug: string, author: string): Promi
     const fromOverride = resolveRecord({ repo: record.repo ?? undefined, branch: record.branch ?? undefined, pr: [override.pr] }).record;
     record = { ...record, prs: [...record.prs, ...fromOverride.prs] };
   }
-  const overrideUpdatedAt = overrideFile ? new Date(overrideFile.mtimeMs).toISOString() : null;
+  const overrideMtimeIso = overrideFile ? new Date(overrideFile.mtimeMs).toISOString() : null;
+  let meta: { stage?: string | null; stageSetAt?: string | null; archivedAt?: string | null; overrideMtimeMs?: number } | null = null;
+  const metaFile = await readText(path.join(dir, 'status.meta.json'));
+  if (metaFile) {
+    try {
+      const parsed = JSON.parse(metaFile.text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) meta = parsed;
+    } catch { /* ignore invalid sidecar metadata */ }
+  }
+  const overrideStageVal = override?.stage ?? null;
+  const metaValid = Boolean(
+    overrideFile
+    && meta
+    && typeof meta.overrideMtimeMs === 'number'
+    && overrideFile.mtimeMs <= meta.overrideMtimeMs + 50
+    && (meta.stage ?? null) === overrideStageVal,
+  );
+  const overrideUpdatedAt = metaValid
+    ? (typeof meta?.stageSetAt === 'string' ? meta.stageSetAt : overrideMtimeIso)
+    : overrideMtimeIso;
+  const archivedUpdatedAt = metaValid
+    ? (typeof meta?.archivedAt === 'string' ? meta.archivedAt : null)
+    : (override?.archived === true ? overrideMtimeIso : null);
   const archivedExplicit = typeof override?.archived === 'boolean' ? override.archived : null;
-  return { slug, dir, source: 'folder', title: null, medium: null, articleMedium: article?.medium ?? null, files: names.map((n) => path.join(dir, n)), editorRuns: await findEditorRuns(root, dir, author), override, overrideUpdatedAt, record, dueFromIndex: null, archivedExplicit, warnings };
+  return { slug, dir, source: 'folder', title: null, medium: null, articleMedium: article?.medium ?? null, files: names.map((n) => path.join(dir, n)), editorRuns: await findEditorRuns(root, dir, author), override, overrideUpdatedAt, archivedUpdatedAt, record, dueFromIndex: null, archivedExplicit, warnings };
 }
 
 async function manualMaterial(entry: IndexEntry): Promise<Material> {
@@ -272,7 +295,7 @@ async function manualMaterial(entry: IndexEntry): Promise<Material> {
   const { record, problems } = resolveRecord({ repo: entry.repo, branch: entry.branch, pr: entry.pr });
   warnings.push(...problems);
   const archivedExplicit = typeof entry.archived === 'boolean' ? entry.archived : null;
-  return { slug: entry.slug, dir: entry.dirAbs, source: 'manual', title: entry.title, medium: entry.medium ?? null, articleMedium: null, files, editorRuns: [], override: null, overrideUpdatedAt: null, record, dueFromIndex: entry.due ?? null, archivedExplicit, warnings };
+  return { slug: entry.slug, dir: entry.dirAbs, source: 'manual', title: entry.title, medium: entry.medium ?? null, articleMedium: null, files, editorRuns: [], override: null, overrideUpdatedAt: null, archivedUpdatedAt: null, record, dueFromIndex: entry.due ?? null, archivedExplicit, warnings };
 }
 
 export type ScanOptions = {
@@ -415,6 +438,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       stage: result.stage,
       overrideStage: m.override?.stage ?? null,
       overrideUpdatedAt: m.overrideUpdatedAt,
+      archivedUpdatedAt: m.archivedUpdatedAt,
       overridden: m.override?.stage !== undefined || m.override?.waiting_on !== undefined,
       prs,
       editorRuns: m.editorRuns,
@@ -460,6 +484,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       overridden: m.override?.stage !== undefined || m.override?.waiting_on !== undefined,
       ...(m.override?.stage ? { overrideStage: m.override.stage } : {}),
       ...(m.overrideUpdatedAt ? { overrideUpdatedAt: m.overrideUpdatedAt } : {}),
+      ...(m.archivedUpdatedAt ? { archivedUpdatedAt: m.archivedUpdatedAt } : {}),
       archived: arch.archived,
       ...(arch.archivedBy ? { archivedBy: arch.archivedBy } : {}),
       ...(m.archivedExplicit !== null ? { archivedExplicit: m.archivedExplicit } : {}),

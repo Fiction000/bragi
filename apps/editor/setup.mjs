@@ -359,6 +359,9 @@ export async function applyHygiene({ configFile, hygiene }) {
     if (error.code === 'ENOENT') saved = {};
     else throw fail('Cannot read settings file', 409, 'unreadableConfig');
   }
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) {
+    throw fail('Cannot read settings file', 409, 'unreadableConfig');
+  }
   const current = hygieneStatus({ configFile }).hygiene;
   const nextAuto = hygiene.autoArchiveDoneDays === undefined ? current.autoArchiveDoneDays : hygiene.autoArchiveDoneDays;
   const nextDraft = hygiene.inactiveDraftDays === undefined ? current.inactiveDraftDays : hygiene.inactiveDraftDays;

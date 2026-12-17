@@ -200,27 +200,42 @@ function HygieneRow({ scan }: { scan?: Scan }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [loaded, setLoaded] = useState(Boolean(scan?.hygiene));
+  // Monotonic generation counter: any save() advances genRef so a slower mount GET cannot clobber newer saved state.
+  const genRef = useRef(0);
+  const scanRef = useRef(scan);
+  scanRef.current = scan;
+
+  useEffect(() => {
+    if (!loaded && genRef.current === 0 && scan?.hygiene) {
+      setSaved(scan.hygiene);
+      setWritable(Boolean(scan.hygieneWritable));
+      setLoaded(true);
+    }
+  }, [loaded, scan?.hygiene, scan?.hygieneWritable]);
 
   useEffect(() => {
     let live = true;
+    const gen = genRef.current;
     getJson<HygieneAnswer>('/api/settings/hygiene', b => typeof b.hygiene === 'object' && b.hygiene !== null)
       .then(b => {
-        if (!live) return;
+        if (!live || genRef.current !== gen) return;
         setSaved(b.hygiene);
         setWritable(Boolean(b.writable));
         setLoaded(true);
       })
       .catch(() => {
-        if (live && scan?.hygiene) {
-          setSaved(scan.hygiene);
-          setWritable(Boolean(scan.hygieneWritable));
+        const fallback = scanRef.current;
+        if (live && genRef.current === gen && fallback?.hygiene) {
+          setSaved(fallback.hygiene);
+          setWritable(Boolean(fallback.hygieneWritable));
           setLoaded(true);
         }
       });
     return () => { live = false; };
-  }, [scan?.hygiene, scan?.hygieneWritable]);
+  }, []);
 
   const save = useCallback(async (next: HygieneSettings) => {
+    const gen = ++genRef.current;
     setBusy(true); setError('');
     try {
       const r = await fetch('/api/settings/hygiene', {
@@ -230,15 +245,17 @@ function HygieneRow({ scan }: { scan?: Scan }) {
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) {
-        setError(body.error || `HTTP ${r.status}`);
+        if (genRef.current === gen) setError(body.error || `HTTP ${r.status}`);
         return;
       }
-      setSaved(body.hygiene ?? next);
-      setPendingAuto(undefined);
+      if (genRef.current === gen) {
+        setSaved(body.hygiene ?? next);
+        setPendingAuto(undefined);
+      }
     } catch (e) {
-      setError((e as Error).message);
+      if (genRef.current === gen) setError((e as Error).message);
     } finally {
-      setBusy(false);
+      if (genRef.current === gen) setBusy(false);
     }
   }, []);
 

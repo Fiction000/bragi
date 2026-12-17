@@ -127,8 +127,10 @@ export const draftSchema = z.object({
   overridden: z.boolean(),
   /** Hand-set stage from status.override.json when present. */
   overrideStage: stageSchema.optional(),
-  /** mtime of status.override.json (ISO) when present. */
+  /** Effective timestamp for manual stage override (ISO) when present. */
   overrideUpdatedAt: z.string().optional(),
+  /** Timestamp when manual archived: true was set (ISO) when present. */
+  archivedUpdatedAt: z.string().optional(),
   /** Effective archive state (manual or computed auto-archive). */
   archived: z.boolean(),
   /** Who archived the draft when archived is true: 'author' (manual) or 'auto' (computed from hygiene settings). */

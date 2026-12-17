@@ -9,6 +9,8 @@ import { INDEX_FILE_NAME } from './scan.ts';
 import { overrideSchema } from './schema.ts';
 
 const OVERRIDE = 'status.override.json';
+const STATUS_META = 'status.meta.json';
+const META_MTIME_TOLERANCE_MS = 50;
 const SLUG = /^[A-Za-z0-9][\w.-]{0,80}$/;
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
 
@@ -39,21 +41,72 @@ function serial<T>(file: string, task: () => Promise<T>): Promise<T> {
 
 export type ArchivedValue = boolean | null;
 
+type StatusMeta = {
+  stage: string | null;
+  stageSetAt: string | null;
+  archivedAt: string | null;
+  overrideMtimeMs: number;
+};
+
+async function readStatusMeta(file: string): Promise<Partial<StatusMeta> | null> {
+  const raw = await readOptional(file);
+  if (raw === null) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Partial<StatusMeta>) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function archiveFolder(dir: string, archived: ArchivedValue): Promise<{ previous: ArchivedValue }> {
   const file = path.join(dir, OVERRIDE);
+  const metaFile = path.join(dir, STATUS_META);
   const text = await readOptional(file);
+  const prevMtimeMs = text !== null ? await fs.stat(file).then((s) => s.mtimeMs, () => null) : null;
   let current: Record<string, unknown> = {};
   if (text !== null) {
     try { current = overrideSchema.parse(JSON.parse(text)); } catch { throw fail(409, `${OVERRIDE} を読めないので触らない`); }
   }
   const previous: ArchivedValue = typeof current.archived === 'boolean' ? current.archived : null;
+  if (archived === previous) return { previous };
+
+  const currentStage = typeof current.stage === 'string' ? current.stage : null;
+  const existingMeta = await readStatusMeta(metaFile);
+  const metaFresh = Boolean(
+    existingMeta
+    && prevMtimeMs !== null
+    && typeof existingMeta.overrideMtimeMs === 'number'
+    && prevMtimeMs <= existingMeta.overrideMtimeMs + META_MTIME_TOLERANCE_MS
+    && (existingMeta.stage ?? null) === currentStage,
+  );
+  const stageSetAt = currentStage
+    ? (metaFresh && typeof existingMeta?.stageSetAt === 'string'
+      ? existingMeta.stageSetAt
+      : (prevMtimeMs !== null ? new Date(prevMtimeMs).toISOString() : null))
+    : null;
+  const archivedAt = archived === true ? new Date().toISOString() : null;
+
   const { archived: _was, ...rest } = current;
   const next = archived === null ? rest : { ...rest, archived };
   if (Object.keys(next).length === 0) {
     if (text !== null) await fs.rm(file);
+    await fs.rm(metaFile, { force: true });
     return { previous };
   }
   await replaceFile(file, JSON.stringify(next, null, 2) + '\n');
+  if (currentStage) {
+    const afterStat = await fs.stat(file);
+    const nextMeta: StatusMeta = {
+      stage: currentStage,
+      stageSetAt,
+      archivedAt,
+      overrideMtimeMs: afterStat.mtimeMs,
+    };
+    await replaceFile(metaFile, JSON.stringify(nextMeta, null, 2) + '\n');
+  } else {
+    await fs.rm(metaFile, { force: true });
+  }
   return { previous };
 }
 

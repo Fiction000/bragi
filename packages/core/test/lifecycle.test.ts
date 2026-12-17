@@ -510,3 +510,76 @@ test('isDefaultCleanupCandidate excludes drafts with due date, open decisions, u
   assert.equal(isDefaultCleanupCandidate({ due: null, openDecisions: 0, edited: true }), false);
   assert.equal(isDefaultCleanupCandidate({ due: null, openDecisions: 0, edited: false, aiWorking: true }), false);
 });
+
+test('B5 regression: archiving/restoring/opting-out status.override.json never reverts a newer draft back to done, separates archivedAt, and still respects manual override edits', async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'wle-pr1-b5-'));
+  try {
+    const root = path.join(tmp, 'drafts');
+    const dir = path.join(root, 'override-new-ver');
+    const v2 = path.join(dir, 'editor-run-v2');
+    await mkdir(v2, { recursive: true });
+    await writeFile(path.join(v2, 'source.md'), '# v2\n');
+    const targetsFile = path.join(v2, 'editor-targets.json');
+    await writeFile(targetsFile, JSON.stringify({ targets: [{ id: 't1', title: 'v2', source: 'source.md' }] }));
+    const overrideFile = path.join(dir, 'status.override.json');
+    await writeFile(overrideFile, JSON.stringify({ stage: 'published' }, null, 2) + '\n');
+
+    // T1: status.override.json written; T2 (> T1): unfinished v2 listed -> lifecycle must be 'draft'.
+    const t1 = new Date('2026-11-01T00:00:00.000Z');
+    const t2 = new Date('2026-11-10T00:00:00.000Z');
+    await utimes(overrideFile, t1, t1);
+    await utimes(targetsFile, t2, t2);
+    await utimes(path.join(v2, 'source.md'), t2, t2);
+
+    const before = (await scanDrafts(root, { github: null, indexFile: null, hygiene: { autoArchiveDoneDays: 7, inactiveDraftDays: 14 }, now: REF_NOW })).drafts[0];
+    assert.equal(before.lifecycle, 'draft');
+    assert.equal(before.archived, false);
+
+    // Manually archive -> status.override.json mtime advances to now (> t2), but stageSetAt stays at T1!
+    await setArchived(root, 'override-new-ver', true);
+    const archivedScan = (await scanDrafts(root, { github: null, indexFile: null, hygiene: { autoArchiveDoneDays: 7, inactiveDraftDays: 14 }, now: REF_NOW })).drafts[0];
+    assert.equal(archivedScan.archived, true);
+    assert.equal(archivedScan.archivedBy, 'author');
+    assert.equal(archivedScan.lifecycle, 'draft', 'archiving must not turn a draft with a newer run into done');
+    assert.equal(archivedScan.hasNewVersion, undefined, 'v2 arrived before archiving, so hasNewVersion must stay false');
+
+    // Repeating setArchived(true) is a no-op and does not touch status.override.json mtime.
+    const mtimeBeforeRepeat = (await stat(overrideFile)).mtimeMs;
+    await new Promise((r) => setTimeout(r, 25));
+    const rep = await setArchived(root, 'override-new-ver', true);
+    assert.equal(rep.previous, true);
+    assert.equal((await stat(overrideFile)).mtimeMs, mtimeBeforeRepeat);
+
+    // A genuinely newer unfinished v3 arriving AFTER archive sets hasNewVersion: true.
+    const v3 = path.join(dir, 'editor-run-v3');
+    await mkdir(v3, { recursive: true });
+    await writeFile(path.join(v3, 'source.md'), '# v3\n');
+    const t3File = path.join(v3, 'editor-targets.json');
+    await writeFile(t3File, JSON.stringify({ targets: [{ id: 't1', title: 'v3', source: 'source.md' }] }));
+    const tAfterArchive = new Date(Date.now() + 60_000);
+    await utimes(t3File, tAfterArchive, tAfterArchive);
+    const withV3 = (await scanDrafts(root, { github: null, indexFile: null, now: REF_NOW })).drafts[0];
+    assert.equal(withV3.hasNewVersion, true, 'v3 arrived after archive so hasNewVersion must be true');
+    await rm(v3, { recursive: true, force: true });
+
+    // Restore / opt-out (archived: false) and Undo (archived: null) -> MUST stay draft (not done, not auto-archived)!
+    await setArchived(root, 'override-new-ver', false);
+    const afterFalse = (await scanDrafts(root, { github: null, indexFile: null, hygiene: { autoArchiveDoneDays: 7, inactiveDraftDays: 14 }, now: REF_NOW })).drafts[0];
+    assert.equal(afterFalse.lifecycle, 'draft', 'restoring with archived:false must keep lifecycle draft');
+    assert.equal(afterFalse.archived, false);
+
+    await setArchived(root, 'override-new-ver', null);
+    const afterNull = (await scanDrafts(root, { github: null, indexFile: null, hygiene: { autoArchiveDoneDays: 7, inactiveDraftDays: 14 }, now: REF_NOW })).drafts[0];
+    assert.equal(afterNull.lifecycle, 'draft', 'undoing to archived:null must keep lifecycle draft and not auto-archive');
+    assert.equal(afterNull.archived, false);
+
+    // External manual edit of status.override.json with a newer mtime (> t2) DOES take effect and mark done.
+    await writeFile(overrideFile, JSON.stringify({ stage: 'published', note: 're-published manually' }, null, 2) + '\n');
+    const tManual = new Date(Date.now() + 120_000);
+    await utimes(overrideFile, tManual, tManual);
+    const afterManual = (await scanDrafts(root, { github: null, indexFile: null, now: REF_NOW })).drafts[0];
+    assert.equal(afterManual.lifecycle, 'done', 'external manual edit of status.override.json restores done');
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

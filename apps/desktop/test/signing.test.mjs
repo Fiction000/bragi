@@ -31,6 +31,15 @@ test('a BRAGI_MAC_SIGN value other than 1 is refused instead of building ad hoc'
   await assert.rejects(signed({ BRAGI_MAC_SIGN: 'true' }), /BRAGI_MAC_SIGN must be 1/);
 });
 
+test('BRAGI_DMG_VERSION overrides the dmg artifact filename without mutating package.json', async () => {
+  const adHoc = await buildConfig(pkg.build, { env: { BRAGI_DMG_VERSION: '0.1.0-beta.3' }, platform: 'darwin', listIdentities: () => assert.fail('the keychain is not read') });
+  assert.equal(adHoc.dmg.artifactName, 'Bragi-0.1.0-beta.3-${arch}.${ext}');
+  const signedCfg = await signed({ BRAGI_DMG_VERSION: '0.1.0-beta.3' });
+  assert.equal(signedCfg.dmg.artifactName, 'Bragi-0.1.0-beta.3-${arch}.${ext}');
+  assert.equal(signedCfg.dmg.sign, false);
+  await assert.rejects(buildConfig(pkg.build, { env: { BRAGI_DMG_VERSION: '../bad' }, platform: 'darwin' }), /BRAGI_DMG_VERSION/);
+});
+
 test('the signed build hardens the runtime, uses the entitlements and leaves the identity to the certificate', async () => {
   const config = await signed();
   assert.equal(config.forceCodeSigning, true);

@@ -9,7 +9,7 @@
 <p>
   <a href="https://github.com/Fiction000/bragi/actions/workflows/ci.yml"><img src="https://github.com/Fiction000/bragi/actions/workflows/ci.yml/badge.svg" alt="CI (Linux, macOS, Windows)"></a>
   <a href="https://www.npmjs.com/package/bragi-cms"><img src="https://img.shields.io/npm/v/bragi-cms?label=npm&color=cb3837" alt="npm version"></a>
-  <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-1A1815?logo=apple&logoColor=white" alt="macOS Apple Silicon">
+  <img src="https://img.shields.io/badge/macOS%2014%2B-Apple%20Silicon-1A1815?logo=apple&logoColor=white" alt="macOS 14+ Apple Silicon">
   <img src="https://img.shields.io/badge/node-%3E%3D22.18-339933?logo=nodedotjs&logoColor=white" alt="Node >=22.18">
   <img src="https://img.shields.io/badge/runtime%20deps-0-23201C" alt="0 runtime dependencies">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
@@ -18,12 +18,12 @@
 <br>
 
 <p>
-  <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.2/Bragi-0.1.0-arm64.dmg">
-    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.1.0--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.1.0-arm64.dmg)">
+  <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.3/Bragi-0.1.0-beta.3-arm64.dmg">
+    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.1.0--beta.3--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.1.0-beta.3-arm64.dmg)">
   </a>
 </p>
 
-**Signed &amp; notarized for macOS Apple Silicon (macOS 14+)** — zero terminal required.
+**Signed &amp; notarized for macOS 14+ (Apple Silicon)** — zero terminal required. Generating suggested rules and running section reviews requires Claude Code CLI or an Anthropic API key.
 
 [All Releases](https://github.com/Fiction000/bragi/releases) · [How it works](#how-it-works-in-3-steps) · [Measured Results](#measured-results) · [CLI &amp; Other OS](#cli) · [Technical Reference](#technical-reference)
 
@@ -60,13 +60,13 @@
 
 | 1. Download &amp; open a sample | 2. Connect your AI agent in 1 click | 3. Edit, Finish, Add rule → AI remembers |
 | :--- | :--- | :--- |
-| Install [`Bragi-0.1.0-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.2/Bragi-0.1.0-arm64.dmg) and launch **Bragi**. Choose **Try a sample first** — or point it at any plain Markdown folder, Obsidian vault, or GitHub repo. | Open **Settings** (`#/settings`, legacy `#/connect` redirects) to wire up **Claude Code**, **Claude Desktop**, **Cursor**, or **Codex** over local MCP in one click (plus copy-paste JSON for Windsurf, Zed, and Gemini CLI). | Edit your manuscript and click **Finish editing**. Bragi distills your edits into suggested rules (and agents can suggest rules too). Click **Add rule** to write one style rule file — every next draft's `get_context` call applies it automatically. |
+| Install [`Bragi-0.1.0-beta.3-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.3/Bragi-0.1.0-beta.3-arm64.dmg) (macOS 14+, Apple Silicon) and launch **Bragi**. Choose **Try a sample first** — or point it at any plain Markdown folder, Obsidian vault, or GitHub repo. | Open **Settings** (`#/settings`, legacy `#/connect` redirects) to wire up **Claude Code**, **Claude Desktop**, **Cursor**, or **Codex** over local MCP in one click (plus copy-paste JSON for Windsurf, Zed, and Gemini CLI). | Edit your manuscript and click **Finish editing**. Bragi distills your edits into suggested rules (and agents can suggest rules too). Click **Add rule** to write one style rule file — once a next draft is registered in Bragi, calling `get_context` with its slug applies the matching rules automatically. |
 
 <p align="center">
   <img src="docs/diagrams/overview.svg" alt="Bragi's parts: an agent reaches the MCP server, you use the editor and the command line, and everything lands in plain folders. The only path into the ledger runs through the editor.">
 </p>
 
-> Dashed lines read; thick lines write. An agent can read drafts and the ledger and can write one thing: a candidate in the `proposals/` folder. Only the editor writes to the ledger, and only when you press **Adopt**.
+> Dashed lines read; thick lines write. An agent can read drafts and the ledger and can write one thing: a candidate in the `proposals/` folder. Only the editor writes to the ledger, and only when you press **Add rule**.
 
 <p align="center">
   <img src="docs/diagrams/decision-life.svg" width="420" alt="A review report raises a question and you answer it. An agent proposes the answer as a candidate. You adopt it in the editor, it becomes a ledger file, and get_context puts it into the next article's brief. If the same finding comes back, recurrence counts it; if the reason is gone, you retire it.">
@@ -121,6 +121,24 @@ npx bragi-cms --help
 brew install fiction000/tap/bragi
 ```
 
+**CLI quickstart** (configure a vault folder first so `connect`, `submit`, and `bragi-editor` share the same paths):
+
+```sh
+mkdir -p ~/bragi/drafts ~/bragi/ledger
+export BRAGI_VAULT=~/bragi
+export BRAGI_AGENT=claude      # optional: enables suggested rules & section review via Claude Code CLI (off by default)
+
+bragi connect                  # register Bragi MCP server and workflow skill with detected clients
+bragi submit ./draft.md        # register a draft and print its editor URL
+bragi-editor                   # start the local editor server before opening the printed URL
+```
+
+To verify your setup (including the running editor HTTP endpoint), run `bragi doctor` in a second terminal with `BRAGI_VAULT` set while `bragi-editor` is running:
+
+```sh
+BRAGI_VAULT=~/bragi bragi doctor
+```
+
 **From source:**
 
 ```sh
@@ -168,18 +186,20 @@ Open `http://127.0.0.1:4317` in a browser. Choose **Try a sample first** (or pic
 ### CLI &amp; existing vault
 
 ```sh
-mkdir -p ~/notes/blog/drafts
+mkdir -p ~/notes/blog/drafts ~/notes/blog/decisions
 export BRAGI_VAULT=~/notes
 export BRAGI_DRAFTS=blog/drafts
 export BRAGI_LEDGER=blog/decisions
 export BRAGI_PROPOSALS=blog/proposed
 export BRAGI_AUTHOR=Sam
+export BRAGI_AGENT=claude         # optional: enables suggested rules & section review (off by default)
 
-bragi doctor                      # check config, folders, ledger, MCP clients, and editor
+bragi connect                     # register Bragi MCP server and workflow skill with clients
 bragi submit ./my-post.md         # register a draft and print its editor URL
 bragi list                        # list drafts and stages (add --json for JSON)
-bragi connect                     # register Bragi MCP server and workflow skill with clients
-bragi-editor                      # start the list and editor at http://127.0.0.1:4317 (or `npm start` from source)
+bragi-editor                      # start the list and editor at http://127.0.0.1:4317 before opening the URL (or `npm start` from source)
+# In another terminal (with the same BRAGI_* env vars set):
+bragi doctor                      # check config, folders, ledger, MCP clients, and editor HTTP
 ```
 
 Run `bragi --help` (or `node packages/core/src/bragi.ts --help` from source) for the full command list (including `submit`, `connect`, `doctor`, `docs`, `patch`, `decision`, `review`, `list`, `context`, `candidates`, `recurrence`, and `edit-volume`).
@@ -219,7 +239,7 @@ source: written by hand
 
 State only the feelings the source table gives.
 EOF
-node packages/core/src/bragi.ts context my-post-20261101   # prints the decision (the headings are in Japanese)
+node packages/core/src/bragi.ts context my-post-20261101   # requires a registered draft slug from `bragi list` (exits 1 for unknown slugs)
 ```
 
 `scope: global` applies the decision to every article. The file name must be `<id>.md`. The other fields are described under "Decision ledger schema, candidates, distillation, recurrence &amp; edit volume".
@@ -430,7 +450,7 @@ Read-only (`readOnlyHint`):
 |---|---|
 | `list_drafts` | every article: slug, title, medium, stage, who it waits on, open decisions, due date, PRs |
 | `get_draft` | everything the scanner knows about one article, including why it is at that stage |
-| `get_context` | the active decisions that apply to one article, as Markdown to paste into a brief |
+| `get_context` | the active style rules and examples that apply to one registered article (`slug` is required; unregistered slugs return an error listing known slugs), as Markdown to paste into a brief |
 | `get_candidates` | the questions of one article's review reports as candidate decisions |
 | `get_recurrence` | how many articles each active decision recurs in |
 
@@ -514,7 +534,7 @@ The packages are named `@wle/*` after the project's first name, "writing local e
 
 ### Mac app
 
-`apps/desktop` wraps the editor server in an Electron window, so it can be installed from a dmg and started without a terminal. The server runs in its own process (`utilityProcess`) on `127.0.0.1:43170`, or on a free port when that one is taken. The shell passes it `BRAGI_CONFIG=<userData>/bragi.config.json` and a random `BRAGI_DESKTOP_TOKEN`; the server then answers only requests that carry the matching cookie, which only the app's window has. If the server stops, the window says so and offers a restart.
+`apps/desktop` wraps the editor server in an Electron window for **macOS 14+ (Apple Silicon)**, so it can be installed from a dmg and started without a terminal. The server runs in its own process (`utilityProcess`) on `127.0.0.1:43170`, or on a free port when that one is taken. The shell passes it `BRAGI_CONFIG=<userData>/bragi.config.json` and a random `BRAGI_DESKTOP_TOKEN`; the server then answers only requests that carry the matching cookie, which only the app's window has. If the server stops, the window says so and offers a restart.
 
 The app remembers the last five places you wrote in (`recentWorkspaces` in `bragi.config.json`). With two or more, the drafts list and Settings switch between them in one press; taking one off the list leaves its folder untouched. In a GitHub clone both also show the branch and how many commits have not been pushed, as the clone last saw its upstream. Bragi never fetches.
 
@@ -533,10 +553,10 @@ npm run dist                   # an arm64 dmg in apps/desktop/dist, signed ad ho
 This needs a "Developer ID Application" certificate (in the keychain, or `CSC_LINK` and `CSC_KEY_PASSWORD`) and credentials for Apple's notary service. In `apps/desktop`:
 
 ```sh
-npm run dist:signed                                   # Developer ID, hardened runtime, secure timestamp; fails without the certificate
+BRAGI_DMG_VERSION=0.1.0-beta.3 npm run dist:signed    # Developer ID, hardened runtime, secure timestamp; omit BRAGI_DMG_VERSION to use package.json version
 export BRAGI_NOTARY_PROFILE=<profile>                 # saved once with: xcrun notarytool store-credentials <profile>
-npm run notarize -- dist/Bragi-0.1.0-arm64.dmg        # submit, wait for Accepted, staple, validate
-npm run verify:signed -- dist/Bragi-0.1.0-arm64.dmg   # signatures, ticket, Gatekeeper, and get_context from the mounted app
+npm run notarize -- dist/Bragi-0.1.0-beta.3-arm64.dmg        # submit, wait for Accepted, staple, validate
+npm run verify:signed -- dist/Bragi-0.1.0-beta.3-arm64.dmg   # signatures, ticket, Gatekeeper, and get_context from the mounted app
 ```
 
 Instead of a profile, `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` name an App Store Connect API key. `CSC_NAME` picks among several certificates (the name without the "Developer ID Application:" prefix). The ticket is stapled to the dmg only: Gatekeeper looks up the ticket of an app copied out of it online the first time.

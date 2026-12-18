@@ -39,16 +39,23 @@ export const artifactHook = ({ run = runProgram, remove = file => rm(file, { for
 };
 
 export async function buildConfig(base, { env = process.env, platform = process.platform, listIdentities = keychainIdentities } = {}) {
+  const dmgVersion = env.BRAGI_DMG_VERSION?.trim() ?? '';
+  if (dmgVersion && !/^[0-9A-Za-z.-]+$/.test(dmgVersion)) {
+    throw new Error(`BRAGI_DMG_VERSION must contain only letters, digits, dots, and hyphens, not "${dmgVersion}".`);
+  }
+  const withArtifact = dmgVersion
+    ? { ...base, dmg: { ...base.dmg, artifactName: `${base.productName ?? 'Bragi'}-${dmgVersion}-\${arch}.\${ext}` } }
+    : base;
   const mode = env.BRAGI_MAC_SIGN ?? '';
-  if (mode === '' || mode === '0') return base;
+  if (mode === '' || mode === '0') return withArtifact;
   if (mode !== '1') throw new Error(`BRAGI_MAC_SIGN must be 1 (signed) or unset (ad hoc), not "${mode}".`);
   await requireCertificate(env, platform, listIdentities);
-  const { identity: _adHoc, ...mac } = base.mac;
+  const { identity: _adHoc, ...mac } = withArtifact.mac;
   return {
-    ...base,
+    ...withArtifact,
     forceCodeSigning: true,
     // The block map would describe the dmg as it was before the hook signs it, and there is no auto-update to use it.
-    dmg: { ...base.dmg, sign: false, writeUpdateInfo: false },
+    dmg: { ...withArtifact.dmg, sign: false, writeUpdateInfo: false },
     artifactBuildCompleted: artifactHook(),
     mac: {
       ...mac,

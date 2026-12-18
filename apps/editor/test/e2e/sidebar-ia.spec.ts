@@ -134,10 +134,13 @@ test('every sidebar item has its own address, back and forward follow it, and th
   await page.goto(`${origin}/#/`);
   await page.getByTestId('dash-all-switch').click();
   await expect(page).toHaveURL(`${origin}/#/all`);
-  const sections = await page.getByRole('main').locator('[data-section]').evaluateAll(list => list.map(s => s.getAttribute('data-section')));
-  expect(sections[0]).toBe('draft');
-  expect(sections.at(-1)).toBe('done');
-  expect(sections).not.toContain('archived');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^すべての原稿/);
+  await expect(async () => {
+    const sections = await page.getByRole('main').locator('[data-section]').evaluateAll(list => list.map(s => s.getAttribute('data-section')));
+    expect(sections[0]).toBe('draft');
+    expect(sections.at(-1)).toBe('done');
+    expect(sections).not.toContain('archived');
+  }).toPass();
   // Legacy redirects.
   await page.goto(`${origin}/#/agents`);
   await expect(page).toHaveURL(`${origin}/#/`);

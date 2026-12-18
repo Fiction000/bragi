@@ -52,7 +52,7 @@ test('the completion screen lists the judgments; 採る with 全体 writes a glo
   await first.getByRole('button', { name: /元になった直し 1 か所/ }).click();
   await expect(first.locator('del')).toHaveText('## TL;DR');
   await expect(first.locator('ins')).toHaveText('## この記事でわかること');
-  await first.getByRole('radio', { name: 'すべて' }).click();
+  await first.getByRole('radio', { name: '共通' }).click();
   await first.getByRole('button', { name: 'ルールに追加' }).click();
   await expect(first.getByText(/ルールに追加しました/)).toBeVisible();
   await page.locator('article.judgment').nth(1).getByRole('button', { name: '使わない' }).click();

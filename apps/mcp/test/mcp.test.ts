@@ -55,13 +55,13 @@ test('mcp over stdio: the five reads plus propose_decision (the only write); res
       assert.deepEqual([draft.slug, draft.medium, draft.openDecisions], ['deciding-sample', '解説記事', 3]);
 
       const ctx = text(await client.callTool({ name: 'get_context', arguments: { slug: 'deciding-sample' } }));
-      assert.match(ctx, /有効なルール 2件（全体 0・掲載先 1・この原稿 1）/);
+      assert.match(ctx, /有効なルール 2件（共通 0・掲載先 1・この原稿 1）/);
       assert.ok(ctx.includes('D-2026-11-16-m-q02') && ctx.includes('D-2026-11-16-d-q01'));
       assert.ok(!ctx.includes('x-q01') && !ctx.includes('D-2026-11-16-old'));
 
       const cand = text(await client.callTool({ name: 'get_candidates', arguments: { slug: 'deciding-sample' } }));
-      assert.match(cand, /質問 3件：ルールに未追加で回答あり 0・未登録で回答なし 3・ルールに追加済み 0/);
-      assert.ok(['Q01', 'Q02', 'Q03'].every((q) => cand.includes(`## ${q}（未登録・回答なし）`)));
+      assert.match(cand, /質問 3件：ルールに未追加で回答あり 0・未追加で回答なし 3・ルールに追加済み 0/);
+      assert.ok(['Q01', 'Q02', 'Q03'].every((q) => cand.includes(`## ${q}（未追加・回答なし）`)));
       const rec = text(await client.callTool({ name: 'get_recurrence', arguments: {} }));
       assert.match(rec, /^# 再発の数/);
       assert.match(rec, /有効な判断 3件と照合/);
@@ -149,8 +149,8 @@ test('get_context over stdio: golden examples for the article follow the decisio
       const withExamples = await ctx();
       assert.ok(withExamples.startsWith(plain.trimEnd()), 'the decisions part is unchanged');
       assert.match(withExamples, /## 具体的な修正例（Golden Examples: Before → After）/);
-      assert.match(withExamples, /実例 2件（この原稿 1・掲載先 1・全体 0）/);
-      assert.match(withExamples, /記事: 合成の記事\n\nBefore:\n> 前置きを削る。\n\nAfter:\n> （削除）\n\nWhy: 要らない。/);
+      assert.match(withExamples, /実例 2件（この原稿 1・掲載先 1・共通 0）/);
+      assert.match(withExamples, /原稿: 合成の記事\n\nBefore:\n> 前置きを削る。\n\nAfter:\n> （削除）\n\nWhy: 要らない。/);
       assert.doesNotMatch(withExamples, /別記事|取り消した/);
 
       await writeFile(path.join(E, 'E-2026-12-07-broken.md'), 'not an example');

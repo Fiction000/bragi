@@ -153,6 +153,16 @@ test('PR 2 naming invariants: retired keys removed, forbidden legacy terms absen
 
   const curly = Object.entries(en).filter(([, v]) => forms(v).some(s => s.includes('\u2019'))).map(([k]) => k);
   assert.deepEqual(curly, [], `curly apostrophes found in en.ts: ${curly.join(', ')}`);
+
+  assert.equal(ja['scope.global'], '共通');
+  assert.equal(en['scope.global'], 'Everywhere');
+  assert.equal(ja['example.showRetired'], '無効な修正例も表示');
+  assert.equal(en['example.showRetired'], 'Show examples that are off');
+  assert.equal(ja['conflict.manualNote'], '両方の変更を表示しています。編集してから解決してください。');
+  assert.equal(ja['dash.viaReport'], 'レビュー報告から推測した PR');
+  assert.equal(en['queue.prev'], 'Previous suggested rule');
+  assert.equal(en['queue.next'], 'Next suggested rule');
+  assert.equal(en['judge.none'], "Bragi hasn't looked for rules in this document yet.");
 });
 
 test('user-facing locales contain no internal Orca references and include Mode A empty-state guidance', () => {

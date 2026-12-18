@@ -1600,7 +1600,7 @@
   .decision-table tr {
     display: block;
     position: relative;
-    padding: var(--space-3) 0;
+    padding: var(--space-3) 16px;
     border-bottom: 1px solid var(--border);
   }
 
@@ -1636,7 +1636,7 @@
   .decision-table .cell-action {
     position: absolute;
     top: calc(var(--space-3) - 7px);
-    right: 0;
+    right: 16px;
     text-align: right;
   }
 
@@ -2662,6 +2662,7 @@
 
   .shell-main .dash .dash-view-title,
   .shell-main .dash.ledger > header h1,
+  .shell-main .dash.ledger > header .ledger-head-count,
   .shell-main .dash.settings h1,
   .shell-main .dash h1.cand-title {
     position: absolute;

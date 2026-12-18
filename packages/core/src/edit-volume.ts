@@ -37,7 +37,7 @@ export type TargetStatus = 'measured' | 'unfinished' | 'source-missing' | 'sourc
 export type TargetResult = { run: string; id: string; title: string; status: TargetStatus; reason: string | null; finishedAt: string | null; volume: Volume | null };
 export type EditVolumeReport = { root: string; results: TargetResult[]; warnings: string[]; note: string };
 
-export const EDIT_VOLUME_NOTE = '記録のみ。因果は言わない（スタイルルールが効いたかどうかの評価・比較はしません）。';
+export const EDIT_VOLUME_NOTE = '編集量の記録です。スタイルルールの影響は評価・比較しません。';
 
 // ---- text -----------------------------------------------------------------------------------------------
 

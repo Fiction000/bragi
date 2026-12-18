@@ -175,7 +175,7 @@ test.describe('the ledger', () => {
     await dialog.getByRole('button', { name: '無効にする' }).click();
     await expect(page.getByText('修正例を無効にしました')).toBeVisible();
     await expect(page.locator('.example-card')).toHaveCount(2);
-    await page.getByRole('checkbox', { name: '無効なルールも表示' }).check();
+    await page.getByRole('checkbox', { name: '無効な修正例も表示' }).check();
     await expect(page.locator('.example-card[data-status="retired"]')).toContainText('に無効');
   });
 

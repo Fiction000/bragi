@@ -61,11 +61,11 @@ export function renderCandidates(slug: string, reports: ParsedReport[], candidat
   const lines = [
     `# ルールの提案：${slug}`,
     '',
-    `報告 ${reports.length}本（${reports.map((r) => `${r.report} [${r.status ?? 'status なし'}]`).join('、') || 'なし'}）。質問 ${candidates.length}件：ルールに未追加で回答あり ${count('answered')}・未登録で回答なし ${count('open')}・ルールに追加済み ${count('in-ledger')}。`,
+    `報告 ${reports.length}本（${reports.map((r) => `${r.report} [${r.status ?? 'status なし'}]`).join('、') || 'なし'}）。質問 ${candidates.length}件：ルールに未追加で回答あり ${count('answered')}・未追加で回答なし ${count('open')}・ルールに追加済み ${count('in-ledger')}。`,
     `スタイルルールには追加していません。追加できるのは${author}だけ（UI か、回答の取り込み）。`,
   ];
   for (const c of [...candidates].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.report.localeCompare(b.report) || a.line - b.line)) {
-    lines.push('', `## ${c.id}（${c.state === 'in-ledger' ? `ルールに追加済み ${c.decision!.id}${c.decision!.status === 'retired' ? '・無効' : ''}` : c.state === 'answered' ? '回答あり・未登録' : '未登録・回答なし'}）${c.title}`);
+    lines.push('', `## ${c.id}（${c.state === 'in-ledger' ? `ルールに追加済み ${c.decision!.id}${c.decision!.status === 'retired' ? '・無効' : ''}` : c.state === 'answered' ? '回答あり・未追加' : '未追加・回答なし'}）${c.title}`);
     lines.push(`- 出典: ${c.report} L${c.line}${c.label ? `　区分: ${c.label}` : ''}`);
     if (c.refs.length) lines.push(`- 箇所の指摘: ${c.refs.join('・')}`);
     if (c.findingIds.length) lines.push(`- 区分欄でこの質問を指す指摘: ${c.findingIds.join('・')}`);

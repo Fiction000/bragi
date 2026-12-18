@@ -135,8 +135,8 @@ test('formatScope and formatCandidateScope share one localized format with no ra
     assert.equal(formatCandidateScope({ scope: 'medium', medium: 'blog' }), '掲載先：ブログ');
     assert.equal(formatScope({ scope: 'draft', medium: null, draft: 'slug-1' }, { 'slug-1': '記事題名' }), 'この原稿：記事題名');
     assert.equal(formatCandidateScope({ scope: 'draft', medium: null }), 'この原稿');
-    assert.equal(formatScope({ scope: 'global', medium: null, draft: null }), 'すべて');
-    assert.equal(formatCandidateScope({ scope: 'global', medium: null }), 'すべて');
+    assert.equal(formatScope({ scope: 'global', medium: null, draft: null }), '共通');
+    assert.equal(formatCandidateScope({ scope: 'global', medium: null }), '共通');
   });
   withLang('en', () => {
     assert.equal(formatScope({ scope: 'medium', medium: 'article', draft: null }), 'Platform: Article');

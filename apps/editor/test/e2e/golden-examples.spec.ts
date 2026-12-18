@@ -59,7 +59,7 @@ test('finish screen: 事例として残す keeps one edit with the scope and rea
   // The scope defaults to the article's medium; the bar opens under the row without moving the next step below the fold.
   await expect(save.getByRole('radio', { name: 'エッセイ' })).toHaveAttribute('aria-checked', 'true');
   await expect(save.getByRole('radio', { name: 'この原稿' })).toBeVisible();
-  await expect(save.getByRole('radio', { name: 'すべて' })).toBeVisible();
+  await expect(save.getByRole('radio', { name: '共通' })).toBeVisible();
   await expect(page.locator('.completion .btn-primary')).toBeInViewport();
   const cta = (await page.locator('.completion .btn-primary').boundingBox())!;
   expect(cta.y + cta.height).toBeLessThanOrEqual(900);
@@ -265,7 +265,7 @@ test.describe('async and state edges', () => {
   test('判断 tab: a restored card turns active at once, so a second 元に戻す cannot send a duplicate restore', async ({ page }) => {
     const { example } = await seed({});
     await page.goto(`${origin}/#/ledger/examples`);
-    await page.getByLabel('無効なルールも表示').check();
+    await page.getByLabel('無効な修正例も表示').check();
     const card = page.locator(`article.example-card[data-id="${example.meta.id}"]`);
     await card.getByRole('button', { name: /^この修正例を無効にする：/ }).click();
     await page.getByRole('dialog', { name: 'この修正例を無効にしますか？' }).getByRole('button', { name: '無効にする', exact: true }).click();
@@ -384,7 +384,7 @@ test.describe('gate round 2', () => {
     const sent: Record<string, unknown>[] = [];
     await page.route('**/api/examples', async route => { if (route.request().method() === 'POST') sent.push(route.request().postDataJSON()); await route.continue(); });
     await save.getByRole('button', { name: '修正例に追加' }).click();
-    await save.getByRole('radio', { name: 'すべて' }).click();
+    await save.getByRole('radio', { name: '共通' }).click();
     await save.getByRole('button', { name: '追加', exact: true }).click();
     await expect(save.getByRole('status')).toHaveText(/修正例に追加しました/);
     expect(sent).toHaveLength(1);
@@ -479,7 +479,7 @@ test.describe('gate round 2', () => {
     await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
     const save = page.getByTestId('diff-passage').first().getByTestId('example-save');
     await save.getByRole('button', { name: '修正例に追加' }).click();
-    await save.getByRole('radio', { name: 'すべて' }).click();
+    await save.getByRole('radio', { name: '共通' }).click();
     await save.getByRole('button', { name: '追加', exact: true }).click();
     await expect(save.getByRole('status')).toHaveText(/修正例に追加しました/);
     await page.getByRole('button', { name: '編集を再開' }).click();

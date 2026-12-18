@@ -269,7 +269,7 @@ test.describe('the list, the ledger and Settings', () => {
     await expect(detail).toBeVisible();
     const scope = detail.getByRole('radiogroup', { name: '適用範囲' });
     await expect(scope.getByRole('radio', { checked: true })).toHaveText('この原稿');
-    await scope.getByRole('radio', { name: 'すべて' }).click();
+    await scope.getByRole('radio', { name: '共通' }).click();
     await page.keyboard.press('Escape');
     await page.locator('li.cand-row').first().focus();
     await page.keyboard.press('a');

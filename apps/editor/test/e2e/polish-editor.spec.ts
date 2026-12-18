@@ -310,9 +310,9 @@ test.describe('finish screen', () => {
         await expect(judgment.locator('.judgment-scope > div')).toHaveClass(/has-indicator/);
         await thumbOn(page, 'エッセイ');
         if (viewport.width === 1440) await shot(page, `finish-${scheme}-1440`);
-        await judgment.getByRole('radio', { name: 'すべて' }).click();
-        await expect(judgment.getByRole('radio', { name: 'すべて' })).toHaveAttribute('aria-checked', 'true');
-        await thumbOn(page, 'すべて');
+        await judgment.getByRole('radio', { name: '共通' }).click();
+        await expect(judgment.getByRole('radio', { name: '共通' })).toHaveAttribute('aria-checked', 'true');
+        await thumbOn(page, '共通');
 
         const toggle = judgment.getByRole('button', { name: /元になった直し/ });
         await toggle.click();

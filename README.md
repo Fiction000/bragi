@@ -1,7 +1,7 @@
 <div align="center">
 
 <p>
-  <img src="docs/images/readme-hero.png" alt="Bragi — Your edits, remembered by AI. Write with AI. Keep your voice. Local-first Agent-Human CMS with a Decision Ledger." width="100%">
+  <img src="docs/images/readme-hero.png" alt="Bragi — Your edits, remembered by AI. Write with AI. Keep your voice. Local-first Agent-Human CMS with Style rules." width="100%">
 </p>
 
 **Your edits, remembered by AI.** Write with AI. Keep your voice. — Local-first Agent-Human CMS that turns your edits into **Style rules** and **Examples** and teaches AI agents how you write across every platform.
@@ -55,7 +55,7 @@
 ## How it works in 3 steps
 
 <p align="center">
-  <img src="docs/images/readme-loop.png" alt="The Bragi Feedback Loop: Edit in Bragi -> Distill Diff -> Adopt into Decision Ledger -> Next Draft via MCP" width="100%">
+  <img src="docs/images/readme-loop.png" alt="The Bragi Feedback Loop: Edit in Bragi -> Distill Diff -> Add rule -> Style rules -> Next Draft via MCP" width="100%">
 </p>
 
 | 1. Download &amp; open a sample | 2. Connect your AI agent in 1 click | 3. Edit, Finish, Add rule → AI remembers |
@@ -76,9 +76,9 @@
 
 ## Why Bragi?
 
-| Decision Ledger (1 file per rule) | Human-only write boundary via MCP | Local-first privacy |
+| Style rules (1 file per rule) | Human-only write boundary via MCP | Local-first privacy |
 | :--- | :--- | :--- |
-| Every editorial judgment ("never state a feeling the source table does not give") is stored as one plain Markdown file (`D-YYYY-MM-DD-<slug>.md`) scoped to `global`, `medium`, or `draft`. Diffable in Git, readable in Obsidian, and retirable without deleting history. | An agent may read your ledger and propose a candidate, which lands in a separate folder the ledger reader never touches. The MCP server has **no tool to adopt, reject, or write the ledger** — no prompt can make it mutate your rules. | Everything is plain files in folders you own. No database, no hosted service, no telemetry. The editor binds strictly to `127.0.0.1` (with optional Cloudflare Access for self-hosted remote access). |
+| Every editorial rule ("never state a feeling the source table does not give") is stored as one plain Markdown file (`D-YYYY-MM-DD-<slug>.md`) scoped to `global`, `medium`, or `draft`. Diffable in Git, readable in Obsidian, and turned off without deleting history. | An agent may read your style rules and suggest a rule, which lands in a separate folder the style rules reader never touches. The MCP server has **no tool to add, dismiss, or write style rules** — no prompt can make it mutate your rules. | Everything is plain files in folders you own. No database, no hosted service, no telemetry. The editor binds strictly to `127.0.0.1` (with optional Cloudflare Access for self-hosted remote access). |
 
 ---
 

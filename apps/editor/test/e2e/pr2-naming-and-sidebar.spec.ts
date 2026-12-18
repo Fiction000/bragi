@@ -406,11 +406,25 @@ test('PR 2 visual matrix: 7 screens across 1440px & 390px, JA & EN, Light & Dark
         // 3. Style rules (#/ledger)
         await page.goto(`${fx.origin}/?lang=${cfg.lang}#/ledger`);
         await expect(page.locator('tbody tr')).toHaveCount(2);
+        const scopeRadios = await page.locator('.ledger-tools [role="radiogroup"] [role="radio"]').allInnerTexts();
+        expect(new Set(scopeRadios).size, `03-style-rules-${cfg.tag}: duplicate scope radio labels`).toBe(scopeRadios.length);
+        expect(scopeRadios).toContain(cfg.lang === 'ja' ? '共通' : 'Everywhere');
+        if (cfg.width < 761) {
+          const rowPad = await page.locator('.decision-table tr').first().evaluate(el => {
+            const st = getComputedStyle(el);
+            return { left: parseFloat(st.paddingLeft), right: parseFloat(st.paddingRight) };
+          });
+          expect(rowPad.left, `03-style-rules-${cfg.tag}: mobile row left padding`).toBeGreaterThanOrEqual(16);
+          expect(rowPad.right, `03-style-rules-${cfg.tag}: mobile row right padding`).toBeGreaterThanOrEqual(16);
+          const countBox = await page.locator('.ledger-head-count').boundingBox();
+          expect(countBox?.width ?? 0, `03-style-rules-${cfg.tag}: mobile orphaned header count hidden`).toBeLessThanOrEqual(1);
+        }
         await snap('03-style-rules');
 
         // 4. Examples (#/ledger/examples)
         await page.goto(`${fx.origin}/?lang=${cfg.lang}#/ledger/examples`);
         await expect(page.locator('article.example-card')).toHaveCount(2);
+        await expect(page.getByRole('checkbox', { name: cfg.lang === 'ja' ? '無効な修正例も表示' : 'Show examples that are off' })).toBeVisible();
         await snap('04-examples');
 
         // 5. Suggested rules (#/proposals)

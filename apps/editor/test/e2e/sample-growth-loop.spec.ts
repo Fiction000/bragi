@@ -93,19 +93,19 @@ test('sample 1 to sample 2: finish, see the changes, adopt the judgment, and it 
   await page.setViewportSize({ width: 1440, height: 900 });
   await startSample(page);
   const dir = path.join(home, 'Documents', 'Bragi');
-  expect((await readdir(dir)).sort()).toEqual(['.bragi', 'Bragi へようこそ.md', '次の下書き 提案の採り方.md'].sort());
+  expect((await readdir(dir)).sort()).toEqual(['.bragi', 'Bragi へようこそ.md', '次の下書き 提案の使い方.md'].sort());
   await expect(page.locator('.q-row')).toHaveCount(2);
   await openSample(page);
   await expect(page.locator('.doc-title')).toContainText('Bragi へようこそ');
 
   await reviewFirstSection(page);
   expect((await prompts()).at(-1)).not.toContain('Decisions the writer adopted');
-  await page.getByRole('button', { name: '採る' }).first().click();
+  await page.getByRole('button', { name: '採用' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
 
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
   await expect(page.locator('.completion')).not.toContainText(home);
   await expect(page.locator('.completion')).not.toContainText('·');
   // What changed: the removed preamble is struck, and what is left of the sentence is plain text around it.
@@ -115,17 +115,17 @@ test('sample 1 to sample 2: finish, see the changes, adopt the judgment, and it 
   await expect(page.getByRole('button', { name: /すべての直しを見る/ })).toHaveCount(0);
 
   // Before anything is adopted the way on is offered, and it is the one primary button on the screen.
-  const primary = page.getByRole('link', { name: '次の記事でこの判断を試す →' });
+  const primary = page.getByRole('link', { name: '次の原稿を編集 →' });
   await expect(primary).toBeVisible();
   await expect(page.locator('.completion .btn-primary')).toHaveCount(1);
   await expect(page.locator('.completion-next p')).toHaveText('「次の下書き：提案の採り方」を開きます。');
 
   const judgment = page.locator('article.judgment').first();
   await expect(judgment).toContainText(RULE, { timeout: 15_000 });
-  await judgment.getByRole('button', { name: '採る' }).click();
-  await expect(judgment.getByText(/台帳に入れました/)).toBeVisible();
+  await judgment.getByRole('button', { name: 'ルールに追加' }).click();
+  await expect(judgment.getByText(/ルールに追加しました/)).toBeVisible();
   await expect(judgment).toHaveClass(/is-adopted/);
-  await expect(judgment.getByRole('button', { name: '取り消す' })).toBeVisible();
+  await expect(judgment.getByRole('button', { name: '元に戻す' })).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: path.join(process.env.BRAGI_EVIDENCE_DIR ?? info.outputDir, 'finish-1440-after-adopt.png'), fullPage: true });
 
@@ -143,21 +143,21 @@ test('taking an adopted judgment back removes it from the ledger and the next re
   await startSample(page);
   await openSample(page);
   await reviewFirstSection(page);
-  await page.getByRole('button', { name: '採る' }).first().click();
+  await page.getByRole('button', { name: '採用' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
   const judgment = page.locator('article.judgment').first();
   await expect(judgment).toContainText(RULE, { timeout: 15_000 });
-  await judgment.getByRole('button', { name: '採る' }).click();
-  await judgment.getByRole('button', { name: '取り消す' }).click();
-  await expect(judgment.getByText('台帳から外しました')).toBeVisible();
+  await judgment.getByRole('button', { name: 'ルールに追加' }).click();
+  await judgment.getByRole('button', { name: '元に戻す' }).click();
+  await expect(judgment.getByText('ルールから外しました')).toBeVisible();
   await expect(judgment).not.toHaveClass(/is-adopted/);
   // A reload keeps it taken back: the ledger is the record.
   await page.reload();
-  await expect(page.locator('article.judgment').first().getByText('台帳から外しました')).toBeVisible();
+  await expect(page.locator('article.judgment').first().getByText('ルールから外しました')).toBeVisible();
 
-  await page.getByRole('link', { name: '次の記事でこの判断を試す →' }).click();
+  await page.getByRole('link', { name: '次の原稿を編集 →' }).click();
   await reviewFirstSection(page);
   await expect(page.getByTestId('review-judgments')).toHaveCount(0);
   expect((await prompts()).at(-1)).not.toContain(RULE);
@@ -167,20 +167,20 @@ test('with nobody else to write the way on is the draft list, and a finish with 
   test.setTimeout(60_000);
   await startSample(page);
   const dir = path.join(home, 'Documents', 'Bragi');
-  await rm(path.join(dir, '次の下書き 提案の採り方.md'));
+  await rm(path.join(dir, '次の下書き 提案の使い方.md'));
   await page.goto(origin);
   await expect(page.locator('.q-row')).toHaveCount(1);
   await openSample(page);
-  await page.getByRole('button', { name: '直し終えた' }).first().click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
-  await expect(page.getByText('文章は変えずに、直し終えました。')).toBeVisible();
+  await page.getByRole('button', { name: '編集を完了' }).first().click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
+  await expect(page.getByText('文章を変えずに編集を完了しました。')).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(0);
-  await expect(page.getByRole('link', { name: '次の記事でこの判断を試す →' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '次の原稿を編集 →' })).toHaveCount(0);
   const back = page.locator('.completion .btn-primary');
   await expect(back).toHaveCount(1);
   await expect(back).toHaveText('下書き一覧へ戻る');
-  await expect(page.getByRole('button', { name: '編集を再開する' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '編集を再開' })).toBeVisible();
   await back.click();
   await expect(page.locator('.q-row')).toHaveCount(1);
 });
@@ -197,17 +197,17 @@ test('more than three edited passages: three shown, the toggle shows all and fol
     if (!r.ok) throw new Error(String(r.status));
   }, base);
   await page.reload();
-  await page.getByRole('button', { name: '直し終えた' }).first().click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await page.getByRole('button', { name: '編集を完了' }).first().click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(3);
-  const toggle = page.getByRole('button', { name: /すべての直しを見る（\d+ か所）/ });
+  const toggle = page.getByRole('button', { name: /すべての変更を見る（\d+ か所）/ });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   const total = Number((await toggle.textContent())!.match(/(\d+) か所/)![1]);
   expect(total).toBeGreaterThan(3);
   await toggle.click();
   await expect(page.getByTestId('diff-passage')).toHaveCount(total);
-  await page.getByRole('button', { name: '最初の 3 か所だけにする' }).click();
+  await page.getByRole('button', { name: '最初の 3 か所だけ表示' }).click();
   await expect(page.getByTestId('diff-passage')).toHaveCount(3);
 });
 
@@ -226,12 +226,12 @@ for (const width of [1440, 390]) {
     }, base);
     await page.reload();
     await page.evaluate(() => (document.querySelector('.top') as HTMLElement | null)?.scrollIntoView());
-    await page.getByRole('button', { name: '直し終えた' }).first().evaluate((el: HTMLButtonElement) => el.click());
-    await page.getByRole('button', { name: '確定して直し終える' }).click();
-    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+    await page.getByRole('button', { name: '編集を完了' }).first().evaluate((el: HTMLButtonElement) => el.click());
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+    await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
     const judgment = page.locator('article.judgment').first();
     await expect(judgment).toContainText(RULE, { timeout: 15_000 });
-    await judgment.getByRole('button', { name: '採る' }).click();
+    await judgment.getByRole('button', { name: 'ルールに追加' }).click();
     await expect(judgment).toHaveClass(/is-adopted/);
     await page.evaluate(() => window.scrollTo(0, 0));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -247,10 +247,10 @@ test('English: the same loop reads in English and lands on the second sample', a
   await expect(page.locator('.q-row')).toHaveCount(2);
   await page.getByRole('link', { name: en['dash.hint.title'] }).click();
   await page.getByRole('button', { name: 'Finish editing' }).first().click();
-  await page.getByRole('button', { name: 'Confirm and finish' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Finish editing' }).click();
   await expect(page.getByRole('heading', { name: 'Editing finished' })).toBeVisible();
   await expect(page.getByText('You finished without changing the text.')).toBeVisible();
-  await page.getByRole('link', { name: 'Try this decision on the next article →' }).click();
+  await page.getByRole('link', { name: 'Edit the next draft →' }).click();
   await expect(page.locator('.doc-title')).toContainText('Your next draft: taking suggestions');
 });
 
@@ -263,9 +263,9 @@ async function finishWithAdopted(page, { retire, ledger }: { retire: (route: any
   await page.route('**/api/ledger', ledger);
   await startSample(page);
   await openSample(page);
-  await page.getByRole('button', { name: '直し終えた' }).first().click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await page.getByRole('button', { name: '編集を完了' }).first().click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
   await expect(page.locator('article.judgment.is-adopted')).toHaveCount(2);
 }
 const ledgerBody = (retired: string[]) => ({ decisions: ['D-1', 'D-2'].map(id => ({ meta: { id, status: retired.includes(id) ? 'retired' : 'active' } })) });
@@ -280,18 +280,18 @@ test('undoing two adopted cards in a row: a late, older ledger answer cannot bri
   });
   hold = true;
   const one = page.locator('article.judgment', { hasText: '規則その一' }), two = page.locator('article.judgment', { hasText: '規則その二' });
-  await one.getByRole('button', { name: '取り消す' }).click();
-  await expect(one.getByText('台帳から外しました')).toBeVisible();
-  await two.getByRole('button', { name: '取り消す' }).click();
-  await expect(two.getByText('台帳から外しました')).toBeVisible();
+  await one.getByRole('button', { name: '元に戻す' }).click();
+  await expect(one.getByText('ルールから外しました')).toBeVisible();
+  await two.getByRole('button', { name: '元に戻す' }).click();
+  await expect(two.getByText('ルールから外しました')).toBeVisible();
   await expect.poll(() => held.length).toBe(2);
   // The newer read (both retired) answers first, then the older one (only the first retired).
   await held[1].fulfill({ json: ledgerBody(['D-1', 'D-2']) });
   await held[0].fulfill({ json: ledgerBody(['D-1']) });
   await page.waitForTimeout(300);
   await expect(page.locator('article.judgment.is-adopted')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '取り消す' })).toHaveCount(0);
-  await expect(page.getByText('台帳から外しました')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: '元に戻す' })).toHaveCount(0);
+  await expect(page.getByText('ルールから外しました')).toHaveCount(2);
 });
 
 test('the ledger read failing after a successful undo still shows the card as taken out', async ({ page }) => {
@@ -303,11 +303,11 @@ test('the ledger read failing after a successful undo still shows the card as ta
   });
   fail = true;
   const one = page.locator('article.judgment', { hasText: '規則その一' });
-  await one.getByRole('button', { name: '取り消す' }).click();
-  await expect(one.getByText('台帳から外しました')).toBeVisible();
+  await one.getByRole('button', { name: '元に戻す' }).click();
+  await expect(one.getByText('ルールから外しました')).toBeVisible();
   await expect(one).not.toHaveClass(/is-adopted/);
   await page.waitForTimeout(300);
-  await expect(one.getByText('台帳から外しました')).toBeVisible();
+  await expect(one.getByText('ルールから外しました')).toBeVisible();
   await expect(page.locator('article.judgment.is-adopted')).toHaveCount(1);
 });
 
@@ -318,8 +318,8 @@ test('an undo the ledger refuses says so and leaves the card adopted', async ({ 
     ledger: route => route.fulfill({ json: ledgerBody([]) }),
   });
   const one = page.locator('article.judgment', { hasText: '規則その一' });
-  await one.getByRole('button', { name: '取り消す' }).click();
-  await expect(one.getByRole('alert')).toHaveText('取り消せませんでした');
+  await one.getByRole('button', { name: '元に戻す' }).click();
+  await expect(one.getByRole('alert')).toHaveText('元に戻せませんでした');
   await expect(one).toHaveClass(/is-adopted/);
-  await expect(one.getByRole('button', { name: '取り消す' })).toBeEnabled();
+  await expect(one.getByRole('button', { name: '元に戻す' })).toBeEnabled();
 });

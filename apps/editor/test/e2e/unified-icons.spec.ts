@@ -165,8 +165,7 @@ test('sidebar, list sections, editor topbar, and decision ledger render unified 
   await page.goto(origin);
   await expect(page.locator('.q-group')).toHaveCount(6);
 
-  // 1. Sidebar icons: every nav item has a 1.25px Plan A icon, active item uses --accent-text
-  await page.getByTestId('side-library-toggle').click();
+  // 1. Sidebar icons: every nav item has a 1.25px Plan A icon, active item uses --ink-strong
   const sideIcons = await page.locator('.shell-frame > nav.side a.side-item').evaluateAll(links =>
     links.map(a => ({
       view: a.getAttribute('data-view') ?? a.getAttribute('href'),
@@ -177,11 +176,10 @@ test('sidebar, list sections, editor topbar, and decision ledger render unified 
   );
   expect(sideIcons.map(s => [s.view, s.icon])).toEqual([
     ['mine', 'my-turn'],
-    ['proposals', 'proposals'],
     ['done', 'published'],
-    ['all', 'all-drafts'],
     ['ledger', 'ledger'],
-    ['/#/copy-demo', 'ui-copy'],
+    ['examples', 'editor-source'],
+    ['proposals', 'proposals'],
     ['archived', 'archived'],
     ['settings', 'settings'],
   ]);

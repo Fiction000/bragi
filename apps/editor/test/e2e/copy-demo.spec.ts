@@ -32,14 +32,7 @@ for (const width of [390, 768, 1440]) {
       const english = width === 768;
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-      await page.goto(`http://127.0.0.1:${server.address().port}/?lang=${english ? 'en' : 'ja'}`);
-      if (width === 1440) {
-        const libToggle = page.getByTestId('side-library-toggle');
-        await expect(libToggle).toBeVisible();
-        if (await libToggle.getAttribute('aria-expanded') === 'false') await libToggle.click();
-      }
-      const open = page.getByRole('link', { name: english ? /Try editing app copy/ : /画面の文言を試しに直す/ });
-      await open.click();
+      await page.goto(`http://127.0.0.1:${server.address().port}/?lang=${english ? 'en' : 'ja'}#/copy-demo`);
       const image = page.locator('.cs-shot-img');
       async function expectShot(variant: string) {
         await expect(image).toHaveAttribute('src', '/copy-demo/journal@' + variant + '.png');
@@ -83,7 +76,7 @@ for (const width of [390, 768, 1440]) {
       await page.locator('.cs-unanchored-ja').fill('記録しました');
       await expect(page.locator('.cs-unanchored-ja')).toHaveText('記録しました');
       await page.locator('.cs-demo .cp-mast-back').click();
-      await open.click();
+      await page.goto(`http://127.0.0.1:${server.address().port}/?lang=${english ? 'en' : 'ja'}#/copy-demo`);
       await expectShot('ja-light');
       await expect(field).toHaveText('読書の記録を開始する');
       await expect(page.locator('.cs-unanchored-ja')).toHaveText('読書時間を記録しました。');

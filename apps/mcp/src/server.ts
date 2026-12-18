@@ -86,7 +86,7 @@ export function registerLegacyTools(server: McpServer, options: ServiceOptions):
       const checkInput = check === undefined ? undefined : check.type === 'regex' ? { type: 'regex' as const, pattern: check.pattern ?? '', message: check.message } : { type: 'none' as const };
       const { created, proposal } = await proposeDecisionFor(options, { ...input, check: checkInput });
       const m = proposal.meta;
-      return text(`${created ? '候補を作りました' : '同じ内容の候補が既にあります（新しいファイルは作っていません）'}：${m.id}（${m.status}、${m.scope}${m.draft ? ` ${m.draft}` : ''}${m.medium ? ` ${m.medium}` : ''}、提案 ${m.proposed_by} ${m.proposed_at}）\n台帳には入っていません。採るのは${loadSettings().author}だけ（エディターの「判断の候補」画面）。\n`);
+      return text(`${created ? 'ルール案を作りました' : '同じ内容のルール案が既にあります（新しいファイルは作っていません）'}：${m.id}（${m.status}、${m.scope}${m.draft ? ` ${m.draft}` : ''}${m.medium ? ` ${m.medium}` : ''}、提案 ${m.proposed_by} ${m.proposed_at}）\nスタイルルールには入っていません。追加できるのは${loadSettings().author}だけ（エディターの「ルールの提案」画面）。\n`);
     } catch (e) { return failure(Array.isArray((e as { issues?: unknown }).issues) ? new Error(`refused, nothing written: ${summarizeError(e)}`) : e); }
   });
 }

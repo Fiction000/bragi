@@ -356,7 +356,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
     blocking.push({
       code: 'READONLY',
       severity: 'blocking',
-      message: 'この文言は Xcode で直してください。',
+      message: 'この文言は Xcode で編集してください。',
     });
   }
 
@@ -364,7 +364,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
     blocking.push({
       code: 'EMPTY_VALUE',
       severity: 'blocking',
-      message: '空のままでは確定できません。',
+      message: '空のままでは送信できません。',
     });
   }
 
@@ -406,7 +406,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
           severity: 'warning',
           token: baseSlot.tokens[0],
           position: pos,
-          message: `${input.pluralCategory} のときの文で数の差し込み（${baseSlot.tokens[0]}）を省いています。`,
+          message: `${input.pluralCategory} のときの文に、数の差し込み（${baseSlot.tokens[0]}）がありません。`,
         });
       } else {
         blocking.push({
@@ -414,7 +414,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
           severity: 'blocking',
           token: baseSlot.tokens[0],
           position: pos,
-          message: `${baseSlot.tokens[0]}（${pos} つ目の差し込み）が抜けています。`,
+          message: `${pos} つ目の ${baseSlot.tokens[0]} が抜けています。`,
         });
       }
       continue;
@@ -444,7 +444,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
         severity: 'blocking',
         token: baseSlot.tokens[0],
         position: pos,
-        message: `${baseSlot.tokens[0]}（${pos} つ目の差し込み）の個数が不足しています。`,
+        message: `${pos} つ目の ${baseSlot.tokens[0]} の数が足りません。`,
       });
     } else if (!typeMismatch && valSorted.length > baseSorted.length) {
       blocking.push({
@@ -452,7 +452,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
         severity: 'blocking',
         token: valSlot.tokens[0],
         position: pos,
-        message: `${valSlot.tokens[0]}（${pos} つ目の差し込み）が元の文言より多く含まれています。`,
+        message: `${pos} つ目の ${valSlot.tokens[0]} が元の文言より多くあります。`,
       });
     }
   }
@@ -464,7 +464,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
         severity: 'blocking',
         token: valSlot.tokens[0],
         position: pos,
-        message: `${valSlot.tokens[0]} は元の文言にない差し込みです。`,
+        message: `${valSlot.tokens[0]} は元の文言にありません。`,
       });
     }
   }
@@ -477,14 +477,14 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
       code: 'PH_MISSING',
       severity: 'blocking',
       token: '%%',
-      message: '%%（パーセント記号）が不足しています。',
+      message: '%%（パーセント記号）が足りません。',
     });
   } else if (valPct > basePct) {
     blocking.push({
       code: 'PH_EXTRA',
       severity: 'blocking',
       token: '%%',
-      message: '%%（パーセント記号）が元の文言より多く含まれています。',
+      message: '%%（パーセント記号）が元の文言より多くあります。',
     });
   }
 
@@ -505,7 +505,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
         code: 'PH_EXTRA',
         severity: 'blocking',
         token: v.token,
-        message: `${v.token} が元の文言より多く含まれています。`,
+        message: `${v.token} が元の文言より多くあります。`,
       });
     }
   }
@@ -515,7 +515,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
         code: 'PH_EXTRA',
         severity: 'blocking',
         token: v.token,
-        message: `${v.token} は元の文言にない差し込みです。`,
+        message: `${v.token} は元の文言にありません。`,
       });
     }
   }
@@ -526,7 +526,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
     warnings.push({
       code: 'MAX_CHARS',
       severity: 'warning',
-      message: `上限 ${input.maxChars} 字を ${over} 字超えています（確定はできます）。`,
+      message: `上限の ${input.maxChars} 字を ${over} 字超えています。このまま送信できます。`,
       detail: { maxChars: input.maxChars, actual: counted.count, over },
     });
   }
@@ -535,7 +535,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
     warnings.push({
       code: 'STALE_ENTRY',
       severity: 'warning',
-      message: 'コードで未使用（stale）の文言です。',
+      message: 'コードで使われていない文言です。',
     });
   }
 
@@ -549,7 +549,7 @@ export function validateCopyValue(input: ValidateCopyValueInput): CopyValidation
       warnings.push({
         code: 'UNTRANSLATED',
         severity: 'warning',
-        message: `他ロケール（${missingLocales.join(', ')}）が未訳または要確認です。`,
+        message: `ほかの言語（${missingLocales.join(', ')}）が未翻訳か、確認が必要です。`,
         detail: { locales: missingLocales },
       });
     }

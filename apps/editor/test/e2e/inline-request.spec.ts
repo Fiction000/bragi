@@ -103,10 +103,10 @@ async function placeCursorAfterText(page, exact: string) {
 async function sendRequest(page, exact = 'phrase') {
   await selectText(page, exact);
   await page.keyboard.press('Meta+k');
-  const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+  const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('q')).toHaveText(exact);
-  await page.getByRole('textbox', { name: '依頼' }).fill('Use a shorter word.');
+  await page.getByRole('textbox', { name: '書き直しの指示' }).fill('Use a shorter word.');
   await page.getByRole('button', { name: '送る' }).click();
 }
 
@@ -131,7 +131,7 @@ test('⌘K keeps a fresh selection after the editor loads', async ({ page }) => 
     await page.goto(`${app.origin}/`);
     await expect(page.locator('.ProseMirror')).toContainText('Second paragraph.');
     await openInlineRequestImmediatelyAfterSelection(page, 'phrase');
-    const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+    const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('q')).toHaveText('phrase');
   } finally { await app.close(); }
@@ -154,7 +154,7 @@ test('⌘K request stays inside the paragraph, survives another edit, and accept
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
     completeNext(app.posts, app.runs, 'word');
     await expect(page.locator('.suggestion-item')).toContainText('phrase');
-    await page.getByRole('button', { name: '採る' }).click();
+    await page.getByRole('button', { name: '採用' }).click();
     await expect(editor).toContainText('Before word after.');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
     const saved = await (await page.request.get(`${app.origin}/api/drafts/inline-sample`)).json();
@@ -170,7 +170,7 @@ test('cancelling an in-flight request frees the dialog for another request and i
     await sendRequest(page);
     await expect.poll(() => app.posts.length).toBe(1);
     await page.keyboard.press('Meta+k');
-    await expect(page.getByRole('dialog', { name: 'インライン依頼' })).toContainText('phrase');
+    await expect(page.getByRole('dialog', { name: '書き直しの依頼' })).toContainText('phrase');
     await page.keyboard.press('Escape');
     completeNext(app.posts, app.runs, 'word');
     await page.waitForTimeout(900);
@@ -226,7 +226,7 @@ test('reject removes the proposal without changing markdown', async ({ page }) =
     await expect.poll(() => app.posts.length).toBe(1);
     completeNext(app.posts, app.runs, 'word');
     await expect(page.locator('.suggestion-item')).toBeVisible();
-    await page.getByRole('button', { name: '捨てる' }).click();
+    await page.getByRole('button', { name: '使わない' }).click();
     await expect(page.locator('.suggestion-item')).toHaveCount(0);
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 8000 });
     const saved = await (await page.request.get(`${app.origin}/api/drafts/inline-sample`)).json();
@@ -280,14 +280,14 @@ test('a pending inline proposal cannot be accepted or rejected during review app
     await page.locator('.section-review-trigger').click();
     await expect.poll(() => app.posts.length).toBe(2);
     completeReview(app.posts, app.runs);
-    await expect(page.locator('.review-card').getByRole('button', { name: '採る' }).first()).toBeVisible();
+    await expect(page.locator('.review-card').getByRole('button', { name: '採用' }).first()).toBeVisible();
     let releaseApply!: () => void;
     const applyGate = new Promise<void>(resolve => { releaseApply = resolve; });
     await page.route('**/api/reviews/*/apply?*', async route => { await applyGate; await route.continue(); });
-    await page.locator('.review-card').getByRole('button', { name: '採る' }).first().click();
+    await page.locator('.review-card').getByRole('button', { name: '採用' }).first().click();
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
-    await expect(inlineItem.getByRole('button', { name: '採る' })).toBeDisabled();
-    await expect(inlineItem.getByRole('button', { name: '捨てる' })).toBeDisabled();
+    await expect(inlineItem.getByRole('button', { name: '採用' })).toBeDisabled();
+    await expect(inlineItem.getByRole('button', { name: '使わない' })).toBeDisabled();
     releaseApply();
   } finally { await app.close(); }
 });
@@ -298,10 +298,10 @@ test('finishing is unavailable while an inline request is running', async ({ pag
     await page.goto(`${app.origin}/`);
     await sendRequest(page);
     await expect.poll(() => app.posts.length).toBe(1);
-    await expect(page.getByRole('button', { name: '直し終えた' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: '編集を完了' })).toBeDisabled();
     completeNext(app.posts, app.runs, 'word');
     await expect(page.locator('.suggestion-item').filter({ hasText: 'word' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '直し終えた' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: '編集を完了' })).toBeEnabled();
   } finally { await app.close(); }
 });
 
@@ -346,7 +346,7 @@ test('selecting across two paragraphs opens ⌘K under the selection, shows per-
     await expect(page.locator('.ProseMirror')).toContainText('Untouched closing paragraph.');
     await selectAcross(page, 'counting backwards', 'the one that must stop');
     await page.keyboard.press('Meta+k');
-    const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+    const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('2 段落にまたがる依頼');
     const geometry = await page.evaluate(() => {
@@ -362,7 +362,7 @@ test('selecting across two paragraphs opens ⌘K under the selection, shows per-
     expect(Math.abs(geometry.width - geometry.columnWidth)).toBeLessThanOrEqual(1);
     expect(geometry.selectionVar.toLowerCase()).toBe('#e7ddc8');
     expect(geometry.background).toBe('rgb(231, 221, 200)');
-    await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く、言い切りで');
+    await page.getByRole('textbox', { name: '書き直しの指示' }).fill('もっと短く、言い切りで');
     await page.getByRole('button', { name: '送る' }).click();
     await expect.poll(() => app.posts.length).toBe(1);
     expect(Object.keys(payloads[0]).sort()).toEqual(['request', 'revision', 'spans', 'target']);
@@ -374,10 +374,10 @@ test('selecting across two paragraphs opens ⌘K under the selection, shows per-
     await expect(rows.first().locator('del').first()).toBeVisible();
     await expect(rows.nth(1).locator('ins').first()).toBeVisible();
     await expect(dialog).toContainText('もっと短く、言い切りで');
-    await expect(dialog.getByRole('button', { name: '採る' })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: '見送る' })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: '頼み直す' })).toBeVisible();
-    await dialog.getByRole('button', { name: '採る' }).click();
+    await expect(dialog.getByRole('button', { name: '採用' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '使わない' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'もう一度依頼' })).toBeVisible();
+    await dialog.getByRole('button', { name: '採用' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole('toolbar', { name: '書式' })).toHaveCount(0);
     expect(await page.evaluate(() => window.getSelection()!.isCollapsed)).toBe(true);
@@ -399,16 +399,16 @@ test('a selection with bold and a link is accepted and the saved Markdown keeps 
     await expect(page.locator('.ProseMirror strong')).toHaveText('bold');
     await selectAcross(page, 'bold', ' tail', 5);
     await page.keyboard.press('Meta+k');
-    const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+    const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
     await expect(dialog).toBeVisible();
     await expect(dialog).not.toContainText('にまたがる');
-    await page.getByRole('textbox', { name: '依頼' }).fill('Shorter');
+    await page.getByRole('textbox', { name: '書き直しの指示' }).fill('Shorter');
     await page.getByRole('button', { name: '送る' }).click();
     await expect.poll(() => app.posts.length).toBe(1);
     expect(payloads[0].spans).toEqual(['**bold** and [a link](https://example.com/x) tail']);
     completeSpans(app.posts, app.runs, ['**bold** and [the link](https://example.com/x)']);
     await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(1);
-    await dialog.getByRole('button', { name: '採る' }).click();
+    await dialog.getByRole('button', { name: '採用' }).click();
     await expect(page.locator('.ProseMirror a')).toHaveText('the link');
     expect(await savedMarkdown(page, app.origin)).toBe('# Sample\n\nAlpha **bold** and [the link](https://example.com/x) end.\n\nOther paragraph with _emphasis_.\n');
   } finally { await app.close(); }
@@ -420,21 +420,21 @@ test('頼み直す reopens the prompt with the previous request, and 見送る l
     await page.goto(`${app.origin}/`);
     await selectAcross(page, 'counting backwards', 'the one that must stop');
     await page.keyboard.press('Meta+k');
-    const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
-    await page.getByRole('textbox', { name: '依頼' }).fill('短く');
+    const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
+    await page.getByRole('textbox', { name: '書き直しの指示' }).fill('短く');
     await page.getByRole('button', { name: '送る' }).click();
     await expect.poll(() => app.posts.length).toBe(1);
     completeSpans(app.posts, app.runs, ['counting.', 'In short, stop']);
-    await dialog.getByRole('button', { name: '頼み直す' }).click();
-    await expect(page.getByRole('textbox', { name: '依頼' })).toHaveValue('短く');
-    await expect(page.getByRole('textbox', { name: '依頼' })).toBeFocused();
+    await dialog.getByRole('button', { name: 'もう一度依頼' }).click();
+    await expect(page.getByRole('textbox', { name: '書き直しの指示' })).toHaveValue('短く');
+    await expect(page.getByRole('textbox', { name: '書き直しの指示' })).toBeFocused();
     await expect(page.locator('.inline-target')).toHaveCount(2);
-    await page.getByRole('textbox', { name: '依頼' }).fill('短く、言い切りで');
+    await page.getByRole('textbox', { name: '書き直しの指示' }).fill('短く、言い切りで');
     await page.getByRole('button', { name: '送る' }).click();
     await expect.poll(() => app.posts.length).toBe(2);
     completeSpans(app.posts, app.runs, ['counting!', 'In short, stop!']);
     await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
-    await dialog.getByRole('button', { name: '見送る' }).click();
+    await dialog.getByRole('button', { name: '使わない' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('.inline-target')).toHaveCount(0);
     expect((await (await page.request.get(`${app.origin}/api/drafts/inline-sample`)).json()).state.markdown).toBe(app.original);
@@ -467,8 +467,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 820, height: 1000
       await page.goto(`${app.origin}/`);
       await selectAcross(page, 'counting backwards', 'the one that must stop');
       await page.keyboard.press('Meta+k');
-      const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
-      await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く、言い切りで');
+      const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
+      await page.getByRole('textbox', { name: '書き直しの指示' }).fill('もっと短く、言い切りで');
       await page.getByRole('button', { name: '送る' }).click();
       await expect.poll(() => app.posts.length).toBe(1);
       completeSpans(app.posts, app.runs, ['counting backwards.', 'In short, the last train is the one that must stop']);
@@ -489,9 +489,9 @@ const WITH_BLOCK = 'Alpha one paragraph text.\n\nBeta second paragraph text.\n\n
 
 async function runMultiToResult(page, app, spans: string[], reply: string[]) {
   await page.keyboard.press('Meta+k');
-  const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+  const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
   await expect(dialog).toBeVisible();
-  await page.getByRole('textbox', { name: '依頼' }).fill('Shorter');
+  await page.getByRole('textbox', { name: '書き直しの指示' }).fill('Shorter');
   await page.getByRole('button', { name: '送る' }).click();
   await expect.poll(() => app.posts.length).toBeGreaterThan(0);
   return dialog;
@@ -535,12 +535,12 @@ for (const when of ['while the agent is running', 'after the result is shown']) 
       await selectText(page, 'backwards');
       await page.keyboard.insertText('forwards');
       if (when === 'while the agent is running') completeSpans(app.posts, app.runs, ['counting.', 'In short, stop']);
-      else await dialog.getByRole('button', { name: '採る' }).click();
+      else await dialog.getByRole('button', { name: '採用' }).click();
       await expect(page.locator('.inline-request-error')).toContainText('対象の文が編集された');
       await expect(page.locator('.inline-target')).toHaveCount(0);
       await expect(dialog.getByRole('button', { name: '送る' })).toHaveCount(0);
-      await expect(dialog.getByRole('textbox', { name: '依頼' })).toHaveCount(0);
-      await expect(dialog.getByRole('button', { name: '採る' })).toHaveCount(0);
+      await expect(dialog.getByRole('textbox', { name: '書き直しの指示' })).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: '採用' })).toHaveCount(0);
       await expect(page.locator('.ProseMirror')).toContainText('forwards from the depot');
     } finally { await app.close(); }
   });
@@ -552,7 +552,7 @@ test('Enter does not send while the ⌘K input is composing, including right aft
     await page.goto(`${app.origin}/`);
     await selectAcross(page, 'counting backwards', 'the one that must stop');
     await page.keyboard.press('Meta+k');
-    const input = page.getByRole('textbox', { name: '依頼' });
+    const input = page.getByRole('textbox', { name: '書き直しの指示' });
     await input.fill('短く');
     await input.evaluate(element => element.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
     await input.press('Enter');
@@ -580,13 +580,13 @@ test('E10 直す: a multi-paragraph answer is edited row by row, refused when a 
     await expect(editor).toContainText('Untouched closing paragraph. Kept.');
     await selectAcross(page, 'counting backwards', 'the one that must stop');
     await page.keyboard.press('Meta+k');
-    const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
-    await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く');
+    const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
+    await page.getByRole('textbox', { name: '書き直しの指示' }).fill('もっと短く');
     await page.getByRole('button', { name: '送る' }).click();
     await expect.poll(() => app.posts.length).toBe(1);
     completeSpans(app.posts, app.runs, ['counting backwards.', 'In short, the last train is the one that must stop']);
     await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
-    await dialog.getByRole('button', { name: '直す', exact: true }).click();
+    await dialog.getByRole('button', { name: '編集', exact: true }).click();
     const rows = dialog.getByTestId('inline-edit-row');
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toHaveValue('counting backwards.');
@@ -597,8 +597,8 @@ test('E10 直す: a multi-paragraph answer is edited row by row, refused when a 
 
     // A row that is not a paragraph of inline Markdown stops the accept before the text changes.
     await rows.nth(0).fill('# counting backwards');
-    await dialog.getByRole('button', { name: '採る' }).click();
-    await expect(dialog.getByRole('alert')).toHaveText('この形は入れられません。1 段落目を、見出しや箇条書きのない一つの段落の文にしてください。');
+    await dialog.getByRole('button', { name: '採用' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('この形式は入れられません。1 段落目を、見出しや箇条書きのない 1 つの段落にしてください。');
     await expect(dialog).toBeVisible();
     expect(await editor.innerText()).toBe(before);
 
@@ -649,20 +649,20 @@ test('E10 直す then 案に戻す: the agent\'s rows come back unedited and are
     await page.goto(`${app.origin}/`);
     await selectAcross(page, 'counting backwards', 'the one that must stop');
     await page.keyboard.press('Meta+k');
-    const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
-    await page.getByRole('textbox', { name: '依頼' }).fill('短く');
+    const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
+    await page.getByRole('textbox', { name: '書き直しの指示' }).fill('短く');
     await page.getByRole('button', { name: '送る' }).click();
     await expect.poll(() => app.posts.length).toBe(1);
     completeSpans(app.posts, app.runs, ['counting backwards.', 'In short, the last train is the one that must stop']);
-    await dialog.getByRole('button', { name: '直す', exact: true }).click();
+    await dialog.getByRole('button', { name: '編集', exact: true }).click();
     await dialog.getByTestId('inline-edit-row').nth(0).fill('# broken');
-    await dialog.getByRole('button', { name: '採る' }).click();
+    await dialog.getByRole('button', { name: '採用' }).click();
     await expect(dialog.getByRole('alert')).toBeVisible();
     await dialog.getByRole('button', { name: '案に戻す' }).click();
     await expect(dialog.getByTestId('inline-edit-row')).toHaveCount(0);
     await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
     await expect(dialog.getByRole('alert')).toHaveCount(0);
-    await dialog.getByRole('button', { name: '採る' }).click();
+    await dialog.getByRole('button', { name: '採用' }).click();
     await expect(dialog).toHaveCount(0);
     expect(await savedMarkdown(page, app.origin)).toBe('# Sample\n\nThe last train is set by counting backwards.\n\nIn short, the last train is the one that must stop, not the one that can run.\n\nUntouched closing paragraph.\n');
   } finally { await app.close(); }
@@ -678,13 +678,13 @@ test('E14 直す rows: flat 1px boxes with 2px corners, no shadow and no top acc
       await page.goto(`${app.origin}/`);
       await selectAcross(page, 'counting backwards', 'the one that must stop');
       await page.keyboard.press('Meta+k');
-      const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
-      await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く');
+      const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
+      await page.getByRole('textbox', { name: '書き直しの指示' }).fill('もっと短く');
       const sent = app.posts.length;
       await page.getByRole('button', { name: '送る' }).click();
       await expect.poll(() => app.posts.length).toBe(sent + 1);
       completeSpans(app.posts, app.runs, ['counting backwards.', 'In short, the last train is the one that must stop']);
-      await dialog.getByRole('button', { name: '直す', exact: true }).click();
+      await dialog.getByRole('button', { name: '編集', exact: true }).click();
       await expect(dialog.getByTestId('inline-edit-row')).toHaveCount(2);
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme });
@@ -726,8 +726,8 @@ for (const [width, height] of [[1440, 900], [390, 844]]) for (const scheme of ['
       await page.goto(`${app.origin}/`);
       await selectText(page, 'phrase');
       await page.keyboard.press('Meta+k');
-      const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
-      const input = dialog.getByRole('textbox', { name: '依頼' }), send = dialog.getByRole('button', { name: '送る' });
+      const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
+      const input = dialog.getByRole('textbox', { name: '書き直しの指示' }), send = dialog.getByRole('button', { name: '送る' });
       await expect(input).toBeFocused();
       expect(await shadowMd(page)).not.toBe('none');
       await expect(dialog).toHaveCSS('box-shadow', await shadowMd(page));
@@ -759,7 +759,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) for (const scheme of ['
       expect(await page.evaluate(() => window.getSelection()!.isCollapsed)).toBe(true);
       if (width < 760) await page.getByRole('button', { name: '提案を開く' }).click();
       const actions = page.locator('.suggestion-actions button');
-      await expect(actions).toHaveText(['採る', '捨てる', '直す']);
+      await expect(actions).toHaveText(['採用', '使わない', '編集']);
       await expect(actions.nth(0)).toHaveClass(/\bbtn-secondary\b/);
       for (const index of [1, 2]) await expect(actions.nth(index)).toHaveClass(/\bbtn-quiet\b/);
       for (const index of [0, 1, 2]) await expect(actions.nth(index)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');

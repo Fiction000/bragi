@@ -133,9 +133,9 @@ test('default 分類表示 groups normalized projects/mediums in newest-first or
   await page.goto(origin);
 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^下書き\s*15$/);
-  const sort = page.getByRole('group', { name: '並べ方' });
-  await expect(sort.getByRole('button')).toHaveText(['分類表示', '更新順', '名前順']);
-  await expect(sort.getByRole('button', { name: '分類表示' })).toHaveAttribute('aria-pressed', 'true');
+  const sort = page.getByRole('group', { name: '並べ替え' });
+  await expect(sort.getByRole('button')).toHaveText(['カテゴリ別', '更新順', '名前順']);
+  await expect(sort.getByRole('button', { name: 'カテゴリ別' })).toHaveAttribute('aria-pressed', 'true');
 
   // Verify section order (newest updated section first) and normalized labels + counts
   const groups = page.locator('.q-group');
@@ -217,7 +217,7 @@ test('1-click switching between 分類表示 / 更新順 / 名前順 persists ac
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
 
-  const sort = page.getByRole('group', { name: '並べ方' });
+  const sort = page.getByRole('group', { name: '並べ替え' });
   await expect(page.locator('.q-group')).toHaveCount(8);
 
   // Switch to 更新順
@@ -231,14 +231,14 @@ test('1-click switching between 分類表示 / 更新順 / 名前順 persists ac
 
   // Reload keeps 更新順
   await page.reload();
-  await expect(page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '更新順' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '更新順' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.q-group')).toHaveCount(0);
 
   // Switch to 名前順 and reload
-  await page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '名前順' }).click();
-  await expect(page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '名前順' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '名前順' }).click();
+  await expect(page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '名前順' })).toHaveAttribute('aria-pressed', 'true');
   await page.reload();
-  await expect(page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '名前順' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '名前順' })).toHaveAttribute('aria-pressed', 'true');
   const titles = await page.locator('.q-row[data-waiting="author"] .q-title').allInnerTexts();
   expect(await page.evaluate(list => {
     const c = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
@@ -246,10 +246,10 @@ test('1-click switching between 分類表示 / 更新順 / 名前順 persists ac
   }, titles)).toBe(true);
 
   // Switch back to 分類表示 and reload
-  await page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '分類表示' }).click();
+  await page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: 'カテゴリ別' }).click();
   await expect(page.locator('.q-group')).toHaveCount(8);
   await page.reload();
-  await expect(page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '分類表示' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: 'カテゴリ別' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.q-group')).toHaveCount(8);
 });
 
@@ -257,7 +257,7 @@ test('search filter hides empty sections, updates per-section counts, handles 0 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
 
-  const find = page.getByRole('searchbox', { name: '記事を探す' });
+  const find = page.getByRole('searchbox', { name: '原稿を検索' });
   await find.fill('SQLite');
   await expect(page.locator('.q-group')).toHaveCount(1);
   await expect(page.locator('.q-group[data-category="zenn"] .q-group-count')).toHaveText('1');
@@ -271,8 +271,8 @@ test('search filter hides empty sections, updates per-section counts, handles 0 
   // Zero-match empty state + reset
   await find.fill('存在しないキーワードxyz');
   await expect(page.locator('.q-group')).toHaveCount(0);
-  await expect(page.locator('.dash-nomatch')).toContainText('条件に合う記事はありません。');
-  await page.getByRole('button', { name: '絞り込みを戻す' }).click();
+  await expect(page.locator('.dash-nomatch')).toContainText('条件に合う原稿はありません。');
+  await page.getByRole('button', { name: '絞り込みを解除' }).click();
   await expect(page.locator('.q-group')).toHaveCount(8);
 
   // Other CMS tabs render cleanly with grouped sections and no errors (including legacy redirects)

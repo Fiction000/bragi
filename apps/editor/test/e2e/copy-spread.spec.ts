@@ -715,8 +715,8 @@ test('Direction B screen spread: live replacement, clamped cutout, Tab cycling, 
     const confirmDialog = page.locator('dialog.copy-confirm[open]');
     await expect(confirmDialog).toBeVisible();
     // Initial focus is on "やめる"
-    await expect(page.locator('dialog.copy-confirm button', { hasText: 'やめる' })).toBeFocused();
-    await confirmDialog.getByRole('button', { name: /PR を作る/ }).click();
+    await expect(page.locator('dialog.copy-confirm button', { hasText: 'キャンセル' })).toBeFocused();
+    await confirmDialog.getByRole('button', { name: /PR を作成/ }).click();
     await expect(confirmDialog).toBeHidden();
     await expect(page.locator('.cp-banner')).toContainText('PR を作成しました');
     expect(app.ghCalls.length).toBeGreaterThan(0);

@@ -172,9 +172,9 @@ test.describe('settings', () => {
       await settled(page);
       return (await rect(h1)).y;
     };
-    const listY = await top('#/', /^著者の番/);
+    const listY = await top('#/', /^下書き/);
     await shot(page, 'settings-1440x900-light.png');
-    for (const [hash, name] of [['#/proposals', /採否待ち/], ['#/ledger', '判断台帳']] as const) {
+    for (const [hash, name] of [['#/proposals', /ルールの提案/], ['#/ledger', 'スタイルルール']] as const) {
       const other = await top(hash, name);
       expect(Math.abs(listY - other), `list ${listY} vs ${hash} ${other}`).toBeLessThanOrEqual(4);
     }

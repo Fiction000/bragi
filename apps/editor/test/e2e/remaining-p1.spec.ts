@@ -31,9 +31,9 @@ test.afterEach(async () => { await new Promise(r => server.close(r)); await rm(t
 const finishOne = async (page: Page) => {
   await page.goto(editorUrl('done.md'));
   await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
-  await page.getByRole('button', { name: '直し終えた' }).first().click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await page.getByRole('button', { name: '編集を完了' }).first().click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
 };
 
 const rgb = (value: string) => value.match(/[\d.]+/g)!.slice(0, 3).map(Number);
@@ -56,17 +56,21 @@ for (const scheme of ['light', 'dark'] as const) {
       expect(await done.locator('.fm-toggle').evaluate(widths)).toEqual(['0px', '0px', '0px', '0px']);
       await shot('finish');
 
-      // P1-9: the view head and the sidebar say the same words and numbers; a search says how many of them match.
+      // P1-9: untouched plain-folder drafts sit in their collapsible section; the view head matches sidebar (0 hides sidebar badge), and search still finds all matching files.
       await page.goto(origin);
-      if (width >= 1024) await page.getByTestId('side-library-toggle').click();
-      const count = (view: string) => page.locator(`nav.side a[data-view="${view}"] .side-count`).first().evaluate(el => el.textContent);
-      await expect(page.getByRole('heading', { level: 1, name: /書いている/ })).toBeVisible();
-      await expect(page.locator('.dash-view-count')).toHaveText('8');
-      expect(await count('mine')).toBe('8');
-      if (width >= 1024) expect(await count('finished')).toBe('1');
+      await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
+      await expect(page.locator('.dash-view-count')).toHaveText('0');
+      if (width >= 1024) {
+        await expect(page.locator('nav.side a[data-view="mine"] .side-count')).toHaveCount(0);
+        await expect(page.locator('nav.side a[data-view="done"] .side-count')).toHaveCount(0);
+        await page.getByTestId('side-search').click();
+      } else {
+        await page.locator('.mhead-menu').click();
+        await page.locator('#side-drawer').getByTestId('side-search').click();
+      }
       await page.getByRole('searchbox').fill('下書き');
       await expect(page.locator('.q-row')).toHaveCount(7);
-      await expect(page.locator('.dash-find-count')).toHaveText('8 件中 7 件');
+      await expect(page.locator('.dash-find-count')).toHaveText('9 件中 7 件');
       await page.getByRole('searchbox').fill('');
 
       // P1-11: every row's ⋯ stands in one column, finished or not.
@@ -103,8 +107,8 @@ for (const scheme of ['light', 'dark'] as const) {
       const off = await fm.locator('[role=switch][aria-checked="false"]').evaluate(el => ({ edge: getComputedStyle(el).borderTopColor, paper: getComputedStyle(document.body).backgroundColor }));
       expect(contrast(off.edge, off.paper)).toBeGreaterThanOrEqual(3);
       // P1-18: the not-yet-pressable button is drawn in faint ink, not faded away.
-      await fm.getByRole('button', { name: '項目を足す' }).click();
-      const add = await fm.getByRole('button', { name: '足す', exact: true }).evaluate(el => { const s = getComputedStyle(el); return { opacity: s.opacity, color: s.color, edge: s.borderTopColor, paper: getComputedStyle(document.body).backgroundColor }; });
+      await fm.getByRole('button', { name: '項目を追加' }).click();
+      const add = await fm.getByRole('button', { name: '追加', exact: true }).evaluate(el => { const s = getComputedStyle(el); return { opacity: s.opacity, color: s.color, edge: s.borderTopColor, paper: getComputedStyle(document.body).backgroundColor }; });
       expect(add.opacity).toBe('1');
       expect(add.edge).toBe(add.color);
       expect(contrast(add.color, add.paper)).toBeGreaterThanOrEqual(4.5);

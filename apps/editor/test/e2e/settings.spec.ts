@@ -86,17 +86,15 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByRole('heading', { level: 1, name: d['settings.title'] })).toBeVisible();
       await expect(side.locator('a[data-view="settings"]')).toHaveAttribute('aria-current', 'page');
       await expect(side.locator('a[data-view="settings"]')).toHaveText(d['shell.tab.settings']);
-      // Plan 2 (A+C): primary attention inboxes are visible; secondary views sit inside ライブラリ.
-      for (const view of ['mine', 'proposals']) await expect(side.locator(`a[data-view="${view}"]`)).toBeVisible();
-      await side.getByTestId('side-library-toggle').click();
-      for (const view of ['all', 'ledger', 'archived']) await expect(side.locator(`a[data-view="${view}"]`)).toBeVisible();
+      // Unified sidebar IA: Drafts, Done, Style rules, Examples, Suggested rules, Archive, Settings are all directly visible (no ライブラリ toggle).
+      for (const view of ['mine', 'done', 'ledger', 'examples', 'proposals', 'archived', 'settings']) await expect(side.locator(`a[data-view="${view}"]`)).toBeVisible();
       await expect(page.getByTestId('settings-workspace')).toHaveText(d['settings.where.obsidian'].replace('{name}', 'ノート'));
-      await expect(page.getByTestId('settings-count')).toHaveText((lang === 'ja' ? '2 つのフォルダから 3 本' : '3 articles from 2 folders'));
-      // No raw path, and no middle dot used to join meta, anywhere on the page.
+      await expect(page.getByTestId('settings-count')).toHaveText((lang === 'ja' ? '2 つのフォルダから 3 件' : '3 documents from 2 folders'));
+      // No raw path, and no middle dot used as a meta separator, anywhere on the page.
       const text = await page.getByTestId('settings').innerText();
       expect(text).not.toContain(tmp);
       expect(text).not.toMatch(/\/(?:Users|home|private|tmp|var)\//);
-      expect(text).not.toMatch(/[·・]/);
+      expect(text).not.toMatch(/[·]|\s・\s/);
       await expect(page.getByRole('button', { name: d['settings.reveal'] })).toHaveCount(2);
       await page.getByTestId('settings-workspace').locator('xpath=ancestor::section').getByRole('button', { name: d['settings.reveal'] }).click();
       await page.getByRole('region', { name: d['settings.activity.title'] }).getByRole('button', { name: d['settings.reveal'] }).click();
@@ -114,7 +112,7 @@ for (const lang of ['ja', 'en'] as const) {
       await page.getByRole('row').filter({ hasText: '下書き' }).first().getByRole('checkbox').uncheck();
       await page.getByRole('button', { name: d['setup.rescope.save'] }).click();
       await expect(page.getByRole('heading', { level: 1, name: d['settings.title'] })).toBeVisible();
-      await expect(page.getByTestId('settings-count')).toHaveText(lang === 'ja' ? '1 つのフォルダから 2 本' : '2 articles from 1 folder');
+      await expect(page.getByTestId('settings-count')).toHaveText(lang === 'ja' ? '1 つのフォルダから 2 件' : '2 documents from 1 folder');
       expect(JSON.parse(await readFile(configFile, 'utf8')).scope).toEqual({ kind: 'obsidian', folders: ['記事'] });
     });
 

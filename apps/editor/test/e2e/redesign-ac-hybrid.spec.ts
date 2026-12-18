@@ -106,26 +106,18 @@ test('tokens, two-inbox sidebar, and 1-line high-density list meet Plan 2 (A+C) 
   }));
   expect(sideMetrics).toEqual({ width: 220, borderRight: '0px', y: 0 });
 
-  // Primary view: ONLY 2 attention inboxes + collapsed Library + Settings footer
-  await expect(side.locator('a.side-item[data-view]')).toHaveCount(3);
+  // Unified sidebar IA (PR 2): Documents (Drafts, Done), Style (Style rules, Examples, Suggested rules), and Archive + Settings below the divider; no Library toggle.
+  await expect(side.locator('a.side-item[data-view]')).toHaveCount(7);
   await expect(side.locator('a.side-item[data-view="mine"]')).toBeVisible();
+  await expect(side.locator('a.side-item[data-view="done"]')).toBeVisible();
+  await expect(side.locator('a.side-item[data-view="ledger"]')).toBeVisible();
+  await expect(side.locator('a.side-item[data-view="examples"]')).toBeVisible();
   await expect(side.locator('a.side-item[data-view="proposals"]')).toBeVisible();
+  await expect(side.locator('a.side-item[data-view="archived"]')).toBeVisible();
   await expect(side.locator('a.side-item[data-view="settings"]')).toBeVisible();
-  await expect(side.getByTestId('side-library-toggle')).toHaveAttribute('aria-expanded', 'false');
-  await expect(side.locator('a.side-item[data-view="ledger"]')).toHaveCount(0);
+  await expect(side.getByTestId('side-library-toggle')).toHaveCount(0);
 
-  // Expanding Library persists across reload
-  await side.getByTestId('side-library-toggle').click();
-  await expect(side.locator('a.side-item[data-view="ledger"]')).toBeVisible();
-  await page.reload();
-  await expect(side.getByTestId('side-library-toggle')).toHaveAttribute('aria-expanded', 'true');
-  await expect(side.locator('a.side-item[data-view="ledger"]')).toBeVisible();
-
-  // Closing Library, then navigating directly to #/ledger auto-opens it
-  await side.getByTestId('side-library-toggle').click();
-  await expect(side.getByTestId('side-library-toggle')).toHaveAttribute('aria-expanded', 'false');
   await page.goto(`${origin}/?lang=ja#/ledger`);
-  await expect(side.getByTestId('side-library-toggle')).toHaveAttribute('aria-expanded', 'true');
   await expect(side.locator('a.side-item[data-view="ledger"]')).toHaveAttribute('aria-current', 'page');
 
   // List metrics: 1440x900 first row Y <= 115px and visible rows >= 13 in flat sort (and compact in grouped view)
@@ -172,8 +164,8 @@ test('editor paper bar, closed-by-default right inspector, Plan C proposals, Pla
   await toggle.click();
   const rail = page.getByTestId('judgments-rail');
   await expect(rail).toBeVisible();
-  await expect(rail).toHaveAttribute('aria-label', '判断と変更のパネル');
-  const tabJudgments = rail.getByRole('tab', { name: /適用中の判断/ });
+  await expect(rail).toHaveAttribute('aria-label', 'ルールと変更のパネル');
+  const tabJudgments = rail.getByRole('tab', { name: /適用中のルール/ });
   const tabChanges = rail.getByRole('tab', { name: /変更/ });
   await expect(tabJudgments).toHaveAttribute('aria-controls', 'insp-panel-judgments');
   await expect(rail.locator('#insp-panel-judgments')).toHaveAttribute('aria-labelledby', 'insp-tab-judgments');
@@ -199,15 +191,15 @@ test('editor paper bar, closed-by-default right inspector, Plan C proposals, Pla
   // Plan C proposals: master-detail with only 1 adopt + 1 skip button, j/k/a/s keyboard triage
   await page.goto(`${origin}/?lang=ja#/proposals`);
   await expect(page.locator('li.cand-row')).toHaveCount(5);
-  await expect(page.getByRole('button', { name: '採る' })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: '見送る' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'ルールに追加' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: '使わない' })).toHaveCount(1);
   await expect(page.getByTestId('cand-detail')).toBeVisible();
   await page.keyboard.press('j');
   await expect(page.locator('li.cand-row').nth(1)).toHaveAttribute('aria-current', 'true');
   await page.keyboard.press('k');
   await expect(page.locator('li.cand-row').first()).toHaveAttribute('aria-current', 'true');
   await page.keyboard.press('s');
-  await expect(page.locator('.cand-toast')).toContainText('見送りました');
+  await expect(page.locator('.cand-toast')).toContainText('使わないことにしました');
   await expect(page.locator('li.cand-row')).toHaveCount(4);
 
   // Plan A ledger: tr-only rules, <= 45 bordered elements, 1-line scope chip with full title
@@ -231,7 +223,7 @@ test('editor paper bar, closed-by-default right inspector, Plan C proposals, Pla
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, `390px overflow on ${hash || '#/'}`).toBeLessThanOrEqual(0);
     if (hash === '#/proposals') {
-      const h1 = page.getByRole('heading', { level: 1, name: /採否待ち/ });
+      const h1 = page.getByRole('heading', { level: 1, name: /ルールの提案/ });
       await expect(h1).toHaveCount(1);
     }
   }

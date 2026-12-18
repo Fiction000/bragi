@@ -274,7 +274,7 @@ export async function runBenchmarks(options: {
       if (JSON.stringify(r.renderedGlobalIds) !== JSON.stringify(newestGlobalIds)) {
         failures.push(`${r.spec.medium}: global fallback examples were not the newest ${MAX_GLOBAL_FALLBACK_EXAMPLES}`);
       }
-      if (!r.markdown.includes(`全体は新しい順に ${MAX_GLOBAL_FALLBACK_EXAMPLES}件まで`)) {
+      if (!r.markdown.includes(`共通は新しい順に ${MAX_GLOBAL_FALLBACK_EXAMPLES}件まで`)) {
         failures.push(`${r.spec.medium}: missing global cap disclosure notice in rendered context`);
       }
     }

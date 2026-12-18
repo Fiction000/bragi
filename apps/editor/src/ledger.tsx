@@ -204,13 +204,13 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
   return <main className="dash ledger" data-view={view}>
     <header className="ledger-head">
       <div className="ledger-head-left">
-        <h1>{t('ledger.title')}</h1>
+        <h1>{view === 'examples' ? t('example.viewTitle') : t('ledger.title')}</h1>
         <span className="ledger-head-count figures">{view === 'examples' ? (activeExamples ?? 0) : activeRules}</span>
         <ViewSwitch view={view} rules={activeRules} examples={activeExamples} onView={pick} />
       </div>
       <div className="ledger-head-side">
         {retired > 0 && view === 'rules' && <p className="dash-meta">{t('ledger.retiredCount', { n: retired })}</p>}
-        <label className="ledger-toggle"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> {t('ledger.showRetired')}</label>
+        <label className="ledger-toggle"><input type="checkbox" checked={showRetired} onChange={e => setShowRetired(e.target.checked)} /> {t(view === 'examples' ? 'example.showRetired' : 'ledger.showRetired')}</label>
       </div>
     </header>
     <div key={view} id="ledger-view-panel" role="tabpanel" aria-labelledby={`ledger-view-${view}`} className="ledger-view">

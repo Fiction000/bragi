@@ -149,7 +149,7 @@ async function expectDoubleRule(page: Page, scheme: 'light' | 'dark' = 'light') 
 
 const startReview = async (page: Page) => {
   await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
-  await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.getByRole('button', { name: '「最後の一本は、逆算で決まる」の節を見てもらう' }).click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+  await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.getByRole('button', { name: '「最後の一本は、逆算で決まる」の節をレビュー' }).click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
 };
 async function selectAcross(page: Page, from: string, to: string) {
   await page.evaluate(([a, b]) => {
@@ -175,7 +175,7 @@ for (const viewport of WIDTHS) {
       const errors = watch(page); const app = await startDesktop(false);
       try {
         await page.goto(app.origin);
-        await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
         await proveState(page, errors, 'a4-setup', viewport);
       } finally { await app.close(); }
     });
@@ -184,7 +184,7 @@ for (const viewport of WIDTHS) {
       const errors = watch(page); const app = await startApp();
       try {
         await page.goto(app.origin);
-        await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
         // The waiting candidates show as the sidebar's brass badge, or as the narrow header's 採否待ち link.
         await expect(page.locator('nav.side:not(.is-drawer) a[data-view="proposals"] .side-badge:visible, .mhead-pending:visible').first()).toBeVisible();
         await proveState(page, errors, 'a1-drafts-list', viewport);
@@ -229,9 +229,9 @@ for (const viewport of WIDTHS) {
         await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
         await selectAcross(page, '車両基地に戻る時間を足す。', '何時に止まらなければならないかだ。');
         await page.keyboard.press('Meta+k');
-        const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+        const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
         await expect(dialog).toBeVisible();
-        await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く、言い切りで');
+        await page.getByRole('textbox', { name: '書き直しの指示' }).fill('もっと短く、言い切りで');
         await page.getByRole('button', { name: '送る' }).click();
         await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
         await proveState(page, errors, 'b1c-cmdk-multiline', viewport);
@@ -246,8 +246,8 @@ for (const viewport of WIDTHS) {
         const put = await fetch(`${app.base}/api/drafts/editing-v1`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: app.origin }, body: json({ state: { markdown, notes: [] }, baseRevision: first.revision }) });
         expect(put.status).toBe(200);
         await page.goto(app.editor);
-        await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
-        await page.getByRole('button', { name: '確定して直し終える' }).click();
+        await page.locator('header.top').getByRole('button', { name: '編集を完了' }).click();
+        await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
         await expect(page.locator('article.judgment').first()).toBeVisible();
         const columns = await page.locator('.completion-column').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length);
         expect(columns, `finish @${viewport.width}: ${viewport.width >= 960 ? 'two columns' : 'one column'}`).toBe(viewport.width >= 960 ? 2 : 1);
@@ -270,14 +270,14 @@ for (const viewport of WIDTHS) {
       const app = await startApp();
       try {
         await page.goto(`${app.origin}/#/ledger`);
-        await expect(page.getByRole('heading', { name: '判断台帳', level: 1 })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'スタイルルール', level: 1 })).toBeVisible();
         await expect(page.locator('.decision-table tbody tr')).toHaveCount(3);
         await proveState(page, errors, 'a3-ledger', viewport);
       } finally { await page.goto('about:blank'); await app.close(); }
       const empty = await startApp({ empty: true });
       try {
         await page.goto(`${empty.origin}/#/ledger`);
-        await expect(page.getByRole('heading', { name: '判断台帳', level: 1 })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'スタイルルール', level: 1 })).toBeVisible();
         await expect(page.locator('.dash-empty')).toBeVisible();
         await expect(page.locator('.decision-table')).toHaveCount(0);
         await proveState(page, errors, 'a3-ledger-empty', viewport);
@@ -314,7 +314,7 @@ test.describe('dark', () => {
       const app = settings ? null : await startApp();
       try {
         if (settings) { await page.goto(`${settings.origin}/#/settings`); await expect(page.locator('main.settings')).toBeVisible(); }
-        else if (state.screen === 'drafts') { await page.goto(app!.origin); await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible(); }
+        else if (state.screen === 'drafts') { await page.goto(app!.origin); await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible(); }
         else if (state.screen === 'editor') {
           await page.goto(app!.editor);
           await expectDoubleRule(page, 'dark');
@@ -333,8 +333,8 @@ test.describe('dark', () => {
           const markdown = ARTICLE.replace('# 終電の設計', '# 終電のしくみ').replace('決めるわけではないらしい。', '決めるわけではない。').replace('何時に止まらなければならないかだ。', '何時に止まるかだ。');
           expect((await fetch(`${app!.base}/api/drafts/editing-v1`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: app!.origin }, body: json({ state: { markdown, notes: [] }, baseRevision: first.revision }) })).status).toBe(200);
           await page.goto(app!.editor);
-          await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
-          await page.getByRole('button', { name: '確定して直し終える' }).click();
+          await page.locator('header.top').getByRole('button', { name: '編集を完了' }).click();
+          await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
           await expect(page.locator('article.judgment').first()).toBeVisible();
         }
         const look = await page.evaluate(() => ({
@@ -370,9 +370,9 @@ test.describe('dark', () => {
       await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
       await selectAcross(page, '車両基地に戻る時間を足す。', '何時に止まらなければならないかだ。');
       await page.keyboard.press('Meta+k');
-      const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+      const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
       await expect(dialog).toBeVisible();
-      await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く、言い切りで');
+      await page.getByRole('textbox', { name: '書き直しの指示' }).fill('もっと短く、言い切りで');
       await page.getByRole('button', { name: '送る' }).click();
       await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
       const look = await dialog.evaluate(el => { const s = getComputedStyle(el); return { bg: s.backgroundColor, border: s.borderTopColor, radius: s.borderTopLeftRadius, shadow: s.boxShadow }; });

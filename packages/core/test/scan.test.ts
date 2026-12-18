@@ -75,14 +75,14 @@ test('stage: finished, CI green and a pr_gate verdict for the current head -> �
 test('stage: a verdict for an older head does not count, and says so', () => {
   const r = deriveStage(facts({ editorRuns: [run(true)], prs: [pr(2, 'open', { ci: ciGreen, headSha: 'ffffffff', gate: gate('MERGE_OK', true) })] }));
   assert.equal(r.stage, 'gate-ci');
-  assert.match(r.warnings.join(), /古い head/);
+  assert.match(r.warnings.join(), /古いコミット/);
 });
 
 test('stage: merged -> 公開済み; open beats merged (with a warning); an unreadable PR is assumed open', () => {
   assert.deepEqual(stageOf({ editorRuns: [run(true)], prs: [pr(2, 'merged')] }), ['published', 'none']);
   const mixed = deriveStage(facts({ editorRuns: [run(true)], prs: [pr(2, 'merged'), pr(3, 'open')] }));
   assert.equal(mixed.stage, 'gate-ci');
-  assert.match(mixed.warnings.join(), /混在/);
+  assert.match(mixed.warnings.join(), /マージ済みとオープンの PR があります/);
   const unknown = deriveStage(facts({ editorRuns: [run(true)], prs: [pr(2, 'unknown')] }));
   assert.deepEqual([unknown.stage, unknown.warnings.length], ['gate-ci', 1]);
   assert.equal(deriveStage(facts({ editorRuns: [run(false)], prs: [pr(2, 'unknown')] })).stage, 'awaiting-confirm');
@@ -183,7 +183,7 @@ test('article record: numbers resolve against repo, URLs against themselves, any
   const ok = resolveRecord({ repo: 'o/r', branch: 'b', pr: [1, 'https://github.com/x/y/pull/2'] });
   assert.deepEqual(ok.record.prs, [{ repo: 'o/r', number: 1 }, { repo: 'x/y', number: 2 }]);
   assert.deepEqual(ok.problems, []);
-  assert.match(resolveRecord({ pr: [5] }).problems[0], /repo がない/);
+  assert.match(resolveRecord({ pr: [5] }).problems[0], /リポジトリが指定されていません/);
 });
 
 test('branch matching: a recorded branch matches exactly; without one the folder name is looked for (a guess)', () => {
@@ -231,7 +231,7 @@ test('scan: PRs named in a report are looked up in one GitHub call, and are mark
 test('scan: override file sets stage and due; a broken one is a warning, not a failure', async () => {
   const by = bySlug(await scanDrafts(fixture, { github: fakeGithub(siteTable) }));
   assert.deepEqual([by['override-sample'].stage, by['override-sample'].due, by['override-sample'].overridden], ['published', '2026-12-01', true]);
-  assert.match(by['bad-override-sample'].warnings[0], /status\.override\.json を読めなかった/);
+  assert.match(by['bad-override-sample'].warnings[0], /status\.override\.json を読み込めませんでした/);
   assert.equal(by['bad-override-sample'].stage, 'writing');
 });
 
@@ -242,7 +242,7 @@ test('scan: when GitHub fails every article is still listed, the PRs are state u
   const d = bySlug(result)['pr-sample'];
   assert.deepEqual([d.stage, d.prs.every((p) => p.state === 'unknown')], ['gate-ci', true]);
   assert.match(d.warnings.join(), /401/);
-  assert.match(result.warnings.join(), /GitHub から PR の情報を取れなかった.*401/);
+  assert.match(result.warnings.join(), /GitHub から PR を取得できませんでした.*401/);
   const none = bySlug(await scanDrafts(fixture, { github: null }));
   assert.equal(none['pr-sample'].prs[0].state, 'unknown');
 });
@@ -281,9 +281,9 @@ test('GitHub fields: article.yaml is the record, and it overrides what a report 
   assert.deepEqual([by['ready-sample'].prs[0].gate?.verdict, by['ready-sample'].prs[0].unresolvedReviews], ['NEEDS_AUTHOR', 2]);
   assert.equal(by['pending-sample'].stage, 'gate-ci');
   assert.equal(by['stale-sample'].stage, 'gate-ci');
-  assert.match(by['stale-sample'].warnings.join(), /古い head/);
+  assert.match(by['stale-sample'].warnings.join(), /古いコミット/);
   // A record that cannot be read is a warning and the article falls back to guessing.
-  assert.match(by['bad-article-yaml-sample'].warnings.join(), /article\.yaml を読めなかった/);
+  assert.match(by['bad-article-yaml-sample'].warnings.join(), /article\.yaml を読み込めませんでした/);
   assert.equal(by['bad-article-yaml-sample'].stage, 'writing');
 });
 
@@ -291,16 +291,16 @@ test('GitHub fields: a PR the record names but GitHub does not return is state u
   const result = await scanDrafts(githubFixture, { github: fakeGithub({ 'example/site': [] }) });
   const d = bySlug(result)['ready-sample'];
   assert.deepEqual([d.prs[0].state, d.prs[0].via, d.stage], ['unknown', 'record', 'gate-ci']);
-  assert.match(d.warnings.join(), /GitHub に見つからない/);
+  assert.match(d.warnings.join(), /GitHub に PR が見つかりません/);
 });
 
 test('確定済み / branch match: finished with no repo or PR is 確定済み; a branch-name match (a guess) makes it 公開済み', async () => {
   const none = bySlug(await scanDrafts(fixture, { github: fakeGithub({ 'example/site': [pr(50, 'open', { branch: 'content/something-else' })] }), prRepos: ['example/site'] }));
-  assert.deepEqual([none['branch-sample-20261113'].stage, none['branch-sample-20261113'].stageLabel], ['confirmed', '確定済み']);
+  assert.deepEqual([none['branch-sample-20261113'].stage, none['branch-sample-20261113'].stageLabel], ['confirmed', '完了']);
   const matched = bySlug(await scanDrafts(fixture, { github: fakeGithub(siteTable), prRepos: ['example/site'] }));
   const d = matched['branch-sample-20261113'];
   assert.deepEqual([d.stage, d.prs.map((p) => [p.number, p.state, p.via])], ['published', [[31, 'merged', 'branch'], [32, 'merged', 'branch']]]);
-  assert.match(d.warnings.join(), /記録（article\.yaml）がなく/);
+  assert.match(d.warnings.join(), /報告の記載かブランチ名から推測しました/);
 });
 
 // ---- manual registration, due dates, read-only ------------------------------------------------------------
@@ -328,13 +328,13 @@ test('manual registration: the default file is <root>/drafts.index.yaml; a bad o
     await cp(fixture, root, { recursive: true });
     await writeFile(path.join(root, 'drafts.index.yaml'), 'drafts:\n  - slug: writing-sample\n    title: collides\n  - slug: ok-one\n    title: 合成データ\n    files: [missing.md]\n    pr: [5]\n');
     const result = await scanDrafts(root);
-    assert.match(result.warnings.join(), /writing-sample は同名のフォルダがあるため無視/);
-    assert.match(bySlug(result)['ok-one'].warnings.join(), /見つからない: missing\.md/);
-    assert.match(bySlug(result)['ok-one'].warnings.join(), /PR #5 に repo がない/);
+    assert.match(result.warnings.join(), /writing-sample は同名のフォルダがあるため、drafts\.index\.yaml の登録を使いませんでした/);
+    assert.match(bySlug(result)['ok-one'].warnings.join(), /見つかりません: missing\.md/);
+    assert.match(bySlug(result)['ok-one'].warnings.join(), /PR #5 のリポジトリが指定されていません/);
     assert.equal(bySlug(result)['ok-one'].stage, 'writing');
     await writeFile(path.join(root, 'drafts.index.yaml'), 'drafts: [{slug: x, title: t, files: ["../etc/passwd"]}]\n');
     const bad = await scanDrafts(root);
-    assert.match(bad.warnings.join(), /drafts\.index\.yaml を読めなかった/);
+    assert.match(bad.warnings.join(), /drafts\.index\.yaml を読み込めませんでした/);
     assert.equal(bad.drafts.length, 9);
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
@@ -356,7 +356,7 @@ test('due dates: the TaskNote an article mentions most gives the due date; finis
 test('due dates: a missing TaskNotes folder is a warning and the list still shows', async () => {
   const result = await scanDrafts(fixture, { taskNotesDir: path.join(fixture, 'nope') });
   assert.equal(result.drafts.length, 9);
-  assert.match(result.warnings.join(), /TaskNotes を読めなかった/);
+  assert.match(result.warnings.join(), /TaskNotes を読み込めませんでした/);
 });
 
 test('placeholders add to 未決: the editor draft is read when it exists, else the source file', async () => {

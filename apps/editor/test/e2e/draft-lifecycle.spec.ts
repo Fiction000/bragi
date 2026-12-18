@@ -121,7 +121,7 @@ test('dashboard create -> editor input -> finish -> reflected in list and on dis
   await page.goto(origin);
   await expect(page.getByRole('heading', { level: 1, name: /下書き/ })).toBeVisible();
 
-  await page.getByRole('button', { name: '新しく書く' }).click();
+  await page.getByRole('button', { name: '新規作成' }).click();
   const dialog = page.locator('dialog.draft-dialog[open]');
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('タイトル').fill('朝の新規記事');
@@ -129,7 +129,7 @@ test('dashboard create -> editor input -> finish -> reflected in list and on dis
   await expect(dialog.getByTestId('create-filename-preview')).toContainText('Inbox/朝の新規記事.md');
 
   const createResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/create') && r.request().method() === 'POST');
-  await dialog.getByRole('button', { name: '作って書き始める' }).click();
+  await dialog.getByRole('button', { name: '作成して開く' }).click();
   expect((await createResp).status()).toBe(201);
 
   await expect(page).toHaveURL(/\/r\/[A-Za-z0-9_-]+\/$/);
@@ -147,9 +147,9 @@ test('dashboard create -> editor input -> finish -> reflected in list and on dis
 
   const finishResp = page.waitForResponse(r => /\/api\/drafts\/text\/finish$/.test(r.url()) && r.request().method() === 'POST');
   await page.locator('.finish-primary').click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
   expect((await finishResp).status()).toBe(200);
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
 
   const diskText = await readFile(path.join(vault, 'Inbox', '朝の新規記事.md'), 'utf8');
   expect(diskText).toContain('# 朝の新規記事');
@@ -157,7 +157,6 @@ test('dashboard create -> editor input -> finish -> reflected in list and on dis
 
   await page.getByRole('link', { name: '一覧へ' }).or(page.getByRole('link', { name: '下書き一覧へ戻る' })).first().click();
   await expect(page.getByRole('heading', { level: 1, name: /下書き/ })).toBeVisible();
-  await page.getByTestId('side-library-toggle').click();
   await page.locator('nav.side a[data-view="done"]').click();
   await expect(page.locator('[data-section="done"]')).toContainText('朝の新規記事');
   expect(errors).toEqual([]);
@@ -181,11 +180,11 @@ test('duplicate from dashboard and editor keeps original file intact and allows 
   await rowTrigger.click();
   const rowMenu = page.locator('.q-row .row-menu-list');
   await expect(rowMenu).toBeVisible();
-  await expect(rowMenu.getByRole('menuitem')).toHaveText(['名前を変える', '複製する']);
+  await expect(rowMenu.getByRole('menuitem')).toHaveText(['名前を変更', '複製']);
   await expect(rowMenu.getByRole('menuitem', { name: /削除|Delete/i })).toHaveCount(0);
 
   const dupDashResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/duplicate') && r.request().method() === 'POST');
-  await rowMenu.getByRole('menuitem', { name: '複製する' }).click();
+  await rowMenu.getByRole('menuitem', { name: '複製' }).click();
   expect((await dupDashResp).status()).toBe(200);
   await expect(page.locator('.q-row')).toHaveCount(2);
   expect(await readFile(path.join(vault, 'Blog', 'origin.md'), 'utf8')).toBe(originalText);
@@ -199,12 +198,12 @@ test('duplicate from dashboard and editor keeps original file intact and allows 
   await page.getByRole('button', { name: '編集メニュー' }).click();
   const editorMenu = page.locator('.mobile-editor-menu');
   await expect(editorMenu).toBeVisible();
-  await expect(editorMenu.getByRole('menuitem', { name: '名前を変える' })).toBeVisible();
-  await expect(editorMenu.getByRole('menuitem', { name: '複製する' })).toBeVisible();
+  await expect(editorMenu.getByRole('menuitem', { name: '名前を変更' })).toBeVisible();
+  await expect(editorMenu.getByRole('menuitem', { name: '複製' })).toBeVisible();
   await expect(editorMenu.getByRole('button', { name: /削除|Delete/i })).toHaveCount(0);
 
   const dupEditorResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/duplicate') && r.request().method() === 'POST');
-  await editorMenu.getByRole('menuitem', { name: '複製する' }).click();
+  await editorMenu.getByRole('menuitem', { name: '複製' }).click();
   expect((await dupEditorResp).status()).toBe(200);
   await expect(page).not.toHaveURL(firstUrl);
 
@@ -220,7 +219,7 @@ test('duplicate from dashboard and editor keeps original file intact and allows 
 
   const finishCopy = page.waitForResponse(r => /\/api\/drafts\/text\/finish$/.test(r.url()) && r.request().method() === 'POST');
   await page.locator('.finish-primary').click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
   expect((await finishCopy).status()).toBe(200);
 
   expect(await readFile(path.join(vault, 'Blog', 'origin.md'), 'utf8')).toBe(originalText);
@@ -246,12 +245,12 @@ test('rename from dashboard and editor updates URL/file, flushes unsaved edits, 
 
   // 1. Rename from dashboard row menu
   await page.getByRole('button', { name: '別の記事の操作' }).click();
-  await page.locator('.q-row .row-menu-list').getByRole('menuitem', { name: '名前を変える' }).click();
+  await page.locator('.q-row .row-menu-list').getByRole('menuitem', { name: '名前を変更' }).click();
   const dashRenameDialog = page.locator('dialog.draft-dialog[open]');
   await expect(dashRenameDialog).toBeVisible();
   await dashRenameDialog.getByLabel('新しいファイル名').fill('other-renamed');
   const dashRenResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-  await dashRenameDialog.getByRole('button', { name: 'ファイル名を変える' }).click();
+  await dashRenameDialog.getByRole('button', { name: '変更' }).click();
   expect((await dashRenResp).status()).toBe(200);
   await expect(dashRenameDialog).toHaveCount(0);
   expect((await readdir(path.join(vault, 'Blog'))).sort()).toEqual(['first-draft.md', 'other-renamed.md']);
@@ -269,12 +268,12 @@ test('rename from dashboard and editor updates URL/file, flushes unsaved edits, 
 
   // Open ⋯ menu immediately (before 800ms debounce) and rename -> must flush save first!
   await page.getByRole('button', { name: '編集メニュー' }).click();
-  await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変える' }).click();
+  await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変更' }).click();
   const editorRenameDialog = page.locator('dialog.draft-dialog[open]');
   await expect(editorRenameDialog).toBeVisible();
   await editorRenameDialog.getByLabel('新しいファイル名').fill('renamed-in-editor');
   const editorRenResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-  await editorRenameDialog.getByRole('button', { name: 'ファイル名を変える' }).click();
+  await editorRenameDialog.getByRole('button', { name: '変更' }).click();
   expect((await editorRenResp).status()).toBe(200);
 
   // Seamless navigation to new URL and preserved text (freshly mounted editor loads the saved file as clean)
@@ -300,7 +299,7 @@ test('rename from dashboard and editor updates URL/file, flushes unsaved edits, 
   // Finish after rename writes back cleanly to renamed-in-editor.md
   const finishResp = page.waitForResponse(r => /\/api\/drafts\/text\/finish$/.test(r.url()) && r.request().method() === 'POST');
   await page.locator('.finish-primary').click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
   expect((await finishResp).status()).toBe(200);
   expect(await readFile(path.join(vault, 'Blog', 'renamed-in-editor.md'), 'utf8')).toContain('リネーム直前の未保存編集');
   expect(errors).toEqual([]);
@@ -332,7 +331,7 @@ test('responsive layout and themes: zero overflow and zero console errors across
       // 新しく書く heads the sidebar; under 1024px the sidebar is the drawer behind the menu button.
       const newButton = async () => {
         if (vp.width < 1024) await page.locator('.mhead-menu').click();
-        return page.getByRole('button', { name: '新しく書く' });
+        return page.getByRole('button', { name: '新規作成' });
       };
       await expect(await newButton()).toBeVisible();
       await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => null))));
@@ -376,7 +375,7 @@ test('responsive layout and themes: zero overflow and zero console errors across
     await expect(page.locator('.mobile-editor-menu')).toBeVisible();
     await expectNoHorizontalOverflow(page, vp.width, '.app');
     await capture(page, `editor-menu-${scheme}-${vp.name}.png`);
-    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変える' }).click();
+    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変更' }).click();
     await expect(page.locator('dialog.draft-dialog[open]')).toBeVisible();
     await expectNoHorizontalOverflow(page, vp.width, 'dialog.draft-dialog[open]');
     await capture(page, `dialog-rename-${scheme}-${vp.name}.png`);
@@ -483,21 +482,21 @@ test('rename failure (409 conflict and 409 busy) preserves running review, Ask, 
 
     // 2. Open Ask and receive an answer
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '尋ねる' }).click();
-    const askDialog = page.getByRole('dialog', { name: '尋ねる' });
+    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: 'この原稿について質問' }).click();
+    const askDialog = page.getByRole('dialog', { name: '質問' });
     await expect(askDialog).toBeVisible();
     await askDialog.locator('input').fill('構成はどうですか？');
-    await askDialog.getByRole('button', { name: '尋ねる' }).click();
+    await askDialog.getByRole('button', { name: '質問する' }).click();
     await expect(askDialog.getByTestId('ask-answer')).toContainText('構成は明快です。');
 
     // 3. Attempt a conflicting rename (-> 409) and cancel dialog
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変える' }).click();
+    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変更' }).click();
     const dialog = page.locator('dialog.draft-dialog[open]');
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('新しいファイル名').fill('taken');
     const conflictResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-    await dialog.getByRole('button', { name: 'ファイル名を変える' }).click();
+    await dialog.getByRole('button', { name: '変更' }).click();
     expect((await conflictResp).status()).toBe(409);
     await expect(dialog.locator('.draft-dialog-error')).toBeVisible();
     await page.keyboard.press('Escape');
@@ -541,14 +540,14 @@ test('rename failure (409 conflict and 409 busy) preserves running review, Ask, 
     await inlineForm.locator('input').fill('もっと簡潔にしてください');
 
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変える' }).click();
+    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変更' }).click();
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('新しいファイル名').fill('taken');
     const conflictResp2 = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-    await dialog.getByRole('button', { name: 'ファイル名を変える' }).click();
+    await dialog.getByRole('button', { name: '変更' }).click();
     expect((await conflictResp2).status()).toBe(409);
     await expect(dialog.locator('.draft-dialog-error')).toBeVisible();
-    await dialog.getByRole('button', { name: 'やめる' }).click();
+    await dialog.getByRole('button', { name: 'キャンセル' }).click();
     await expect(dialog).toHaveCount(0);
 
     // Both inline request and running review must remain intact
@@ -560,17 +559,17 @@ test('rename failure (409 conflict and 409 busy) preserves running review, Ask, 
     // 5. Attempting rename to a valid non-conflicting name while review is running must return 409 busy and leave file & review intact
     const beforeUrl = page.url();
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変える' }).click();
+    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変更' }).click();
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('新しいファイル名').fill('first-renamed');
     const busyRespPromise = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-    await dialog.getByRole('button', { name: 'ファイル名を変える' }).click();
+    await dialog.getByRole('button', { name: '変更' }).click();
     const busyResp = await busyRespPromise;
     expect(busyResp.status()).toBe(409);
     const busyBody = await busyResp.json();
     expect(busyBody.code).toBe('busy');
-    await expect(dialog.locator('.draft-dialog-error')).toContainText('エージェントの処理やレビューが終わってから名前を変えてください。');
-    await dialog.getByRole('button', { name: 'やめる' }).click();
+    await expect(dialog.locator('.draft-dialog-error')).toContainText('エージェントの処理かレビューが終わってから、名前を変更してください。');
+    await dialog.getByRole('button', { name: 'キャンセル' }).click();
     await expect(dialog).toHaveCount(0);
 
     // File, URL, running review, and inline request must all remain untouched
@@ -588,11 +587,11 @@ test('rename failure (409 conflict and 409 busy) preserves running review, Ask, 
     await expect(page.getByText('文末を整えます。')).toBeVisible({ timeout: 10_000 });
 
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変える' }).click();
+    await page.locator('.mobile-editor-menu').getByRole('menuitem', { name: '名前を変更' }).click();
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('新しいファイル名').fill('first-renamed');
     const okResp = page.waitForResponse(r => r.url().endsWith('/api/drafts/rename') && r.request().method() === 'POST');
-    await dialog.getByRole('button', { name: 'ファイル名を変える' }).click();
+    await dialog.getByRole('button', { name: '変更' }).click();
     expect((await okResp).status()).toBe(200);
 
     await expect(page).not.toHaveURL(beforeUrl);

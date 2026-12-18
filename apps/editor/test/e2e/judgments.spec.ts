@@ -39,24 +39,24 @@ async function editAndFinish(page) {
   const put = await fetch(`${base}/api/drafts/editing-v1`, { method: 'PUT', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ state: { markdown, notes: [] }, baseRevision: first.revision }) });
   expect(put.status).toBe(200);
   await page.goto(`${base}/`);
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
 }
 
 test('the completion screen lists the judgments; 採る with 全体 writes a global decision, 捨てる marks the proposal', async ({ page }) => {
   await editAndFinish(page);
-  await expect(page.getByText('直しを読んで、判断を探しています…')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3 件' })).toBeVisible();
+  await expect(page.getByText('直した内容からルール案を探しています…')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'この直しから見つかったルール案　3 件' })).toBeVisible();
   const first = page.locator('article.judgment').first();
   await expect(first.getByRole('radio', { name: 'エッセイ' })).toHaveAttribute('aria-checked', 'true');
-  await first.getByRole('button', { name: /根拠の直し 1 か所/ }).click();
+  await first.getByRole('button', { name: /元になった直し 1 か所/ }).click();
   await expect(first.locator('del')).toHaveText('## TL;DR');
   await expect(first.locator('ins')).toHaveText('## この記事でわかること');
-  await first.getByRole('radio', { name: '全体' }).click();
-  await first.getByRole('button', { name: '採る' }).click();
-  await expect(first.getByText(/台帳に入れました/)).toBeVisible();
-  await page.locator('article.judgment').nth(1).getByRole('button', { name: '捨てる' }).click();
-  await expect(page.getByText('捨てました')).toBeVisible();
+  await first.getByRole('radio', { name: '共通' }).click();
+  await first.getByRole('button', { name: 'ルールに追加' }).click();
+  await expect(first.getByText(/ルールに追加しました/)).toBeVisible();
+  await page.locator('article.judgment').nth(1).getByRole('button', { name: '使わない' }).click();
+  await expect(page.getByText('使わないことにしました')).toBeVisible();
   await expect(page.locator('article.judgment').nth(2)).toContainText('打ち消しの一文を足さない。');
   const decisions = (await (await fetch(`${origin}/api/ledger`)).json()).decisions.map(d => [d.meta.scope, d.meta.medium, d.body]);
   expect(decisions).toContainEqual(['global', null, '要点まとめの見出しは「TL;DR」とせず「この記事でわかること」と書く。']);
@@ -67,14 +67,14 @@ test('a failing agent shows the error and 再試行 brings the judgments', async
   fail = true;
   await editAndFinish(page);
   await expect(page.getByRole('alert')).toContainText('Anthropic API に届きませんでした。接続を確かめてください。');
-  await expect(page.getByText('確定は済んでいます。')).toBeVisible();
+  await expect(page.getByText('編集内容は保存済みです。')).toBeVisible();
   fail = false;
   await page.getByRole('button', { name: '再試行' }).click();
-  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3 件' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'この直しから見つかったルール案　3 件' })).toBeVisible();
 });
 
-test('a finish without judgments offers 判断を探す instead of waiting forever', async ({ page }) => {
-  // As if starting had failed right after the finish: the first read finds nothing, and the file is gone when 判断を探す is pressed.
+test('a finish without judgments offers ルール案を探す instead of waiting forever', async ({ page }) => {
+  // As if starting had failed right after the finish: the first read finds nothing, and the file is gone when ルール案を探す is pressed.
   let first = true;
   await page.route('**/api/drafts/editing-v1/judgments', async route => {
     if (route.request().method() === 'GET' && first) { first = false; return route.fulfill({ json: { status: 'none' } }); }
@@ -82,14 +82,14 @@ test('a finish without judgments offers 判断を探す instead of waiting forev
     return route.continue();
   });
   await editAndFinish(page);
-  await expect(page.getByText('この確定では、まだ判断を探していません。')).toBeVisible();
+  await expect(page.getByText('この原稿では、まだルール案を探していません。')).toBeVisible();
   const file = path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json');
   await expect.poll(async () => JSON.parse(await readFile(file, 'utf8').catch(() => '{}')).status).toBe('done');
-  await page.getByRole('button', { name: '判断を探す' }).click();
-  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3 件' })).toBeVisible();
+  await page.getByRole('button', { name: 'ルール案を探す' }).click();
+  await expect(page.getByRole('heading', { name: 'この直しから見つかったルール案　3 件' })).toBeVisible();
 });
 
-test('a read that fails offers 読み込み直す, which reads again instead of starting a new run', async ({ page }) => {
+test('a read that fails offers 再読み込み, which reads again instead of starting a new run', async ({ page }) => {
   let failures = 1;
   await page.route('**/api/drafts/editing-v1/judgments', async route => {
     if (route.request().method() === 'GET' && failures > 0) { failures--; return route.abort(); }
@@ -99,6 +99,6 @@ test('a read that fails offers 読み込み直す, which reads again instead of 
   await expect(page.getByRole('alert')).toContainText('読み込めませんでした');
   const file = path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json');
   await expect.poll(async () => JSON.parse(await readFile(file, 'utf8').catch(() => '{}')).status).toBe('done');
-  await page.getByRole('button', { name: '読み込み直す' }).click();
-  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　3 件' })).toBeVisible();
+  await page.getByRole('button', { name: '再読み込み' }).click();
+  await expect(page.getByRole('heading', { name: 'この直しから見つかったルール案　3 件' })).toBeVisible();
 });

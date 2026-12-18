@@ -75,12 +75,12 @@ async function select(page: Page, from: string, to = from) {
 }
 
 async function ask(page: Page, request: string) {
-  await page.getByRole('textbox', { name: '依頼' }).fill(request);
+  await page.getByRole('textbox', { name: '書き直しの指示' }).fill(request);
   await page.getByRole('button', { name: '送る' }).click();
 }
 
 const savedMarkdown = async (page: Page, origin: string) => (await (await page.request.get(`${origin}/api/drafts/inline-sample`)).json()).state.markdown as string;
-const dialogOf = (page: Page) => page.getByRole('dialog', { name: 'インライン依頼' });
+const dialogOf = (page: Page) => page.getByRole('dialog', { name: '書き直しの依頼' });
 
 function watchErrors(page: Page) {
   const errors: string[] = [];
@@ -125,7 +125,7 @@ for (const scheme of ['dark', 'light'] as const) {
       expect(await dialog.getByTestId('inline-diff-row').locator('del').evaluate(el => getComputedStyle(el).textDecorationLine)).toBe('line-through');
       await cardFits(page);
       await shoot(page, `cmdk-delete-${scheme}-1440.png`);
-      await dialog.getByRole('button', { name: '削除を採る' }).click();
+      await dialog.getByRole('button', { name: '削除を採用' }).click();
       await expect(dialog).toHaveCount(0);
       await expect(page.locator('.ProseMirror')).not.toContainText('ネイティブ');
       expect(await page.locator('.ProseMirror p').evaluateAll(ps => ps.filter(p => !p.textContent!.trim()).length)).toBe(0);
@@ -154,13 +154,13 @@ test('keep-as-is advice shows the answer without a diff or 採る, 頼み直す 
     await expect(dialog.getByTestId('inline-answer-label')).toHaveText('そのまま残す提案');
     await expect(dialog.getByTestId('inline-rationale')).toHaveText(KEEP_WHY);
     await expect(dialog.locator('.inline-diff')).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: '採る' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: '採用' })).toHaveCount(0);
     await expect(dialog.locator('.inline-request-error')).toHaveCount(0);
     await expect(page.locator('.suggestion-item')).toHaveCount(0);
     await cardFits(page);
     await shoot(page, 'cmdk-advice-dark-1440.png');
-    await dialog.getByRole('button', { name: '頼み直す' }).click();
-    await expect(page.getByRole('textbox', { name: '依頼' })).toHaveValue(ASK);
+    await dialog.getByRole('button', { name: 'もう一度依頼' }).click();
+    await expect(page.getByRole('textbox', { name: '書き直しの指示' })).toHaveValue(ASK);
     await ask(page, 'じゃあ短くして');
     await expect.poll(() => app.posts.length).toBe(2);
     app.answer({ quote: QUOTE, replacement: QUOTE, rationale: KEEP_WHY });
@@ -185,7 +185,7 @@ test('a multi-paragraph answer that removes one paragraph applies in one step an
     app.answer({ spans: ['日本語の押韻は母音の響きで揃えるのが基本です。', ''], rationale: REMOVE_WHY });
     const dialog = dialogOf(page);
     await expect(dialog.getByTestId('inline-rationale')).toHaveText(REMOVE_WHY);
-    await dialog.getByRole('button', { name: '採る' }).click();
+    await dialog.getByRole('button', { name: '採用' }).click();
     await expect(dialog).toHaveCount(0);
     await expect.poll(() => savedMarkdown(page, app.origin), { timeout: 8000 }).toBe(WITHOUT);
     await page.keyboard.press('Meta+z');

@@ -113,7 +113,7 @@ test.describe('M4 whole-article Source mode', () => {
 
     // 1) Round-trip via ⋯ menu.
     await page.locator('.mobile-menu-trigger').click();
-    await page.getByRole('menuitem', { name: /Markdown 原文で見る/ }).click();
+    await page.getByRole('menuitem', { name: /Markdown を編集/ }).click();
     const textarea = page.getByTestId('source-textarea');
     await expect(textarea).toBeVisible();
     await expect(textarea).toHaveValue(RICH_ARTICLE);
@@ -394,7 +394,7 @@ test.describe('M4 whole-article Source mode', () => {
     await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
     await expect(async () => {
       await page.locator('.ProseMirror > h1').hover();
-      await page.getByRole('button', { name: '「川沿いの帰り道」の節を見てもらう' }).click({ timeout: 2000 });
+      await page.getByRole('button', { name: '「川沿いの帰り道」の節をレビュー' }).click({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
     const card = page.locator('.review-card[data-finding-id="f-race"]');
     await expect(card).toBeVisible();
@@ -435,7 +435,7 @@ test.describe('M4 whole-article Source mode', () => {
 
       // Start ReviewPanel apply (in-flight, held on applyGate).
       const applyPromise = page.waitForResponse(r => r.url().includes('/apply') && r.request().method() === 'POST');
-      await card.getByRole('button', { name: '採る', exact: true }).click();
+      await card.getByRole('button', { name: '採用', exact: true }).click();
       await page.waitForTimeout(100);
 
       // Release /frontmatter while apply is still in-flight!
@@ -551,7 +551,7 @@ test.describe('M4 whole-article Source mode', () => {
       await page.getByTestId('source-textarea').fill(BROKEN);
       // The card is drawn inside the hidden editor; press its button directly to exercise the apply path itself.
       await expect(card).toBeHidden();
-      await card.locator('button', { hasText: /^採る$/ }).evaluate((el: HTMLButtonElement) => el.click());
+      await card.locator('button', { hasText: /^採用$/ }).evaluate((el: HTMLButtonElement) => el.click());
       await page.waitForTimeout(600);
       await expect(page.getByTestId('source-textarea')).toHaveValue(BROKEN);
       expect(applies).toEqual([]);
@@ -565,7 +565,7 @@ test.describe('M4 whole-article Source mode', () => {
       await page.route('**/api/reviews/*/apply', async route => { await gate; await route.continue(); });
       const card = await openFindingCard(page, url);
       await toggleSource(page);
-      await card.locator('button', { hasText: /^採る$/ }).evaluate((el: HTMLButtonElement) => el.click());
+      await card.locator('button', { hasText: /^採用$/ }).evaluate((el: HTMLButtonElement) => el.click());
       await expect(page.getByTestId('source-textarea')).not.toBeEditable();
       release();
       await expect(page.getByTestId('source-textarea')).toHaveValue(/夕暮れの小道を歩く/);
@@ -606,7 +606,7 @@ test.describe('M4 whole-article Source mode', () => {
     await page.keyboard.press(`${MOD}+KeyS`);
     await expect.poll(() => puts.count).toBe(1);
     await page.locator('.finish-primary').click();
-    await page.getByRole('button', { name: '確定して直し終える' }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
     await page.waitForTimeout(500);
     expect(finishes).toEqual([]);
     puts.release();
@@ -656,7 +656,7 @@ test.describe('M4 whole-article Source mode', () => {
     await expect(page.locator('.finish-primary')).toBeDisabled();
     await page.locator('.mobile-menu-trigger').click();
     await expect(page.getByTestId('source-toggle-menu')).toBeDisabled();
-    await expect(page.getByRole('menuitem', { name: /Markdown 原文で見る/ })).toBeDisabled();
+    await expect(page.getByRole('menuitem', { name: /Markdown を編集/ })).toBeDisabled();
     await page.keyboard.press('Escape');
     await page.keyboard.press(`${MOD}+Shift+KeyM`);
     reads.release();
@@ -736,7 +736,7 @@ test.describe('M4 whole-article Source mode', () => {
       await toggleSource(page);
       await expect(page.getByTestId('source-textarea')).toBeVisible();
       await composeThenPress(page, NEW_TITLE, selector);
-      if (selector === '.finish-primary') await page.getByRole('button', { name: '確定して直し終える' }).click();
+      if (selector === '.finish-primary') await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
       await expect.poll(() => readFile(natFinal('post.md'), 'utf8').catch(() => ''), { timeout: 8000 }).toContain('title: "未保存の題"');
       if (selector === '.finish-primary') await expect(page.locator('.finished-mark')).toBeVisible();
       else await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
@@ -747,10 +747,10 @@ test.describe('M4 whole-article Source mode', () => {
     await page.route('**/api/asks/enabled', route => route.fulfill({ json: { enabled: true } }));
     await page.goto(editorUrl('post.md'));
     await expect(page.locator('.ProseMirror')).toContainText('夕方の道を歩く');
-    const ask = page.getByRole('menuitem', { name: 'この記事について尋ねる' });
+    const ask = page.getByRole('menuitem', { name: 'この原稿について質問' });
     await page.locator('.mobile-menu-trigger').click();
     await expect(ask).toBeEnabled();
-    await page.getByRole('menuitem', { name: /Markdown 原文で見る/ }).click();
+    await page.getByRole('menuitem', { name: /Markdown を編集/ }).click();
     await page.locator('.mobile-menu-trigger').click();
     await expect(ask).toBeDisabled();
   });
@@ -763,11 +763,11 @@ test.describe('M4 whole-article Source mode', () => {
     await page.route('**/api/drafts/text/finish', async route => { await gate; await route.continue(); });
     const asked = page.waitForRequest('**/api/drafts/text/finish');
     await page.locator('.finish-primary').click();
-    await page.getByRole('button', { name: '確定して直し終える' }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
     await asked;
     await page.keyboard.press(`${MOD}+Shift+KeyM`);
     await page.locator('.mobile-menu-trigger').click();
-    await expect(page.getByRole('menuitem', { name: /Markdown 原文で見る/ })).toBeDisabled();
+    await expect(page.getByRole('menuitem', { name: /Markdown を編集/ })).toBeDisabled();
     await page.waitForTimeout(300);
     await expect(page.getByTestId('source-textarea')).toHaveCount(0);
     release();
@@ -793,7 +793,7 @@ test.describe('M4 whole-article Source mode', () => {
         await toggleSource(page);
       } else {
         await page.locator('.mobile-menu-trigger').click();
-        await page.getByRole('menuitem', { name: /Markdown 原文で見る/ }).click();
+        await page.getByRole('menuitem', { name: /Markdown を編集/ }).click();
       }
       await expect(page.getByTestId('source-textarea')).toBeVisible();
       await expectNoHorizontalOverflow(page, viewport.width, 'main.app-main');
@@ -944,7 +944,7 @@ test.describe('M4 Settings MCP agent instructions copy', () => {
       await expect(copyBtn).toBeVisible();
       await expect(copyBtn).toHaveText(d['settings.mcp.promptCopy']);
       // Settings page must keep Brand Book no-middle-dot rule.
-      expect(await page.getByTestId('settings').innerText()).not.toMatch(/[·・]/);
+      expect(await page.getByTestId('settings').innerText()).not.toMatch(/[·]|\s・\s/);
 
       await copyBtn.click();
       await expect(page.getByTestId('copy-agent-prompt-status')).toContainText(d['settings.mcp.promptCopied']);

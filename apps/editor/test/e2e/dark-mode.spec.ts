@@ -157,19 +157,19 @@ test.describe('welcome (初回)', () => {
   test('1440: an obsidian panel with the mark, the name and the tagline beside the paper sheet', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(app.origin);
-    await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
     const panel = page.locator('.setup-panel');
     await expect(panel).toBeVisible();
     await expect(panel.locator('svg')).toBeVisible();
     await expect(panel).toContainText('Bragi');
-    await expect(panel).toContainText('直しから、判断が育つ。');
+    await expect(panel).toContainText('その直し、AIが覚えます。');
     const box = (await panel.boundingBox())!;
     expect(Math.round(box.width)).toBeGreaterThanOrEqual(480);
     expect(Math.round(box.width)).toBeLessThanOrEqual(520);
     expect(box.height).toBe(900);
     expect(await bg(page, '.setup-panel')).toBe(rgb(LIGHT.masthead));
     expect(await bg(page, '.setup-pane')).not.toBe(rgb(LIGHT.masthead));
-    await expect(page.locator('.setup-top .setup-step')).toHaveText(['1 どこで書くか', '2 範囲', '3 エージェント']);
+    await expect(page.locator('.setup-top .setup-step')).toHaveText(['1 保存先', '2 対象フォルダ', '3 エージェント']);
     await expect(page.locator('.setup-card-kind')).toHaveCount(3);
     expect(await page.locator('.setup-card-kind').first().evaluate(el => getComputedStyle(el).borderTopWidth)).toBe('1px');
     await expect(page.getByText(/^\/(Users|var|private|tmp)/)).toHaveCount(0);
@@ -184,7 +184,7 @@ test.describe('welcome (初回)', () => {
   test('390: the panel gives way to a compact obsidian bar and a sample band with the three strings, with no overflow', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(app.origin);
-    await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
     await expect(page.locator('.setup-panel')).toBeHidden();
     const bar = page.locator('.setup-top');
     await expect(bar).toContainText('Bragi');
@@ -230,7 +230,7 @@ test.describe('drafts and Judgments in both themes', () => {
       const style = await view.locator('li.cand-row').first().evaluate(el => getComputedStyle(el).boxShadow);
       expect(style).toBe('none');
       expect(await bg(page, '.side')).toBe(rgb(scheme === 'dark' ? '#161311' : '#eee9de'));
-      await expect(view.getByText(/採ると判断台帳に入り/)).toBeVisible();
+      await expect(view.getByText(/追加すると、次の下書きから使われます/)).toBeVisible();
       await noOverflow(page, `proposals ${scheme}`);
       await shot(page, `proposals-${scheme}-1440`);
     }

@@ -24,7 +24,7 @@ test('archiving the last draft of the chosen folder falls back to every folder, 
   await folder.selectOption({ label: 'Solo（1）' });
   const rows = page.locator('[data-section="untouched"] .q-row');
   await expect(rows).toHaveCount(1);
-  await page.getByRole('button', { name: 'ひとつだけの記事を片付ける' }).click();
+  await page.getByRole('button', { name: 'ひとつだけの記事をアーカイブ' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'ひとつだけの記事' })).toBeVisible();
   await expect(folder).toHaveValue('*');
   await expect(rows).toHaveCount(8);
@@ -47,10 +47,10 @@ test('a search left on when the last live draft is archived keeps its box and it
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${origin}/#/all`);
-  const find = page.getByRole('searchbox', { name: '記事を探す' });
+  const find = page.getByRole('searchbox', { name: '原稿を検索' });
   await find.fill('live-one');
   await expect(page.locator('.q-row')).toHaveCount(1);
-  await page.getByRole('button', { name: /live-one.*を片付ける/ }).click();
+  await page.getByRole('button', { name: /live-one.*をアーカイブ/ }).click();
   await expect(find).toBeVisible();
   await expect(find).toHaveValue('live-one');
   // Search always includes archived drafts, tagged with アーカイブ.
@@ -68,7 +68,7 @@ test('/ finds only when no dialog is open', async ({ page }) => {
   server = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, port: 0, github: null, taskNotesDir: null, distill: null });
   origin = `http://127.0.0.1:${server.address().port}`;
   await page.goto(origin);
-  const find = page.getByRole('searchbox', { name: '記事を探す' });
+  const find = page.getByRole('searchbox', { name: '原稿を検索' });
   await expect(find).toBeVisible();
   await page.evaluate(() => { const d = document.createElement('div'); d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.id = 'fake-modal'; document.body.append(d); });
   await page.keyboard.press('/');

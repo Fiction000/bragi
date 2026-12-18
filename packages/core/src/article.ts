@@ -30,11 +30,11 @@ export function resolveRecord(fields: z.output<typeof articleFieldsSchema>): { r
   for (const ref of fields.pr) {
     if (typeof ref === 'number') {
       if (fields.repo) prs.push({ repo: fields.repo, number: ref });
-      else problems.push(`PR #${ref} に repo がない`);
+      else problems.push(`PR #${ref} のリポジトリが指定されていません`);
     } else {
       const m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(ref);
       if (m) prs.push({ repo: m[1], number: Number(m[2]) });
-      else problems.push(`PR の URL を読めない: ${ref}`);
+      else problems.push(`PR の URL を読み取れません: ${ref}`);
     }
   }
   return { record: { repo: fields.repo ?? null, branch: fields.branch ?? null, prs }, problems };
@@ -53,7 +53,7 @@ export async function readArticleYaml(file: string): Promise<{ record: ArticleRe
     const fields = articleYamlSchema.parse(parse(text) ?? {});
     return { ...resolveRecord(fields), medium: fields.medium ?? null };
   } catch (e) {
-    return { record: { repo: null, branch: null, prs: [] }, medium: null, problems: [`article.yaml を読めなかった（無視して推測に戻る）: ${summarizeError(e)}`] };
+    return { record: { repo: null, branch: null, prs: [] }, medium: null, problems: [`article.yaml を読み込めませんでした: ${summarizeError(e)}`] };
   }
 }
 

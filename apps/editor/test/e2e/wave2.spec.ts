@@ -44,15 +44,15 @@ test.describe('the editor of one run', () => {
 
   test('F14 help: ⋯ menu and ? open one dialog of shortcuts; Esc closes it and focus comes back; ? in the text is just a character', async ({ browser }) => {
     const page = await open(browser);
-    const help = page.getByRole('dialog', { name: '使い方・ショートカット' });
+    const help = page.getByRole('dialog', { name: '使い方とショートカット' });
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await page.getByRole('menuitem', { name: /使い方とキー操作/ }).click();
+    await page.getByRole('menuitem', { name: /ヘルプとショートカット|使い方とショートカット/ }).click();
     await expect(help).toBeVisible();
     await expect(help.getByRole('heading', { name: '基本の流れ' })).toBeVisible();
     await expect(help.getByRole('heading', { name: 'エディターのショートカット' })).toBeVisible();
-    await expect(help).toContainText('判断台帳');
-    await expect(help).toContainText('採否待ち');
-    await expect(help).toContainText('修正事例');
+    await expect(help).toContainText('スタイルルール');
+    await expect(help).toContainText('ルールの提案');
+    await expect(help).toContainText('修正例');
     await expect(help.getByRole('button', { name: '閉じる' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(help).toHaveCount(0);
@@ -77,7 +77,7 @@ test.describe('the editor of one run', () => {
     const h2 = page.locator('.ProseMirror h2').first();
     await expect(async () => { await h2.hover(); await expect(page.locator('.section-pill')).toBeVisible({ timeout: 1000 }); }).toPass({ timeout: 10_000 });
     const pill = page.locator('.section-pill');
-    await expect(pill.getByRole('button', { name: '「橋の下」の節を見てもらう' })).toBeVisible();
+    await expect(pill.getByRole('button', { name: '「橋の下」の節をレビュー' })).toBeVisible();
     const [headBox, pillBox] = [await h2.boundingBox(), await pill.boundingBox()];
     // On the heading's own line, or just above it when the line is full: never below, over the paragraph.
     expect(pillBox!.y).toBeLessThan(headBox!.y + headBox!.height);
@@ -94,7 +94,7 @@ test.describe('the editor of one run', () => {
     await expect(add).toBeVisible();
     await expect(add.locator('svg.note-icon')).toHaveCount(1);
     expect((await add.textContent())?.trim()).toBe('');
-    await expect(add).toHaveAccessibleName('理由を書く');
+    await expect(add).toHaveAccessibleName('理由を追加');
   });
 
   test('F23 heading jump opens at the start of the article, marks where it is, filters as you type, and Tab stays inside without landing on rows', async ({ browser }) => {
@@ -192,7 +192,7 @@ test.describe('the editor of one run', () => {
     await page.waitForTimeout(800);
     expect(puts.length, '⌘S does not retry a conflict').toBe(before);
     // Pressed without moving focus, so the note still holds its spaces when the fork is sent.
-    await notice.getByRole('button', { name: '自分の版を別に保存' }).evaluate(b => (b as HTMLButtonElement).click());
+    await notice.getByRole('button', { name: '自分の版を別ファイルに保存' }).evaluate(b => (b as HTMLButtonElement).click());
     await expect.poll(() => forkBody).toBeTruthy();
     expect(forkBody.state.notes.filter((n: { body: string }) => !n.body.trim())).toEqual([]);
   });
@@ -219,10 +219,10 @@ test.describe('the list, the ledger and Settings', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(origin);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    const help = page.getByRole('dialog', { name: '使い方・ショートカット' });
-    await page.getByRole('navigation', { name: 'ビューの切り替え' }).getByRole('button', { name: /使い方とキー操作/ }).click();
+    const help = page.getByRole('dialog', { name: '使い方とショートカット' });
+    await page.getByRole('navigation', { name: 'ビューの切り替え' }).getByRole('button', { name: /ヘルプとショートカット|使い方とショートカット/ }).click();
     await expect(help).toBeVisible();
-    await expect(help.getByRole('heading', { name: '一覧・採否待ちのショートカット' })).toBeVisible();
+    await expect(help.getByRole('heading', { name: '一覧とルールの提案のショートカット' })).toBeVisible();
     await page.mouse.click(4, 4);
     await expect(help).toHaveCount(0);
     await page.keyboard.press('?');
@@ -242,18 +242,18 @@ test.describe('the list, the ledger and Settings', () => {
     // 出どころ never shows a raw ID or a hover-only tooltip.
     await expect(page.locator('.ledger-source[title]')).toHaveCount(0);
     await expect(page.locator('.decision-table')).not.toContainText('synthetic');
-    const find = page.getByRole('searchbox', { name: '判断ルールを探す' });
+    const find = page.getByRole('searchbox', { name: 'ルールを検索' });
     await find.fill('心情');
     await expect(page.locator('tbody tr')).toHaveCount(1);
     await expect(page.getByRole('status').filter({ hasText: '件' })).toHaveText('1 / 3 件');
     await find.fill('');
-    const scope = page.getByRole('radiogroup', { name: '範囲' });
-    await scope.getByRole('radio', { name: 'すべて' }).focus();
+    const scope = page.getByRole('radiogroup', { name: '適用範囲' });
+    await scope.getByRole('radio', { name: 'すべて' }).first().focus();
     await page.keyboard.press('ArrowRight');
     await expect(page.locator('tbody tr')).toHaveCount(1);
-    await expect(scope.getByRole('radio', { checked: true })).not.toHaveText('すべて');
+    await expect(scope.getByRole('radio').nth(1)).toHaveAttribute('aria-checked', 'true');
     await find.fill('どこにもない言葉');
-    await expect(page.getByText('条件に合う判断はありません。')).toBeVisible();
+    await expect(page.getByText('条件に合うルールはありません。')).toBeVisible();
     // One clear button only: the browser's own is turned off.
     expect(await page.evaluate(() => [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).some(rule =>
       rule instanceof CSSStyleRule && rule.selectorText.includes('::-webkit-search-cancel-button') && rule.style.getPropertyValue('appearance') === 'none'))).toBe(true);
@@ -267,13 +267,13 @@ test.describe('the list, the ledger and Settings', () => {
     await page.goto(`${origin}/#/proposals`);
     const detail = page.getByTestId('cand-detail');
     await expect(detail).toBeVisible();
-    const scope = detail.getByRole('radiogroup', { name: '範囲' });
-    await expect(scope.getByRole('radio', { checked: true })).toHaveText('記事');
-    await scope.getByRole('radio', { name: '全体' }).click();
+    const scope = detail.getByRole('radiogroup', { name: '適用範囲' });
+    await expect(scope.getByRole('radio', { checked: true })).toHaveText('この原稿');
+    await scope.getByRole('radio', { name: '共通' }).click();
     await page.keyboard.press('Escape');
     await page.locator('li.cand-row').first().focus();
     await page.keyboard.press('a');
-    await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
+    await expect(page.locator('.cand-toast')).toContainText('ルールに追加しました');
     await expect.poll(async () => (await readdir(led)).length, { timeout: 10_000 }).toBe(4);
     const files = await readdir(led);
     const added = files.find(f => !/-[abc]\.md$/.test(f))!;
@@ -288,14 +288,14 @@ test.describe('the list, the ledger and Settings', () => {
   const adoptOnly = async (page: Page) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${origin}/#/proposals`);
-    await page.getByTestId('cand-detail').getByRole('button', { name: /採る/ }).click();
+    await page.getByTestId('cand-detail').getByRole('button', { name: /ルールに追加/ }).click();
     await expect(page.locator('.cand-toast')).toBeVisible();
   };
 
   test('an adopt still held for Undo shows in the ledger opened right after it', async ({ page }) => {
     await slowAdopt(page);
     await adoptOnly(page);
-    await page.locator('.cand-empty').getByRole('link', { name: '判断台帳' }).click();
+    await page.locator('.cand-empty').getByRole('link', { name: 'スタイルルール' }).click();
     await expect(page.locator('tbody tr')).toHaveCount(4);
     await expect(page.locator('.decision-table')).toContainText('範囲を選んで採る候補');
   });
@@ -304,9 +304,8 @@ test.describe('the list, the ledger and Settings', () => {
     await slowAdopt(page);
     await adoptOnly(page);
     const side = page.getByRole('navigation', { name: 'ビューの切り替え' });
-    await side.getByTestId('side-library-toggle').click();
-    await side.getByRole('link', { name: /判断台帳/ }).click();
-    await side.getByRole('link', { name: /採否待ち/ }).click();
+    await side.getByRole('link', { name: /スタイルルール/ }).click();
+    await side.getByRole('link', { name: /ルールの提案/ }).click();
     await expect(page.locator('.cand-empty')).toBeVisible();
     // Past the held POST: the row stays gone and the badge stays empty.
     await page.waitForTimeout(800);
@@ -328,12 +327,12 @@ test.describe('the list, the ledger and Settings', () => {
     await expect(reload).toHaveAttribute('aria-busy', 'false');
     await page.goto(`${origin}/#/all`);
     const skipped = page.locator('details.dash-skipped');
-    await expect(skipped.locator('summary')).toContainText('対象外');
+    await expect(skipped.locator('summary')).toContainText('フォルダに入っていないファイル');
     await skipped.locator('summary').click();
     await expect(skipped).toContainText('loose-note.md');
     await expect(skipped).toContainText('フォルダに入っていない');
     await page.goto(`${origin}/#/settings`);
-    await expect(page.getByTestId('settings-split')).toHaveText(/^公開と下書き \d+ 本、片付けたもの \d+ 本$/);
+    await expect(page.getByTestId('settings-split')).toHaveText(/^下書き・完了 \d+ 件、アーカイブ \d+ 件$/);
   });
 
   test('F25 the right inspector starts closed, opens on toggle, and persists its state after a reload', async ({ page }) => {

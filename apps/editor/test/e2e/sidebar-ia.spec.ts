@@ -89,10 +89,9 @@ test('1440×900: the author queue alone, its first row above 180px and all seven
   const tokens = await page.evaluate(() => { const probe = document.createElement('i'); document.body.append(probe); const read = (v: string) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; }; const out = { sideActive: read('--side-active'), ink: read('--ink') }; probe.remove(); return out; });
   expect(style).toEqual({ weight: '500', bg: tokens.sideActive, n: tokens.ink });
   for (const link of await nav.getByRole('link').all()) expect(await link.evaluate(el => [getComputedStyle(el).borderLeftWidth, getComputedStyle(el).borderLeftStyle])).toEqual(['0px', 'none']);
-  // Plan 2 (A+C): primary section shows the two attention inboxes; secondary items sit inside ライブラリ.
-  await expect(item(page, /^採否待ち\s*7$/)).toBeVisible();
-  await nav.getByTestId('side-library-toggle').click();
-  await expect(item(page, /^片付けたもの\s*1$/)).toBeVisible();
+  // Unified sidebar IA (PR 2): Documents (Drafts, Done), Style (Style rules, Examples, Suggested rules), and Archive / Settings / Help below the divider.
+  await expect(item(page, /^ルールの提案\s*7$/)).toBeVisible();
+  await expect(item(page, /^アーカイブ$/)).toBeVisible();
   await expect(nav.locator('.side-search')).toBeVisible();
   await mkdir(EVIDENCE, { recursive: true });
   await page.screenshot({ path: path.join(EVIDENCE, 'sidebar-ia-1440.png') });
@@ -101,14 +100,13 @@ test('1440×900: the author queue alone, its first row above 180px and all seven
 test('every sidebar item has its own address, back and forward follow it, and the old #/proposals and #/connect still land', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
-  await side(page).getByTestId('side-library-toggle').click();
   const steps: [RegExp, string, RegExp][] = [
     [/^完了$/, '#/done', /^完了$/],
-    [/^すべて/, '#/all', /^すべて/],
-    [/^片付けたもの/, '#/archived', /^片付けたもの/],
-    [/^採否待ち/, '#/proposals', /採否待ち/],
-    [/^判断台帳/, '#/ledger', /^判断台帳/],
-    [/^設定/, '#/settings', /^設定/],
+    [/^スタイルルール$/, '#/ledger', /^スタイルルール/],
+    [/^修正例$/, '#/ledger/examples', /^修正例/],
+    [/^ルールの提案/, '#/proposals', /ルールの提案/],
+    [/^アーカイブ$/, '#/archived', /^アーカイブ/],
+    [/^設定$/, '#/settings', /^設定/],
   ];
   for (const [name, hash, heading] of steps) {
     await item(page, name).click();
@@ -118,26 +116,31 @@ test('every sidebar item has its own address, back and forward follow it, and th
   }
   await expect(page.getByRole('main').locator('.q-row')).toHaveCount(0);
   await page.goBack();
-  await expect(page).toHaveURL(`${origin}/#/ledger`);
-  await expect(item(page, /^判断台帳/)).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(`${origin}/#/archived`);
+  await expect(item(page, /^アーカイブ$/)).toHaveAttribute('aria-current', 'page');
   await page.goBack();
   await expect(page).toHaveURL(`${origin}/#/proposals`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*7/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/ルールの提案\s*7/);
   await page.goForward();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^判断台帳/);
-  // Legacy #/published redirects to #/done, which carries bulk archive; archived rows offer 戻す.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^アーカイブ/);
+  // Legacy #/published redirects to #/done, which carries bulk archive; archived rows offer 元に戻す.
   await page.goto(`${origin}/#/published`);
   await expect(page).toHaveURL(`${origin}/#/done`);
   await expect(page.getByRole('main').locator('.q-row')).toHaveCount(4);
   await expect(page.getByTestId('archive-all-done')).toBeVisible();
   await page.goto(`${origin}/#/archived`);
-  await expect(page.getByRole('main').locator('.q-row').getByRole('button', { name: '戻す' })).toBeVisible();
-  // すべて keeps draft then done order under small headings, and leaves archived out.
-  await page.goto(`${origin}/#/all`);
-  const sections = await page.getByRole('main').locator('[data-section]').evaluateAll(list => list.map(s => s.getAttribute('data-section')));
-  expect(sections[0]).toBe('draft');
-  expect(sections.at(-1)).toBe('done');
-  expect(sections).not.toContain('archived');
+  await expect(page.getByRole('main').locator('.q-row').getByRole('button', { name: /アーカイブから戻す/ })).toBeVisible();
+  // すべての原稿 is reached via the list header switch (not in sidebar), keeps draft then done order, and leaves archived out.
+  await page.goto(`${origin}/#/`);
+  await page.getByTestId('dash-all-switch').click();
+  await expect(page).toHaveURL(`${origin}/#/all`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^すべての原稿/);
+  await expect(async () => {
+    const sections = await page.getByRole('main').locator('[data-section]').evaluateAll(list => list.map(s => s.getAttribute('data-section')));
+    expect(sections[0]).toBe('draft');
+    expect(sections.at(-1)).toBe('done');
+    expect(sections).not.toContain('archived');
+  }).toPass();
   // Legacy redirects.
   await page.goto(`${origin}/#/agents`);
   await expect(page).toHaveURL(`${origin}/#/`);
@@ -149,7 +152,7 @@ test('every sidebar item has its own address, back and forward follow it, and th
   await expect(page).toHaveURL(`${origin}/#/settings`);
   await expect(item(page, /^設定/)).toHaveAttribute('aria-current', 'page');
   await page.goto(`${origin}/#/proposals`);
-  await expect(item(page, /^採否待ち/)).toHaveAttribute('aria-current', 'page');
+  await expect(item(page, /^ルールの提案/)).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('.cand-row')).toHaveCount(7);
 });
 
@@ -158,29 +161,28 @@ test('採否待ち: seven candidates fit in 900px, a decision takes one off the 
   await page.goto(`${origin}/#/proposals`);
   const rows = page.locator('.cand-row');
   await expect(rows).toHaveCount(7);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*7/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/ルールの提案\s*7/);
   const detail = page.getByTestId('cand-detail');
-  await expect(detail).toContainText('採ると判断台帳に入り、次の執筆から反映されます');
+  await expect(detail).toContainText('追加すると、次の下書きから使われます');
   const last = (await rows.last().boundingBox())!;
   expect(last.y + last.height).toBeLessThanOrEqual(900);
   console.log(`IA-2 rows: first y=${Math.round((await rows.first().boundingBox())!.y)}, last bottom=${Math.round(last.y + last.height)}`);
-  // The judgments ledger no longer carries the queue.
+  // Style rules view no longer carries the queue.
   await mkdir(EVIDENCE, { recursive: true });
   await page.screenshot({ path: path.join(EVIDENCE, 'sidebar-ia-pending-1440.png') });
-  await detail.getByRole('button', { name: /採る/ }).click();
-  await expect(item(page, /^採否待ち\s*6$/)).toBeVisible();
-  await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
+  await detail.getByRole('button', { name: /ルールに追加/ }).click();
+  await expect(item(page, /^ルールの提案\s*6$/)).toBeVisible();
+  await expect(page.locator('.cand-toast')).toContainText('ルールに追加しました');
   await expect(rows).toHaveCount(6);
-  // Leaving the view writes the held choice at once; the ledger has it.
-  await side(page).getByTestId('side-library-toggle').click();
-  await item(page, /^判断台帳/).click();
+  // Leaving the view writes the held choice at once; Style rules has it.
+  await item(page, /^スタイルルール$/).click();
   await expect(page.locator('.cand')).toHaveCount(0);
-  await expect(item(page, /^判断台帳\s*1$/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.decision-table tbody tr')).toHaveCount(1, { timeout: 10_000 });
 
   // At 390 the header links straight to the queue while something waits.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(origin);
-  const pendingLink = page.getByRole('link', { name: /^採否待ち 6$/ });
+  const pendingLink = page.getByRole('link', { name: /^ルールの提案 6$/ });
   await expect(pendingLink).toBeVisible();
   await pendingLink.click();
   await expect(page).toHaveURL(`${origin}/#/proposals`);
@@ -188,11 +190,11 @@ test('採否待ち: seven candidates fit in 900px, a decision takes one off the 
     expect((await page.request.post(`${origin}/api/proposals/reject`, { data: { id: p.meta.id }, headers: { origin } })).ok()).toBe(true);
   }
   await page.reload();
-  await expect(page.getByText('いま採否を待っている判断はありません')).toBeVisible();
-  await expect(page.getByRole('main').getByRole('link', { name: '判断台帳' })).toBeVisible();
-  await expect(page.locator('.mhead').getByRole('link', { name: /採否待ち/ })).toHaveCount(0);
+  await expect(page.getByText('確認が必要なルール案はありません')).toBeVisible();
+  await expect(page.getByRole('main').getByRole('link', { name: 'スタイルルール' })).toBeVisible();
+  await expect(page.locator('.mhead').getByRole('link', { name: /ルールの提案/ })).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(item(page, /^採否待ち$/)).toBeVisible();
+  await expect(item(page, /^ルールの提案$/)).toBeVisible();
 });
 
 test('an article hides the sidebar, and ← the author queue returns to the same view, search, order and scroll', async ({ page }) => {
@@ -211,8 +213,8 @@ test('an article hides the sidebar, and ← the author queue returns to the same
   await page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>('.shell-list .q-row[data-waiting="author"] a.open, .shell-list .q-row a.open')].find(a => { const r = a.getBoundingClientRect(); return r.top > 56 && r.bottom < innerHeight; })!.click());
   await expect(page.locator('.ProseMirror, .completion').first()).toBeVisible();
   await expect(side(page)).toBeHidden();
-  const back = page.getByRole('link', { name: 'すべてへ戻る' });
-  await expect(back).toHaveText('← すべて');
+  const back = page.getByRole('link', { name: 'すべての原稿へ戻る' });
+  await expect(back).toHaveText('← すべての原稿');
   await back.click();
   await expect(page).toHaveURL(`${origin}/#/all`);
   await expect(find).toHaveValue('合成');
@@ -227,7 +229,7 @@ test('an article hides the sidebar, and ← the author queue returns to the same
   // Each view keeps its own search: the drafts view starts empty.
   await item(page, /^下書き/).click();
   await expect(find).toHaveValue('');
-  await page.getByRole('navigation', { name: 'ビューの切り替え' }).getByRole('link', { name: /^すべて/ }).click();
+  await page.getByTestId('dash-all-switch').click();
   await expect(find).toHaveValue('合成');
   // From the drafts view, the way back is named after it.
   await item(page, /^下書き/).click();
@@ -288,7 +290,7 @@ for (const [width, height] of [[390, 844], [820, 1180]] as const) {
     const menu = head.getByRole('button', { name: 'メニューを開く' });
     const m = (await menu.boundingBox())!;
     expect([m.width, m.height]).toEqual([44, 44]);
-    await expect(head.getByRole('link', { name: /^採否待ち 7$/ })).toBeVisible();
+    await expect(head.getByRole('link', { name: /^ルールの提案 7$/ })).toBeVisible();
     expect(await noOverflow(page)).toBe(true);
     await mkdir(EVIDENCE, { recursive: true });
     await page.screenshot({ path: path.join(EVIDENCE, `sidebar-ia-${width}.png`) });
@@ -311,7 +313,6 @@ for (const [width, height] of [[390, 844], [820, 1180]] as const) {
     await expect(menu).toBeFocused();
     // Choosing an item closes the drawer and opens the view.
     await menu.click();
-    await drawer.getByTestId('side-library-toggle').click();
     await drawer.getByRole('link', { name: /^完了$/ }).click();
     await expect(drawer).toBeHidden();
     await expect(page).toHaveURL(`${origin}/#/done`);
@@ -334,19 +335,19 @@ test('採否待ち opened once reads the counts once: no second /api/ledger and 
   page.on('request', r => { if (r.method() !== 'GET') return; const p = new URL(r.url()).pathname; if (p === '/api/ledger') gets.ledger++; if (p === '/api/proposals') gets.proposals++; });
   await page.goto(`${origin}/#/proposals`);
   await expect(page.locator('.cand-row')).toHaveCount(7);
-  await expect(item(page, /^採否待ち\s*7$/)).toBeVisible();
+  await expect(item(page, /^ルールの提案\s*7$/)).toBeVisible();
   await page.waitForLoadState('networkidle');
   // The shell reads both once; the queue reads its own proposals once. Its first count is the same 7, so nothing more.
   expect(gets).toEqual({ ledger: 1, proposals: 2 });
-  await page.getByTestId('cand-detail').getByRole('button', { name: /見送る/ }).click();
-  await expect(item(page, /^採否待ち\s*6$/)).toBeVisible();
+  await page.getByTestId('cand-detail').getByRole('button', { name: /使わない/ }).click();
+  await expect(item(page, /^ルールの提案\s*6$/)).toBeVisible();
   // Written once the undo window passes (Wave 2), and only then are the numbers read again.
   await expect.poll(() => gets.ledger, { message: 'a decision brings the numbers up to date', timeout: 10_000 }).toBe(2);
 });
 
 test('← the view is a real link: its address is the view it goes back to, so a new tab opens that view', async ({ page, context }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  for (const [hash, label] of [['#/all', 'すべて'], ['#/', null]] as const) {
+  for (const [hash, label] of [['#/all', 'すべての原稿'], ['#/', null]] as const) {
     await page.goto(`${origin}/${hash}`);
     await page.getByRole('main').locator('.q-row a.open').first().click();
     await expect(page.locator('.ProseMirror')).toBeVisible();
@@ -367,7 +368,6 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await expect(page.getByRole('heading', { level: 1 })).toBeAttached();
     if (width < 1024) await page.locator('.mhead-menu').click();
     const nav = page.locator(width < 1024 ? '#side-drawer nav.side' : '.shell-frame > nav.side');
-    await nav.getByTestId('side-library-toggle').click();
     await expect(nav.getByRole('link', { name: /^Done$/ })).toBeVisible();
     const clipped = await nav.evaluate(root => [...root.querySelectorAll<HTMLElement>('.side-item, .side-label, .side-group')]
       .filter(e => e.scrollWidth > e.clientWidth + 0.5 || e.getBoundingClientRect().right > root.getBoundingClientRect().right + 0.5).map(e => e.textContent));
@@ -381,7 +381,7 @@ test('returning from the journal demo keeps the draft search', async ({ page }) 
   await page.goto(origin + '/#/all');
   const find = page.getByRole('searchbox');
   await find.fill('合成');
-  await item(page, /画面の文言を試しに直す/).click();
+  await page.evaluate(() => { location.hash = '#/copy-demo'; });
   await expect(page.getByTestId('spread-target')).toBeVisible();
   await page.locator('.cs-demo .cp-mast-back').click();
   await expect(page).toHaveURL(origin + '/#/all');

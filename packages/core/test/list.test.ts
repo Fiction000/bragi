@@ -20,23 +20,23 @@ const rows = async (github: GithubClient | null, draftsRoot: string = fixture) =
 test('list without --github: rows that depend on a PR say GitHub未照合 and make no claim about who waits', async () => {
   const by = await rows(null);
   assert.deepEqual(by['pr-sample'].slice(2, 4), ['GitHub未照合', '-']);
-  assert.deepEqual(by['confirmed-sample'].slice(2, 4), ['確定済み', 'none']);
-  for (const row of Object.values(by)) assert.ok(!/ゲート\/CI/.test(row.join('\t')), 'no provisional gate/CI label');
+  assert.deepEqual(by['confirmed-sample'].slice(2, 4), ['完了', 'none']);
+  for (const row of Object.values(by)) assert.ok(!/PR オープン/.test(row.join('\t')), 'no provisional gate/CI label');
 });
 
 test('list without --github: rows that do not depend on a PR, and hand-set stages, keep their label', async () => {
   const by = await rows(null);
-  assert.equal(by['writing-sample'][2], '執筆中');
-  assert.equal(by['deciding-sample'][2], '著者判断待ち');
-  assert.equal(by['editing-sample'][2], '著者確定待ち');
-  assert.equal(by['override-sample'][2], '公開済み');
+  assert.equal(by['writing-sample'][2], '下書き');
+  assert.equal(by['deciding-sample'][2], '回答が必要');
+  assert.equal(by['editing-sample'][2], '確認が必要');
+  assert.equal(by['override-sample'][2], '完了');
 });
 
 test('list with --github that fails: 照合失敗 on the same rows, no provisional state', async () => {
   const by = await rows(broken);
   assert.deepEqual(by['pr-sample'].slice(2, 4), ['照合失敗', '-']);
-  assert.deepEqual(by['confirmed-sample'].slice(2, 4), ['確定済み', 'none']);
-  assert.equal(by['writing-sample'][2], '執筆中');
+  assert.deepEqual(by['confirmed-sample'].slice(2, 4), ['完了', 'none']);
+  assert.equal(by['writing-sample'][2], '下書き');
   const r = await listDraftLines({ draftsRoot: fixture, taskNotesDir: null, github: broken });
   assert.match(r.notes.join('\n'), /401/);
   assert.ok(!r.lines.join('\n').includes('GitHub未照合'));
@@ -44,11 +44,11 @@ test('list with --github that fails: 照合失敗 on the same rows, no provision
 
 test('list with --github that works: the existing labels are unchanged', async () => {
   const by = await rows(ok);
-  assert.equal(by['pr-sample'][2], 'ゲート/CI');
+  assert.equal(by['pr-sample'][2], '完了・PR オープン');
   assert.equal(by['pr-sample'][3], 'ci');
-  assert.equal(by['branch-sample-20261113'][2], '公開済み');
-  assert.equal(by['confirmed-sample'][2], '確定済み');
-  assert.equal(by['editing-sample'][2], '著者確定待ち');
+  assert.equal(by['branch-sample-20261113'][2], '完了');
+  assert.equal(by['confirmed-sample'][2], '完了');
+  assert.equal(by['editing-sample'][2], '確認が必要');
   const text = Object.values(by).map((c) => c.join('\t')).join('\n');
   assert.ok(!/GitHub未照合|照合失敗/.test(text));
 });
@@ -61,7 +61,7 @@ test('list: a repo-backed confirmed article with no PR found still depends on Gi
     await writeFile(path.join(drafts, 'confirmed-sample', 'article.yaml'), 'repo: example/site\n');
     assert.deepEqual((await rows(null, drafts))['confirmed-sample'].slice(2, 4), ['GitHub未照合', '-']);
     assert.deepEqual((await rows(broken, drafts))['confirmed-sample'].slice(2, 4), ['照合失敗', '-']);
-    assert.deepEqual((await rows(ok, drafts))['confirmed-sample'].slice(2, 4), ['PR不明', 'agent']);
+    assert.deepEqual((await rows(ok, drafts))['confirmed-sample'].slice(2, 4), ['完了', 'agent']);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

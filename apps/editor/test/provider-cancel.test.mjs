@@ -205,7 +205,7 @@ test('closing a question or cancelling a ⌘K request aborts its HTTP call, and 
       await until(() => api.state.requests === 1, 'the question to reach the API');
       assert.equal((await editor(`/api/asks/${ask.id}?target=${target}`, { method: 'DELETE' })).status, 200);
       await until(() => api.state.closed === 1, 'the question\'s request to be aborted', 2000);
-      assert.deepEqual(await (await editor(`/api/asks/${ask.id}?target=${target}`)).json(), { status: 'failed', error: '質問に失敗しました', errorCode: 'cancelled' });
+      assert.deepEqual(await (await editor(`/api/asks/${ask.id}?target=${target}`)).json(), { status: 'failed', error: '質問を停止しました', errorCode: 'cancelled' });
       assert.equal((await editor(`/api/asks/${ask.id}?target=other`, { method: 'DELETE' })).status, 404, 'only the draft that asked can cancel');
 
       const quote = '夕方、買い物の帰りに川沿いの道へ回りました。';

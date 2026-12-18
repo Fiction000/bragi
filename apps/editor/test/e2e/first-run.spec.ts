@@ -91,7 +91,7 @@ test('first launch to a judgment reaching the next article, on screen only', asy
   test.setTimeout(90_000);
   expect((await (await fetch(`${origin}/api/dashboard`)).json()).error).toBe('Setup needed');
   await page.goto(origin);
-  await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
   await setUpFolder(page, notes);
   await page.getByRole('button', { name: 'このフォルダで進む' }).click();
   await expect(page.getByText('この Mac で見つかりました')).toBeVisible();
@@ -104,20 +104,20 @@ test('first launch to a judgment reaching the next article, on screen only', asy
   await page.getByText('Bragi へようこそ').first().click();
   await reviewFirstSection(page);
   expect((await prompts()).at(-1)).not.toContain('Decisions the writer adopted');
-  await page.getByRole('button', { name: '採る' }).first().click();
+  await page.getByRole('button', { name: '採用' }).first().click();
   await expect(page.locator('.ProseMirror')).not.toContainText('節の見出しの横にある');
   await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
 
-  await expect(page.getByRole('heading', { name: /この直しから見えた判断/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: /この直しから見つかったルール案/ })).toBeVisible({ timeout: 15_000 });
   const judgment = page.locator('article.judgment').first();
   await expect(judgment).toContainText(RULE);
-  await judgment.getByRole('button', { name: '採る' }).click();
-  await expect(judgment.getByText(/台帳に入れました/)).toBeVisible();
+  await judgment.getByRole('button', { name: 'ルールに追加' }).click();
+  await expect(judgment.getByText(/ルールに追加しました/)).toBeVisible();
 
   const written = await readFile(path.join(notes, 'Bragi へようこそ.md'), 'utf8');
-  expect(written).toContain('「この節を見てもらう」を押すと、エージェントが直しを提案します。');
+  expect(written).toContain('「この節をレビュー」を押すと、エージェントが直しを提案します。');
   expect(written).not.toContain('節の見出しの横にある');
   expect(await readdir(path.join(notes, '.bragi', 'backups'))).toHaveLength(1);
 
@@ -125,7 +125,7 @@ test('first launch to a judgment reaching the next article, on screen only', asy
   await page.goto(origin);
   await page.getByText('時刻表メモ').first().click();
   await reviewFirstSection(page);
-  await expect(page.getByTestId('review-judgments')).toHaveText('判断 1 件を踏まえています');
+  await expect(page.getByTestId('review-judgments')).toHaveText('スタイルルール 1 件を使っています');
   const last = (await prompts()).at(-1)!;
   expect(last).toContain('Decisions the writer adopted');
   expect(last).toContain(RULE);
@@ -135,7 +135,7 @@ test('a folder that does not exist is refused on screen and nothing is written',
   await page.goto(origin);
   await setUpFolder(page, path.join(notes, 'missing'));
   await expect(page.getByRole('alert')).toHaveText('そのフォルダは見つかりません。');
-  await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
   expect(await readdir(notes)).toEqual([]);
 });
 
@@ -177,7 +177,7 @@ test('signed out of Claude Code: the check refuses before saving, says how to si
   await page.goto(origin);
   await startWithFolder(page, notes);
   await expect(page.getByRole('alert')).toContainText('ターミナルで claude を一度起動してログインしてから', { timeout: 15_000 });
-  await expect(page.getByRole('heading', { name: 'どのエージェントと書きますか' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '使うエージェントを選ぶ' })).toBeVisible();
   expect(await readFile(configFile)).toEqual(before);
   expect(await readdir(notes)).toEqual([]);
   // Signed in now: the same press sets up.

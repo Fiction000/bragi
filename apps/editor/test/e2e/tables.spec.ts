@@ -145,7 +145,7 @@ test('row and column tools add and remove rows and columns, and the file follows
   await expect(tools).toHaveCount(0);
   await table.locator('td', { hasText: 'みかん' }).locator('p').click();
   await expect(tools).toBeVisible();
-  await expect(tools.locator('button')).toHaveText(['行を足す', '列を足す', '行を消す', '列を消す']);
+  await expect(tools.locator('button')).toHaveText(['行を追加', '列を追加', '行を削除', '列を削除']);
   // The tools stand above the table and cover none of its cells.
   const [toolsBox, tableBox] = await Promise.all([tools.boundingBox(), editor(page).locator('.tableWrapper').first().boundingBox()]);
   expect(toolsBox!.y + toolsBox!.height).toBeLessThanOrEqual(tableBox!.y);
@@ -208,11 +208,11 @@ test('a section review proposal in a cell and one in a paragraph are both taken,
   };
   await page.setViewportSize({ width: 1440, height: 1000 });
   await open(page);
-  await expect(async () => { await editor(page).locator('> h1').hover(); await page.getByRole('button', { name: '「表の記事」の節を見てもらう' }).click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+  await expect(async () => { await editor(page).locator('> h1').hover(); await page.getByRole('button', { name: '「表の記事」の節をレビュー' }).click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
   const card = (id: string) => page.locator(`.review-card[data-finding-id="${id}"]`);
-  await card('cell').getByRole('button', { name: '採る', exact: true }).click();
+  await card('cell').getByRole('button', { name: '採用', exact: true }).click();
   await expect(editor(page).locator('td', { hasText: '百二十円' })).toHaveCount(1);
-  await card('para').getByRole('button', { name: '採る', exact: true }).click();
+  await card('para').getByRole('button', { name: '採用', exact: true }).click();
   await expect(editor(page)).toContainText('本文を書き直しました。');
   await expect.poll(file).toBe(ARTICLE.replace('120円', '百二十円').replace('本文です。', '本文を書き直しました。'));
   await expect(editor(page).locator('table')).toHaveCount(2);
@@ -232,16 +232,16 @@ test('⌘K on a word in a cell proposes inside that cell, and taking it rewrites
   await open(page);
   await select(page, 'みかん');
   await page.keyboard.press('Meta+k');
-  const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+  const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
   await expect(dialog.locator('q')).toHaveText('みかん');
-  await page.getByRole('textbox', { name: '依頼' }).fill('漢字にして');
+  await page.getByRole('textbox', { name: '書き直しの指示' }).fill('漢字にして');
   await page.getByRole('button', { name: '送る' }).click();
   await expect.poll(() => prompts.length).toBe(1);
   // The request carries the cell, not the rest of the table or the article.
   expect(prompts[0]).toContain('みかん');
   expect(prompts[0]).not.toContain('長い説明の入った列です');
   await expect(page.locator('.suggestion-item')).toContainText('みかん');
-  await page.getByRole('button', { name: '採る', exact: true }).click();
+  await page.getByRole('button', { name: '採用', exact: true }).click();
   await expect(editor(page).locator('td', { hasText: '蜜柑' })).toHaveCount(1);
   await settled(page);
   await expect.poll(file).toBe(ARTICLE.replace('| みかん |', '| 蜜柑 |'));

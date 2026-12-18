@@ -27,8 +27,8 @@ process.stdin.on('end', () => {
 `;
 
 const WORDS = {
-  ja: { open: '計測ログの場所を見る', copy: 'パスをコピー', copied: 'コピーしました', note: '外へは送りません', judged: '判断 1 件を踏まえています' },
-  en: { open: 'Activity log', copy: 'Copy path', copied: 'Copied', note: 'Nothing is sent anywhere', judged: 'Following 1 decision' },
+  ja: { open: '操作ログの保存場所を見る', copy: 'パスをコピー', copied: 'コピーしました', note: '外部には送信しません', judged: 'スタイルルール 1 件を使っています' },
+  en: { open: 'Activity log', copy: 'Copy path', copied: 'Copied', note: 'Nothing is sent anywhere', judged: 'Using 1 style rule' },
 };
 
 let tmp: string, server: ChildProcess, origin: string, notes: string, logFile: string;
@@ -134,7 +134,7 @@ test('review, finish, adopt, then ⌘K on the next article: the screen says the 
   const ask = async () => {
     await selectText(page, 'ZZSECOND');
     await page.keyboard.press('ControlOrMeta+k');
-    await page.getByRole('textbox', { name: '依頼' }).fill('短くして');
+    await page.getByRole('textbox', { name: '書き直しの指示' }).fill('短くして');
     await page.getByRole('button', { name: '送る' }).click();
     await expect(page.locator('.suggestion-item')).toBeVisible({ timeout: 15_000 });
   };
@@ -144,7 +144,7 @@ test('review, finish, adopt, then ⌘K on the next article: the screen says the 
   await ask();
   await expect(page.getByTestId('inline-judgments')).toHaveCount(0);
   const dropped = page.waitForResponse(r => r.request().method() === 'PUT' && (r.request().postData() ?? '').includes('"suggestions":[]') && r.ok());
-  await page.getByRole('button', { name: '捨てる' }).first().click();
+  await page.getByRole('button', { name: '使わない' }).first().click();
   await dropped;
 
   await page.goto(origin);
@@ -152,13 +152,13 @@ test('review, finish, adopt, then ⌘K on the next article: the screen says the 
   await page.locator('.ProseMirror > h2').first().hover();
   await page.locator('.section-review-trigger').click();
   await expect(page.getByText('前置きを削ります。')).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('button', { name: '採る' }).first().click();
+  await page.getByRole('button', { name: '採用' }).first().click();
   await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
   const judgment = page.locator('article.judgment').first();
-  await judgment.getByRole('button', { name: '採る' }).click({ timeout: 15_000 });
-  await expect(judgment.getByText(/台帳に入れました/)).toBeVisible();
+  await judgment.getByRole('button', { name: 'ルールに追加' }).click({ timeout: 15_000 });
+  await expect(judgment.getByText(/ルールに追加しました/)).toBeVisible();
 
   for (const lang of ['ja', 'en'] as const) {
     await page.goto(`${origin}/?lang=${lang}`);

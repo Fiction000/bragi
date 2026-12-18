@@ -234,7 +234,7 @@ test('tree: finished.json files are found recursively; node_modules and dot fold
   await writeFile(path.join(root, 'alpha', 'run-1', 'editor-targets.json'), JSON.stringify(targets));
   const rep = await getEditVolume(root);
   assert.deepEqual(rep.results.map((r) => [r.run, r.id, r.status]), [['alpha/run-1', 'sample-post', 'measured'], ['alpha/run-1', 'second-post', 'unfinished'], ['beta', 'beta-post', 'measured']]);
-  assert.match(rep.note, /因果/);
+  assert.match(rep.note, /評価・比較しません/);
 });
 
 test('tree: a run nobody has confirmed (editor-targets.json, no finished.json) is listed as 未確定, not skipped', async () => {
@@ -289,14 +289,14 @@ test('render: a table of numbers, the no-causation line, and no zero for a run t
   assert.match(gone, /元稿が見つかりません/);
   assert.doesNotMatch(gone, /\d+ 字|\b0\b/);
   const open = lines.find((l) => l.includes('open-post')) ?? '';
-  assert.match(open, /未確定/);
-  assert.match(text, /因果は言わない|因果は示しません/);
+  assert.match(open, /未完了/);
+  assert.match(text, /スタイルルールの影響は評価・比較しません/);
 });
 
 test('render: no runs found is said in words, not as a table of zeros', async () => {
   const text = renderEditVolume(await getEditVolume(await tmp()));
   assert.match(text, /finished\.json が見つかりません|対象がありません/);
-  assert.match(text, /因果/);
+  assert.match(text, /評価・比較しません/);
 });
 
 // ---- the command ----------------------------------------------------------------------------------------
@@ -309,12 +309,12 @@ test('cli: bragi edit-volume <dir> prints the table; --json prints the same resu
   const t = await cli('edit-volume', root);
   assert.equal(t.code, 0);
   assert.match(t.stdout, /sample-post/);
-  assert.match(t.stdout, /因果/);
+  assert.match(t.stdout, /評価・比較しません/);
   const j = await cli('edit-volume', root, '--json');
   assert.equal(j.code, 0);
   const parsed = JSON.parse(j.stdout);
   assert.equal(parsed.results[0].volume.changedSentences, 1);
-  assert.match(parsed.note, /因果/);
+  assert.match(parsed.note, /評価・比較しません/);
 });
 
 test('cli: an unfinished run exits 0 with 未確定; a folder that does not exist exits 1 with a message', async () => {
@@ -322,7 +322,7 @@ test('cli: an unfinished run exits 0 with 未確定; a folder that does not exis
   await makeRun(d, { finished: false, final: null });
   const u = await cli('edit-volume', d);
   assert.equal(u.code, 0);
-  assert.match(u.stdout, /未確定/);
+  assert.match(u.stdout, /未完了/);
   const bad = await cli('edit-volume', path.join(d, 'nope'));
   assert.equal(bad.code, 1);
   assert.match(bad.stderr, /bragi:/);

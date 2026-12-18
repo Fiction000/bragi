@@ -185,10 +185,10 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.locator('.q-row')).toHaveCount(2);
       await page.getByText('時刻表メモ').first().click();
       await reviewFirstSection(page);
-      await page.getByRole('button', { name: d['action.adopt'] }).first().click();
+      await page.getByRole('button', { name: d['action.accept'] }).first().click();
       await expect(page.getByRole('status').filter({ hasText: d['save.saved'] })).toBeVisible();
       await page.getByRole('button', { name: d['finish.button'] }).first().click();
-      await page.getByRole('button', { name: d['finish.ask.confirm'] }).click();
+      await page.getByRole('dialog').getByRole('button', { name: d['finish.ask.confirm'] }).click();
 
       await expect(page.getByRole('status').filter({ hasText: d['finish.git.done'].split('{sha}')[0] })).toBeVisible({ timeout: 15_000 });
       expect(Number(git(repo, 'rev-list', '--count', 'HEAD'))).toBe(countBefore + 1);
@@ -537,7 +537,7 @@ for (const lang of ['ja', 'en'] as const) {
       // The first row carries the one-line invitation; following it opens the sample.
       await page.getByRole('link', { name: d['dash.hint.title'] }).click();
       await reviewFirstSection(page);
-      expect((await readdir(dir)).sort()).toEqual(['.bragi', ...(lang === 'ja' ? ['Bragi へようこそ.md', '次の下書き 提案の採り方.md'] : ['Welcome to Bragi.md', 'Your next draft - taking suggestions.md'])].sort());
+      expect((await readdir(dir)).sort()).toEqual(['.bragi', ...(lang === 'ja' ? ['Bragi へようこそ.md', '次の下書き 提案の使い方.md'] : ['Welcome to Bragi.md', 'Your next draft - using suggestions.md'])].sort());
       expect((await readFile(log, 'utf8')).trim().split('\n').length).toBeGreaterThanOrEqual(1);
     });
 

@@ -87,8 +87,8 @@ test('local setup, channels, MCP, return checks and a human-approved decision', 
     await draft.click();
     await page.keyboard.insertText('追記。');
     await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
-    await button('直し終えた').click();
-    await button('確定して直し終える').click();
+    await button('編集を完了').click();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
     await expect(page.getByRole('status').filter({ hasText: ja['finish.git.done'].split('{sha}')[0] })).toBeVisible();
     const files = execFileSync('git', ['-C', repo, '-c', 'core.quotepath=off', 'show', '--name-only', '--format=', 'HEAD'], { encoding: 'utf8' });
     expect(files.trim()).toBe('posts/お知らせの一文を直す.md');
@@ -132,14 +132,14 @@ test('local setup, channels, MCP, return checks and a human-approved decision', 
     await page.keyboard.press('Shift+End');
     await page.keyboard.insertText('明日の読書会は、午後三時に始めます。');
     await expect(page.getByRole('status').filter({ hasText: '保存済み' })).toBeVisible();
-    await button('直し終えた').click();
-    await button('確定して直し終える').click();
+    await button('編集を完了').click();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
     const judgment = page.locator('article.judgment').first();
     await expect(judgment).toContainText('お知らせでは、「開始いたします」を「始めます」にする。');
     const ledger = path.join(home, 'Documents/Bragi/.bragi/ledger');
     expect((await readdir(ledger)).filter(f => f.endsWith('.md'))).toHaveLength(0);
-    await judgment.getByRole('button', { name: '採る' }).click();
-    await expect(judgment).toContainText('台帳に入れました');
+    await judgment.getByRole('button', { name: 'ルールに追加' }).click();
+    await expect(judgment).toContainText('ルールに追加しました');
     expect((await readdir(ledger)).filter(f => f.endsWith('.md'))).toHaveLength(1);
     await expect.poll(() => sent.join('')).toContain('doc.finalized');
     for (const width of [1440, 768, 390]) await shot('adopted', width);
@@ -160,8 +160,8 @@ test('one click from the first screen opens the exercise without an agent or an 
     await page.goto('http://127.0.0.1:' + server.address().port + '/?lang=en');
     await page.getByRole('button', { name: 'Try one edit without an agent' }).click();
     await expect(page.locator('.ProseMirror > p').first()).toContainText('will commence at three');
-    await expect(page.locator('.ProseMirror')).toContainText('Choose “Finish editing”, then “Confirm and finish”.');
-    await expect(page.locator('.ProseMirror')).toContainText('choose “Accept”.');
+    await expect(page.locator('.ProseMirror')).toContainText('Choose “Finish editing”.');
+    await expect(page.locator('.ProseMirror')).toContainText('choose “Add rule”.');
     expect(JSON.parse(await readFile(configFile, 'utf8')).agent).toBeUndefined();
   } finally {
     await new Promise(resolve => server.close(resolve));

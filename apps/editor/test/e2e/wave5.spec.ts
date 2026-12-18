@@ -150,7 +150,7 @@ test.describe('the tab title', () => {
   test('R4-F3 every view and the open article name themselves in the tab', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/`, { width: 1440, height: 900 });
     await expect(page).toHaveTitle('下書き — Bragi');
-    for (const [hash, name] of [['#/all', 'すべて'], ['#/archived', '片付けたもの'], ['#/proposals', '採否待ち'], ['#/ledger', '判断台帳'], ['#/ledger/examples', '修正事例'], ['#/settings', '設定']]) {
+    for (const [hash, name] of [['#/all', 'すべての原稿'], ['#/archived', 'アーカイブ'], ['#/proposals', 'ルールの提案'], ['#/ledger', 'スタイルルール'], ['#/ledger/examples', '修正例'], ['#/settings', '設定']]) {
       await page.goto(`${lib.origin}/${hash}`);
       await expect(page, hash).toHaveTitle(`${name} — Bragi`);
     }
@@ -169,7 +169,7 @@ test.describe('settings', () => {
   for (const scheme of ['light', 'dark'] as const) {
     test(`R4-F5 Settings starts at the same left edge as the list and the ledger, ${scheme}`, async ({ browser }) => {
       const page = await open(browser, `${lib.origin}/#/ledger`, { width: 1440, height: 900 }, scheme);
-      const ledger = page.getByRole('heading', { level: 1, name: '判断台帳' });
+      const ledger = page.getByRole('heading', { level: 1, name: 'スタイルルール' });
       await expect(ledger).toBeVisible();
       const ledgerX = (await rect(ledger)).x;
       await page.goto(`${lib.origin}/#/`);

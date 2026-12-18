@@ -306,6 +306,10 @@ a.masthead-brand:focus-visible {
 
 /* New draft: the screen's one black in plain-folder mode, the sidebar's width. */
 .side-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 32px;
   margin-top: var(--space-1);
   padding: 0 var(--space-3);
@@ -316,6 +320,11 @@ a.masthead-brand:focus-visible {
   font: 500 13px/1.3 var(--font-sans);
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
+}
+
+.side-new-plus {
+  font-size: 14px;
+  line-height: 1;
 }
 
 .side-new:hover:not(:disabled) {
@@ -351,83 +360,67 @@ a.masthead-brand:focus-visible {
 .side-groups {
   display: flex;
   flex-direction: column;
+  gap: 14px;
+  padding-top: 2px;
+}
+
+.side-group {
+  display: flex;
+  flex-direction: column;
   gap: 2px;
 }
 
-.side-primary {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+.side-group-head {
+  padding: 2px 8px 3px;
+  color: var(--ink-muted);
+  font: 500 11.5px/1.2 var(--font-sans);
+  letter-spacing: 0.02em;
 }
 
-.side-library {
-  margin-top: 10px;
-}
-
-.side-library-toggle {
+.side-group-toggle {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   width: 100%;
-  height: 28px;
-  min-height: 28px;
+  height: 24px;
+  min-height: 24px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--ink-muted);
-  font: 500 12.5px/1 var(--font-sans);
-  letter-spacing: 0.01em;
+  font: 500 11.5px/1.2 var(--font-sans);
+  letter-spacing: 0.02em;
   text-align: left;
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
-.side-library-toggle:hover {
+.side-group-toggle:hover {
   color: var(--ink-strong);
   background: var(--side-hover);
 }
 
-.side-library-toggle:focus-visible {
+.side-group-toggle:focus-visible {
   outline: var(--focus-ring);
   outline-offset: -2px;
 }
 
-.side-library-chevron {
+.side-group-chevron {
   flex: none;
   color: var(--ink-muted);
   transition: rotate var(--dur-fast) var(--ease-out);
 }
 
-.side-library-toggle[aria-expanded="false"] .side-library-chevron {
+.side-group-toggle[aria-expanded="false"] .side-group-chevron {
   rotate: -90deg;
 }
 
-.side-library-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-top: 2px;
-}
-
-.side-library-panel ul,
+.side-group-list,
 .side-foot ul {
   display: flex;
   flex-direction: column;
   gap: 1px;
-}
-
-.side-sub {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.side-subhead {
-  padding: 6px 8px 2px;
-  color: var(--ink-muted);
-  font: 500 11.5px/1.2 var(--font-sans);
-  letter-spacing: 0.02em;
 }
 
 .side-item {
@@ -555,6 +548,7 @@ a.masthead-brand:focus-visible {
 .side-foot {
   margin-top: auto;
   padding-top: var(--space-3);
+  border-top: 1px solid var(--hair);
 }
 
 .shell-main {
@@ -750,7 +744,7 @@ a.masthead-brand:focus-visible {
   .side.is-drawer .side-item,
   .side.is-drawer .side-new,
   .side.is-drawer .side-search,
-  .side.is-drawer .side-library-toggle,
+  .side.is-drawer .side-group-toggle,
   .side.is-drawer .ws-toggle {
     height: auto;
     min-height: 44px;

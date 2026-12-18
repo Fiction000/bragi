@@ -71,7 +71,7 @@ test('an image with text, or two images, is the dedicated mixed message; a caret
   const doc = docOf('Before ![a](a.png) after.\n\n![b](b.png)\n\n![c](c.png)\n');
   const [a, b, c] = imagesIn(doc);
   const mixed = requestTarget(stateOf(doc, TextSelection.create(doc, a - 3, a + 3)), serialize);
-  assert.deepEqual(mixed, { kind: 'error', message: '画像と文はいっしょに頼めません。画像だけ、または文だけを選んでください。' });
+  assert.deepEqual(mixed, { kind: 'error', message: '画像と文は同時に依頼できません。どちらか一方を選んでください。' });
   assert.equal(requestTarget(stateOf(doc, TextSelection.create(doc, b - 1, c + 1)), serialize).message, mixed.message);
   // A caret in "Before ![a] after." asks about the whole paragraph, which holds an image and text.
   const caret = requestTarget(stateOf(doc, TextSelection.create(doc, textPos(doc, 'after', 2))), serialize);

@@ -366,7 +366,7 @@ function Root() {
     {other && view === 'settings' && <Settings desktop={mcp} activity={activityLog} onRescope={canRescope ? setRescope : undefined} onRelocate={canRescope ? () => setRelocating(true) : undefined} onLang={() => setLangTick(n => n + 1)} />}
   </>;
   return <>
-    {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} copyCatalogs={copyCatalogs} go={go} onNew={newDraft} onHelp={help.show} onSearch={triggerSearch} canNew={canCreate} switchable={canRescope} hidden={editorRoute || copyRoute}>{content}</Shell> : content}
+    {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} copyCatalogs={copyCatalogs} activeCopyCatalogId={activeCopyCatalogId} go={go} onNew={newDraft} onHelp={help.show} onSearch={triggerSearch} canNew={canCreate} switchable={canRescope} hidden={editorRoute || copyRoute}>{content}</Shell> : content}
     {proof}
     {editorRoute && <App key={pathname} onBack={backToList} backLabel={showShell ? viewLabel(backView, drafts) : undefined} backHref={`/${hashOf(backView)}`} onOpen={navigateWith} onLedger={ledgerOn ? () => go('#/ledger') : undefined} onExamples={ledgerOn ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} onHelp={help.show} />}
     {help.dialog}

@@ -186,11 +186,11 @@ test.describe('the ⋯ menu and what it opens', () => {
   test('R3-F6/F7 ⋯ names the section review like the pill, and a phone shows no key caps in it', async ({ browser }) => {
     const page = await openEditor(browser);
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await expect(page.getByRole('menuitem', { name: 'この節を見てもらう' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'この節をレビュー' })).toBeVisible();
     await expect(page.locator('.mobile-editor-menu kbd').first()).toBeVisible();
     const phone = await openEditor(browser, 390);
     await phone.getByRole('button', { name: '編集メニュー' }).click();
-    await expect(phone.getByRole('menuitem', { name: 'この節を見てもらう' })).toBeVisible();
+    await expect(phone.getByRole('menuitem', { name: 'この節をレビュー' })).toBeVisible();
     for (const kbd of await phone.locator('.mobile-editor-menu kbd').all()) await expect(kbd).toBeHidden();
     await shot(phone, 'editor-menu-390-light.png');
   });
@@ -238,16 +238,16 @@ test.describe('the ⋯ menu and what it opens', () => {
 test.describe('help', () => {
   test('R3-F3 at 1440×900 every row of help shows without scrolling; on a phone a fade says more lies below', async ({ browser }) => {
     const page = await openEditor(browser);
-    await menu(page, /使い方とキー操作/);
+    await menu(page, /ヘルプとショートカット|使い方とショートカット/);
     const body = page.locator('.help-body');
     await expect(body).toBeVisible();
     const size = await body.evaluate(el => ({ scroll: el.scrollHeight, client: el.clientHeight }));
     expect(size.scroll, 'no overflow at 1440×900').toBeLessThanOrEqual(size.client);
-    for (const name of ['見送る', 'このガイドを開く']) await expect(body.getByText(name, { exact: true })).toBeInViewport({ ratio: 1 });
+    for (const name of ['使わない', 'このガイドを開く']) await expect(body.getByText(name, { exact: true })).toBeInViewport({ ratio: 1 });
     await expect(body).not.toHaveClass(/has-more/);
     await shot(page, 'help-1440-light.png');
     const phone = await openEditor(browser, 390);
-    await menu(phone, /使い方とキー操作/);
+    await menu(phone, /ヘルプとショートカット|使い方とショートカット/);
     const small = phone.locator('.help-body');
     await expect(small).toHaveClass(/has-more/);
     const fade = await small.evaluate(el => { const s = getComputedStyle(el, '::after'); return { image: s.backgroundImage, mask: getComputedStyle(el.closest('.help-dialog')!).maskImage }; });
@@ -276,7 +276,7 @@ test.describe('the editor bar and margins', () => {
     await shot(page, 'editor-bar-390-light.png');
     const wide = await openEditor(browser, 1440);
     await wide.setViewportSize({ width: 1100, height: 900 });
-    await expect(wide.getByTestId('inspector-toggle')).toContainText('判断・変更');
+    await expect(wide.getByTestId('inspector-toggle')).toContainText('ルールと変更');
   });
 
   test('R3-F11 the phone bar keeps ← back cleanly and opens the right inspector drawer without overflow', async ({ browser }) => {
@@ -361,8 +361,8 @@ test.describe('the list and the ledger', () => {
 
   test('R3-B3 on a phone 絞り込みを戻す is a 44px target', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/all`, 390);
-    await page.getByRole('searchbox', { name: '記事を探す' }).fill('どこにもない記事の名前');
-    const clear = page.getByRole('button', { name: '絞り込みを戻す' });
+    await page.getByRole('searchbox', { name: '原稿を検索' }).fill('どこにもない記事の名前');
+    const clear = page.getByRole('button', { name: '絞り込みを解除' });
     await expect(clear).toBeVisible();
     expect((await rect(clear)).height).toBeGreaterThanOrEqual(44);
     await shot(page, 'dash-nomatch-390-light.png');
@@ -399,12 +399,12 @@ test.describe('the list and the ledger', () => {
   test('retiring down to one example keeps the search box, so a search that now finds nothing can still be cleared', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/ledger/examples`);
     await expect(page.locator('.example-card')).toHaveCount(3);
-    const find = page.getByRole('searchbox', { name: '修正事例を探す' });
+    const find = page.getByRole('searchbox', { name: '修正例を検索' });
     await find.fill('る');
     await expect(page.locator('.example-card')).toHaveCount(2);
     for (let left = 2; left > 0; left--) {
-      await page.locator('.example-card').first().getByRole('button', { name: /^この事例を取り消す：/ }).click();
-      await page.getByRole('dialog', { name: 'この事例を取り消しますか' }).getByRole('button', { name: '取り消す' }).click();
+      await page.locator('.example-card').first().getByRole('button', { name: /^この修正例を無効にする：/ }).click();
+      await page.getByRole('dialog', { name: 'この修正例を無効にしますか？' }).getByRole('button', { name: '無効にする' }).click();
       await expect(page.locator('.example-card')).toHaveCount(left - 1);
     }
     await expect(find).toBeVisible();

@@ -126,7 +126,7 @@ test('viewIconFor and ledgerScopeIconFor map every sidebar view and ledger scope
   assert.equal(viewIconFor('all'), 'all-drafts');
   assert.equal(viewIconFor('proposals'), 'proposals');
   assert.equal(viewIconFor('ledger'), 'ledger');
-  assert.equal(viewIconFor('examples'), 'ledger');
+  assert.equal(viewIconFor('examples'), 'editor-source');
   assert.equal(viewIconFor('archived'), 'archived');
   assert.equal(viewIconFor('settings'), 'settings');
   assert.equal(viewIconFor('copy'), 'ui-copy');

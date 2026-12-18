@@ -15,7 +15,7 @@ const rule = (text, selector, from = 0) => {
 
 test('R3-F6 the ⋯ menu names the section review as the pill does', () => {
   assert.equal(ja['menu.review'], ja['review.start']);
-  assert.equal(ja['menu.review'], 'この節を見てもらう');
+  assert.equal(ja['menu.review'], 'この節をレビュー');
   assert.equal(en['menu.review'], 'Review this section');
 });
 
@@ -42,7 +42,7 @@ test('R3-F9 the switcher title carries no key; the open version has a word', () 
 });
 
 test('R3-F5 the phone chip has a short word', () => {
-  assert.equal(ja['rail.chipShort'], '判断 {n}');
+  assert.equal(ja['rail.chipShort'], 'ルール {n}');
   assert.equal(en['rail.chipShort'], 'Rules {n}');
 });
 

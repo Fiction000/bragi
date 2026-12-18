@@ -66,7 +66,7 @@ async function archiveFolder(dir: string, archived: ArchivedValue): Promise<{ pr
   const prevMtimeMs = text !== null ? await fs.stat(file).then((s) => s.mtimeMs, () => null) : null;
   let current: Record<string, unknown> = {};
   if (text !== null) {
-    try { current = overrideSchema.parse(JSON.parse(text)); } catch { throw fail(409, `${OVERRIDE} を読めないので触らない`); }
+    try { current = overrideSchema.parse(JSON.parse(text)); } catch { throw fail(409, `${OVERRIDE} を読み込めないため、変更しませんでした`); }
   }
   const previous: ArchivedValue = typeof current.archived === 'boolean' ? current.archived : null;
   if (archived === previous) return { previous };
@@ -114,7 +114,7 @@ async function archiveIndexEntry(indexFile: string, slug: string, archived: Arch
   const text = await readOptional(indexFile);
   if (text === null) return { found: false, previous: null };
   const doc = parseDocument(text);
-  if (doc.errors.length) throw fail(409, `${path.basename(indexFile)} を読めないので触らない`);
+  if (doc.errors.length) throw fail(409, `${path.basename(indexFile)} を読み込めないため、変更しませんでした`);
   const list = doc.get('drafts');
   if (!isSeq(list)) return { found: false, previous: null };
   const entry = list.items.find((item) => isMap(item) && item.get('slug') === slug);

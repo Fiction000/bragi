@@ -202,7 +202,7 @@ export async function listReportFiles(root: string, indexFile?: string | null): 
         }
       }
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') warnings.push(`drafts.index.yaml を読めなかった（無視）: ${summarizeError(e)}`);
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') warnings.push(`drafts.index.yaml を読み込めませんでした: ${summarizeError(e)}`);
     }
   }
   const unowned: string[] = [];
@@ -218,10 +218,10 @@ export async function readReports(files: ReportFile[]): Promise<{ parsed: Parsed
   for (const r of files) {
     try {
       const st = await fs.stat(r.file);
-      if (st.size > MAX_REPORT_BYTES) { warnings.push(`${r.slug}/${r.name}: 大きすぎるので読まなかった`); continue; }
+      if (st.size > MAX_REPORT_BYTES) { warnings.push(`${r.slug}/${r.name} は大きすぎるため、読み込みませんでした`); continue; }
       parsed.push(parseReport(await fs.readFile(r.file, 'utf8'), r.slug, r.name));
     } catch (e) {
-      warnings.push(`${r.slug}/${r.name}: 読めなかった（${summarizeError(e)}）`);
+      warnings.push(`${r.slug}/${r.name} を読み込めませんでした: ${summarizeError(e)}`);
     }
   }
   return { parsed, warnings };

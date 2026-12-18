@@ -172,7 +172,7 @@ test('server mode keeps its stages and has no list signature', async () => {
     const scan = await (await s.api('/api/dashboard')).json();
     assert.equal(scan.plain, undefined);
     assert.equal(scan.signature, undefined);
-    assert.ok(scan.drafts.some(d => d.stage === 'confirmed' && d.stageLabel === '確定済み'));
+    assert.ok(scan.drafts.some(d => d.stage === 'confirmed' && d.stageLabel === '完了'));
     assert.equal((await s.api('/api/dashboard/signature')).status, 404);
   } finally { await s.close(); }
 });

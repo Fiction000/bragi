@@ -15,7 +15,7 @@ const tmp = () => mkdtemp(path.join(os.tmpdir(), 'wle-config-'));
 test('settings: with nothing set no folder is known, nobody is named, and no task id is recognised', () => {
   const s = loadSettings({});
   assert.deepEqual([s.vault, s.draftsRoot, s.ledgerDir, s.proposalsDir, s.taskNotesDir, s.author, s.taskIdPatterns], [null, null, null, null, null, DEFAULT_AUTHOR, []]);
-  assert.equal(s.stageLabels['awaiting-decision'], `${DEFAULT_AUTHOR}判断待ち`);
+  assert.equal(s.stageLabels['awaiting-decision'], '回答が必要');
   assert.deepEqual(mentionedIds('TASK-1 and job_12345678', s.taskIdPatterns), []);
 });
 
@@ -26,7 +26,7 @@ test('settings: relative names are resolved against BRAGI_VAULT; an absolute pat
     await writeFile(file, JSON.stringify({ vault: '/from/file', drafts: 'articles', ledger: 'decisions', proposals: 'ideas/proposed', taskNotes: 'tasks', author: 'Sam', taskIds: ['\\bWORK-\\d+\\b'], stageLabels: { writing: 'Drafting', 'awaiting-decision': '{author} to decide' } }));
     const a = loadSettings({ BRAGI_CONFIG: file });
     assert.deepEqual([a.draftsRoot, a.ledgerDir, a.proposalsDir, a.taskNotesDir, a.proposalsName, a.author], [path.resolve('/from/file/articles'), path.resolve('/from/file/decisions'), path.resolve('/from/file/ideas/proposed'), path.resolve('/from/file/tasks'), 'proposed', 'Sam']);
-    assert.deepEqual([a.stageLabels.writing, a.stageLabels['awaiting-decision'], a.stageLabels.published], ['Drafting', 'Sam to decide', '公開済み']);
+    assert.deepEqual([a.stageLabels.writing, a.stageLabels['awaiting-decision'], a.stageLabels.published], ['Drafting', 'Sam to decide', '完了']);
     assert.deepEqual(mentionedIds('see WORK-12, TASK-3', a.taskIdPatterns), ['WORK-12']);
     const b = loadSettings({ BRAGI_CONFIG: file, BRAGI_VAULT: '/v', BRAGI_LEDGER: '/elsewhere/ledger', BRAGI_AUTHOR: 'Kim', BRAGI_TASK_IDS: '\\bT-\\d+\\b|||\\bU-\\d+\\b' });
     assert.deepEqual([b.draftsRoot, b.ledgerDir, b.author, b.taskIdPatterns.length], [path.resolve('/v/articles'), path.normalize('/elsewhere/ledger'), 'Kim', 2]);
@@ -62,8 +62,8 @@ test('the scan names the author in stage labels and in its result; the labels co
   try {
     const s = await scanDrafts(drafts, { taskNotesDir: null });
     const d = s.drafts.find((x) => x.slug === 'deciding-sample')!;
-    assert.deepEqual([s.author, d.stageLabel, d.waitingOn], ['Sam', 'Sam判断待ち', 'author']);
-    assert.ok(d.reasons.some((r) => r.includes('Sam判断待ち')), 'the reasons use the same name');
+    assert.deepEqual([s.author, d.stageLabel, d.waitingOn], ['Sam', '回答が必要', 'author']);
+    assert.ok(d.reasons.some((r) => r.includes('回答が必要')), 'the reasons explain why attention is needed');
   } finally { if (before.a === undefined) delete process.env.BRAGI_AUTHOR; else process.env.BRAGI_AUTHOR = before.a; }
 });
 
@@ -86,7 +86,7 @@ test('bragi with no configuration says what to set and exits 1; with BRAGI_VAULT
     const ok = await run('node', ['src/bragi.ts', 'list'], { env: { ...env, BRAGI_VAULT: dir } });
     assert.match(ok.stdout, /^my-note-20261101\t/);
     const ctx = await run('node', ['src/bragi.ts', 'context', 'my-note-20261101'], { env: { ...env, BRAGI_VAULT: dir } });
-    assert.match(ctx.stdout, /^# 判断台帳：my-note-20261101/);
+    assert.match(ctx.stdout, /^# スタイルルール：my-note-20261101/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -96,8 +96,8 @@ test('the committed example config is valid and says what the README says it doe
 });
 
 test('the candidates text names the author it is given (and the configured one by default)', () => {
-  assert.match(renderCandidates('my-note', [], [], 'Sam'), /^台帳には入れていません。採るのはSamだけ/m);
-  assert.match(renderCandidates('my-note', [], []), new RegExp(`採るのは${DEFAULT_AUTHOR}だけ`));
+  assert.match(renderCandidates('my-note', [], [], 'Sam'), /^スタイルルールには追加していません。追加できるのはSamだけ/m);
+  assert.match(renderCandidates('my-note', [], []), new RegExp(`追加できるのは${DEFAULT_AUTHOR}だけ`));
 });
 
 test('settings: the interface language comes from BRAGI_LANG or the file key "lang"; anything but ja or en is refused', async () => {

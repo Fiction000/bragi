@@ -66,7 +66,7 @@ for (const viewport of DESKTOP) {
     await page.setViewportSize(viewport);
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto(origin);
-    await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
     const g = await gaps(page);
     expect(Math.abs(g.left - g.right), JSON.stringify(g)).toBeLessThanOrEqual(12);
     expect(Math.abs(g.stepLeft - g.left), 'the step bar heads the same column').toBeLessThanOrEqual(1);
@@ -106,7 +106,7 @@ for (const recovery of [false, true]) {
     await start();
     if (recovery) { await stopServer(server); await start(missingFolder()); }
     await page.goto(origin);
-    await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       for (const size of SIZES) {
@@ -133,12 +133,12 @@ test('a vault with forty folders: the range step starts empty, ticks all and non
   await page.getByRole('radio', { name: 'Obsidian' }).check();
   await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(vault);
   await page.getByRole('button', { name: '次へ' }).click();
-  await expect(page.getByRole('heading', { name: '記事として扱うフォルダを選ぶ' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '原稿のフォルダを選ぶ' })).toBeVisible();
   const boxes = page.locator('.setup-table input[type="checkbox"]');
   await expect(boxes).toHaveCount(40);
   await expect(page.locator('.setup-table input[type="checkbox"]:checked')).toHaveCount(0);
   await expect(page.getByText('0 フォルダを選択中', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'この範囲で進む' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '選んだフォルダで進む' })).toBeDisabled();
   const g = await gaps(page);
   expect(Math.abs(g.left - g.right), JSON.stringify(g)).toBeLessThanOrEqual(12);
   await noSidewaysScroll(page);
@@ -147,9 +147,9 @@ test('a vault with forty folders: the range step starts empty, ticks all and non
   await page.getByRole('button', { name: 'すべて選択' }).click();
   await expect(page.locator('.setup-table input[type="checkbox"]:checked')).toHaveCount(40);
   await expect(page.getByText('40 フォルダを選択中', { exact: true })).toBeVisible();
-  await expect(page.getByText('40 本が一覧に並びます', { exact: true })).toBeVisible();
+  await expect(page.getByText('40 件の原稿を表示します', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'すべて選択' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'この範囲で進む' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '選んだフォルダで進む' })).toBeEnabled();
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect(page.locator('.setup-foot')).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.setup-top')).toBeInViewport({ ratio: 1 });
@@ -169,12 +169,13 @@ test('drafts, ledger and settings keep their gutter from the sidebar and room on
   await page.goto(origin);
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
   await page.getByRole('button', { name: 'Bragi を始める' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
   await noSidewaysScroll(page);
   await shot(page, 'drafts-1180x780-dark');
-  for (const [hash, heading] of [['', /^書いている/], ['#/ledger', /^判断台帳$/], ['#/settings', /^設定$/]] as const) {
+  for (const [hash, heading] of [['', /^下書き/], ['#/ledger', /^スタイルルール$/], ['#/settings', /^設定$/]] as const) {
     await page.goto(`${origin}/${hash}`);
     await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+    await expect(page.locator('.shell-main main[aria-busy="true"]')).toHaveCount(0);
     for (const viewport of DESKTOP) {
       await page.setViewportSize(viewport);
       const g = await page.evaluate(() => {

@@ -1,1 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 1460 241" width="1460" height="241" style="--pele-bg:#f7f3ec;--pele-fg:#2b2620;--pele-muted:#6b6458;--pele-line:#6b6458;--pele-surface:#fffdf8;--pele-surface-alt:#efe9dd;--pele-border:#b9b09f;--pele-accent:#c8401e;--pele-font:'Helvetica Neue',Arial,sans-serif;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif);background:#f7f3ec" fill="var(--_fg)" role="graphics-document document" aria-roledescription="flowchart"><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge" data-id="L_W_D_0"><path d="M172.98,125.5L213.98,125.5"/><path class="pele-marker" d="M220.98,125.5L212.98,128.86L212.98,122.14Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_D_C_0"><path d="M427.73,125.5L468.73,125.5"/><path class="pele-marker" d="M475.73,125.5L467.73,128.86L467.73,122.14Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_C_G_0"><path d="M652.24,117.5C669.74,117.5 669.74,62 687.24,62L693.24,62"/><path class="pele-marker" d="M700.24,62L692.24,65.36L692.24,58.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_G_M_0"><path d="M916.77,62L957.77,62"/><path class="pele-marker" d="M964.77,62L956.77,65.36L956.77,58.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_M_P_0"><path d="M1188.4,62L1229.4,62"/><path class="pele-marker" d="M1236.4,62L1228.4,65.36L1228.4,58.64Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge" data-id="L_C_U_0"><path d="M652.24,133.5C677.74,133.5 677.74,189 703.25,189L709.25,189" stroke-dasharray="3 4"/><path class="pele-marker" d="M716.25,189L708.25,192.36L708.25,185.64Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-nodes"><g class="pele-node pele-shape-rect" data-id="W" transform="translate(90.49,125.5)"><rect x="-82.49" y="-33" width="164.98" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">writing</tspan><tspan x="0" y="16.1">none of the others</tspan></text></g><g class="pele-node pele-shape-rect" data-id="D" transform="translate(324.35,125.5)"><rect x="-103.38" y="-33" width="206.75" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">awaiting decision</tspan><tspan x="0" y="16.1">report says needs_input</tspan></text></g><g class="pele-node pele-shape-rect hot" data-id="C" transform="translate(563.98,125.5)"><rect x="-88.26" y="-43.5" width="176.51" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r);stroke:#c8401e;stroke-width:2px;"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">awaiting confirm</tspan><tspan x="0" y="5.6">editor target without</tspan><tspan x="0" y="26.6">finished.json</tspan></text></g><g class="pele-node pele-shape-rect" data-id="G" transform="translate(808.5,62)"><rect x="-108.26" y="-43.5" width="216.53" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">gate and CI</tspan><tspan x="0" y="5.6">PR open, CI not green</tspan><tspan x="0" y="26.6">or no verdict for this head</tspan></text></g><g class="pele-node pele-shape-rect" data-id="M" transform="translate(1076.58,62)"><rect x="-111.82" y="-54" width="223.63" height="108" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-25.9">merge ready</tspan><tspan x="0" y="-4.9">CI green and MERGE_OK</tspan><tspan x="0" y="16.1">or NEEDS_WORD for this</tspan><tspan x="0" y="37.1">head</tspan></text></g><g class="pele-node pele-shape-rect" data-id="P" transform="translate(1343.78,62)"><rect x="-107.38" y="-33" width="214.77" height="66" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4.9">published</tspan><tspan x="0" y="16.1">a PR merged, none open</tspan></text></g><g class="pele-node pele-shape-rect" data-id="U" transform="translate(808.5,189)"><rect x="-92.26" y="-43.5" width="184.51" height="87" fill="var(--_s)" stroke="var(--_b)" style="rx:var(--_r)"/><text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-15.4">PR unknown</tspan><tspan x="0" y="5.6">every target finished,</tspan><tspan x="0" y="26.6">no PR found</tspan></text></g></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-flowchart" viewBox="0 0 1180 320" width="1180" height="320" style="--pele-bg:#f7f3ec;--pele-fg:#2b2620;--pele-muted:#6b6458;--pele-line:#6b6458;--pele-surface:#fffdf8;--pele-surface-alt:#efe9dd;--pele-border:#b9b09f;--pele-accent:#c8401e;--pele-font:'Helvetica Neue',Arial,sans-serif;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_r:var(--pele-radius,4px);font:15px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif);background:#f7f3ec" fill="var(--_fg)" role="graphics-document document" aria-roledescription="state diagram">
+  <title>Bragi document lifecycle: Drafts, Done, and Archive</title>
+  <g class="pele-edges" fill="none" stroke="var(--_l)" stroke-width="1.35" stroke-linecap="round">
+    <!-- Start -> Drafts -->
+    <g class="pele-edge" data-id="L_START_D">
+      <path d="M43,160 L204,160"/>
+      <path class="pele-marker" d="M212,160 L203,163.6 L203,156.4 Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <!-- Drafts -> Done -->
+    <g class="pele-edge" data-id="L_D_DONE">
+      <path d="M392,144 L584,144"/>
+      <path class="pele-marker" d="M592,144 L583,147.6 L583,140.4 Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <!-- Done -> Drafts -->
+    <g class="pele-edge" data-id="L_DONE_D">
+      <path d="M592,176 L400,176"/>
+      <path class="pele-marker" d="M392,176 L401,179.6 L401,172.4 Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <!-- Done -> Archive -->
+    <g class="pele-edge" data-id="L_DONE_A">
+      <path d="M772,160 L964,160"/>
+      <path class="pele-marker" d="M972,160 L963,163.6 L963,156.4 Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <!-- Drafts -> Archive (upper arc: Manual archive) -->
+    <g class="pele-edge" data-id="L_D_A">
+      <path d="M302,124 L302,68 Q302,52 318,52 L1044,52 Q1060,52 1060,68 L1060,116"/>
+      <path class="pele-marker" d="M1060,124 L1056.4,115 L1063.6,115 Z" fill="var(--_l)" stroke="none"/>
+    </g>
+    <!-- Archive -> Done & Drafts (lower dashed return: Restore) -->
+    <g class="pele-edge" data-id="L_A_RESTORE">
+      <path d="M1060,196 L1060,252 Q1060,268 1044,268 L318,268 Q302,268 302,252 L302,204" stroke-dasharray="4 4"/>
+      <path class="pele-marker" d="M302,196 L298.4,205 L305.6,205 Z" fill="var(--_l)" stroke="none"/>
+      <path d="M682,268 L682,204" stroke-dasharray="4 4"/>
+      <path class="pele-marker" d="M682,196 L678.4,205 L685.6,205 Z" fill="var(--_l)" stroke="none"/>
+    </g>
+  </g>
+  <g class="pele-edge-labels" fill="var(--_m)" font-size="12.5" text-anchor="middle">
+    <text x="124" y="136">New / submitted</text>
+    <text x="124" y="151">or first edit</text>
+    <text x="492" y="121">Finish editing</text>
+    <text x="492" y="136">or recorded PR merged</text>
+    <text x="492" y="196">Resume editing</text>
+    <text x="492" y="211">or new version arrives</text>
+    <text x="872" y="136">Manual or auto-archive</text>
+    <text x="872" y="151">after configured days</text>
+    <text x="681" y="40">Manual archive</text>
+    <text x="681" y="294">Restore (returns to original lifecycle: Drafts or Done)</text>
+  </g>
+  <g class="pele-nodes">
+    <!-- Start -->
+    <circle cx="36" cy="160" r="7" fill="var(--_fg)"/>
+    <!-- Drafts -->
+    <g class="pele-node pele-shape-rect hot" data-id="Drafts" transform="translate(302,160)">
+      <rect x="-90" y="-36" width="180" height="72" fill="var(--_s)" stroke="var(--_c)" stroke-width="2" style="rx:var(--_r)"/>
+      <text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4" font-size="16" font-weight="600">Drafts</tspan><tspan x="0" y="17" font-size="12.5" fill="var(--_m)">Active work in progress</tspan></text>
+    </g>
+    <!-- Done -->
+    <g class="pele-node pele-shape-rect" data-id="Done" transform="translate(682,160)">
+      <rect x="-90" y="-36" width="180" height="72" fill="var(--_s)" stroke="var(--_b)" stroke-width="1.25" style="rx:var(--_r)"/>
+      <text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4" font-size="16" font-weight="600">Done</tspan><tspan x="0" y="17" font-size="12.5" fill="var(--_m)">Finished or PR merged</tspan></text>
+    </g>
+    <!-- Archive -->
+    <g class="pele-node pele-shape-rect" data-id="Archive" transform="translate(1060,160)">
+      <rect x="-88" y="-36" width="176" height="72" fill="var(--_a)" stroke="var(--_b)" stroke-width="1.25" style="rx:var(--_r)"/>
+      <text class="pele-label" text-anchor="middle" xml:space="preserve"><tspan x="0" y="-4" font-size="16" font-weight="600">Archive</tspan><tspan x="0" y="17" font-size="12.5" fill="var(--_m)">Out of active lists</tspan></text>
+    </g>
+  </g>
+</svg>

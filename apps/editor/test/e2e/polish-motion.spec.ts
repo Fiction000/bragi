@@ -70,8 +70,8 @@ test.describe('welcome', () => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(app.origin);
-      await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
-      await expect(page.locator('.setup-vignette')).toContainText('伝聞の語尾で主張をぼかさない');
+      await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
+      await expect(page.locator('.setup-vignette')).toContainText('推測の語尾で主張をぼかさない');
       // Nothing is chosen yet: no card is on, the folder field is closed and out of reach, and no path is drawn anywhere.
       await expect(page.locator('.setup-card-kind.on')).toHaveCount(0);
       await expect(page.locator('.setup-radio')).toHaveCount(0);
@@ -114,7 +114,7 @@ test.describe('welcome', () => {
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme });
         await page.goto(app.origin);
-        await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
         expect(await page.locator('.setup').innerText()).not.toMatch(RAW_PATH);
         await noOverflow(page, `welcome ${width} ${scheme}`);
         if (width === 390 && scheme === 'light') await shot(page, 'welcome-390');
@@ -145,21 +145,19 @@ test.describe('the workspace', () => {
     const errors = watchErrors(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(app.origin);
-    await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
     expect(await page.evaluate(() => typeof (document as any).startViewTransition)).toBe('function');
     await current(page, 'mine');
-    await page.getByTestId('side-library-toggle').click();
-    for (const [view, heading] of [['ledger', '判断台帳'], ['settings', '設定'], ['mine', /書いている/], ['ledger', '判断台帳'], ['finished', /確定済み/], ['mine', /書いている/]] as const) {
+    for (const [view, heading] of [['ledger', 'スタイルルール'], ['settings', '設定'], ['mine', /^下書き/], ['ledger', 'スタイルルール'], ['done', /^完了/], ['mine', /^下書き/]] as const) {
       await item(page, view).click();
       await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
       await current(page, view);
     }
     // Rapid presses while a transition runs: each lands, the last one wins, and nothing throws.
-    if ((await page.getByTestId('side-library-toggle').getAttribute('aria-expanded')) === 'false') await page.getByTestId('side-library-toggle').click();
     await item(page, 'ledger').click();
     await item(page, 'settings').click();
     await item(page, 'mine').click();
-    await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
     await expect(page).not.toHaveURL(/settings|ledger/);
 
     // The whole row opens the article, not only its title (and has no → arrow).
@@ -174,14 +172,14 @@ test.describe('the workspace', () => {
     await page.keyboard.press('End');
     await page.keyboard.insertText('のだ');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
-    await page.getByRole('button', { name: '直し終えた' }).first().click();
-    await page.getByRole('button', { name: '確定して直し終える' }).click();
-    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
-    await page.getByRole('button', { name: '編集を再開する' }).click();
+    await page.getByRole('button', { name: '編集を完了' }).first().click();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+    await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
+    await page.getByRole('button', { name: '編集を再開' }).click();
     await expect(page.locator('.ProseMirror')).toBeVisible();
     await page.locator('header.top a.masthead-back').click();
-    await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
-    await expect(page.locator('.q-row:visible')).toHaveCount(Number(await item(page, 'mine').locator('.side-count').innerText()));
+    await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
+    await expect(page.locator('[data-section="draft"] .q-row:visible')).toHaveCount(Number(await item(page, 'mine').locator('.side-count').innerText()));
     expect(errors).toEqual([]);
   });
 
@@ -190,9 +188,14 @@ test.describe('the workspace', () => {
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(app.origin);
-      await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
-      // The head names the view and its count, the same count as the sidebar; the load time sits at the masthead's right.
-      await expect(page.locator('.dash-view-count')).toHaveText(await item(page, 'mine').locator('.side-count').innerText());
+      await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
+      // The head names the view and its count; sidebar shows the same count when non-zero (omitted at 0 per PR 2 IA).
+      const headCount = (await page.locator('.dash-view-count').innerText()).trim();
+      if (headCount === '0') {
+        await expect(item(page, 'mine').locator('.side-count')).toHaveCount(0);
+      } else {
+        await expect(item(page, 'mine').locator('.side-count')).toHaveText(headCount);
+      }
       // Item 208: quiet 14px icon-only reload button; last-loaded timestamp lives in tooltip and aria-label.
       await expect(page.locator('.side-brand')).not.toContainText('に読み込み');
       await expect(page.locator('.shell-synced')).toHaveAccessibleName(/最終読み込み: \d{2}:\d{2}（再読み込み）/);
@@ -231,26 +234,24 @@ test.describe('the workspace', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(app.origin);
-    await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
     await page.evaluate(() => {
       const w = window as any;
       w.transitions = 0;
       const start = (document as any).startViewTransition.bind(document);
       (document as any).startViewTransition = (update: () => void) => { w.transitions++; return start(update); };
     });
-    await page.getByTestId('side-library-toggle').click();
     await item(page, 'ledger').click();
-    await expect(page.getByRole('heading', { name: '判断台帳' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'スタイルルール' })).toBeVisible();
     await item(page, 'mine').click();
-    await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
     expect(await page.evaluate(() => (window as any).transitions)).toBe(0);
     const durations = await page.locator('.q-row').first().evaluate(el => [getComputedStyle(el).animationDuration, getComputedStyle(el).transitionDuration, getComputedStyle(el).animationDelay]);
     expect(durations.map(d => parseFloat(d) * 1000).every(ms => ms <= 0.01)).toBe(true);
     // Without the preference the same press goes through a transition.
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    if ((await page.getByTestId('side-library-toggle').getAttribute('aria-expanded')) === 'false') await page.getByTestId('side-library-toggle').click();
     await item(page, 'ledger').click();
-    await expect(page.getByRole('heading', { name: '判断台帳' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'スタイルルール' })).toBeVisible();
     expect(await page.evaluate(() => (window as any).transitions)).toBe(1);
   });
 });
@@ -279,19 +280,18 @@ test.describe('the 採否待ち view', () => {
     const otherTop = (await other.boundingBox())!.y;
     await row.click();
     // Plan C master-detail: one click on 採る A in the detail pane, toast offers 元に戻す.
-    await detail.getByRole('button', { name: /採る/ }).click();
-    await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
+    await detail.getByRole('button', { name: /ルールに追加/ }).click();
+    await expect(page.locator('.cand-toast')).toContainText('ルールに追加しました');
     await expect(badge).toHaveText('1');
     await expect(view.locator('li.cand-row')).toHaveCount(1);
-    await expect(view.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*1/);
+    await expect(view.getByRole('heading', { level: 1 })).toHaveText(/ルールの提案\s*1/);
     // The row below rose by the removed row's height.
     expect((await other.boundingBox())!.y).toBeLessThan(otherTop);
-    await detail.getByRole('button', { name: /見送る/ }).click();
-    await expect(page.locator('.cand-toast')).toContainText('見送りました');
+    await detail.getByRole('button', { name: /使わない/ }).click();
+    await expect(page.locator('.cand-toast')).toContainText('使わないことにしました');
     await expect(badge).toHaveCount(0);
-    await expect(view.locator('.cand-empty')).toContainText('いま採否を待っている判断はありません');
-    await page.getByTestId('side-library-toggle').click();
-    await expect(page.locator('nav.side a[data-view="ledger"] .side-count')).toHaveText('1');
+    await expect(view.locator('.cand-empty')).toContainText('確認が必要なルール案はありません');
+    await expect(page.locator('nav.side a[data-view="ledger"] .side-count')).toHaveCount(0);
     await expect.poll(async () => (await readdir(app.led)).length).toBe(1);
     expect(errors).toEqual([]);
     await page.emulateMedia({ colorScheme: 'dark' });

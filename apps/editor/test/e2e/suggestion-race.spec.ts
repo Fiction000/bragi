@@ -36,7 +36,7 @@ test('switching targets flushes edits made during an in-flight suggestion save',
     await expect(editor).toContainText('Keep this paragraph.');
     await page.waitForFunction(() => typeof (window as Window & { __bragiInjectSuggestion?: unknown }).__bragiInjectSuggestion === 'function');
     expect(await page.evaluate(() => (window as Window & { __bragiInjectSuggestion?: (quote: string, replacement: string) => boolean }).__bragiInjectSuggestion?.('Replace this phrase.', 'Use this wording.') ?? false)).toBe(true);
-    await page.getByRole('button', { name: '採る' }).click();
+    await page.getByRole('button', { name: '採用' }).click();
     await draftPutSeen;
     await editor.locator('p').nth(1).click();
     await page.keyboard.press('End');
@@ -73,7 +73,7 @@ test('readonly suggestions cannot be rejected into an unsavable dirty state', as
     await page.goto(origin);
     await expect(page.locator('.unsupported')).toBeVisible();
     await expect(page.locator('.suggestion-item')).toBeVisible();
-    await expect(page.getByRole('button', { name: '捨てる' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: '使わない' })).toBeDisabled();
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'clean');
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));

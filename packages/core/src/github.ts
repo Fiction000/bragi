@@ -141,7 +141,7 @@ export function parseResponse(request: PrRequest, data: unknown): GithubResult {
 export class GithubPending extends Error {
   readonly code = 'github-pending';
   constructor() {
-    super('GitHub の PR 情報を読み込み中');
+    super('GitHub の PR を確認しています');
   }
 }
 

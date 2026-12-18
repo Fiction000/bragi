@@ -299,7 +299,7 @@ test('diff legend tracks changed paragraph count, explains the brass margin mark
   await expect(legendTrigger).toHaveAttribute('aria-controls', 'diff-legend-popover');
   const popover = page.locator('.diff-legend-popover');
   await expect(popover).toBeVisible();
-  await expect(popover).toHaveText('真鍮の下線＝元稿から変えた段落');
+  await expect(popover).toHaveText('金色の下線＝元の原稿から変えた段落');
 
   const changedStyle = await editor.locator('[data-changed="true"]').first().evaluate(el => ({
     bg: getComputedStyle(el).backgroundColor,
@@ -330,18 +330,18 @@ test('diff legend tracks changed paragraph count, explains the brass margin mark
   await expect(legendTrigger).toHaveText('変更 1 か所');
   await waitSaved(page);
 
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(1);
   await expect(page.locator('.completion-legend')).toHaveCount(0);
   await expect(legendTrigger).toHaveCount(0);
 
-  await page.getByRole('button', { name: '次の記事でこの判断を試す →' }).click();
+  await page.getByRole('button', { name: '次の原稿を編集 →' }).click();
   await expect(editor).toContainText('見出しのない短い原稿です');
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByText('文章は変えずに、直し終えました。')).toBeVisible();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByText('文章を変えずに編集を完了しました。')).toBeVisible();
   await expect(page.locator('.completion-legend')).toHaveCount(0);
 });
 
@@ -371,7 +371,7 @@ test('English UI (?lang=en) supports heading jump and diff legend in editing and
   await page.keyboard.insertText(' edited');
   await expect(legendTrigger).toHaveText('1 changed');
   await legendTrigger.click();
-  await expect(page.locator('.diff-legend-popover')).toHaveText('Brass underline = paragraphs changed from the original');
+  await expect(page.locator('.diff-legend-popover')).toHaveText('Gold underline = paragraphs changed from the original');
 
   await p0.click();
   await page.keyboard.press('End');
@@ -386,7 +386,7 @@ test('English UI (?lang=en) supports heading jump and diff legend in editing and
   await waitSaved(page);
 
   await page.getByRole('button', { name: 'Finish editing' }).click();
-  await page.getByRole('button', { name: 'Confirm and finish' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Finish editing' }).click();
   await expect(page.getByRole('heading', { name: 'Editing finished' })).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(1);
   await expect(page.locator('.completion-legend')).toHaveCount(0);

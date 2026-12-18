@@ -95,7 +95,7 @@ test('going back out of "open another place" changes nothing: the settings file,
   await page.getByRole('button', { name: new RegExp(d['setup.back']) }).click();
   await expect(page.getByRole('heading', { level: 1, name: d['settings.title'] })).toBeVisible();
   await expect(page.getByTestId('settings-workspace')).toHaveText(d['settings.where.obsidian'].replace('{name}', 'ノート'));
-  await expect(page.getByTestId('settings-count')).toHaveText('1 つのフォルダから 2 本');
+  await expect(page.getByTestId('settings-count')).toHaveText('1 つのフォルダから 2 件');
   expect(await readFile(configFile)).toEqual(config);
   expect(await listing(a)).toEqual(beforeA);
   expect(await listing(b)).toEqual(beforeB);
@@ -134,7 +134,6 @@ test('opening another place starts over on it: its list, judgments and article, 
   expect(await page.evaluate(([key, tag]) => [localStorage.getItem(`wle:${key}`), Boolean(localStorage.getItem(`wle@${tag}:${key}`))], [`${sameA.key}:${sameA.id}`, sameA.workspace])).toEqual([null, true]);
 
   // Judgments: only the new place's.
-  await page.getByTestId('side-library-toggle').click();
   await page.locator('nav.side a[data-view="ledger"]').click();
   await expect(page.getByText('B-DECISION').first()).toBeVisible();
   await expect(page.getByText('A-DECISION')).toHaveCount(0);

@@ -90,7 +90,7 @@ test('finish → judgments: one proposal per candidate, recurrence tied to the k
     assert.deepEqual((await list(t.led)).filter(n => n.endsWith('.md')), ['D-2026-11-16-pages-q01.md', `${done.decision.meta.id}.md`].sort(), 'the ledger holds decisions only');
     const ctx = await getContext({ draftsRoot: t.drafts, ledgerDir: t.led, taskNotesDir: null, github: null }, 'writing-sample');
     assert.match(ctx, /この記事でわかること/);
-    assert.match(ctx, /## 具体的な修正事例集（Golden Examples: Before → After）[^]*Before:\n> ## TL;DR\n\nAfter:\n> ## この記事でわかること/);
+    assert.match(ctx, /## 具体的な修正例（Golden Examples: Before → After）[^]*Before:\n> ## TL;DR\n\nAfter:\n> ## この記事でわかること/);
     const again = await (await t.api(t.r('/api/drafts/editing-v1/judgments'))).json();
     assert.equal(again.candidates[0].status, 'adopted');
     // a scope the ledger cannot hold is a 400, not a 500

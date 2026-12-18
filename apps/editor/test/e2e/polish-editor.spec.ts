@@ -76,7 +76,7 @@ async function shot(page: Page, name: string) {
 }
 const startReview = async (page: Page) => {
   await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
-  await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.getByRole('button', { name: '「最後の一本は、逆算で決まる」の節を見てもらう' }).click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+  await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.getByRole('button', { name: '「最後の一本は、逆算で決まる」の節をレビュー' }).click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
 };
 const card = (page: Page, id: string) => page.locator(`.review-card[data-finding-id="${id}"]`);
 const settled = (page: Page) => expect.poll(() => page.locator('.fold.is-opening, .fold.is-closing, .fold.is-appearing').count()).toBe(0);
@@ -85,9 +85,9 @@ async function finishEdited(page: Page, app: Awaited<ReturnType<typeof startApp>
   const markdown = ARTICLE.replace('# 終電の設計', '# 終電のしくみ').replace('決めるわけではないらしい。', '決めるわけではない。');
   expect((await fetch(`${app.base}/api/drafts/editing-v1`, { method: 'PUT', headers: { 'content-type': 'application/json', origin: app.origin }, body: json({ state: { markdown, notes: [] }, baseRevision: first.revision }) })).status).toBe(200);
   await page.goto(app.editor);
-  await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await page.locator('header.top').getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
   await expect(page.locator('article.judgment').first()).toBeVisible();
 }
 
@@ -118,8 +118,8 @@ test.describe('B-1 cards', () => {
       await expect(page.locator('[data-pill-finding-id="f1"]')).toBeVisible();
 
       // Accept ②: its line says so at once, the card folds away, and the new words carry the brass wash for a moment.
-      await card(page, 'f2').getByRole('button', { name: '採る', exact: true }).click();
-      await expect(page.locator('[data-done-action="applied"]')).toContainText('採りました');
+      await card(page, 'f2').getByRole('button', { name: '採用', exact: true }).click();
+      await expect(page.locator('[data-done-action="applied"]')).toContainText('採用しました');
       await expect(page.locator('.ProseMirror .review-settled')).toHaveText('何時に止まるかだ。');
       await expect(page.locator('.ProseMirror .review-settled')).toHaveCount(0);
       await expect(page.locator('.ProseMirror')).toContainText('何時に止まるかだ。');
@@ -130,7 +130,7 @@ test.describe('B-1 cards', () => {
       await expect(page.locator('.review-card')).toHaveCount(1);
 
       // Setting ① aside right away: the last card folds, both lines remain, nothing is left mid-fold.
-      await card(page, 'f1').getByRole('button', { name: '見送る' }).click();
+      await card(page, 'f1').getByRole('button', { name: '使わない' }).click();
       await expect(page.locator('[data-done-action]')).toHaveCount(2);
       await expect(page.locator('.review-card')).toHaveCount(0);
       await settled(page);
@@ -147,7 +147,7 @@ test.describe('B-1 cards', () => {
     await page.goto(app.editor);
     await startReview(page);
     await expect(card(page, 'f1')).toBeVisible();
-    await card(page, 'f1').getByRole('button', { name: '採る', exact: true }).click();
+    await card(page, 'f1').getByRole('button', { name: '採用', exact: true }).click();
     await expect(page.locator('[data-done-action="applied"]')).toBeVisible();
     await expect(page.locator('.review-card-ghost')).toHaveCount(0);
     await expect(card(page, 'f2')).toBeVisible();
@@ -192,7 +192,7 @@ test.describe('decisions rail and cards', () => {
     const rail = page.getByTestId('judgments-rail');
     const cited = rail.locator(`li[data-decision-id="${MEDIUM}"]`);
     await expect(cited).toHaveAttribute('data-status', 'applied');
-    await expect(cited).toContainText('この節の ① に効いた');
+    await expect(cited).toContainText('この節の提案 ① で使用');
     const before = { card: await first.boundingBox(), row: await cited.boundingBox() };
 
     await cited.hover();
@@ -213,7 +213,7 @@ test.describe('decisions rail and cards', () => {
     await expect(rail.locator(`li[data-decision-id="${DRAFT}"]`)).not.toHaveClass(/is-linked/);
     await page.locator('.ProseMirror > h1').hover();
     await expect(cited).not.toHaveClass(/is-linked/);
-    await first.getByRole('button', { name: '採る', exact: true }).focus();
+    await first.getByRole('button', { name: '採用', exact: true }).focus();
     await expect(cited).toHaveClass(/is-linked/);
     await cited.focus();
     await expect(first).toHaveClass(/is-linked/);
@@ -267,16 +267,16 @@ test.describe('⌘K', () => {
       const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); root.focus();
     }, ['車両基地に戻る時間を足す。', '何時に止まらなければならないかだ。']);
     await page.keyboard.press('Meta+k');
-    const dialog = page.getByRole('dialog', { name: 'インライン依頼' });
+    const dialog = page.getByRole('dialog', { name: '書き直しの依頼' });
     await expect(dialog).toBeVisible();
     const anchored = await dialog.boundingBox();
-    await page.getByRole('textbox', { name: '依頼' }).fill('もっと短く');
+    await page.getByRole('textbox', { name: '書き直しの指示' }).fill('もっと短く');
     await page.getByRole('button', { name: '送る' }).click();
     await expect(dialog.getByTestId('inline-diff-row')).toHaveCount(2);
     const after = await dialog.boundingBox();
     expect(after!.x).toBe(anchored!.x);
     expect(after!.y).toBe(anchored!.y);
-    const adopt = dialog.getByRole('button', { name: '採る', exact: true });
+    const adopt = dialog.getByRole('button', { name: '採用', exact: true });
     await adopt.focus();
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
@@ -310,11 +310,11 @@ test.describe('finish screen', () => {
         await expect(judgment.locator('.judgment-scope > div')).toHaveClass(/has-indicator/);
         await thumbOn(page, 'エッセイ');
         if (viewport.width === 1440) await shot(page, `finish-${scheme}-1440`);
-        await judgment.getByRole('radio', { name: '全体' }).click();
-        await expect(judgment.getByRole('radio', { name: '全体' })).toHaveAttribute('aria-checked', 'true');
-        await thumbOn(page, '全体');
+        await judgment.getByRole('radio', { name: '共通' }).click();
+        await expect(judgment.getByRole('radio', { name: '共通' })).toHaveAttribute('aria-checked', 'true');
+        await thumbOn(page, '共通');
 
-        const toggle = judgment.getByRole('button', { name: /根拠の直し/ });
+        const toggle = judgment.getByRole('button', { name: /元になった直し/ });
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-expanded', 'true');
         await expect(judgment.locator('.judgment-pair').first()).toBeVisible();
@@ -323,8 +323,8 @@ test.describe('finish screen', () => {
         await toggle.click();
         await expect(judgment.locator('.judgment-pair')).toHaveCount(0);
 
-        await judgment.getByRole('button', { name: '採る', exact: true }).click();
-        await expect(judgment.getByText(/台帳に入れました/)).toBeVisible();
+        await judgment.getByRole('button', { name: 'ルールに追加', exact: true }).click();
+        await expect(judgment.getByText(/ルールに追加しました/)).toBeVisible();
         await expect(judgment).toHaveClass(/is-adopted/);
         const check = judgment.locator('.judgment-check path');
         await expect(check).toBeVisible();
@@ -356,16 +356,15 @@ test.describe('list navigation', () => {
     const errors = watchErrors(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(app.origin);
-    await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
     const nav = page.locator('nav.side');
-    await nav.getByTestId('side-library-toggle').click();
     const ledger = nav.locator('a[data-view="ledger"]'), mine = nav.locator('a[data-view="mine"]');
     await ledger.dblclick();
-    await expect(page.getByRole('heading', { name: '判断台帳', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'スタイルルール', exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.vt ?? null)).toBeNull();
     expect(await page.evaluate(() => location.hash)).toBe('#/ledger');
     await mine.dblclick();
-    await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.vt ?? null)).toBeNull();
     await ledger.click();
     await mine.click();
@@ -374,8 +373,8 @@ test.describe('list navigation', () => {
     await page.goBack();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.vt ?? null)).toBeNull();
     const hash = await page.evaluate(() => location.hash);
-    if (hash === '#/ledger') await expect(page.getByRole('heading', { level: 1, name: '判断台帳', exact: true })).toBeVisible();
-    else await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+    if (hash === '#/ledger') await expect(page.getByRole('heading', { level: 1, name: 'スタイルルール', exact: true })).toBeVisible();
+    else await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
     expect(errors).toEqual([]);
   });
 });

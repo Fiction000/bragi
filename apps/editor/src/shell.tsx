@@ -28,18 +28,20 @@ export type CopyCatalogSummary = {
 
 type Item = { view: View; count?: number; badge?: boolean; quiet?: boolean };
 
-const LIBRARY_STORAGE_KEY = 'bragi.side.library.open';
-const readLibraryOpen = () => {
-  try { return localStorage.getItem(LIBRARY_STORAGE_KEY) === '1'; } catch { return false; }
+const COPY_OPEN_STORAGE_KEY = 'bragi.side.copy.open';
+const readCopyOpen = () => {
+  try {
+    const raw = localStorage.getItem(COPY_OPEN_STORAGE_KEY);
+    return raw === null ? true : raw === '1';
+  } catch { return true; }
 };
-const writeLibraryOpen = (open: boolean) => {
-  try { localStorage.setItem(LIBRARY_STORAGE_KEY, open ? '1' : '0'); } catch { /* ignore */ }
+const writeCopyOpen = (open: boolean) => {
+  try { localStorage.setItem(COPY_OPEN_STORAGE_KEY, open ? '1' : '0'); } catch { /* ignore */ }
 };
-const isSecondaryView = (v: View) => v !== 'mine' && v !== 'proposals' && v !== 'settings';
 
 const SidebarIcon = () => <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M7.5 3.5v13" stroke="currentColor" strokeWidth="1.4" /></svg>;
 const SearchIcon = () => <svg className="side-search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.6" /><path d="M10.4 10.4 14 14" /></svg>;
-const ChevronIcon = () => <svg className="side-library-chevron" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5 9 4.5" /></svg>;
+const ChevronIcon = () => <svg className="side-group-chevron" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5 9 4.5" /></svg>;
 
 // Cmd/Ctrl/Shift/Alt or a non-primary click keeps the browser's own link behavior (new tab, new window).
 const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
@@ -52,23 +54,25 @@ export function BrandHome({ go, back = false, tone = 'ink' }: { go?: (hash: stri
   return <a className="masthead-brand" href="/#/" aria-label={back ? t('shell.brandHome') : undefined} onClick={e => { if (!plainClick(e)) return; e.preventDefault(); go('#/'); }}>{lockup}</a>;
 }
 
-// Primary attention inboxes (Plan C core: only what needs editing + what needs a decision)
-// and secondary library items (collapsed by default under Library).
+// Unified sidebar IA (design doc Part 1.5, shared by CMS and plain-folder modes):
+// Documents (Drafts with non-zero count, Done with no count), Style (Style rules, Examples, Suggested rules with non-zero badge),
+// optional collapsible UI copy (only when catalogs exist), and Archive + Settings / Help below the divider.
 function partitionItems(drafts: DraftsSummary | undefined, ledger: boolean, counts: JudgmentCounts) {
   const c = drafts?.counts;
-  const primary: Item[] = [];
-  if (c) primary.push({ view: 'mine', count: viewCount('mine', c) || undefined });
-  if (ledger) primary.push({ view: 'proposals', count: counts.proposals || undefined, badge: true });
-
-  // PR 1: replace retired queues (agents/others/published/finished) with Done (no sidebar count badge) and All.
-  const secondaryDrafts: Item[] = !c ? [] : [
+  const docItems: Item[] = !c ? [] : [
+    { view: 'mine', count: viewCount('mine', c) || undefined },
     { view: 'done' },
-    { view: 'all', count: viewCount('all', c) },
   ];
-  const secondaryLedger: Item[] = ledger ? [{ view: 'ledger', count: counts.ledger }] : [];
-  const secondaryArchived: Item[] = [{ view: 'archived', count: c?.archived, quiet: true }];
-  const foot: Item[] = [{ view: 'settings', quiet: true }];
-  return { primary, secondaryDrafts, secondaryLedger, secondaryArchived, foot };
+  const styleItems: Item[] = !ledger ? [] : [
+    { view: 'ledger' },
+    { view: 'examples' },
+    { view: 'proposals', count: counts.proposals || undefined, badge: true },
+  ];
+  const foot: Item[] = [
+    { view: 'archived', quiet: true },
+    { view: 'settings', quiet: true },
+  ];
+  return { docItems, styleItems, foot };
 }
 
 type Places = ReturnType<typeof useWorkspaces>;
@@ -78,7 +82,10 @@ function SideHead({ places, drafts, onNew, canNew }: { places: Places; drafts: D
   return <div className="side-head">
     <WorkspaceBar places={places} />
     {drafts.git && <p className="side-git"><GitBadge git={drafts.git} /></p>}
-    <button type="button" className="side-new" disabled={!canNew} onClick={onNew}>{t('draft.new.button')}</button>
+    <button type="button" className="side-new" disabled={!canNew} onClick={onNew}>
+      <span className="side-new-plus" aria-hidden="true">{t('icon.plus')}</span>
+      <span>{t('draft.new.button')}</span>
+    </button>
   </div>;
 }
 
@@ -102,12 +109,13 @@ function Synced({ at, loaded, reload }: { at: string; loaded: Date; reload?: () 
 
 const RefreshIcon = () => <svg className="shell-synced-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" /><path d="M13.5 2.5v3h-3" /></svg>;
 
-function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, onNew, canNew, onHelp, onSearch, loaded, libraryOpen, onToggleLibrary, drawer = false }: {
+function SideItems({ view, drafts, ledger, counts, copyCatalogs, activeCopyCatalogId, pick, places, onNew, canNew, onHelp, onSearch, loaded, copyOpen, onToggleCopy, drawer = false }: {
   view: View;
   drafts?: DraftsSummary;
   ledger: boolean;
   counts: JudgmentCounts;
   copyCatalogs?: CopyCatalogSummary[];
+  activeCopyCatalogId?: string | null;
   pick: (hash: string) => void;
   places: Places;
   onNew: () => void;
@@ -115,20 +123,19 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
   onHelp?: () => void;
   onSearch?: () => void;
   loaded: Date | null;
-  libraryOpen: boolean;
-  onToggleLibrary: () => void;
+  copyOpen: boolean;
+  onToggleCopy: () => void;
   drawer?: boolean;
 }) {
-  const { primary, secondaryDrafts, secondaryLedger, secondaryArchived, foot } = partitionItems(drafts, ledger, counts);
-  const current = view === 'examples' ? 'ledger' : view;
-  const panelId = drawer ? 'drawer-library-panel' : 'side-library-panel';
-  const link = (item: Item) => <li key={item.view}><a className={`side-item${item.quiet ? ' is-quiet' : ''}`} href={`/${hashOf(item.view)}`} aria-current={item.view === current ? 'page' : undefined} data-view={item.view}
+  const { docItems, styleItems, foot } = partitionItems(drafts, ledger, counts);
+  const link = (item: Item) => <li key={item.view}><a className={`side-item${item.quiet ? ' is-quiet' : ''}`} href={`/${hashOf(item.view)}`} aria-current={item.view === view ? 'page' : undefined} data-view={item.view}
     onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hashOf(item.view)); }}>
     <BragiIcon name={viewIconFor(item.view)} size={14} className="side-icon" /><span className="side-label">{viewLabel(item.view, drafts)}</span>
     {item.count !== undefined && <span className={`${item.badge ? 'side-badge' : 'side-count'} figures`}>{item.count}</span>}
   </a></li>;
-  const hasSecondary = secondaryDrafts.length > 0 || secondaryLedger.length > 0 || Boolean(copyCatalogs) || secondaryArchived.length > 0;
-  const copyGroupId = drawer ? 'drawer-group-copy' : 'side-group-copy';
+  const prefix = drawer ? 'drawer' : 'side';
+  const hasCopy = Boolean(copyCatalogs && copyCatalogs.length > 0);
+  const copyPanelId = `${prefix}-copy-panel`;
   return <>
     {!drawer && <div className="side-brand">
       <BrandHome go={pick} />
@@ -141,36 +148,30 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, pick, places, o
     </button>}
     {drafts?.plain && <SideHead places={places} drafts={drafts} onNew={onNew} canNew={canNew} />}
     <div className="side-groups">
-      <ul className="side-primary" aria-label={t('side.group.drafts')}>{primary.map(link)}</ul>
-      {hasSecondary && <div className="side-library">
-        <button type="button" className="side-library-toggle" data-testid="side-library-toggle" aria-expanded={libraryOpen} aria-controls={panelId} onClick={onToggleLibrary}>
+      {docItems.length > 0 && <div className="side-group" data-group="documents">
+        <div className="side-group-head" id={`${prefix}-group-drafts`}>{t('side.group.drafts')}</div>
+        <ul className="side-group-list" aria-labelledby={`${prefix}-group-drafts`}>{docItems.map(link)}</ul>
+      </div>}
+      {styleItems.length > 0 && <div className="side-group" data-group="style">
+        <div className="side-group-head" id={`${prefix}-group-style`}>{t('side.group.judgments')}</div>
+        <ul className="side-group-list" aria-labelledby={`${prefix}-group-style`}>{styleItems.map(link)}</ul>
+      </div>}
+      {hasCopy && <div className="side-group side-group-copy" data-group="copy">
+        <button type="button" className="side-group-toggle" data-testid="side-copy-toggle" aria-expanded={copyOpen} aria-controls={copyPanelId} onClick={onToggleCopy}>
           <ChevronIcon />
-          <span className="side-library-label">{t('side.library')}</span>
+          <span className="side-group-toggle-label">{t('side.group.copy')}</span>
         </button>
-        {libraryOpen && <div id={panelId} className="side-library-panel">
-          {secondaryDrafts.length > 0 && <ul>{secondaryDrafts.map(link)}</ul>}
-          {secondaryLedger.length > 0 && <ul>{secondaryLedger.map(link)}</ul>}
-          {copyCatalogs && <div className="side-sub">
-            <div className="side-subhead" id={copyGroupId}>{t('side.group.copy')}</div>
-            <ul aria-labelledby={copyGroupId}>
-            {copyCatalogs.map(cat => {
-              const hash = copyHashOf(cat.catalog_id);
-              return <li key={cat.catalog_id}><a className="side-item" href={`/${hash}`} data-copy-catalog={cat.catalog_id}
-                onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hash); }}>
-                <BragiIcon name="ui-copy" size={14} className="side-icon" />
-                <span className="side-label">{cat.label}</span>
-                <span className="side-count figures">{cat.entry_count}</span>
-              </a></li>;
-            })}
-            <li><a className="side-item is-quiet" href="/#/copy-demo"
-              onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick('#/copy-demo'); }}>
+        {copyOpen && <ul id={copyPanelId} className="side-group-list">
+          {copyCatalogs!.map(cat => {
+            const hash = copyHashOf(cat.catalog_id);
+            return <li key={cat.catalog_id}><a className="side-item" href={`/${hash}`} data-copy-catalog={cat.catalog_id} aria-current={view === 'copy' && activeCopyCatalogId === cat.catalog_id ? 'page' : undefined}
+              onClick={e => { if (!plainClick(e)) return; e.preventDefault(); pick(hash); }}>
               <BragiIcon name="ui-copy" size={14} className="side-icon" />
-              <span className="side-label">{t('copy.demo.open')}</span>
-            </a></li>
-            </ul>
-          </div>}
-          <ul>{secondaryArchived.map(link)}</ul>
-        </div>}
+              <span className="side-label">{cat.label}</span>
+              <span className="side-count figures">{cat.entry_count}</span>
+            </a></li>;
+          })}
+        </ul>}
       </div>}
     </div>
     <div className="side-foot">
@@ -209,12 +210,13 @@ function Drawer({ onClose, children }: { onClose: () => void; children: ReactNod
 
 const WIDE = '(min-width: 1024px)';
 
-export default function Shell({ view, drafts, ledger, counts, copyCatalogs, go, onNew, onHelp, onSearch, canNew = false, switchable = false, hidden, children }: {
+export default function Shell({ view, drafts, ledger, counts, copyCatalogs, activeCopyCatalogId, go, onNew, onHelp, onSearch, canNew = false, switchable = false, hidden, children }: {
   view: View;
   drafts?: DraftsSummary;
   ledger: boolean;
   counts: JudgmentCounts;
   copyCatalogs?: CopyCatalogSummary[];
+  activeCopyCatalogId?: string | null;
   go: (hash: string) => void;
   onNew: () => void;
   onHelp?: () => void;
@@ -225,7 +227,7 @@ export default function Shell({ view, drafts, ledger, counts, copyCatalogs, go, 
   children: ReactNode;
 }) {
   const [drawer, setDrawer] = useState(false);
-  const [libraryOpen, setLibraryOpen] = useState(() => readLibraryOpen() || isSecondaryView(view));
+  const [copyOpen, setCopyOpen] = useState(() => readCopyOpen() || view === 'copy');
   const menu = useRef<HTMLButtonElement>(null);
   const places = useWorkspaces(switchable && Boolean(drafts?.plain) && !hidden);
   const close = useCallback(() => { setDrawer(false); menu.current?.focus(); }, []);
@@ -233,16 +235,16 @@ export default function Shell({ view, drafts, ledger, counts, copyCatalogs, go, 
   const newFromDrawer = useCallback(() => { close(); onNew(); }, [close, onNew]);
   const helpFromDrawer = useCallback(() => { close(); onHelp?.(); }, [close, onHelp]);
   const searchFromDrawer = useCallback(() => { close(); onSearch?.(); }, [close, onSearch]);
-  const toggleLibrary = useCallback(() => {
-    setLibraryOpen(prev => {
+  const toggleCopy = useCallback(() => {
+    setCopyOpen(prev => {
       const next = !prev;
-      writeLibraryOpen(next);
+      writeCopyOpen(next);
       return next;
     });
   }, []);
-  // Auto-open the secondary library whenever an active route lives inside it.
+  // Auto-open the UI copy section whenever a copy route is active.
   useEffect(() => {
-    if (isSecondaryView(view)) setLibraryOpen(true);
+    if (view === 'copy') setCopyOpen(true);
   }, [view]);
   // ⌘K / Ctrl+K from non-editor views focuses search.
   useEffect(() => {
@@ -266,7 +268,7 @@ export default function Shell({ view, drafts, ledger, counts, copyCatalogs, go, 
   }, [drawer]);
   useEffect(() => { if (hidden) setDrawer(false); }, [hidden]);
   const label = viewLabel(view, drafts);
-  const count = isListView(view) && view !== 'done' ? (drafts && viewCount(view, drafts.counts)) : view === 'proposals' ? counts.proposals : undefined;
+  const count = isListView(view) && view !== 'done' && view !== 'archived' ? (drafts && viewCount(view, drafts.counts)) : view === 'proposals' ? counts.proposals : undefined;
   const pending = ledger ? counts.proposals ?? 0 : 0;
   const loaded = drafts?.scannedAt ? new Date(drafts.scannedAt) : null;
   return <div className="shell" style={hidden ? { display: 'none' } : undefined}>
@@ -278,12 +280,12 @@ export default function Shell({ view, drafts, ledger, counts, copyCatalogs, go, 
       </a>}
     </header>
     <div className="shell-frame">
-      <nav className="side" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} copyCatalogs={copyCatalogs} pick={go} places={places} onNew={onNew} canNew={canNew} onHelp={onHelp} onSearch={onSearch} loaded={loaded} libraryOpen={libraryOpen} onToggleLibrary={toggleLibrary} /></nav>
+      <nav className="side" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} copyCatalogs={copyCatalogs} activeCopyCatalogId={activeCopyCatalogId} pick={go} places={places} onNew={onNew} canNew={canNew} onHelp={onHelp} onSearch={onSearch} loaded={loaded} copyOpen={copyOpen} onToggleCopy={toggleCopy} /></nav>
       <div className="shell-main">{children}</div>
     </div>
     {drawer && <Drawer onClose={close}>
       <div className="drawer-head"><BrandHome go={pickFromDrawer} /><button type="button" className="drawer-close" aria-label={t('action.close')} onClick={close}><CloseIcon /></button></div>
-      <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} copyCatalogs={copyCatalogs} pick={pickFromDrawer} places={places} onNew={newFromDrawer} canNew={canNew} onHelp={onHelp ? helpFromDrawer : undefined} onSearch={onSearch ? searchFromDrawer : undefined} loaded={loaded} libraryOpen={libraryOpen} onToggleLibrary={toggleLibrary} drawer /></nav>
+      <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} copyCatalogs={copyCatalogs} activeCopyCatalogId={activeCopyCatalogId} pick={pickFromDrawer} places={places} onNew={newFromDrawer} canNew={canNew} onHelp={onHelp ? helpFromDrawer : undefined} onSearch={onSearch ? searchFromDrawer : undefined} loaded={loaded} copyOpen={copyOpen} onToggleCopy={toggleCopy} drawer /></nav>
       {loaded && <div className="drawer-foot"><Synced at={drafts!.scannedAt!} loaded={loaded} reload={drafts?.reload} /></div>}
     </Drawer>}
   </div>;

@@ -120,7 +120,7 @@ test('desktop hover dismiss: quiet right metadata, left ○→✓ hover & keyboa
   await expect(dismissBtn.locator('.q-ring')).toHaveCSS('opacity', '1');
   await expect(dismissBtn.locator('.q-dismiss-check')).toHaveCSS('opacity', '0');
   await expect(dismissBtn.locator('.q-dismiss-check')).toHaveAttribute('stroke-width', '1.25');
-  await expect(dismissBtn.locator('.q-dismiss-tip')).toHaveText('片付ける');
+  await expect(dismissBtn.locator('.q-dismiss-tip')).toHaveText('アーカイブ');
   await expect(dismissBtn.locator('.q-dismiss-tip')).toHaveCSS('opacity', '0');
 
   await dismissBtn.hover();
@@ -136,7 +136,7 @@ test('desktop hover dismiss: quiet right metadata, left ○→✓ hover & keyboa
   await expect(pendingRow).toHaveCount(0);
   const toast = page.getByTestId('archive-toast');
   await expect(toast).toBeVisible();
-  await expect(toast).toContainText('を片付けました');
+  await expect(toast).toContainText('をアーカイブしました');
   await expect(toast).toHaveCSS('position', 'fixed');
   const toastBox = await toast.boundingBox();
   expect(toastBox!.y).toBeGreaterThan(600);
@@ -232,7 +232,7 @@ test('touch-only phone (390px) and touch-only tablet (1024px): hover-none keeps 
       expect(Math.round(trigBox!.height), `${cfg.name} trigger height`).toBeGreaterThanOrEqual(44);
 
       await trigger.click();
-      const item = row.getByRole('menuitem', { name: /を片付ける$/ });
+      const item = row.getByRole('menuitem', { name: /をアーカイブ$/ });
       await expect(item).toBeVisible();
       expect(Math.round((await item.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
       await item.click();

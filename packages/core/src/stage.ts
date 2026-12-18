@@ -181,49 +181,49 @@ export function deriveStage(facts: StageFacts): StageResult {
   let verdict: string | null = null;
   if (merged.length > 0 && open.length === 0) {
     stage = 'published';
-    reasons.push(`PR ${merged.map((p) => `#${p.number}`).join('・')} がマージ済み → ${L.published}`);
+    reasons.push(`PR ${merged.map((p) => `#${p.number}`).join('・')} がマージ済み`);
   } else if (open.length > 0 || unchecked) {
-    const label = open.length > 0 ? `PR ${open.map((p) => `#${p.number}`).join('・')} が open` : '報告に PR の記載があるが GitHub から状態を取れなかった（open と仮定）';
-    if (unchecked) warnings.push('PR の状態を取得できなかったため、段階は仮定');
-    if (open.length > 0 && merged.length > 0) warnings.push(`マージ済みの PR（${merged.map((p) => `#${p.number}`).join('・')}）と open の PR が混在。open がある間は open として扱う`);
+    const label = open.length > 0 ? `PR ${open.map((p) => `#${p.number}`).join('・')} がオープン` : 'PR の状態を確認できません';
+    if (unchecked) warnings.push('PR の状態を確認できませんでした');
+    if (open.length > 0 && merged.length > 0) warnings.push('マージ済みとオープンの PR があります。オープンの PR を優先しています');
     if (!finished) {
       stage = 'awaiting-confirm';
-      reasons.push(`${label}、ただし finished.json がない（${targets.length === 0 ? 'editor-run なし' : `未確定の対象 ${unfinishedCount} 件`}）→ ${L['awaiting-confirm']}`);
+      reasons.push(targets.length === 0 ? `${label}。編集用の原稿がまだありません` : `${label}。編集が終わっていない対象が ${unfinishedCount} 件あります`);
     } else if (!openPr) {
       stage = 'gate-ci';
-      reasons.push(`${label} → ${L['gate-ci']} と仮定`);
+      reasons.push(`${label}。CI の状態を確認できません`);
     } else {
       const ci = openPr.ci?.state ?? 'none';
       const gate = openPr.gate && !openPr.gate.stale ? openPr.gate : null;
-      if (openPr.gate?.stale) warnings.push(`pr_gate の判定（${openPr.gate.verdict}）は古い head（${openPr.gate.headSha?.slice(0, 7)}）のもの。現在の head は ${openPr.headSha?.slice(0, 7)}`);
+      if (openPr.gate?.stale) warnings.push(`レビュー判定 ${openPr.gate.verdict} は、古いコミット ${openPr.gate.headSha?.slice(0, 7)} に対するものです`);
       if (ci === 'success' && gate && (gate.verdict === 'MERGE_OK' || gate.verdict === 'NEEDS_AUTHOR')) {
         stage = 'merge-ready';
         verdict = gate.verdict;
-        reasons.push(`確定済み、${label}、CI green、pr_gate ${gate.verdict} → ${L['merge-ready']}`);
+        reasons.push(`編集完了、CI 成功、レビュー判定 ${gate.verdict}`);
       } else {
         stage = 'gate-ci';
-        reasons.push(`確定済み、${label}、CI ${ci}${openPr.ci?.failing.length ? `（失敗: ${openPr.ci.failing.join('・')}）` : ''}、pr_gate ${gate ? gate.verdict : '未判定'} → ${L['gate-ci']}`);
+        reasons.push(`編集完了、CI ${ci}${openPr.ci?.failing.length ? `（失敗: ${openPr.ci.failing.join('・')}）` : ''}、レビュー判定 ${gate ? gate.verdict : '未判定'}`);
       }
     }
   } else if (finished) {
     if (facts.hasRepo || facts.prs.length > 0) {
       stage = 'pr-unknown';
-      reasons.push(`editor-run の対象に finished.json があるが、記録にも報告にも PR 一覧のブランチ名にも PR が見つからない → ${L['pr-unknown']}（${L['awaiting-pr']}とは言い切らない）`);
+      reasons.push('編集完了。関連する PR は見つかりません');
     } else {
       stage = 'confirmed';
-      reasons.push(`editor-run の対象が確定済みで PR・リポジトリの紐付けがない → ${L.confirmed}`);
+      reasons.push('編集完了。PR は使っていません');
     }
   } else if (targets.length > 0) {
     stage = 'awaiting-confirm';
-    reasons.push(`finished.json のない対象が ${unfinishedCount} 件 → ${L['awaiting-confirm']}`);
+    reasons.push(`編集が終わっていない対象が ${unfinishedCount} 件あります`);
   } else if (report?.status === 'needs_input') {
     stage = 'awaiting-decision';
-    reasons.push(`最新の copy-review 報告（${report.file}）が needs_input → ${L['awaiting-decision']}`);
+    reasons.push(`レビューの質問に回答が必要です（${report.file}）`);
   } else {
     stage = 'writing';
-    reasons.push(report ? `最新の copy-review 報告（${report.file}）は ${report.status}、editor-run も PR もない → ${L.writing}` : `報告・editor-run・PR のどれもない → ${L.writing}`);
+    reasons.push('編集用の原稿がまだありません');
   }
-  if (facts.prs.some((p) => p.state === 'closed') && known.every((p) => p.state === 'closed')) reasons.push('見つかった PR はすべて closed（未マージ）なので段階には使わない');
+  if (facts.prs.some((p) => p.state === 'closed') && known.every((p) => p.state === 'closed')) reasons.push('PR はマージされずに閉じられました');
 
   let waitingOn: WaitingOn = WAITING_FOR_STAGE[stage];
   if (stage === 'merge-ready' && verdict === 'MERGE_OK') waitingOn = 'agent';
@@ -231,11 +231,11 @@ export function deriveStage(facts: StageFacts): StageResult {
   if (o?.stage) {
     stage = o.stage;
     waitingOn = WAITING_FOR_STAGE[stage];
-    reasons.push(`status.override.json の stage（${L[stage]}）を優先`);
+    reasons.push(`手動で「${L[stage]}」に設定`);
   }
   if (o?.waiting_on) {
     waitingOn = o.waiting_on;
-    reasons.push(`status.override.json の waiting_on（${o.waiting_on}）を優先`);
+    reasons.push(`担当を手動で「${o.waiting_on}」に設定`);
   }
 
   // 未決: questions still open in the needs_input report that holds the article at the decision step, plus the
@@ -244,7 +244,7 @@ export function deriveStage(facts: StageFacts): StageResult {
   const questions = stage === 'awaiting-decision' && report?.status === 'needs_input' ? report.questionIds.length : 0;
   const countable = report !== null || activeRuns.length > 0;
   const openDecisions = countable ? questions + placeholders.length : null;
-  if (placeholders.length > 0) reasons.push(`本文に未記入の ${placeholders.length} 件（${placeholders.slice(0, 3).join(' / ')}）→ 未決に加算`);
+  if (placeholders.length > 0) reasons.push(`本文に未記入の箇所が ${placeholders.length} 件あります（${placeholders.slice(0, 3).join(' / ')}）`);
   return { stage, waitingOn, openDecisions, reasons, warnings };
 }
 

@@ -27,7 +27,7 @@ export function decisionsByLayer(decisions: Decision[], target: ContextTarget): 
 }
 
 const scopeTag = (d: Decision) =>
-  d.meta.scope === 'global' ? '全体' : d.meta.scope === 'medium' ? `媒体：${d.meta.medium}` : `この記事（${d.meta.draft}）`;
+  d.meta.scope === 'global' ? '全体' : d.meta.scope === 'medium' ? `掲載先：${d.meta.medium}` : `この原稿（${d.meta.draft}）`;
 
 const entry = (d: Decision, layer: Layer) => {
   const check = d.meta.check.type === 'regex' ? `\n機械チェック: \`${d.meta.check.pattern}\`${d.meta.check.message ? `（${d.meta.check.message}）` : ''}` : '';
@@ -37,9 +37,9 @@ const entry = (d: Decision, layer: Layer) => {
     const provenance = status === 'observed'
       ? `区分: 観測事実（observed）　出典: ${d.meta.evidence_source}　観測日: ${d.meta.evidence_date}`
       : `区分: 推測（inferred・未観測の仮説。確定事実として扱わない）　出典: ${d.meta.evidence_source ?? d.meta.source}　日付: ${d.meta.evidence_date ?? d.meta.decided_at}`;
-    return `### ${d.meta.id}（${scopeTag(d)}・${d.meta.kind}・${badge}）\n\n${d.body}\n\n${provenance}\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出どころ: ${d.meta.source}${check}\n`;
+    return `### ${d.meta.id}（${scopeTag(d)}・${d.meta.kind}・${badge}）\n\n${d.body}\n\n${provenance}\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出典: ${d.meta.source}${check}\n`;
   }
-  return `### ${d.meta.id}（${scopeTag(d)}・${d.meta.kind}）\n\n${d.body}\n\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出どころ: ${d.meta.source}${check}\n`;
+  return `### ${d.meta.id}（${scopeTag(d)}・${d.meta.kind}）\n\n${d.body}\n\n決めた人・日: ${d.meta.decided_by}、${d.meta.decided_at}　出典: ${d.meta.source}${check}\n`;
 };
 
 const AUDIENCE_GUARD_NOTE =
@@ -48,8 +48,8 @@ const AUDIENCE_GUARD_NOTE =
 export function renderContext(decisions: Decision[], target: ContextTarget, examples: Example[] = []): string {
   const g = decisionsFor(decisions, target);
   const total = g.global.length + g.medium.length + g.draft.length;
-  const lines = [`# 判断台帳：${target.draft} に効く判断`, '', `媒体: ${target.medium ?? '（不明）'}　／　有効な判断 ${total}件（全体 ${g.global.length}・媒体 ${g.medium.length}・この記事 ${g.draft.length}）`, ''];
-  if (total === 0) return `${lines.join('\n')}この記事に効く判断はありません。\n${renderExamples(examples, target)}`;
+  const lines = [`# スタイルルール：${target.draft} に適用されるルール`, '', `掲載先: ${target.medium ?? '（不明）'}　／　有効なルール ${total}件（全体 ${g.global.length}・掲載先 ${g.medium.length}・この原稿 ${g.draft.length}）`, ''];
+  if (total === 0) return `${lines.join('\n')}この原稿に適用されるルールはありません。\n${renderExamples(examples, target)}`;
   const layers = decisionsByLayer(decisions, target);
   lines.push(`層別: Voice ${layers.voice.length}・Style ${layers.style.length}・Audience ${layers.audience.length}`, '');
   const section = (title: string, layer: Layer, list: Decision[], note?: string) => {
@@ -70,7 +70,7 @@ const MAX_SNIPPET = 600;
 
 const snippet = (s: string) => (s.length > MAX_SNIPPET ? `${s.slice(0, MAX_SNIPPET)}…` : s);
 const quoted = (s: string) => snippet(s).split('\n').map((l) => `> ${l}`.trimEnd()).join('\n');
-const SCOPE_LABEL = { draft: 'この記事', medium: '媒体', global: '全体' } as const;
+const SCOPE_LABEL = { draft: 'この原稿', medium: '掲載先', global: '全体' } as const;
 
 /** Golden examples as their own section after the decisions; nothing at all when none apply, so the context reads as before. */
 function renderExamples(examples: Example[], target: ContextTarget): string {
@@ -88,7 +88,7 @@ function renderExamples(examples: Example[], target: ContextTarget): string {
     '',
     'After:',
     e.after ? quoted(e.after) : '> （削除）',
-    ...(e.meta.linked_decision ? ['', `関連する判断: ${e.meta.linked_decision}`] : []),
+    ...(e.meta.linked_decision ? ['', `関連するルール: ${e.meta.linked_decision}`] : []),
     ...(e.why ? ['', `Why: ${snippet(e.why.replace(/\s+/g, ' '))}`] : []),
     '',
   ].join('\n'));
@@ -103,8 +103,8 @@ function renderExamples(examples: Example[], target: ContextTarget): string {
         ? `、全体は新しい順に ${MAX_GLOBAL_FALLBACK_EXAMPLES}件まで`
         : '';
   return [
-    '', '## 具体的な修正事例集（Golden Examples: Before → After）', '',
-    `書き手が自分で直した実例 ${list.length}件（この記事 ${g.draft.length}・媒体 ${g.medium.length}・全体 ${g.global.length}${capSuffix}）。声・リズム・削り方の手本として読み、文をそのまま写さないこと。`, '',
+    '', '## 具体的な修正例（Golden Examples: Before → After）', '',
+    `書き手が自分で直した実例 ${list.length}件（この原稿 ${g.draft.length}・掲載先 ${g.medium.length}・全体 ${g.global.length}${capSuffix}）。声・リズム・削り方の手本として読み、文をそのまま写さないこと。`, '',
     ...entries,
   ].join('\n').trimEnd() + '\n';
 }

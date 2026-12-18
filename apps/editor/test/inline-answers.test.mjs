@@ -24,7 +24,7 @@ test('a keep-as-is answer returns the quote unchanged and needs advice in the ra
 test('fenced or lightly wrapped JSON is read, while non-JSON and contract breaks still fail', () => {
   const body = json({ quote: 'phrase', replacement: 'word', rationale: 'r' });
   for (const output of ['```json\n' + body + '\n```', '\n  ' + body + '\n', 'Here is the edit:\n' + body, '```\n' + body + '\n```\n']) assert.equal(parseEditResult(output, 'phrase').valid, true, output);
-  assert.equal(parseEditResult('not json', 'phrase').reason, '回答をJSONとして読めません');
+  assert.equal(parseEditResult('not json', 'phrase').reason, '回答を読み取れませんでした');
   assert.equal(parseEditResult('{"quote":', 'phrase').valid, false);
   for (const bad of [{ quote: 'other', replacement: 'word', rationale: 'r' }, { quote: 'phrase', replacement: '**word**', rationale: 'r' }, { quote: 'phrase', replacement: 'a\nb', rationale: 'r' }, { quote: 'phrase', replacement: '   ', rationale: 'r' }, { quote: 'phrase', replacement: 'word' }, { quote: 'phrase', replacement: 'word', rationale: 'r', extra: 1 }, { quote: 'phrase', replacement: 'word', rationale: 'x'.repeat(2001) }]) assert.equal(parseEditResult(json(bad), 'phrase').valid, false, json(bad));
 });

@@ -21,36 +21,36 @@ export type StructuralOvercompletionCheck = {
 export const STRUCTURAL_OVERCOMPLETION_CHECKS: readonly StructuralOvercompletionCheck[] = [
   {
     kind: 'unsupported_connective_tissue',
-    jaLabel: '勝手な因果補完',
-    enLabel: 'Unsupported connective tissue',
+    jaLabel: '根拠のない因果関係',
+    enLabel: 'Unsupported link',
     description:
       '根拠のない因果・接続語（「〜だからこそ」「結果として」「このように」等）で段落や主張を無理やり繋いでいる箇所。',
   },
   {
     kind: 'epistemic_inflation',
-    jaLabel: '確信度の盛り',
-    enLabel: 'Epistemic inflation',
+    jaLabel: '言い切りすぎ',
+    enLabel: 'Overstated certainty',
     description:
       '原典や実測の留保・不確実性・条件を省き、根拠を超えた断定・一般化へ膨らませている箇所。',
   },
   {
     kind: 'argument_self_commentary',
-    jaLabel: '自己実況',
-    enLabel: 'Argument self-commentary',
+    jaLabel: '不要な前置き',
+    enLabel: 'Commentary on the argument',
     description:
       '原典なしでも 100% 検出可能。「ここが重要なポイントです」「次に〜を見ていきましょう」「以上のことから分かるように」「本稿では〜を論じます」等、論証の中身ではなく議論の進行や重要性をメタ実況している文。',
   },
   {
     kind: 'performed_voice',
-    jaLabel: '口癖の過剰演出',
-    enLabel: 'Performed voice',
+    jaLabel: '口癖の使いすぎ',
+    enLabel: 'Overdone voice',
     description:
       '筆者の文体・口癖・リズム・記号・比喩を機械的に反復・誇張して「らしさ」をわざとらしく演じている箇所。',
   },
   {
     kind: 'over_resolved_endings',
-    jaLabel: '綺麗に閉じすぎた結末',
-    enLabel: 'Over-resolved endings',
+    jaLabel: 'まとめすぎた結末',
+    enLabel: 'Ending too neat',
     description:
       '実際の未解決・緊張・余白を潰し、優等生的な教訓・前向きなまとめ・定型の展望で綺麗に締めすぎている結び。',
   },

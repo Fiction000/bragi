@@ -95,8 +95,8 @@ for (const width of [390, 320]) {
     // 直し終えた is in one place only.
     await page.getByRole('button', { name: '編集メニュー' }).click();
     await expect(page.getByRole('menu', { name: '編集メニュー' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '直し終えた' })).toHaveCount(1);
-    await expect(page.getByRole('menuitem', { name: '直し終えた' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '編集を完了' })).toHaveCount(1);
+    await expect(page.getByRole('menuitem', { name: '編集を完了' })).toHaveCount(0);
     await shoot(page, `mobile-${width}-menu`);
   });
 }
@@ -130,21 +130,21 @@ test('F2 直し終えた asks first: cancel posts nothing, open slots and propos
   const finishes: string[] = [];
   page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/finish')) finishes.push(request.url()); });
   await edit(page);
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  const dialog = page.getByRole('dialog', { name: '直し終えますか？' });
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  const dialog = page.getByRole('dialog', { name: '編集を完了しますか？' });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('変更 1 か所を保存し、この版を確定します。');
+  await expect(dialog).toContainText('1 か所の変更を保存し、この原稿を完了にします。');
   await expect(dialog.locator('[data-risk="placeholders"]')).toContainText('未記入の箇所が 1 件あります（【ここに体験談】）');
   await expect(dialog.getByRole('button', { name: '編集に戻る' })).toBeFocused();
   await shoot(page, 'finish-confirm-dialog');
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await page.getByRole('button', { name: '直し終えた' }).click();
+  await page.getByRole('button', { name: '編集を完了' }).click();
   await dialog.getByRole('button', { name: '編集に戻る' }).click();
   await expect(dialog).toHaveCount(0);
   expect(finishes).toEqual([]);
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await dialog.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await dialog.getByRole('button', { name: '編集を完了' }).click();
   await expect(page.locator('.finished-mark')).toBeVisible();
   expect(finishes).toHaveLength(1);
 });
@@ -155,8 +155,8 @@ test('F2 with pending proposals: the preflight counts them', async ({ browser })
   await expect(page.locator('.ProseMirror')).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as any).__bragiInjectSuggestion?.('三つ目の段落です。', '三つ目の段落。'))).toBe(true);
   await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 5000 });
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await expect(page.getByRole('dialog').locator('[data-risk="pending"]')).toContainText('決めていない提案が 1 件あります');
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByRole('dialog').locator('[data-risk="pending"]')).toContainText('未対応の提案が 1 件あります');
 });
 
 test('F3 while the draft read is on its way the page says it is loading, with the masthead on top', async ({ browser }) => {
@@ -184,12 +184,12 @@ test('F3 the editor says it is loading, and a failed read explains and recovers'
   let fail = true;
   await page.route('**/api/drafts/walk', route => (fail && route.request().method() === 'GET' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : route.continue()));
   await page.goto(`http://127.0.0.1:${port}/`);
-  const failure = page.getByRole('alert').filter({ hasText: '原稿を読めませんでした' });
+  const failure = page.getByRole('alert').filter({ hasText: '原稿を読み込めませんでした' });
   await expect(failure).toBeVisible();
   await expect(page.locator('header.top')).toBeVisible();
   await expect(page.locator('main')).not.toHaveText('');
   fail = false;
-  await failure.getByRole('button', { name: 'もう一度読む' }).click();
+  await failure.getByRole('button', { name: '再読み込み' }).click();
   await expect(page.locator('.ProseMirror')).toBeVisible();
 });
 
@@ -201,7 +201,7 @@ test('F3 a list that cannot be read is an error with a retry, never a blank page
   await page.goto(`http://127.0.0.1:${port}/`);
   await expect(page.getByRole('alert')).toContainText('通信できません');
   await page.unroute('**/api/targets');
-  await page.getByRole('button', { name: 'もう一度読む' }).click();
+  await page.getByRole('button', { name: '再読み込み' }).click();
   await expect(page.locator('.ProseMirror')).toBeVisible();
 });
 
@@ -227,7 +227,7 @@ test('F7 a margin note emptied to be retyped keeps its box and focus; an empty n
   const page = await open(browser);
   await edit(page, '理由つき');
   await page.locator('.ProseMirror p').first().hover();
-  await page.getByRole('button', { name: '理由を書く' }).first().click({ force: true });
+  await page.getByRole('button', { name: '理由を追加' }).first().click({ force: true });
   const note = page.getByRole('textbox', { name: '理由' });
   await expect(note).toBeFocused();
   await page.keyboard.type('最初の理由');
@@ -238,14 +238,14 @@ test('F7 a margin note emptied to be retyped keeps its box and focus; an empty n
   await page.keyboard.type('書き直した理由');
   await expect(note).toHaveValue('書き直した理由');
   await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 5000 });
-  await page.getByRole('button', { name: 'このメモを消す' }).click();
+  await page.getByRole('button', { name: '理由を削除' }).click();
   await expect(note).toHaveCount(0);
   // An empty note whose focus leaves through its own × button (Tab, then Tab out) goes too.
   await page.locator('.ProseMirror p').first().hover();
-  await page.getByRole('button', { name: '理由を書く' }).first().click({ force: true });
+  await page.getByRole('button', { name: '理由を追加' }).first().click({ force: true });
   await expect(note).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'このメモを消す' })).toBeFocused();
+  await expect(page.getByRole('button', { name: '理由を削除' })).toBeFocused();
   await expect(note).toHaveCount(1);
   await page.locator('.ProseMirror p').first().click();
   await expect(note).toHaveCount(0);
@@ -337,13 +337,13 @@ test('F6/F11 a save conflict is announced, names its actions plainly, and copies
   await page.keyboard.insertText('手元の変更');
   const notice = page.getByRole('alert', { name: 'ファイルが別の場所で変更されました' });
   await expect(notice).toBeVisible();
-  await expect(notice.getByRole('button', { name: 'サーバーの最新版を読み込む（手元の変更を退避）' })).toBeVisible();
+  await expect(notice.getByRole('button', { name: '保存済みの最新版を読み込む（自分の変更は別に残します）' })).toBeVisible();
   await expect(notice.getByRole('button', { name: '別の版を開く' })).toHaveCount(0);
-  await notice.getByRole('button', { name: '手元の原稿をコピー' }).click();
+  await notice.getByRole('button', { name: '自分の版をコピー' }).click();
   await expect(notice.getByRole('status')).toHaveText('コピーしました');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('手元の変更');
   await page.route('**/api/drafts/walk/fork', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk full"}' }));
-  await notice.getByRole('button', { name: '自分の版を別に保存' }).click();
+  await notice.getByRole('button', { name: '自分の版を別ファイルに保存' }).click();
   await expect(notice.getByRole('alert')).toContainText('500 disk full');
 });
 
@@ -365,13 +365,13 @@ test('F6 gate: a double press forks once, and a fork answered after loading the 
   let forks = 0;
   await page.route('**/api/drafts/walk/fork', async route => { forks += 1; await gate; await route.fulfill({ status: 200, contentType: 'application/json', body: '{"id":"walk-fork"}' }); });
   const notice = await conflictOn(page, '手元の変更');
-  const fork = notice.getByRole('button', { name: '自分の版を別に保存' });
+  const fork = notice.getByRole('button', { name: '自分の版を別ファイルに保存' });
   await fork.dblclick();
   await expect(fork).toBeDisabled();
   await expect.poll(() => forks).toBe(1);
   // While the fork is on its way, the writer takes the server version and starts again.
   conflict = false;
-  await notice.getByRole('button', { name: 'サーバーの最新版を読み込む（手元の変更を退避）' }).click();
+  await notice.getByRole('button', { name: '保存済みの最新版を読み込む（自分の変更は別に残します）' }).click();
   await expect(notice).toHaveCount(0);
   await page.locator('.ProseMirror p').first().click();
   await page.keyboard.press('End');
@@ -398,24 +398,24 @@ test('F6 gate: a second conflict starts clean, with no copy note or fork error l
   await page.route('**/api/drafts/walk', route => (route.request().method() === 'PUT' ? route.fulfill({ status: 409, contentType: 'application/json', body: '{}' }) : route.continue()));
   await page.route('**/api/drafts/walk/fork', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk full"}' }));
   let notice = await conflictOn(page, '一回目');
-  await notice.getByRole('button', { name: '手元の原稿をコピー' }).click();
+  await notice.getByRole('button', { name: '自分の版をコピー' }).click();
   await expect(notice.getByRole('status')).toHaveText('コピーしました');
-  await notice.getByRole('button', { name: '自分の版を別に保存' }).click();
+  await notice.getByRole('button', { name: '自分の版を別ファイルに保存' }).click();
   await expect(notice.locator('.save-notice-error')).toContainText('disk full');
-  await notice.getByRole('button', { name: 'サーバーの最新版を読み込む（手元の変更を退避）' }).click();
+  await notice.getByRole('button', { name: '保存済みの最新版を読み込む（自分の変更は別に残します）' }).click();
   await expect(notice).toHaveCount(0);
   notice = await conflictOn(page, '二回目');
   await expect(notice.getByRole('status')).toHaveCount(0);
   await expect(notice.locator('.save-notice-error')).toHaveCount(0);
-  await expect(notice.getByRole('button', { name: '自分の版を別に保存' })).toBeEnabled();
+  await expect(notice.getByRole('button', { name: '自分の版を別ファイルに保存' })).toBeEnabled();
 });
 
 test('F11 a finish that fails says why and offers to try again', async ({ browser }) => {
   const page = await open(browser);
   await page.route('**/api/drafts/walk/finish', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"write failed"}' }));
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  const alert = page.getByRole('alert').filter({ hasText: '完了を記録できませんでした' });
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  const alert = page.getByRole('alert').filter({ hasText: '編集の完了を保存できませんでした' });
   await expect(alert).toContainText('500');
   await expect(alert).toContainText('write failed');
   await expect(alert.getByRole('button', { name: '再試行' })).toBeVisible();
@@ -452,6 +452,6 @@ test('evidence: dark 1440 and the phone editor', async ({ browser }) => {
   const phoneDark = await open(browser, { width: 390, height: 844 }, 'dark', { isMobile: true, hasTouch: true });
   await edit(phoneDark);
   await shoot(phoneDark, 'mobile-390-editor-dark');
-  await phone.getByRole('button', { name: '直し終えた' }).click();
+  await phone.getByRole('button', { name: '編集を完了' }).click();
   await shoot(phone, 'mobile-390-finish-confirm');
 });

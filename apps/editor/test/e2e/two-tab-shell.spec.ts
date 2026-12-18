@@ -53,9 +53,7 @@ test('the sidebar over a plain folder: a 60px obsidian masthead, the drafts and 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
   await expect(page.locator('.shell-masthead')).toHaveCount(0);
-  await expect(side(page).locator('a.side-item .side-label')).toHaveText(['下書き', '採否待ち', '設定']);
-  await side(page).getByTestId('side-library-toggle').click();
-  await expect(side(page).locator('a.side-item .side-label')).toHaveText(['下書き', '採否待ち', '完了', 'すべて', '判断台帳', '画面の文言を試しに直す', '片付けたもの', '設定']);
+  await expect(side(page).locator('a.side-item .side-label')).toHaveText(['下書き', '完了', 'スタイルルール', '修正例', 'ルールの提案', 'アーカイブ', '設定']);
   await expect(side(page).locator('a[data-view="mine"]')).toHaveAttribute('aria-current', 'page');
   await expect(side(page).locator('a[data-view="mine"] .side-count')).toHaveCount(0);
   await expect(side(page).locator('a[data-view="proposals"] .side-badge')).toHaveCount(0);
@@ -99,19 +97,19 @@ test('Drafts in a plain folder: two sections, one-phrase second lines with no mi
   for (const t of await page.locator('.q-time').allInnerTexts()) { expect(t).not.toMatch(/[・·]/); expect(t).not.toContain('書きかけ'); expect(t.trim()).toMatch(/^(たった今|\d+ 分前)$/); }
   await expect(page.locator('.cand')).toHaveCount(0);
 
-  // Finish one: it moves to 確定済み with a quiet 再開する on the right (wide screens only).
+  // Finish one: it moves to 完了 with a quiet 編集を再開 on the right (wide screens only).
   await page.locator('[data-slug] a.open', { hasText: '夜の鉄道を読む' }).click();
   await expect(page.locator('.ProseMirror')).toContainText('本文です');
-  await page.getByRole('button', { name: '直し終えた' }).first().click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+  await page.getByRole('button', { name: '編集を完了' }).first().click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
   await page.goto(`${origin}/#/finished`);
   await expect(page).toHaveURL(/#\/done$/);
   await expect(page.getByRole('heading', { level: 1, name: /完了/ })).toBeVisible();
   const finished = page.locator('.q-section[data-section="done"]');
   const row = finished.locator('.q-row');
-  await expect(row.locator('.q-meta .q-state')).toHaveText('確定しました');
-  const resume = row.getByRole('link', { name: '再開する' });
+  await expect(row.locator('.q-meta .q-state')).toHaveText('編集を完了しました');
+  const resume = row.getByRole('link', { name: '編集を再開' });
   const rowMenu = row.locator('.q-row-menu-trigger');
   await expect(resume).toBeVisible();
   await expect(rowMenu).toBeVisible();
@@ -144,15 +142,15 @@ test('the 採否待ち view: the rows from the article, passing on one keeps the
   await expect(page).toHaveURL(/#\/proposals$/);
   const view = page.locator('.cand-view');
   const detail = page.getByTestId('cand-detail');
-  await expect(view.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*2/);
+  await expect(view.getByRole('heading', { level: 1 })).toHaveText(/ルールの提案\s*2/);
   await expect(detail.locator('.cand-from')).toContainText('「夜の鉄道を読む」の直しから');
-  await expect(detail.getByRole('button', { name: /採る/ })).toHaveCount(1);
-  await expect(detail.getByRole('button', { name: /見送る/ })).toHaveCount(1);
+  await expect(detail.getByRole('button', { name: /ルールに追加/ })).toHaveCount(1);
+  await expect(detail.getByRole('button', { name: /使わない/ })).toHaveCount(1);
   await page.screenshot({ path: path.join(EVIDENCE, 'proposals-1440.png') });
 
   // Passing on one: one click (Wave 2), the badge drops at once, and once the undo window passes the file is marked.
-  await detail.getByRole('button', { name: /見送る/ }).click();
-  await expect(page.locator('.cand-toast')).toContainText('見送りました');
+  await detail.getByRole('button', { name: /使わない/ }).click();
+  await expect(page.locator('.cand-toast')).toContainText('使わないことにしました');
   await expect(side(page).locator('a[data-view="proposals"] .side-badge')).toHaveText('1');
   await expect(page.locator('.cand-toast')).toHaveCount(0, { timeout: 10_000 });
   expect((await readdir(path.join(vault, '.bragi', 'ledger'))).length).toBe(0);
@@ -162,7 +160,7 @@ test('the 採否待ち view: the rows from the article, passing on one keeps the
   await page.goto(origin);
   const pending = page.locator('.mhead-pending');
   await expect(pending).toBeVisible();
-  await expect(pending).toContainText('採否待ち 1');
+  await expect(pending).toContainText('ルールの提案 1');
   expect(await noOverflow(page)).toBe(true);
   await page.screenshot({ path: path.join(EVIDENCE, 'drafts-390-candidates.png') });
   await pending.click();
@@ -182,16 +180,14 @@ test('adopting on the 採否待ち view writes one decision, shows it in the led
   await page.reload();
   const view = page.locator('.cand-view');
   await expect(view.locator('.cand-from')).toContainText('「夜の鉄道を読む」の直しから');
-  // Wave 2: the scope is chosen on the row; it starts on the article.
-  await expect(view.getByRole('radiogroup', { name: '範囲' }).getByRole('radio', { checked: true })).toHaveText('記事');
-  await page.getByTestId('cand-detail').getByRole('button', { name: /採る/ }).click();
-  await expect(page.locator('.cand-toast')).toContainText('台帳に採りました');
+  // Wave 2: the scope is chosen on the row; it starts on the document.
+  await expect(view.getByRole('radiogroup', { name: '適用範囲' }).getByRole('radio', { checked: true })).toHaveText('この原稿');
+  await page.getByTestId('cand-detail').getByRole('button', { name: /ルールに追加/ }).click();
+  await expect(page.locator('.cand-toast')).toContainText('ルールに追加しました');
   await expect(side(page).locator('a[data-view="proposals"] .side-badge')).toHaveCount(0);
-  await side(page).getByTestId('side-library-toggle').click();
-  await expect(side(page).locator('a[data-view="ledger"] .side-count')).toHaveText('1', { timeout: 10_000 });
-  expect((await readdir(path.join(vault, '.bragi', 'ledger'))).length).toBe(1);
   await side(page).locator('a[data-view="ledger"]').click();
-  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('tbody tr')).toHaveCount(1, { timeout: 10_000 });
+  expect((await readdir(path.join(vault, '.bragi', 'ledger'))).length).toBe(1);
 });
 
 test('old addresses keep working: #/connect opens Settings, #/proposals opens the 採否待ち view', async ({ page }) => {
@@ -224,14 +220,14 @@ test('first-run entry at 390: the sample first, then three single-column source 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(origin);
   const top = page.locator('.setup-top');
-  await expect(top.locator('.setup-stepof')).toHaveText('1 / 3どこで書くか');
+  await expect(top.locator('.setup-stepof')).toHaveText('1 / 3保存先');
   await expect(top.locator('.setup-progress span')).toHaveCount(3);
   await expect(top.locator('.setup-progress span.on')).toHaveCount(1);
   const sample = page.getByRole('button', { name: /まずサンプルで試す/ });
-  await expect(sample).toContainText('記事 2 本で、直しから判断が育つまでを 3 分で');
+  await expect(sample).toContainText('サンプル原稿 2 件で、直しがルールになるまでを 3 分で体験');
   const cards = page.locator('.setup-card-kind');
   await expect(cards).toHaveCount(3);
-  const heading = page.getByText('または、自分の原稿から', { exact: true });
+  const heading = page.getByText('自分の原稿で始める', { exact: true });
   const sampleBox = (await sample.boundingBox())!, headingBox = (await heading.boundingBox())!, boxes = await cards.evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
   // Order: sample, then the rule, then the cards, one under another.
   expect(sampleBox.y + sampleBox.height).toBeLessThanOrEqual(headingBox.y);
@@ -265,7 +261,7 @@ test('first-run entry at 390: the sample first, then three single-column source 
   expect(await noOverflow(page)).toBe(true);
   // The sample still leads on from here.
   await sample.click();
-  await expect(page.getByRole('heading', { name: 'Claude Code とつなぎますか' }).or(page.locator('.setup-cards.two'))).toBeVisible();
+  await expect(page.getByRole('heading', { name: '使うエージェントを選ぶ' }).or(page.locator('.setup-cards.two'))).toBeVisible();
 });
 
 test('returning from an article re-reads the candidates: one made while the editor was open shows in the badge at once', async ({ page }) => {

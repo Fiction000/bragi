@@ -55,7 +55,7 @@ export function ProposalCard({ nodeRef, finding, index, total, position, section
     {decision && <p className="review-effective"><BookIcon /><span>{t('review.effective')}</span><strong>{statementFor(decision, judgments ?? []) || decision}</strong></p>}
     {notice && <p className="review-card-notice" role="alert">{notice}</p>}
     <div className="review-card-actions">
-      <button type="button" className="review-btn review-btn-secondary" disabled={busy || Boolean(notice) || !proposal.trim()} onClick={adopt}>{t('action.adopt')}</button>
+      <button type="button" className="review-btn review-btn-secondary" disabled={busy || Boolean(notice) || !proposal.trim()} onClick={adopt}>{t('action.accept')}</button>
       <button type="button" className="review-btn review-btn-quiet review-edit-toggle" aria-pressed={edit !== null} disabled={busy || Boolean(notice)} onClick={() => setEdit(current => current === null ? finding.proposal : null)}>{t(edit === null ? 'review.editBeforeAdopt' : 'review.editRevert')}</button>
       <button type="button" className="review-btn review-btn-quiet" disabled={busy} onClick={() => onSkip(reason)}>{t('review.skip')}</button>
       <span className="review-switch"><span id={id}>{t('review.compare')}</span><button type="button" role="switch" aria-checked={compare} aria-labelledby={id} className="review-switch-track" onClick={() => setCompare(value => !value)}><span className="review-switch-thumb" /></button></span>

@@ -204,7 +204,7 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
   return <main className="dash ledger" data-view={view}>
     <header className="ledger-head">
       <div className="ledger-head-left">
-        <h1>{t('ledger.title')}</h1>
+        <h1>{view === 'examples' ? t('example.viewTitle') : t('ledger.title')}</h1>
         <span className="ledger-head-count figures">{view === 'examples' ? (activeExamples ?? 0) : activeRules}</span>
         <ViewSwitch view={view} rules={activeRules} examples={activeExamples} onView={pick} />
       </div>

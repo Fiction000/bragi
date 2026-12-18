@@ -36,10 +36,10 @@ test('context: global + the medium + the draft, active only; another draft, anot
     // A draft with no known medium gets no medium decisions at all.
     assert.equal(decisionsFor(decisions, { draft: 'x', medium: null }).medium.length, 0);
     const md = renderContext(decisions, { draft: 'deciding-sample', medium: '解説記事' });
-    assert.match(md, /有効な判断 3件（全体 1・媒体 1・この記事 1）/);
+    assert.match(md, /有効なルール 3件（全体 1・掲載先 1・この原稿 1）/);
     assert.ok(md.includes('合成：全体の判断') && md.includes('合成：解説記事の判断') && md.includes('合成：deciding-sample だけの判断'));
     assert.ok(!md.includes('別記事') && !md.includes('別媒体') && !md.includes('取り消した'));
-    assert.match(renderContext([], { draft: 'x', medium: null }), /この記事に効く判断はありません/);
+    assert.match(renderContext([], { draft: 'x', medium: null }), /この原稿に適用されるルールはありません/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -52,7 +52,7 @@ test('service: list / get / context read the fixture drafts and the ledger; an u
     assert.deepEqual(list.drafts.find((d) => d.slug === 'deciding-sample')?.stage, 'awaiting-decision');
     assert.equal((await getDraft(o, 'deciding-sample')).medium, '解説記事');
     const md = await getContext(o, 'deciding-sample');
-    assert.match(md, /有効な判断 3件/);
+    assert.match(md, /有効なルール 3件/);
     await assert.rejects(getContext(o, 'nope'), (e: Error) => e instanceof UnknownDraft && /deciding-sample/.test(e.message));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -62,8 +62,8 @@ test('bragi context <draft> prints the same Markdown; an unknown draft exits 1 w
   try {
     const args = ['--drafts-root', drafts, '--ledger', L, '--tasknotes', path.join(dir, 'none')];
     const ok = await run('node', ['src/bragi.ts', 'context', 'deciding-sample', ...args]);
-    assert.match(ok.stdout, /^# 判断台帳：deciding-sample に効く判断/);
-    assert.match(ok.stdout, /全体 1・媒体 1・この記事 1/);
+    assert.match(ok.stdout, /^# スタイルルール：deciding-sample に適用されるルール/);
+    assert.match(ok.stdout, /全体 1・掲載先 1・この原稿 1/);
     await assert.rejects(run('node', ['src/bragi.ts', 'context', 'nope', ...args]), (e: { code: number; stderr: string }) => e.code === 1 && /unknown draft "nope"/.test(e.stderr));
     await assert.rejects(run('node', ['src/bragi.ts']), (e: { code: number }) => e.code === 2);
     const list = await run('node', ['src/bragi.ts', 'list', ...args]);
@@ -77,12 +77,12 @@ test('service: context reads a ledger with Vault metadata, and a refused file is
     await cp(path.resolve('test/fixtures/ledger-vault/D-2026-11-16-vault-q01.md'), path.join(L, 'D-2026-11-16-vault-q01.md'));
     const o = { draftsRoot: drafts, ledgerDir: L, taskNotesDir: null };
     const md = await getContext(o, 'deciding-sample');
-    assert.match(md, /有効な判断 4件/);
+    assert.match(md, /有効なルール 4件/);
     assert.match(md, /Vault のメタデータが付いた判断/);
-    assert.doesNotMatch(md, /読めなかった/);
+    assert.doesNotMatch(md, /読み込めなかった/);
     await writeFile(path.join(L, 'D-2026-11-16-bad.md'), '---\nid: D-2026-11-16-bad\nsurprise: 1\n---\nx\n');
     const bad = await getContext(o, 'deciding-sample');
-    assert.match(bad, /読めなかった台帳ファイル 1件\n> - D-2026-11-16-bad\.md：.*unknown key surprise/);
+    assert.match(bad, /読み込めなかったルールのファイル 1件\n> - D-2026-11-16-bad\.md：.*unknown key surprise/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -163,7 +163,7 @@ test('context: decisionsFor matches SNS（X @sample_writer） and X（@sample_wr
     assert.deepEqual(decisionsFor(decisions, { draft: 'd', medium: 'example.dev' }).medium.map((d) => d.meta.id), ['D-2026-12-11-site']);
 
     const md = renderContext(decisions, { draft: 'x-post', medium: 'X（@sample_writer）' });
-    assert.match(md, /有効な判断 2件（全体 0・媒体 2・この記事 0）/);
+    assert.match(md, /有効なルール 2件（全体 0・掲載先 2・この原稿 0）/);
     assert.ok(md.includes('D-2026-12-10-sns-x') && md.includes('D-2026-12-11-plain-x'));
     assert.ok(!md.includes('D-2026-12-11-zenn') && !md.includes('D-2026-12-11-kotori') && !md.includes('D-2026-12-11-journal'));
   } finally { await rm(dir, { recursive: true, force: true }); }

@@ -94,11 +94,10 @@ test('slim Linear-grade sidebar: 28px items, 12.5-13px type, 14px icons, flat se
     expect(Math.round(reloadIconBox!.width)).toBe(14);
     expect(Math.round(reloadIconBox!.height)).toBe(14);
 
-    // Pillar 1: sidebar item metrics, 14px icons, flat transparent search, borderless library toggle, subtle neutral active highlight
+    // Pillar 1: sidebar item metrics, 14px icons, flat transparent search, subtle neutral active highlight
     const metrics = await side.evaluate(nav => {
       const activeItem = nav.querySelector<HTMLElement>('a.side-item[aria-current="page"]')!;
       const search = nav.querySelector<HTMLElement>('.side-search')!;
-      const lib = nav.querySelector<HTMLElement>('.side-library-toggle')!;
       const icon = activeItem.querySelector<SVGElement>('.side-icon')!;
       const parseAlpha = (color: string) => {
         const slash = color.match(/\/\s*([\d.]+)\s*\)/);
@@ -117,9 +116,6 @@ test('slim Linear-grade sidebar: 28px items, 12.5-13px type, 14px icons, flat se
         searchFontSize: parseFloat(getComputedStyle(search).fontSize),
         searchBg: getComputedStyle(search).backgroundColor,
         searchBorder: getComputedStyle(search).borderTopWidth,
-        libHeight: Math.round(lib.getBoundingClientRect().height),
-        libFontSize: parseFloat(getComputedStyle(lib).fontSize),
-        libBorder: getComputedStyle(lib).borderTopWidth,
         iconW: Math.round(icon.getBoundingClientRect().width),
         iconH: Math.round(icon.getBoundingClientRect().height),
         iconStroke: icon.getAttribute('stroke-width'),
@@ -140,11 +136,6 @@ test('slim Linear-grade sidebar: 28px items, 12.5-13px type, 14px icons, flat se
     expect(metrics.searchFontSize).toBeLessThanOrEqual(13);
     expect(metrics.searchBg).toBe('rgba(0, 0, 0, 0)');
     expect(metrics.searchBorder).toBe('0px');
-
-    expect(metrics.libHeight).toBeLessThanOrEqual(32);
-    expect(metrics.libFontSize).toBeGreaterThanOrEqual(12.5);
-    expect(metrics.libFontSize).toBeLessThanOrEqual(13);
-    expect(metrics.libBorder).toBe('0px');
 
     expect(metrics.iconW).toBe(14);
     expect(metrics.iconH).toBe(14);
@@ -173,36 +164,17 @@ test('slim Linear-grade sidebar: 28px items, 12.5-13px type, 14px icons, flat se
   }
 });
 
-test('mouse click on > ライブラリ and sidebar items leaves zero outline/border, while keyboard Tab activates :focus-visible', async ({ page }) => {
+test('mouse click on sidebar items leaves zero outline/border, while keyboard Tab activates :focus-visible', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(`${origin}/?lang=ja`);
   await expect(page.locator('.q-row')).toHaveCount(8);
 
   const side = page.locator('.shell-frame > nav.side');
-  const lib = side.getByTestId('side-library-toggle');
-
-  // Mouse click on > ライブラリ: zero focus ring / outline / border, even after a modifier key press
-  await lib.click();
-  await expect(lib).toHaveAttribute('aria-expanded', 'true');
-  const afterLibClick = await lib.evaluate(el => {
-    const s = getComputedStyle(el);
-    return {
-      outlineStyle: s.outlineStyle,
-      borderWidth: s.borderWidth,
-      boxShadow: s.boxShadow,
-      focusVisible: el.matches(':focus-visible'),
-    };
-  });
-  expect(afterLibClick).toEqual({
-    outlineStyle: 'none',
-    borderWidth: '0px',
-    boxShadow: 'none',
-    focusVisible: false,
-  });
+  const proposals = side.locator('a.side-item[data-view="proposals"]');
+  const archived = side.locator('a.side-item[data-view="archived"]');
 
   // Mouse click on a sidebar nav item: preserves DOM focus for continuity while showing zero outline/border/box-shadow
-  const proposals = side.locator('a.side-item[data-view="proposals"]');
   await proposals.click();
   await expect(proposals).toHaveAttribute('aria-current', 'page');
   await expect(proposals).toBeFocused();
@@ -222,10 +194,10 @@ test('mouse click on > ライブラリ and sidebar items leaves zero outline/bor
     focusVisible: false,
   });
 
-  // Single deterministic Tab from proposals moves directly to side-library-toggle with :focus-visible ring
+  // Single deterministic Tab from proposals moves directly to archived with :focus-visible ring
   await page.keyboard.press('Tab');
-  await expect(lib).toBeFocused();
-  const afterTab = await lib.evaluate(el => {
+  await expect(archived).toBeFocused();
+  const afterTab = await archived.evaluate(el => {
     const s = getComputedStyle(el);
     return {
       focusVisible: el.matches(':focus-visible'),

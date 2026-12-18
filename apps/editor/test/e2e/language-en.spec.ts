@@ -26,28 +26,26 @@ test('?lang=en: list, ledger, proposals and editor show English chrome', async (
   await expect(page.getByRole('heading', { level: 1, name: /^Drafts/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
   const side = page.locator('nav.side');
-  await expect(side.locator('a.side-item .side-label')).toHaveText(['Drafts', 'To decide', 'Settings']);
+  await expect(side.locator('a.side-item .side-label')).toHaveText(['Drafts', 'Done', 'Style rules', 'Examples', 'Suggested rules', 'Archive', 'Settings']);
   await expect(side.locator('a[data-view="proposals"] .side-badge')).toHaveText('1');
-  await side.getByTestId('side-library-toggle').click();
-  await expect(side.locator('a.side-item .side-label')).toHaveText(['Drafts', 'To decide', 'Done', 'All', 'Decision ledger', 'Try editing app copy', 'Put away', 'Settings']);
   // The list carries no proposals band; they wait in their own view.
   await expect(page.locator('.cand-row')).toHaveCount(0);
 
   // The remembered choice carries across the in-page views, which do not reload.
   await side.locator('a[data-view="ledger"]').click();
-  await expect(page.getByRole('heading', { name: 'Decision ledger' })).toBeVisible();
-  await expect(page.getByRole('columnheader', { name: 'Scope' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Style rules' })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Applies to' })).toBeVisible();
   await expect(page.locator('.ledger-head-count')).toHaveText('1');
   await expect(page.getByText('Do not print page numbers in the text.')).toBeVisible();
   await side.locator('a[data-view="proposals"]').click();
-  await expect(page.locator('.cand-view').getByRole('heading', { level: 1 })).toHaveText(/To decide\s*1/);
-  await expect(page.getByRole('button', { name: 'Accept' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Pass' })).toBeVisible();
-  await page.getByRole('button', { name: 'Pass' }).click();
+  await expect(page.locator('.cand-view').getByRole('heading', { level: 1 })).toHaveText(/Suggested rules\s*1/);
+  await expect(page.getByRole('button', { name: 'Add rule' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Dismiss' })).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss' }).click();
   // Wave 2: no dialog; the toast says what happened and offers Undo.
-  await expect(page.locator('.cand-toast')).toContainText('Passed on');
+  await expect(page.locator('.cand-toast')).toContainText('Dismissed');
   await page.locator('.cand-toast').getByRole('button', { name: 'Undo' }).click();
-  await expect(page.getByRole('button', { name: 'Pass' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Dismiss' })).toBeVisible();
 
   const run = (await (await fetch(`${origin}/api/dashboard`)).json()).drafts.find((d: any) => d.slug === 'editing-sample').editorRuns[0];
   await page.goto(`${origin}/r/${run.key}/`);
@@ -71,8 +69,8 @@ test('?lang=en: stage names, the author and the medium on the list carry no Japa
   await page.goto(`${origin}/?lang=en#/all`);
   await expect(page.getByRole('heading', { level: 1, name: /^All/ })).toBeVisible();
   const row = (slug: string) => page.locator(`.q-row[data-slug="${slug}"] .q-meta`);
-  await expect(row('editing-sample')).toContainText('Waiting for Author to confirm');
-  await expect(row('deciding-sample')).toContainText('Waiting for Author to decide');
+  await expect(row('editing-sample')).toContainText('Needs your review');
+  await expect(row('deciding-sample')).toContainText('Needs your answer');
   expect(await page.locator('main.dash').innerText()).not.toMatch(/著者/);
 });
 
@@ -112,7 +110,7 @@ for (const [width, height, scheme] of [[1440, 960, 'light'], [1440, 960, 'dark']
         window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range);
       });
       const tools = page.getByRole('toolbar', { name: phone ? 'Edit' : 'Formatting' });
-      if (!phone) await expect(tools.locator('button')).toContainText(['Request', 'Ask']);
+      if (!phone) await expect(tools.locator('button')).toContainText(['Rewrite', 'Ask']);
       await tools.getByRole('button', { name: 'Ask', exact: true }).click();
       const card = page.getByRole('dialog', { name: 'Ask' });
       await expect(card.getByTestId('ask-scope')).toHaveText('Selection');
@@ -125,15 +123,15 @@ for (const [width, height, scheme] of [[1440, 960, 'light'], [1440, 960, 'dark']
       await expect.poll(() => runs.length).toBe(1);
       Object.assign(runs[0], { status: 'completed', output: JSON.stringify({ answer: '## Reading\n\nThe opening states the subject plainly.\n\n- It is short\n- It cannot be checked against a source' }) });
       await expect(card.getByTestId('ask-answer').locator('h2')).toHaveText('Reading');
-      await expect(card.locator('.ask-actions').getByRole('button')).toHaveText(['Copy', 'Turn into a request', 'Close']);
+      await expect(card.locator('.ask-actions').getByRole('button')).toHaveText(['Copy', 'Turn into a rewrite', 'Close']);
       await expect(card.getByRole('textbox', { name: 'Ask a follow-up' })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       const evidence = process.env.BRAGI_EVIDENCE_DIR;
       if (evidence) { await mkdir(evidence, { recursive: true }); await page.screenshot({ path: path.join(evidence, `ask-en-${width}-${scheme}.png`) }); }
       await card.locator('.ask-actions').getByRole('button', { name: 'Close' }).click();
       await page.getByRole('button', { name: 'Editing menu' }).click();
-      await page.getByRole('menuitem', { name: 'Ask about this article' }).click();
-      await expect(card.getByTestId('ask-scope')).toHaveText('Whole article');
+      await page.getByRole('menuitem', { name: 'Ask about this document' }).click();
+      await expect(card.getByTestId('ask-scope')).toHaveText('Whole document');
       expect(puts).toEqual([]);
       expect(errors).toEqual([]);
     } finally {

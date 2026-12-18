@@ -94,7 +94,7 @@ async function setup({ markdown = BODY, second = false, seed = true }: { markdow
 }
 type App = Awaited<ReturnType<typeof setup>>;
 
-const askDialog = (page: Page) => page.getByRole('dialog', { name: '尋ねる' });
+const askDialog = (page: Page) => page.getByRole('dialog', { name: '質問' });
 const mainEditor = (page: Page) => page.locator('.ProseMirror:not(.ask-answer-doc)');
 const focusOwner = (page: Page) => page.evaluate(() => {
   const active = document.activeElement;
@@ -171,7 +171,7 @@ async function askAndWait(page: Page, question: string) {
   const dialog = askDialog(page);
   await dialog.locator('.ask-input input').fill(question);
   await dialog.locator('.ask-input input').press('Enter');
-  await expect(dialog.getByRole('status').filter({ hasText: '考えています…' })).toBeVisible();
+  await expect(dialog.getByRole('status').filter({ hasText: '回答を作成中…' })).toBeVisible();
 }
 
 const flatCard = async (page: Page) => askDialog(page).evaluate(element => {
@@ -200,8 +200,8 @@ test('selection → answer → follow-up → copy → close: Markdown answer, fl
 
     await selectText(page, '水面に空が残っていました');
     const tools = page.getByRole('toolbar', { name: '書式' });
-    await expect(tools.locator('button')).toContainText(['頼む', '尋ねる']);
-    await tools.getByRole('button', { name: '尋ねる' }).click();
+    await expect(tools.locator('button')).toContainText(['書き直す', '質問']);
+    await tools.getByRole('button', { name: '質問' }).click();
     const dialog = askDialog(page);
     await expect(dialog).toBeVisible();
     await expect(dialog.getByTestId('ask-scope')).toHaveText('選んだ文');
@@ -234,8 +234,8 @@ test('selection → answer → follow-up → copy → close: Markdown answer, fl
     await expect(answer.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
     await expect.poll(() => focusOwner(page)).toBe('ask-input');
 
-    await dialog.getByRole('textbox', { name: '続けて尋ねる' }).fill('結びはどう？');
-    await dialog.getByRole('textbox', { name: '続けて尋ねる' }).press('Enter');
+    await dialog.getByRole('textbox', { name: '続けて質問' }).fill('結びはどう？');
+    await dialog.getByRole('textbox', { name: '続けて質問' }).press('Enter');
     await expect.poll(() => app.asks().length).toBe(2);
     expect(app.asks()[1][1].session).toBe(app.asks()[0][1].session);
     await app.answer(FOLLOW);
@@ -279,11 +279,11 @@ for (const kind of ['read-only', 'finished'] as const) {
         await page.keyboard.press('Meta+Shift+k');
         await expect(askDialog(page).getByTestId('ask-scope')).toHaveText('選んだ文');
         await expect(askDialog(page).getByTestId('ask-quote')).toHaveText('水面に空が残っていました');
-        await expect(askDialog(page).getByRole('button', { name: '頼むに切り替える' })).toBeDisabled();
+        await expect(askDialog(page).getByRole('button', { name: '書き直しを依頼' })).toBeDisabled();
       } else {
         await page.getByRole('button', { name: '編集メニュー' }).click();
-        await page.getByRole('menuitem', { name: 'この記事について尋ねる' }).click();
-        await expect(askDialog(page).getByTestId('ask-scope')).toHaveText('記事全体');
+        await page.getByRole('menuitem', { name: 'この原稿について質問' }).click();
+        await expect(askDialog(page).getByTestId('ask-scope')).toHaveText('原稿全体');
         await expect(page.locator('.completion-column .ask-card.is-static')).toBeVisible();
         await expect(page.locator('.completion-column .ask-card.is-static')).toHaveCSS('box-shadow', 'none');
       }
@@ -294,7 +294,7 @@ for (const kind of ['read-only', 'finished'] as const) {
         await page.keyboard.press('Escape');
         await expect(askDialog(page)).toHaveCount(0);
         await page.getByRole('button', { name: '編集メニュー' }).click();
-        await page.getByRole('menuitem', { name: 'この記事について尋ねる' }).click();
+        await page.getByRole('menuitem', { name: 'この原稿について質問' }).click();
         await askAndWait(page, '全体の流れは？');
         await app.answer(json({ answer: '流れは自然です。' }));
         await expect(askDialog(page).getByTestId('ask-answer')).toHaveText('流れは自然です。');
@@ -322,7 +322,7 @@ test('ways in: an image from the toolbar, ⌘⇧K on a selection and on a bare c
     const picture = mainEditor(page).locator('.writer-image img');
     await expect.poll(() => picture.evaluate(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0)).toBe(true);
     await picture.click();
-    await page.getByRole('toolbar', { name: '書式' }).getByRole('button', { name: '尋ねる' }).click();
+    await page.getByRole('toolbar', { name: '書式' }).getByRole('button', { name: '質問' }).click();
     await expect(dialog.getByTestId('ask-scope')).toHaveText('画像');
     await expect(dialog.getByTestId('ask-image-target').locator('img')).toBeVisible();
     const pictureBox = (await picture.boundingBox())!;
@@ -343,13 +343,13 @@ test('ways in: an image from the toolbar, ⌘⇧K on a selection and on a bare c
     await page.keyboard.press('Escape');
     await caretAfter(page, '風が冷たくなりました。');
     await page.keyboard.press('Meta+Shift+k');
-    await expect(dialog.getByTestId('ask-scope')).toHaveText('記事全体');
+    await expect(dialog.getByTestId('ask-scope')).toHaveText('原稿全体');
     await expect(mainEditor(page).locator('.ask-target')).toHaveCount(0);
     await page.keyboard.press('Escape');
 
     // A section, from beside its heading.
     await mainEditor(page).locator('h2').hover();
-    await page.getByRole('button', { name: '節「橋の下」について尋ねる' }).click();
+    await page.getByRole('button', { name: '「橋の下」の節について質問' }).click();
     await expect(dialog.getByTestId('ask-scope')).toHaveText('節: 橋の下');
     const heading = (await mainEditor(page).locator('h2').boundingBox())!;
     await expect(dialog).toHaveClass(/is-side/);
@@ -363,9 +363,9 @@ test('ways in: an image from the toolbar, ⌘⇧K on a selection and on a bare c
 
     // The ⋯ menu: the whole article.
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await page.getByRole('menuitem', { name: 'この記事について尋ねる' }).click();
-    await expect(dialog.getByTestId('ask-scope')).toHaveText('記事全体');
-    await expect(dialog.getByRole('button', { name: '頼むに切り替える' }), 'the whole article cannot become one ⌘K request').toHaveCount(0);
+    await page.getByRole('menuitem', { name: 'この原稿について質問' }).click();
+    await expect(dialog.getByTestId('ask-scope')).toHaveText('原稿全体');
+    await expect(dialog.getByRole('button', { name: '書き直しを依頼' }), 'the whole article cannot become one ⌘K request').toHaveCount(0);
     await page.keyboard.press('Escape');
 
     await page.waitForTimeout(1200);
@@ -387,10 +387,10 @@ test('「頼むに切り替える」 opens ⌘K on the same text with the questi
     await askAndWait(page, 'もっと短くできる？');
     await app.answer(json({ answer: '「夕方、川沿いを歩いた。」とできます。直すなら「頼む」を使ってください。' }));
     await expect(askDialog(page).getByTestId('ask-answer')).toBeVisible();
-    await askDialog(page).getByRole('button', { name: '頼むに切り替える' }).click();
+    await askDialog(page).getByRole('button', { name: '書き直しを依頼' }).click();
     await expect(askDialog(page)).toHaveCount(0);
-    const inline = page.getByRole('dialog', { name: 'インライン依頼' });
-    await expect(inline.getByRole('textbox', { name: '依頼' })).toHaveValue('もっと短くできる？');
+    const inline = page.getByRole('dialog', { name: '書き直しの依頼' });
+    await expect(inline.getByRole('textbox', { name: '書き直しの指示' })).toHaveValue('もっと短くできる？');
     await expect(inline.locator('.inline-quote')).toHaveText('夕方、川沿いを歩きました。');
     await expect.poll(() => focusOwner(page)).toBe('inline-input');
     const asked = app.runs.size;
@@ -404,7 +404,7 @@ test('「頼むに切り替える」 opens ⌘K on the same text with the questi
     await app.answer(json({ quote: '夕方、川沿いを歩きました。', replacement: '夕方、川沿いを歩いた。', rationale: '短くしました。' }));
     const item = page.locator('.suggestion-item').filter({ hasText: '夕方、川沿いを歩いた。' });
     await expect(item).toBeVisible();
-    await item.getByRole('button', { name: '採る' }).click();
+    await item.getByRole('button', { name: '採用' }).click();
     await expect(mainEditor(page)).toContainText('夕方、川沿いを歩いた。');
     await expect.poll(async () => (await app.draft()).state.markdown).toContain('夕方、川沿いを歩いた。');
     // Unlike the question, the accepted proposal is a real edit: it is saved.
@@ -472,7 +472,7 @@ test('race: closing while the question is still being started stops that run on 
     const first = await (await fetch(`${app.origin}/api/asks/${firstId}?target=ask-sample`)).json();
     expect(first.errorCode).toBe('cancelled');
     // The late answer did not take the newer question's place: closing now stops the newer one.
-    await expect(askDialog(page).getByRole('status').filter({ hasText: '考えています…' })).toBeVisible();
+    await expect(askDialog(page).getByRole('status').filter({ hasText: '回答を作成中…' })).toBeVisible();
     await askDialog(page).getByRole('button', { name: '閉じる' }).first().click();
     await expect.poll(() => deletes.some(url => url.includes(secondId)), 'the newer question is the one cancelled').toBe(true);
   } finally { release(); await page.unrouteAll({ behavior: 'ignoreErrors' }); await app.close(); }
@@ -530,7 +530,7 @@ test('race: opening ⌘K while waiting closes the question; its late answer does
     await askAndWait(page, '伝わる？');
     await selectText(page, '夕方、川沿いを歩きました。');
     await page.keyboard.press('Meta+k');
-    const inline = page.getByRole('dialog', { name: 'インライン依頼' });
+    const inline = page.getByRole('dialog', { name: '書き直しの依頼' });
     await expect(inline).toBeVisible();
     await expect(askDialog(page)).toHaveCount(0);
     await expect(mainEditor(page).locator('.ask-target')).toHaveCount(0);
@@ -571,7 +571,7 @@ test('race: a second question while the first is on its way; only the second ans
     await app.answer(json({ answer: '一つめへの答え' }), firstRun);
     await page.waitForTimeout(1600);
     await expect(page.getByText('一つめへの答え')).toHaveCount(0);
-    await expect(askDialog(page).getByRole('status').filter({ hasText: '考えています…' })).toBeVisible();
+    await expect(askDialog(page).getByRole('status').filter({ hasText: '回答を作成中…' })).toBeVisible();
     await app.answer(json({ answer: '二つめへの答え' }));
     await expect(askDialog(page).getByTestId('ask-answer')).toHaveText('二つめへの答え');
     await expect(askDialog(page).locator('.ask-turn')).toHaveCount(1);
@@ -587,7 +587,7 @@ test('stop and retry: 「やめる」 puts the question back; a failure offers �
     await caretAfter(page, '風が冷たくなりました。');
     await page.keyboard.press('Meta+Shift+k');
     await askAndWait(page, 'やめる質問');
-    await askDialog(page).getByRole('button', { name: 'やめる' }).click();
+    await askDialog(page).getByRole('button', { name: '停止' }).click();
     await expect(askDialog(page).locator('.ask-input input')).toHaveValue('やめる質問');
     await expect(askDialog(page).locator('.ask-turn')).toHaveCount(0);
     await app.answer(json({ answer: 'やめたあとの答え' }));
@@ -599,7 +599,7 @@ test('stop and retry: 「やめる」 puts the question back; a failure offers �
     await askDialog(page).getByRole('button', { name: 'もう一度' }).click();
     await expect.poll(() => app.runs.size).toBe(3);
     await app.answer('');
-    await expect(askDialog(page).getByRole('alert')).toHaveText('回答が空でした。もう一度尋ねてください。');
+    await expect(askDialog(page).getByRole('alert')).toHaveText('回答が空でした。もう一度質問してください。');
     await askDialog(page).getByRole('button', { name: 'もう一度' }).click();
     await app.answer('ふつうの文章の答え');
     await expect(askDialog(page).getByTestId('ask-answer')).toHaveText('ふつうの文章の答え');
@@ -627,7 +627,7 @@ test('race: a section question whose lookup is still on its way is dropped by Es
   });
   const askSection = async () => {
     const before = releases.length;
-    const trigger = page.getByRole('button', { name: '節「橋の下」について尋ねる' });
+    const trigger = page.getByRole('button', { name: '「橋の下」の節について質問' });
     // The heading hover listener attaches once /api/reviews/enabled resolves; nudge the pointer so each retry fires mousemove.
     let attempt = 0;
     await expect(async () => {
@@ -651,7 +651,7 @@ test('race: a section question whose lookup is still on its way is dropped by Es
     await askSection();
     await selectText(page, '夕方、川沿いを歩きました。');
     await page.keyboard.press('Meta+k');
-    const inline = page.getByRole('dialog', { name: 'インライン依頼' });
+    const inline = page.getByRole('dialog', { name: '書き直しの依頼' });
     await expect(inline).toBeVisible();
     await letGo();
     await expect(askDialog(page), '⌘K drops the pending section question').toHaveCount(0);
@@ -667,9 +667,9 @@ test('race: a section question whose lookup is still on its way is dropped by Es
     await page.keyboard.press('Escape');
     // Finish: the finished screen opens no card by itself.
     await askSection();
-    await page.getByRole('button', { name: '直し終えた' }).click();
-    await page.getByRole('button', { name: '確定して直し終える' }).click();
-    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+    await page.getByRole('button', { name: '編集を完了' }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+    await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
     await letGo();
     await expect(askDialog(page), 'finishing drops the pending section question').toHaveCount(0);
   } finally { releases.splice(0).forEach(release => release()); await page.unrouteAll({ behavior: 'ignoreErrors' }); await app.close(); }
@@ -708,13 +708,13 @@ test('⌘⇧K on the finished screen asks about the whole article, never a selec
     await page.setViewportSize({ width: 1440, height: 960 });
     await open(page, app);
     await selectText(page, '水面に空が残っていました');
-    await page.getByRole('button', { name: '直し終えた' }).click();
-    await page.getByRole('button', { name: '確定して直し終える' }).click();
-    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+    await page.getByRole('button', { name: '編集を完了' }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+    await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
     await page.keyboard.press('Meta+Shift+k');
     const dialog = askDialog(page);
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId('ask-scope')).toHaveText('記事全体');
+    await expect(dialog.getByTestId('ask-scope')).toHaveText('原稿全体');
     await expect(dialog.getByTestId('ask-quote')).toHaveCount(0);
     await expect(dialog.getByTestId('ask-image-target')).toHaveCount(0);
   } finally { await app.close(); }
@@ -734,7 +734,7 @@ test('race stress: 20 rounds of ask, then close or answer in either order, leave
       const mode = round % 4;
       if (mode === 0) { await page.keyboard.press('Escape'); await app.answer(json({ answer: `遅れた ${round}` })); }
       else if (mode === 1) { await app.answer(json({ answer: `答え ${round}` })); await expect(askDialog(page).getByTestId('ask-answer')).toHaveText(`答え ${round}`); await page.keyboard.press('Escape'); }
-      else if (mode === 2) { await askDialog(page).getByRole('button', { name: 'やめる' }).click(); await app.answer(json({ answer: `止めた ${round}` })); await page.keyboard.press('Escape'); }
+      else if (mode === 2) { await askDialog(page).getByRole('button', { name: '停止' }).click(); await app.answer(json({ answer: `止めた ${round}` })); await page.keyboard.press('Escape'); }
       else { await app.answer(json({ answer: `同時 ${round}` })); await page.keyboard.press('Escape'); }
       await expect(askDialog(page)).toHaveCount(0);
       await expect(mainEditor(page).locator('.ask-target')).toHaveCount(0);
@@ -768,10 +768,10 @@ for (const phone of [false, true]) {
         if (phone) {
           await mainEditor(page).locator('p').first().tap();
           await selectText(page, '水面に空が残っていました');
-          await page.getByRole('toolbar', { name: '編集' }).getByRole('button', { name: '尋ねる' }).tap();
+          await page.getByRole('toolbar', { name: '編集' }).getByRole('button', { name: '質問' }).tap();
         } else {
           await selectText(page, '水面に空が残っていました');
-          await page.getByRole('toolbar', { name: '書式' }).getByRole('button', { name: '尋ねる' }).click();
+          await page.getByRole('toolbar', { name: '書式' }).getByRole('button', { name: '質問' }).click();
         }
         const dialog = askDialog(page);
         await expect(dialog).toBeVisible();

@@ -805,11 +805,25 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
 
   return <main className="dash" data-view={shownView}>
     <div className="dash-head">
-      <h1 id="dash-view-title" className="dash-view-title">
-        <BragiIcon name={viewIcon} size={18} className="dash-view-icon" />
-        <span>{heading}</span>
-        {shownView !== 'done' && <span className="dash-view-count figures">{total}</span>}
-      </h1>
+      <div className="dash-head-left">
+        <h1 id="dash-view-title" className="dash-view-title">
+          <BragiIcon name={viewIcon} size={18} className="dash-view-icon" />
+          <span>{heading}</span>
+          {shownView !== 'done' && <span className="dash-view-count figures">{total}</span>}
+        </h1>
+        {(shownView === 'mine' || shownView === 'done') && <a
+          className="dash-all-switch"
+          data-testid="dash-all-switch"
+          href={`/${hashOf('all')}`}
+          onClick={e => { if (onNavigate && !newTab(e)) { e.preventDefault(); onNavigate(hashOf('all')); } }}
+        >{t('side.all')}</a>}
+        {shownView === 'all' && <a
+          className="dash-all-switch"
+          data-testid="dash-drafts-switch"
+          href={`/${hashOf('mine')}`}
+          onClick={e => { if (onNavigate && !newTab(e)) { e.preventDefault(); onNavigate(hashOf('mine')); } }}
+        >{t('side.drafts')}</a>}
+      </div>
       <div className="dash-head-right">
         {canSelectView && selectableCount > 0 && !selectMode && <button type="button" className="q-archive q-select-toggle" data-testid="select-mode-toggle" disabled={busy} onClick={() => setSelectMode(true)}>{t('clean.select')}</button>}
         {shownView === 'done' && doneVisible.length > 0 && !selectMode && <button type="button" className="q-archive q-bulk" data-testid="archive-all-done" disabled={busy} onClick={() => setBulkAsk({ slugs: doneVisible.map(d => d.slug), label: t('clean.doneLabel', { n: doneVisible.length }) })}>{t('clean.archiveDone')}</button>}

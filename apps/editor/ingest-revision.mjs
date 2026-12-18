@@ -192,7 +192,7 @@ export async function ingestRevision(event, { draftsRoot, workflowRoot, now = ne
         await atomicWrite(path.join(staging, 'editor-source-sha256-before.txt'), Buffer.from(`${event.sha256}  ${artifactName}\n`));
         const relPath = path.relative(root, runDir).split(path.sep).join('/');
         const runKey = Buffer.from(relPath).toString('base64url');
-        const result = { created: true, runKey, relPath, path: `/r/${runKey}/`, notice: `エージェントの新しい版が届きました。${target.title} ${event.label} /r/${runKey}/` };
+        const result = { created: true, runKey, relPath, path: `/r/${runKey}/`, notice: `エージェントから新しい版が届きました。${target.title} ${event.label} /r/${runKey}/` };
         await atomicWrite(path.join(staging, '.bragi-agent-ingest.json'), Buffer.from(JSON.stringify({ eventId: event.event_id, requestHash, result }, null, 2) + '\n'));
         await fs.rename(staging, runDir);
         await atomicWrite(eventFile, Buffer.from(JSON.stringify({ requestHash, result, createdAt: now.toISOString() }, null, 2) + '\n'));

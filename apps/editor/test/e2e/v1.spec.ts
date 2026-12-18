@@ -52,7 +52,7 @@ async function browserDashboard(browserFixture) {
   contexts.push(context);
   page = await context.newPage();
   await page.goto(`http://127.0.0.1:${port}`);
-  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
 }
 async function stop() {
   for (const item of contexts.splice(0)) await item.close();
@@ -68,7 +68,7 @@ async function addReasonToChanged(index = 0) {
   await node.click();
   await page.keyboard.press('Home');
   await page.keyboard.press('Shift+End');
-  await page.getByRole('button', { name: '理由を書く', exact: true }).click();
+  await page.getByRole('button', { name: '理由を追加', exact: true }).click();
 }
 
 test.beforeEach(async ({ browser: browserFixture }) => { await start(); await browser(browserFixture); });
@@ -92,12 +92,12 @@ test('8 edit, autosave, reload, note persistence and changed-block marker', asyn
   const changed = editor().locator('[data-changed="true"]');
   await expect(changed).toHaveCount(1);
   await addReasonToChanged();
-  await expect(page.getByLabel('理由')).toBeVisible();
-  await page.getByLabel('理由').fill('語尾の理由');
+  await expect(page.getByLabel('理由', { exact: true })).toBeVisible();
+  await page.getByLabel('理由', { exact: true }).fill('語尾の理由');
   await waitSaved();
   await page.reload();
   await expect(editor()).toContainText('（編集）');
-  await expect(page.getByLabel('理由')).toHaveValue('語尾の理由');
+  await expect(page.getByLabel('理由', { exact: true })).toHaveValue('語尾の理由');
   expect(await readFile(path.join(run, source))).toEqual(original);
 });
 
@@ -224,7 +224,7 @@ test('10 conflict preserves the outside edit and forks the local version', async
   await p.click(); await page.keyboard.press('End'); await page.keyboard.insertText('ローカル変更');
   await expect(page.getByRole('status')).toHaveText('ファイルが別の場所で変更されました');
   await expect(page.getByText('自分の変更はこの端末に保持されています。')).toBeVisible();
-  await page.getByRole('button', { name: '自分の版を別に保存' }).click();
+  await page.getByRole('button', { name: '自分の版を別ファイルに保存' }).click();
   await expect(editor()).toContainText('外部で変更された本文');
   const files = await (await import('node:fs/promises')).readdir(folder);
   expect(files.some(name => name.startsWith('nat-final.conflict-'))).toBe(true);
@@ -243,7 +243,7 @@ test('11 failed save retains recoverable local backup and retry saves', async ()
   const notice = page.locator('aside.save-notice');
   expect(await notice.evaluate(e => getComputedStyle(e).position)).toBe('absolute');
   expect(await notice.evaluate(e => e.closest('header.top') !== null)).toBe(true);
-  await expect(page.getByRole('button', { name: '直し終えた' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '編集を完了' })).toBeDisabled();
   expect(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith('wle@')))).toBe(true);
   await page.unroute('**/api/drafts/kawazoi');
   await page.getByRole('button', { name: '再試行' }).click();
@@ -272,24 +272,24 @@ test('13 finish records exact changed and reason counts; unchanged finish report
   const p = editor().locator('p').first(); await p.click(); await page.keyboard.press('End'); await page.keyboard.insertText('完了対象');
   await waitSaved();
   const changed = editor().locator('[data-changed="true"]'); await expect(changed).toHaveCount(1); await addReasonToChanged();
-  await page.getByLabel('理由').fill('確認した'); await waitSaved();
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
-  await expect(page.getByText('直した文章を元のファイルに書き戻しました。元の原稿も残してあります。')).toBeVisible();
+  await page.getByLabel('理由', { exact: true }).fill('確認した'); await waitSaved();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
+  await expect(page.getByText('変更を元のファイルに保存しました。変更前の原稿も残しています。')).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(1);
   // D-9: the primary gives way to a plain mark, and the band offers the next version.
-  await expect(page.locator('.top .finished-mark')).toHaveText('確定済み');
+  await expect(page.locator('.top .finished-mark')).toHaveText('編集完了');
   await expect(page.locator('.top .finish-primary')).toHaveCount(0);
   await expect(page.getByText(/「市場のひとこと.*」を開きます。/)).toBeVisible();
-  await expect(page.getByRole('button', { name: '次の記事でこの判断を試す →' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '次の原稿を編集 →' })).toBeVisible();
   const record = JSON.parse(await readFile(path.join(run, '05_final/editor/kawazoi/finished.json'), 'utf8'));
   expect(record.changedBlocks).toBe(1); expect(record.notes).toBe(1); expect(record.unchanged).toBe(false);
   await page.getByRole('button', { name: /川沿いの帰り道/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: /市場のひとこと/ }).click();
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByText('文章は変えずに、直し終えました。')).toBeVisible();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByText('文章を変えずに編集を完了しました。')).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(0);
 });
 
@@ -309,7 +309,7 @@ test('14 desktop and compact screenshots render without horizontal clipping', as
 test('14b iPad width keeps a reason note inside the page (no sideways scroll)', async () => {
   await page.setViewportSize({ width: 820, height: 1180 });
   const p = editor().locator('p').first(); await p.click(); await page.keyboard.press('End'); await page.keyboard.insertText('幅の確認');
-  await waitSaved(); await addReasonToChanged(); await page.getByLabel('理由').fill('iPad 幅で理由メモがはみ出さないこと。'); await waitSaved();
+  await waitSaved(); await addReasonToChanged(); await page.getByLabel('理由', { exact: true }).fill('iPad 幅で理由メモがはみ出さないこと。'); await waitSaved();
   await expect(page.locator('.note')).toBeVisible();
   const dimensions = await page.evaluate(() => ({ client: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
   expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.client);
@@ -321,7 +321,7 @@ test('17 changed paragraph carries a brass margin mark beside its note', async (
   await page.setViewportSize({ width: 1440, height: 960 });
   const p = editor().locator('p').nth(1); await p.click(); await page.keyboard.press('End'); await page.keyboard.insertText('川の音だけが残りました。');
   await waitSaved();
-  await addReasonToChanged(); await page.getByLabel('理由').fill('橋の場面に音を足した。');
+  await addReasonToChanged(); await page.getByLabel('理由', { exact: true }).fill('橋の場面に音を足した。');
   await editor().locator('p').nth(3).click(); await waitSaved();
   const changed = await editor().locator('[data-changed="true"]').first().evaluate(el => ({ bg: getComputedStyle(el).backgroundColor, shadow: getComputedStyle(el).boxShadow, before: getComputedStyle(el, '::before').content }));
   expect(changed.bg).not.toBe('rgba(0, 0, 0, 0)');
@@ -340,7 +340,7 @@ test('18 margin ＋ is a real button: hover the text, move right, click opens a 
   await waitSaved();
   await page.locator('.top').click({ position: { x: 5, y: 5 } });
   await page.mouse.move(10, 900);
-  const plus = page.getByRole('button', { name: '理由を書く' });
+  const plus = page.getByRole('button', { name: '理由を追加' });
   await expect(plus).toHaveCount(1);
   await expect(plus).not.toHaveClass(/visible/);
   const box = (await para.boundingBox())!;
@@ -350,7 +350,7 @@ test('18 margin ＋ is a real button: hover the text, move right, click opens a 
   await page.mouse.move(pb.x + pb.width / 2, pb.y + pb.height / 2, { steps: 12 });
   await expect(plus).toHaveClass(/visible/);
   await page.mouse.down(); await page.mouse.up();
-  const note = page.getByLabel('理由'); await expect(note).toBeFocused();
+  const note = page.getByLabel('理由', { exact: true }); await expect(note).toBeFocused();
   await page.keyboard.insertText('ほんとうに軽かった。'); await page.mouse.move(10, 600); await waitSaved();
   await expect(plus).toHaveCount(0);
   const noteTop = (await page.locator('.note').first().boundingBox())!.y;
@@ -376,7 +376,7 @@ test('20 bulk replacement saves selected prose only and one undo restores exact 
   await dialog.getByLabel('検索語').fill('skill');
   await dialog.getByLabel('置換後').fill('スキル');
   await expect(dialog.getByText('該当 2 件')).toBeVisible();
-  await dialog.getByRole('checkbox', { name: '置換候補 2' }).uncheck();
+  await dialog.getByRole('checkbox', { name: '置換箇所 2' }).uncheck();
   await dialog.getByRole('button', { name: '選択した 1 件を置換' }).click();
   await expect(dialog.getByText('1 件を置換しました。')).toBeVisible();
   await expect(editor().locator('[data-changed="true"]')).toHaveCount(1);
@@ -464,12 +464,12 @@ test('24 switching documents resets hit selection and result status', async ({ b
   await page.keyboard.press('Meta+Shift+h');
   await dialog.getByLabel('検索語').fill('skill');
   await dialog.getByLabel('置換後').fill('スキル');
-  await dialog.getByRole('checkbox', { name: '置換候補 1' }).uncheck();
+  await dialog.getByRole('checkbox', { name: '置換箇所 1' }).uncheck();
   await dialog.getByLabel('置換後').fill('語');
   await expect(dialog.getByRole('button', { name: '選択した 1 件を置換' })).toBeEnabled();
   await dialog.getByRole('button', { name: '選択した 1 件を置換' }).click();
   await expect(dialog.getByText('1 件を置換しました。')).toBeVisible();
-  const remaining = dialog.getByRole('checkbox', { name: '置換候補 1' });
+  const remaining = dialog.getByRole('checkbox', { name: '置換箇所 1' });
   await remaining.uncheck();
   await dialog.getByRole('button', { name: '閉じる' }).click();
   await page.getByRole('button', { name: /First fixture/ }).click();
@@ -477,7 +477,7 @@ test('24 switching documents resets hit selection and result status', async ({ b
   await expect(editor()).toContainText('Only skill here.');
   await page.keyboard.press('Meta+Shift+h');
   await expect(dialog.getByText('該当 1 件')).toBeVisible();
-  await expect(dialog.getByRole('checkbox', { name: '置換候補 1' })).toBeChecked();
+  await expect(dialog.getByRole('checkbox', { name: '置換箇所 1' })).toBeChecked();
   await expect(dialog.getByText('1 件を置換しました。')).toHaveCount(0);
 });
 
@@ -521,7 +521,7 @@ test('29 editor back navigation does not reload the document', async ({ browser:
   page.on('request', request => { if (request.isNavigationRequest()) documents.push(request.url()); });
   await page.locator('header.top a.masthead-back').click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
   expect(documents).toHaveLength(0);
 });
 
@@ -544,7 +544,7 @@ test('30 editor back keeps the current unsaved-change confirmation', async ({ br
   await page.locator('header.top a.masthead-back').click();
   await leave.getByRole('button', { name: '移動する' }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
 });
 
 test('28 a replacement the editor keeps verbatim is its own undo step', async ({ browser: browserFixture }) => {
@@ -576,19 +576,19 @@ test('a finish that is answered after another article was opened does not finish
     await route.fulfill({ response });
   });
   const answer = page.waitForResponse(r => r.url().endsWith('/api/drafts/kawazoi/finish'));
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
   await arrived;
   await page.getByRole('button', { name: /川沿いの帰り道/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: /市場のひとこと/ }).click();
   await expect(page.getByRole('button', { name: /市場のひとこと/ }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: '直し終えた' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '編集を完了' })).toBeEnabled();
   open();
   await (await answer).body();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  await expect(page.getByRole('button', { name: '直し終えた' }), 'the article that was opened since is still waiting to be confirmed').toBeEnabled();
+  await expect(page.getByRole('button', { name: '編集を完了' }), 'the article that was opened since is still waiting to be confirmed').toBeEnabled();
   await expect(page.locator('.top .finished-mark')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toHaveCount(0);
 });
 
 test('a finish answered after switching away and back to the same article does not finish the reloaded session', async () => {
@@ -601,8 +601,8 @@ test('a finish answered after switching away and back to the same article does n
     await route.fulfill({ response });
   });
   const answer = page.waitForResponse(r => r.url().endsWith('/api/drafts/kawazoi/finish'));
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
   await arrived;
   await page.getByRole('button', { name: /川沿いの帰り道/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: /市場のひとこと/ }).click();
@@ -610,11 +610,11 @@ test('a finish answered after switching away and back to the same article does n
   await page.getByRole('button', { name: /市場のひとこと/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: /川沿いの帰り道/ }).click();
   await expect(page.getByRole('button', { name: /川沿いの帰り道/ }).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: '直し終えた' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: '編集を完了' })).toBeEnabled();
   open();
   await (await answer).body();
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  await expect(page.getByRole('button', { name: '直し終えた' }), 'the reloaded session of the same article is not finished by the stale response').toBeEnabled();
+  await expect(page.getByRole('button', { name: '編集を完了' }), 'the reloaded session of the same article is not finished by the stale response').toBeEnabled();
   await expect(page.locator('.top .finished-mark')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toHaveCount(0);
 });

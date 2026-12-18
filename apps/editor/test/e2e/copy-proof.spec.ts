@@ -425,10 +425,9 @@ test('sidebar offers the demo without registering a catalog', async ({ browser, 
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${app.origin}/?lang=ja`);
-    await page.getByTestId('side-library-toggle').click();
-    await expect(page.locator('#side-group-copy')).toBeVisible();
+    await expect(page.getByTestId('side-copy-toggle')).toHaveCount(0);
     await expect(page.locator('a[data-copy-catalog]')).toHaveCount(0);
-    await page.getByRole('link', { name: '画面の文言を試しに直す' }).click();
+    await page.goto(`${app.origin}/?lang=ja#/copy-demo`);
     await expect(page.getByTestId('spread-target')).toBeVisible();
   } finally {
     await app.close();
@@ -441,10 +440,9 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
   const page = await context.newPage();
 
   try {
-    // 1. Sidebar entry shows "画面の文言" inside ライブラリ with catalog label + count, clicking opens full-width CopyProof
+    // 1. Sidebar entry shows collapsible "画面の文言" with catalog label + count, clicking opens full-width CopyProof
     await page.goto(`${app.origin}/?lang=ja&mode=proof`);
-    await page.getByTestId('side-library-toggle').click();
-    await expect(page.locator('#side-group-copy')).toHaveText('画面の文言');
+    await expect(page.getByTestId('side-copy-toggle')).toHaveText('画面の文言');
     const sideLink = page.locator(`a[data-copy-catalog="${app.catalogId}"]`);
     await expect(sideLink).toContainText('サンプル アプリ');
     await sideLink.click();
@@ -528,7 +526,7 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
     await expect(phLine).toHaveClass(/is-blocked/);
     await expect(phLine.locator('.cp-note.is-block').first()).toBeVisible();
     await expect(page.locator('header.cp-mast .cp-mast-primary')).toBeDisabled();
-    await expect(page.getByTestId('copy-count')).toContainText('1 件は直すまで確定できません');
+    await expect(page.getByTestId('copy-count')).toContainText('送信前に 1 件の修正が必要です');
 
     // Dark mode capture with blocking state (matches A2)
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -622,7 +620,7 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
     expect(dialogStyles.borderTopWidth).toBe('1px');
 
     const activeText = await page.evaluate(() => document.activeElement?.textContent?.trim());
-    expect(activeText).toBe('やめる');
+    expect(activeText).toBe('キャンセル');
     await expect(dialog.locator('details')).not.toHaveAttribute('open', '');
     await assertDesignInvariants(page, '1440-light-confirm');
 
@@ -642,7 +640,7 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
     const sampleToken = page.locator('.cp-now .cp-ph').first();
     await expect(sampleToken).toHaveText('20');
     await expect(sampleToken).toHaveAttribute('contenteditable', 'false');
-    await expect(page.locator('header.cp-mast .cp-mast-primary')).toHaveText('確定してエージェントに送る');
+    await expect(page.locator('header.cp-mast .cp-mast-primary')).toHaveText('エージェントに送る');
 
     // Edit text keeping placeholder intact, then submit via webhook
     const snapEditable = page.locator('.cp-now').first();
@@ -1002,7 +1000,7 @@ test('regression [Gate Logic #4]: loadCatalog flushes pending debounced edits an
     });
 
     const getDone = page.waitForResponse(r => r.url().includes(`/api/copy/catalogs/${app.catalogId}?`) && r.request().method() === 'GET' && r.status() === 200);
-    await page.locator('.cp-banner.is-error button', { hasText: '読み込み直す' }).click();
+    await page.locator('.cp-banner.is-error button', { hasText: '再読み込み' }).click();
 
     // Debounced edit MUST be flushed as a PUT before GET starts
     await putArrived;
@@ -1164,7 +1162,6 @@ test('regression [Gate R2 #1]: unmount flushes debounced edit with keepalive, be
 
     // 2. Navigate from dashboard -> catalog -> edit Cancel in 300ms debounce -> browser Back must also keepalive-flush
     await page.goto(`${app.origin}/?lang=ja&mode=proof`);
-    await page.getByTestId('side-library-toggle').click();
     await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 
@@ -1324,7 +1321,7 @@ test('regression [Gate R2 #2]: discardFailedEdits (loadCatalog discardUnsaved) w
     });
     await page.keyboard.press('Enter');
     await failedPutA;
-    await expect(page.locator('.cp-banner.is-error button', { hasText: '破棄して読み込み直す' })).toBeVisible();
+    await expect(page.locator('.cp-banner.is-error button', { hasText: '破棄して再読み込み' })).toBeVisible();
 
     // 2. Start a delayed in-flight PUT on Theme
     const themeEditable = page.getByRole('textbox', { name: 'Theme', exact: true });
@@ -1340,7 +1337,7 @@ test('regression [Gate R2 #2]: discardFailedEdits (loadCatalog discardUnsaved) w
     const getDone = page.waitForResponse(
       r => r.url().includes(`/api/copy/catalogs/${app.catalogId}?`) && r.request().method() === 'GET' && r.status() === 200,
     );
-    await page.locator('.cp-banner.is-error button', { hasText: '破棄して読み込み直す' }).click();
+    await page.locator('.cp-banner.is-error button', { hasText: '破棄して再読み込み' }).click();
 
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     expect(events, 'GET must not start before in-flight PUT completes during discardFailedEdits').toEqual(['putB:start']);
@@ -1496,7 +1493,6 @@ test('regression [Gate R3 #1]: canLeave guards pending debounce and in-flight PU
     page.on('dialog', acceptUnload);
     await page.goto(`${app.origin}/?lang=ja&mode=proof`);
     page.off('dialog', acceptUnload);
-    await page.getByTestId('side-library-toggle').click();
     await page.locator(`a[data-copy-catalog="${app.catalogId}"]`).click();
     await expect(page.getByTestId('copy-proof')).toBeVisible();
 

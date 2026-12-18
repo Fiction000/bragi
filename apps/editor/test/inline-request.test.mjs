@@ -26,18 +26,18 @@ test('cursor request targets the full plain paragraph, while marks, hard breaks,
   const cursor = editorWith([plain('plain paragraph')], 4);
   assert.equal(inlineRequestRange(cursor).quote, 'plain paragraph');
   const marked = schema.node('paragraph', null, [schema.text('bold', [schema.mark('strong')])]);
-  assert.match(inlineRequestRange(editorWith([marked], 2)).error, /段落内の装飾なし/);
+  assert.match(inlineRequestRange(editorWith([marked], 2)).error, /装飾のない文/);
   const broken = schema.node('paragraph', null, [schema.text('first'), schema.node('hardBreak'), schema.text('second')]);
-  assert.match(inlineRequestRange(editorWith([broken], 2)).error, /段落内の装飾なし/);
+  assert.match(inlineRequestRange(editorWith([broken], 2)).error, /装飾のない文/);
   const cross = editorWith([plain('first'), plain('second')], 2, 10);
-  assert.match(inlineRequestRange(cross).error, /段落内の装飾なし/);
+  assert.match(inlineRequestRange(cross).error, /装飾のない文/);
 });
 
 test('identical paragraph contexts are rejected as ambiguous, and whitespace-only quotes fail', () => {
   const duplicate = editorWith([plain('Before phrase after'), plain('Before phrase after')], 8, 14);
-  assert.match(inlineRequestRange(duplicate).error, /一意に/);
+  assert.match(inlineRequestRange(duplicate).error, /特定できない/);
   const whitespace = editorWith([plain('   only whitespace   ')], 1, 4);
-  assert.match(inlineRequestRange(whitespace).error, /段落内の装飾なし/);
+  assert.match(inlineRequestRange(whitespace).error, /装飾のない文/);
 });
 
 test('context boundaries reject quote extensions and ambiguous duplicates', () => {
@@ -85,7 +85,7 @@ test('a proposal\'s marks are not formatting, and ⌘K over a pending or opened 
   assert.deepEqual({ kind: at(keep.from, keep.to).kind, quote: at(keep.from, keep.to).quote }, { kind: 'text', quote: 'Keep this' });
   assert.equal(locateInlineQuote(state.doc, 'Keep this', 1, '', ' start. Change this end.')?.from, keep.from);
   const quote = locateQuote(state.doc, 'this end');
-  assert.deepEqual(at(quote.from, quote.to), { kind: 'error', message: 'この部分には決めていない提案があります。採るか捨ててから頼んでください。' });
+  assert.deepEqual(at(quote.from, quote.to), { kind: 'error', message: 'この部分に未対応の提案があります。採用するか、使わないかを選んでから依頼してください。' });
   assert.equal(at(keep.from).kind, 'error', 'a caret takes the whole paragraph, which holds the proposal');
   const other = locateQuote(state.doc, 'Other');
   assert.equal(at(other.from).kind, 'text');
@@ -109,7 +109,7 @@ test('⌘K over a proposal whose original was edited (invalid, still marked) is 
   assert.deepEqual(suggestionsIn(state).map(item => [item.status, Boolean(item.detached)]), [['invalid', false]]);
   const edited = locateQuote(state.doc, 'xthis');
   state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, edited.from, edited.to)));
-  assert.deepEqual(requestTarget(state, () => ''), { kind: 'error', message: 'この部分には決めていない提案があります。採るか捨ててから頼んでください。' });
+  assert.deepEqual(requestTarget(state, () => ''), { kind: 'error', message: 'この部分に未対応の提案があります。採用するか、使わないかを選んでから依頼してください。' });
   // What the refusal prevents: an answer for these words could not be added over the invalid proposal.
   assert.throws(() => addSuggestion(editor, { id: 'q', quote: 'xthis', replacement: 'that', ...edited }), /Overlapping suggestion/);
 });
@@ -128,5 +128,5 @@ test('⌘K at a gap cursor between blocks is unsupported, not refused for every 
   addSuggestion(editor, { id: 'p', quote: 'Change this end.', replacement: 'New end.', ...locateQuote(state.doc, 'Change this end.') });
   state = state.apply(state.tr.setSelection(new GapCursor(state.doc.resolve(0))));
   assert.equal(state.selection.$from.depth, 0);
-  assert.deepEqual(requestTarget(state, () => ''), { kind: 'error', message: 'この範囲は今は頼めません（段落内の装飾なしの文だけ）' });
+  assert.deepEqual(requestTarget(state, () => ''), { kind: 'error', message: 'この部分は書き直しを依頼できません。段落内の、装飾のない文を選んでください。' });
 });

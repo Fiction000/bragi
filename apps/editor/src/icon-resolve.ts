@@ -31,7 +31,7 @@ const VIEW_ICON: Readonly<Record<View, BragiIconName>> = {
   all: 'all-drafts',
   proposals: 'proposals',
   ledger: 'ledger',
-  examples: 'ledger',
+  examples: 'editor-source',
   archived: 'archived',
   settings: 'settings',
   copy: 'ui-copy',

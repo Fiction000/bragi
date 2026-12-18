@@ -57,7 +57,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await page.locator('.ProseMirror > h1').hover();
     await page.locator('.section-review-trigger').click();
     await expect(page.getByTestId('review-waiting')).toBeVisible();
-    await expect(page.getByText('この節を見てもらっています')).toBeVisible();
+    await expect(page.getByText('この節をレビューしています')).toBeVisible();
     await expect(page.getByText('一文を短くします。')).toBeVisible();
     const card = (id: string) => page.locator(`.review-card[data-finding-id="${id}"]`);
     await expect(card('finding-1').locator('.review-card-number')).toHaveText('①');
@@ -80,13 +80,13 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await expect(card('finding-1')).toHaveClass(/focused/);
     // Talking is still there: it opens under the card, and the decision answer is per finding.
     await page.locator('button.review-pill').nth(0).click();
-    await page.getByRole('button', { name: '話す' }).click();
+    await page.getByRole('button', { name: '相談する' }).click();
     await page.locator('#review-message').fill('Please verify the alternatives.');
     await page.getByRole('button', { name: '送る', exact: true }).click();
     await expect(page.locator('.review-answer textarea')).toHaveCount(1);
     await page.locator('.review-answer textarea').fill('First answer');
-    await card('finding-2').getByRole('button', { name: '見送る' }).click();
-    await expect(page.locator('[data-done-action="discarded"]')).toContainText('見送りました');
+    await card('finding-2').getByRole('button', { name: '使わない' }).click();
+    await expect(page.locator('[data-done-action="discarded"]')).toContainText('使いませんでした');
     await expect(page.locator('.review-anchor-widget[aria-label="指摘 2"]')).toBeVisible();
     // Skipping ② moves on to ③ and a click on the first pill brings ① back.
     await expect(card('finding-3')).toBeVisible();
@@ -125,7 +125,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await mobilePage.locator('button.review-pill').first().click();
     await expect(mobileCard('finding-3')).toBeVisible();
     const scrollBeforeSkip = await mobilePage.evaluate(() => window.scrollY);
-    await mobileCard('finding-3').getByRole('button', { name: '見送る' }).click();
+    await mobileCard('finding-3').getByRole('button', { name: '使わない' }).click();
     await expect(mobileCard('finding-3')).toHaveCount(0);
     await expect.poll(async () => Math.abs(await mobilePage.evaluate(() => window.scrollY) - scrollBeforeSkip)).toBeLessThan(200);
     // An inline suggestion and a section review can be open together; the suggestion list still opens from the menu.
@@ -140,7 +140,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await mobilePage.keyboard.press('Escape');
     // The ⋯ menu still starts a review of the section the caret is in.
     await mobilePage.getByRole('button', { name: '編集メニュー' }).click();
-    await expect(mobilePage.getByRole('menuitem', { name: 'この節を見てもらう' })).toBeVisible();
+    await expect(mobilePage.getByRole('menuitem', { name: 'この節をレビュー' })).toBeVisible();
     await mobileContext.close();
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.locator('.ProseMirror > p').first().click();
@@ -153,8 +153,8 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     let releaseApply!: () => void;
     const applyGate = new Promise<void>(resolve => { releaseApply = resolve; });
     await page.route('**/api/reviews/*/apply?*', async route => { await applyGate; await route.continue(); });
-    await card('finding-1').getByRole('button', { name: '採る', exact: true }).click();
-    await expect(card('finding-1').getByRole('button', { name: '採る', exact: true })).toBeDisabled();
+    await card('finding-1').getByRole('button', { name: '採用', exact: true }).click();
+    await expect(card('finding-1').getByRole('button', { name: '採用', exact: true })).toBeDisabled();
     await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
     await expect(writerToolbar).toHaveCount(0);
     releaseApply();
@@ -173,7 +173,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     const differentSectionEdit = draft.state.markdown.replace('First sentence is clearer.', 'First sentence changed elsewhere.');
     await api(`/api/drafts/${targetId}`, { method: 'PUT', body: json({ baseRevision: draft.revision, state: { ...draft.state, markdown: differentSectionEdit } }) });
     const applyOtherSection = page.waitForResponse(response => response.url().includes('/apply') && response.request().method() === 'POST');
-    await page.locator('.review-card').getByRole('button', { name: '採る', exact: true }).first().click();
+    await page.locator('.review-card').getByRole('button', { name: '採用', exact: true }).first().click();
     expect((await applyOtherSection).status()).toBe(200);
     await expect(page.locator('.ProseMirror')).toContainText('Second section stays as written.');
     await expect(page.locator('.review-target')).toHaveCount(0);
@@ -194,7 +194,7 @@ test('review with agent stays section-scoped, applies valid findings, shows stal
     await expect(page.locator('#review-message')).toHaveCount(0);
     await expect(page.locator('.review-anchor-widget')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '最新版で再レビュー' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'この案を捨てる' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'すべて使わない' })).toBeVisible();
     await page.screenshot({ path: path.join(evidence, 'review-agent-1440-stale.png'), fullPage: true });
     const desktop = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth })); expect(desktop.width).toBeLessThanOrEqual(desktop.viewport);
     expect(await overflowAt()).toEqual([]);
@@ -305,7 +305,7 @@ test('a delayed apply response cannot replace the newly selected draft', async (
     const applyGate = new Promise<void>(resolve => { releaseApply = resolve; });
     const applyReceived = new Promise<void>(resolve => { resolveApplyReceived = resolve; });
     await page.route('**/api/reviews/*/apply?*', async route => { const response = await route.fetch(); resolveApplyReceived(); await applyGate; await route.fulfill({ response }); });
-    await page.getByRole('button', { name: '採る', exact: true }).click();
+    await page.getByRole('button', { name: '採用', exact: true }).click();
     await applyReceived;
     await page.getByRole('button', { name: 'First ／ Synthetic test' }).click();
     await page.getByRole('button', { name: 'Second Synthetic test' }).click();
@@ -361,7 +361,7 @@ test('節レビュー starts from the heading: hover or caret shows the trigger 
     const second = page.locator('.ProseMirror > h2');
     await second.hover();
     await expect(trigger).toBeVisible();
-    await expect(trigger).toHaveAccessibleName('「Second」の節を見てもらう');
+    await expect(trigger).toHaveAccessibleName('「Second」の節をレビュー');
     const [t, h, shell] = await Promise.all([trigger.boundingBox(), second.boundingBox(), page.locator('.editor-shell').boundingBox()]);
     expect(t!.x + t!.width).toBeLessThanOrEqual(shell!.x);
     expect(t!.x).toBeGreaterThanOrEqual(0);
@@ -471,11 +471,11 @@ test('D-18 phones: after the last finding of a section is handled, a short note 
     await expect(async () => { await page.locator('.ProseMirror > h1').click(); await page.locator('.section-review-trigger').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
     await expect(page.locator('[data-finding-id="finding-1"]')).toBeVisible({ timeout: 15000 });
     await expect(page.locator('button.review-pill')).toHaveCount(1);
-    await page.locator('[data-finding-id="finding-1"]').getByRole('button', { name: '見送る' }).click();
+    await page.locator('[data-finding-id="finding-1"]').getByRole('button', { name: '使わない' }).click();
     await expect(page.locator('[data-finding-id="finding-2"]')).toBeVisible();
     await expect(page.locator('.review-handled-notice')).toHaveCount(0);
-    await page.locator('[data-finding-id="finding-2"]').getByRole('button', { name: '見送る' }).click();
-    await expect(page.locator('.review-handled-notice')).toHaveText('この節の指摘は、すべて処理しました。');
+    await page.locator('[data-finding-id="finding-2"]').getByRole('button', { name: '使わない' }).click();
+    await expect(page.locator('.review-handled-notice')).toHaveText('この節の提案は、すべて確認しました。');
     await expect(page.locator('.review-handled-notice')).toHaveCount(0, { timeout: 5000 });
     // Reloading a section that was already handled does not announce it again.
     await page.reload();
@@ -527,8 +527,8 @@ test('E14 直してから採る: the box is a flat 1px field with 2px corners an
       if (width === 1440) await expect(async () => { await page.locator('.ProseMirror > h1').hover(); await page.locator('.section-review-trigger').click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
       else await expect(async () => { if (!await card.isVisible()) await page.locator('.review-anchor-badge').first().click({ timeout: 2000 }); await expect(card).toBeVisible({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
       await expect(card).toBeVisible();
-      await card.getByRole('button', { name: '直してから採る' }).click();
-      const box = card.getByRole('textbox', { name: '採る文（直せます）' });
+      await card.getByRole('button', { name: '編集してから採用' }).click();
+      const box = card.getByRole('textbox', { name: '採用する文（編集できます）' });
       await box.fill('終電の時刻は、車庫に戻る時刻から逆算して決まる。止まる電車のことだ。');
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme });

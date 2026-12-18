@@ -247,7 +247,7 @@ async function folderMaterial(root: string, slug: string, author: string): Promi
     try {
       override = overrideSchema.parse(JSON.parse(overrideFile.text));
     } catch (e) {
-      warnings.push(`status.override.json を読めなかった（無視）: ${summarizeError(e)}`);
+      warnings.push(`status.override.json を読み込めませんでした。手動の設定は反映されていません: ${summarizeError(e)}`);
     }
   }
   const article = await readArticleYaml(path.join(dir, 'article.yaml'));
@@ -290,7 +290,7 @@ async function manualMaterial(entry: IndexEntry): Promise<Material> {
   for (const name of entry.files) {
     const file = path.join(entry.dirAbs, name);
     if (await exists(file)) files.push(file);
-    else warnings.push(`drafts.index.yaml に登録されたファイルが見つからない: ${name}`);
+    else warnings.push(`drafts.index.yaml に登録されたファイルが見つかりません: ${name}`);
   }
   const { record, problems } = resolveRecord({ repo: entry.repo, branch: entry.branch, pr: entry.pr });
   warnings.push(...problems);
@@ -343,11 +343,11 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
   if (indexFile && (options.indexFile !== undefined || (await exists(indexFile)))) {
     try {
       for (const entry of await loadDraftsIndex(indexFile)) {
-        if (slugs.includes(entry.slug)) scanWarnings.push(`${path.basename(indexFile)} の ${entry.slug} は同名のフォルダがあるため無視した`);
+        if (slugs.includes(entry.slug)) scanWarnings.push(`${entry.slug} は同名のフォルダがあるため、${path.basename(indexFile)} の登録を使いませんでした`);
         else materials.push(await manualMaterial(entry));
       }
     } catch (e) {
-      scanWarnings.push(`${path.basename(indexFile)} を読めなかった（手で登録した記事は出ない）: ${summarizeError(e)}`);
+      scanWarnings.push(`${path.basename(indexFile)} を読み込めませんでした。手動で登録した原稿は表示されません: ${summarizeError(e)}`);
     }
   }
 
@@ -356,7 +356,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
     try {
       notes = await loadTaskNotes(taskNotesDir);
     } catch (e) {
-      scanWarnings.push(`TaskNotes を読めなかった（期限は出ない）: ${summarizeError(e)}`);
+      scanWarnings.push(`TaskNotes を読み込めませんでした。期限は表示されません: ${summarizeError(e)}`);
     }
   }
 
@@ -381,9 +381,9 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
     } catch (e) {
       githubError = String((e as Error).message).slice(0, 140);
       githubPending = (e as { code?: unknown }).code === 'github-pending';
-      if (!githubPending) scanWarnings.push(`GitHub から PR の情報を取れなかった（PR は状態不明として出す）: ${githubError}`);
+      if (!githubPending) scanWarnings.push(`GitHub から PR を取得できませんでした: ${githubError}`);
     }
-  } else if (!github) githubError = 'GitHub を使わない設定';
+  } else if (!github) githubError = 'GitHub との連携はオフです';
   const githubStatus: ScanResult['github'] = !github ? 'off' : githubPending ? 'pending' : githubError ? 'failed' : 'ok';
 
   const drafts: Draft[] = [];
@@ -393,7 +393,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
     const prs: PrInfo[] = [];
     for (const { ref, via } of refs[i]) {
       const hit = (found[ref.repo] ?? []).find((p) => p.number === ref.number);
-      prs.push(hit ? { ...hit, via } : { ...unknownPr(ref, githubError ?? 'GitHub に見つからない'), via });
+      prs.push(hit ? { ...hit, via } : { ...unknownPr(ref, githubError ?? 'GitHub に PR が見つかりません'), via });
     }
     if (!githubPending) for (const p of prs) if (p.state === 'unknown' && p.error) warnings.push(`PR #${p.number}: ${p.error}`);
     // The recorded branch is matched exactly; without any record the folder name is looked for in branch names (a guess).
@@ -402,7 +402,7 @@ export async function scanDrafts(rootInput: string, options: ScanOptions = {}): 
       for (const hit of matchPrsByBranch(m.slug, found[repo] ?? [], m.record.branch)) if (!prs.some((p) => p.url === hit.url)) prs.push(hit);
     }
     const guessed = prs.filter((p) => p.via !== 'record');
-    if (guessed.length > 0 && !hasRecord(m.record)) warnings.push(`PR ${guessed.map((p) => `#${p.number}`).join('・')} は記録（article.yaml）がなく、${guessed.some((p) => p.via === 'branch') ? '報告の記載かブランチ名' : '報告の記載'}から推測した`);
+    if (guessed.length > 0 && !hasRecord(m.record)) warnings.push(`PR ${guessed.map((p) => `#${p.number}`).join('・')} は、報告の記載かブランチ名から推測しました。完了の判定には使いません`);
 
     const hasRepo = m.record.repo != null;
     const defaultSelection: 'any' | 'all' = !hasRepo && prs.length === 0 ? 'any' : 'all';

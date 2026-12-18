@@ -84,7 +84,7 @@ test('baseline: undo right after accepting brings the proposal back', async ({ p
   try {
     await start(page, app.origin);
     await inject(page);
-    await page.getByRole('button', { name: '採る', exact: true }).click();
+    await page.getByRole('button', { name: '採用', exact: true }).click();
     await expect(page.locator('.ProseMirror p').first()).toHaveText(PROPOSAL);
     await page.locator('.ProseMirror p').nth(1).click();
     await page.keyboard.press('ControlOrMeta+z');
@@ -106,7 +106,7 @@ test('E1 a click on character k puts the caret at from + k; typing there keeps t
     expect(await first(page)).toMatchObject({ status: 'adopted', current: 'UseX this wording.', touched: true });
     await expect(struckWidget(page)).toHaveText(QUOTE);
     await expect(paragraphText(page)).toHaveText(QUOTE + 'UseX this wording.');
-    await expect(page.locator('.suggestion-item.adopted .suggestion-state')).toHaveText('直しています');
+    await expect(page.locator('.suggestion-item.adopted .suggestion-state')).toHaveText('編集中');
     await expect(page.locator('.suggestion-item.adopted ins')).toHaveText('UseX this wording.');
     await expect.poll(() => app.file('nat-final.md')).toBe(withText('UseX this wording.'));
     await expect.poll(async () => JSON.parse((await app.file('suggestions.json')) ?? '[]').map((item: { status: string; current?: string }) => [item.status, item.current])).toEqual([['adopted', 'UseX this wording.']]);
@@ -174,7 +174,7 @@ test('E3 edit, accept, undo, redo: each is one step and the files follow', async
     await page.keyboard.type(' Mine');
     const edited = `${PROPOSAL} Mine`;
     await expect.poll(() => app.file('nat-final.md')).toBe(withText(edited));
-    await page.getByRole('button', { name: '採る', exact: true }).click();
+    await page.getByRole('button', { name: '採用', exact: true }).click();
     await expect(page.locator('.suggestion-item')).toHaveCount(0);
     await expect(struckWidget(page)).toHaveCount(0);
     await expect.poll(() => app.file('suggestions.json')).toBe('[]\n');
@@ -215,7 +215,7 @@ test('E4 edit then reject writes the original bytes back; undo brings the edited
     await openAt(page, 0);
     await page.keyboard.type('Please ');
     await expect.poll(() => app.file('nat-final.md')).toBe(withText(`Please ${PROPOSAL}`));
-    await page.getByRole('button', { name: '捨てる' }).click();
+    await page.getByRole('button', { name: '使わない' }).click();
     await expect(page.locator('.suggestion-item')).toHaveCount(0);
     await expect(paragraphText(page)).toHaveText(QUOTE);
     await expect.poll(() => app.file('nat-final.md')).toBe(ORIGINAL);
@@ -372,7 +372,7 @@ test('G4 a decision right after typing in the opened words is its own undo step'
     await inject(page);
     await openAt(page, PROPOSAL.length);
     await page.keyboard.type('!');
-    await page.getByRole('button', { name: '捨てる' }).click();
+    await page.getByRole('button', { name: '使わない' }).click();
     await expect(paragraphText(page)).toHaveText(QUOTE);
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(async () => await first(page)).toMatchObject({ status: 'adopted', current: `${PROPOSAL}!` });
@@ -390,7 +390,7 @@ test('E6 typing in the struck original says the proposal no longer applies, and 
     await expect.poll(async () => (await first(page)).status).toBe('invalid');
     await expect(page.locator('.suggestion-item.invalid strong')).toHaveText('元の文が変わったので、この提案は使えません');
     await expect(pendingWidget(page)).toHaveCount(0);
-    await expect(page.locator('.suggestion-item.invalid').getByRole('button', { name: '採る', exact: true })).toBeDisabled();
+    await expect(page.locator('.suggestion-item.invalid').getByRole('button', { name: '採用', exact: true })).toBeDisabled();
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(async () => (await first(page)).status).toBe('pending');
     await expect(pendingWidget(page)).toHaveText(PROPOSAL);
@@ -441,20 +441,20 @@ test('E8 E12 the finish diff and a kept golden example carry the words the write
     await inject(page);
     await openAt(page, PROPOSAL.length);
     await page.keyboard.type(' Mine');
-    await page.getByRole('button', { name: '採る', exact: true }).click();
+    await page.getByRole('button', { name: '採用', exact: true }).click();
     await inject(page, 'Keep this paragraph.', 'Keep this one.');
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved');
-    await page.getByRole('button', { name: '直し終えた' }).click();
-    await page.getByRole('button', { name: '確定して直し終える' }).click();
-    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+    await page.getByRole('button', { name: '編集を完了' }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+    await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
     // A finished article shows no yellow words to open; the proposal left in it stays undecided.
     await expect(pendingWidget(page)).toHaveCount(0);
     expect((await proposals(page)).items.map(item => item.status)).toEqual(['pending']);
     const row = page.getByTestId('diff-passage').filter({ hasText: 'Mine' });
     await expect(row).toHaveCount(1);
-    await row.getByTestId('example-save').getByRole('button', { name: '事例として残す' }).click();
-    await row.getByTestId('example-save').getByRole('button', { name: '残す', exact: true }).click();
-    await expect(row.getByTestId('example-save').getByRole('status')).toHaveText(/事例に残しました/);
+    await row.getByTestId('example-save').getByRole('button', { name: '修正例に追加' }).click();
+    await row.getByTestId('example-save').getByRole('button', { name: '追加', exact: true }).click();
+    await expect(row.getByTestId('example-save').getByRole('status')).toHaveText(/修正例に追加しました/);
     const files = (await readdir(examplesDirFor(ledgerDir))).filter(name => name.endsWith('.md'));
     expect(files).toHaveLength(1);
     const kept = await readFile(path.join(examplesDirFor(ledgerDir), files[0]), 'utf8');
@@ -484,7 +484,7 @@ test('E11 a double-click selects a word of the opened proposal, and a drag selec
     expect((await proposals(page)).items).toHaveLength(1);
     await expect(paragraphText(page)).toHaveText(QUOTE + 'Use this phrasing.');
     // Left, the original is back; a new proposal on it is a fresh one for the drag below.
-    await page.getByRole('button', { name: '捨てる' }).click();
+    await page.getByRole('button', { name: '使わない' }).click();
     await expect(paragraphText(page)).toHaveText(QUOTE);
     await inject(page);
     await expect.poll(async () => (await first(page))?.status).toBe('pending');
@@ -518,7 +518,7 @@ test('E12 read-only text never opens a proposal, and neither does a finished one
     await page.mouse.click(point.x, point.y);
     await page.waitForTimeout(300);
     expect((await first(page)).status).toBe('pending');
-    await expect(page.locator('.suggestion-item').getByRole('button', { name: '採る', exact: true })).toBeDisabled();
+    await expect(page.locator('.suggestion-item').getByRole('button', { name: '採用', exact: true })).toBeDisabled();
     await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'clean');
   } finally { await readonly.close(); }
 });
@@ -563,7 +563,7 @@ test('E12 E13 while ⌘K waits a proposal does not open; an answer that arrives 
     // Wait for ProseMirror's selectionchange observer to sync the DOM selection onto paragraph 2 before ⌘K.
     await expect.poll(async () => { const state = await proposals(page); return state.selection.from !== state.selection.to && state.selection.from > (state.items[0]?.to ?? 0); }).toBe(true);
     await page.keyboard.press('ControlOrMeta+k');
-    await page.getByRole('textbox', { name: '依頼' }).fill('補って');
+    await page.getByRole('textbox', { name: '書き直しの指示' }).fill('補って');
     await page.getByRole('button', { name: '送る' }).click();
   };
   try {
@@ -578,7 +578,7 @@ test('E12 E13 while ⌘K waits a proposal does not open; an answer that arrives 
     expect((await first(page)).status).toBe('pending');
     agent.releaseAnswers();
     await expect.poll(async () => (await proposals(page)).items.length, { timeout: 10_000 }).toBe(2);
-    await page.locator('.suggestion-item').nth(1).getByRole('button', { name: '捨てる' }).click();
+    await page.locator('.suggestion-item').nth(1).getByRole('button', { name: '使わない' }).click();
     await expect(page.locator('.suggestion-item')).toHaveCount(1);
 
     // An opened proposal with the writer's words in it stays open while they ask about another paragraph.
@@ -644,7 +644,7 @@ test('E12 E13 a section review applied while a proposal is open puts the marks b
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     await page.route('**/api/reviews/*/apply?*', async route => { await gate; await route.continue(); });
-    await page.locator('.review-card[data-finding-id="f1"]').getByRole('button', { name: '採る', exact: true }).click();
+    await page.locator('.review-card[data-finding-id="f1"]').getByRole('button', { name: '採用', exact: true }).click();
     // While the review applies, the other proposal cannot be opened.
     const yellow = page.locator('.suggestion-inserted[data-proposal-widget]');
     await expect(yellow).toHaveText('Keep this one.');
@@ -714,7 +714,7 @@ test('E18 accept, undo, a look at the proposal, a move away and redo: the redo o
     await start(page, app.origin);
     for (const key of ['ControlOrMeta+Shift+z', 'ControlOrMeta+y']) {
       await inject(page);
-      await page.getByRole('button', { name: '採る', exact: true }).click();
+      await page.getByRole('button', { name: '採用', exact: true }).click();
       await expect(paragraphText(page)).toHaveText(PROPOSAL);
       await page.locator('.ProseMirror p').nth(1).click();
       await page.keyboard.press('ControlOrMeta+z');
@@ -733,7 +733,7 @@ test('E18 accept, undo, a look at the proposal, a move away and redo: the redo o
       await page.keyboard.press('ControlOrMeta+z');
       await expect.poll(async () => (await first(page)).status).toBe('pending');
       // Back to a clean start for the next key.
-      await page.getByRole('button', { name: '捨てる', exact: true }).first().click();
+      await page.getByRole('button', { name: '使わない', exact: true }).first().click();
       await expect.poll(async () => (await proposals(page)).items.length).toBe(0);
       await expect(paragraphText(page)).toHaveText(QUOTE);
     }
@@ -776,7 +776,7 @@ test('E14 pending, opened and no-longer-applicable proposals at 1440 and 390, li
         }
       }
     }
-    await expect(page.locator('.suggestion-item.adopted .suggestion-state')).toHaveText('直しています');
+    await expect(page.locator('.suggestion-item.adopted .suggestion-state')).toHaveText('編集中');
     await expect(page.locator('.suggestion-item.invalid strong')).toHaveText('元の文が変わったので、この提案は使えません');
     await expect(page.locator('.suggestion-item.pending')).toHaveCount(1);
   } finally { await app.close(); }
@@ -804,7 +804,7 @@ test('E15 WebKit: a tap or a click opens the proposal and typing edits it in pla
       await page.keyboard.type('X');
       expect(await first(page)).toMatchObject({ status: 'adopted', current: 'UseX this wording.' });
       await expect(struckWidget(page)).toHaveText(QUOTE);
-      await page.getByRole('button', { name: '捨てる' }).click();
+      await page.getByRole('button', { name: '使わない' }).click();
       await expect(paragraphText(page)).toHaveText(QUOTE);
       await context.close();
     }

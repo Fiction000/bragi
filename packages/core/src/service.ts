@@ -119,8 +119,8 @@ export async function getContextWithMedium(o: ServiceOptions, slug: string): Pro
   const { decisions, problems } = await loadLedger(ledgerDir);
   const { examples, warnings } = await loadExamples(examplesDirFor(ledgerDir));
   let text = renderContext(decisions, { draft: draft.slug, medium: draft.medium }, examples);
-  if (problems.length > 0) text = `${text}\n> 読めなかった台帳ファイル ${problems.length}件\n${problems.map((p) => `> - ${p.file}：${p.message}\n`).join('')}`;
-  if (warnings.length > 0) text = `${text}\n> 読めなかった事例ファイル ${warnings.length}件\n${warnings.map((p) => `> - ${p.file}：${p.message}\n`).join('')}`;
+  if (problems.length > 0) text = `${text}\n> 読み込めなかったルールのファイル ${problems.length}件\n${problems.map((p) => `> - ${p.file}：${p.message}\n`).join('')}`;
+  if (warnings.length > 0) text = `${text}\n> 読み込めなかった修正例のファイル ${warnings.length}件\n${warnings.map((p) => `> - ${p.file}：${p.message}\n`).join('')}`;
   return { medium: draft.medium, text };
 }
 
@@ -129,7 +129,7 @@ async function reportsAndLedger(o: ServiceOptions) {
   const { reports: files, unowned, warnings: w1 } = await listReportFiles(o.draftsRoot ?? defaultDraftsRoot(), o.draftsIndex);
   const { parsed, warnings: w2 } = await readReports(files);
   const { decisions, problems } = await loadLedger(o.ledgerDir ?? defaultLedgerDir());
-  return { parsed, decisions, warnings: [...w1, ...w2, ...problems.map((p) => `台帳 ${p.file}：${p.message}`)], unowned };
+  return { parsed, decisions, warnings: [...w1, ...w2, ...problems.map((p) => `スタイルルール ${p.file}：${p.message}`)], unowned };
 }
 
 /** The questions of one article's copy-review reports as candidate decisions. Nothing is written to the ledger. */

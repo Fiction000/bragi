@@ -187,21 +187,21 @@ test('context: with no examples the Markdown is exactly as before; with examples
     const md = await getContext(o, 'deciding-sample');
     assert.ok(md.startsWith(without.trimEnd()), 'the decisions part is unchanged');
     const section = md.slice(without.trimEnd().length);
-    assert.match(section, /\n## 具体的な修正事例集（Golden Examples: Before → After）\n/);
-    assert.match(section, /実例 3件（この記事 1・媒体 1・全体 1）/);
-    assert.ok(section.indexOf('（この記事）') < section.indexOf('（媒体：解説記事）') && section.indexOf('（媒体：解説記事）') < section.indexOf('（全体）'));
+    assert.match(section, /\n## 具体的な修正例（Golden Examples: Before → After）\n/);
+    assert.match(section, /実例 3件（この原稿 1・掲載先 1・全体 1）/);
+    assert.ok(section.indexOf('（この原稿）') < section.indexOf('（掲載先：解説記事）') && section.indexOf('（掲載先：解説記事）') < section.indexOf('（全体）'));
     assert.match(section, /Before:\n> 前置きを削る。\n\nAfter:\n> （削除）/);
     assert.match(section, /Before:\n> （なし・書き足し）\n\nAfter:\n> 書き足した一文。/);
     assert.match(section, /記事: 終電の設計/);
-    assert.match(section, /関連する判断: D-2026-12-07-rule\n\nWhy: 要らない前置き。/);
+    assert.match(section, /関連するルール: D-2026-12-07-rule\n\nWhy: 要らない前置き。/);
     assert.doesNotMatch(section, /別記事/);
 
     // No decisions at all, examples still reach the agent.
-    assert.match(renderContext([], { draft: 'deciding-sample', medium: null }, (await loadExamples(E)).examples), /判断はありません。\n\n## 具体的な修正事例集/);
+    assert.match(renderContext([], { draft: 'deciding-sample', medium: null }, (await loadExamples(E)).examples), /ルールはありません。\n\n## 具体的な修正例/);
 
     // A bad file is named, the rest still read.
     await writeFile(path.join(E, 'E-2026-12-07-bad.md'), 'nope');
-    assert.match(await getContext(o, 'deciding-sample'), /> 読めなかった事例ファイル 1件\n> - E-2026-12-07-bad\.md：frontmatter/);
+    assert.match(await getContext(o, 'deciding-sample'), /> 読み込めなかった修正例のファイル 1件\n> - E-2026-12-07-bad\.md：frontmatter/);
     await rm(path.join(E, 'E-2026-12-07-bad.md'));
 
     for (let i = 0; i < MAX_CONTEXT_EXAMPLES + 3; i++) {
@@ -210,7 +210,7 @@ test('context: with no examples the Markdown is exactly as before; with examples
     const many = await getContext(o, 'deciding-sample');
     assert.equal(many.match(/^### E-/gm)!.length, MAX_CONTEXT_EXAMPLES);
     assert.match(many, /新しい順に 12件まで/);
-    assert.ok(many.includes('（この記事）'), 'the cap keeps the draft examples');
+    assert.ok(many.includes('（この原稿）'), 'the cap keeps the draft examples');
     const long = 'あ'.repeat(2000);
     await createExample(E, add({ scope: 'draft', draft: 'deciding-sample', before: long, after: 'い' }));
     assert.ok(!(await getContext(o, 'deciding-sample')).includes(long), 'a long text is cut for the prompt');
@@ -268,7 +268,7 @@ test('renderContext: caps global fallback examples at MAX_GLOBAL_FALLBACK_EXAMPL
     const zennMd = renderContext([], { draft: 'zenn-post', medium: 'Zenn' }, examples);
     const zennIds = [...zennMd.matchAll(/^### (E-[^\s（]+)/gm)].map((m) => m[1]);
     assert.deepEqual(zennIds, ['E-2026-12-12-g-12', 'E-2026-12-11-g-11', 'E-2026-12-10-g-10']);
-    assert.match(zennMd, /実例 3件（この記事 0・媒体 0・全体 12、全体は新しい順に 3件まで）/);
+    assert.match(zennMd, /実例 3件（この原稿 0・掲載先 0・全体 12、全体は新しい順に 3件まで）/);
 
     // 10 medium examples (Kotori): all 10 medium + min(3, 12 - 10) = 2 newest global = 12 total.
     const kotoriMd = renderContext([], { draft: 'kotori-post', medium: 'Kotori' }, examples);
@@ -276,7 +276,7 @@ test('renderContext: caps global fallback examples at MAX_GLOBAL_FALLBACK_EXAMPL
     assert.equal(kotoriIds.length, MAX_CONTEXT_EXAMPLES);
     assert.equal(kotoriIds.filter((id) => id.includes('-k-')).length, 10);
     assert.deepEqual(kotoriIds.slice(10), ['E-2026-12-12-g-12', 'E-2026-12-11-g-11']);
-    assert.match(kotoriMd, /実例 12件（この記事 0・媒体 10・全体 12、新しい順に 12件まで）/);
+    assert.match(kotoriMd, /実例 12件（この原稿 0・掲載先 10・全体 12、新しい順に 12件まで）/);
 
     // 12 medium examples (文芸誌): all 12 medium + 0 global = 12 total.
     const journalMd = renderContext([], { draft: 'journal-post', medium: '文芸誌' }, examples);
@@ -284,7 +284,7 @@ test('renderContext: caps global fallback examples at MAX_GLOBAL_FALLBACK_EXAMPL
     assert.equal(journalIds.length, MAX_CONTEXT_EXAMPLES);
     assert.equal(journalIds.filter((id) => id.includes('-p-')).length, 12);
     assert.equal(journalIds.filter((id) => id.includes('-g-')).length, 0);
-    assert.match(journalMd, /実例 12件（この記事 0・媒体 12・全体 12、新しい順に 12件まで）/);
+    assert.match(journalMd, /実例 12件（この原稿 0・掲載先 12・全体 12、新しい順に 12件まで）/);
 
     // 9 medium examples + 12 global: 9 medium + 3 global = 12 total (both caps hit).
     const nineKotori = examples.filter((e) => e.meta.id !== 'E-2026-11-01-k-01');
@@ -293,11 +293,11 @@ test('renderContext: caps global fallback examples at MAX_GLOBAL_FALLBACK_EXAMPL
     assert.equal(nineIds.length, MAX_CONTEXT_EXAMPLES);
     assert.equal(nineIds.filter((id) => id.includes('-k-')).length, 9);
     assert.deepEqual(nineIds.slice(9), ['E-2026-12-12-g-12', 'E-2026-12-11-g-11', 'E-2026-12-10-g-10']);
-    assert.match(nineMd, /実例 12件（この記事 0・媒体 9・全体 12、新しい順に 12件まで・全体は 3件まで）/);
+    assert.match(nineMd, /実例 12件（この原稿 0・掲載先 9・全体 12、新しい順に 12件まで・全体は 3件まで）/);
 
     // <= 3 global examples with 0 medium: all included, no cap note.
     const twoGlobal = examples.filter((e) => e.meta.id === 'E-2026-12-12-g-12' || e.meta.id === 'E-2026-12-11-g-11');
     const smallMd = renderContext([], { draft: 'zenn-post', medium: 'Zenn' }, twoGlobal);
-    assert.match(smallMd, /実例 2件（この記事 0・媒体 0・全体 2）。/);
+    assert.match(smallMd, /実例 2件（この原稿 0・掲載先 0・全体 2）。/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

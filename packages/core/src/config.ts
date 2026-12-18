@@ -26,15 +26,15 @@ const DEFAULT_RELATIVE = { drafts: 'drafts', ledger: 'ledger', proposals: 'propo
 const STAGE_KEYS = ['writing', 'awaiting-decision', 'awaiting-confirm', 'confirmed', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'] as const;
 
 export const DEFAULT_STAGE_LABELS: Record<(typeof STAGE_KEYS)[number], string> = {
-  writing: '執筆中',
-  'awaiting-decision': '{author}判断待ち',
-  'awaiting-confirm': '{author}確定待ち',
-  confirmed: '確定済み',
-  'awaiting-pr': 'PR待ち',
-  'pr-unknown': 'PR不明',
-  'gate-ci': 'ゲート/CI',
-  'merge-ready': 'マージ待ち',
-  published: '公開済み',
+  writing: '下書き',
+  'awaiting-decision': '回答が必要',
+  'awaiting-confirm': '確認が必要',
+  confirmed: '完了',
+  'awaiting-pr': '完了',
+  'pr-unknown': '完了',
+  'gate-ci': '完了・PR オープン',
+  'merge-ready': '完了・マージ可',
+  published: '完了',
 };
 
 // Which of a folder's .md files are the writer's articles. `folders` are relative to the vault ('' is the vault itself);

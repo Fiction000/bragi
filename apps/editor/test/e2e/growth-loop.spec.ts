@@ -63,7 +63,7 @@ async function startApp(options: { hold?: boolean } = {}) {
 const evidence = async () => { const dir = process.env.BRAGI_EVIDENCE_DIR ?? path.resolve('test-results'); await mkdir(dir, { recursive: true }); return dir; };
 const startReview = async (page: Page) => {
   await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true');
-  await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.getByRole('button', { name: '「最後の一本は、逆算で決まる」の節を見てもらう' }).click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
+  await expect(async () => { await page.locator('.ProseMirror > h2').first().hover(); await page.getByRole('button', { name: '「最後の一本は、逆算で決まる」の節をレビュー' }).click({ timeout: 2000 }); }).toPass({ timeout: 15_000 });
 };
 const row = (page: Page, id: string) => page.locator(`[data-testid="judgments-rail"] li[data-decision-id="${id}"]`);
 const overflow = (page: Page) => page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, viewport: innerWidth }));
@@ -77,7 +77,7 @@ test('1440: the margin lists the decisions in force, says they were handed to th
     await page.getByTestId('inspector-toggle').click();
     const rail = page.getByTestId('judgments-rail');
     await expect(rail).toBeVisible();
-    await expect(rail.getByRole('heading')).toHaveText('いま効いている判断3');
+    await expect(rail.getByRole('heading')).toHaveText('適用中のルール3');
     await expect(rail.locator('li')).toHaveCount(3);
     await expect(rail).not.toContainText('コラムだけの判断');
     // At rest each rule is only its statement: no 「この記事ではまだ」 repeated down the margin (Wave 2, F25).
@@ -89,19 +89,19 @@ test('1440: the margin lists the decisions in force, says they were handed to th
 
     await startReview(page);
     await expect(page.getByTestId('review-waiting')).toBeVisible();
-    for (const id of [GLOBAL, MEDIUM, DRAFT]) await expect(row(page, id)).toContainText('この節に渡しました');
+    for (const id of [GLOBAL, MEDIUM, DRAFT]) await expect(row(page, id)).toContainText('この節のレビューに渡しました');
 
     app.release();
     await expect(page.locator('.review-card[data-finding-id="f1"]')).toBeVisible();
-    await expect(row(page, MEDIUM)).toContainText('この節の ① に効いた');
-    await expect(row(page, DRAFT)).toContainText('この節の ② に効いた');
-    await expect(row(page, GLOBAL)).toContainText('この記事ではまだ');
+    await expect(row(page, MEDIUM)).toContainText('この節の提案 ① で使用');
+    await expect(row(page, DRAFT)).toContainText('この節の提案 ② で使用');
+    await expect(row(page, GLOBAL)).toContainText('この原稿では未使用');
     await expect(row(page, MEDIUM).locator('.judgments-status')).toHaveCSS('color', 'rgb(122, 90, 36)');
     await page.screenshot({ path: path.join(await evidence(), 'b1a-active-judgments-1440.png') });
     // Setting the first proposal aside takes ① back out of the margin.
-    await page.locator('.review-card[data-finding-id="f1"]').getByRole('button', { name: '見送る' }).click();
-    await expect(row(page, MEDIUM)).toContainText('この記事ではまだ');
-    await expect(row(page, DRAFT)).toContainText('この節の ② に効いた');
+    await page.locator('.review-card[data-finding-id="f1"]').getByRole('button', { name: '使わない' }).click();
+    await expect(row(page, MEDIUM)).toContainText('この原稿では未使用');
+    await expect(row(page, DRAFT)).toContainText('この節の提案 ② で使用');
     expect(await overflow(page)).toEqual({ scroll: 1440, viewport: 1440 });
     // The trigger stays above its heading instead of landing on the column.
     const trigger = page.locator('.section-review-trigger[data-section-trigger="start"]');
@@ -118,8 +118,8 @@ test('1440: the margin lists the decisions in force, says they were handed to th
     expect(railNow.x).toBeGreaterThanOrEqual(shellNow.x + shellNow.width - 1);
 
     await row(page, GLOBAL).scrollIntoViewIfNeeded();
-    await rail.getByRole('link', { name: '台帳で見る' }).click();
-    await expect(page.getByRole('heading', { name: '判断台帳', level: 1 })).toBeVisible();
+    await rail.getByRole('link', { name: 'スタイルルールを開く' }).click();
+    await expect(page.getByRole('heading', { name: 'スタイルルール', level: 1 })).toBeVisible();
     expect(new URL(page.url()).hash).toBe('#/ledger');
   } finally { await app.close(); }
 });
@@ -145,8 +145,8 @@ for (const width of [820, 390]) {
       await page.keyboard.press('Escape');
       await expect(drawer).toHaveCount(0);
       await toggle.click();
-      await drawer.getByRole('link', { name: '台帳で見る' }).click();
-      await expect(page.getByRole('heading', { name: '判断台帳', level: 1 })).toBeVisible();
+      await drawer.getByRole('link', { name: 'スタイルルールを開く' }).click();
+      await expect(page.getByRole('heading', { name: 'スタイルルール', level: 1 })).toBeVisible();
     } finally { await app.close(); }
   });
 }
@@ -158,19 +158,19 @@ test('a rejected proposal with the writer\'s reason, and a taken one, reach the 
     await startReview(page);
     const first = page.locator('.review-card[data-finding-id="f1"]');
     await expect(first).toBeVisible();
-    await first.getByRole('textbox', { name: /見送るときの理由/ }).fill('「らしい」は筆者の距離感。残したい。');
-    await first.getByRole('button', { name: '見送る' }).click();
-    await page.locator('.review-card[data-finding-id="f2"]').getByRole('button', { name: '採る', exact: true }).click();
+    await first.getByRole('textbox', { name: /使わない理由/ }).fill('「らしい」は筆者の距離感。残したい。');
+    await first.getByRole('button', { name: '使わない' }).click();
+    await page.locator('.review-card[data-finding-id="f2"]').getByRole('button', { name: '採用', exact: true }).click();
     await expect(page.locator('.review-pill.is-done')).toHaveCount(2);
-    await page.getByRole('button', { name: '直し終えた' }).first().click();
-    await page.getByRole('button', { name: '確定して直し終える' }).click();
-    await expect(page.getByRole('heading', { name: /この直しから見えた判断|判断/ }).first()).toBeVisible();
+    await page.getByRole('button', { name: '編集を完了' }).first().click();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+    await expect(page.getByRole('heading', { name: /この直しから見つかったルール案/ }).first()).toBeVisible();
     await expect.poll(() => app.prompts.length).toBe(1);
     const prompt = app.prompts[0];
     expect(prompt).toMatch(/却下した提案（本文には入っていない。書き手が望んだ案ではない）\n {2}元の文: 決めるわけではないらしい。\n {2}却下された提案: 決めるわけではない。/);
     expect(prompt).toContain('書き手が見送った理由: 「らしい」は筆者の距離感。残したい。');
     expect(prompt).toMatch(/採った提案（本文に反映済み）\n {2}元の文: 何時に止まらなければならないかだ。\n {2}提案: 何時に止まるかだ。/);
-    await expect(page.getByTestId('judgments-review-summary')).toHaveText('節レビューの提案 1 件を採り、1 件を見送りました。見送った理由 1 件も判断の材料にしています。');
+    await expect(page.getByTestId('judgments-review-summary')).toHaveText('レビューの提案を 1 件採用し、1 件は使いませんでした。使わなかった理由 1 件も参考にしています。');
   } finally { await app.close(); }
 });
 
@@ -181,9 +181,9 @@ test('the ledger names each decision by its article title: the list\'s title, th
     const source = (id: string) => page.locator(`tr[data-id="${id}"] .ledger-source`);
     await expect(source(GLOBAL)).toHaveText('「合成データ：直し中の記事」から');
     await expect(source(MEDIUM)).toHaveText('「消えたエッセイ」から');
-    await expect(source(DRAFT)).toHaveText('元の記事は見つかりません');
+    await expect(source(DRAFT)).toHaveText('元の原稿は見つかりません');
     await expect(page.locator(`tr[data-id="${DRAFT}"] .cell-scope .scope-chip`)).toHaveText('合成データ：直し中の記事');
-    await expect(page.locator(`tr[data-id="${DRAFT}"] .cell-scope .scope-chip`)).toHaveAttribute('title', '記事：合成データ：直し中の記事');
+    await expect(page.locator(`tr[data-id="${DRAFT}"] .cell-scope .scope-chip`)).toHaveAttribute('title', 'この原稿：合成データ：直し中の記事');
     // Read the table once every cell has its title: before that the scope cell may still show the slug.
     const text = await page.locator('.decision-table').innerText();
     expect(text).not.toMatch(/drafts\/|editor-run|\.md|#E0|title:|editing-sample/);

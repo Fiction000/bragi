@@ -55,11 +55,11 @@ test('20 the home screen is a read-only queue: the author first, each queue its 
   await expect(rows).toHaveCount(9);
   // Row badges & metadata.
   const meta = (slug: string) => stageRow(page, slug).locator('.q-meta');
-  await expect(meta('deciding-sample')).toContainText('著者判断待ち');
-  await expect(meta('deciding-sample')).toContainText('未決 3');
+  await expect(meta('deciding-sample')).toContainText('回答が必要');
+  await expect(meta('deciding-sample')).toContainText('要回答 3');
   await expect(meta('deciding-sample')).toContainText('期限 2026-12-05');
-  await expect(meta('editing-sample')).toContainText('著者確定待ち');
-  await expect(meta('placeholder-sample')).toContainText('未決 1');
+  await expect(meta('editing-sample')).toContainText('確認が必要');
+  await expect(meta('placeholder-sample')).toContainText('要回答 1');
   // Guessed PRs (from report text without article.yaml) are not shown as row badges.
   await expect(stageRow(page, 'pr-sample').getByRole('link', { name: /PR #7/ })).toHaveCount(0);
   // Needs-attention drafts come first.
@@ -102,7 +102,7 @@ test('20b empty states: nothing in drafts, all done, and no drafts at all', asyn
   });
   await page.reload();
   await expect(page.getByRole('main').locator('[data-section="draft"]')).toContainText('いまはありません');
-  await expect(page.getByText(/に記事のフォルダがありません。/)).toHaveCount(0);
+  await expect(page.getByText(/に原稿のフォルダがありません。/)).toHaveCount(0);
   await page.goto(`${origin}/#/done`);
   await expect(page.getByRole('main').locator('.q-row[data-slug]')).toHaveCount(1);
 
@@ -115,7 +115,7 @@ test('20b empty states: nothing in drafts, all done, and no drafts at all', asyn
   });
   await page.goto(origin);
   await page.reload();
-  await expect(page.getByText(/に記事のフォルダがありません。/)).toBeVisible();
+  await expect(page.getByText(/に原稿のフォルダがありません。/)).toBeVisible();
   await expect(page.locator('.dash-empty-hints')).toContainText('bragi submit <file.md>');
   await expect(page.locator('.dash-empty-hints')).toContainText('bragi connect');
   await expect(page.locator('.dash-empty-hints')).toContainText('--desktop');
@@ -140,9 +140,9 @@ test('21 開く opens the run in the existing editor under /r/<key>/, and 一覧
   await page.screenshot({ path: path.join(EVIDENCE, 'editor-390-after.png'), fullPage: false });
   await page.getByRole('button', { name: '編集メニュー' }).click();
   await expect(page.getByRole('menuitem', { name: '検索・置換' })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'この節を見てもらう' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'この節をレビュー' })).toBeVisible();
   // F12: the irreversible finish lives only in the masthead, never next to everyday menu items.
-  await expect(page.locator('.mobile-editor-menu').getByText('直し終えた')).toHaveCount(0);
+  await expect(page.locator('.mobile-editor-menu').getByText('編集を完了')).toHaveCount(0);
   await page.getByRole('menuitem', { name: '検索・置換' }).click();
   const searchSheet = page.getByRole('dialog', { name: '検索・置換' });
   await expect(searchSheet).toBeVisible();
@@ -323,8 +323,8 @@ test('a finish still in flight after switching runs is sent to the run it starte
   await page.locator('.ProseMirror p').first().click();
   await page.keyboard.press('End');
   await page.keyboard.insertText(' A');
-  await page.getByRole('button', { name: '直し終えた' }).click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
+  await page.getByRole('button', { name: '編集を完了' }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
   await expect.poll(() => held).toBe(true);
   await page.locator('header.top a.masthead-back').click();
   const ask = page.getByRole('dialog', { name: '保存していない変更があります' });
@@ -410,12 +410,11 @@ test('shell: one tab frame with counts; two tabs and Settings in one obsidian ba
     expect(sideBox?.y).toBe(0);
     expect(Math.round(sideBox?.width ?? 0)).toBe(220);
     await expect(tabs.getByRole('link', { name: /^下書き/ })).toHaveAttribute('aria-current', 'page');
-    await tabs.getByTestId('side-library-toggle').click();
-    await expect(tabs.getByRole('link', { name: /^判断台帳/ })).toContainText('1');
+    await expect(tabs.getByRole('link', { name: /^スタイルルール$/ })).toBeVisible();
     await expect(tabs.getByRole('link', { name: '設定' })).toBeVisible();
-    await tabs.getByRole('link', { name: /^判断台帳/ }).click();
-    await expect(page.getByRole('heading', { name: '判断台帳' })).toBeVisible();
-    await expect(tabs.getByRole('link', { name: /^判断台帳/ })).toHaveAttribute('aria-current', 'page');
+    await tabs.getByRole('link', { name: /^スタイルルール$/ }).click();
+    await expect(page.getByRole('heading', { name: 'スタイルルール' })).toBeVisible();
+    await expect(tabs.getByRole('link', { name: /^スタイルルール$/ })).toHaveAttribute('aria-current', 'page');
     await page.setViewportSize({ width: 390, height: 844 });
     // Phones: a 52px paper header with the menu at the top; nothing is fixed to the bottom.
     const phone = await page.locator('.mhead').boundingBox();
@@ -435,13 +434,13 @@ test('shell: one tab frame with counts; two tabs and Settings in one obsidian ba
     const primary = header.locator('.finish-primary');
     await expect(primary).toBeVisible();
     expect(await primary.evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgb(28, 25, 22)');
-    await expect(page.getByRole('button', { name: '直し終えた' })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: '編集を完了' })).toHaveCount(1);
     await page.getByRole('button', { name: '編集メニュー' }).click();
     const menu = page.locator('.mobile-editor-menu');
     await expect(page.getByRole('menu', { name: '編集メニュー' })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: '別の版を開く' })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: '検索・置換', exact: true })).toBeVisible();
-    await expect(menu.getByText('直し終えた')).toHaveCount(0);
+    await expect(menu.getByText('編集を完了')).toHaveCount(0);
     // D-5: the version sits on top of the menu under a small 版 label.
     await expect(menu.locator('.menu-version small')).toHaveText('版');
     expect((await menu.boundingBox())?.width).toBe(340);
@@ -449,18 +448,18 @@ test('shell: one tab frame with counts; two tabs and Settings in one obsidian ba
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(tabs).toBeHidden();
     await expect(primary).toBeVisible();
-    await expect(menu.getByText('直し終えた')).toHaveCount(0);
+    await expect(menu.getByText('編集を完了')).toHaveCount(0);
     await page.keyboard.press('Escape');
-    // After 直し終えた (confirmed in its dialog) every finish button is gone, including the one under the text.
+    // After 編集を完了 (confirmed in its dialog) every finish button is gone, including the one under the text.
     await primary.click();
-    await page.getByRole('button', { name: '確定して直し終える' }).click();
-    await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+    await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
     await expect(page.locator('.actions button')).toHaveCount(0);
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    await expect(menu.getByText('直し終えた')).toHaveCount(0);
+    await expect(menu.getByText('編集を完了')).toHaveCount(0);
     // The text is gone after finishing, so the tools that act on it are off too.
     await expect(menu.getByRole('menuitem', { name: '検索・置換', exact: true })).toBeDisabled();
-    await expect(menu.getByRole('menuitem', { name: 'この節を見てもらう' })).toBeDisabled();
+    await expect(menu.getByRole('menuitem', { name: 'この節をレビュー' })).toBeDisabled();
     await menu.getByRole('menuitem', { name: '一覧へ' }).click();
     await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
   } finally {
@@ -482,9 +481,8 @@ test('23 判断台帳: the list shows the decisions, 取り消す asks first, an
   try {
     await page.setViewportSize({ width: 1100, height: 700 });
     await page.goto(origin);
-    await page.getByTestId('side-library-toggle').click();
-    await page.getByRole('link', { name: /^判断/ }).click();
-    await expect(page.getByRole('heading', { name: '判断台帳' })).toBeVisible();
+    await page.getByRole('link', { name: /^スタイルルール$/ }).click();
+    await expect(page.getByRole('heading', { name: 'スタイルルール' })).toBeVisible();
     const row = (id: string) => page.locator(`tr[data-id="${id}"]`);
     await expect(page.locator('tbody tr')).toHaveCount(2);
     // The body is shown as Markdown: bold is bold, markers are gone, and HTML in a file stays text.
@@ -496,24 +494,24 @@ test('23 判断台帳: the list shows the decisions, 取り消す asks first, an
     // The date stays on one line; 範囲 is a 1-line compact chip with the full scope in title.
     expect(await row('D-2026-11-16-syn-q02').locator('td').nth(3).evaluate(e => getComputedStyle(e).whiteSpace)).toBe('nowrap');
     await expect(row('D-2026-11-16-syn-q02').locator('.cell-scope .scope-chip')).toHaveText('合成の媒体');
-    await expect(row('D-2026-11-16-syn-q02').locator('.cell-scope .scope-chip')).toHaveAttribute('title', '媒体：合成の媒体');
+    await expect(row('D-2026-11-16-syn-q02').locator('.cell-scope .scope-chip')).toHaveAttribute('title', '掲載先：合成の媒体');
     await expect(row('D-2026-11-16-syn-q03').locator('.cell-scope .scope-chip')).toHaveText('writing-sample');
-    await expect(row('D-2026-11-16-syn-q03').locator('.cell-scope .scope-chip')).toHaveAttribute('title', '記事：writing-sample');
+    await expect(row('D-2026-11-16-syn-q03').locator('.cell-scope .scope-chip')).toHaveAttribute('title', 'この原稿：writing-sample');
     // 出どころ says where the rule came from in words, with the Q number; no raw ID and no tooltip that only a mouse could read.
     await expect(row('D-2026-11-16-syn-q02').locator('.ledger-source')).not.toHaveAttribute('title', /./);
     await expect(row('D-2026-11-16-syn-q02').locator('.ledger-source .source-name')).toHaveText('サンプル');
     await expect(row('D-2026-11-16-syn-q02').locator('.ledger-source small')).toHaveText('（Q02）');
-    // D-10a/b, Wave 2: 取り消す is a direct button on the row, named for its rule, and still asks in a dialog; やめる has the focus first.
-    const retire = () => row('D-2026-11-16-syn-q02').getByRole('button', { name: /^この判断を取り消す：/ });
-    await expect(retire()).toHaveText('取り消す');
+    // D-10a/b, Wave 2: 無効にする is a direct button on the row, named for its rule, and still asks in a dialog; キャンセル has the focus first.
+    const retire = () => row('D-2026-11-16-syn-q02').getByRole('button', { name: /^このルールを無効にする：/ });
+    await expect(retire()).toHaveText('無効にする');
     await expect(row('D-2026-11-16-syn-q02').getByRole('button', { name: 'この判断の操作' })).toHaveCount(0);
     await retire().click();
-    const dialog = page.getByRole('dialog', { name: 'この判断を取り消しますか' });
+    const dialog = page.getByRole('dialog', { name: 'このルールを無効にしますか？' });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'やめる' })).toBeFocused();
-    expect(await dialog.getByRole('button', { name: '取り消す' }).evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(154, 46, 34)');
+    await expect(dialog.getByRole('button', { name: 'キャンセル' })).toBeFocused();
+    expect(await dialog.getByRole('button', { name: '無効にする' }).evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(154, 46, 34)');
     // Dismissing the confirmation changes nothing.
-    await dialog.getByRole('button', { name: 'やめる' }).click();
+    await dialog.getByRole('button', { name: 'キャンセル' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('tbody tr')).toHaveCount(2);
     expect(await readFile(path.join(led, 'D-2026-11-16-syn-q02.md'), 'utf8')).toContain('status: active');
@@ -530,16 +528,16 @@ test('23 判断台帳: the list shows the decisions, 取り消す asks first, an
     // A network failure says so instead of closing silently, and the decision stays active.
     await page.route('**/api/ledger/retire', r => r.abort());
     await retire().click();
-    await dialog.getByRole('button', { name: '取り消す' }).click();
-    await expect(page.getByRole('alert')).toContainText('取り消せませんでした');
+    await dialog.getByRole('button', { name: '無効にする' }).click();
+    await expect(page.getByRole('alert')).toContainText('無効にできませんでした');
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('tbody tr')).toHaveCount(2);
     await page.unroute('**/api/ledger/retire');
     await retire().click();
-    await dialog.getByRole('button', { name: '取り消す' }).click();
+    await dialog.getByRole('button', { name: '無効にする' }).click();
     await expect(page.locator('tbody tr')).toHaveCount(1);
-    await page.getByLabel('取り消し済みも表示').check();
-    await expect(row('D-2026-11-16-syn-q02')).toContainText('取り消し済み');
+    await page.getByLabel('無効なルールも表示').check();
+    await expect(row('D-2026-11-16-syn-q02')).toContainText('に無効');
     expect(await readFile(path.join(led, 'D-2026-11-16-syn-q02.md'), 'utf8')).toContain('status: retired');
     // D-11: phones stack each decision instead of hiding the table.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -564,51 +562,50 @@ test('24 判断の候補: the list shows the pending candidates as a band, 採�
   try {
     await page.setViewportSize({ width: 1100, height: 700 });
     await page.goto(origin);
-    // The candidates have their own view, 採否待ち, with a brass badge in the sidebar; the list and the ledger carry no band.
+    // The candidates have their own view, ルールの提案, with a brass badge in the sidebar; the list and the ledger carry no band.
     const side = page.getByRole('navigation', { name: 'ビューの切り替え' });
-    await expect(side.getByRole('link', { name: /^採否待ち\s*2$/ })).toBeVisible();
+    await expect(side.getByRole('link', { name: /^ルールの提案\s*2$/ })).toBeVisible();
     await expect(page.locator('.cand-row')).toHaveCount(0);
     const row = (id: string) => page.locator(`li.cand-row[data-id="${id}"]`);
     const detail = page.getByTestId('cand-detail');
-    await side.getByTestId('side-library-toggle').click();
-    await side.getByRole('link', { name: /^判断台帳/ }).click();
-    await expect(page.getByRole('heading', { name: '判断台帳' })).toBeVisible();
+    await side.getByRole('link', { name: /^スタイルルール$/ }).click();
+    await expect(page.getByRole('heading', { name: 'スタイルルール' })).toBeVisible();
     await expect(page.locator('tbody tr')).toHaveCount(0);
     await expect(page.locator('.cand-row')).toHaveCount(0);
 
     // Plan C master-detail: compact left list + 1-item focus detail pane on the right.
-    await side.getByRole('link', { name: /^採否待ち/ }).click();
+    await side.getByRole('link', { name: /^ルールの提案/ }).click();
     const view = page.locator('.cand-view');
-    await expect(view.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*2/);
+    await expect(view.getByRole('heading', { level: 1 })).toHaveText(/ルールの提案\s*2/);
     await expect(view.locator('li.cand-row')).toHaveCount(2);
     await row('P-2026-11-21-adopt-me').click();
     await expect(detail.locator('strong')).toHaveText('なぜ');
     await expect(detail.locator('.cand-detail-statement img')).toHaveCount(0);
     await expect(detail.locator('.cand-detail-statement')).toContainText('<img src=x');
     expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
-    await expect(detail).toContainText('記事');
+    await expect(detail).toContainText('この原稿');
     await expect(detail.locator('.cand-from')).toContainText(/^「.+」の直しから/);
     await row('P-2026-11-21-reject-me').click();
-    await expect(detail).toContainText('媒体');
+    await expect(detail).toContainText('合成の媒体');
     await expect(detail.locator('.cand-from')).toContainText('サンプルから');
     await expect(view).not.toContainText('Q01');
     await row('P-2026-11-21-adopt-me').click();
     // On paper: no wash, no shadow, a 1px hair rule under the head.
     expect(await view.evaluate(e => getComputedStyle(e).boxShadow)).toBe('none');
     expect(await view.locator('.cand-list-head').evaluate(e => getComputedStyle(e).borderBottomWidth)).toBe('1px');
-    expect(await detail.getByRole('button', { name: /採る/ }).evaluate(e => (e as HTMLElement).offsetHeight)).toBeGreaterThanOrEqual(36);
-    // D-12: no red on the page; 見送る uses subtle sunken fill (never danger red or obsidian).
-    expect(await detail.getByRole('button', { name: /見送る/ }).evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(238, 233, 222)');
+    expect(await detail.getByRole('button', { name: /ルールに追加/ }).evaluate(e => (e as HTMLElement).offsetHeight)).toBeGreaterThanOrEqual(36);
+    // D-12: no red on the page; 使わない uses subtle sunken fill (never danger red or obsidian).
+    expect(await detail.getByRole('button', { name: /使わない/ }).evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(238, 233, 222)');
     await mkdir(EVIDENCE, { recursive: true });
     await page.screenshot({ path: path.join(EVIDENCE, 'proposals-synthetic.png') });
-    // Wave 2: 採る acts at once, with no dialog. The row leaves, a toast offers 元に戻す, and nothing is written yet.
-    await detail.getByRole('button', { name: /採る/ }).click();
+    // Wave 2: ルールに追加 acts at once, with no dialog. The row leaves, a toast offers 元に戻す, and nothing is written yet.
+    await detail.getByRole('button', { name: /ルールに追加/ }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     const toast = page.locator('.cand-toast');
-    await expect(toast).toContainText('台帳に採りました');
+    await expect(toast).toContainText('ルールに追加しました');
     await expect(view.locator('li.cand-row')).toHaveCount(1);
-    await expect(view.getByRole('heading', { level: 1 })).toHaveText(/採否待ち\s*1/);
-    await expect(side.getByRole('link', { name: /^採否待ち\s*1$/ })).toBeVisible();
+    await expect(view.getByRole('heading', { level: 1 })).toHaveText(/ルールの提案\s*1/);
+    await expect(side.getByRole('link', { name: /^ルールの提案\s*1$/ })).toBeVisible();
     // 元に戻す brings the row back and writes nothing.
     await toast.getByRole('button', { name: '元に戻す' }).click();
     await expect(toast).toHaveCount(0);
@@ -616,29 +613,29 @@ test('24 判断の候補: the list shows the pending candidates as a band, 採�
     await expect(row('P-2026-11-21-adopt-me')).toHaveAttribute('aria-current', 'true');
     await expect(readdir(led).catch(() => [])).resolves.toEqual([]);
     // Adopting again and letting the undo window pass writes one decision and leaves the proposal as adopted.
-    await detail.getByRole('button', { name: /採る/ }).click();
+    await detail.getByRole('button', { name: /ルールに追加/ }).click();
     await expect(toast).toHaveCount(0, { timeout: 10_000 });
     await expect.poll(async () => (await readdir(led).catch(() => [])).length).toBe(1);
-    // The sidebar follows without a reload: one waiting, one decision in the ledger.
-    await expect(side.getByRole('link', { name: /^採否待ち\s*1$/ })).toBeVisible();
-    await expect(side.getByRole('link', { name: /^判断台帳/ }).locator('.side-count')).toHaveText('1');
+    // The sidebar follows without a reload: one waiting; Style rules has no sidebar count.
+    await expect(side.getByRole('link', { name: /^ルールの提案\s*1$/ })).toBeVisible();
+    await expect(side.getByRole('link', { name: /^スタイルルール$/ }).locator('.side-count')).toHaveCount(0);
     expect(await readFile(path.join(led, (await readdir(led))[0]), 'utf8')).toContain('decided_by: 著者');
     expect(await readFile(path.join(prop, 'P-2026-11-21-adopt-me.md'), 'utf8')).toContain('status: adopted');
     // Passing on, with s from the keyboard on the selected item: the file is kept and the ledger gains nothing.
     await page.route('**/api/proposals', r => r.abort('internetdisconnected'));
     await page.keyboard.press('s');
-    await expect(toast).toContainText('見送りました');
-    await expect(page.getByRole('alert')).toContainText('最新の判断の候補を読めませんでした', { timeout: 10_000 });
+    await expect(toast).toContainText('使わないことにしました');
+    await expect(page.getByRole('alert')).toContainText('最新のルールの提案を読み込めませんでした', { timeout: 10_000 });
     await page.unroute('**/api/proposals');
-    await page.getByRole('alert').getByRole('button', { name: 'もう一度読む' }).click();
+    await page.getByRole('alert').getByRole('button', { name: '再読み込み' }).click();
     await expect(page.getByRole('alert')).toHaveCount(0);
     // Nothing is waiting any more: the view says so and points at the ledger, and the badge is gone.
-    await expect(view.getByText('いま採否を待っている判断はありません')).toBeVisible();
-    await expect(side.getByRole('link', { name: /^採否待ち$/ })).toBeVisible();
+    await expect(view.getByText('確認が必要なルール案はありません')).toBeVisible();
+    await expect(side.getByRole('link', { name: /^ルールの提案$/ })).toBeVisible();
     expect((await readdir(led)).length).toBe(1);
     expect(await readFile(path.join(prop, 'P-2026-11-21-reject-me.md'), 'utf8')).toContain('status: rejected');
-    await view.getByRole('link', { name: '判断台帳' }).click();
-    await expect(page.getByRole('heading', { name: '判断台帳' })).toBeVisible();
+    await view.getByRole('link', { name: 'スタイルルール' }).click();
+    await expect(page.getByRole('heading', { name: 'スタイルルール' })).toBeVisible();
     await expect(page.locator('tbody tr')).toHaveCount(1);
     await expect(page.locator('.cand-row')).toHaveCount(0);
   } finally { await rm(base, { recursive: true, force: true }); }
@@ -651,7 +648,7 @@ test('25 片付け: a row is put away and comes back; published can be put away 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${origin}/#/`);
   const row = page.getByRole('main').locator('[data-slug="writing-sample"]');
-  const action = row.getByRole('button', { name: /を片付ける$/ });
+  const action = row.getByRole('button', { name: /をアーカイブ$/ });
   await expect(row.locator('.q-row-end .q-archive')).toHaveCount(0);
   await expect(action.locator('.q-ring')).toHaveCSS('opacity', '1');
   await expect(action.locator('.q-dismiss-check')).toHaveCSS('opacity', '0');
@@ -661,31 +658,30 @@ test('25 片付け: a row is put away and comes back; published can be put away 
   await page.screenshot({ path: path.join(EVIDENCE, '25-archive-hover.png') });
   await action.click();
   await expect(page.getByTestId('archive-toast')).toBeVisible();
-  await expect(page.getByRole('status').filter({ hasText: 'を片付けました' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'をアーカイブしました' })).toBeVisible();
   await expect(row).toHaveCount(0);
   expect(JSON.parse(await readFile(override, 'utf8'))).toEqual({ archived: true });
-  await side.getByTestId('side-library-toggle').click();
-  const away = side.getByRole('link', { name: /^片付けたもの/ });
-  await expect(away).toHaveText(/^片付けたもの\s*1$/);
+  const away = side.getByRole('link', { name: /^アーカイブ$/ });
+  await expect(away).toBeVisible();
+  await expect(away.locator('.side-count')).toHaveCount(0);
   await page.screenshot({ path: path.join(EVIDENCE, '25-archive-notice.png') });
 
   await page.getByRole('button', { name: '元に戻す' }).click();
   await expect(row).toHaveCount(1);
-  await expect(away).toHaveText(/^片付けたもの\s*0$/);
   await expect(readFile(override, 'utf8')).rejects.toThrow();
 
-  // Done view keeps bulk archive at the heading; it asks first, and やめる moves nothing.
+  // Done view keeps bulk archive at the heading; it asks first, and キャンセル moves nothing.
   await side.getByRole('link', { name: /^完了$/ }).click();
   const doneRows = page.getByRole('main').locator('.q-row[data-slug]');
   await expect(doneRows).toHaveCount(4);
   await page.getByTestId('archive-all-done').click();
   const ask = page.getByRole('dialog', { name: /^完了した原稿 \d+ 件をアーカイブしますか？$/ });
   await expect(ask).toBeVisible();
-  await ask.getByRole('button', { name: 'やめる' }).click();
+  await ask.getByRole('button', { name: 'キャンセル' }).click();
   await expect(ask).toHaveCount(0);
   await expect(doneRows).toHaveCount(4);
   await page.getByTestId('archive-all-done').click();
-  await ask.getByRole('button', { name: '片付ける' }).click();
+  await ask.getByRole('button', { name: 'アーカイブ' }).click();
   await expect(doneRows).toHaveCount(0);
   await away.click();
   const put = page.getByRole('main').locator('[data-slug="override-sample"]');
@@ -695,10 +691,10 @@ test('25 片付け: a row is put away and comes back; published can be put away 
 
   // A reload reads the flag back from the files.
   await page.reload();
-  await expect(away).toHaveText(/^片付けたもの\s*4$/);
+  await expect(page.getByRole('main').locator('.q-row[data-slug]')).toHaveCount(4);
   await put.hover();
-  await put.getByRole('button', { name: /を一覧に戻す$/ }).click();
-  await expect(away).toHaveText(/^片付けたもの\s*3$/);
+  await put.getByRole('button', { name: /をアーカイブから戻す$/ }).click();
+  await expect(page.getByRole('main').locator('.q-row[data-slug]')).toHaveCount(3);
   expect(JSON.parse(await readFile(path.join(drafts, 'override-sample', 'status.override.json'), 'utf8')).archived).toBeUndefined();
 });
 
@@ -708,11 +704,11 @@ test('25b 片付け on a phone: off the row the thumb opens, in the row ⋯ menu
   try {
     await page.goto(`${origin}/#/agents`);
     const row = page.getByRole('main').locator('[data-slug="writing-sample"]');
-    await expect(row.getByRole('button', { name: /を片付ける$/ })).toBeHidden();
+    await expect(row.getByRole('button', { name: /をアーカイブ$/ })).toBeHidden();
     const trigger = row.locator('.q-row-menu-trigger');
     expect((await trigger.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await trigger.click();
-    const action = row.getByRole('menuitem', { name: /を片付ける$/ });
+    const action = row.getByRole('menuitem', { name: /をアーカイブ$/ });
     await expect(action).toBeVisible();
     const box = await action.boundingBox();
     expect(box!.height).toBeGreaterThanOrEqual(44);
@@ -721,7 +717,7 @@ test('25b 片付け on a phone: off the row the thumb opens, in the row ⋯ menu
   } finally { await context.close(); }
 });
 
-test('26 D-13/D-14: loading says so after a moment; a failed read explains offline vs server and 「もう一度読む」 recovers', async ({ page }) => {
+test('26 D-13/D-14: loading says so after a moment; a failed read explains offline vs server and 「再読み込み」 recovers', async ({ page }) => {
   const led = await mkdtemp(path.join(os.tmpdir(), 'wle-load-ledger-'));
   await new Promise(r => server.close(r));
   server = await createEditorServer({ draftsRoot: path.join(tmp, 'drafts'), port: 0, github: fakeGithub, taskNotesDir: null, ledgerDir: led });
@@ -736,29 +732,29 @@ test('26 D-13/D-14: loading says so after a moment; a failed read explains offli
   hold!();
   await expect(page.locator('.q-row').first()).toBeVisible();
   await page.unroute('**/api/dashboard');
-  // #/proposals is the candidates' own view, 採否待ち, which reads /api/proposals.
-  for (const [hash, what, api, heading] of [['', '一覧', '/api/dashboard', /^下書き/], ['#/ledger', '判断台帳', '/api/ledger', /^判断台帳$/], ['#/proposals', '判断の候補', '/api/proposals', /^採否待ち$/]] as const) {
+  // #/proposals is the candidates' own view, ルールの提案, which reads /api/proposals.
+  for (const [hash, what, api, heading] of [['', '一覧', '/api/dashboard', /^下書き/], ['#/ledger', 'スタイルルール', '/api/ledger', /^スタイルルール$/], ['#/proposals', 'ルールの提案', '/api/proposals', /^ルールの提案$/]] as const) {
     let mode: 'offline' | 'server' | 'garbage' | 'ok' = 'offline';
     await page.route(`**${api}`, route => mode === 'offline' ? route.abort('internetdisconnected') : mode === 'garbage' ? route.fulfill({ status: 200, contentType: 'text/html', body: '<html>login</html>' }) : mode === 'server' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : route.continue());
     // A fresh page each time: #/ledger and #/proposals are one page, which would otherwise keep what it had already read.
     await page.goto('about:blank');
     await page.goto(origin + '/' + hash);
     const alert = page.getByRole('alert');
-    await expect(alert.getByRole('heading', { name: `${what}を読めませんでした` })).toBeVisible();
+    await expect(alert.getByRole('heading', { name: `${what}を読み込めませんでした` })).toBeVisible();
     await expect(alert).toContainText('通信できません。');
     await expect(alert.locator('details')).not.toHaveAttribute('open', '');
     mode = 'server';
-    await alert.getByRole('button', { name: 'もう一度読む' }).click();
+    await alert.getByRole('button', { name: '再読み込み' }).click();
     await expect(alert).toContainText('サーバーでエラーが起きました。');
     await alert.getByText('詳細').click();
     await expect(alert.locator('pre')).toContainText('500 boom');
     // A 200 that is not the expected JSON (a proxy or login page) is a server failure, not a crash.
     mode = 'garbage' as any;
-    await alert.getByRole('button', { name: 'もう一度読む' }).click();
+    await alert.getByRole('button', { name: '再読み込み' }).click();
     await expect(alert).toContainText('サーバーでエラーが起きました。');
     await expect(alert.locator('pre')).toContainText('想定と違う応答');
     mode = 'ok';
-    await alert.getByRole('button', { name: 'もう一度読む' }).click();
+    await alert.getByRole('button', { name: '再読み込み' }).click();
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
     await page.unroute(`**${api}`);
@@ -780,7 +776,7 @@ test('25c B1/F28: a one-queue view has no skipped heading level, and a bulk arch
   expect(allLevels[0]).toBe(1);
   for (let i = 1; i < allLevels.length; i++) expect(allLevels[i] - allLevels[i - 1]).toBeLessThanOrEqual(1);
   expect(await page.getByRole('main').locator('.q-title').first().evaluate(el => el.tagName)).toBe('H4');
-  await page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '更新順' }).click();
+  await page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '更新順' }).click();
   expect(await page.getByRole('main').locator('.q-title').first().evaluate(el => el.tagName)).toBe('H3');
 
   const side = page.getByRole('navigation', { name: 'ビューの切り替え' });
@@ -790,10 +786,10 @@ test('25c B1/F28: a one-queue view has no skipped heading level, and a bulk arch
   let calls = 0;
   await page.route('**/api/drafts/archive', route => (++calls === 2 ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk full"}' }) : route.continue()));
   await page.getByTestId('archive-all-done').click();
-  await page.getByRole('dialog').getByRole('button', { name: '片付ける' }).click();
-  await expect(page.getByRole('alert')).toContainText('1 件は片付けましたが');
+  await page.getByRole('dialog').getByRole('button', { name: 'アーカイブ' }).click();
+  await expect(page.getByRole('alert')).toContainText('1 件をアーカイブしました。残りはアーカイブできませんでした');
   await expect(doneRows).toHaveCount(4);
-  const undo = page.getByRole('status').filter({ hasText: '1 件を片付けました' }).getByRole('button', { name: '元に戻す' });
+  const undo = page.getByRole('status').filter({ hasText: '1 件をアーカイブしました' }).getByRole('button', { name: '元に戻す' });
   await undo.click();
   await expect(doneRows).toHaveCount(5);
 });

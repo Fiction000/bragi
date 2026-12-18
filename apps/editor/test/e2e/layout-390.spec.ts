@@ -85,7 +85,7 @@ test.afterEach(async () => {
 test('390px setup entry and agent step keep cards, descriptions, radios, and footer inside viewport without vertical splitting', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(origin);
-  await expect(page.getByRole('heading', { name: 'どこで書いていますか' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
 
   await expectVisibleBoundsWithinViewport(page, 390, '.setup');
 
@@ -113,13 +113,13 @@ test('390px setup entry and agent step keep cards, descriptions, radios, and foo
   }
 
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
-  await expect(page.getByRole('heading', { name: 'どのエージェントと書きますか' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '使うエージェントを選ぶ' })).toBeVisible();
 
   await expectVisibleBoundsWithinViewport(page, 390, '.setup');
 
   const agentCards = page.locator('.setup-card');
   const agentCardCount = await agentCards.count();
-  expect(agentCardCount).toBe(2);
+  expect(agentCardCount).toBeGreaterThanOrEqual(2);
   for (let i = 0; i < agentCardCount; i++) {
     const card = agentCards.nth(i);
     const radioBox = await card.locator('.setup-radio').boundingBox();
@@ -152,7 +152,7 @@ test('390px first-step card stacks its words over its one way in, with the close
   await expectVisibleBoundsWithinViewport(page, 390, '.dash');
 
   const noteBox = await card.locator('.dash-orient-note').boundingBox();
-  const openBox = await card.getByRole('link', { name: '最近の記事を開く' }).boundingBox();
+  const openBox = await card.getByRole('link', { name: '最近の原稿を開く' }).boundingBox();
   const closeBox = await card.getByRole('button', { name: '閉じる' }).boundingBox();
   expect(noteBox!.width).toBeGreaterThanOrEqual(240);
   expect(openBox!.y).toBeGreaterThanOrEqual(noteBox!.y + noteBox!.height - 2);
@@ -187,7 +187,7 @@ test('390px editor keeps its text gutter, a 44px note lane on the right, and the
 
     // One unambiguous primary action: the masthead's. The end-of-text duplicate is gone.
     await expect(page.locator('.actions')).toHaveCount(0);
-    await expect(page.locator('header.top').getByRole('button', { name: '直し終えた' })).toBeVisible();
+    await expect(page.locator('header.top').getByRole('button', { name: '編集を完了' })).toBeVisible();
 
     // Typing creates a changed paragraph and shows the margin add-note button; it must fit inside 390px.
     const firstParagraph = editor.locator('p').first();
@@ -259,8 +259,8 @@ test('keyboard focus uses the unified ink ring on light surfaces and high-contra
   expect(summaryFocus.outlineStyle).toBe('solid');
   expect(summaryFocus.outlineColor).toBe('rgb(43, 39, 35)');
 
-  await page.getByTestId('side-library-toggle').click();
-  await page.locator('nav.side a[data-view="all"]').click();
+  await page.locator('nav.side a[data-view="mine"]').click();
+  await page.getByTestId('dash-all-switch').click();
   await page.getByText('Bragi へようこそ').first().click();
   const p = page.locator('.ProseMirror p').first();
   await expect(p).toBeVisible();

@@ -22,10 +22,19 @@ test('ja and en have exactly the same keys', () => {
 test('every en message has the same placeholders as its ja message and no Japanese', () => {
   for (const key of Object.keys(ja)) {
     const want = placeholders(forms(ja[key]).join(' '));
-    for (const form of forms(en[key])) {
-      assert.ok(form.trim() !== '', `${key} is empty in en`);
-      assert.equal(placeholders(form), want, `${key}: placeholders differ`);
-      assert.doesNotMatch(form, JAPANESE, `${key}: Japanese in en`);
+    const entry = en[key];
+    if (typeof entry === 'string') {
+      assert.ok(entry.trim() !== '', `${key} is empty in en`);
+      assert.equal(placeholders(entry), want, `${key}: placeholders differ`);
+      assert.doesNotMatch(entry, JAPANESE, `${key}: Japanese in en`);
+    } else {
+      assert.ok(entry.one.trim() !== '' && entry.other.trim() !== '', `${key} is empty in en`);
+      assert.equal(placeholders(entry.other), want, `${key}.other: placeholders differ`);
+      const onePh = placeholders(entry.one);
+      const wantWithoutN = [...ja[key].matchAll(/\{(\w+)\}/g)].map(m => m[1]).filter(p => p !== 'n').sort().join(',');
+      assert.ok(onePh === want || onePh === wantWithoutN, `${key}.one: placeholders differ (got "${onePh}", want "${want}" or "${wantWithoutN}")`);
+      assert.doesNotMatch(entry.one, JAPANESE, `${key}.one: Japanese in en`);
+      assert.doesNotMatch(entry.other, JAPANESE, `${key}.other: Japanese in en`);
     }
     for (const form of forms(ja[key])) assert.ok(form !== '' || key.endsWith('.empty'), `${key} is empty in ja`);
   }
@@ -106,17 +115,44 @@ test('resolveLang: the server-set language (BRAGI_LANG) beats the browser but no
   assert.equal(resolveLang({ search: '', stored: null, configured: 'xx', languages: ['ja-JP'] }), 'ja');
 });
 
-test('ja copy: Before/After labels are localized, rename title/submit match in ja and en, and numbers have a half-width space before units', () => {
+test('ja copy: Before/After labels are localized, rename title/submit follow spec, and numbers have a half-width space before units', () => {
   assert.equal(ja['example.before'], '直す前');
   assert.equal(ja['example.after'], '直した後');
   assert.doesNotMatch(ja['example.err.same'], /\b(Before|After)\b/);
 
-  assert.equal(ja['draft.rename.title'], ja['draft.rename.submit']);
-  assert.equal(en['draft.rename.title'], en['draft.rename.submit']);
+  assert.equal(ja['draft.rename.title'], 'ファイル名を変更');
+  assert.equal(ja['draft.rename.submit'], '変更');
+  assert.equal(en['draft.rename.title'], 'Rename file');
+  assert.equal(en['draft.rename.submit'], 'Rename');
 
   const UNSPACED_UNIT = /(?:\{(?:n|done|applied|dismissed|withReason|total|k)\}|\d)(?:件|か所|本|秒|分|時間|字|段落|項目|フォルダ|MB)/;
   const bad = Object.entries(ja).filter(([, value]) => UNSPACED_UNIT.test(value)).map(([key, value]) => `${key}: ${value}`);
   assert.deepEqual(bad, []);
+});
+
+test('PR 2 naming invariants: retired keys removed, forbidden legacy terms absent, straight apostrophes in en, official tagline set', () => {
+  for (const retired of ['side.library', 'side.published', 'dash.sectionAgents', 'dash.sectionRest']) {
+    assert.equal(Object.hasOwn(ja, retired), false, `retired key still in ja: ${retired}`);
+    assert.equal(Object.hasOwn(en, retired), false, `retired key still in en: ${retired}`);
+  }
+
+  assert.equal(ja['setup.brand.tagline'], 'その直し、AIが覚えます。');
+  assert.equal(en['setup.brand.tagline'], 'Your edits, remembered by AI.');
+
+  const bannedJa = ['判断台帳', '採否待ち', '片付けたもの', 'エージェント・CI', '公開待ち', '公開済み', 'ライブラリ', '修正事例', '確定待ち', '判断待ち'];
+  for (const term of bannedJa) {
+    const hits = Object.entries(ja).filter(([, v]) => v.includes(term)).map(([k]) => k);
+    assert.deepEqual(hits, [], `forbidden JA legacy term "${term}" found in: ${hits.join(', ')}`);
+  }
+
+  const bannedEn = ['Decision ledger', 'decision ledger', 'Judgments ledger', 'Put away', 'put away', 'Agents & CI', 'To decide'];
+  for (const term of bannedEn) {
+    const hits = Object.entries(en).filter(([, v]) => forms(v).some(s => s.includes(term))).map(([k]) => k);
+    assert.deepEqual(hits, [], `forbidden EN legacy term "${term}" found in: ${hits.join(', ')}`);
+  }
+
+  const curly = Object.entries(en).filter(([, v]) => forms(v).some(s => s.includes('\u2019'))).map(([k]) => k);
+  assert.deepEqual(curly, [], `curly apostrophes found in en.ts: ${curly.join(', ')}`);
 });
 
 test('user-facing locales contain no internal Orca references and include Mode A empty-state guidance', () => {

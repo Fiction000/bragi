@@ -37,7 +37,7 @@ export type TargetStatus = 'measured' | 'unfinished' | 'source-missing' | 'sourc
 export type TargetResult = { run: string; id: string; title: string; status: TargetStatus; reason: string | null; finishedAt: string | null; volume: Volume | null };
 export type EditVolumeReport = { root: string; results: TargetResult[]; warnings: string[]; note: string };
 
-export const EDIT_VOLUME_NOTE = '記録のみ。因果は言わない（台帳が効いたかどうかの評価・比較はしません）。';
+export const EDIT_VOLUME_NOTE = '記録のみ。因果は言わない（スタイルルールが効いたかどうかの評価・比較はしません）。';
 
 // ---- text -----------------------------------------------------------------------------------------------
 
@@ -191,7 +191,7 @@ async function measureTarget(realRun: string, run: string, id: string, title: st
   const finishedFile = path.join(dir, 'finished.json');
   if (!(await contained(finishedFile))) return fail('invalid-record', 'finished.json が run の外を指しています');
   const finishedText = await readOrNull(finishedFile);
-  if (finishedText === null) return fail('unfinished', 'finished.json がありません（著者が確定していません）');
+  if (finishedText === null) return fail('unfinished', 'finished.json がありません（著者が編集を完了していません）');
   let record: unknown;
   try { record = JSON.parse(finishedText); } catch { return fail('invalid-record', 'finished.json を JSON として読めません'); }
   if (!isObject(record)) return fail('invalid-record', 'finished.json がオブジェクトではありません');
@@ -210,12 +210,12 @@ async function measureTarget(realRun: string, run: string, id: string, title: st
   if (sourceText === null) return fail('source-missing', `元稿が見つかりません（editor-targets.json の source: ${sourceField}）`, finishedAt);
 
   const finalFile = path.join(dir, 'nat-final.md');
-  if (!(await contained(finalFile))) return fail('final-missing', '確定稿 nat-final.md が run の外を指しています', finishedAt);
+  if (!(await contained(finalFile))) return fail('final-missing', '完成稿 nat-final.md が run の外を指しています', finishedAt);
   const finalText = await readOrNull(finalFile);
-  if (finalText === null) return fail('final-missing', '確定稿 nat-final.md がありません', finishedAt);
+  if (finalText === null) return fail('final-missing', '完成稿 nat-final.md がありません', finishedAt);
 
-  if (typeof record.sourceSha256 === 'string' && record.sourceSha256 !== sha256(sourceText)) return fail('source-changed', `元稿の sha256 が確定時と違います（確定時 ${short(record.sourceSha256)}…、いま ${short(sha256(sourceText))}…）。確定後に元稿が書き換わったため比べません`, finishedAt);
-  if (typeof record.finalSha256 === 'string' && record.finalSha256 !== sha256(finalText)) return fail('final-changed', `確定稿の sha256 が確定時と違います（確定時 ${short(record.finalSha256)}…、いま ${short(sha256(finalText))}…）。確定後に nat-final.md が書き換わったため測りません`, finishedAt);
+  if (typeof record.sourceSha256 === 'string' && record.sourceSha256 !== sha256(sourceText)) return fail('source-changed', `元稿の sha256 が完了時と違います（完了時 ${short(record.sourceSha256)}…、いま ${short(sha256(sourceText))}…）。完了後に元稿が書き換わったため比べません`, finishedAt);
+  if (typeof record.finalSha256 === 'string' && record.finalSha256 !== sha256(finalText)) return fail('final-changed', `完成稿の sha256 が完了時と違います（完了時 ${short(record.finalSha256)}…、いま ${short(sha256(finalText))}…）。完了後に nat-final.md が書き換わったため測りません`, finishedAt);
 
   return { ...base, status: 'measured', reason: null, finishedAt, volume: measureText(sourceText, finalText) };
 }
@@ -269,12 +269,12 @@ export async function getEditVolume(dir: string): Promise<EditVolumeReport> {
 // ---- output ---------------------------------------------------------------------------------------------
 
 const STATUS_LABEL: Record<TargetStatus, string> = {
-  measured: '確定済み',
-  unfinished: '未確定',
+  measured: '編集完了',
+  unfinished: '未完了',
   'source-missing': '元稿が見つかりません',
-  'source-changed': '元稿が確定後に変わっています',
-  'final-missing': '確定稿がありません',
-  'final-changed': '確定稿が確定後に変わっています',
+  'source-changed': '元稿が完了後に変わっています',
+  'final-missing': '完成稿がありません',
+  'final-changed': '完成稿が完了後に変わっています',
   'invalid-record': 'finished.json を読めません',
 };
 
@@ -283,9 +283,9 @@ const pad = (s: string, n: number, right = false) => (right ? ' '.repeat(Math.ma
 
 export function renderEditVolume(report: EditVolumeReport): string {
   const lines: string[] = [];
-  if (report.results.length === 0) lines.push(`確定済みの run が見つかりません（finished.json が見つかりません）: ${report.root}`);
+  if (report.results.length === 0) lines.push(`編集完了の run が見つかりません（finished.json が見つかりません）: ${report.root}`);
   else {
-    const head = ['run', 'id', '元稿 文/字', '確定稿 文/字', '変えた文', '追加字', '削除字', '状態'];
+    const head = ['run', 'id', '元稿 文/字', '完成稿 文/字', '変えた文', '追加字', '削除字', '状態'];
     const rows = report.results.map((r) => {
       const v = r.volume;
       if (!v) return [r.run, r.id, '-', '-', '-', '-', '-', `${STATUS_LABEL[r.status]}${r.reason ? `: ${r.reason}` : ''}`];

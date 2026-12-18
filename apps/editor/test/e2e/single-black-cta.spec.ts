@@ -334,7 +334,7 @@ for (const scheme of ['light', 'dark'] as const) {
         await page.setViewportSize(vp);
         await page.goto(`${app.origin}/?lang=ja`);
 
-        await expect(page.getByRole('heading', { level: 1, name: /の番|書いている/ })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
         await settled(page);
 
         const { hits } = await visibleAccentElements(page);
@@ -363,9 +363,9 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`${app.editorBase}/?lang=ja`);
-      await page.locator('header.top').getByRole('button', { name: '直し終えた' }).click();
-      await page.getByRole('button', { name: '確定して直し終える' }).click();
-      await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
+      await page.locator('header.top').getByRole('button', { name: '編集を完了' }).click();
+      await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+      await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
       await expect(page.locator('article.judgment')).toHaveCount(2);
       await expect(page.locator('.completion .btn-primary')).toBeVisible();
       await settled(page);
@@ -383,7 +383,7 @@ for (const scheme of ['light', 'dark'] as const) {
       }
 
       await page.setViewportSize({ width: 1440, height: 900 });
-      const saveTrigger = page.getByRole('button', { name: '事例として残す' }).first();
+      const saveTrigger = page.getByRole('button', { name: '修正例に追加' }).first();
       await expect(saveTrigger).toBeVisible();
       await saveTrigger.click();
       await expect(page.locator('.completion .example-scope')).toBeVisible();
@@ -401,7 +401,7 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width: 1440, height: 900 });
 
       await page.goto(`${app.origin}/?lang=ja#/ledger`);
-      await expect(page.getByRole('heading', { level: 1, name: '判断台帳' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'スタイルルール' })).toBeVisible();
       await expect(page.locator('.cand-row')).toHaveCount(0);
 
       await page.goto(`${app.origin}/?lang=ja#/ledger/examples`);
@@ -429,7 +429,7 @@ for (const scheme of ['light', 'dark'] as const) {
         await page.setViewportSize(vp);
         await page.goto(`${app.origin}/?lang=ja#/settings`);
         await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
-        await expect(page.locator('.settings-segments')).toHaveCount(2);
+        await expect(page.locator('.settings-segments')).toHaveCount(4);
         await settled(page);
 
         // Settings has no primary of its own; the one black is the plain sidebar's 新しく書く (hidden in the drawer at 390).

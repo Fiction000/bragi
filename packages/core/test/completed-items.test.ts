@@ -95,7 +95,7 @@ test('multi-target selection="any": finished when any target has finished.json',
     const by = Object.fromEntries(result.drafts.map((d) => [d.slug, d]));
 
     assert.equal(by['ab-done'].stage, 'confirmed');
-    assert.equal(by['ab-done'].stageLabel, '確定済み');
+    assert.equal(by['ab-done'].stageLabel, '完了');
     assert.equal(by['ab-done'].waitingOn, 'none');
     assert.equal(by['ab-done'].editorRuns[0].selection, 'any');
 
@@ -167,8 +167,8 @@ test('non-PR completed drafts become confirmed (waitingOn: none); repo-backed or
     const result = await scanDrafts(root, { indexFile: null, github: async () => ({ 'example/site': [] }) });
     const by = Object.fromEntries(result.drafts.map((d) => [d.slug, d]));
 
-    assert.deepEqual([by['sns-done'].stage, by['sns-done'].stageLabel, by['sns-done'].waitingOn], ['confirmed', '確定済み', 'none']);
-    assert.deepEqual([by['repo-done-no-pr'].stage, by['repo-done-no-pr'].stageLabel, by['repo-done-no-pr'].waitingOn], ['pr-unknown', 'PR不明', 'agent']);
+    assert.deepEqual([by['sns-done'].stage, by['sns-done'].stageLabel, by['sns-done'].waitingOn], ['confirmed', '完了', 'none']);
+    assert.deepEqual([by['repo-done-no-pr'].stage, by['repo-done-no-pr'].stageLabel, by['repo-done-no-pr'].waitingOn], ['pr-unknown', '完了', 'agent']);
 
     // Closed-only PR still keeps pr-unknown
     const closedOnly = deriveStage(facts({

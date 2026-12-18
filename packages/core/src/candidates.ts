@@ -59,21 +59,21 @@ const ORDER: Record<CandidateState, number> = { answered: 0, open: 1, 'in-ledger
 export function renderCandidates(slug: string, reports: ParsedReport[], candidates: Candidate[], author: string = loadSettings().author): string {
   const count = (s: CandidateState) => candidates.filter((c) => c.state === s).length;
   const lines = [
-    `# 判断の候補：${slug}`,
+    `# ルールの提案：${slug}`,
     '',
-    `報告 ${reports.length}本（${reports.map((r) => `${r.report} [${r.status ?? 'status なし'}]`).join('、') || 'なし'}）。質問 ${candidates.length}件：台帳に未登録で回答あり ${count('answered')}・未登録で回答なし ${count('open')}・台帳に登録済み ${count('in-ledger')}。`,
-    `台帳には入れていません。採るのは${author}だけ（UI か、回答の取り込み）。`,
+    `報告 ${reports.length}本（${reports.map((r) => `${r.report} [${r.status ?? 'status なし'}]`).join('、') || 'なし'}）。質問 ${candidates.length}件：ルールに未追加で回答あり ${count('answered')}・未登録で回答なし ${count('open')}・ルールに追加済み ${count('in-ledger')}。`,
+    `スタイルルールには追加していません。追加できるのは${author}だけ（UI か、回答の取り込み）。`,
   ];
   for (const c of [...candidates].sort((a, b) => ORDER[a.state] - ORDER[b.state] || a.report.localeCompare(b.report) || a.line - b.line)) {
-    lines.push('', `## ${c.id}（${c.state === 'in-ledger' ? `台帳に登録済み ${c.decision!.id}${c.decision!.status === 'retired' ? '・取り消し済み' : ''}` : c.state === 'answered' ? '回答あり・未登録' : '未登録・回答なし'}）${c.title}`);
-    lines.push(`- 出どころ: ${c.report} L${c.line}${c.label ? `　区分: ${c.label}` : ''}`);
+    lines.push('', `## ${c.id}（${c.state === 'in-ledger' ? `ルールに追加済み ${c.decision!.id}${c.decision!.status === 'retired' ? '・無効' : ''}` : c.state === 'answered' ? '回答あり・未登録' : '未登録・回答なし'}）${c.title}`);
+    lines.push(`- 出典: ${c.report} L${c.line}${c.label ? `　区分: ${c.label}` : ''}`);
     if (c.refs.length) lines.push(`- 箇所の指摘: ${c.refs.join('・')}`);
     if (c.findingIds.length) lines.push(`- 区分欄でこの質問を指す指摘: ${c.findingIds.join('・')}`);
     if (c.basis) lines.push(`- 根拠: ${c.basis}`);
     if (c.choices.length) lines.push(`- 選択肢: ${c.choices.map((x) => `${x.key}${x.key === c.recommended ? '（推奨）' : ''} ${x.text}`).join(' ／ ')}`);
     else if (c.choicesRaw) lines.push(`- 選択肢（分けられず原文）: ${c.choicesRaw}`);
     if (c.answer) lines.push(`- 回答: ${c.answer}`);
-    if (c.state !== 'in-ledger' && c.suggestion) lines.push(`- 台帳に入れるなら（案）: ${c.suggestion}`);
+    if (c.state !== 'in-ledger' && c.suggestion) lines.push(`- ルールにするなら（案）: ${c.suggestion}`);
     if (c.state !== 'in-ledger') lines.push(`- 既定: scope ${c.proposed.scope}（${c.proposed.draft} だけ）／ source ${c.proposed.source}`);
   }
   return `${lines.join('\n')}\n`;

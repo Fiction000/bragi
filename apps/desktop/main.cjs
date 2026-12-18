@@ -25,10 +25,40 @@ const secrets = () => (secretBroker ??= createSecretBroker({ safeStorage, dir: p
 
 const escapeHtml = text => String(text ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+function detectUiLang() {
+  const envLang = String(process.env.BRAGI_LANG || '').trim().toLowerCase();
+  if (envLang === 'ja' || envLang === 'en') return envLang;
+  try {
+    const raw = fs.readFileSync(path.join(app.getPath('userData'), 'bragi.config.json'), 'utf8');
+    const cfg = JSON.parse(raw);
+    if (cfg && (cfg.lang === 'ja' || cfg.lang === 'en')) return cfg.lang;
+  } catch { /* fall through */ }
+  try {
+    return String(app.getLocale() || '').toLowerCase().startsWith('ja') ? 'ja' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+const STOPPED_COPY = {
+  ja: {
+    heading: 'サーバーが停止しました',
+    body: 'Bragi のサーバーが動いていません。再起動してください。',
+    restart: '再起動',
+  },
+  en: {
+    heading: 'The server stopped',
+    body: "Bragi's server isn't running. Restart it.",
+    restart: 'Restart',
+  },
+};
+
 function stoppedPage(detail) {
-  const html = `<!doctype html><meta charset="utf-8"><title>Bragi</title>
+  const lang = detectUiLang();
+  const copy = STOPPED_COPY[lang] || STOPPED_COPY.en;
+  const html = `<!doctype html><html lang="${lang}"><meta charset="utf-8"><title>Bragi</title>
 <style>body{font:15px/1.7 -apple-system,sans-serif;max-width:34rem;margin:15vh auto;padding:0 1.5rem;color:#222}pre{white-space:pre-wrap;background:#f3f3f3;padding:.75rem;border-radius:6px;font-size:12px}a{display:inline-block;padding:.45rem 1.2rem;border-radius:6px;background:#222;color:#fff;text-decoration:none}</style>
-<h1>サーバーが止まりました</h1><p>Bragi のサーバーが動いていません。再起動してください。</p>${detail ? `<pre>${escapeHtml(detail)}</pre>` : ''}<p><a href="${RESTART_URL}">再起動</a></p>`;
+<h1>${copy.heading}</h1><p>${copy.body}</p>${detail ? `<pre>${escapeHtml(detail)}</pre>` : ''}<p><a href="${RESTART_URL}">${copy.restart}</a></p></html>`;
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
 }
 

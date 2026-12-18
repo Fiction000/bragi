@@ -141,9 +141,9 @@ test('bragi candidates / recurrence: text and --json, read-only, errors exit 1',
   const before = await snapshot(root);
   const args = ['--drafts-root', drafts, '--ledger', ledger, '--tasknotes', path.join(root, 'none')];
   const cand = (await run('node', [bragi, 'candidates', 'first-sample', ...args])).stdout;
-  assert.match(cand, /質問 3件：台帳に未登録で回答あり 1・未登録で回答なし 1・台帳に登録済み 1/);
+  assert.match(cand, /質問 3件：ルールに未追加で回答あり 1・未登録で回答なし 1・ルールに追加済み 1/);
   assert.match(cand, /## Q02（回答あり・未登録）結びを足すか。/);
-  assert.match(cand, /## Q01（台帳に登録済み D-2026-11-16-first-q01）/);
+  assert.match(cand, /## Q01（ルールに追加済み D-2026-11-16-first-q01）/);
   const json = JSON.parse((await run('node', [bragi, 'candidates', 'first-sample', '--json', ...args])).stdout);
   assert.deepEqual(json.candidates.map((c: { id: string; state: string }) => `${c.id}:${c.state}`), ['Q01:in-ledger', 'Q02:answered', 'Q03:open']);
   const rec = (await run('node', [bragi, 'recurrence', ...args])).stdout;

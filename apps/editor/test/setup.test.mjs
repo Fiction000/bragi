@@ -320,7 +320,7 @@ test('first launch with the sample goes straight to a list of the two sample art
     assert.equal(done.status, 200);
     assert.equal((await done.json()).sample, 'Welcome to Bragi.md');
     const list = await (await s.api('/api/dashboard')).json();
-    assert.deepEqual(list.drafts.map(d => d.title).sort(), ['Welcome to Bragi', 'Your next draft: taking suggestions']);
+    assert.deepEqual(list.drafts.map(d => d.title).sort(), ['Welcome to Bragi', 'Your next draft: using suggestions']);
     assert.equal(list.scope.kind, 'sample');
   } finally { await s.close(); }
 });
@@ -398,7 +398,7 @@ test('the sample is two articles: the first teaches finishing and adopting, the 
     assert.ok(first.text.includes(quote(dict['finish.button'])), `${lang}: article 1 names the finish button as the screen does`);
     assert.ok(!first.text.includes(quote('確定')) && !second.text.includes(quote('確定')), `${lang}: never the old button name`);
     assert.ok(first.text.includes(quote(dict['completion.next.try'].replace(/\s*→$/, ''))), `${lang}: article 1 names the next-article action`);
-    assert.ok(second.text.includes(quote(dict['action.adopt'])), `${lang}: article 2 names the accept button as the review card does`);
+    assert.ok(second.text.includes(quote(dict['action.accept'])), `${lang}: article 2 names the accept button as the review card does`);
     assert.ok(second.text.includes(quote(dict['review.skip'])), `${lang}: article 2 names the skip button as the review card does`);
     assert.ok(second.text.includes(quote(dict['finish.button'])), `${lang}: article 2 can be finished the same way`);
     const [a, b] = [first, second].map(x => x.text.match(/^# (.+)$/m)[1]);
@@ -408,7 +408,7 @@ test('the sample is two articles: the first teaches finishing and adopting, the 
     for (const x of articles) assert.ok(x.text.split(/\n## /).length >= 4, `${lang}: ${x.name} has sections to review one by one`);
   }
   const enAll = SAMPLE.en.map(a => a.text).join('\n');
-  for (const stale of ['"Review this section"', '"Adopt"', '"Reject"', 'At the bottom of the screen']) {
+  for (const stale of ['"Ask for a review of this section"', '"Adopt"', '"Reject"', 'At the bottom of the screen']) {
     assert.ok(!enAll.includes(stale), `en sample must not contain stale UI wording: ${stale}`);
   }
 });

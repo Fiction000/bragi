@@ -288,13 +288,13 @@ test('prose is an answer, an empty reply fails, and a failure says only its kind
     const prose = await app.roundTrip({ kind: 'article' });
     assert.deepEqual(prose.done, { status: 'completed', answer: 'ただの文章です。', thread: prose.session.thread, stale: false });
     app.agent.control.next.push('   ');
-    assert.deepEqual((await app.roundTrip({ kind: 'article' })).done, { status: 'failed', error: '回答が空です', code: 'empty' });
+    assert.deepEqual((await app.roundTrip({ kind: 'article' })).done, { status: 'failed', error: '回答が空でした', code: 'empty' });
     app.agent.control.next.push({ fail: 'fetch failed: connect ECONNREFUSED 127.0.0.1:1' });
-    assert.deepEqual((await app.roundTrip({ kind: 'article' })).done, { status: 'failed', error: '質問に失敗しました', errorCode: 'network', provider: 'hermes-runs' });
+    assert.deepEqual((await app.roundTrip({ kind: 'article' })).done, { status: 'failed', error: '回答を受け取れませんでした', errorCode: 'network', provider: 'hermes-runs' });
     app.agent.control.next.push({ fail: 'model overloaded' });
-    assert.deepEqual((await app.roundTrip({ kind: 'article' })).done, { status: 'failed', error: '質問に失敗しました', errorCode: 'rate_limit', provider: 'hermes-runs' });
+    assert.deepEqual((await app.roundTrip({ kind: 'article' })).done, { status: 'failed', error: '回答を受け取れませんでした', errorCode: 'rate_limit', provider: 'hermes-runs' });
     app.agent.control.next.push({ fail: 'something odd happened' });
-    assert.deepEqual((await app.roundTrip({ kind: 'article' })).done, { status: 'failed', error: '質問に失敗しました', errorCode: 'unknown', provider: 'hermes-runs' });
+    assert.deepEqual((await app.roundTrip({ kind: 'article' })).done, { status: 'failed', error: '回答を受け取れませんでした', errorCode: 'unknown', provider: 'hermes-runs' });
   } finally { await app.close(); }
 });
 

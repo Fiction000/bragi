@@ -233,9 +233,9 @@ process.exit(2);
     expect(refused.results[0].isError).toBe(true);
     expect(JSON.parse(refused.results[0].content[0].text).error.code).toBe('UNCOMMITTED_EDITS_EXIST');
 
-    await page.getByRole('button', { name: '直し終えた' }).click();
-    await page.getByRole('button', { name: '確定して直し終える' }).click();
-    await expect(page.locator('.top .finished-mark')).toHaveText('確定済み');
+    await page.getByRole('button', { name: '編集を完了' }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+    await expect(page.locator('.top .finished-mark')).toHaveText('編集完了');
 
     const dash = await (await page.request.get(`${origin}/api/dashboard`)).json();
     expect(dash.drafts.find((d: { slug: string }) => d.slug === 'hello-loop').stage).toBe('confirmed');

@@ -84,8 +84,8 @@ export function viewLabel(view: View, _drafts?: Pick<DraftsSummary, 'plain' | 'a
     all: 'side.all',
     archived: 'side.archived',
     proposals: 'side.proposals',
-    ledger: 'ledger.title',
-    examples: 'ledger.title',
+    ledger: 'side.styleRules',
+    examples: 'side.examples',
     settings: 'settings.title',
     copy: 'side.group.copy',
   };

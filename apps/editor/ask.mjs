@@ -202,7 +202,7 @@ export async function handleAskApi(deps) {
   if (req.method === 'DELETE' && match) {
     if (!ask.result) {
       ask.status = 'cancelled';
-      ask.result = { status: 'failed', error: '質問に失敗しました', errorCode: 'cancelled' };
+      ask.result = { status: 'failed', error: '質問を停止しました', errorCode: 'cancelled' };
       if (ask.runId) await agent.cancel(ask.runId).catch(() => {});
     }
     return send(res, 200, { status: ask.status });
@@ -213,14 +213,14 @@ export async function handleAskApi(deps) {
     const run = await agent.get(ask.runId);
     ask.status = run.status ?? ask.status;
     if (FAILED.includes(ask.status)) {
-      ask.result = { status: 'failed', error: '質問に失敗しました', ...runFailure(run) };
+      ask.result = { status: 'failed', error: '回答を受け取れませんでした', ...runFailure(run) };
       return send(res, 200, ask.result);
     }
     if (!DONE.includes(ask.status)) return send(res, 200, { status: ask.status });
     const parsed = parseAskAnswer(typeof run.output === 'string' ? run.output : '');
     ask.result = parsed.valid
       ? { status: 'completed', answer: parsed.answer, thread: ask.thread, stale: ask.stale, ...(ask.imageAttached === null ? {} : { imageAttached: ask.imageAttached }) }
-      : { status: 'failed', error: '回答が空です', code: 'empty' };
+      : { status: 'failed', error: '回答が空でした', code: 'empty' };
     return send(res, 200, ask.result);
   }
   return send(res, 404, { error: 'Not found' });

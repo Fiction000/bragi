@@ -225,7 +225,7 @@ test('PR1 end-to-end: Drafts banner/AI badge, Done PR badges/open-PR top orderin
     await page.goto(`${fx.origin}/#/published`);
     await expect(page).toHaveURL(`${fx.origin}/#/done`);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^完了$/);
-    await page.getByRole('group', { name: '並べ方' }).getByRole('button', { name: '更新順' }).click();
+    await page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '更新順' }).click();
     const doneSlugs = await page.locator('.q-row[data-slug]').evaluateAll(els => els.map(e => e.getAttribute('data-slug')));
     expect(doneSlugs[0]).toBe('done-open-pr');
     await expect(page.locator('.q-row[data-slug="done-open-pr"]')).toContainText('PR #201');
@@ -251,7 +251,7 @@ test('PR1 end-to-end: Drafts banner/AI badge, Done PR badges/open-PR top orderin
     await expect(page.locator('.q-row[data-slug="manual-archived-alpha"]').getByTestId('archive-source-manual')).toHaveText('手動');
 
     // Restoring an auto-archived item writes archived: false so it stays out of Archive across reload
-    await page.locator('.q-row[data-slug="done-merged-22d"]').getByRole('button', { name: /を一覧に戻す$/ }).click();
+    await page.locator('.q-row[data-slug="done-merged-22d"]').getByRole('button', { name: /をアーカイブから戻す$/ }).click();
     await expect(page.locator('.q-row[data-slug="done-merged-22d"]')).toHaveCount(0);
     await page.reload();
     await expect(page.locator('.q-row[data-slug="done-merged-22d"]')).toHaveCount(0);
@@ -423,7 +423,7 @@ test('B4 regression: partial Undo failure keeps remaining entries in toast, repo
 
     // Archive all 3 done drafts
     await page.getByTestId('archive-all-done').click();
-    await page.getByRole('dialog').getByRole('button', { name: '片付ける' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'アーカイブ' }).click();
     await expect(page.locator('.q-row[data-slug]')).toHaveCount(0);
     await expect(page.locator('.dash-toast')).toBeVisible();
 
@@ -444,7 +444,7 @@ test('B4 regression: partial Undo failure keeps remaining entries in toast, repo
 
     await page.locator('.dash-toast').getByRole('button', { name: '元に戻す' }).click();
     // Error message must report actual reverted count (1), NOT 0!
-    await expect(page.locator('.dash-error[role="alert"]')).toContainText('1 件は戻しましたが');
+    await expect(page.locator('.dash-error[role="alert"]')).toContainText('1 件を元に戻しました');
     // Toast stays visible for the remaining 2 un-reverted drafts
     await expect(page.locator('.dash-toast')).toBeVisible();
     await expect(page.locator('.dash-toast')).toContainText('2 件');

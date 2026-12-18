@@ -99,7 +99,7 @@ test.describe('the ledger', () => {
   });
 
   test('R2-F18 under 1024px the page heading is left to the bar above; at 390 scope · kind read as one line and rows take no patchy hover', async ({ browser }) => {
-    for (const [route, name] of [['/#/ledger', '判断台帳'], ['/#/ledger/examples', '判断台帳'], ['/#/proposals', '採否待ち'], ['/#/settings', '設定']] as const) {
+    for (const [route, name] of [['/#/ledger', 'スタイルルール'], ['/#/ledger/examples', 'スタイルルール'], ['/#/proposals', 'ルールの提案'], ['/#/settings', '設定']] as const) {
       const page = await open(browser, `${lib.origin}${route}`, 390);
       const heading = page.getByRole('heading', { level: 1, name: new RegExp(name) });
       await expect(heading).toHaveCount(1);
@@ -125,67 +125,67 @@ test.describe('the ledger', () => {
     await expect(page.locator('tbody tr')).toHaveCount(15);
     await page.locator('body').click({ position: { x: 600, y: 10 } });
     await page.keyboard.press('/');
-    await expect(page.getByRole('searchbox', { name: '判断ルールを探す' })).toBeFocused();
+    await expect(page.getByRole('searchbox', { name: 'ルールを検索' })).toBeFocused();
     expect(new URL(page.url()).hash).toBe('#/ledger');
-    await page.getByRole('tab', { name: /修正事例/ }).click();
+    await page.getByRole('tab', { name: /修正例/ }).click();
     await expect(page.locator('.example-card')).toHaveCount(3);
     await page.locator('body').click({ position: { x: 600, y: 10 } });
     await page.keyboard.press('/');
-    await expect(page.getByRole('searchbox', { name: '修正事例を探す' })).toBeFocused();
+    await expect(page.getByRole('searchbox', { name: '修正例を検索' })).toBeFocused();
     expect(new URL(page.url()).hash).toBe('#/ledger/examples');
     // The list's own / still works on the list.
     await page.goto(`${lib.origin}/#/all`);
     await expect(page.locator('.q-row').first()).toBeVisible();
     await page.locator('body').click({ position: { x: 600, y: 10 } });
     await page.keyboard.press('/');
-    await expect(page.getByRole('searchbox', { name: '記事を探す' })).toBeFocused();
+    await expect(page.getByRole('searchbox', { name: '原稿を検索' })).toBeFocused();
   });
 
   test('R2-F15/F14 the examples tab searches, filters by scope on the same track as the rules, and retires through the same dialog', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/ledger/examples`);
     await expect(page.locator('.example-card')).toHaveCount(3);
-    const scope = page.getByRole('radiogroup', { name: '範囲' });
+    const scope = page.getByRole('radiogroup', { name: '適用範囲' });
     await expect(scope.locator('.seg-track')).toHaveCount(1);
     await expect(page.locator('.example-filter-indicator')).toHaveCount(0);
-    await scope.getByRole('radio', { name: '媒体' }).click();
+    await scope.getByRole('radio', { name: '掲載先' }).click();
     await expect(page.locator('.example-card')).toHaveCount(1);
-    await scope.getByRole('radio', { name: 'すべて' }).click();
-    const find = page.getByRole('searchbox', { name: '修正事例を探す' });
+    await scope.getByRole('radio', { name: 'すべて' }).first().click();
+    const find = page.getByRole('searchbox', { name: '修正例を検索' });
     await find.fill('340路線');
     await expect(page.locator('.example-card')).toHaveCount(1);
     await expect(page.getByRole('status').filter({ hasText: '件' })).toHaveText('1 / 3 件');
     await find.fill('見出しを文にする');
     await expect(page.locator('.example-card')).toHaveCount(1);
     await find.fill('どこにもない');
-    await expect(page.getByText('条件に合う事例はありません。')).toBeVisible();
+    await expect(page.getByText('条件に合う修正例はありません。')).toBeVisible();
     await page.getByRole('button', { name: '絞り込みを解除' }).click();
     await expect(page.locator('.example-card')).toHaveCount(3);
     await expect(find).toHaveValue('');
     // 取り消す, as on the rules tab: a confirm dialog that gives focus back when cancelled.
-    const retire = page.locator('.example-card').first().getByRole('button', { name: /^この事例を取り消す：/ });
-    await expect(retire).toHaveText('取り消す');
+    const retire = page.locator('.example-card').first().getByRole('button', { name: /^この修正例を無効にする：/ });
+    await expect(retire).toHaveText('無効にする');
     await retire.click();
-    const dialog = page.getByRole('dialog', { name: 'この事例を取り消しますか' });
+    const dialog = page.getByRole('dialog', { name: 'この修正例を無効にしますか？' });
     await expect(dialog).toBeVisible();
     await shot(page, 'examples-retire-confirm-1440-light.png');
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await expect(retire).toBeFocused();
     await retire.click();
-    await dialog.getByRole('button', { name: '取り消す' }).click();
-    await expect(page.getByText('事例を取り消しました')).toBeVisible();
+    await dialog.getByRole('button', { name: '無効にする' }).click();
+    await expect(page.getByText('修正例を無効にしました')).toBeVisible();
     await expect(page.locator('.example-card')).toHaveCount(2);
-    await page.getByRole('checkbox', { name: '取り消し済みも表示' }).check();
-    await expect(page.locator('.example-card[data-status="retired"]')).toContainText('取り消し済み');
+    await page.getByRole('checkbox', { name: '無効なルールも表示' }).check();
+    await expect(page.locator('.example-card[data-status="retired"]')).toContainText('に無効');
   });
 
   test('R2-F8 the confirm dialog gives focus back to what opened it on Cancel and on Escape', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/ledger`);
     const retire = page.locator('tbody tr').first().locator('.ledger-retire');
     await retire.click();
-    const dialog = page.getByRole('dialog', { name: 'この判断を取り消しますか' });
+    const dialog = page.getByRole('dialog', { name: 'このルールを無効にしますか？' });
     await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: 'やめる' }).click();
+    await dialog.getByRole('button', { name: 'キャンセル' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(retire).toBeFocused();
     await retire.click();
@@ -199,7 +199,7 @@ test.describe('the ledger', () => {
 test.describe('the list', () => {
   test('R2-F10 the drafts search has its own clear button; R2-F20 the row ⋯ menu opens on its first item, arrows move, Escape returns to ⋯', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/all`, 390);
-    const find = page.getByRole('searchbox', { name: '記事を探す' });
+    const find = page.getByRole('searchbox', { name: '原稿を検索' });
     await find.fill('PR');
     const clear = page.locator('.dash-find').getByRole('button', { name: '検索語を消す' });
     await expect(clear).toBeVisible();
@@ -275,7 +275,7 @@ test.describe('the list', () => {
 
   test('R2-F14 a candidate\'s scope choices sit on a sunken track apart from the 範囲 label', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/proposals`);
-    const scope = page.getByTestId('cand-detail').getByRole('radiogroup', { name: '範囲' });
+    const scope = page.getByTestId('cand-detail').getByRole('radiogroup', { name: '適用範囲' });
     await expect(scope.locator('.seg-track [role="radio"]')).toHaveCount(2);
     expect(await scope.locator('.seg-track').evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
     await shot(page, 'proposals-1440-light.png');
@@ -463,7 +463,7 @@ test.describe('the editor', () => {
     await expect(switcher).toHaveCount(0);
     await expect(page.locator('.top .doc-title')).toBeFocused();
     await page.getByRole('button', { name: '編集メニュー' }).click();
-    const help = page.getByRole('menuitem', { name: /使い方とキー操作/ });
+    const help = page.getByRole('menuitem', { name: /ヘルプとショートカット|使い方とショートカット/ });
     const other = page.getByRole('menuitem', { name: /見出しへ移動/ });
     const [h, o] = [await rect(help), await rect(other)];
     expect(h.width).toBeCloseTo(o.width, 0);
@@ -476,7 +476,7 @@ test.describe('the editor', () => {
     const page = await openEditor(browser, 390);
     await page.locator('body').click({ position: { x: 2, y: 700 } });
     await page.keyboard.press('?');
-    const help = page.getByRole('dialog', { name: '使い方・ショートカット' });
+    const help = page.getByRole('dialog', { name: '使い方とショートカット' });
     await expect(help).toBeVisible();
     const chord = help.locator('.help-chord');
     const [cmd, enter] = [await rect(chord.locator('kbd').first()), await rect(chord.locator('kbd').last())];
@@ -485,7 +485,7 @@ test.describe('the editor', () => {
     await expect(help).toContainText('ダイアログ・ポップオーバーを閉じる');
     await expect(help).toContainText('元に戻す');
     await expect(help).toContainText('やり直す');
-    await expect(help).toContainText('記事や台帳を探す');
+    await expect(help).toContainText('原稿やルールを検索');
     await shot(page, 'help-390-light.png');
   });
 
@@ -496,7 +496,7 @@ test.describe('the editor', () => {
     const put = await fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json', origin: lib.origin }, body: JSON.stringify({ state: { markdown, notes: [] }, baseRevision: first.revision }) });
     expect(put.status).toBe(200);
     const page = await openEditor(browser, 1440);
-    await page.getByRole('button', { name: '直し終えた' }).click();
+    await page.getByRole('button', { name: '編集を完了' }).click();
     const risk = page.locator('[data-risk="placeholders"]');
     await expect(risk).toHaveText('未記入の箇所が 4 件あります（【体験談】 / 【数字】 / 【出典】 / ほか 1 件）');
     await shot(page, 'editor-finish-ask-1440-light.png');

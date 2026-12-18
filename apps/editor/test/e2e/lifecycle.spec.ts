@@ -39,7 +39,7 @@ const type = async (page: Page, text: string) => {
 };
 const toList = async (page: Page, name: string) => { await page.locator('.completion').getByRole('link', { name }).click(); };
 
-for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 'Reopen for editing']] as const) {
+for (const [lang, d, other] of [['ja', ja, ja['completion.reopen']], ['en', en, en['completion.reopen']]] as const) {
   test(`${lang}: finish, reload, reopen, edit and finish again; the list says writing or finished only`, async ({ page }) => {
     await plain();
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -47,7 +47,7 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
     await type(page, ' one');
     await page.getByRole('button', { name: d['finish.button'] }).first().click();
-    await page.getByRole('button', { name: d['finish.ask.confirm'] }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: d['finish.ask.confirm'] }).click();
     await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
     await expect(page.getByRole('button', { name: other })).toBeVisible();
 
@@ -66,15 +66,14 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     await page.screenshot({ path: path.join(EVIDENCE, `lifecycle-finished-${lang}.png`), fullPage: true });
 
     await toList(page, d['completion.toDrafts']);
-    await page.getByTestId('side-library-toggle').click();
-    await page.locator('nav.side a[data-view="all"]').click();
+    await page.getByTestId('dash-all-switch').click();
     const sections = () => page.locator('[data-section]').evaluateAll(items => items.map(item => item.getAttribute('data-section')));
     await expect(page.locator('[data-section="done"] h2')).toContainText(d['side.done']);
     // すべて draws only the piles that hold something; the sidebar names the plain folder's two piles and nothing of agents.
     expect(await sections()).toEqual(['done']);
     await expect(page.locator('nav.side a.side-item .side-label').first()).toHaveText(d['side.drafts']);
     const everything = () => page.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll('[title]')].map(el => el.getAttribute('title'))].join('\n'));
-    for (const banned of [d['dash.sectionAgents'], d['dash.stage.pr-unknown'], 'PR不明', 'エージェント・CI']) expect(await everything()).not.toContain(banned);
+    for (const banned of ['Agents & CI', 'PR不明', 'エージェント・CI', '判断台帳', '採否待ち', '片付けたもの']) expect(await everything()).not.toContain(banned);
     await page.screenshot({ path: path.join(EVIDENCE, `lifecycle-list-${lang}.png`), fullPage: true });
 
     await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
@@ -92,7 +91,7 @@ for (const [lang, d, other] of [['ja', ja, '編集を再開する'], ['en', en, 
     expect(posts).toEqual(['POST']);
     await type(page, ' two');
     await page.getByRole('button', { name: d['finish.button'] }).first().click();
-    await page.getByRole('button', { name: d['finish.ask.confirm'] }).click();
+    await page.locator('dialog[open]').getByRole('button', { name: d['finish.ask.confirm'] }).click();
     await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
     expect(await readFile(path.join(root, 'first.md'), 'utf8')).toBe('# First\n\nThe opening line. one two\n');
@@ -174,7 +173,7 @@ test('a list read that started before a put-away does not bring the article back
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await stale;
   const writing = page.locator('.q-row[data-slug="writing-sample"]');
-  await writing.getByRole('button', { name: /片付ける/ }).click();
+  await writing.getByRole('button', { name: /アーカイブ/ }).click();
   await expect(writing).toHaveCount(0);
   const reread = page.waitForResponse(r => new URL(r.url()).pathname === '/api/dashboard');
   release();
@@ -190,18 +189,18 @@ test('a server-mode run that is already finished opens finished, with nothing to
   await page.goto(origin);
   // Finish the first target; reloading while another target remains unfinished opens the unfinished target.
   await page.getByRole('button', { name: ja['finish.button'] }).first().click();
-  await page.getByRole('button', { name: ja['finish.ask.confirm'] }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: ja['finish.ask.confirm'] }).click();
   await expect(page.getByRole('heading', { name: ja['completion.title'] })).toBeVisible();
   await page.reload();
   await expect(page.locator('.ProseMirror')).toBeVisible();
   // Finish the remaining target so the whole run is finished; reloading then opens finished with nothing to reopen.
   await page.getByRole('button', { name: ja['finish.button'] }).first().click();
-  await page.getByRole('button', { name: ja['finish.ask.confirm'] }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: ja['finish.ask.confirm'] }).click();
   await expect(page.getByRole('heading', { name: ja['completion.title'] })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: ja['completion.title'] })).toBeVisible();
   await expect(page.locator('.ProseMirror')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '編集を再開する' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: ja['completion.reopen'] })).toHaveCount(0);
 });
 
 test('a reopening that fails says so and can be tried again', async ({ page }) => {
@@ -209,7 +208,7 @@ test('a reopening that fails says so and can be tried again', async ({ page }) =
   await page.goto(origin);
   await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
   await page.getByRole('button', { name: ja['finish.button'] }).first().click();
-  await page.getByRole('button', { name: ja['finish.ask.confirm'] }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: ja['finish.ask.confirm'] }).click();
   await page.route('**/reopen', route => route.fulfill({ status: 500, json: { error: 'no' } }), { times: 1 });
   await page.getByRole('button', { name: ja['completion.reopen'] }).click();
   await expect(page.getByRole('alert')).toHaveText(ja['completion.reopenFailed']);
@@ -222,7 +221,7 @@ test('a leftover local backup does not reopen a finished text', async ({ page })
   await page.goto(origin);
   await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
   await page.getByRole('button', { name: ja['finish.button'] }).first().click();
-  await page.getByRole('button', { name: ja['finish.ask.confirm'] }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: ja['finish.ask.confirm'] }).click();
   await expect(page.getByRole('heading', { name: ja['completion.title'] })).toBeVisible();
   // Another tab of the same article that never got its edit saved leaves one of these behind.
   const key = new URL(page.url()).pathname.split('/')[2];
@@ -243,7 +242,7 @@ test('on a phone the finished band holds both ways on without overflowing', asyn
   await page.goto(`${origin}/?lang=en`);
   await row(page, 'First').getByRole('link', { name: 'First', exact: true }).click();
   await page.locator('header.top').getByRole('button', { name: en['finish.button'] }).click();
-  await page.getByRole('button', { name: en['finish.ask.confirm'] }).click();
+  await page.locator('dialog[open]').getByRole('button', { name: en['finish.ask.confirm'] }).click();
   const button = page.getByRole('button', { name: en['completion.reopen'] });
   await expect(button).toBeVisible();
   const box = (await button.boundingBox())!;

@@ -93,10 +93,10 @@ export function validateReviewResult(value, section) {
 /** `text` is what the writer put in place of the quote: the proposal, or their own edit of it. */
 export function applyFinding(markdown, finding, text = finding.proposal) {
   const section = reviewSections(markdown).find(item => item.section_id === finding.section_id);
-  if (!section || section.section_sha !== finding.base_revision) throw Object.assign(new Error('節が更新されています'), { status: 409, code: 'stale', scope: 'section' });
+  if (!section || section.section_sha !== finding.base_revision) throw Object.assign(new Error('この節は変更されています'), { status: 409, code: 'stale', scope: 'section' });
   const pieces = section.content.split(finding.anchor.quote);
   // Only this proposal's own quote is gone or no longer unique: the others in the section are unaffected.
-  if (pieces.length !== 2) throw Object.assign(new Error('節が更新されています'), { status: 409, code: 'stale', scope: 'quote' });
+  if (pieces.length !== 2) throw Object.assign(new Error('提案の対象になった文が変わっています'), { status: 409, code: 'stale', scope: 'quote' });
   const updated = pieces[0] + text + pieces[1];
   const next = markdown.slice(0, section.start) + updated + markdown.slice(section.end);
   return { markdown: next, section: reviewSections(next).find(item => item.index === section.index && item.section_id === section.section_id) ?? null };
@@ -237,7 +237,7 @@ export async function updateReviewSession(runDir, targetId, sessionId, update, i
 
 export function parseStructuredOutput(output, section) {
   let value;
-  try { value = JSON.parse(output); } catch { return { valid: false, reason: '出力をJSONとして読めません' }; }
+  try { value = JSON.parse(output); } catch { return { valid: false, reason: 'レビュー結果を読み取れませんでした' }; }
   return validateReviewResult(value, section);
 }
 
@@ -310,7 +310,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
   }
   if (req.method === 'POST' && apiPath === '/api/reviews/start') {
     const body = await readBody(req), draft = await current();
-    if (typeof body.baseRevision !== 'string' || body.baseRevision !== draft.revision) return send(res, 409, { error: '本文が更新されています', code: 'stale' });
+    if (typeof body.baseRevision !== 'string' || body.baseRevision !== draft.revision) return send(res, 409, { error: '本文が変わっています', code: 'stale' });
     const section = await sectionFor(draft.state, body.sectionId);
     if (!section) return send(res, 404, { error: 'Unknown section' });
     const id = sessionIdFor(path.basename(runDir), targetId, section);
@@ -356,7 +356,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     let outcome;
     try {
       await updateReviewSession(runDir, targetId, id, async latest => {
-        if (latest.result?.state !== 'valid') { outcome = { status: 409, body: { error: '有効なレビュー結果がありません' } }; return latest; }
+        if (latest.result?.state !== 'valid') { outcome = { status: 409, body: { error: '使えるレビュー結果がありません' } }; return latest; }
         const finding = latest.result.findings.find(item => item.finding_id === body.findingId);
         if (!finding || latest.decisions.some(item => item.findingId === finding.finding_id) || latest.status === 'discarded') { outcome = { status: 404, body: { error: 'Finding unavailable' } }; return latest; }
         const draft = await current();
@@ -371,7 +371,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
         }
         const state = { ...draft.state, markdown: applied.markdown };
         const saved = await saveDraft(target, state, draft.revision);
-        if (!saved.saved) { outcome = { status: 409, body: { error: '本文が更新されています', code: 'stale', revision: saved.revision } }; return latest; }
+        if (!saved.saved) { outcome = { status: 409, body: { error: '本文が変わっています', code: 'stale', revision: saved.revision } }; return latest; }
         latest.decisions.push({ findingId: finding.finding_id, action: 'applied', ...(body.text !== undefined && body.text !== finding.proposal ? { text: body.text } : {}), at: new Date().toISOString() });
         // The session follows the writer's own edit; the next /session lookup finds it by section and revision.
         // If the new text no longer parses into the same section (e.g. a proposal that added a heading), there is nothing to follow: the session goes stale as before.
@@ -439,7 +439,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
   if (req.method === 'POST' && action === 'propose') {
     const body = await readBody(req);
     const finding = session.result?.findings?.find(item => item.finding_id === body.findingId);
-    if (!finding || !finding.decision_required || typeof body.answer !== 'string' || !body.answer.trim() || !session.turns?.some(turn => turn.runId === session.runId && ['completed', 'succeeded'].includes(turn.status))) return send(res, 400, { error: '話した後の判断回答が必要です' });
+    if (!finding || !finding.decision_required || typeof body.answer !== 'string' || !body.answer.trim() || !session.turns?.some(turn => turn.runId === session.runId && ['completed', 'succeeded'].includes(turn.status))) return send(res, 400, { error: '相談のあとに、あなたの回答が必要です' });
     if (!proposalOptions) return send(res, 503, { error: 'Proposal storage is not configured' });
     const { proposeDecisionFor } = await import('@wle/core');
     const result = await proposeDecisionFor(proposalOptions, { slug: `${slug}-review-${finding.finding_id.toLowerCase()}`, proposed_by: 'Bragi review', body: body.answer.trim(), kind: 'phrasing', source: withArticleTitle(`drafts/${slug}/review-${id}.md#${finding.finding_id}`, target.title), scope: 'draft', draft: slug, check: { type: 'none' } });

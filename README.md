@@ -4,7 +4,7 @@
   <img src="docs/images/readme-hero.png" alt="Bragi — Your edits, remembered by AI. Write with AI. Keep your voice. Local-first Agent-Human CMS with a Decision Ledger." width="100%">
 </p>
 
-**Your edits, remembered by AI.** Write with AI. Keep your voice. — Local-first Agent-Human CMS that turns your edits into a Decision Ledger and teaches AI agents your writing style across every medium.
+**Your edits, remembered by AI.** Write with AI. Keep your voice. — Local-first Agent-Human CMS that turns your edits into **Style rules** and **Examples** and teaches AI agents how you write across every platform.
 
 <p>
   <a href="https://github.com/Fiction000/bragi/actions/workflows/ci.yml"><img src="https://github.com/Fiction000/bragi/actions/workflows/ci.yml/badge.svg" alt="CI (Linux, macOS, Windows)"></a>
@@ -38,12 +38,12 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/proposals.png" alt="Bragi candidates screen showing proposals from an agent with Adopt and Reject buttons">
-      <p align="center"><sub><b>Proposals</b> — Agent &amp; edit-distilled candidates wait here until you decide.</sub></p>
+      <img src="docs/images/proposals.png" alt="Bragi suggested rules screen showing rules proposed from edits or an agent with Add rule and Dismiss buttons">
+      <p align="center"><sub><b>Suggested rules</b> — Agent &amp; edit-distilled rules wait here until you add or dismiss them.</sub></p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/ledger.png" alt="Bragi decision ledger showing active decisions and one retired decision">
-      <p align="center"><sub><b>Decision Ledger</b> — Adopted rules live as plain Markdown files; retire any rule in two lines.</sub></p>
+      <img src="docs/images/ledger.png" alt="Bragi style rules screen showing active rules and one turned-off rule">
+      <p align="center"><sub><b>Style rules</b> — Added rules live as plain Markdown files; turn off any rule in two lines.</sub></p>
     </td>
   </tr>
 </table>
@@ -58,9 +58,9 @@
   <img src="docs/images/readme-loop.png" alt="The Bragi Feedback Loop: Edit in Bragi -> Distill Diff -> Adopt into Decision Ledger -> Next Draft via MCP" width="100%">
 </p>
 
-| 1. Download &amp; open a sample | 2. Connect your AI agent in 1 click | 3. Edit, Finish, Adopt → AI remembers |
+| 1. Download &amp; open a sample | 2. Connect your AI agent in 1 click | 3. Edit, Finish, Add rule → AI remembers |
 | :--- | :--- | :--- |
-| Install [`Bragi-0.1.0-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.2/Bragi-0.1.0-arm64.dmg) and launch **Bragi**. Choose **Try a sample first** — or point it at any plain Markdown folder, Obsidian vault, or GitHub repo. | Open **Connect agent** (`#/connect`) to wire up **Claude Code**, **Claude Desktop**, **Cursor**, or **Codex** over local MCP in one click (plus copy-paste JSON for Windsurf, Zed, and Gemini CLI). | Edit your manuscript and click **Finish**. Bragi distills your edits into candidate rules (and agents can propose candidates too). Click **Adopt** to write one ledger file — every next draft's `get_context` call applies it automatically. |
+| Install [`Bragi-0.1.0-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.2/Bragi-0.1.0-arm64.dmg) and launch **Bragi**. Choose **Try a sample first** — or point it at any plain Markdown folder, Obsidian vault, or GitHub repo. | Open **Settings** (`#/settings`, legacy `#/connect` redirects) to wire up **Claude Code**, **Claude Desktop**, **Cursor**, or **Codex** over local MCP in one click (plus copy-paste JSON for Windsurf, Zed, and Gemini CLI). | Edit your manuscript and click **Finish editing**. Bragi distills your edits into suggested rules (and agents can suggest rules too). Click **Add rule** to write one style rule file — every next draft's `get_context` call applies it automatically. |
 
 <p align="center">
   <img src="docs/diagrams/overview.svg" alt="Bragi's parts: an agent reaches the MCP server, you use the editor and the command line, and everything lands in plain folders. The only path into the ledger runs through the editor.">
@@ -294,20 +294,21 @@ drafts/
   drafts.index.yaml                # optional: articles that have no folder (see drafts.index.example.yaml)
 ```
 
-![The stages an article passes through, from writing to published. An article waiting for the author's confirmation is highlighted; one with every target finished but no PR found is shown as PR unknown.](docs/diagrams/stages.svg)
+![Document lifecycle: Drafts move to Done when you finish editing or a recorded PR merges, and either stage can be Archived or restored without changing its stage.](docs/diagrams/stages.svg)
 
-The stage is derived from these files and never written by hand. The furthest progress wins, so an old `needs_input` report next to an editor run does not hold the article back.
+Documents have a 2-stage lifecycle — **Drafts** (`draft`) and **Done** (`done`) — plus an independent **Archive** flag (`archived`). Underlying `stage` keys are still derived from files for compatibility (`status.override.json` and `stageLabels`) and map onto the two stages:
 
-| stage key | default name | rule |
-|---|---|---|
-| `published` | 公開済み (published) | a linked PR is merged and none is open |
-| `awaiting-confirm` | {author}確定待ち (awaiting the author's confirmation) | an editor target lacks `finished.json`, whether or not a PR is open; an open PR with no editor run counts the same. A PR does not mean the author confirmed |
-| `gate-ci` | ゲート/CI (gate and CI) | confirmed, PR open, and either CI is not green or the gate verdict is missing, belongs to an older head, or is `BLOCKED` or `MANUAL_CHECK` |
-| `merge-ready` | マージ待ち (ready to merge) | confirmed, PR open, CI green, and the gate comment says `MERGE_OK` or `NEEDS_<WORD>` for the current head |
-| `pr-unknown` | PR不明 (PR unknown) | every target is finished but no PR is found; "waiting for a PR" is not claimed |
-| `awaiting-decision` | {author}判断待ち (awaiting the author's decision) | the latest review report says `status: needs_input` |
-| `writing` | 執筆中 (writing) | none of the above |
-| `awaiting-pr` | PR待ち (awaiting a PR) | never derived; only `status.override.json` can set it |
+| stage key | default name | lifecycle | rule |
+|---|---|---|---|
+| `writing` | 下書き (Draft) | `draft` | none of the below |
+| `awaiting-decision` | 回答が必要 (Needs your answer) | `draft` | the latest review report says `status: needs_input` |
+| `awaiting-confirm` | 確認が必要 (Needs your review) | `draft` | an editor target lacks `finished.json`, whether or not a PR is open; an open PR with no editor run counts the same |
+| `confirmed` | 完了 (Done) | `done` | every target is finished with no repo/PR link |
+| `awaiting-pr` | 完了 (Done) | `done` | only set via `status.override.json` |
+| `pr-unknown` | 完了 (Done) | `done` | every target is finished and no PR is found |
+| `gate-ci` | 完了・PR オープン (Done · PR open) | `done` | finished, recorded PR open, and CI or review gate is still pending/failing |
+| `merge-ready` | 完了・マージ可 (Done · ready to merge) | `done` | finished, recorded PR open, CI green, and review gate is `MERGE_OK` or `NEEDS_<WORD>` for the current head |
+| `published` | 完了 (Done) | `done` | a recorded PR is merged and none is open (legacy `status.override.json` `stage: "published"` also maps to Done) |
 
 A PR whose state `gh` could not read is treated as open. The stage keys are what `stageLabels` and `status.override.json` use. The gate verdict is read from a PR comment (format under "Workflow conventions"); any `NEEDS_<WORD>` is reported as `NEEDS_AUTHOR`. The rules are in `packages/core/src/stage.ts` and are pinned by `packages/core/test/scan.test.ts`.
 
@@ -334,7 +335,7 @@ More about the list:
 - **Open decisions (未決).** The questions of a `needs_input` report that holds the article at the decision step, plus the `〔<author>の…〕` and `〔要確認…〕` placeholders still in the manuscript. Structural markers such as `〔図1：キャプション〕` are not counted.
 - **Due date (期限).** `status.override.json`, then `drafts.index.yaml`, then the task note (see `BRAGI_TASKNOTES`) whose `key` or `kanban` id the article's files mention most, then a `due:` line in a brief. Finished task notes are ignored.
 - **`status.override.json`.** `{ "stage": "...", "waiting_on": "...", "due": "YYYY-MM-DD", "pr": "https://...", "archived": true }`, all keys optional. `waiting_on` is `agent`, `author`, `ci` or `none`.
-- **片付け (putting an article away).** The editor's list has a 片付ける action on every row and, under 公開済み, one that puts every published article away. It writes `"archived": true` into the article's `status.override.json` (or `archived: true` into its `drafts.index.yaml` entry, comments kept) and nothing else: no file is moved or deleted, the stage is unchanged, and `list_drafts` still returns the article with `archived: true`. Put-away articles fold into 片付けたもの at the bottom, where 戻す removes the flag again (and the override file, if nothing else was in it). An override file the scanner cannot read is left alone and the request is refused.
+- **Archive (`archived`).** Every row has an **Archive** action, and **Done** (`#/done`) offers **Archive all** (`まとめてアーカイブ`). Archiving writes `"archived": true` into `status.override.json` (or `archived: true` into `drafts.index.yaml`) without moving or deleting files. Optional **Keeping documents tidy** (`hygiene`) settings in `#/settings` can auto-archive Done documents after 7/14/30 days (off by default) and flag inactive drafts after 14 days (configurable). Restoring from **Archive** (`#/archived`) clears the flag (or sets `archived: false` when auto-archive is on so the document stays out of Archive). `bragi list` hides archived documents by default (pass `--archived` to include them), and MCP `list_drafts` returns `lifecycle`, `archived`, `archivedBy`, and `prUnchecked`.
 - **Articles without a folder** go in `drafts.index.yaml` at the drafts root; they are marked 手で登録 (registered by hand).
 
 The list only reads: `/api/dashboard` accepts GET, the scan opens files for reading, and the UI sends no other request.

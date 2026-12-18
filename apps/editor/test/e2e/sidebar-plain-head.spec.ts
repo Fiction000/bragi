@@ -100,20 +100,20 @@ test('1440×900: the place, its branch and 新しく書く head the sidebar, the
   await expect(bar.locator('.ws-toggle .ws-name')).toHaveText('ブログ原稿');
   await expect(nav.getByTestId('git-state').locator('.git-branch')).toContainText('main');
   await expect(nav.getByTestId('git-state').locator('.git-ahead')).toHaveText('未送信 2 件');
-  const create = nav.getByRole('button', { name: '新しく書く' });
+  const create = nav.getByRole('button', { name: '新規作成' });
   await expect(create).toBeVisible();
-  // The order: the place, the branch, the button, then the primary inboxes; the button spans the sidebar's width.
+  // The order: the place, the branch, the button, then the Documents group; the button spans the sidebar's width.
   const y = async (l: ReturnType<Page['locator']>) => (await l.boundingBox())!.y;
   expect(await y(bar)).toBeLessThan(await y(nav.getByTestId('git-state')));
   expect(await y(nav.getByTestId('git-state'))).toBeLessThan(await y(create));
-  expect(await y(create)).toBeLessThan(await y(nav.locator('.side-primary').first()));
+  expect(await y(create)).toBeLessThan(await y(nav.locator('.side-group').first()));
   const [btn, items] = [(await create.boundingBox())!, (await nav.locator('.side-item').first().boundingBox())!];
   expect(Math.round(btn.width)).toBe(Math.round(items.width));
   // None of the three is said twice: the list pane has no place, no branch and no button of its own.
   const main = page.locator('.shell-main');
   await expect(main.getByTestId('workspace-bar')).toHaveCount(0);
   await expect(main.getByTestId('git-state')).toHaveCount(0);
-  await expect(main.getByRole('button', { name: '新しく書く' })).toHaveCount(0);
+  await expect(main.getByRole('button', { name: '新規作成' })).toHaveCount(0);
   await expect(main.locator('.dash-scope')).toBeVisible();
   // While the first-step card is open its button is the black one, and 新しく書く is an outline.
   await expect(main.locator('.dash-orient-open')).toBeVisible();
@@ -133,7 +133,7 @@ test('1440×900: the place, its branch and 新しく書く head the sidebar, the
   await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
   await settled(page);
   expect((await blacks(page)).length).toBeLessThanOrEqual(1);
-  await side(page).getByRole('button', { name: '新しく書く' }).click();
+  await side(page).getByRole('button', { name: '新規作成' }).click();
   await expect(page.locator('dialog.draft-dialog[open]')).toBeVisible();
   await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -145,12 +145,12 @@ test('390×844: the drawer opens on the same block, switches the place, and 新�
   await page.goto(`${origin}/`);
   await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeAttached();
   // At this width the list shows none of the three; they wait in the drawer.
-  await expect(page.locator('.shell-main').getByRole('button', { name: '新しく書く' })).toHaveCount(0);
+  await expect(page.locator('.shell-main').getByRole('button', { name: '新規作成' })).toHaveCount(0);
   await page.locator('.mhead-menu').click();
   const d = drawer(page);
   await expect(d.getByTestId('workspace-bar').locator('.ws-name').first()).toHaveText('ブログ原稿');
   await expect(d.getByTestId('git-state').locator('.git-ahead')).toHaveText('未送信 2 件');
-  const create = d.getByRole('button', { name: '新しく書く' });
+  const create = d.getByRole('button', { name: '新規作成' });
   await expect(create).toBeVisible();
   await settled(page);
   const geometry = await page.evaluate(() => ({
@@ -199,7 +199,7 @@ test('片付けたもの: eight put away and two out still get the search and th
   const { drafts } = await (await fetch(`${origin}/api/dashboard`)).json();
   for (const d of drafts.slice(0, 8)) expect((await api('/api/drafts/archive', { slug: d.slug, archived: true })).status).toBe(200);
   await page.goto(`${origin}/#/archived`);
-  await expect(page.getByRole('heading', { level: 1, name: /片付けたもの\s*8/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /アーカイブ\s*8/ })).toBeVisible();
   await expect(page.locator('.dash-tools')).toBeVisible();
   await page.goto(`${origin}/#/`);
   await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
@@ -214,7 +214,7 @@ test('a new-draft dialog left by the back button does not open again on its own 
   await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
   await side(page).locator('.side-item[data-view="mine"]').click();
   await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible();
-  await side(page).getByRole('button', { name: '新しく書く' }).click();
+  await side(page).getByRole('button', { name: '新規作成' }).click();
   await expect(dialog).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('heading', { level: 1, name: '設定' })).toBeVisible();
@@ -237,12 +237,12 @@ test('新しく書く waits for the list: off while it cannot be read, and a pre
   failing = true;
   await page.locator('a.masthead-back').click();
   await expect(page.locator('.shell-main .load-error')).toBeVisible();
-  const create = side(page).getByRole('button', { name: '新しく書く' });
+  const create = side(page).getByRole('button', { name: '新規作成' });
   await expect(create).toBeVisible();
   await expect(create).toBeDisabled();
   await create.evaluate(b => (b as HTMLButtonElement).click());
   failing = false;
-  await page.locator('.shell-main .load-error').getByRole('button', { name: 'もう一度読む' }).click();
+  await page.locator('.shell-main .load-error').getByRole('button', { name: '再読み込み' }).click();
   await expect(page.locator('.q-row').first()).toBeVisible();
   await page.waitForTimeout(400);
   await expect(dialog, 'nothing was pressed while the list was missing').toHaveCount(0);

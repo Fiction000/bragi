@@ -53,19 +53,19 @@ test('sourceLabel maps known internal source IDs in ja and en and returns null f
     assert.equal(sourceLabel('text'), '本文の直し');
     assert.equal(sourceLabel('synthetic'), 'サンプル');
     assert.equal(sourceLabel('synthetic#Q02'), 'サンプル');
-    assert.equal(sourceLabel('editor:finish'), '仕上げ画面');
-    assert.equal(sourceLabel('editor:ledger'), '判断台帳');
+    assert.equal(sourceLabel('editor:finish'), '編集完了画面');
+    assert.equal(sourceLabel('editor:ledger'), 'スタイルルール');
     assert.equal(sourceLabel('manual'), '手動登録');
     assert.equal(sourceLabel('written by hand'), '手動登録');
     assert.equal(sourceLabel('unknown-internal-id'), null);
     assert.equal(sourceLabel('toString'), null);
   });
   withLang('en', () => {
-    assert.equal(sourceLabel('text'), 'Draft edits');
+    assert.equal(sourceLabel('text'), 'Edits to the text');
     assert.equal(sourceLabel('synthetic'), 'Sample');
     assert.equal(sourceLabel('synthetic#Q02'), 'Sample');
     assert.equal(sourceLabel('editor:finish'), 'Finish screen');
-    assert.equal(sourceLabel('editor:ledger'), 'Decision ledger');
+    assert.equal(sourceLabel('editor:ledger'), 'Style rules');
     assert.equal(sourceLabel('manual'), 'Manual entry');
     assert.equal(sourceLabel('unknown-internal-id'), null);
   });
@@ -76,7 +76,7 @@ test('a real file name or path is never read as an internal source ID', () => {
     assert.equal(sourceLabel(source), null, source);
   }
   assert.equal(sourceLabel('review'), 'レビュー');
-  assert.deepEqual(formatLedgerSource('review.md#Q03'), { label: '判断記録', anchor: 'Q03' });
+  assert.deepEqual(formatLedgerSource('review.md#Q03'), { label: '記録元不明', anchor: 'Q03' });
   assert.equal(formatProvenance({ meta: { draft: null, kind: 'phrasing', source: 'drafts/gone/v1/text.md' } }), '言い回し');
 });
 
@@ -93,7 +93,7 @@ test('formatProvenance resolves article titles, localizes known IDs, and falls b
     assert.equal(formatProvenance(proposal({ source: 'drafts/gone/v1/text#E00' })), '本文の直しから');
     assert.equal(formatProvenance(proposal({ source: 'synthetic#Q01' })), 'サンプルから');
     assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'phrasing' })), '言い回し');
-    assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'weird_kind' })), '判断記録');
+    assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'weird_kind' })), '記録元不明');
     assert.doesNotMatch(formatProvenance(proposal({ source: 'text' })), /textから/);
     assert.doesNotMatch(formatProvenance(proposal({ source: 'synthetic' })), /synthetic/);
   });
@@ -101,10 +101,10 @@ test('formatProvenance resolves article titles, localizes known IDs, and falls b
   withLang('en', () => {
     assert.equal(formatProvenance(proposal({ draft: 'my-draft', source: 'synthetic' }), { 'my-draft': 'Night Train' }), 'From your edits to “Night Train”');
     assert.equal(formatProvenance(proposal({ source: 'drafts/my-draft/v1/text#E00 (title: Night Train)' })), 'From your edits to “Night Train”');
-    assert.equal(formatProvenance(proposal({ source: 'text' })), 'Source: Draft edits');
+    assert.equal(formatProvenance(proposal({ source: 'text' })), 'Source: Edits to the text');
     assert.equal(formatProvenance(proposal({ source: 'synthetic#Q01' })), 'Source: Sample');
     assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'phrasing' })), 'Phrasing');
-    assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'weird_kind' })), 'Decision record');
+    assert.equal(formatProvenance(proposal({ source: 'unknown_internal_42', kind: 'weird_kind' })), 'Unknown source');
     assert.doesNotMatch(formatProvenance(proposal({ source: 'text' })), /From text/i);
     assert.doesNotMatch(formatProvenance(proposal({ source: 'synthetic' })), /synthetic/i);
   });
@@ -113,38 +113,38 @@ test('formatProvenance resolves article titles, localizes known IDs, and falls b
 test('formatLedgerSource localizes known source IDs, preserves anchors, and hides unknown raw IDs', () => {
   withLang('ja', () => {
     assert.deepEqual(formatLedgerSource('drafts/essay/v1/text#E00 (title: 終電の設計)'), { label: '「終電の設計」から', anchor: null });
-    assert.deepEqual(formatLedgerSource('drafts/gone/v1/text#E00'), { label: '元の記事は見つかりません', anchor: null });
+    assert.deepEqual(formatLedgerSource('drafts/gone/v1/text#E00'), { label: '元の原稿は見つかりません', anchor: null });
     assert.deepEqual(formatLedgerSource('synthetic#Q02'), { label: 'サンプル', anchor: 'Q02' });
     assert.deepEqual(formatLedgerSource('text'), { label: '本文の直し', anchor: null });
-    assert.deepEqual(formatLedgerSource('unknown_internal_42#Q09'), { label: '判断記録', anchor: 'Q09' });
+    assert.deepEqual(formatLedgerSource('unknown_internal_42#Q09'), { label: '記録元不明', anchor: 'Q09' });
   });
   withLang('en', () => {
     assert.deepEqual(formatLedgerSource('drafts/essay/v1/text#E00 (title: Night Train)'), { label: 'From “Night Train”', anchor: null });
-    assert.deepEqual(formatLedgerSource('drafts/gone/v1/text#E00'), { label: 'The original article is gone', anchor: null });
+    assert.deepEqual(formatLedgerSource('drafts/gone/v1/text#E00'), { label: 'The original document is gone', anchor: null });
     assert.deepEqual(formatLedgerSource('synthetic#Q02'), { label: 'Sample', anchor: 'Q02' });
-    assert.deepEqual(formatLedgerSource('text'), { label: 'Draft edits', anchor: null });
-    assert.deepEqual(formatLedgerSource('unknown_internal_42'), { label: 'Decision record', anchor: null });
+    assert.deepEqual(formatLedgerSource('text'), { label: 'Edits to the text', anchor: null });
+    assert.deepEqual(formatLedgerSource('unknown_internal_42'), { label: 'Unknown source', anchor: null });
   });
 });
 
 test('formatScope and formatCandidateScope share one localized format with no raw article', () => {
   withLang('ja', () => {
-    assert.equal(formatScope({ scope: 'medium', medium: 'article', draft: null }), '媒体：記事');
-    assert.equal(formatCandidateScope({ scope: 'medium', medium: 'article' }), '媒体：記事');
-    assert.equal(formatScope({ scope: 'medium', medium: 'blog', draft: null }), '媒体：ブログ');
-    assert.equal(formatCandidateScope({ scope: 'medium', medium: 'blog' }), '媒体：ブログ');
-    assert.equal(formatScope({ scope: 'draft', medium: null, draft: 'slug-1' }, { 'slug-1': '記事題名' }), '記事：記事題名');
-    assert.equal(formatCandidateScope({ scope: 'draft', medium: null }), '記事');
-    assert.equal(formatScope({ scope: 'global', medium: null, draft: null }), '全体');
-    assert.equal(formatCandidateScope({ scope: 'global', medium: null }), '全体');
+    assert.equal(formatScope({ scope: 'medium', medium: 'article', draft: null }), '掲載先：記事');
+    assert.equal(formatCandidateScope({ scope: 'medium', medium: 'article' }), '掲載先：記事');
+    assert.equal(formatScope({ scope: 'medium', medium: 'blog', draft: null }), '掲載先：ブログ');
+    assert.equal(formatCandidateScope({ scope: 'medium', medium: 'blog' }), '掲載先：ブログ');
+    assert.equal(formatScope({ scope: 'draft', medium: null, draft: 'slug-1' }, { 'slug-1': '記事題名' }), 'この原稿：記事題名');
+    assert.equal(formatCandidateScope({ scope: 'draft', medium: null }), 'この原稿');
+    assert.equal(formatScope({ scope: 'global', medium: null, draft: null }), 'すべて');
+    assert.equal(formatCandidateScope({ scope: 'global', medium: null }), 'すべて');
   });
   withLang('en', () => {
-    assert.equal(formatScope({ scope: 'medium', medium: 'article', draft: null }), 'Medium: Article');
-    assert.equal(formatCandidateScope({ scope: 'medium', medium: 'article' }), 'Medium: Article');
-    assert.equal(formatScope({ scope: 'medium', medium: 'note', draft: null }), 'Medium: Note');
-    assert.equal(formatCandidateScope({ scope: 'medium', medium: 'note' }), 'Medium: Note');
-    assert.equal(formatScope({ scope: 'global', medium: null, draft: null }), 'All');
-    assert.equal(formatCandidateScope({ scope: 'global', medium: null }), 'All');
+    assert.equal(formatScope({ scope: 'medium', medium: 'article', draft: null }), 'Platform: Article');
+    assert.equal(formatCandidateScope({ scope: 'medium', medium: 'article' }), 'Platform: Article');
+    assert.equal(formatScope({ scope: 'medium', medium: 'note', draft: null }), 'Platform: Note');
+    assert.equal(formatCandidateScope({ scope: 'medium', medium: 'note' }), 'Platform: Note');
+    assert.equal(formatScope({ scope: 'global', medium: null, draft: null }), 'Everywhere');
+    assert.equal(formatCandidateScope({ scope: 'global', medium: null }), 'Everywhere');
   });
 });
 

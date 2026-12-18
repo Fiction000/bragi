@@ -109,33 +109,33 @@ test('JA surfaces hide raw article/text/synthetic/Before/After, match rename tit
 
   await page.goto(`${origin}/?lang=ja#/all`);
   await page.getByRole('button', { name: '終電の設計の操作' }).click();
-  await page.locator('.q-row .row-menu-list').getByRole('menuitem', { name: '名前を変える' }).click();
+  await page.locator('.q-row .row-menu-list').getByRole('menuitem', { name: '名前を変更' }).click();
   const renameDialog = page.locator('dialog.draft-dialog[open]');
-  await expect(renameDialog.getByRole('heading')).toHaveText('ファイル名を変える');
-  await expect(renameDialog.locator('button[type="submit"]')).toHaveText('ファイル名を変える');
+  await expect(renameDialog.getByRole('heading')).toHaveText('ファイル名を変更');
+  await expect(renameDialog.locator('button[type="submit"]')).toHaveText('変更');
   await page.keyboard.press('Escape');
 
   // 2. Decision ledger
   await page.goto(`${origin}/#/ledger`);
   await expect(page.locator('.decision-table')).toBeVisible();
   const ledgerText = await page.locator('main.ledger').innerText();
-  expect(ledgerText).toContain('判断ルール\n1');
-  expect(await page.locator('.decision-table .scope-chip').first().getAttribute('title')).toContain('媒体：記事');
+  expect(ledgerText).toContain('ルール\n1');
+  expect(await page.locator('.decision-table .scope-chip').first().getAttribute('title')).toContain('掲載先：記事');
   expect(ledgerText).not.toContain('textから');
   expect(ledgerText).not.toContain('synthetic');
   expect(ledgerText).not.toMatch(/\barticle\b/i);
 
   // 3. Examples view + add form
-  await page.getByRole('tab', { name: /修正事例/ }).click();
+  await page.getByRole('tab', { name: /修正例/ }).click();
   await expect(page.locator('article.example-card')).toHaveCount(1);
-  await page.getByRole('button', { name: '＋ 事例を追加' }).click();
-  const form = page.getByRole('form', { name: '＋ 事例を追加' });
+  await page.getByRole('button', { name: '＋ 修正例を追加' }).click();
+  const form = page.getByRole('form', { name: '＋ 修正例を追加' });
   await expect(form.getByLabel('直す前')).toBeVisible();
   await expect(form.getByLabel('直した後')).toBeVisible();
-  await form.getByRole('radio', { name: '媒体' }).click();
-  await expect(form.getByRole('combobox', { name: '媒体' }).locator('option')).toHaveText(['記事']);
+  await form.getByRole('radio', { name: '掲載先' }).click();
+  await expect(form.getByRole('combobox', { name: '掲載先' }).locator('option')).toHaveText(['記事']);
   const examplesText = await page.locator('main.ledger').innerText();
-  expect(examplesText).toContain('修正事例');
+  expect(examplesText).toContain('修正例');
   expect(examplesText).not.toMatch(/\b(Before|After|article)\b/);
 
   // 4. Finish screen scope segments & unit spacing
@@ -148,14 +148,14 @@ test('JA surfaces hide raw article/text/synthetic/Before/After, match rename tit
   await page.keyboard.press('End');
   await page.keyboard.type('のだ。');
   expect((await saveResp).status()).toBe(200);
-  await page.getByRole('button', { name: '直し終えた' }).first().click();
-  await page.getByRole('button', { name: '確定して直し終える' }).click();
-  await expect(page.getByRole('heading', { name: '直し終えました' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'この直しから見えた判断　1 件' })).toBeVisible();
+  await page.getByRole('button', { name: '編集を完了' }).first().click();
+  await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
+  await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'この直しから見つかったルール案　1 件' })).toBeVisible();
 
   const finishText = await page.locator('.completion').innerText();
   expect(finishText).toContain('1 か所');
-  expect(finishText).toContain('根拠の直し 1 か所');
+  expect(finishText).toContain('元になった直し 1 か所');
   expect(finishText).not.toMatch(/\barticle\b/i);
   await expect(page.locator('article.judgment').getByRole('radio', { name: '記事', exact: true })).toHaveAttribute('aria-checked', 'true');
 });
@@ -170,7 +170,7 @@ test('EN surfaces hide From text / synthetic / raw article, and match rename tit
     await banner.locator('li.cand-row').nth(1).click();
     combinedProposalsText += '\n' + (await banner.innerText());
   }
-  expect(combinedProposalsText).toContain('Source: Draft edits');
+  expect(combinedProposalsText).toContain('Source: Edits to the text');
   expect(combinedProposalsText).toContain('Source: Sample');
   expect(combinedProposalsText).not.toContain('From text');
   expect(combinedProposalsText).not.toMatch(/\bsynthetic\b/i);
@@ -180,13 +180,13 @@ test('EN surfaces hide From text / synthetic / raw article, and match rename tit
   await page.locator('.q-row .row-menu-list').getByRole('menuitem', { name: 'Rename' }).click();
   const renameDialog = page.locator('dialog.draft-dialog[open]');
   await expect(renameDialog.getByRole('heading')).toHaveText('Rename file');
-  await expect(renameDialog.locator('button[type="submit"]')).toHaveText('Rename file');
+  await expect(renameDialog.locator('button[type="submit"]')).toHaveText('Rename');
   await page.keyboard.press('Escape');
 
   await page.goto(`${origin}/#/ledger`);
   await expect(page.locator('.decision-table')).toBeVisible();
   const ledgerText = await page.locator('main.ledger').innerText();
-  expect(await page.locator('.decision-table .scope-chip').first().getAttribute('title')).toContain('Medium: Article');
+  expect(await page.locator('.decision-table .scope-chip').first().getAttribute('title')).toContain('Platform: Article');
   expect(ledgerText).not.toContain('From text');
   expect(ledgerText).not.toMatch(/\bsynthetic\b/i);
   expect(ledgerText).not.toContain('Medium: article');

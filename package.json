@@ -1,6 +1,6 @@
 {
   "name": "bragi-cms",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bragi: local-first editorial CMS, author decision ledger, and MCP server for human-agent co-writing.",
   "license": "MIT",
   "author": "Fiction000",

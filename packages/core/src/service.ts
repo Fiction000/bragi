@@ -120,10 +120,18 @@ export async function getContext(o: ServiceOptions, slug?: string | null, extra?
   return (await getContextWithMedium(o, slug, extra)).text;
 }
 
-async function isDraftsDirMissingInValidParent(draftsRoot: string | null): Promise<boolean> {
+function isInsideRoot(target: string, root: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(target));
+  return Boolean(rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+async function isDraftsDirMissingInValidParent(draftsRoot: string | null, vaultRoot?: string | null): Promise<boolean> {
   if (!draftsRoot) return false;
   const missingSelf = await lstat(draftsRoot).then(() => false, (err: NodeJS.ErrnoException) => err?.code === 'ENOENT');
   if (!missingSelf) return false;
+  if (vaultRoot && isInsideRoot(draftsRoot, vaultRoot)) {
+    return stat(vaultRoot).then((info) => info.isDirectory(), () => false);
+  }
   return stat(path.dirname(draftsRoot)).then((info) => info.isDirectory(), () => false);
 }
 
@@ -134,21 +142,25 @@ export async function getContextWithMedium(
   extra: GetContextOptions = {},
 ): Promise<{ text: string; medium: string | null }> {
   const cleanSlug = typeof slug === 'string' && slug.trim() ? slug.trim() : null;
+  if (cleanSlug === null && !extra.allowUnknownDraft) {
+    throw new UnknownDraft('', []);
+  }
   const requestedMedium = typeof extra.medium === 'string' && extra.medium.trim() ? extra.medium.trim() : null;
+
+  let configuredVault: string | null = null;
+  try { configuredVault = loadSettings().vault; } catch { /* handled when reading defaultLedgerDir / draftsRoot */ }
 
   // If the configured vault itself is gone (moved/deleted/unmounted), surface that error rather than returning empty pre-draft rules.
   if (!o.draftsRoot) {
-    let vault: string | null = null;
-    try { vault = loadSettings().vault; } catch { /* handled when reading defaultLedgerDir / draftsRoot */ }
-    if (vault) {
-      const info = await stat(vault);
+    if (configuredVault) {
+      const info = await stat(configuredVault);
       if (!info.isDirectory()) {
-        throw Object.assign(new Error(`vault is not a directory: ${vault}`), { code: 'ENOTDIR' });
+        throw Object.assign(new Error(`vault is not a directory: ${configuredVault}`), { code: 'ENOTDIR' });
       }
     }
   } else if (cleanSlug === null) {
     const existsAsDir = await stat(o.draftsRoot).then((info) => info.isDirectory(), () => false);
-    if (!existsAsDir && !(await isDraftsDirMissingInValidParent(o.draftsRoot))) {
+    if (!existsAsDir && !(await isDraftsDirMissingInValidParent(o.draftsRoot, configuredVault))) {
       await stat(o.draftsRoot);
     }
   }
@@ -167,7 +179,7 @@ export async function getContextWithMedium(
       let tolerableMissing = e instanceof UnknownDraft;
       if (!tolerableMissing && (e as NodeJS.ErrnoException)?.code === 'ENOENT') {
         const resolvedDraftsRoot = o.draftsRoot ?? (() => { try { return defaultDraftsRoot(); } catch { return null; } })();
-        tolerableMissing = await isDraftsDirMissingInValidParent(resolvedDraftsRoot);
+        tolerableMissing = await isDraftsDirMissingInValidParent(resolvedDraftsRoot, configuredVault);
       }
       if (!extra.allowUnknownDraft || !tolerableMissing) throw e;
       targetDraft = cleanSlug;

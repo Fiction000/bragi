@@ -1611,11 +1611,12 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           return response(res, 200, { ...scan, drafts: await annotateActiveWork(scan.drafts, runsDir), hygiene, hygieneWritable });
         } catch (error) {
           if (await leftForSetup(res)) return;
+          let configuredVault = null;
+          try { configuredVault = loadSettings(env).vault; } catch { /* fall back to immediate parent check */ }
           const missingDraftsDir =
             !plainRoot &&
             error?.code === 'ENOENT' &&
-            await fs.lstat(draftsRoot).then(() => false, err => err?.code === 'ENOENT') &&
-            await fs.stat(path.dirname(draftsRoot)).then(info => info.isDirectory(), () => false);
+            await isMissingDraftsDirInValidParent(draftsRoot, configuredVault);
           if (missingDraftsDir) {
             let author = '著者';
             try { author = loadSettings(env).author; } catch { /* fall back to default author */ }
@@ -1847,6 +1848,18 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   return server;
 }
 
+async function isMissingDraftsDirInValidParent(draftsRoot, vaultRoot = null) {
+  const missingSelf = await fs.lstat(draftsRoot).then(() => false, err => err?.code === 'ENOENT');
+  if (!missingSelf) return false;
+  if (vaultRoot) {
+    const rel = path.relative(path.resolve(vaultRoot), path.resolve(draftsRoot));
+    if (rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
+      return fs.stat(vaultRoot).then(info => info.isDirectory(), () => false);
+    }
+  }
+  return fs.stat(path.dirname(draftsRoot)).then(info => info.isDirectory(), () => false);
+}
+
 function isDirectServerInvocation() {
   if (!process.argv[1]) return false;
   try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); }
@@ -1963,6 +1976,7 @@ if (isDirectServerInvocation()) {
           process.once('exit', clear);
           process.once('SIGINT', () => shutdown(130));
           process.once('SIGTERM', () => shutdown(0));
+          if (process.platform !== 'win32') process.once('SIGHUP', () => shutdown(129));
         }
       } catch {
         // Non-fatal: server still runs even if runtime origin file cannot be written.

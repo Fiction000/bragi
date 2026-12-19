@@ -156,6 +156,24 @@ test('CLI bragi-editor with nonexistent BRAGI_VAULT returns HTTP 500 on /api/das
   assert.match(body.error ?? '', /Cannot read/);
 });
 
+test('CLI bragi-editor with valid vault and nested missing drafts folder (content/drafts) returns /api/dashboard 200 without creating content/', async (t) => {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-cli-nested-drafts-')));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const home = path.join(tmp, 'home');
+  const vault = path.join(tmp, 'nested-vault');
+  await mkdir(home, { recursive: true });
+  await mkdir(vault, { recursive: true });
+  const configFile = path.join(home, 'bragi.config.json');
+  await writeFile(configFile, JSON.stringify({ vault, drafts: 'content/drafts' }));
+
+  const { origin } = await spawnCliEditor(t, cleanEnv(home, { BRAGI_CONFIG: configFile }));
+  const dashRes = await fetch(`${origin}/api/dashboard`);
+  assert.equal(dashRes.status, 200, await dashRes.clone().text());
+  const dash = await dashRes.json();
+  assert.deepEqual(dash.drafts, []);
+  await assert.rejects(() => access(path.join(vault, 'content')), { code: 'ENOENT' });
+});
+
 test('CLI bragi-editor --run mode and a second server do not overwrite or delete a live server editor-origin.json', async (t) => {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-cli-origin-guard-')));
   t.after(() => rm(tmp, { recursive: true, force: true }));

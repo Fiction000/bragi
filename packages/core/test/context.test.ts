@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -191,4 +191,54 @@ test('getContextWithMedium(allowUnknownDraft): rejects missing/unmounted draftsR
     assert.match(ok.text, /D-2026-11-16-g-q01/);
     assert.match(ok.text, /D-2026-11-16-m-q02/);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('getContextWithMedium(allowUnknownDraft): brand-new plain vault without .bragi/ succeeds, nonexistent plain vault still throws, and blank slug requires allowUnknownDraft', async () => {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'wle-ctx-plain-')));
+  const prevEnv = {
+    BRAGI_CONFIG: process.env.BRAGI_CONFIG,
+    BRAGI_VAULT: process.env.BRAGI_VAULT,
+    BRAGI_DRAFTS: process.env.BRAGI_DRAFTS,
+    BRAGI_LEDGER: process.env.BRAGI_LEDGER,
+  };
+  const restoreEnv = () => {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  try {
+    delete process.env.BRAGI_VAULT;
+    delete process.env.BRAGI_DRAFTS;
+    delete process.env.BRAGI_LEDGER;
+
+    // 1. Brand-new empty plain vault (no .bragi/ directory at all yet) -> succeeds with 0 rules.
+    const plainVault = path.join(dir, 'fresh-plain');
+    await mkdir(plainVault, { recursive: true });
+    const cfg = path.join(dir, 'bragi.config.json');
+    await writeFile(cfg, JSON.stringify({ layout: 'plain', vault: plainVault }));
+    process.env.BRAGI_CONFIG = cfg;
+
+    const ok = await getContextWithMedium({}, 'planned-draft', { allowUnknownDraft: true, medium: 'blog' });
+    assert.match(ok.text, /planned-draft（未登録原稿・事前コンテキスト）/);
+    assert.equal(ok.medium, 'blog');
+    assert.match(ok.text, /有効なルール 0件/);
+
+    // 2. Nonexistent plain vault -> still throws ENOENT (never masked as pre-draft context).
+    const missingCfg = path.join(dir, 'bragi-missing.config.json');
+    await writeFile(missingCfg, JSON.stringify({ layout: 'plain', vault: path.join(dir, 'no-such-vault') }));
+    process.env.BRAGI_CONFIG = missingCfg;
+    await assert.rejects(
+      () => getContextWithMedium({}, 'planned-draft', { allowUnknownDraft: true, medium: 'blog' }),
+      (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
+    );
+
+    // 3. Omitted / blank slug without allowUnknownDraft -> throws UnknownDraft.
+    process.env.BRAGI_CONFIG = cfg;
+    await assert.rejects(() => getContextWithMedium({}, undefined), UnknownDraft);
+    await assert.rejects(() => getContextWithMedium({}, '   '), UnknownDraft);
+  } finally {
+    restoreEnv();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

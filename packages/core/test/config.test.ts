@@ -288,3 +288,142 @@ test('settings: copySources refuses bad id, path-like label, duplicate id, unsaf
     await withFile(content, (file) => assert.throws(() => loadSettings({ BRAGI_CONFIG: file }), ConfigError, JSON.stringify(content)));
   }
 });
+
+test('settings: webhooks.onFinish parses valid config and emits redacted warnings for invalid entries without throwing', async () => {
+  assert.deepEqual(loadSettings({}).webhooks, { onFinish: null });
+
+  const sampleKey = 'sig-sample-value';
+  const sampleAuth = 'AuthSample val-123';
+  const badKey = 'bad\r\ncanary-a';
+  const badAuth = 'AuthSample bad\ncanary-b';
+
+  await withFile({
+    webhooks: {
+      onFinish: {
+        url: 'http://100.64.0.10:8080/hooks/abc?p=redacted-check',
+        secret: sampleKey,
+        authorization: sampleAuth,
+        timeoutMs: 2500,
+        headers: { 'X-Custom': 'yes' },
+      },
+    },
+  }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual(s.warnings, []);
+    assert.deepEqual(s.webhooks.onFinish, {
+      url: 'http://100.64.0.10:8080/hooks/abc?p=redacted-check',
+      secret: sampleKey,
+      authorization: sampleAuth,
+      timeoutMs: 2500,
+      headers: { 'X-Custom': 'yes' },
+    });
+  });
+
+  for (const [label, webhooks] of [
+    ['non-object', 'bad-value-canary'],
+    ['bad-onFinish', { onFinish: 42 }],
+    ['ftp-scheme', { onFinish: { url: 'ftp://example.com/canary-path' } }],
+    ['file-scheme', { onFinish: { url: 'file:///etc/passwd?canary=1' } }],
+    ['userinfo', { onFinish: { url: 'https://user:canary-pass@example.com/hook' } }],
+    ['fragment', { onFinish: { url: 'https://example.com/hook#canary-frag' } }],
+    ['unknown-key', { other: { canary: 'secret-canary' } }],
+  ] as const) {
+    await withFile({ webhooks }, (file) => {
+      const s = loadSettings({ BRAGI_CONFIG: file });
+      assert.equal(s.webhooks.onFinish, null, label);
+      assert.ok(s.warnings.length > 0, `${label} should warn`);
+      const joined = s.warnings.join('\n');
+      assert.doesNotMatch(joined, /canary|secret-token/, `${label} warning must not leak values`);
+    });
+  }
+
+  await withFile({
+    webhooks: {
+      onFinish: {
+        url: 'https://hooks.example.com/ok',
+        secret: badKey,
+        authorization: badAuth,
+        timeoutMs: 'fast',
+        headers: { 'X-Good': 'ok', 'X-Bad': 'line1\r\nline2-canary' },
+      },
+    },
+  }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual(s.webhooks.onFinish, {
+      url: 'https://hooks.example.com/ok',
+      headers: { 'X-Good': 'ok' },
+    });
+    assert.doesNotMatch(s.warnings.join('\n'), /canary/);
+    assert.equal(s.warnings.length, 4);
+  });
+
+  // Missing url (env-only URL override): no warning, all valid sibling fields preserved.
+  await withFile({
+    webhooks: {
+      onFinish: {
+        secret: sampleKey,
+        authorization: sampleAuth,
+        timeoutMs: 1800,
+        headers: { 'X-Custom': 'env-override' },
+      },
+    },
+  }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual(s.warnings, []);
+    assert.deepEqual(s.webhooks.onFinish, {
+      secret: sampleKey,
+      authorization: sampleAuth,
+      timeoutMs: 1800,
+      headers: { 'X-Custom': 'env-override' },
+    });
+  });
+
+  // Invalid file url: emits redacted warning and omits url, while keeping valid sibling fields.
+  await withFile({
+    webhooks: {
+      onFinish: {
+        url: 'ftp://example.com/canary-invalid',
+        secret: sampleKey,
+        authorization: sampleAuth,
+        headers: { 'X-Keep': 'yes' },
+      },
+    },
+  }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.equal(s.warnings.length, 1);
+    assert.doesNotMatch(s.warnings[0], /canary/);
+    assert.deepEqual(s.webhooks.onFinish, {
+      secret: sampleKey,
+      authorization: sampleAuth,
+      headers: { 'X-Keep': 'yes' },
+    });
+  });
+
+  // Empty webhooks.onFinish (no valid fields at all) resolves to null.
+  await withFile({ webhooks: { onFinish: {} } }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual(s.warnings, []);
+    assert.equal(s.webhooks.onFinish, null);
+  });
+
+  // Non-Latin-1 characters (> U+00FF) in authorization or headers emit redacted warnings and are ignored.
+  const nonLatinAuth = 'AuthSample \u3042';
+  const nonLatinHdr = 'val-\u65e5\u672c\u8a9e';
+  await withFile({
+    webhooks: {
+      onFinish: {
+        url: 'https://hooks.example.com/ok',
+        authorization: nonLatinAuth,
+        headers: { 'X-Good': 'ascii-ok', 'X-NonLatin': nonLatinHdr },
+      },
+    },
+  }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual(s.webhooks.onFinish, {
+      url: 'https://hooks.example.com/ok',
+      headers: { 'X-Good': 'ascii-ok' },
+    });
+    assert.equal(s.warnings.length, 2);
+    assert.doesNotMatch(s.warnings.join('\n'), /\u3042|\u65e5\u672c\u8a9e/);
+  });
+});

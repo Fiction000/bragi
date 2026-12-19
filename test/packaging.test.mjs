@@ -178,7 +178,7 @@ test('build-dist deletes stale files in an isolated output directory without tou
   assert.match(copiedHtml, /<!doctype html>/);
 });
 
-test('release.yml enforces human approval gate, OIDC npm >= 11.5.1, tag ref checkout, and safe Homebrew tap updates', async () => {
+test('release.yml enforces human approval gate, OIDC npm >= 11.15.0 staged publish, tag ref checkout, and safe Homebrew tap updates', async () => {
   const raw = await readFile(path.join(repoRoot, '.github/workflows/release.yml'), 'utf8');
   const wf = YAML.parse(raw);
 
@@ -189,12 +189,14 @@ test('release.yml enforces human approval gate, OIDC npm >= 11.5.1, tag ref chec
   assert.match(String(publishJob.if), /github\.event_name == 'release'/, 'publish-npm should run on published release');
   assert.match(String(publishJob.if), /inputs\.publish_npm == true/, 'publish-npm should allow explicit workflow_dispatch');
 
-  // 2. OIDC path must install npm >= 11.5.1 and avoid setup-node writing an empty NODE_AUTH_TOKEN .npmrc
+  // 2. OIDC path must install npm >= 11.15.0, use `npm stage publish`, and avoid setup-node writing an empty NODE_AUTH_TOKEN .npmrc
   const setupNodeStep = publishJob.steps.find((s) => typeof s.uses === 'string' && s.uses.startsWith('actions/setup-node@'));
   assert.ok(setupNodeStep, 'publish-npm sets up Node');
   assert.equal(setupNodeStep.with?.['registry-url'], undefined, 'setup-node must not write empty NODE_AUTH_TOKEN into .npmrc');
   const publishScript = publishJob.steps.map((s) => s.run ?? '').join('\n');
-  assert.match(publishScript, /npm@\^?11\.5\.1/, 'OIDC path must upgrade npm to >= 11.5.1');
+  assert.match(publishScript, /npm@\^?11\.15\.0/, 'OIDC path must upgrade npm to >= 11.15.0 for staged publishing');
+  assert.match(publishScript, /npm\s+stage\s+publish\s+"\.\/release-assets\//, 'OIDC path must run npm stage publish with leading ./ path');
+  assert.match(publishScript, /Staged Packages[\s\S]*2FA[\s\S]*GITHUB_STEP_SUMMARY|GITHUB_STEP_SUMMARY[\s\S]*Staged Packages/, 'OIDC path must remind maintainers in GITHUB_STEP_SUMMARY to approve via Staged Packages (2FA)');
   assert.match(publishScript, /sha256sum/, 'release:published path must verify tarball SHA256 against SHA256SUMS.txt');
 
   // 3. workflow_dispatch checkout must pin ref to inputs.tag when building a release (non-dry-run)
@@ -259,15 +261,19 @@ test('release.yml enforces human approval gate, OIDC npm >= 11.5.1, tag ref chec
     assert.ok(checkoutIdx !== -1 && checkoutIdx < verifyStepIdx, `${jobName} must checkout repo before running verify-release-checksums.mjs`);
   }
 
-  // 9. Every `npm publish` call passes a leading `./` local tarball path so npm 11 does not parse
-  //    `release-assets/<pkg>.tgz` as a GitHub `owner/repo` shorthand.
-  const publishMatches = [...publishScript.matchAll(/npm\s+publish\s+("[^"]+"|'[^']+'|\S+)/g)];
-  assert.equal(publishMatches.length, 2, 'expected exactly 2 npm publish calls (NPM_TOKEN and OIDC paths)');
+  // 9. Every `npm publish` / `npm stage publish` call passes a leading `./` local tarball path so npm 11
+  //    does not parse `release-assets/<pkg>.tgz` as a GitHub `owner/repo` shorthand.
+  const publishMatches = [...publishScript.matchAll(/npm\s+(?:stage\s+)?publish\s+("[^"]+"|'[^']+'|\S+)/g)];
+  assert.equal(publishMatches.length, 2, 'expected exactly 2 publish calls (NPM_TOKEN npm publish and OIDC npm stage publish)');
   for (const [full, target] of publishMatches) {
-    assert.match(target, /^"\.\/release-assets\//, `npm publish must use leading ./ path, got: ${full}`);
+    assert.match(target, /^"\.\/release-assets\//, `npm publish/stage publish must use leading ./ path, got: ${full}`);
     assert.doesNotMatch(target, /^"release-assets\//, `bare release-assets/ breaks npm 11 shorthand parsing: ${full}`);
   }
-  assert.doesNotMatch(raw, /npm\s+publish\s+["']?release-assets\//, 'workflow must never pass bare release-assets/ to npm publish');
+  const directPublishCalls = [...publishScript.matchAll(/(?<!stage\s)npm\s+publish\s+("[^"]+"|'[^']+'|\S+)/g)];
+  assert.equal(directPublishCalls.length, 1, 'expected exactly 1 direct npm publish call (NPM_TOKEN path)');
+  const stagePublishCalls = [...publishScript.matchAll(/npm\s+stage\s+publish\s+("[^"]+"|'[^']+'|\S+)/g)];
+  assert.equal(stagePublishCalls.length, 1, 'expected exactly 1 npm stage publish call (OIDC path)');
+  assert.doesNotMatch(raw, /npm\s+(?:stage\s+)?publish\s+["']?release-assets\//, 'workflow must never pass bare release-assets/ to npm publish or npm stage publish');
 
   // 10. workflow_dispatch publish_npm_from_release skips build/sign/draft jobs and fails closed on missing tag or draft release.
   const fromReleaseInput = wf.on?.workflow_dispatch?.inputs?.publish_npm_from_release;
@@ -289,8 +295,13 @@ test('release.yml enforces human approval gate, OIDC npm >= 11.5.1, tag ref chec
   assert.match(releaseAssetStep.run, /INPUT_TAG/, 'release_asset step must read inputs.tag and fail closed when empty');
   assert.match(releaseAssetStep.run, /gh release view[\s\S]*--json\s+isDraft/, 'release_asset step must reject draft releases');
   assert.match(releaseAssetStep.run, /smoke-pack\.mjs/, 'release_asset step must run smoke-pack.mjs');
-  const publishStep = publishJob.steps.find((s) => String(s.name).includes('Publish tarball to npmjs.org'));
+  const publishStep = publishJob.steps.find((s) => String(s.name).includes('tarball to npmjs.org'));
   assert.match(publishStep.run, /\$EVENT_NAME" = "release" \] \|\| \[ "\$PUBLISH_FROM_RELEASE" = "true"/, 'publish step must read release_asset outputs for both release and publish_npm_from_release');
+  const oidcBlock = publishStep.run.slice(publishStep.run.indexOf('NPM_OIDC_ENABLED'));
+  assert.match(oidcBlock, /npm\s+install\s+-g\s+'npm@\^11\.15\.0'/, 'OIDC branch must install npm@^11.15.0');
+  assert.match(oidcBlock, /npm\s+stage\s+publish\s+"\.\/release-assets\/\$\{TARBALL_NAME\}"/, 'OIDC branch must run npm stage publish with ./release-assets/');
+  assert.doesNotMatch(oidcBlock, /(?<!stage\s)npm\s+publish\s+/, 'OIDC branch must not call direct npm publish');
+  assert.match(oidcBlock, /Staged Packages.*2FA.*GITHUB_STEP_SUMMARY|2FA.*GITHUB_STEP_SUMMARY/, 'OIDC branch must note Staged Packages (2FA) approval in GITHUB_STEP_SUMMARY');
 });
 
 test('SHA256SUMS.txt integrity guard rejects dist/-prefixed paths and mismatches, accepts basename-only entries', async (t) => {

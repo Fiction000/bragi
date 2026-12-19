@@ -71,10 +71,27 @@
 .connect-manual summary {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   min-height: var(--control-h);
+  list-style: none;
   color: var(--ink);
   font: 500 var(--text-sm)/1.4 var(--font-sans);
   cursor: pointer;
+}
+
+.connect-manual summary::-webkit-details-marker {
+  display: none;
+}
+
+.connect-manual-chev {
+  flex: none;
+  color: var(--ink-muted);
+  rotate: -90deg;
+  transition: rotate var(--dur-mid) var(--ease-out);
+}
+
+.connect-manual[open] .connect-manual-chev {
+  rotate: 0deg;
 }
 
 .connect-manual summary:hover {

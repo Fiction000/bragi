@@ -103,6 +103,8 @@ async function copySnippetText(text: string): Promise<boolean> {
   }
 }
 
+const ManualChevron = () => <svg className="connect-manual-chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M4 6.25 8 10.25l4-4" /></svg>;
+
 export function McpSnippets({ snippets }: { snippets: Snippets | null | undefined }) {
   const [format, setFormat] = useState<SnippetFormat>('json');
   const [copy, setCopy] = useState<{ state: 'idle' | 'copied' | 'failed'; tick: number }>({ state: 'idle', tick: 0 });
@@ -124,7 +126,7 @@ export function McpSnippets({ snippets }: { snippets: Snippets | null | undefine
     timerRef.current = setTimeout(() => setCopy(prev => ({ ...prev, state: 'idle' })), 2500);
   };
   return <details className="connect-manual" data-testid="mcp-snippets">
-    <summary>{t('connect.manual')}</summary>
+    <summary><ManualChevron /><span>{t('connect.manual')}</span></summary>
     <p className="connect-snippet-note">{t(`connect.manual.note.${format}` as MessageKey)}</p>
     <div className="connect-snippet-bar">
       <div className="connect-snippet-formats" role="radiogroup" aria-label={t('connect.manual.format')} onKeyDown={keys.onKeyDown}>

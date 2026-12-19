@@ -514,7 +514,7 @@ const en: Record<keyof typeof ja, Message> = {
   "doc.unsupported": "This document has formatting Bragi can't edit.",
   "completion.title": "Editing finished",
   "completion.written": "Your changes are saved to the original file. The previous version is kept too.",
-  "completion.saved": "Your edits are saved as a separate final version. The original draft is unchanged.",
+  "completion.saved": "Your edits are saved as the final version. The draft from before your edits is kept too.",
   "completion.diff.title": "What you changed",
   "completion.diff.count": { one: "{n} passage", other: "{n} passages" },
   "completion.diff.legendDel": "Removed",

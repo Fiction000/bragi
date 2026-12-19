@@ -1817,10 +1817,12 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       for (const ta of shell.querySelectorAll<HTMLTextAreaElement>('textarea[data-note]')) {
         if (!supportsFieldSizing) {
           ta.style.height = 'auto';
-          ta.style.height = `${Math.max(24, ta.scrollHeight)}px`;
+          const borderY = ta.offsetHeight - ta.clientHeight;
+          ta.style.height = `${Math.max(24, ta.scrollHeight + borderY)}px`;
         } else {
           ta.style.height = '';
-          if (ta.scrollHeight > ta.clientHeight + 1) ta.style.height = `${ta.scrollHeight}px`;
+          const borderY = ta.offsetHeight - ta.clientHeight;
+          if (ta.scrollHeight > ta.clientHeight + 1) ta.style.height = `${ta.scrollHeight + borderY}px`;
         }
       }
     };

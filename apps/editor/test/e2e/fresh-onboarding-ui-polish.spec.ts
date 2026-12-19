@@ -495,9 +495,11 @@ test.describe('P1-5 & P1-6: Finish screen (No-Agent card and CLI/CMS accurate co
         await page.keyboard.press('End');
         await page.keyboard.insertText(' Edited in run-only mode.');
         await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 5000 });
+        const judgmentsSettled = page.waitForResponse(r => r.url().includes('/judgments') && r.request().method() === 'GET');
         await page.getByRole('button', { name: d['finish.button'] }).click();
         await page.locator('dialog[open]').getByRole('button', { name: d['finish.ask.confirm'] }).click();
 
+        await judgmentsSettled;
         await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
         await expect(page.getByText(d['completion.written'])).toHaveCount(0);
         await expect(page.getByText(d['completion.saved'])).toBeVisible();

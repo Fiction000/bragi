@@ -97,8 +97,16 @@ function attempt({ fork, entry, configFile, token, appExecutable, baseEnv, timeo
 async function startServer({ fork, entry, configFile, token, appExecutable, ports = [FIXED_PORT, 0], baseEnv = process.env, timeoutMs = 15000, graceMs = 1000 }) {
   let last;
   for (const port of ports) {
-    try { return await attempt({ fork, entry, configFile, token, appExecutable, baseEnv, timeoutMs, graceMs }, port); }
-    catch (error) { last = error; if (!error.busy) break; }
+    try {
+      const started = await attempt({ fork, entry, configFile, token, appExecutable, baseEnv, timeoutMs, graceMs }, port);
+      if (configFile && typeof started.child?.once === 'function') {
+        const pid = started.child.pid;
+        started.child.once('exit', () => {
+          clearEditorOrigin(configFile, pid ? { pid } : {});
+        });
+      }
+      return started;
+    } catch (error) { last = error; if (!error.busy) break; }
   }
   throw last;
 }

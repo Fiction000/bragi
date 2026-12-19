@@ -243,6 +243,118 @@ test('DEF-01: /api/reviews/enabled failure does not falsely show agent-unconfigu
   }
 });
 
+test('PR #179 gate blocker 1: /api/edits/enabled and /api/asks/enabled 500 do not block Cmd+K or Cmd+Shift+K', async ({ page }) => {
+  const app = await startPlain({ desktop: true, sample: true });
+  try {
+    await page.route('**/api/edits/enabled', route => route.fulfill({ status: 500, json: { error: 'boom' } }));
+    await page.route('**/api/asks/enabled', route => route.fulfill({ status: 500, json: { error: 'boom' } }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja`);
+    await page.locator('[data-testid="untouched-files"] a.open').first().click();
+    await expect(page.locator('.ProseMirror')).toBeVisible();
+
+    await page.evaluate(() => {
+      const el = document.querySelector('.ProseMirror p');
+      if (!el?.firstChild) return;
+      const range = document.createRange();
+      range.setStart(el.firstChild, 0);
+      range.setEnd(el.firstChild, Math.min(4, el.firstChild.textContent?.length ?? 0));
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      (document.querySelector('.ProseMirror') as HTMLElement)?.focus();
+    });
+
+    await page.keyboard.press('Meta+k');
+    const inlineDialog = page.locator('.inline-request');
+    await expect(inlineDialog).toBeVisible();
+    await expect(inlineDialog.locator('.inline-request-notice')).toHaveCount(0);
+    await expect(inlineDialog.locator('input')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(inlineDialog).toHaveCount(0);
+
+    await page.keyboard.press('Meta+Shift+k');
+    const askCard = page.locator('.ask-card');
+    await expect(askCard).toBeVisible();
+    await expect(page.locator('.inline-request-notice')).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('PR #179 gate blocker 2: re-probes enabled endpoints on focus and shortcut press after agent setup in another tab', async ({ page }) => {
+  const app = await startPlain({ desktop: true, sample: true });
+  let enabled = false;
+  try {
+    await page.route('**/api/edits/enabled', route => route.fulfill({ json: { enabled, agent: enabled ? 'mock' : null } }));
+    await page.route('**/api/asks/enabled', route => route.fulfill({ json: { enabled, agent: enabled ? 'mock' : null } }));
+    await page.route('**/api/reviews/enabled*', route => route.fulfill({ json: { enabled, agent: enabled ? 'mock' : null } }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja`);
+    await page.locator('[data-testid="untouched-files"] a.open').first().click();
+    await expect(page.locator('.ProseMirror')).toBeVisible();
+
+    const selectWord = () => page.evaluate(() => {
+      const el = document.querySelector('.ProseMirror p');
+      if (!el?.firstChild) return;
+      const range = document.createRange();
+      range.setStart(el.firstChild, 0);
+      range.setEnd(el.firstChild, Math.min(4, el.firstChild.textContent?.length ?? 0));
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      (document.querySelector('.ProseMirror') as HTMLElement)?.focus();
+    });
+
+    await selectWord();
+    await page.keyboard.press('Meta+k');
+    await expect(page.locator('.inline-request-notice')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.inline-request')).toHaveCount(0);
+
+    // Agent is configured in another tab while this tab still holds false.
+    enabled = true;
+
+    // Shortcut press itself re-probes and immediately opens the real input dialog.
+    await selectWord();
+    await page.keyboard.press('Meta+k');
+    await expect(page.locator('.inline-request input')).toBeVisible();
+    await expect(page.locator('.inline-request-notice')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    // Switch back to false, verify menu disables, then flip true and trigger focus re-probe.
+    enabled = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    const reviewItem = page.getByRole('menuitem', { name: /この節をレビュー/ });
+    await expect(reviewItem).toBeDisabled();
+    await expect(reviewItem).toContainText('エージェント未設定');
+    await page.keyboard.press('Escape');
+
+    enabled = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    await expect(reviewItem).toBeEnabled();
+    await expect(reviewItem).not.toContainText('エージェント未設定');
+    await page.keyboard.press('Escape');
+
+    // Flip false -> true for Cmd+Shift+K without a focus event in between.
+    enabled = false;
+    const askRefreshed = page.waitForResponse(r => r.url().includes('/api/asks/enabled'));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await askRefreshed;
+    await page.keyboard.press('Meta+Shift+k');
+    await expect(page.locator('.inline-request-notice')).toBeVisible();
+    await page.keyboard.press('Escape');
+    enabled = true;
+    await page.keyboard.press('Meta+Shift+k');
+    await expect(page.locator('.ask-card')).toBeVisible();
+    await expect(page.locator('.inline-request-notice')).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
 test('DEF-02: Setup input is never crushed <= 700px and primary controls stay >= 44px across 641-760px and phones', async ({ page }) => {
   const app = await startSetup();
   const folder = path.join(app.tmp, 'sample-folder');
@@ -399,6 +511,28 @@ test('DEF-09: Dashboard untouched files heading aligns with other sections and s
       expect(layout.labelToCountGap, `${lang} gap`).toBeGreaterThanOrEqual(6);
       await maybeShot(page, `def09-dashboard-untouched-1440-${lang}.png`);
     }
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(`${app.origin}/?lang=ja`);
+    const head375 = page.locator('[data-testid="untouched-files"] .q-untouched-head');
+    await expect(head375).toBeVisible();
+    const mobileLayout = await page.evaluate(() => {
+      const box = document.querySelector('.q-untouched-head')!;
+      const row = document.querySelector('[data-testid="untouched-files"] .q-row')!;
+      const csBox = getComputedStyle(box);
+      const csRow = getComputedStyle(row);
+      return {
+        paddingLeft: csBox.paddingLeft,
+        paddingRight: csBox.paddingRight,
+        rowPaddingLeft: csRow.paddingLeft,
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    });
+    expect(mobileLayout.paddingLeft).toBe('16px');
+    expect(mobileLayout.paddingRight).toBe('16px');
+    expect(mobileLayout.paddingLeft).toBe(mobileLayout.rowPaddingLeft);
+    expect(mobileLayout.overflow).toBe(false);
+    await maybeShot(page, 'def09-dashboard-untouched-375-ja.png');
   } finally {
     await app.close();
   }

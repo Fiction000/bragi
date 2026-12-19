@@ -27,3 +27,15 @@ export function agentFailureText(failure: AgentFailure | null | undefined, optio
 
 /** What the writer reads when an agent call fails: the kind's sentence, else Bragi's own message, else the fallback. */
 export const agentErrorText = (failure: AgentFailure | null | undefined, fallback: string, options?: AgentErrorOptions) => agentFailureText(failure, options) ?? (failure?.error || fallback);
+
+/** Reads an `/api/{edits,asks,reviews}/enabled` endpoint: returns explicit boolean, or null on HTTP/network/JSON failure. */
+export async function probeAgentEnabled(endpoint: string, signal?: AbortSignal): Promise<boolean | null> {
+  try {
+    const response = await fetch(endpoint, { signal });
+    if (!response.ok) return null;
+    const data = await response.json().catch(() => null);
+    return typeof data?.enabled === 'boolean' ? data.enabled : null;
+  } catch {
+    return null;
+  }
+}

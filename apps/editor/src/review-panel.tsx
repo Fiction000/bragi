@@ -4,7 +4,7 @@ import { t } from './i18n';
 import { DonePill, ProposalCard, ProposalPill, WaitingCard, type Finding } from './review-card';
 import { Fold } from './fold';
 import { reviewHost } from './review-slot';
-import { agentErrorText, agentFailureText, type AgentFailure } from './agent-error';
+import { agentErrorText, agentFailureText, probeAgentEnabled, type AgentFailure } from './agent-error';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
 const RUNNING = ['queued', 'running', 'in_progress'];
@@ -67,31 +67,44 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const request = async (route: string, body?: unknown) => {
     const response = await fetch(url(route), body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(agentErrorText(data, t('review.connectFailed'), { hasSettings: hasAgentSettings })), { status: response.status, code: data.code, scope: data.scope });
+    if (!response.ok) throw Object.assign(new Error(agentErrorText(data, t('review.connectFailed'), { hasSettings: hasAgentSettings === true })), { status: response.status, code: data.code, scope: data.scope });
     return data;
   };
-  useEffect(() => {
-    let live = true;
-    setSections([]); setSectionId(''); setSession(null); setStale(false); setAnswers({}); setMessage(''); setError('');
-    onEnabledChange?.(null);
-    fetch(url('/enabled'))
-      .then(async response => {
-        if (!response.ok) return null;
-        const data = await response.json().catch(() => null);
-        return typeof data?.enabled === 'boolean' ? data.enabled : null;
-      })
-      .then(state => {
-        if (!live) return;
-        setEnabled(state === true);
-        onEnabledChange?.(state);
-      })
-      .catch(() => {
-        if (!live) return;
-        setEnabled(false);
+  const enabledProbeRef = useRef<{ gen: number; abort?: AbortController }>({ gen: 0 });
+  const probeEnabled = useCallback((reset = false) => {
+    if (reset) {
+      setSections([]); setSectionId(''); setSession(null); setStale(false); setAnswers({}); setMessage(''); setError('');
+      onEnabledChange?.(null);
+    }
+    enabledProbeRef.current.abort?.abort();
+    const gen = ++enabledProbeRef.current.gen;
+    const controller = new AbortController();
+    enabledProbeRef.current.abort = controller;
+    void probeAgentEnabled(`${apiBase}/api/reviews/enabled?target=${encodeURIComponent(targetId)}`, controller.signal).then(state => {
+      if (enabledProbeRef.current.gen !== gen) return;
+      if (enabledProbeRef.current.abort === controller) enabledProbeRef.current.abort = undefined;
+      if (state === null) {
+        if (reset) setEnabled(false);
         onEnabledChange?.(null);
-      });
-    return () => { live = false; };
+        return;
+      }
+      setEnabled(state);
+      onEnabledChange?.(state);
+    });
   }, [apiBase, targetId, onEnabledChange]);
+  useEffect(() => {
+    probeEnabled(true);
+    const reprobe = () => probeEnabled(false);
+    const onVis = () => { if (document.visibilityState === 'visible') reprobe(); };
+    window.addEventListener('focus', reprobe);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('focus', reprobe);
+      document.removeEventListener('visibilitychange', onVis);
+      enabledProbeRef.current.gen += 1;
+      enabledProbeRef.current.abort?.abort();
+    };
+  }, [probeEnabled]);
   useEffect(() => {
     if (!enabled) return;
     let live = true;

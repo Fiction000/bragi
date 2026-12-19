@@ -2606,6 +2606,42 @@
   margin-right: 28px;
 }
 
+.q-untouched {
+  margin-top: 20px;
+}
+
+.q-untouched-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 32px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--hair);
+  background: var(--list-band);
+}
+
+.q-untouched-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font: 500 12px/1 var(--font-sans);
+  color: var(--ink-muted);
+}
+
+.q-untouched-all {
+  font: 12.5px/1.4 var(--font-sans);
+  color: var(--ink-muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.q-untouched-all:hover {
+  color: var(--ink-strong);
+  text-decoration: underline;
+}
+
 /* Under 1024px the mobile header names the view, so the page's heading is left to assistive technology. */
 @media (max-width: 1023px) {
   .shell-main .dash {
@@ -3028,42 +3064,6 @@
 
 .q-row.is-selected {
   background: var(--sunken);
-}
-
-.q-untouched {
-  margin-top: 20px;
-}
-
-.q-untouched-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  height: 32px;
-  padding: 0 28px;
-  border-bottom: 1px solid var(--hair);
-  background: var(--list-band);
-}
-
-.q-untouched-head h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font: 500 12px/1 var(--font-sans);
-  color: var(--ink-muted);
-}
-
-.q-untouched-all {
-  font: 12.5px/1.4 var(--font-sans);
-  color: var(--ink-muted);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.q-untouched-all:hover {
-  color: var(--ink-strong);
-  text-decoration: underline;
 }
 
 @media (max-width: 760px) {

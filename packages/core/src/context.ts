@@ -5,14 +5,14 @@ import { effectiveAudienceStatus, resolveDecisionLayer, type Decision, type Laye
 import { examplesFor, type Example } from './examples.ts';
 import { sameMedium } from './medium.ts';
 
-export type ContextTarget = { draft: string; medium: string | null };
+export type ContextTarget = { draft: string | null; medium: string | null; preDraft?: boolean };
 
 export function decisionsFor(decisions: Decision[], target: ContextTarget): { global: Decision[]; medium: Decision[]; draft: Decision[] } {
   const active = decisions.filter((d) => d.meta.status === 'active');
   return {
     global: active.filter((d) => d.meta.scope === 'global'),
     medium: active.filter((d) => d.meta.scope === 'medium' && sameMedium(d.meta.medium, target.medium)),
-    draft: active.filter((d) => d.meta.scope === 'draft' && d.meta.draft === target.draft),
+    draft: target.draft ? active.filter((d) => d.meta.scope === 'draft' && d.meta.draft === target.draft) : [],
   };
 }
 
@@ -48,8 +48,18 @@ const AUDIENCE_GUARD_NOTE =
 export function renderContext(decisions: Decision[], target: ContextTarget, examples: Example[] = []): string {
   const g = decisionsFor(decisions, target);
   const total = g.global.length + g.medium.length + g.draft.length;
-  const lines = [`# スタイルルール：${target.draft} に適用されるルール`, '', `掲載先: ${target.medium ?? '（不明）'}　／　有効なルール ${total}件（共通 ${g.global.length}・掲載先 ${g.medium.length}・この原稿 ${g.draft.length}）`, ''];
-  if (total === 0) return `${lines.join('\n')}この原稿に適用されるルールはありません。\n${renderExamples(examples, target)}`;
+  const isPreDraft = Boolean(target.preDraft || !target.draft);
+  const heading = isPreDraft
+    ? (target.draft
+        ? `# スタイルルール：${target.draft}（未登録原稿・事前コンテキスト）`
+        : '# スタイルルール：共通ルール（事前コンテキスト）')
+    : `# スタイルルール：${target.draft} に適用されるルール`;
+  const mediumLabel = target.medium ?? (isPreDraft ? '（未指定）' : '（不明）');
+  const lines = [heading, '', `掲載先: ${mediumLabel}　／　有効なルール ${total}件（共通 ${g.global.length}・掲載先 ${g.medium.length}・この原稿 ${g.draft.length}）`, ''];
+  if (total === 0) {
+    const emptyMsg = isPreDraft ? '該当するルールはありません。' : 'この原稿に適用されるルールはありません。';
+    return `${lines.join('\n')}${emptyMsg}\n${renderExamples(examples, target)}`;
+  }
   const layers = decisionsByLayer(decisions, target);
   lines.push(`層別: Voice ${layers.voice.length}・Style ${layers.style.length}・Audience ${layers.audience.length}`, '');
   const section = (title: string, layer: Layer, list: Decision[], note?: string) => {

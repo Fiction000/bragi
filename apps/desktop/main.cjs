@@ -3,7 +3,7 @@ const { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, screen, s
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { startServer } = require('./server-process.cjs');
+const { startServer, writeEditorOrigin, clearEditorOrigin } = require('./server-process.cjs');
 const { windowChrome, FALLBACK_WORK_AREA } = require('./window-chrome.cjs');
 const { WINDOW_BOUNDS_FILE, resolveWindowBounds, readWindowBounds, trackWindowBounds } = require('./window-bounds.cjs');
 const { applyThemeSource } = require('./theme-source.cjs');
@@ -16,8 +16,13 @@ const serverEntry = app.isPackaged ? path.join(process.resourcesPath, 'server', 
 let win = null;
 let server = null;
 let origin = null;
+let serverPid = null;
 let quitting = false;
 let starting = false;
+const desktopConfigFile = () => path.join(app.getPath('userData'), 'bragi.config.json');
+const clearDesktopOrigin = () => {
+  try { clearEditorOrigin(desktopConfigFile(), serverPid ? { pid: serverPid } : {}); } catch { /* ignore */ }
+};
 
 // Windows and Linux: the server keeps API keys through this process's safeStorage (macOS uses the Keychain itself).
 let secretBroker = null;
@@ -69,8 +74,9 @@ async function launch() {
   if (starting) return;
   starting = true;
   try {
-    if (server) { const old = server; server = null; old.kill(); }
+    if (server) { const old = server; server = null; clearDesktopOrigin(); serverPid = null; old.kill(); }
     const token = crypto.randomBytes(32).toString('hex');
+    const configFile = desktopConfigFile();
     let started;
     try {
       started = await startServer({
@@ -81,7 +87,7 @@ async function launch() {
           return child;
         },
         entry: serverEntry,
-        configFile: path.join(app.getPath('userData'), 'bragi.config.json'),
+        configFile,
         token,
         // The server writes this path into other programs' settings as the way to start Bragi's MCP server; inside a
         // utility process its own execPath is a helper binary.
@@ -92,13 +98,17 @@ async function launch() {
       return;
     }
     // The window may have been closed, or the app asked to quit, while the server was starting.
-    if (quitting || !windowAlive()) { started.child.kill(); return; }
+    if (quitting || !windowAlive()) { started.child.kill(); clearEditorOrigin(configFile); return; }
     server = started.child;
     origin = `http://127.0.0.1:${started.port}`;
+    serverPid = started.child.pid ?? process.pid;
+    try { writeEditorOrigin(configFile, { origin, pid: serverPid }); } catch { /* non-fatal */ }
     started.child.on('exit', () => {
       if (server !== started.child) return;
+      clearDesktopOrigin();
       server = null;
       origin = null;
+      serverPid = null;
       if (!quitting) showStopped('');
     });
     try {
@@ -108,8 +118,10 @@ async function launch() {
     } catch (error) {
       // If the server has already exited, its exit handler has shown the stopped page; otherwise stop it and say why.
       if (server !== started.child) return;
+      clearDesktopOrigin();
       server = null;
       origin = null;
+      serverPid = null;
       started.child.kill();
       if (!quitting) showStopped(error.message);
     }
@@ -192,7 +204,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.on('before-quit', () => { quitting = true; server?.kill(); });
+  app.on('before-quit', () => { quitting = true; clearDesktopOrigin(); server?.kill(); });
   app.on('window-all-closed', () => app.quit());
   app.whenReady().then(() => { createWindow(); return launch(); }).catch(error => { console.error(error); app.exit(1); });
 }

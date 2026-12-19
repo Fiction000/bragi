@@ -183,3 +183,31 @@ test('the app is signed ad hoc as a whole, so a downloaded copy is not reported 
   assert.equal(pkg.build.mac.hardenedRuntime, false);
   assert.doesNotMatch(pkg.scripts.dist, /identity/);
 });
+
+test('desktop server persists editor-origin.json alongside bragi.config.json while running and clears it on exit', async () => {
+  const { editorOriginPath, writeEditorOrigin, clearEditorOrigin } = createRequire(import.meta.url)('../server-process.cjs');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'bragi-desktop-origin-'));
+  const configFile = path.join(dir, 'bragi.config.json');
+  await mkdir(path.join(dir, 'vault', 'drafts'), { recursive: true });
+  await writeFile(configFile, JSON.stringify({ vault: path.join(dir, 'vault'), drafts: 'drafts' }));
+  const originFile = editorOriginPath(configFile);
+  const entry = path.resolve(import.meta.dirname, '../../editor/server.mjs');
+  const { child, port } = await startServer({ fork: forkWithPipes, entry, configFile, token: 'tok', ports: [0] });
+  try {
+    const recorded = JSON.parse(await readFile(originFile, 'utf8'));
+    assert.equal(recorded.origin, `http://127.0.0.1:${port}`);
+    assert.equal(recorded.pid, child.pid);
+  } finally {
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    child.kill('SIGTERM');
+    await exited;
+    // Also verify clearEditorOrigin only clears matching pid.
+    await assert.rejects(() => readFile(originFile, 'utf8'), { code: 'ENOENT' });
+    writeEditorOrigin(configFile, { origin: 'http://127.0.0.1:43170', pid: 424242 });
+    clearEditorOrigin(configFile, { pid: 111111 });
+    assert.equal(JSON.parse(await readFile(originFile, 'utf8')).pid, 424242);
+    clearEditorOrigin(configFile, { pid: 424242 });
+    await assert.rejects(() => readFile(originFile, 'utf8'), { code: 'ENOENT' });
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -30,7 +30,7 @@ import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalE
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { compactRow } from './src/compact-rows.mjs';
-import { createGhGraphql, createLocalFsAdapter, decodeRunKey, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff } from '@wle/core';
+import { clearEditorOriginFile, createGhGraphql, createLocalFsAdapter, decodeRunKey, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff, writeEditorOriginFile } from '@wle/core';
 import { BragiToolError, generateUlid, replayDeadOutboxEvents, setWebhookEndpointEnabled } from '@wle/core';
 // Where an agent woken by review.requested reads the article back: Bragi's Streamable HTTP MCP (apps/mcp --http). No token.
 const MCP_HTTP = { http_url: 'http://127.0.0.1:4328/mcp', server_name: 'writing-local-editor' };
@@ -1609,7 +1609,29 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             return response(res, 200, { ...scoped, drafts: await annotateActiveWork(scoped.drafts, runsDir), hygiene, hygieneWritable, signature });
           }
           return response(res, 200, { ...scan, drafts: await annotateActiveWork(scan.drafts, runsDir), hygiene, hygieneWritable });
-        } catch (error) { if (await leftForSetup(res)) return; return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` }); }
+        } catch (error) {
+          if (await leftForSetup(res)) return;
+          const missingDraftsDir =
+            !plainRoot &&
+            error?.code === 'ENOENT' &&
+            await fs.lstat(draftsRoot).then(() => false, err => err?.code === 'ENOENT');
+          if (missingDraftsDir) {
+            let author = '著者';
+            try { author = loadSettings(env).author; } catch { /* fall back to default author */ }
+            return response(res, 200, {
+              root: draftsRoot,
+              scannedAt: now.toISOString(),
+              author,
+              github: gh ? 'ok' : 'off',
+              githubError: gh ? null : 'GitHub との連携はオフです',
+              warnings: [`drafts folder does not exist yet: ${path.basename(draftsRoot)}`],
+              drafts: [],
+              hygiene,
+              hygieneWritable,
+            });
+          }
+          return response(res, 500, { error: `Cannot read ${draftsRoot}: ${error.message}` });
+        }
       }
       // What an open plain list asks every second: has any file been added, removed or written since it was read?
       if (req.method === 'GET' && rawPath === '/api/dashboard/signature') {
@@ -1879,8 +1901,14 @@ if (isDirectServerInvocation()) {
     // --run alone keeps the original behaviour (the editor at /). Without --run, or with --drafts-root, / is the read-only list.
     started = (async () => {
       const run = option('--run');
-      const draftsRoot = option('--drafts-root') ?? (run ? undefined : defaultDraftsRoot());
+      const explicitDraftsRoot = option('--drafts-root');
+      const settings = !run && !explicitDraftsRoot ? loadSettings() : null;
+      const draftsRoot = explicitDraftsRoot ?? (run ? undefined : defaultDraftsRoot());
       const ledgerDir = draftsRoot === undefined ? null : (option('--ledger') ?? defaultLedgerDir());
+      const proposalsDir = option('--proposals') ?? settings?.proposalsDir ?? null;
+      const plainRoot = !run && !explicitDraftsRoot && settings?.layout === 'plain' ? settings.vault : null;
+      const scope = plainRoot ? settings.scope : null;
+      const git = plainRoot ? settings.git : null;
       const prRepos = args.flatMap((a, i) => (a === '--pr-repo' ? [args[i + 1]] : []));
       const publicHost = option('--public-host');
       const verifyAccess = publicHost ? createAccessVerifier({
@@ -1891,11 +1919,25 @@ if (isDirectServerInvocation()) {
       // A server logs nothing unless it is told where to.
       const activityPath = option('--activity-log');
       if (args.includes('--activity-log') && (!activityPath || activityPath.startsWith('--'))) throw new Error('--activity-log needs a file path');
-      return createEditorServer({ run, draftsRoot, port, prRepos, ledgerDir, proposalsDir: option('--proposals') ?? null, draftsIndex: option('--drafts-index') ?? undefined, taskNotesDir: option('--tasknotes') ?? undefined, publicHost, verifyAccess, activityLog: createActivityLog(activityPath && path.resolve(activityPath)), storeDir: resolveStoreDir({ env: process.env }) });
+      return createEditorServer({ run, draftsRoot, port, prRepos, ledgerDir, proposalsDir, plainRoot, scope, git, draftsIndex: option('--drafts-index') ?? undefined, taskNotesDir: option('--tasknotes') ?? undefined, publicHost, verifyAccess, activityLog: createActivityLog(activityPath && path.resolve(activityPath)), storeDir: resolveStoreDir({ env: process.env }) });
     })();
   }
   started.then(server => {
-    process.stdout.write(`Local Editor listening at http://127.0.0.1:${server.address().port}\n`);
+    const listeningOrigin = `http://127.0.0.1:${server.address().port}`;
+    const runtimeConfig = process.env.BRAGI_CONFIG?.trim();
+    if (runtimeConfig) {
+      try {
+        writeEditorOriginFile(runtimeConfig, { origin: listeningOrigin, pid: process.pid });
+        const clear = () => clearEditorOriginFile(runtimeConfig, { pid: process.pid });
+        server.once('close', clear);
+        process.once('exit', clear);
+        process.once('SIGINT', () => { clear(); process.exit(130); });
+        process.once('SIGTERM', () => { clear(); process.exit(0); });
+      } catch {
+        // Non-fatal: server still runs even if runtime origin file cannot be written.
+      }
+    }
+    process.stdout.write(`Local Editor listening at ${listeningOrigin}\n`);
   }).catch(error => {
     if (error instanceof ConfigError) {
       process.stderr.write(

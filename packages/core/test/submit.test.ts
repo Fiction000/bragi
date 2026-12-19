@@ -45,6 +45,50 @@ test('editorUrl validation and resolution precedence', async () => {
     assert.equal(resolveEditorBaseUrl(undefined, { BRAGI_PORT: '4327' }, null), 'http://127.0.0.1:4327');
     assert.equal(resolveEditorBaseUrl(undefined, { PORT: '4399' }, null), 'http://127.0.0.1:4399');
     assert.equal(resolveEditorBaseUrl(undefined, {}, null), 'http://127.0.0.1:4317');
+
+    // Live runtime origin file next to BRAGI_CONFIG is used when PID is alive, and ignored when PID is dead or non-loopback.
+    const cfgNoUrl = path.join(dir, 'live', 'bragi.config.json');
+    await mkdir(path.dirname(cfgNoUrl), { recursive: true });
+    const liveVault = path.join(dir, 'live-vault');
+    await mkdir(path.join(liveVault, 'drafts'), { recursive: true });
+    await writeFile(cfgNoUrl, JSON.stringify({ vault: liveVault }));
+    const originFile = path.join(path.dirname(cfgNoUrl), 'editor-origin.json');
+    await writeFile(originFile, JSON.stringify({ origin: 'http://127.0.0.1:43170', pid: process.pid, startedAt: new Date().toISOString() }));
+
+    assert.equal(
+      resolveEditorBaseUrl(undefined, { BRAGI_CONFIG: cfgNoUrl }, loadSettings({ BRAGI_CONFIG: cfgNoUrl })),
+      'http://127.0.0.1:43170',
+    );
+    // Explicit BRAGI_EDITOR_URL and config editorUrl still beat live runtime origin.
+    assert.equal(
+      resolveEditorBaseUrl(undefined, { BRAGI_CONFIG: cfgNoUrl, BRAGI_EDITOR_URL: 'https://override.example' }, loadSettings({ BRAGI_CONFIG: cfgNoUrl })),
+      'https://override.example',
+    );
+    assert.equal(
+      resolveEditorBaseUrl(undefined, { BRAGI_CONFIG: cfgNoUrl }, { editorUrl: 'https://cfg.example' }),
+      'https://cfg.example',
+    );
+
+    // submitDraft uses the live runtime origin end-to-end.
+    const submittedLive = await submitDraft(
+      { env: { BRAGI_CONFIG: cfgNoUrl } },
+      { slug: 'live-origin-post', content: '# Live Origin\n\nBody.\n' },
+    );
+    assert.ok(submittedLive.editor_url.startsWith('http://127.0.0.1:43170/r/'), submittedLive.editor_url);
+
+    // Stale / dead PID in editor-origin.json is safely ignored and falls back to DEFAULT_EDITOR_PORT.
+    await writeFile(originFile, JSON.stringify({ origin: 'http://127.0.0.1:43170', pid: 99999999, startedAt: new Date().toISOString() }));
+    assert.equal(
+      resolveEditorBaseUrl(undefined, { BRAGI_CONFIG: cfgNoUrl }, loadSettings({ BRAGI_CONFIG: cfgNoUrl }), { isPidAlive: () => false }),
+      'http://127.0.0.1:4317',
+    );
+
+    // Non-loopback origin in editor-origin.json is rejected/ignored.
+    await writeFile(originFile, JSON.stringify({ origin: 'https://evil.example', pid: process.pid, startedAt: new Date().toISOString() }));
+    assert.equal(
+      resolveEditorBaseUrl(undefined, { BRAGI_CONFIG: cfgNoUrl }, loadSettings({ BRAGI_CONFIG: cfgNoUrl })),
+      'http://127.0.0.1:4317',
+    );
     assert.equal(validateEditorBaseUrl('http://localhost:4317/'), 'http://localhost:4317');
 
     // Forbidden URL shapes.

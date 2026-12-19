@@ -78,5 +78,10 @@ test('after the settings file names another place, the same running server lists
   assert.equal(contextB.isError, false, contextB.text);
   assert.match(contextB.text, /BETA-DECISION/);
   assert.doesNotMatch(contextB.text, /ALPHA-DECISION/);
-  assert.equal((await call(client, 'get_context', { slug: before[0] })).isError, true, 'an article of the old place is not found');
+  assert.equal((await call(client, 'get_draft', { slug: before[0] })).isError, true, 'an article of the old place is not found');
+  const oldSlugCtx = await call(client, 'get_context', { slug: before[0] });
+  assert.equal(oldSlugCtx.isError, false, oldSlugCtx.text);
+  assert.match(oldSlugCtx.text, /未登録原稿・事前コンテキスト/);
+  assert.match(oldSlugCtx.text, /BETA-DECISION/);
+  assert.doesNotMatch(oldSlugCtx.text, /ALPHA-DECISION/);
 });

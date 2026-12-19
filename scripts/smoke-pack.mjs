@@ -10,7 +10,7 @@
 //   node scripts/smoke-pack.mjs <path-to-tarball.tgz>
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +48,29 @@ const FORBIDDEN_PATTERNS = [
   /(^|\/)eval\//,
   /(^|\/)apps\/desktop\//,
   /\.p12$|\.p8$|\.pem$|\.key$/i,
+  /\.woff$/i,
 ];
+
+export const MAX_TARBALL_BYTES = 28 * 1024 * 1024;
+export const MAX_TARBALL_FILES = 900;
+
+export function auditTarballLimits({
+  compressedBytes,
+  fileCount,
+  maxBytes = MAX_TARBALL_BYTES,
+  maxFiles = MAX_TARBALL_FILES,
+}) {
+  const errors = [];
+  if (compressedBytes > maxBytes) {
+    errors.push(
+      `Compressed tarball size ${(compressedBytes / (1024 * 1024)).toFixed(2)} MB exceeds ceiling ${(maxBytes / (1024 * 1024)).toFixed(2)} MB`,
+    );
+  }
+  if (fileCount > maxFiles) {
+    errors.push(`Tarball file count ${fileCount} exceeds ceiling ${maxFiles}`);
+  }
+  return { ok: errors.length === 0, compressedBytes, fileCount, maxBytes, maxFiles, errors };
+}
 
 export function auditTarballManifest(entries) {
   const normalized = entries.map((e) => e.trim().replace(/^\.\//, '')).filter(Boolean);
@@ -122,6 +144,9 @@ export async function runSmokePack(tarballPath) {
   const manifest = auditTarballManifest(tarList.split(/\r?\n/));
   assert.deepEqual(manifest.missing, [], `Missing required files in tarball: ${manifest.missing.join(', ')}`);
   assert.deepEqual(manifest.forbidden, [], `Forbidden files found in tarball: ${manifest.forbidden.join(', ')}`);
+  const tarballStat = await stat(absTarball);
+  const limits = auditTarballLimits({ compressedBytes: tarballStat.size, fileCount: manifest.count });
+  assert.equal(limits.ok, true, `Tarball exceeded package size/file ceiling: ${limits.errors.join('; ')}`);
 
   const tmpRoot = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-pack-smoke-')));
   const cacheDir = path.join(tmpRoot, 'npm-cache');
@@ -278,6 +303,7 @@ export async function runSmokePack(tarballPath) {
     return {
       ok: true,
       tarball: path.basename(absTarball),
+      compressedBytes: tarballStat.size,
       manifestCount: manifest.count,
       version: versionOut.stdout.trim(),
       mcpToolCount: byId.mcp_server.detail.toolCount,

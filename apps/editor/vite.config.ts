@@ -25,4 +25,20 @@ function precompress(): Plugin {
   };
 }
 
-export default defineConfig({ plugins: [react(), precompress()], build: { outDir: 'dist' } });
+// Modern browsers and Electron 45+ support WOFF2; drop legacy .woff fallbacks from @fontsource CSS
+// so Vite never emits 700+ duplicate .woff files (~21 MB) into the editor bundle and npm tarball.
+function dropLegacyWoff(): Plugin {
+  return {
+    name: 'bragi-drop-legacy-woff',
+    enforce: 'pre',
+    transform(code, id) {
+      const cleanId = id.split('?')[0].replaceAll('\\', '/');
+      if (!cleanId.endsWith('.css') || !cleanId.includes('/@fontsource/')) return null;
+      const next = code.replace(/,\s*url\([^)]+\.woff\)\s*format\(['"]woff['"]\)/g, '');
+      if (next === code) return null;
+      return { code: next, map: null };
+    },
+  };
+}
+
+export default defineConfig({ plugins: [dropLegacyWoff(), react(), precompress()], build: { outDir: 'dist' } });

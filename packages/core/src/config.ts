@@ -15,13 +15,14 @@
 // The file may also hold "stageLabels": { "<stage>": "<label>" }; "{author}" in a label is replaced by the author name.
 // A top-level key this version does not know is ignored and named in `warnings`, so a file from a newer version stays usable.
 // A known key of the wrong type is refused.
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { parseHygieneSettings, type HygieneSettings } from './lifecycle.ts';
 
 export const DEFAULT_AUTHOR = '著者';
 const DEFAULT_RELATIVE = { drafts: 'drafts', ledger: 'ledger', proposals: 'proposals' } as const;
+const PLAIN_DEFAULT_RELATIVE = { drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals' } as const;
 
 const STAGE_KEYS = ['writing', 'awaiting-decision', 'awaiting-confirm', 'confirmed', 'awaiting-pr', 'pr-unknown', 'gate-ci', 'merge-ready', 'published'] as const;
 
@@ -167,6 +168,105 @@ export type Settings = {
 };
 
 export const DEFAULT_EDITOR_PORT = 4317;
+export const EDITOR_ORIGIN_FILE = 'editor-origin.json';
+
+export function editorOriginPathFor(configPath: string): string {
+  return path.join(path.dirname(path.resolve(configPath)), EDITOR_ORIGIN_FILE);
+}
+
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function isLoopbackOriginUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads a live editor origin recorded next to BRAGI_CONFIG (written by Bragi.app or `bragi-editor`).
+ * Strictly read-only, checks PID liveness, and accepts only validated loopback http:// origins.
+ */
+export function readLiveEditorOrigin(
+  env: Record<string, string | undefined> = process.env,
+  { isPidAlive = isProcessAlive }: { isPidAlive?: (pid: number) => boolean } = {},
+): string | null {
+  const cfg = env.BRAGI_CONFIG?.trim();
+  if (!cfg) return null;
+  let raw: string;
+  try {
+    raw = readFileSync(editorOriginPathFor(cfg), 'utf8');
+  } catch {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const rec = parsed as { origin?: unknown; pid?: unknown };
+  if (typeof rec.origin !== 'string' || typeof rec.pid !== 'number' || !Number.isInteger(rec.pid) || rec.pid <= 0) {
+    return null;
+  }
+  if (!isPidAlive(rec.pid)) return null;
+  try {
+    const normalized = validateEditorBaseUrl(rec.origin);
+    return isLoopbackOriginUrl(normalized) ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Atomically records the running editor's loopback origin and PID next to `configPath`. */
+export function writeEditorOriginFile(configPath: string, { origin, pid = process.pid }: { origin: string; pid?: number }): string {
+  const normalized = validateEditorBaseUrl(origin);
+  if (!isLoopbackOriginUrl(normalized)) {
+    throw new ConfigError(`runtime editor origin must be a loopback http:// URL, got ${JSON.stringify(origin)}`);
+  }
+  const file = editorOriginPathFor(configPath);
+  const dir = path.dirname(file);
+  mkdirSync(dir, { recursive: true });
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const payload = JSON.stringify({ origin: normalized, pid, startedAt: new Date().toISOString() }, null, 2) + '\n';
+  try {
+    writeFileSync(temp, payload, { mode: 0o600 });
+    renameSync(temp, file);
+  } catch (e) {
+    try { rmSync(temp, { force: true }); } catch { /* ignore */ }
+    throw e;
+  }
+  return file;
+}
+
+/** Removes the recorded runtime origin file next to `configPath` (only if `pid` matches when given). */
+export function clearEditorOriginFile(configPath: string, { pid }: { pid?: number } = {}): void {
+  const file = editorOriginPathFor(configPath);
+  if (pid !== undefined) {
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as { pid?: unknown };
+      if (parsed && parsed.pid !== pid) return;
+    } catch {
+      return;
+    }
+  }
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // ignore cleanup errors on shutdown
+  }
+}
 
 /**
  * Validates and normalizes an editor base URL: only https://, http://127.0.0.1, or http://localhost are allowed,
@@ -203,15 +303,18 @@ export function validateEditorBaseUrl(raw: string): string {
 
 /**
  * Resolves the editor base URL.
- * Precedence: explicit flagUrl -> env.BRAGI_EDITOR_URL -> settings.editorUrl -> http://127.0.0.1:<BRAGI_PORT|PORT|4317>.
+ * Precedence: explicit flagUrl -> env.BRAGI_EDITOR_URL -> settings.editorUrl -> live Desktop/editor runtime origin -> http://127.0.0.1:<BRAGI_PORT|PORT|4317>.
  */
 export function resolveEditorBaseUrl(
   flagUrl?: string | null,
   env: Record<string, string | undefined> = process.env,
   settings?: Pick<Settings, 'editorUrl'> | null,
+  opts?: { isPidAlive?: (pid: number) => boolean },
 ): string {
   const explicit = (flagUrl && flagUrl.trim()) || (env.BRAGI_EDITOR_URL && env.BRAGI_EDITOR_URL.trim()) || settings?.editorUrl || null;
   if (explicit) return validateEditorBaseUrl(explicit);
+  const liveOrigin = readLiveEditorOrigin(env, opts);
+  if (liveOrigin) return liveOrigin;
   const rawPort = (env.BRAGI_PORT && env.BRAGI_PORT.trim()) || (env.PORT && env.PORT.trim()) || String(DEFAULT_EDITOR_PORT);
   if (!/^\d{1,5}$/.test(rawPort) || Number(rawPort) < 1 || Number(rawPort) > 65535) {
     throw new ConfigError(`editor port must be 1–65535, got ${JSON.stringify(rawPort)}`);
@@ -246,9 +349,10 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   const pick = <K extends keyof typeof file>(envName: string, key: K): (typeof file)[K] | string | undefined => env[envName] || file[key];
   const vaultRaw = (pick('BRAGI_VAULT', 'vault') as string | undefined) ?? null;
   const vault = vaultRaw ? path.resolve(vaultRaw) : null;
-  const drafts = (pick('BRAGI_DRAFTS', 'drafts') as string | undefined) ?? DEFAULT_RELATIVE.drafts;
-  const ledger = (pick('BRAGI_LEDGER', 'ledger') as string | undefined) ?? DEFAULT_RELATIVE.ledger;
-  const proposals = (pick('BRAGI_PROPOSALS', 'proposals') as string | undefined) ?? DEFAULT_RELATIVE.proposals;
+  const defaults = file.layout === 'plain' ? PLAIN_DEFAULT_RELATIVE : DEFAULT_RELATIVE;
+  const drafts = (pick('BRAGI_DRAFTS', 'drafts') as string | undefined) ?? defaults.drafts;
+  const ledger = (pick('BRAGI_LEDGER', 'ledger') as string | undefined) ?? defaults.ledger;
+  const proposals = (pick('BRAGI_PROPOSALS', 'proposals') as string | undefined) ?? defaults.proposals;
   const taskNotes = (env.BRAGI_TASKNOTES || file.taskNotes) ?? null;
   const author = (pick('BRAGI_AUTHOR', 'author') as string | undefined) ?? DEFAULT_AUTHOR;
   const idSources = env.BRAGI_TASK_IDS ? env.BRAGI_TASK_IDS.split('|||').filter(Boolean) : (file.taskIds ?? []);

@@ -344,3 +344,80 @@ test('bragi doctor: MCP server ignoring SIGTERM is force-killed cleanly without 
     assert.ok(elapsed < 5_000, `expected SIGKILL fallback to finish quickly, took ${elapsed}ms`);
   });
 });
+
+test('bragi doctor recommends `bragi-editor` (not `npm start`) when editor HTTP is unreachable', async () => {
+  await withWorkspace(async ({ home, configFile, env }) => {
+    const report = await runDoctor({
+      configPath: configFile,
+      editorUrl: 'http://127.0.0.1:1',
+      noMcpPing: true,
+      home,
+      env,
+      systemDirs: [],
+      checkSystemApps: false,
+      fetchImpl: async () => {
+        throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+      },
+    });
+    const httpCheck = report.checks.find((c) => c.id === 'editor_http');
+    assert.equal(httpCheck?.status, 'fail');
+    assert.match(httpCheck?.fix ?? '', /bragi-editor/);
+    assert.doesNotMatch(httpCheck?.fix ?? '', /npm start/);
+  });
+});
+
+test('bragi doctor checks configured CLI agent binary (BRAGI_AGENT=claude / codex) and fails cleanly when missing', async () => {
+  await withWorkspace(async ({ home, configFile, env }) => {
+    const emptyBinDir = path.join(home, 'empty-bin');
+    await mkdir(emptyBinDir, { recursive: true });
+
+    // 1. BRAGI_AGENT=claude with missing `claude` binary -> agent check FAILS with actionable fix
+    const missingClaude = await runDoctor({
+      configPath: configFile,
+      noMcpPing: true,
+      noHttp: true,
+      home,
+      env: { ...env, PATH: emptyBinDir, BRAGI_AGENT: 'claude' },
+      systemDirs: [],
+      checkSystemApps: false,
+    });
+    const claudeFail = missingClaude.checks.find((c) => c.id === 'agent');
+    assert.ok(claudeFail, `expected agent check in ${JSON.stringify(missingClaude.checks)}`);
+    assert.equal(claudeFail.status, 'fail');
+    assert.equal(missingClaude.exit_code, 1);
+    assert.match(claudeFail.fix ?? '', /BRAGI_CLAUDE_BIN|claude/);
+
+    // 2. BRAGI_AGENT=codex with missing `codex` binary -> agent check FAILS cleanly
+    const missingCodex = await runDoctor({
+      configPath: configFile,
+      noMcpPing: true,
+      noHttp: true,
+      home,
+      env: { ...env, PATH: emptyBinDir, BRAGI_AGENT: 'codex' },
+      systemDirs: [],
+      checkSystemApps: false,
+    });
+    const codexFail = missingCodex.checks.find((c) => c.id === 'agent');
+    assert.ok(codexFail);
+    assert.equal(codexFail.status, 'fail');
+    assert.match(codexFail.fix ?? '', /codex/);
+
+    // 3. BRAGI_AGENT=claude with explicit BRAGI_CLAUDE_BIN pointing to a real executable -> agent check PASSES
+    const fakeClaude = path.join(home, 'fake-claude');
+    await writeFile(fakeClaude, '#!/bin/sh\nexit 0\n');
+    const { chmod } = await import('node:fs/promises');
+    if (process.platform !== 'win32') await chmod(fakeClaude, 0o755);
+    const presentClaude = await runDoctor({
+      configPath: configFile,
+      noMcpPing: true,
+      noHttp: true,
+      home,
+      env: { ...env, PATH: emptyBinDir, BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: fakeClaude },
+      systemDirs: [],
+      checkSystemApps: false,
+    });
+    const claudePass = presentClaude.checks.find((c) => c.id === 'agent');
+    assert.ok(claudePass);
+    assert.equal(claudePass.status, 'pass');
+  });
+});

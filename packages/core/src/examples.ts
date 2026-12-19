@@ -246,10 +246,10 @@ export async function restoreExample(dir: string, id: string): Promise<Example> 
 }
 
 /** The active examples that apply to one article, each list newest first. A draft with no known medium gets no medium examples. */
-export function examplesFor(examples: Example[], target: { draft: string; medium: string | null }): { draft: Example[]; medium: Example[]; global: Example[] } {
+export function examplesFor(examples: Example[], target: { draft: string | null; medium: string | null }): { draft: Example[]; medium: Example[]; global: Example[] } {
   const active = examples.filter((e) => e.meta.status === 'active').sort(newestFirst);
   return {
-    draft: active.filter((e) => e.meta.scope === 'draft' && e.meta.draft === target.draft),
+    draft: target.draft ? active.filter((e) => e.meta.scope === 'draft' && e.meta.draft === target.draft) : [],
     medium: active.filter((e) => e.meta.scope === 'medium' && sameMedium(e.meta.medium, target.medium)),
     global: active.filter((e) => e.meta.scope === 'global'),
   };

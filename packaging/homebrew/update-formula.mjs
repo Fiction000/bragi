@@ -46,7 +46,11 @@ export function parseChecksumsFile(text) {
     const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line);
     if (!match) continue;
     const [, hash, filename] = match;
-    map.set(path.posix.basename(filename.trim()), hash.toLowerCase());
+    const trimmed = filename.trim();
+    if (trimmed.includes('/') || trimmed.includes('\\') || trimmed === '.' || trimmed === '..') {
+      throw new Error(`Invalid SHA256SUMS.txt entry "${trimmed}": must be a basename only without path separators`);
+    }
+    map.set(trimmed, hash.toLowerCase());
   }
   return map;
 }

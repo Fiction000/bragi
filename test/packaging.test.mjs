@@ -85,8 +85,21 @@ test('auditTarballManifest enforces required runtime files and rejects forbidden
     'package/bragi.config.json',
     'package/packages/core/test/foo.test.ts',
     'package/secret.p12',
+    'package/dist/dist/assets/shippori-mincho-0-400-normal-abc123.woff',
   ]);
-  assert.equal(leaking.forbidden.length, 4);
+  assert.equal(leaking.forbidden.length, 5);
+  assert.ok(leaking.forbidden.some((f) => f.endsWith('.woff')), 'legacy .woff font files must be forbidden in tarball');
+});
+
+test('auditTarballLimits enforces compressed-size and file-count ceilings', async () => {
+  const { auditTarballLimits, MAX_TARBALL_BYTES, MAX_TARBALL_FILES } = await import('../scripts/smoke-pack.mjs');
+  assert.ok(MAX_TARBALL_BYTES <= 28 * 1024 * 1024, `expected MAX_TARBALL_BYTES <= 28 MB, got ${MAX_TARBALL_BYTES}`);
+  assert.ok(MAX_TARBALL_FILES <= 900, `expected MAX_TARBALL_FILES <= 900, got ${MAX_TARBALL_FILES}`);
+  assert.deepEqual(auditTarballLimits({ compressedBytes: 22 * 1024 * 1024, fileCount: 740 }).ok, true);
+  // Old bloated baseline (44 MB / 1449 files) must fail!
+  const bloated = auditTarballLimits({ compressedBytes: 44 * 1024 * 1024, fileCount: 1449 });
+  assert.equal(bloated.ok, false);
+  assert.equal(bloated.errors.length, 2);
 });
 
 test('updateHomebrewFiles updates Formula and Cask from SHA256SUMS.txt, respects --dry-run, and passes ruby -c', async (t) => {
@@ -220,5 +233,52 @@ test('release.yml enforces human approval gate, OIDC npm >= 11.5.1, tag ref chec
   // 6. workflow_dispatch update_homebrew-only skips build/sign/draft jobs
   for (const jobName of ['verify-version', 'npm-package', 'desktop-macos', 'draft-release']) {
     assert.match(String(wf.jobs[jobName].if), /inputs\.update_homebrew/, `${jobName} should gate out update_homebrew-only dispatch`);
+  }
+
+  // 7. draft-release verifies basename-only SHA256SUMS.txt and executes `shasum -a 256 -c SHA256SUMS.txt` before uploading
+  const draftJob = wf.jobs['draft-release'];
+  const checksumStep = draftJob.steps.find((s) => String(s.name).includes('SHA256SUMS.txt'));
+  assert.ok(checksumStep?.run, 'draft-release checksum step exists');
+  assert.match(checksumStep.run, /verify-release-checksums\.mjs/, 'draft-release must validate SHA256SUMS.txt via verify-release-checksums.mjs');
+  assert.match(checksumStep.run, /shasum\s+-a\s+256\s+-c\s+SHA256SUMS\.txt/, 'draft-release must run shasum -a 256 -c SHA256SUMS.txt against staging dir');
+  const checksumIdx = draftJob.steps.indexOf(checksumStep);
+  const uploadIdx = draftJob.steps.indexOf(draftReleaseStep);
+  assert.ok(checksumIdx >= 0 && uploadIdx > checksumIdx, 'checksum verification must run before uploading release assets');
+});
+
+test('SHA256SUMS.txt integrity guard rejects dist/-prefixed paths and mismatches, accepts basename-only entries', async (t) => {
+  const { validateChecksumsFormat, verifyChecksumsDir } = await import('../scripts/verify-release-checksums.mjs');
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-sha-guard-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const tgzName = 'bragi-cms-0.1.0.tgz';
+  const dmgName = 'Bragi-0.1.0-arm64.dmg';
+  await writeFile(path.join(tmp, tgzName), 'synthetic tarball payload\n');
+  await writeFile(path.join(tmp, dmgName), 'synthetic dmg payload\n');
+
+  const { createHash } = await import('node:crypto');
+  const tgzHash = createHash('sha256').update('synthetic tarball payload\n').digest('hex');
+  const dmgHash = createHash('sha256').update('synthetic dmg payload\n').digest('hex');
+
+  // 1. dist/-prefixed SHA256SUMS.txt MUST be rejected everywhere.
+  const prefixed = `${dmgHash}  dist/${dmgName}\n${tgzHash}  ${tgzName}\n`;
+  assert.throws(() => validateChecksumsFormat(prefixed), /basename|path separator|\//i);
+  assert.throws(() => parseChecksumsFile(prefixed), /basename|path separator|\//i);
+  await writeFile(path.join(tmp, 'SHA256SUMS.txt'), prefixed);
+  await assert.rejects(() => verifyChecksumsDir({ dir: tmp, expectedFiles: [tgzName, dmgName] }), /basename|path separator|\//i);
+
+  // 2. Digest mismatch MUST be rejected.
+  const wrongHash = `${'0'.repeat(64)}  ${dmgName}\n${tgzHash}  ${tgzName}\n`;
+  await writeFile(path.join(tmp, 'SHA256SUMS.txt'), wrongHash);
+  await assert.rejects(() => verifyChecksumsDir({ dir: tmp, expectedFiles: [tgzName, dmgName] }), /mismatch/i);
+
+  // 3. Valid basename-only SHA256SUMS.txt passes both verifyChecksumsDir and real `shasum -a 256 -c`.
+  const valid = `${dmgHash}  ${dmgName}\n${tgzHash}  ${tgzName}\n`;
+  await writeFile(path.join(tmp, 'SHA256SUMS.txt'), valid);
+  const res = await verifyChecksumsDir({ dir: tmp, expectedFiles: [tgzName, dmgName] });
+  assert.equal(res.ok, true);
+  assert.equal(res.entries.length, 2);
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    await execFileAsync('shasum', ['-a', '256', '-c', 'SHA256SUMS.txt'], { cwd: tmp });
   }
 });

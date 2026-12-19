@@ -69,9 +69,9 @@ test('mcp over stdio: the five reads plus propose_decision (the only write); res
       assert.deepEqual([recOne.isError, /unknown draft "nope"/.test(text(recOne))], [true, true]);
       assert.equal(((await client.callTool({ name: 'get_candidates', arguments: { slug: 'nope' } })) as any).isError, true);
 
-      const bad = await client.callTool({ name: 'get_context', arguments: { slug: 'nope' } });
-      assert.equal(bad.isError, true);
-      assert.match(text(bad), /unknown draft "nope"/);
+      const preDraft = await client.callTool({ name: 'get_context', arguments: { slug: 'nope' } });
+      assert.ok(!(preDraft as any).isError, text(preDraft));
+      assert.match(text(preDraft), /事前コンテキスト/);
       assert.equal(((await client.callTool({ name: 'get_draft', arguments: {} })) as any).isError, true);
     } finally { await client.close(); }
     assert.deepEqual(await snapshot(dir), before, 'serving reads changed nothing');
@@ -201,6 +201,59 @@ test('MCP get_context & propose_decision: 3-layer output with Audience observed/
         },
       });
       assert.ok(!(ok as any).isError, text(ok));
+    } finally { await client.close(); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('MCP get_context works without an existing slug (omitted or unknown slug + optional medium) while keeping known slugs unchanged', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'wle-mcp-predraft-'));
+  try {
+    await cp(fixtureDrafts, path.join(dir, 'drafts'), { recursive: true });
+    const L = path.join(dir, 'ledger');
+    const E = examplesDirFor(L);
+    await createDecision(L, { id: 'D-2026-12-19-g1', scope: 'global', draft: null, medium: null, kind: 'phrasing', status: 'active', decided_by: '著者', decided_at: '2026-12-19', source: 's', body: '全体ルール：結論を先に出す。' } as never);
+    await createDecision(L, { id: 'D-2026-12-19-m1', scope: 'medium', draft: null, medium: 'Zenn', kind: 'structure', status: 'active', decided_by: '著者', decided_at: '2026-12-19', source: 's', body: 'Zennルール：最小再現コードを載せる。' } as never);
+    await createDecision(L, { id: 'D-2026-12-19-m2', scope: 'medium', draft: null, medium: 'Blog', kind: 'structure', status: 'active', decided_by: '著者', decided_at: '2026-12-19', source: 's', body: 'Blog専用ルール。' } as never);
+    await createDecision(L, { id: 'D-2026-12-19-d1', scope: 'draft', draft: 'deciding-sample', medium: null, kind: 'fact', status: 'active', decided_by: '著者', decided_at: '2026-12-19', source: 's', body: '既存原稿専用ルール。' } as never);
+    await createExample(E, { scope: 'global', medium: null, draft: null, decided_by: '著者', decided_at: '2026-12-19', source: 's', before: '冗長な前置き。', after: '結論から入る。' } as never);
+    await createExample(E, { scope: 'medium', medium: 'Zenn', draft: null, decided_by: '著者', decided_at: '2026-12-19', source: 's', before: '説明だけ。', after: 'コード例付き。' } as never);
+
+    const client = await connect(['--drafts-root', path.join(dir, 'drafts'), '--ledger', L, '--tasknotes', path.join(dir, 'none')]);
+    try {
+      // 1. Omitted slug -> global rules + global golden examples, pre-draft header
+      const globalOnly = await client.callTool({ name: 'get_context', arguments: {} });
+      assert.ok(!(globalOnly as any).isError, text(globalOnly));
+      const gText = text(globalOnly);
+      assert.match(gText, /共通ルール（事前コンテキスト）/);
+      assert.match(gText, /D-2026-12-19-g1/);
+      assert.match(gText, /結論から入る。/);
+      assert.doesNotMatch(gText, /D-2026-12-19-m1|D-2026-12-19-d1/);
+
+      // 2. Omitted slug + medium -> global + medium-matched rules & golden examples
+      const withMedium = await client.callTool({ name: 'get_context', arguments: { medium: 'Zenn' } });
+      assert.ok(!(withMedium as any).isError, text(withMedium));
+      const mText = text(withMedium);
+      assert.match(mText, /共通ルール（事前コンテキスト）/);
+      assert.match(mText, /D-2026-12-19-g1/);
+      assert.match(mText, /D-2026-12-19-m1/);
+      assert.match(mText, /コード例付き。/);
+      assert.doesNotMatch(mText, /D-2026-12-19-m2|D-2026-12-19-d1/);
+
+      // 3. Unknown (planned) slug + medium -> pre-draft header naming planned slug, global + medium rules
+      const planned = await client.callTool({ name: 'get_context', arguments: { slug: 'future-zenn-post', medium: 'Zenn' } });
+      assert.ok(!(planned as any).isError, text(planned));
+      const pText = text(planned);
+      assert.match(pText, /future-zenn-post（未登録原稿・事前コンテキスト）/);
+      assert.match(pText, /D-2026-12-19-g1/);
+      assert.match(pText, /D-2026-12-19-m1/);
+      assert.doesNotMatch(pText, /unknown draft/i);
+
+      // 4. Known slug keeps exact existing header and behavior
+      const known = await client.callTool({ name: 'get_context', arguments: { slug: 'deciding-sample' } });
+      assert.ok(!(known as any).isError, text(known));
+      const kText = text(known);
+      assert.match(kText, /^# スタイルルール：deciding-sample に適用されるルール/m);
+      assert.match(kText, /D-2026-12-19-d1/);
     } finally { await client.close(); }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

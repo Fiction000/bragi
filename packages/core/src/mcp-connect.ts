@@ -9,13 +9,13 @@
 //   and installs the cross-agent `bragi-workflow` skill into ~/.agents/skills/.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, existsSync, promises as fs } from 'node:fs';
+import { constants, existsSync, promises as fs, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
-import { loadSettings, resolveEditorBaseUrl } from './config.ts';
+import { ConfigError, loadSettings, resolveEditorBaseUrl } from './config.ts';
 import { inspectSkillFile, installSkillFile, removeSkillFile, skillPathForClient, type SkillInstallResult } from './skill-template.ts';
 
 const NAME = 'bragi';
@@ -585,6 +585,32 @@ export function mcpLaunch({
   };
 }
 
+const HOMEBREW_CELLAR_NODE_RE = /^(\/opt\/homebrew|\/usr\/local)\/Cellar\/node(?:@[^/]+)?\/[^/]+\/bin\/node$/;
+
+/**
+ * Normalizes a Homebrew Cellar Node binary path (e.g. /opt/homebrew/Cellar/node/25.8.0/bin/node)
+ * to the stable Homebrew symlink (/opt/homebrew/bin/node) when that symlink resolves to the same binary,
+ * so `brew upgrade node` never breaks registered MCP client entries.
+ */
+export function normalizeNodeExecPath(
+  execPath: string,
+  {
+    platform = process.platform,
+    realpath = realpathSync,
+  }: { platform?: NodeJS.Platform; realpath?: (p: string) => string } = {},
+): string {
+  if (platform !== 'darwin' && platform !== 'linux') return execPath;
+  const match = HOMEBREW_CELLAR_NODE_RE.exec(execPath);
+  if (!match) return execPath;
+  const stableBin = `${match[1]}/bin/node`;
+  try {
+    if (realpath(stableBin) === realpath(execPath)) return stableBin;
+  } catch {
+    // Stable symlink is absent or unreadable; preserve original execPath.
+  }
+  return execPath;
+}
+
 /** Resolves the MCP launch spec for CLI commands (`bragi connect` / `bragi doctor`). Never includes secrets. */
 export function cliMcpLaunch({
   configPath,
@@ -593,6 +619,7 @@ export function cliMcpLaunch({
   execPath = process.execPath,
   platform = process.platform,
   mcpEntry,
+  realpath = realpathSync,
 }: {
   configPath?: string;
   editorUrl?: string;
@@ -600,6 +627,7 @@ export function cliMcpLaunch({
   execPath?: string;
   platform?: NodeJS.Platform;
   mcpEntry?: string;
+  realpath?: (p: string) => string;
 } = {}): LaunchSpec {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
@@ -609,7 +637,7 @@ export function cliMcpLaunch({
     path.resolve(here, '../../../apps/desktop/bundle/mcp.mjs'),
   ];
   const found = candidates.find((file) => existsSync(file));
-  const command = env.BRAGI_APP_EXECUTABLE || execPath;
+  const command = env.BRAGI_APP_EXECUTABLE || normalizeNodeExecPath(execPath, { platform, realpath });
   const effectiveConfig = configPath || env.BRAGI_CONFIG;
   const launchEnv: Record<string, string> = {};
   if (effectiveConfig) {
@@ -1049,7 +1077,20 @@ export async function connectClients(opts: ConnectOptions = {}): Promise<Connect
   if (effectiveEnv.BRAGI_CONFIG) loadSettings(effectiveEnv);
 
   const launch = opts.launch ?? cliMcpLaunch({ configPath: opts.configPath, editorUrl: opts.editorUrl, env: effectiveEnv, platform });
-  const envKeys = Object.keys(serverOf(launch).env).sort();
+  const resolvedLaunchEnv = serverOf(launch).env;
+  if (!unregister && !skillsOnly) {
+    const hasWorkspaceEnv = Boolean(
+      resolvedLaunchEnv.BRAGI_CONFIG ||
+      resolvedLaunchEnv.BRAGI_VAULT ||
+      (resolvedLaunchEnv.BRAGI_DRAFTS && resolvedLaunchEnv.BRAGI_LEDGER),
+    );
+    if (!hasWorkspaceEnv) {
+      throw new ConfigError(
+        'No Bragi workspace is configured. Set BRAGI_VAULT=/path/to/vault or BRAGI_CONFIG=/path/to/bragi.config.json (or pass --config <path>) before running `bragi connect`.',
+      );
+    }
+  }
+  const envKeys = Object.keys(resolvedLaunchEnv).sort();
   const regOpts: McpRegistrarOptions = { home, env: effectiveEnv, platform, launch, systemDirs: opts.systemDirs, cliTimeoutMs: opts.cliTimeoutMs };
 
   const inspected = await inspectConnectClients({ ...opts, env: effectiveEnv, home, platform, launch });

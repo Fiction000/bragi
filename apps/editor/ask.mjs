@@ -160,7 +160,7 @@ export async function handleAskApi(deps) {
   if (!apiPath.startsWith('/api/asks')) return false;
   const agent = resolveAgent();
   if (req.method === 'GET' && apiPath === '/api/asks/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
-  if (!agent) return send(res, 503, { error: 'Agent API is not configured' });
+  if (!agent) return send(res, 503, { error: 'Agent API is not configured', code: 'agent_unconfigured' });
   if (req.method === 'POST' && apiPath === '/api/asks') {
     const body = await readBody(req);
     if (!validAskRequest(body)) return send(res, 400, { error: 'Invalid ask' });

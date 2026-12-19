@@ -14,7 +14,10 @@ export type AgentErrorOptions = { hasSettings?: boolean };
 export function agentFailureText(failure: AgentFailure | null | undefined, options?: AgentErrorOptions): string | null {
   const kind = failure?.errorCode;
   const provider = failure?.provider ?? '';
-  if (!kind || !KINDS.has(kind)) return failure?.code === 'agent_unreachable' ? t('agent.unreachable') : null; // answers from before errorCode
+  if (!kind || !KINDS.has(kind)) {
+    if (failure?.code === 'agent_unconfigured') return t((options?.hasSettings ?? true) ? 'agent.unconfigured.settings' : 'agent.unconfigured.cli');
+    return failure?.code === 'agent_unreachable' ? t('agent.unreachable') : null; // answers from before errorCode
+  }
   if (kind === 'network' && !NAMES[provider]) return t('agent.unreachable');
   if (kind === 'rate_limit') return typeof failure.retryAfterMs === 'number' ? t('agent.error.rate_limit', { n: Math.max(1, Math.ceil(failure.retryAfterMs / 1000)) }) : t('agent.error.rate_limit_wait');
   const hasSettings = options?.hasSettings ?? true;

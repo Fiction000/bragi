@@ -293,6 +293,29 @@
 .inline-request-error {
   color: var(--danger);
 }
+
+.inline-request-notice {
+  margin: 0;
+  color: var(--ink);
+  font: var(--text-sm)/1.6 var(--font-sans);
+}
+
+.inline-settings-link {
+  color: var(--accent-text);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.inline-settings-link:hover {
+  color: var(--ink-strong);
+}
+
+.inline-settings-link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
 @media (max-width: 900px) {
   .switcher,
   .search-replace {

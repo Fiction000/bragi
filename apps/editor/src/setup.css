@@ -1682,6 +1682,22 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   color: var(--ink);
 }
 
+@media (max-width: 760px) {
+  .setup {
+    --control-h: 44px;
+    --button-h: 44px;
+  }
+
+  .setup-path-input {
+    min-height: 44px;
+  }
+
+  .setup .setup-reveal-go {
+    height: var(--button-h);
+    min-height: 44px;
+  }
+}
+
 @media (max-width: 700px) {
   .setup-step-pane.is-forward,
   .setup-step-pane.is-back {
@@ -1700,10 +1716,14 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   .setup .setup-reveal-go {
     width: 100%;
     height: var(--button-h);
+    min-height: 44px;
   }
 
   .setup-path-input {
+    flex: none;
+    width: 100%;
     height: 44px;
+    min-height: 44px;
     font-size: 16px;
   }
 

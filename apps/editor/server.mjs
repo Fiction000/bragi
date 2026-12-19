@@ -1,7 +1,7 @@
 import { agents, channelList, changeChannel, lessons, lessonAgent } from './onboarding.mjs';
 import http from 'node:http';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, promises as fs, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, promises as fs, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -953,7 +953,8 @@ async function handleFrontmatter({ req, res, url, runDir, target, reviewOptions,
   const view = async (draft, withWorkspace = true) => {
     const schema = withWorkspace ? await reviewOptions.frontmatterSchema().catch(() => ({ sampled: 0, keys: [], values: {} })) : null;
     const hints = Object.fromEntries((schema?.keys ?? []).map(entry => [entry.key, entry.kind]));
-    return { ...parseFrontmatter(draft.front, { hints }), raw: draft.front, finished: draft.finished, workspace: schema };
+    const sourceRaw = await readSource(target).then(src => src.front, () => undefined);
+    return { ...parseFrontmatter(draft.front, { hints }), raw: draft.front, ...(sourceRaw !== undefined ? { sourceRaw } : {}), finished: draft.finished, workspace: schema };
   };
   if (req.method === 'GET') return response(res, 200, await view(await currentDraft(runDir, target), url.searchParams.get('workspace') === '1'));
   if (req.method !== 'POST') return response(res, 405, { error: 'Method not allowed' });
@@ -1946,8 +1947,65 @@ function isDirectServerInvocation() {
   catch { return process.argv[1] === fileURLToPath(import.meta.url); }
 }
 
+function readEditorVersion() {
+  for (const rel of ['../package.json', '../../package.json']) {
+    try {
+      const parsed = JSON.parse(readFileSync(new URL(rel, import.meta.url), 'utf8'));
+      if (typeof parsed?.version === 'string' && parsed.version.trim()) return parsed.version.trim();
+    } catch {
+      // try next candidate
+    }
+  }
+  return '0.0.0-dev';
+}
+
+function editorUsage(version) {
+  return [
+    `bragi-editor ${version} — local-first editorial editor server`,
+    '',
+    'Usage:',
+    '  bragi-editor [options]',
+    '',
+    'Options:',
+    '  --port <port>            Port to bind on 127.0.0.1 (default: 4317 or BRAGI_PORT)',
+    '  --desktop                Run in desktop setup mode (requires BRAGI_CONFIG)',
+    '  --drafts-root <dir>      Drafts folder to serve',
+    '  --ledger <dir>           Style rules ledger folder',
+    '  --proposals <dir>        Rule proposals folder',
+    '  --run <dir>              Open a single editor run at /',
+    '  --drafts-index <file>    Path to drafts index file',
+    '  --tasknotes <dir>        Optional TaskNotes directory',
+    '  --pr-repo <owner/repo>   GitHub repo to include PR metadata (repeatable)',
+    '  --public-host <host>     Public hostname behind Cloudflare Access',
+    '  --access-team <domain>   Cloudflare Access team domain',
+    '  --access-aud <aud>       Cloudflare Access audience tag',
+    '  --access-email <email>   Allowed email for Cloudflare Access (repeatable)',
+    '  --activity-log <file>    Write activation JSONL log to this file',
+    '  -h, --help               Show this help and exit',
+    '  -v, --version            Show version and exit',
+    '',
+    'Environment variables:',
+    '  BRAGI_VAULT              Default drafts/vault root folder',
+    '  BRAGI_CONFIG             Path to bragi.config.json',
+    '  BRAGI_PORT               Default server port (overridden by --port)',
+    '  BRAGI_LANG               Default UI language (ja or en)',
+    '  BRAGI_AGENT              Agent backend (claude, anthropic, or none)',
+    '  BRAGI_CLAUDE_BIN         Path to Claude Code CLI binary',
+    '  BRAGI_ANTHROPIC_API_KEY  Anthropic API key when using BRAGI_AGENT=anthropic',
+    '',
+  ].join('\n');
+}
+
 if (isDirectServerInvocation()) {
   const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    process.stdout.write(editorUsage(readEditorVersion()));
+    process.exit(0);
+  }
+  if (args.includes('--version') || args.includes('-v')) {
+    process.stdout.write(`${readEditorVersion()}\n`);
+    process.exit(0);
+  }
   const option = name => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
   const port = Number(option('--port') ?? PORT);
   normalizeAgentEnv();
@@ -2069,6 +2127,10 @@ if (isDirectServerInvocation()) {
         `Bragi is not configured: ${error.message}\n` +
         `Set BRAGI_VAULT / BRAGI_CONFIG (or pass --drafts-root), or run with --desktop (with BRAGI_CONFIG=<path>) for the interactive setup wizard.\n`,
       );
+    } else if (error?.code === 'EADDRINUSE') {
+      const busyPort = Number.isInteger(error.port) ? error.port : port;
+      const nextPort = Number.isInteger(busyPort) && busyPort > 0 && busyPort < 65535 ? busyPort + 1 : 4318;
+      process.stderr.write(`Port ${busyPort} is already in use. Start on another port with: bragi-editor --port ${nextPort}\n`);
     } else {
       process.stderr.write(`${error.message}\n`);
     }

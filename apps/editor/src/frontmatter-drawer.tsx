@@ -8,7 +8,7 @@ type Kind = 'boolean' | 'date' | 'list' | 'string' | 'multiline' | 'complex';
 type Value = boolean | string | string[];
 type Field = { key: string; kind: Kind; value?: Value; editable: boolean; empty?: boolean; preview?: string; reason?: string };
 type FrontView = {
-  status: 'none' | 'ok' | 'invalid'; fields: Field[]; revision: string; raw?: string; finished: boolean; preview?: string;
+  status: 'none' | 'ok' | 'invalid'; fields: Field[]; revision: string; raw?: string; sourceRaw?: string; finished: boolean; preview?: string;
   workspace: { keys: { key: string; kind: Kind; count: number }[]; values: Record<string, string[]> } | null;
 };
 type Save = 'idle' | 'saving' | 'saved' | 'failed' | 'conflict';
@@ -23,7 +23,7 @@ const initial = (kind: Kind): Value => (kind === 'boolean' ? false : kind === 'l
 const keyLabel = (key: string) => tLabel('fm.key', key);
 const SAVE_TEXT: Record<Save, MessageKey | null> = { idle: null, saving: 'save.saving', saved: 'save.saved', failed: 'save.failed', conflict: 'fm.conflict' };
 
-export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, beforeWrite, onFrontSync, refreshKey = 0 }: { apiBase: string; targetId: string; readonly: boolean; flushRef?: MutableRefObject<(() => Promise<boolean>) | null>; beforeWrite?: () => Promise<string | null>; onFrontSync?: (raw: string, revision: string) => void; refreshKey?: number }) {
+export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, beforeWrite, onFrontSync, onDirtyChange, refreshKey = 0 }: { apiBase: string; targetId: string; readonly: boolean; flushRef?: MutableRefObject<(() => Promise<boolean>) | null>; beforeWrite?: () => Promise<string | null>; onFrontSync?: (raw: string, revision: string, sourceRaw?: string) => void; onDirtyChange?: (dirty: boolean) => void; refreshKey?: number }) {
   const [view, setView] = useState<FrontView | null>(null);
   const [open, setOpen] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, Value>>({});
@@ -43,6 +43,12 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, befor
 
   const onFrontSyncRef = useRef(onFrontSync);
   onFrontSyncRef.current = onFrontSync;
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  const notifyDirty = useCallback((fields?: Field[]) => {
+    const dirty = Boolean(Object.keys(fields ? pending(fields) : draftsRef.current).length || addsRef.current.length || removesRef.current.length);
+    onDirtyChangeRef.current?.(dirty);
+  }, []);
   const beforeWriteRef = useRef(beforeWrite);
   beforeWriteRef.current = beforeWrite;
   const reading = useRef<Promise<void>>(undefined);
@@ -60,7 +66,8 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, befor
       if (discard) { addsRef.current = []; removesRef.current = []; }
       replaceDrafts(discard ? {} : pending(next.fields));
       if (!Object.keys(draftsRef.current).length && !addsRef.current.length && !removesRef.current.length) setSave('idle');
-      if (typeof data.raw === 'string') onFrontSyncRef.current?.(data.raw, data.revision);
+      notifyDirty(next.fields);
+      if (typeof data.raw === 'string') onFrontSyncRef.current?.(data.raw, data.revision, data.sourceRaw);
     } catch { /* the line stays as it was */ }
   }, [url, replaceDrafts]);
   const reread = useCallback(() => (reading.current = load()), [load]);
@@ -120,8 +127,9 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, befor
           removesRef.current = removesRef.current.filter(key => !remove.includes(key));
           loads.current++;
           viewRef.current = body; setView(body);
-          if (typeof body.raw === 'string') onFrontSyncRef.current?.(body.raw, body.revision);
+          if (typeof body.raw === 'string') onFrontSyncRef.current?.(body.raw, body.revision, body.sourceRaw);
           replaceDrafts(pending((body as FrontView).fields));
+          notifyDirty((body as FrontView).fields);
           setSave('saved');
           return true;
         }
@@ -146,6 +154,7 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, befor
   // Text settles before it is written; switches, tags and dates are written at once.
   const edit = (key: string, value: Value, delay = 0) => {
     replaceDrafts({ ...draftsRef.current, [key]: value });
+    notifyDirty(viewRef.current?.fields);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => void flush(), delay);
   };
@@ -162,12 +171,14 @@ export function FrontmatterDrawer({ apiBase, targetId, readonly, flushRef, befor
   const addField = (key: string, kind: Kind) => {
     setAdding(false);
     addsRef.current = [...addsRef.current.filter(item => item.key !== key), { key, kind, value: initial(kind) }];
+    notifyDirty(viewRef.current?.fields);
     void flush();
   };
   const removeField = (key: string) => {
     removesRef.current = [...removesRef.current.filter(k => k !== key), key];
     addsRef.current = addsRef.current.filter(item => item.key !== key);
     if (Object.hasOwn(draftsRef.current, key)) replaceDrafts(Object.fromEntries(Object.entries(draftsRef.current).filter(([k]) => k !== key)));
+    notifyDirty(viewRef.current?.fields);
     void flush();
   };
   const unwritten = save === 'failed' || save === 'conflict';

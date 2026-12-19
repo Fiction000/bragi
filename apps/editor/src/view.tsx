@@ -13,6 +13,7 @@ import { blockMarkdown, fileStyle, markdownExtensions, readSource, serializeMark
 import { idleWriter, type IdleWriter } from './idle-write.mjs';
 import { countProtected, FootnoteRefExtension, ProtectedBlockExtension, ProtectedLock } from './protected-block-view';
 import { getLang, t, type MessageKey } from './i18n';
+import { T } from './i18n-react';
 import { mediumLabel } from './display-names';
 import { Extension, type Editor, type JSONContent } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
@@ -376,9 +377,15 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const shellRef = useRef<HTMLElement | null>(null);
   const frontmatterFlush = useRef<(() => Promise<boolean>) | null>(null);
   const frontRef = useRef('');
+  const sourceFrontRef = useRef<string | null>(null);
   const frontRevRef = useRef('');
   const frontSyncedRef = useRef(false);
   const pendingFrontRef = useRef<string | null>(null);
+  const [frontChanged, setFrontChanged] = useState(false);
+  const [frontPending, setFrontPending] = useState(false);
+  const updateFrontChanged = useCallback(() => {
+    setFrontChanged(sourceFrontRef.current !== null && (pendingFrontRef.current ?? frontRef.current) !== sourceFrontRef.current);
+  }, []);
   const [frontRefresh, setFrontRefresh] = useState(0);
   const [restoring, setRestoring] = useState(false);
   const [sourceSession, setSourceSession] = useState<SourceSession | null>(null);
@@ -457,6 +464,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const inlineComposing = useRef(false);
   const [inlineRequestText, setInlineRequestText] = useState('');
   const [inlineError, setInlineError] = useState('');
+  const [agentNotice, setAgentNotice] = useState<'inline' | 'ask' | null>(null);
   const [inlineBusy, setInlineBusy] = useState(false);
   const inlineBusyRef = useRef(false);
   const inlineAbort = useRef<AbortController | undefined>(undefined);
@@ -473,8 +481,12 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const inlineGeneration = useRef(0);
   const asker = useAsk(apiBase);
   const askRef = useRef(asker); askRef.current = asker;
-  const [askEnabled, setAskEnabled] = useState(false);
-  const askEnabledRef = useRef(askEnabled); askEnabledRef.current = askEnabled;
+  const [editsEnabled, setEditsEnabled] = useState<boolean | null>(null);
+  const editsEnabledRef = useRef<boolean | null>(editsEnabled); editsEnabledRef.current = editsEnabled;
+  const [askEnabledState, setAskEnabledState] = useState<boolean | null>(null);
+  const askEnabled = askEnabledState === true;
+  const askEnabledRef = useRef<boolean | null>(askEnabledState); askEnabledRef.current = askEnabledState;
+  const [reviewEnabled, setReviewEnabled] = useState<boolean | null>(null);
   // A section question looks the section up before its card opens; anything the writer does meanwhile cancels that.
   const askOpening = useRef<{ generation: number; abort?: AbortController }>({ generation: 0 });
   const cancelAskOpening = () => { askOpening.current.generation++; askOpening.current.abort?.abort(); askOpening.current.abort = undefined; };
@@ -596,7 +608,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   useEffect(() => { setReviewAnchors([]); setReviewView(null); }, [target?.id]);
   useEffect(() => () => stopInlineRun(), []);
   // The card follows the page width, and an image that finishes loading (it grows from 0px) pushes the card under it.
-  useEffect(() => { if (!inlineRange && !inlineMulti && !inlineImage && !inlineError) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); document.addEventListener('load', bump, true); return () => { window.removeEventListener('resize', bump); document.removeEventListener('load', bump, true); }; }, [inlineRange, inlineMulti, inlineImage, inlineError]);
+  useEffect(() => { if (!inlineRange && !inlineMulti && !inlineImage && !inlineError && !agentNotice) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); document.addEventListener('load', bump, true); return () => { window.removeEventListener('resize', bump); document.removeEventListener('load', bump, true); }; }, [inlineRange, inlineMulti, inlineImage, inlineError, agentNotice]);
   const saveInFlight = useRef<Promise<boolean> | null>(null);
   const suggestionsForSave = useCallback((markdown: string) => {
     if (!editor) return [];
@@ -655,6 +667,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
           if (typeof result.frontRevision === 'string') frontRevRef.current = result.frontRevision;
           frontSyncedRef.current = true;
           if (pendingFrontRef.current === frontSnapshot) pendingFrontRef.current = null;
+          updateFrontChanged();
           setFrontRefresh(n => n + 1);
         }
         if (sourceSessionRef.current) {
@@ -667,7 +680,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
           hadDirtyBeforeSourceRef.current = false;
           if (!nextSession.error && !sourceComposing.current) {
             const parsed = parseSource(nextSession.text, nextSession);
-            if (parsed.ok) pendingFrontRef.current = parsed.frontChanged ? parsed.front : null;
+            if (parsed.ok) { pendingFrontRef.current = parsed.frontChanged ? parsed.front : null; updateFrontChanged(); }
           }
         }
         const session = sourceSessionRef.current;
@@ -708,7 +721,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     const loadedWriteBack = data.finished ? data.writeBack : null;
     storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(writeBackIssueOf(loadedWriteBack)); setWriteBackWritten(Boolean(loadedWriteBack?.written === true)); setRuleProposalCount(null);
     setReviewRequest(null);
-    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceOpenGenRef.current += 1; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; setFrontRefresh(n => n + 1); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
+    loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceOpenGenRef.current += 1; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; sourceFrontRef.current = null; frontRevRef.current = ''; frontSyncedRef.current = false; setFrontChanged(false); setFrontPending(false); setAgentNotice(null); setFrontRefresh(n => n + 1); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
     const loadedTarget = { ...data.target, finished: data.finished };
     targetIdRef.current = data.target.id; currentTarget.current = loadedTarget; draftGenRef.current += 1; const loadGen = draftGenRef.current; shownGenRef.current = loadGen; setDraftGen(loadGen); setImageStatus(''); setGitResult(null);
@@ -854,7 +867,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
         return;
       }
       if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-        if (inlineRange || inlineMulti || inlineImage || inlineError || inlineBusy) { if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); cancelInlineRequest(); return; }
+        if (inlineRange || inlineMulti || inlineImage || inlineError || agentNotice || inlineBusy) { if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); cancelInlineRequest(); return; }
         // An Escape that ends an IME conversion never gets here: the guard at the top of this handler returns first.
         if (askRef.current.session || askOpening.current.abort) { e.preventDefault(); closeAsk(); return; }
         if (switcher) { e.preventDefault(); setSwitcher(false); return; }
@@ -880,7 +893,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     };
     window.addEventListener('keydown', fn);
     return () => window.removeEventListener('keydown', fn);
-  }, [editor, inlineRange, inlineMulti, inlineImage, inlineError, inlineBusy, focusedSuggestion, suggestions, switcher, sheet, reviewApplyBusy, diffLegendOpen, renameOpen]);
+  }, [editor, inlineRange, inlineMulti, inlineImage, inlineError, agentNotice, inlineBusy, focusedSuggestion, suggestions, switcher, sheet, reviewApplyBusy, diffLegendOpen, renameOpen]);
   // Inside an opened proposal, ⌘Enter and Tab accept it before the editor's own keys (a line break, a list indent) see them.
   const acceptInText = useRef<(id: string) => void>(() => {});
   useEffect(() => {
@@ -931,6 +944,14 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     cancelAskOpening();
     if (!editor || readonlyRef.current || reviewApplyBusy || composing.current || editor.view.composing || inlineBusyRef.current) return;
     closeAsk(false);
+    if (editsEnabledRef.current === false) {
+      setInlineResult(undefined); setImageResult(undefined); setBriefCopy('');
+      setInlineRange(undefined); setInlineMulti(undefined); setInlineImage(undefined);
+      setInlineError(''); setInlineRequestText(''); setAgentNotice('inline');
+      clearInlineTarget();
+      return;
+    }
+    setAgentNotice(null);
     const selected = requestTarget(editor.state, serializeSpan);
     setInlineResult(undefined); setImageResult(undefined); setBriefCopy('');
     setInlineRange(selected.kind === 'text' ? selected : undefined);
@@ -950,6 +971,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   function serializeSpan(content: JSONContent[]) { return serializeMarkdown(editor!.markdown!, { type: 'doc', content: [{ type: 'paragraph', content: stripProposalMarks(content) }] }).trim(); }
   const liveSpans = () => { const mapped = editor ? inlineTargetSpans(editor.state) : null; return inlineMulti && mapped && mapped.length === inlineMulti.spans.length ? inlineMulti.spans.map((span, index) => ({ ...span, from: mapped[index].from, to: mapped[index].to })) : null; };
   const cancelInlineRequest = () => {
+    const refocusEditor = Boolean(agentNotice && document.activeElement?.closest('.inline-request'));
     stopInlineRun();
     inlineAbort.current = undefined;
     inlineBusyRef.current = false;
@@ -961,8 +983,10 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     setImageResult(undefined);
     setBriefCopy('');
     setInlineError('');
+    setAgentNotice(null);
     setInlineRequestText('');
     clearInlineTarget();
+    if (refocusEditor && editor && !editor.isDestroyed && editor.isEditable) editor.view.focus();
   };
   // ---- Ask ----------------------------------------------------------------------------------------------------
   const clearAskTarget = () => { if (editor && !editor.isDestroyed && askTargetMark(editor.state)) editor.view.dispatch(editor.state.tr.setMeta(askTargetKey, { clear: true }).setMeta('addToHistory', false)); };
@@ -1004,7 +1028,14 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   };
   const openAsk = async (mode: 'auto' | 'article' | { ordinal: number; heading: string; el: HTMLElement }) => {
     const draft = currentTarget.current;
-    if (!editor || editor.isDestroyed || !draft || !askEnabledRef.current || composing.current || editor.view.composing) return;
+    if (!editor || editor.isDestroyed || !draft || composing.current || editor.view.composing) return;
+    if (askEnabledRef.current === false) {
+      if (status.current.finish === 'finished' || sourceSessionRef.current) return;
+      cancelInlineRequest();
+      setAgentNotice('ask');
+      return;
+    }
+    if (!askEnabledRef.current) return;
     cancelAskOpening();
     const mine = askOpening.current.generation;
     // The finished screen shows no text, so a selection left from before Finish is never what is asked about.
@@ -1045,7 +1076,12 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     }
     openInlineRequest(question);
   };
-  useEffect(() => { let live = true; fetch(`${apiBase}/api/asks/enabled`).then(r => (r.ok ? r.json() : { enabled: false })).then(data => { if (live) setAskEnabled(Boolean(data.enabled)); }).catch(() => { if (live) setAskEnabled(false); }); return () => { live = false; }; }, [apiBase]);
+  useEffect(() => {
+    let live = true;
+    fetch(`${apiBase}/api/asks/enabled`).then(r => (r.ok ? r.json() : { enabled: false })).then(data => { if (live) setAskEnabledState(Boolean(data.enabled)); }).catch(() => { if (live) setAskEnabledState(false); });
+    fetch(`${apiBase}/api/edits/enabled`).then(r => (r.ok ? r.json() : { enabled: false })).then(data => { if (live) setEditsEnabled(Boolean(data.enabled)); }).catch(() => { if (live) setEditsEnabled(false); });
+    return () => { live = false; };
+  }, [apiBase]);
   // Another draft, or a fresh load of this one: the card and its answer belong to the text it was asked about.
   useEffect(() => { closeAsk(false); }, [target?.id]);
   useEffect(() => { if (!asker.session) return; const bump = () => setResizeTick(n => n + 1); window.addEventListener('resize', bump); document.addEventListener('load', bump, true); return () => { window.removeEventListener('resize', bump); document.removeEventListener('load', bump, true); }; }, [asker.session !== null]);
@@ -1177,16 +1213,16 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (!begun) return;
       const { response: started, opened: session } = begun;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed')));
+      if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed'), { hasSettings: Boolean(agentSettings) }));
       inlinePending.current = { id: session.id, target: requestTarget };
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
         const response = await fetch(editUrl(session.id, requestTarget), { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed')));
+        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed'), { hasSettings: Boolean(agentSettings) }));
         const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed')));
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed'), { hasSettings: Boolean(agentSettings) }));
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
         if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
@@ -1238,16 +1274,16 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (!begun) return;
       const { response: started, opened: session } = begun;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed')));
+      if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed'), { hasSettings: Boolean(agentSettings) }));
       inlinePending.current = { id: session.id, target: requestTarget };
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
         const response = await fetch(editUrl(session.id, requestTarget), { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed')));
+        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed'), { hasSettings: Boolean(agentSettings) }));
         const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed')));
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed'), { hasSettings: Boolean(agentSettings) }));
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
         if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
@@ -1296,16 +1332,16 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       if (!begun) return;
       const { response: started, opened: session } = begun;
       if (started.status === 409) throw new Error(t('inline.textChanged'));
-      if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed')));
+      if (!started.ok) throw new Error(agentErrorText(session, t('inline.sendFailed'), { hasSettings: Boolean(agentSettings) }));
       inlinePending.current = { id: session.id, target: requestTarget };
       for (let attempt = 0; attempt < 60; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 700));
         if (generation !== inlineGeneration.current) return;
         const response = await fetch(editUrl(session.id, requestTarget), { signal: controller.signal });
         if (generation !== inlineGeneration.current) return;
-        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed')));
+        if (!response.ok) throw new Error(agentErrorText(await response.json().catch(() => ({})), t('inline.resultFailed'), { hasSettings: Boolean(agentSettings) }));
         const result = await response.json();
-        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed')));
+        if (result.status === 'failed' || result.status === 'invalid' || result.status === 'stale') throw new Error(agentErrorText(result, t('inline.failed'), { hasSettings: Boolean(agentSettings) }));
         if (result.status !== 'completed') continue;
         if (editor.isDestroyed || currentTarget.current?.id !== requestTarget) return;
         if (readonlyRef.current || reviewApplyBusyRef.current) throw new Error(t('inline.cannotWhileEditing'));
@@ -1413,11 +1449,13 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     return false;
   }, []);
   useEffect(() => { setConfirmLeave(canLeave); return () => setConfirmLeave(undefined); }, [canLeave]);
-  const syncFront = useCallback((raw: string, revision: string) => {
+  const syncFront = useCallback((raw: string, revision: string, sourceRaw?: string) => {
     frontRef.current = raw;
+    if (typeof sourceRaw === 'string') sourceFrontRef.current = sourceRaw;
     if (pendingFrontRef.current === null || !frontRevRef.current) frontRevRef.current = revision;
     frontSyncedRef.current = true;
-  }, []);
+    updateFrontChanged();
+  }, [updateFrontChanged]);
   // Writes front matter still held here. Resolves to the server's front matter revision, or null while it cannot be written.
   const settleFront = useCallback(async (): Promise<string | null> => {
     for (let attempt = 0; attempt < 3 && pendingFrontRef.current !== null; attempt++) {
@@ -1445,7 +1483,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
           if (res.ok) {
             const fm = await res.json();
             if (!stillValid()) return;
-            if (typeof fm.raw === 'string') syncFront(fm.raw, fm.revision ?? '');
+            if (typeof fm.raw === 'string') syncFront(fm.raw, fm.revision ?? '', fm.sourceRaw);
           }
         } catch { /* still unread: refused below */ }
       }
@@ -1504,6 +1542,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     state.current = { ...state.current, markdown: parsed.body };
     setDraft(state.current);
     pendingFrontRef.current = parsed.frontChanged ? parsed.front : null;
+    updateFrontChanged();
     markEdited();
     planSave();
   };
@@ -1512,6 +1551,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (!current || readonlyRef.current) return;
     setSourceSchemaError(false);
     pendingFrontRef.current = current.heldFront;
+    updateFrontChanged();
     if (state.current.markdown !== current.committedBody) {
       state.current = { ...state.current, markdown: current.committedBody };
       setDraft(state.current);
@@ -1558,6 +1598,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     }
     if (parsed.changed) {
       pendingFrontRef.current = parsed.frontChanged ? parsed.front : null;
+      updateFrontChanged();
       markEdited();
       if (parsed.frontChanged) { clearTimeout(timer.current); void save(); }
       else planSave();
@@ -2055,7 +2096,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const count = changedCount(editor, source);
   // The prompt and its result sit 10px under the last line of what is being rewritten (or under the image), as wide as the text column.
   const inlineAnchor = (() => {
-    if (!(inlineRange || inlineMulti || inlineImage || inlineError) || !shellRef.current) return null;
+    if (!(inlineRange || inlineMulti || inlineImage || inlineError || agentNotice) || !shellRef.current) return null;
     const lastSpan = inlineTargetSpans(editor.state)?.at(-1);
     const at = Math.min(editor.state.doc.content.size, Math.max(0, lastSpan?.to ?? inlineMulti?.to ?? inlineRange?.to ?? editor.state.selection.to));
     const caret = editor.view.coordsAtPos(at, -1), shell = shellRef.current.getBoundingClientRect(), column = editor.view.dom.getBoundingClientRect();
@@ -2203,6 +2244,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       onHeadings={() => { openHeadings(); }}
       onSearch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); searchFocusIndex.current = -1; menuTriggerRef.current?.focus(); setSheet('search'); setExpanded(true); }}
       onReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); startReviewAtCaret(); }}
+      reviewUnconfigured={reviewEnabled === false}
       onSuggestions={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('suggestions'); setExpanded(false); }}
       onRequestReview={() => { headingOriginRef.current = null; setDiffLegendOpen(false); menuTriggerRef.current?.focus(); setSheet('none'); setExpanded(false); void requestReview(); }} requestReviewBusy={reviewRequest?.state === 'sending'}
       onAsk={askEnabled ? () => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); void openAsk('article'); } : undefined}
@@ -2286,13 +2328,16 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
           {target.medium && <span className="doc-medium"><BragiIcon name={channelIconFor(target.medium)} size={13} className="doc-medium-icon" />{mediumLabel(target.medium)}</span>}
           {!sourceSession && count > 0 && <span className="diff-legend"><button type="button" ref={diffLegendTriggerRef} className="diff-legend-trigger" aria-expanded={diffLegendOpen} aria-controls={diffLegendOpen ? 'diff-legend-popover' : undefined} onClick={() => setDiffLegendOpen(open => !open)}>{t('diff.changed', { n: count })}</button>{diffLegendOpen && <p id="diff-legend-popover" ref={diffLegendPopoverRef} className="diff-legend-popover">{t('diff.legend')}</p>}</span>}
         </div>
-        <FrontmatterDrawer key={`fm-${target.id}`} apiBase={apiBase} targetId={target.id} readonly={readonly || restoring} flushRef={frontmatterFlush} beforeWrite={settleFront} onFrontSync={(raw, revision) => { if (currentTarget.current?.id === target.id) syncFront(raw, revision); /* a late answer for an article since left */ }} refreshKey={frontRefresh} />
+        <FrontmatterDrawer key={`fm-${target.id}`} apiBase={apiBase} targetId={target.id} readonly={readonly || restoring} flushRef={frontmatterFlush} beforeWrite={settleFront} onFrontSync={(raw, revision, sourceRaw) => { if (currentTarget.current?.id === target.id) syncFront(raw, revision, sourceRaw); /* a late answer for an article since left */ }} onDirtyChange={setFrontPending} refreshKey={frontRefresh} />
         <EditorContent editor={editor} />
         {commitNote !== null && !readonly && <CommitNote key={`note-${target.id}-${draftGen}`} value={commitNote} onChange={setCommitNote} />}
         <WriterToolbar editor={editor} targetKey={target.id} suspended={reviewApplyBusy || (Boolean(inlineImage) && editor.state.selection instanceof NodeSelection)} onInlineRequest={openInlineRequest} onAsk={askEnabled ? () => void openAsk('auto') : undefined} onImageFiles={(files, pos) => addImages(editor, files, pos)} />{imageStatus && <p className="writer-image-status" role="status">{imageStatus}<button type="button" aria-label={t('action.close')} onClick={() => { imageErrorRef.current = false; setImageStatus(''); }}><CloseIcon /></button></p>}
       </div>
-      {(inlineRange || inlineMulti || inlineImage || inlineError) && inlineAnchor && <form className={`inline-request${inlineResult || imageResult ? ' has-result' : ''}`} role="dialog" aria-label={t('inline.aria')} data-multi={inlineMulti ? 'true' : undefined} data-image={inlineImage ? 'true' : undefined} data-image-action={imageResult?.action} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!inlineResult && !imageResult && !inlineComposing.current) void sendInlineRequest(); }}>
-        <header><kbd className="inline-keycap">{t('inline.keycap')}</kbd>{inlineResult || imageResult ? <strong className="inline-asked">{(inlineResult ?? imageResult)!.request}</strong> : <strong>{t(inlineImage ? 'inline.imageHeading' : 'inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" aria-label={t('action.close')} onClick={cancelInlineRequest}><CloseIcon /></button></header>
+      {(inlineRange || inlineMulti || inlineImage || inlineError || agentNotice) && inlineAnchor && <form className={`inline-request${inlineResult || imageResult ? ' has-result' : ''}`} role="dialog" aria-label={t(agentNotice === 'ask' ? 'ask.heading' : 'inline.aria')} data-multi={inlineMulti ? 'true' : undefined} data-image={inlineImage ? 'true' : undefined} data-image-action={imageResult?.action} style={{ left: inlineAnchor.left, top: inlineAnchor.top, width: inlineAnchor.width }} onSubmit={event => { event.preventDefault(); if (!agentNotice && !inlineResult && !imageResult && !inlineComposing.current) void sendInlineRequest(); }}>
+        <header><kbd className="inline-keycap">{agentNotice === 'ask' ? '⌘⇧K' : t('inline.keycap')}</kbd>{inlineResult || imageResult ? <strong className="inline-asked">{(inlineResult ?? imageResult)!.request}</strong> : <strong>{t(agentNotice === 'ask' ? 'ask.heading' : inlineImage ? 'inline.imageHeading' : 'inline.heading')}</strong>}{inlineMulti && inlineMulti.paragraphs > 1 && <span className="inline-scope">{t('inline.scope', { n: inlineMulti.paragraphs })}</span>}<button type="button" className="inline-close" autoFocus={Boolean(agentNotice)} aria-label={t('action.close')} onClick={cancelInlineRequest}><CloseIcon /></button></header>
+        {agentNotice && <p className="inline-request-notice" role="status">{agentSettings
+          ? <T k="agent.unconfigured.settingsRich" parts={{ link: <a href="/#/settings" className="inline-settings-link" onClick={e => { if (onSettings && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); cancelInlineRequest(); onSettings(); } }}>{t('shell.tab.settings')}</a> }} />
+          : t('agent.unconfigured.cli')}</p>}
         {inlineRange && inlineResult?.kind !== 'delete' && <p className="inline-quote"><q>{inlineRange.quote}</q></p>}
         {inlineImage && <div className="inline-image-target" data-testid="inline-image-target">
           {imageUrlFor(inlineImage.image.src, { apiBase, targetId: target.id }) ? <img src={imageUrlFor(inlineImage.image.src, { apiBase, targetId: target.id })} alt="" /> : <span className="inline-image-thumb-missing" aria-hidden="true" />}
@@ -2332,7 +2377,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       {!sourceSession && <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} title={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}><NoteIcon /></button>)}</div>}
       {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <div className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea rows={1} data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim() && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }} /><button type="button" className="note-remove" aria-label={t('note.remove')} disabled={reviewApplyBusy || readonly} onClick={() => removeNote(note.id)} onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }}><CloseIcon /></button></div>)}</div>}</section>
       </div>
-      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); forgetUnwritten(); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const rebased = createSourceSession(frontRef.current, markdown, pendingFrontRef.current); sourceSessionRef.current = rebased; setSourceSession(rebased); } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
+      <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onEnabledChange={setReviewEnabled} hasAgentSettings={agentSettings} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); forgetUnwritten(); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const rebased = createSourceSession(frontRef.current, markdown, pendingFrontRef.current); sourceSessionRef.current = rebased; setSourceSession(rebased); } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>
       </div>
       {!sourceSession && <EditorInspector open={inspectorOpen} onClose={closeInspector} items={activeJudgments} examples={activeBrief.examples} state={railState} source={source} markdown={draft.markdown} changedCount={count} onLedger={onLedger} onExamples={onExamples} linked={linked} onLink={linkNumbers} />}
@@ -2371,7 +2416,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       onCancel={() => setLeaveAsk(null)} onConfirm={() => { const leave = leaveAsk; setLeaveAsk(null); leave(); }} />}
     {finishRisks && <ConfirmDialog className="finish-confirm" title={t('finish.ask.title')} confirm={t('finish.ask.confirm')} cancel={t('finish.ask.cancel')}
       onCancel={() => setFinishAsk(false)} onConfirm={() => { setFinishAsk(false); void finish(); }}>
-      <p className="finish-confirm-what">{t(count > 0 ? 'finish.ask.what' : 'finish.ask.whatNone', { n: count })}{plainDraft ? '' : `${getLang() === 'ja' ? '' : ' '}${t('finish.ask.noReopen')}`}</p>
+      <p className="finish-confirm-what">{t(count > 0 ? 'finish.ask.what' : (frontChanged || frontPending) ? 'finish.ask.whatFrontmatter' : 'finish.ask.whatNone', { n: count })}{plainDraft ? '' : `${getLang() === 'ja' ? '' : ' '}${t('finish.ask.noReopen')}`}</p>
       {(finishRisks.placeholders.length > 0 || finishRisks.pending > 0 || finishRisks.review > 0) && <div className="finish-confirm-risks" role="alert">
         <strong>{t('finish.ask.risks')}</strong>
         <ul>

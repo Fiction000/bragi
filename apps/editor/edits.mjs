@@ -145,7 +145,7 @@ export async function handleEditsApi({ req, res, apiPath, runDir, targets, curre
   if (!apiPath.startsWith('/api/edits')) return false;
   const agent = resolveAgent();
   if (req.method === 'GET' && apiPath === '/api/edits/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
-  if (!agent) return send(res, 503, { error: 'Agent API is not configured' });
+  if (!agent) return send(res, 503, { error: 'Agent API is not configured', code: 'agent_unconfigured' });
   if (req.method === 'POST' && apiPath === '/api/edits') {
     const body = await readBody(req);
     const shaped = key => Boolean(body && typeof body === 'object' && Object.hasOwn(body, key));

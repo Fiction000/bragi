@@ -2643,7 +2643,8 @@
 
   .q-row,
   .dash .q-group-toggle,
-  .q-section > h2 {
+  .q-section > h2,
+  .q-untouched-head {
     padding-left: 16px;
     padding-right: 16px;
   }
@@ -3035,14 +3036,22 @@
 
 .q-untouched-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 6px;
+  height: 32px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--hair);
+  background: var(--list-band);
 }
 
 .q-untouched-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
+  font: 500 12px/1 var(--font-sans);
+  color: var(--ink-muted);
 }
 
 .q-untouched-all {

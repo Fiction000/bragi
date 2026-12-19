@@ -914,6 +914,15 @@
 }
 
 @media (max-width: 420px) {
+  .settings-row.is-single {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .settings-row.is-single .settings-body {
+    justify-content: flex-start;
+  }
+
   .settings-tabs {
     gap: 12px;
   }

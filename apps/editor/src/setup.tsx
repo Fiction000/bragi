@@ -13,7 +13,7 @@ type Missing = { name: string; reason: 'not_found' | 'not_directory' | 'unreadab
 type Facts = { needed: boolean; home: string; keychain: boolean; agents: AgentOption[]; agent?: string; missingFolder?: Missing; settingsReset?: boolean };
 type Row = { path: string; count: number; tag: 'template' | 'daily' | null };
 type Inspect = {
-  root: string; name: string; obsidian: boolean; total: number; over: boolean; deeper?: boolean; folders: Row[]; top: { path: string; sub: number }[];
+  root: string; name: string; obsidian: boolean; total: number; over: boolean; deeper?: boolean; writable?: boolean; folders: Row[]; top: { path: string; sub: number }[];
   git: { available: boolean; repo: boolean; name?: string; branch?: string | null }; suggested: Record<Kind, string[]>; preview: { path: string; title: string }[];
 };
 type Preview = { count: number; titles: string[]; limits: { files: boolean; deeper: boolean } };
@@ -172,6 +172,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
       if (!picked) return;
       const found = await inspect(picked);
       if (mine !== turn.current) return;
+      if (found.writable === false) { setError(t('setup.err.readOnly')); return; }
       setFolder(found.root); startScope(found, k); setSample(false); setStep('scope');
     } catch (e) { if (mine === turn.current) setError((e as Error).message); }
     finally { if (mine === turn.current) hold(false); }
@@ -246,6 +247,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   // A folder with no .md of its own (only subfolders) has nothing to pick, so it is left out; ones already picked stay.
   const rows = info ? [...info.folders.filter(f => f.path !== ''), ...info.folders.filter(f => f.path === '')].filter(f => f.count > 0 || sel.includes(f.path)) : [];
   const gitBad = kind === 'github' && info && (!info.git.available || !info.git.repo);
+  const readOnly = info?.writable === false;
   const count = kind === 'folder' && info && !info.over ? info.total : preview?.count ?? 0;
   // A range that must be asked can be taken only once its own answer says there is something in it. A plain folder with every .md of its own
   // needs no asking, and an empty one is allowed: the first launch puts the welcome article in it.
@@ -257,7 +259,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   let primary: { label: string; disabled: boolean; run: () => void };
   if (step === 'where') primary = { label: t('setup.next'), disabled: busy || !nextReady, run: () => void chooseAndInspect(kind) };
   else if (step === 'scope') {
-    primary = { label: rescope ? t('setup.rescope.save') : relocate ? t('setup.relocate.open') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : relocate ? void openPlace(false) : (setError(''), setChosenCount(count), setStep('agent'))) };
+    primary = { label: rescope ? t('setup.rescope.save') : relocate ? t('setup.relocate.open') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || readOnly || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : relocate ? void openPlace(false) : (setError(''), setChosenCount(count), setStep('agent'))) };
   } else {
     // Keep Start Bragi clickable except while submitting (`busy`); empty API key is guided inline on press.
     primary = { label: busy ? t('setup.starting') : t('setup.start'), disabled: busy, run: () => void submit() };
@@ -379,6 +381,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
           {fm.open && <div className="setup-fm-body"><input aria-label={t('setup.fm.key')} placeholder={t('setup.fm.key')} value={fm.key} onChange={e => setFm(f => ({ ...f, key: e.target.value }))} disabled={busy} /><input aria-label={t('setup.fm.value')} placeholder={t('setup.fm.value')} value={fm.value} onChange={e => setFm(f => ({ ...f, value: e.target.value }))} disabled={busy} /><p>{t('setup.fm.note')}</p></div>}</div>}
         {(info.deeper || preview?.limits.deeper) && <p className="setup-note setup-deeper" role="status">{t('dash.scope.limitDeep')}</p>}
         {kind === 'github' && info.git.repo && <p className="setup-commit">{t('setup.github.commit')}</p>}
+        {readOnly && <p className="setup-error" role="alert">{t('setup.err.readOnly')}</p>}
         {gitBad && <p className="setup-error" role="alert">{t(info.git.available ? 'setup.err.notRepo' : 'setup.err.noGit')}</p>}
       </>}
       {step === 'agent' && <>

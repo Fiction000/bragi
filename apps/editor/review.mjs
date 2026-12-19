@@ -247,7 +247,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
   if (!apiPath.startsWith('/api/reviews')) return false;
   const agent = resolveAgent();
   if (req.method === 'GET' && apiPath === '/api/reviews/enabled') return send(res, 200, { enabled: Boolean(agent), agent: agent?.name ?? null });
-  if (!agent) return send(res, 503, { error: 'Agent API is not configured' });
+  if (!agent) return send(res, 503, { error: 'Agent API is not configured', code: 'agent_unconfigured' });
   const targetId = new URL(req.url, `http://${req.headers.host}`).searchParams.get('target') || '';
   const target = targets.get(targetId);
   if (!target) return send(res, 404, { error: 'Unknown target' });

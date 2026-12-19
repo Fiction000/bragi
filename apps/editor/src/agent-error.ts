@@ -14,7 +14,10 @@ export type AgentErrorOptions = { hasSettings?: boolean };
 export function agentFailureText(failure: AgentFailure | null | undefined, options?: AgentErrorOptions): string | null {
   const kind = failure?.errorCode;
   const provider = failure?.provider ?? '';
-  if (!kind || !KINDS.has(kind)) return failure?.code === 'agent_unreachable' ? t('agent.unreachable') : null; // answers from before errorCode
+  if (!kind || !KINDS.has(kind)) {
+    if (failure?.code === 'agent_unconfigured') return t((options?.hasSettings ?? true) ? 'agent.unconfigured.settings' : 'agent.unconfigured.cli');
+    return failure?.code === 'agent_unreachable' ? t('agent.unreachable') : null; // answers from before errorCode
+  }
   if (kind === 'network' && !NAMES[provider]) return t('agent.unreachable');
   if (kind === 'rate_limit') return typeof failure.retryAfterMs === 'number' ? t('agent.error.rate_limit', { n: Math.max(1, Math.ceil(failure.retryAfterMs / 1000)) }) : t('agent.error.rate_limit_wait');
   const hasSettings = options?.hasSettings ?? true;
@@ -24,3 +27,15 @@ export function agentFailureText(failure: AgentFailure | null | undefined, optio
 
 /** What the writer reads when an agent call fails: the kind's sentence, else Bragi's own message, else the fallback. */
 export const agentErrorText = (failure: AgentFailure | null | undefined, fallback: string, options?: AgentErrorOptions) => agentFailureText(failure, options) ?? (failure?.error || fallback);
+
+/** Reads an `/api/{edits,asks,reviews}/enabled` endpoint: returns explicit boolean, or null on HTTP/network/JSON failure. */
+export async function probeAgentEnabled(endpoint: string, signal?: AbortSignal): Promise<boolean | null> {
+  try {
+    const response = await fetch(endpoint, { signal });
+    if (!response.ok) return null;
+    const data = await response.json().catch(() => null);
+    return typeof data?.enabled === 'boolean' ? data.enabled : null;
+  } catch {
+    return null;
+  }
+}

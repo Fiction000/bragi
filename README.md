@@ -18,8 +18,8 @@
 <br>
 
 <p>
-  <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.3/Bragi-0.1.0-beta.3-arm64.dmg">
-    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.1.0--beta.3--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.1.0-beta.3-arm64.dmg)">
+  <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.4/Bragi-0.1.0-beta.4-arm64.dmg">
+    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.1.0--beta.4--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.1.0-beta.4-arm64.dmg)">
   </a>
 </p>
 
@@ -60,7 +60,7 @@
 
 | 1. Download &amp; open a sample | 2. Connect your AI agent in 1 click | 3. Edit, Finish, Add rule → AI remembers |
 | :--- | :--- | :--- |
-| Install [`Bragi-0.1.0-beta.3-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.3/Bragi-0.1.0-beta.3-arm64.dmg) (macOS 14+, Apple Silicon) and launch **Bragi**. Choose **Try a sample first** — or point it at any plain Markdown folder, Obsidian vault, or GitHub repo. | Open **Settings** (`#/settings`, legacy `#/connect` redirects) to wire up **Claude Code**, **Claude Desktop**, **Cursor**, or **Codex** over local MCP in one click (plus copy-paste JSON for Windsurf, Zed, and Gemini CLI). | Edit your manuscript and click **Finish editing**. Bragi distills your edits into suggested rules (and agents can suggest rules too). Click **Add rule** to write one style rule file — once a next draft is registered in Bragi, calling `get_context` with its slug applies the matching rules automatically. |
+| Install [`Bragi-0.1.0-beta.4-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.4/Bragi-0.1.0-beta.4-arm64.dmg) (macOS 14+, Apple Silicon) and launch **Bragi**. Choose **Try a sample first** — or point it at any plain Markdown folder, Obsidian vault, or GitHub repo. | Open **Settings** (`#/settings`, legacy `#/connect` redirects) to wire up **Claude Code**, **Claude Desktop**, **Cursor**, or **Codex** over local MCP in one click (plus copy-paste JSON for Windsurf, Zed, and Gemini CLI). | Edit your manuscript and click **Finish editing**. Bragi distills your edits into suggested rules (and agents can suggest rules too). Click **Add rule** to write one style rule file — calling `get_context` (with an optional `slug` or `medium`) applies the matching rules automatically, even before creating the next draft. |
 
 <p align="center">
   <img src="docs/diagrams/overview.svg" alt="Bragi's parts: an agent reaches the MCP server, you use the editor and the command line, and everything lands in plain folders. The only path into the ledger runs through the editor.">
@@ -451,7 +451,7 @@ Read-only (`readOnlyHint`):
 |---|---|
 | `list_drafts` | every article: slug, title, medium, stage, who it waits on, open decisions, due date, PRs |
 | `get_draft` | everything the scanner knows about one article, including why it is at that stage |
-| `get_context` | the active style rules and examples that apply to one registered article (`slug` is required; unregistered slugs return an error listing known slugs), as Markdown to paste into a brief |
+| `get_context` | the active style rules and examples that apply to an article, as Markdown to paste into a brief. `slug` is optional: before a draft exists, omit it or pass a planned slug, and add `medium` to include that medium's rules. The CLI `bragi context <draft>` still requires a registered slug |
 | `get_candidates` | the questions of one article's review reports as candidate decisions |
 | `get_recurrence` | how many articles each active decision recurs in |
 
@@ -462,7 +462,7 @@ Writes (neither writes the ledger or adopts/finishes a draft):
 | `propose_decision` | creates one file in the proposals folder. Never touches the ledger and never reaches `get_context` until a person adopts it |
 | `submit_draft` | submits an inline Markdown draft (and optional copy-review report) into Bragi and returns a clickable editor URL. Refuses by default when uncommitted human edits exist |
 
-Unknown ids come back as an error that lists the known ones. `stdout` carries only the protocol.
+An unknown draft slug comes back as an error that lists the known ones. The exception is `get_context`, which returns the global rules (plus the `medium` rules, if you pass one). `stdout` carries only the protocol.
 
 </details>
 
@@ -554,10 +554,10 @@ npm run dist                   # an arm64 dmg in apps/desktop/dist, signed ad ho
 This needs a "Developer ID Application" certificate (in the keychain, or `CSC_LINK` and `CSC_KEY_PASSWORD`) and credentials for Apple's notary service. In `apps/desktop`:
 
 ```sh
-BRAGI_DMG_VERSION=0.1.0-beta.3 npm run dist:signed    # Developer ID, hardened runtime, secure timestamp; omit BRAGI_DMG_VERSION to use package.json version
+BRAGI_DMG_VERSION=0.1.0-beta.4 npm run dist:signed    # Developer ID, hardened runtime, secure timestamp; omit BRAGI_DMG_VERSION to use package.json version
 export BRAGI_NOTARY_PROFILE=<profile>                 # saved once with: xcrun notarytool store-credentials <profile>
-npm run notarize -- dist/Bragi-0.1.0-beta.3-arm64.dmg        # submit, wait for Accepted, staple, validate
-npm run verify:signed -- dist/Bragi-0.1.0-beta.3-arm64.dmg   # signatures, ticket, Gatekeeper, and get_context from the mounted app
+npm run notarize -- dist/Bragi-0.1.0-beta.4-arm64.dmg        # submit, wait for Accepted, staple, validate
+npm run verify:signed -- dist/Bragi-0.1.0-beta.4-arm64.dmg   # signatures, ticket, Gatekeeper, and get_context from the mounted app
 ```
 
 Instead of a profile, `APPLE_API_KEY_PATH`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` name an App Store Connect API key. `CSC_NAME` picks among several certificates (the name without the "Developer ID Application:" prefix). The ticket is stapled to the dmg only: Gatekeeper looks up the ticket of an app copied out of it online the first time.

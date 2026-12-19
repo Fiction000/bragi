@@ -4,7 +4,7 @@ import { t } from './i18n';
 import { DonePill, ProposalCard, ProposalPill, WaitingCard, type Finding } from './review-card';
 import { Fold } from './fold';
 import { reviewHost } from './review-slot';
-import { agentErrorText, agentFailureText, type AgentFailure } from './agent-error';
+import { agentErrorText, agentFailureText, probeAgentEnabled, type AgentFailure } from './agent-error';
 
 type Section = { index: number; heading: string; section_id: string; section_sha: string };
 const RUNNING = ['queued', 'running', 'in_progress'];
@@ -19,7 +19,7 @@ export const REVIEW_HOST_PREFIX = 'review-cluster:';
 // True whenever the section shows the plain start trigger: no review, a cancelled one, or one that finished with nothing left to decide.
 const openOf = (session: Session) => session.result?.state === 'valid' ? (session.result.findings ?? []).filter(finding => !session.decisions.some(item => item.findingId === finding.finding_id)).length : 0;
 const canStartFresh = (session: Session | null, isStale: boolean) => !session || session.status === 'discarded' || (!isStale && !RUNNING.includes(session.status) && !['failed', 'cancelled', 'interrupted'].includes(session.status) && session.result?.state !== 'invalid' && session.result?.state !== 'failed' && openOf(session) === 0);
-export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onAnchorFocus, onApplied, onAnchors, onView, onJudgmentState, onFocusFindingReady, onApplyBusyChange, onSectionStartReady, onDetachReady, judgments, linked = [], onLink }: { judgments?: { id: string; statement: string }[]; linked?: number[]; onLink?: (numbers: number[] | null) => void; apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string, finding: Finding) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onView: (view: ReviewView | null) => void; onJudgmentState?: (state: { waiting: boolean; proposals: { number: number; refs: string[] }[] }) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number, headingText: string) => void) | null) => void; onDetachReady?: (detach: (() => void) | null) => void }) {
+export default function ReviewPanel({ apiBase, targetId, revision, markdown, save, onAnchorFocus, onApplied, onAnchors, onView, onJudgmentState, onFocusFindingReady, onApplyBusyChange, onSectionStartReady, onEnabledChange, onDetachReady, hasAgentSettings, judgments, linked = [], onLink }: { judgments?: { id: string; statement: string }[]; linked?: number[]; onLink?: (numbers: number[] | null) => void; apiBase: string; targetId: string; revision: string; markdown: string; save: () => Promise<boolean>; onAnchorFocus: (id: string) => void; onApplied: (markdown: string, revision: string, finding: Finding) => void; onAnchors: (anchors: ReviewAnchor[]) => void; onView: (view: ReviewView | null) => void; onJudgmentState?: (state: { waiting: boolean; proposals: { number: number; refs: string[] }[] }) => void; onFocusFindingReady: (focus: (id: string) => void) => void; onApplyBusyChange: (busy: boolean) => void; onSectionStartReady?: (start: ((headingOrdinal: number, headingText: string) => void) | null) => void; onEnabledChange?: (enabled: boolean | null) => void; onDetachReady?: (detach: (() => void) | null) => void; hasAgentSettings?: boolean }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [sectionId, setSectionId] = useState('');
   const [enabled, setEnabled] = useState(false);
@@ -67,10 +67,44 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const request = async (route: string, body?: unknown) => {
     const response = await fetch(url(route), body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const data = await response.json();
-    if (!response.ok) throw Object.assign(new Error(agentErrorText(data, t('review.connectFailed'))), { status: response.status, code: data.code, scope: data.scope });
+    if (!response.ok) throw Object.assign(new Error(agentErrorText(data, t('review.connectFailed'), { hasSettings: hasAgentSettings === true })), { status: response.status, code: data.code, scope: data.scope });
     return data;
   };
-  useEffect(() => { let live = true; setSections([]); setSectionId(''); setSession(null); setStale(false); setAnswers({}); setMessage(''); setError(''); fetch(url('/enabled')).then(response => response.json()).then(data => { if (live) setEnabled(data.enabled); }).catch(() => { if (live) setEnabled(false); }); return () => { live = false; }; }, [apiBase, targetId]);
+  const enabledProbeRef = useRef<{ gen: number; abort?: AbortController }>({ gen: 0 });
+  const probeEnabled = useCallback((reset = false) => {
+    if (reset) {
+      setSections([]); setSectionId(''); setSession(null); setStale(false); setAnswers({}); setMessage(''); setError('');
+      onEnabledChange?.(null);
+    }
+    enabledProbeRef.current.abort?.abort();
+    const gen = ++enabledProbeRef.current.gen;
+    const controller = new AbortController();
+    enabledProbeRef.current.abort = controller;
+    void probeAgentEnabled(`${apiBase}/api/reviews/enabled?target=${encodeURIComponent(targetId)}`, controller.signal).then(state => {
+      if (enabledProbeRef.current.gen !== gen) return;
+      if (enabledProbeRef.current.abort === controller) enabledProbeRef.current.abort = undefined;
+      if (state === null) {
+        if (reset) setEnabled(false);
+        onEnabledChange?.(null);
+        return;
+      }
+      setEnabled(state);
+      onEnabledChange?.(state);
+    });
+  }, [apiBase, targetId, onEnabledChange]);
+  useEffect(() => {
+    probeEnabled(true);
+    const reprobe = () => probeEnabled(false);
+    const onVis = () => { if (document.visibilityState === 'visible') reprobe(); };
+    window.addEventListener('focus', reprobe);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('focus', reprobe);
+      document.removeEventListener('visibilitychange', onVis);
+      enabledProbeRef.current.gen += 1;
+      enabledProbeRef.current.abort?.abort();
+    };
+  }, [probeEnabled]);
   useEffect(() => {
     if (!enabled) return;
     let live = true;

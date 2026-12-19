@@ -258,6 +258,39 @@ test('release.yml enforces human approval gate, OIDC npm >= 11.5.1, tag ref chec
     const checkoutIdx = steps.findIndex((s) => typeof s.uses === 'string' && s.uses.startsWith('actions/checkout@'));
     assert.ok(checkoutIdx !== -1 && checkoutIdx < verifyStepIdx, `${jobName} must checkout repo before running verify-release-checksums.mjs`);
   }
+
+  // 9. Every `npm publish` call passes a leading `./` local tarball path so npm 11 does not parse
+  //    `release-assets/<pkg>.tgz` as a GitHub `owner/repo` shorthand.
+  const publishMatches = [...publishScript.matchAll(/npm\s+publish\s+("[^"]+"|'[^']+'|\S+)/g)];
+  assert.equal(publishMatches.length, 2, 'expected exactly 2 npm publish calls (NPM_TOKEN and OIDC paths)');
+  for (const [full, target] of publishMatches) {
+    assert.match(target, /^"\.\/release-assets\//, `npm publish must use leading ./ path, got: ${full}`);
+    assert.doesNotMatch(target, /^"release-assets\//, `bare release-assets/ breaks npm 11 shorthand parsing: ${full}`);
+  }
+  assert.doesNotMatch(raw, /npm\s+publish\s+["']?release-assets\//, 'workflow must never pass bare release-assets/ to npm publish');
+
+  // 10. workflow_dispatch publish_npm_from_release skips build/sign/draft jobs and fails closed on missing tag or draft release.
+  const fromReleaseInput = wf.on?.workflow_dispatch?.inputs?.publish_npm_from_release;
+  assert.equal(fromReleaseInput?.type, 'boolean', 'publish_npm_from_release must be a boolean workflow_dispatch input');
+  assert.equal(fromReleaseInput?.default, false, 'publish_npm_from_release must default to false');
+  for (const jobName of ['verify-version', 'npm-package', 'desktop-macos', 'draft-release']) {
+    assert.match(String(wf.jobs[jobName].if), /inputs\.publish_npm_from_release/, `${jobName} should gate out publish_npm_from_release dispatch`);
+  }
+  assert.match(String(publishJob.if), /inputs\.publish_npm_from_release == true/, 'publish-npm should run on publish_npm_from_release=true');
+  assert.match(String(publishJob.if), /inputs\.allow_unsigned_dry_run != true/, 'publish-npm must guard against allow_unsigned_dry_run=true');
+  const publishCheckout = publishJob.steps.find((s) => typeof s.uses === 'string' && s.uses.startsWith('actions/checkout@'));
+  assert.match(String(publishCheckout?.with?.ref), /inputs\.publish_npm_from_release/, 'publish-npm checkout ref must honor publish_npm_from_release');
+  assert.match(String(publishCheckout?.with?.ref), /inputs\.tag/, 'publish-npm checkout ref must honor inputs.tag');
+  const downloadArtifactStep = publishJob.steps.find((s) => String(s.name).includes('Download verified npm tarball artifact'));
+  assert.match(String(downloadArtifactStep?.if), /inputs\.publish_npm_from_release != true/, 'artifact download must be skipped on publish_npm_from_release');
+  const releaseAssetStep = publishJob.steps.find((s) => s.id === 'release_asset');
+  assert.ok(releaseAssetStep, 'release_asset step exists');
+  assert.match(String(releaseAssetStep.if), /inputs\.publish_npm_from_release == true/, 'release_asset step must run on publish_npm_from_release');
+  assert.match(releaseAssetStep.run, /INPUT_TAG/, 'release_asset step must read inputs.tag and fail closed when empty');
+  assert.match(releaseAssetStep.run, /gh release view[\s\S]*--json\s+isDraft/, 'release_asset step must reject draft releases');
+  assert.match(releaseAssetStep.run, /smoke-pack\.mjs/, 'release_asset step must run smoke-pack.mjs');
+  const publishStep = publishJob.steps.find((s) => String(s.name).includes('Publish tarball to npmjs.org'));
+  assert.match(publishStep.run, /\$EVENT_NAME" = "release" \] \|\| \[ "\$PUBLISH_FROM_RELEASE" = "true"/, 'publish step must read release_asset outputs for both release and publish_npm_from_release');
 });
 
 test('SHA256SUMS.txt integrity guard rejects dist/-prefixed paths and mismatches, accepts basename-only entries', async (t) => {

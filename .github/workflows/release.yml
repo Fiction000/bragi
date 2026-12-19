@@ -29,6 +29,11 @@ on:
         required: false
         type: boolean
         default: false
+      publish_npm_from_release:
+        description: 'Publish verified npm tarball from an existing published GitHub Release'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,7 +46,7 @@ jobs:
   verify-version:
     if: >-
       github.event_name != 'release' &&
-      !(github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true && inputs.publish_npm != true && inputs.allow_unsigned_dry_run != true)
+      !(github.event_name == 'workflow_dispatch' && inputs.allow_unsigned_dry_run != true && (inputs.publish_npm_from_release == true || (inputs.update_homebrew == true && inputs.publish_npm != true)))
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.check.outputs.tag }}
@@ -69,10 +74,15 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           ALLOW_UNSIGNED: ${{ inputs.allow_unsigned_dry_run }}
           UPDATE_HOMEBREW: ${{ inputs.update_homebrew }}
+          PUBLISH_FROM_RELEASE: ${{ inputs.publish_npm_from_release }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_UNSIGNED" = "true" ] && [ "$UPDATE_HOMEBREW" = "true" ]; then
             echo "::error::Cannot combine allow_unsigned_dry_run=true with update_homebrew=true. Run update_homebrew=true only against an existing published release."
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$ALLOW_UNSIGNED" = "true" ] && [ "$PUBLISH_FROM_RELEASE" = "true" ]; then
+            echo "::error::Cannot combine allow_unsigned_dry_run=true with publish_npm_from_release=true. Run publish_npm_from_release=true only against an existing published release."
             exit 1
           fi
           if [ "$EVENT_NAME" = "push" ]; then
@@ -113,7 +123,7 @@ jobs:
     needs: verify-version
     if: >-
       github.event_name != 'release' &&
-      !(github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true && inputs.publish_npm != true && inputs.allow_unsigned_dry_run != true)
+      !(github.event_name == 'workflow_dispatch' && inputs.allow_unsigned_dry_run != true && (inputs.publish_npm_from_release == true || (inputs.update_homebrew == true && inputs.publish_npm != true)))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -152,7 +162,7 @@ jobs:
     needs: verify-version
     if: >-
       github.event_name != 'release' &&
-      !(github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true && inputs.publish_npm != true && inputs.allow_unsigned_dry_run != true)
+      !(github.event_name == 'workflow_dispatch' && inputs.allow_unsigned_dry_run != true && (inputs.publish_npm_from_release == true || (inputs.update_homebrew == true && inputs.publish_npm != true)))
     runs-on: macos-15
     outputs:
       signed: ${{ steps.secrets_check.outputs.signed }}
@@ -296,7 +306,7 @@ jobs:
     needs: [verify-version, npm-package, desktop-macos]
     if: >-
       github.event_name != 'release' &&
-      !(github.event_name == 'workflow_dispatch' && inputs.update_homebrew == true && inputs.publish_npm != true && inputs.allow_unsigned_dry_run != true)
+      !(github.event_name == 'workflow_dispatch' && inputs.allow_unsigned_dry_run != true && (inputs.publish_npm_from_release == true || (inputs.update_homebrew == true && inputs.publish_npm != true)))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -402,7 +412,13 @@ jobs:
         (github.event_name == 'release' && github.event.action == 'published') ||
         (
           github.event_name == 'workflow_dispatch' &&
+          inputs.publish_npm_from_release == true &&
+          inputs.allow_unsigned_dry_run != true
+        ) ||
+        (
+          github.event_name == 'workflow_dispatch' &&
           inputs.publish_npm == true &&
+          inputs.publish_npm_from_release != true &&
           inputs.allow_unsigned_dry_run != true &&
           needs.verify-version.result == 'success' &&
           needs.npm-package.result == 'success' &&
@@ -418,26 +434,43 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || needs.verify-version.outputs.checkout_ref }}
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || (inputs.publish_npm_from_release == true && inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || needs.verify-version.outputs.checkout_ref) }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.18'
       - name: Download verified npm tarball artifact (workflow_dispatch)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_npm_from_release != true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-tarball
           path: release-assets
-      - name: Download and verify published release tarball (release:published)
+      - name: Download and verify published release tarball (release:published or publish_npm_from_release)
         id: release_asset
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_npm_from_release == true)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "release" ]; then
+            TAG="$RELEASE_TAG"
+          else
+            if [ -z "$INPUT_TAG" ]; then
+              echo "::error::inputs.tag is required when publish_npm_from_release=true."
+              exit 1
+            fi
+            TAG="$INPUT_TAG"
+            RELEASE_META="$(gh release view "$TAG" --repo "$REPO" --json isDraft)"
+            IS_DRAFT="$(node -e "console.log(Boolean(JSON.parse(process.argv[1]).isDraft))" "$RELEASE_META")"
+            if [ "$IS_DRAFT" = "true" ]; then
+              echo "::error::Release ${TAG} is still a draft. Publish the GitHub Release before running publish_npm_from_release."
+              exit 1
+            fi
+          fi
           node scripts/check-release-version.mjs --tag "$TAG" --github-output "$GITHUB_OUTPUT"
           TARBALL_NAME="$(grep '^tarball_name=' "$GITHUB_OUTPUT" | tail -n1 | cut -d= -f2-)"
           mkdir -p release-assets
@@ -464,13 +497,14 @@ jobs:
           NPM_OIDC_ENABLED: ${{ vars.BRAGI_NPM_OIDC_ENABLED }}
           REPO_PRIVATE: ${{ github.event.repository.private }}
           EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_FROM_RELEASE: ${{ inputs.publish_npm_from_release }}
           DISPATCH_TARBALL: ${{ needs.verify-version.outputs.tarball_name }}
           DISPATCH_PRERELEASE: ${{ needs.verify-version.outputs.prerelease }}
           RELEASE_TARBALL: ${{ steps.release_asset.outputs.tarball_name }}
           RELEASE_PRERELEASE: ${{ steps.release_asset.outputs.prerelease }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "release" ]; then
+          if [ "$EVENT_NAME" = "release" ] || [ "$PUBLISH_FROM_RELEASE" = "true" ]; then
             TARBALL_NAME="$RELEASE_TARBALL"
             PRERELEASE="$RELEASE_PRERELEASE"
           else
@@ -491,7 +525,7 @@ jobs:
             if [ "$REPO_PRIVATE" != "true" ]; then
               PROVENANCE_ARGS=(--provenance)
             fi
-            npm publish "release-assets/${TARBALL_NAME}" \
+            npm publish "./release-assets/${TARBALL_NAME}" \
               --userconfig "$NPMRC_PATH" \
               --registry https://registry.npmjs.org \
               --access public \
@@ -506,7 +540,7 @@ jobs:
             npm install -g 'npm@^11.5.1'
             hash -r
             npm --version
-            npm publish "release-assets/${TARBALL_NAME}" \
+            npm publish "./release-assets/${TARBALL_NAME}" \
               --registry https://registry.npmjs.org \
               --access public \
               --provenance \

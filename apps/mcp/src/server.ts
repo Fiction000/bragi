@@ -49,9 +49,12 @@ export function registerLegacyTools(server: McpServer, options: ServiceOptions):
   }, async ({ slug }) => { try { return text(JSON.stringify(await getDraft(options, slug), null, 2)); } catch (e) { return failure(e); } });
 
   server.registerTool('get_context', {
-    description: 'The active decisions that apply to one article (global + its medium + this article), organized into Voice, Style, and Audience layers (with explicit observed vs inferred provenance for Audience rules) as Markdown to paste into a brief, followed by the writer\'s golden examples (concrete Before → After edits they kept) when any apply. Retired decisions and examples are never included. Read-only.',
-    inputSchema: { slug: z.string().describe('article slug, e.g. my-article-20261113') }, annotations: readOnly,
-  }, async ({ slug }) => { try { return text(await getContext(options, slug)); } catch (e) { return failure(e); } });
+    description: 'The active decisions that apply to an article (global + its medium + this article), organized into Voice, Style, and Audience layers (with explicit observed vs inferred provenance for Audience rules) as Markdown to paste into a brief, followed by the writer\'s golden examples (concrete Before → After edits they kept) when any apply. Omit `slug` (or pass a planned slug before `submit_draft`) to fetch global and optional `medium` rules before creating a draft. Retired decisions and examples are never included. Read-only.',
+    inputSchema: {
+      slug: z.string().optional().describe('article slug, e.g. my-article-20261113; optional before submit_draft'),
+      medium: z.string().optional().describe('optional medium / channel name (e.g. Zenn, blog, newsletter) used when slug is omitted or not yet submitted'),
+    }, annotations: readOnly,
+  }, async ({ slug, medium }) => { try { return text(await getContext(options, slug, { medium, allowUnknownDraft: true })); } catch (e) { return failure(e); } });
 
   server.registerTool('get_candidates', {
     description: 'The questions (Q01…) in one article\'s copy-review reports as candidate decisions: each is in-ledger (a decision already cites it), answered (the report carries an answer) or open, with its basis, options, recommendation and what a ledger entry would start from. Nothing is written to the ledger. Read-only.',

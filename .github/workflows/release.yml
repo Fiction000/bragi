@@ -317,11 +317,13 @@ jobs:
         with:
           name: macos-dmg
           path: release-assets
-      - name: Generate SHA256SUMS.txt and dry-run Homebrew formula update
+      - name: Generate and verify SHA256SUMS.txt and dry-run Homebrew formula update
         shell: bash
         env:
           VERSION: ${{ needs.verify-version.outputs.version }}
           PACKAGE_NAME: ${{ needs.verify-version.outputs.package_name }}
+          TARBALL_NAME: ${{ needs.verify-version.outputs.tarball_name }}
+          DMG_NAME: ${{ needs.verify-version.outputs.dmg_name }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -330,6 +332,15 @@ jobs:
             LC_ALL=C sha256sum -- *.tgz *.dmg | sort -k2 > SHA256SUMS.txt
           )
           cat release-assets/SHA256SUMS.txt
+          node scripts/verify-release-checksums.mjs \
+            --dir release-assets \
+            --checksums SHA256SUMS.txt \
+            --expect "$TARBALL_NAME" \
+            --expect "$DMG_NAME"
+          (
+            cd release-assets
+            shasum -a 256 -c SHA256SUMS.txt
+          )
           node packaging/homebrew/update-formula.mjs \
             --version "$VERSION" \
             --repo "$REPO" \
@@ -435,6 +446,10 @@ jobs:
             --pattern "$TARBALL_NAME" \
             --pattern SHA256SUMS.txt \
             --dir release-assets
+          node scripts/verify-release-checksums.mjs \
+            --format-only \
+            --checksums release-assets/SHA256SUMS.txt \
+            --expect "$TARBALL_NAME"
           (
             cd release-assets
             awk -v f="${TARBALL_NAME}" '$2 == f || $2 == ("*" f) { print }' SHA256SUMS.txt > tarball.sha256

@@ -1,8 +1,9 @@
 // The three reads shared by the CLI (bragi) and the MCP server. Read-only.
+import { lstat, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { loadLedger } from './ledger.ts';
 import { examplesDirFor, loadExamples } from './examples.ts';
-import { defaultDraftsRoot, defaultLedgerDir, defaultTaskNotesDir, today } from './config.ts';
+import { defaultDraftsRoot, defaultLedgerDir, defaultTaskNotesDir, loadSettings, today } from './config.ts';
 import { renderContext } from './context.ts';
 import { scanDrafts, type ReviewResultSummary } from './scan.ts';
 import { listReportFiles, readReports } from './reports.ts';
@@ -108,20 +109,92 @@ async function find(o: ServiceOptions, slug: string): Promise<Draft> {
 
 export const getDraft = (o: ServiceOptions, slug: string) => find(o, slug);
 
-export async function getContext(o: ServiceOptions, slug: string): Promise<string> {
-  return (await getContextWithMedium(o, slug)).text;
+export type GetContextOptions = {
+  /** Optional medium/channel name used when slug is omitted or does not match an existing draft yet. */
+  medium?: string | null;
+  /** When true, an omitted or unknown slug returns global + medium rules instead of throwing UnknownDraft. */
+  allowUnknownDraft?: boolean;
+};
+
+export async function getContext(o: ServiceOptions, slug?: string | null, extra?: GetContextOptions): Promise<string> {
+  return (await getContextWithMedium(o, slug, extra)).text;
+}
+
+function isInsideRoot(target: string, root: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(target));
+  return Boolean(rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+async function isDraftsDirMissingInValidParent(draftsRoot: string | null, vaultRoot?: string | null): Promise<boolean> {
+  if (!draftsRoot) return false;
+  const missingSelf = await lstat(draftsRoot).then(() => false, (err: NodeJS.ErrnoException) => err?.code === 'ENOENT');
+  if (!missingSelf) return false;
+  if (vaultRoot && isInsideRoot(draftsRoot, vaultRoot)) {
+    return stat(vaultRoot).then((info) => info.isDirectory(), () => false);
+  }
+  return stat(path.dirname(draftsRoot)).then((info) => info.isDirectory(), () => false);
 }
 
 /** The context Markdown plus the medium it was built for (null: unknown), so a caller can warn without parsing the text. */
-export async function getContextWithMedium(o: ServiceOptions, slug: string): Promise<{ text: string; medium: string | null }> {
-  const draft = await find(o, slug);
+export async function getContextWithMedium(
+  o: ServiceOptions,
+  slug?: string | null,
+  extra: GetContextOptions = {},
+): Promise<{ text: string; medium: string | null }> {
+  const cleanSlug = typeof slug === 'string' && slug.trim() ? slug.trim() : null;
+  if (cleanSlug === null && !extra.allowUnknownDraft) {
+    throw new UnknownDraft('', []);
+  }
+  const requestedMedium = typeof extra.medium === 'string' && extra.medium.trim() ? extra.medium.trim() : null;
+
+  let configuredVault: string | null = null;
+  try { configuredVault = loadSettings().vault; } catch { /* handled when reading defaultLedgerDir / draftsRoot */ }
+
+  // If the configured vault itself is gone (moved/deleted/unmounted), surface that error rather than returning empty pre-draft rules.
+  if (!o.draftsRoot) {
+    if (configuredVault) {
+      const info = await stat(configuredVault);
+      if (!info.isDirectory()) {
+        throw Object.assign(new Error(`vault is not a directory: ${configuredVault}`), { code: 'ENOTDIR' });
+      }
+    }
+  } else if (cleanSlug === null) {
+    const existsAsDir = await stat(o.draftsRoot).then((info) => info.isDirectory(), () => false);
+    if (!existsAsDir && !(await isDraftsDirMissingInValidParent(o.draftsRoot, configuredVault))) {
+      await stat(o.draftsRoot);
+    }
+  }
+
+  let targetDraft: string | null = cleanSlug;
+  let targetMedium: string | null = requestedMedium;
+  let preDraft = cleanSlug === null;
+
+  if (cleanSlug !== null) {
+    try {
+      const draft = await find(o, cleanSlug);
+      targetDraft = draft.slug;
+      targetMedium = draft.medium ?? requestedMedium;
+      preDraft = false;
+    } catch (e) {
+      let tolerableMissing = e instanceof UnknownDraft;
+      if (!tolerableMissing && (e as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        const resolvedDraftsRoot = o.draftsRoot ?? (() => { try { return defaultDraftsRoot(); } catch { return null; } })();
+        tolerableMissing = await isDraftsDirMissingInValidParent(resolvedDraftsRoot, configuredVault);
+      }
+      if (!extra.allowUnknownDraft || !tolerableMissing) throw e;
+      targetDraft = cleanSlug;
+      targetMedium = requestedMedium;
+      preDraft = true;
+    }
+  }
+
   const ledgerDir = o.ledgerDir ?? defaultLedgerDir();
   const { decisions, problems } = await loadLedger(ledgerDir);
   const { examples, warnings } = await loadExamples(examplesDirFor(ledgerDir));
-  let text = renderContext(decisions, { draft: draft.slug, medium: draft.medium }, examples);
+  let text = renderContext(decisions, { draft: targetDraft, medium: targetMedium, preDraft }, examples);
   if (problems.length > 0) text = `${text}\n> 読み込めなかったルールのファイル ${problems.length}件\n${problems.map((p) => `> - ${p.file}：${p.message}\n`).join('')}`;
   if (warnings.length > 0) text = `${text}\n> 読み込めなかった修正例のファイル ${warnings.length}件\n${warnings.map((p) => `> - ${p.file}：${p.message}\n`).join('')}`;
-  return { medium: draft.medium, text };
+  return { medium: targetMedium, text };
 }
 
 /** Every copy-review report, parsed, with the ledger's decisions. Read-only. */

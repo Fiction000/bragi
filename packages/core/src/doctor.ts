@@ -10,6 +10,7 @@ import {
   cliEnv,
   cliMcpLaunch,
   CONNECT_CLIENT_IDS,
+  findCli,
   inspectConnectClients,
   type ConnectClientId,
   type LaunchSpec,
@@ -18,7 +19,7 @@ import { loadProposals, proposalsDirFor } from './proposals.ts';
 import { inspectSkillFile, skillPathForClient, type SkillInspection } from './skill-template.ts';
 
 export type DoctorStatus = 'pass' | 'warn' | 'fail' | 'skip';
-export type DoctorCheckId = 'config' | 'folders' | 'ledger' | 'mcp_server' | 'clients' | 'skills' | 'editor_http';
+export type DoctorCheckId = 'config' | 'folders' | 'ledger' | 'mcp_server' | 'clients' | 'skills' | 'editor_http' | 'agent';
 
 export interface DoctorCheck {
   id: DoctorCheckId;
@@ -55,6 +56,73 @@ export interface DoctorOptions {
 }
 
 const DEFAULT_TIMEOUT_MS = 5_000;
+
+const CLI_AGENT_BINARIES: Readonly<Record<string, string>> = {
+  claude: 'claude',
+  'claude-cli': 'claude',
+  codex: 'codex',
+  'codex-cli': 'codex',
+  agy: 'agy',
+  'agy-cli': 'agy',
+  'hermes-cli': 'hermes',
+};
+
+async function resolveExecutableCandidate(
+  candidate: string,
+  opts: { home: string; env: Record<string, string | undefined>; platform: NodeJS.Platform; systemDirs?: string[] },
+): Promise<string | null> {
+  const trimmed = candidate.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes('/') || trimmed.includes('\\')) {
+    try {
+      await fs.access(trimmed, opts.platform === 'win32' ? constants.F_OK : constants.X_OK);
+      if ((await fs.stat(trimmed)).isFile()) return trimmed;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  return findCli(trimmed, opts);
+}
+
+async function checkConfiguredAgentBinary(
+  settings: Settings | null,
+  env: Record<string, string | undefined>,
+  opts: { home: string; platform: NodeJS.Platform; systemDirs?: string[] },
+): Promise<DoctorCheck | null> {
+  const rawEnv = String(env.BRAGI_AGENT ?? '').trim().toLowerCase();
+  const rawConfig = String(settings?.provider?.id ?? settings?.agent ?? '').trim().toLowerCase();
+  const chosen = rawEnv || rawConfig;
+  if (!chosen || !Object.hasOwn(CLI_AGENT_BINARIES, chosen)) return null;
+
+  const defaultBin = CLI_AGENT_BINARIES[chosen];
+  const customBin =
+    chosen === 'claude' || chosen === 'claude-cli'
+      ? (env.BRAGI_CLAUDE_BIN?.trim() || (settings?.provider?.id === 'claude-cli' ? settings.provider.bin : null) || settings?.claudeBin || null)
+      : (settings?.provider?.id === chosen ? (settings.provider.bin ?? null) : null);
+
+  const targetBin = customBin || defaultBin;
+  const resolved = await resolveExecutableCandidate(targetBin, { ...opts, env });
+  if (resolved) {
+    return {
+      id: 'agent',
+      status: 'pass',
+      summary: `Agent "${chosen}" CLI binary resolved (${path.basename(resolved)})`,
+      detail: { agent: chosen, binary: path.basename(resolved), resolved: true },
+      fix: null,
+    };
+  }
+  const isClaude = chosen === 'claude' || chosen === 'claude-cli';
+  return {
+    id: 'agent',
+    status: 'fail',
+    summary: `Configured agent "${chosen}" binary "${path.basename(targetBin)}" is not executable or not found on PATH`,
+    detail: { agent: chosen, binary: path.basename(targetBin), resolved: false },
+    fix: isClaude
+      ? 'Install Claude Code CLI (`claude`), set `BRAGI_CLAUDE_BIN=/path/to/claude`, or unset `BRAGI_AGENT`'
+      : `Install the \`${defaultBin}\` CLI on PATH, configure its executable path, or unset \`BRAGI_AGENT\``,
+  };
+}
 
 async function pingMcpServer(
   launch: LaunchSpec,
@@ -658,10 +726,18 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
         status: 'fail',
         summary: `${editorUrl} is unreachable (${reason})`,
         detail: { reason },
-        fix: 'Start Bragi editor (`npm start` or Bragi.app) or pass `--editor-url <url>` (or `--no-http` for offline checks)',
+        fix: 'Start Bragi editor (`bragi-editor` or Bragi.app) or pass `--editor-url <url>` (or `--no-http` for offline checks)',
       });
     }
   }
+
+  // 8. agent (only when BRAGI_AGENT or config agent/provider explicitly names a CLI agent)
+  const agentCheck = await checkConfiguredAgentBinary(settings, effectiveEnv, {
+    home,
+    platform,
+    systemDirs: opts.systemDirs,
+  });
+  if (agentCheck) checks.push(agentCheck);
 
   const summary = {
     pass: checks.filter((c) => c.status === 'pass').length,

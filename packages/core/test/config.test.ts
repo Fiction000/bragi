@@ -129,6 +129,34 @@ test('settings: the range chosen on the first-launch screen (scope, git) is read
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('settings: layout "plain" defaults drafts/ledger/proposals to .bragi/{runs,ledger,proposals} unless explicitly overridden', async () => {
+  const dir = await tmp();
+  try {
+    const file = path.join(dir, 'bragi.json');
+    await writeFile(file, JSON.stringify({ layout: 'plain', vault: '/v' }));
+    const plain = loadSettings({ BRAGI_CONFIG: file });
+    assert.equal(plain.layout, 'plain');
+    assert.equal(plain.draftsRoot, path.resolve('/v/.bragi/runs'));
+    assert.equal(plain.ledgerDir, path.resolve('/v/.bragi/ledger'));
+    assert.equal(plain.proposalsDir, path.resolve('/v/.bragi/proposals'));
+    assert.equal(plain.proposalsName, 'proposals');
+
+    // Explicit config overrides still win.
+    await writeFile(file, JSON.stringify({ layout: 'plain', vault: '/v', drafts: 'custom-runs', ledger: 'custom-ledger', proposals: 'custom-proposals' }));
+    const overridden = loadSettings({ BRAGI_CONFIG: file });
+    assert.equal(overridden.draftsRoot, path.resolve('/v/custom-runs'));
+    assert.equal(overridden.ledgerDir, path.resolve('/v/custom-ledger'));
+    assert.equal(overridden.proposalsDir, path.resolve('/v/custom-proposals'));
+
+    // Env overrides still beat plain defaults.
+    await writeFile(file, JSON.stringify({ layout: 'plain', vault: '/v' }));
+    const envWin = loadSettings({ BRAGI_CONFIG: file, BRAGI_DRAFTS: '/abs/runs', BRAGI_LEDGER: '/abs/ledger' });
+    assert.equal(envWin.draftsRoot, path.normalize('/abs/runs'));
+    assert.equal(envWin.ledgerDir, path.normalize('/abs/ledger'));
+    assert.equal(envWin.proposalsDir, path.resolve('/v/.bragi/proposals'));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 // A newer version may write keys this one has never heard of; the file must stay usable (and must not be rewritten).
 const withFile = async (content: unknown, check: (file: string) => void) => {
   const dir = await tmp();

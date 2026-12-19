@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { createDecision, decisionsByLayer, decisionsFor, getContext, getDraft, listDrafts, loadLedger, renderContext, retireDecision, UnknownDraft, type Decision, type DecisionInput } from '../src/index.ts';
+import { createDecision, decisionsByLayer, decisionsFor, getContext, getContextWithMedium, getDraft, listDrafts, loadLedger, renderContext, retireDecision, UnknownDraft, type Decision, type DecisionInput } from '../src/index.ts';
 
 const run = promisify(execFile);
 const drafts = path.resolve('test/fixtures/drafts');
@@ -167,4 +167,78 @@ test('context: decisionsFor matches SNS（X @sample_writer） and X（@sample_wr
     assert.ok(md.includes('D-2026-12-10-sns-x') && md.includes('D-2026-12-11-plain-x'));
     assert.ok(!md.includes('D-2026-12-11-zenn') && !md.includes('D-2026-12-11-kotori') && !md.includes('D-2026-12-11-journal'));
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('getContextWithMedium(allowUnknownDraft): rejects missing/unmounted draftsRoot parent while allowing missing drafts/ under an existing vault', async () => {
+  const { dir, L } = await ledger();
+  try {
+    // 1. Explicit --drafts-root whose parent does NOT exist -> must throw ENOENT instead of silently returning 未登録原稿.
+    const unmountedDrafts = path.join(dir, 'unmounted-parent', 'drafts');
+    await assert.rejects(
+      () => getContextWithMedium({ draftsRoot: unmountedDrafts, ledgerDir: L, taskNotesDir: null }, 'planned-post', { allowUnknownDraft: true }),
+      (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
+    );
+
+    // 2. Parent vault exists, drafts/ folder not created yet -> succeeds with pre-draft global context.
+    const existingVault = path.join(dir, 'empty-vault');
+    await mkdir(existingVault, { recursive: true });
+    const ok = await getContextWithMedium(
+      { draftsRoot: path.join(existingVault, 'drafts'), ledgerDir: L, taskNotesDir: null },
+      'planned-post',
+      { allowUnknownDraft: true, medium: '解説記事' },
+    );
+    assert.match(ok.text, /planned-post（未登録原稿・事前コンテキスト）/);
+    assert.match(ok.text, /D-2026-11-16-g-q01/);
+    assert.match(ok.text, /D-2026-11-16-m-q02/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('getContextWithMedium(allowUnknownDraft): brand-new plain vault without .bragi/ succeeds, nonexistent plain vault still throws, and blank slug requires allowUnknownDraft', async () => {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'wle-ctx-plain-')));
+  const prevEnv = {
+    BRAGI_CONFIG: process.env.BRAGI_CONFIG,
+    BRAGI_VAULT: process.env.BRAGI_VAULT,
+    BRAGI_DRAFTS: process.env.BRAGI_DRAFTS,
+    BRAGI_LEDGER: process.env.BRAGI_LEDGER,
+  };
+  const restoreEnv = () => {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  try {
+    delete process.env.BRAGI_VAULT;
+    delete process.env.BRAGI_DRAFTS;
+    delete process.env.BRAGI_LEDGER;
+
+    // 1. Brand-new empty plain vault (no .bragi/ directory at all yet) -> succeeds with 0 rules.
+    const plainVault = path.join(dir, 'fresh-plain');
+    await mkdir(plainVault, { recursive: true });
+    const cfg = path.join(dir, 'bragi.config.json');
+    await writeFile(cfg, JSON.stringify({ layout: 'plain', vault: plainVault }));
+    process.env.BRAGI_CONFIG = cfg;
+
+    const ok = await getContextWithMedium({}, 'planned-draft', { allowUnknownDraft: true, medium: 'blog' });
+    assert.match(ok.text, /planned-draft（未登録原稿・事前コンテキスト）/);
+    assert.equal(ok.medium, 'blog');
+    assert.match(ok.text, /有効なルール 0件/);
+
+    // 2. Nonexistent plain vault -> still throws ENOENT (never masked as pre-draft context).
+    const missingCfg = path.join(dir, 'bragi-missing.config.json');
+    await writeFile(missingCfg, JSON.stringify({ layout: 'plain', vault: path.join(dir, 'no-such-vault') }));
+    process.env.BRAGI_CONFIG = missingCfg;
+    await assert.rejects(
+      () => getContextWithMedium({}, 'planned-draft', { allowUnknownDraft: true, medium: 'blog' }),
+      (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
+    );
+
+    // 3. Omitted / blank slug without allowUnknownDraft -> throws UnknownDraft.
+    process.env.BRAGI_CONFIG = cfg;
+    await assert.rejects(() => getContextWithMedium({}, undefined), UnknownDraft);
+    await assert.rejects(() => getContextWithMedium({}, '   '), UnknownDraft);
+  } finally {
+    restoreEnv();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

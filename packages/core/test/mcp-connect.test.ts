@@ -329,3 +329,109 @@ test('bragi connect CLI validation and JSON output', async () => {
     assert.deepEqual(envOnly.env, { BRAGI_VAULT: home });
   });
 });
+
+test('bragi connect refuses empty workspace env (exit 1, writes nothing) unless --unregister or --skills-only', async () => {
+  await withHome(async ({ home, env }) => {
+    const claudeFile = mcpConfigPath('claude-code', { home, env });
+
+    // No BRAGI_CONFIG, BRAGI_VAULT, or BRAGI_DRAFTS+BRAGI_LEDGER -> fails with exit 1 and writes no config file.
+    const empty = await runConnectCli(['connect', '--client', 'claude-code', '--json'], env);
+    assert.equal(empty.code, 1, empty.out);
+    assert.equal(empty.json().error.code, 'CONFIG_MISSING');
+    assert.match(empty.err, /BRAGI_VAULT|BRAGI_CONFIG/);
+    await assert.rejects(stat(claudeFile), { code: 'ENOENT' });
+
+    // Partial env (BRAGI_DRAFTS without BRAGI_LEDGER) -> also fails with exit 1 and writes nothing.
+    const partial = await runConnectCli(['connect', '--client', 'claude-code', '--json'], { ...env, BRAGI_DRAFTS: path.join(home, 'd') });
+    assert.equal(partial.code, 1, partial.out);
+    assert.equal(partial.json().error.code, 'CONFIG_MISSING');
+    await assert.rejects(stat(claudeFile), { code: 'ENOENT' });
+
+    // --skills-only works without workspace env.
+    const skillsOnly = await runConnectCli(['connect', '--client', 'claude-code', '--skills-only', '--json'], env);
+    assert.equal(skillsOnly.code, 0, skillsOnly.err);
+    assert.equal(skillsOnly.json().ok, true);
+    await assert.rejects(stat(claudeFile), { code: 'ENOENT' });
+
+    // --unregister works without workspace env.
+    const unreg = await runConnectCli(['connect', '--client', 'claude-code', '--unregister', '--json'], env);
+    assert.equal(unreg.code, 0, unreg.err);
+    assert.equal(unreg.json().ok, true);
+  });
+});
+
+test('cliMcpLaunch normalizes Homebrew Cellar node execPath to stable symlink only when realpath matches', () => {
+  const armCellar = '/opt/homebrew/Cellar/node/25.8.0/bin/node';
+  const intelCellar = '/usr/local/Cellar/node/22.18.0/bin/node';
+
+  // Matching Apple Silicon Homebrew symlink -> normalized to /opt/homebrew/bin/node
+  const armMatch = cliMcpLaunch({
+    env: { BRAGI_VAULT: '/tmp/v' },
+    platform: 'darwin',
+    execPath: armCellar,
+    realpath: (p) => (p === '/opt/homebrew/bin/node' || p === armCellar ? armCellar : p),
+  });
+  assert.equal(armMatch.command, '/opt/homebrew/bin/node');
+
+  // Matching Intel Homebrew symlink -> normalized to /usr/local/bin/node
+  const intelMatch = cliMcpLaunch({
+    env: { BRAGI_VAULT: '/tmp/v' },
+    platform: 'darwin',
+    execPath: intelCellar,
+    realpath: (p) => (p === '/usr/local/bin/node' || p === intelCellar ? intelCellar : p),
+  });
+  assert.equal(intelMatch.command, '/usr/local/bin/node');
+
+  // Mismatched symlink target (e.g. symlink points to different version) -> keep original execPath
+  const mismatch = cliMcpLaunch({
+    env: { BRAGI_VAULT: '/tmp/v' },
+    platform: 'darwin',
+    execPath: armCellar,
+    realpath: (p) => (p === '/opt/homebrew/bin/node' ? '/opt/homebrew/Cellar/node/24.0.0/bin/node' : p),
+  });
+  assert.equal(mismatch.command, armCellar);
+
+  // Missing symlink (ENOENT) -> keep original execPath
+  const missing = cliMcpLaunch({
+    env: { BRAGI_VAULT: '/tmp/v' },
+    platform: 'darwin',
+    execPath: armCellar,
+    realpath: (p) => {
+      if (p === '/opt/homebrew/bin/node') throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      return p;
+    },
+  });
+  assert.equal(missing.command, armCellar);
+
+  // Non-Cellar node path -> untouched
+  const nonCellar = cliMcpLaunch({
+    env: { BRAGI_VAULT: '/tmp/v' },
+    platform: 'darwin',
+    execPath: '/custom/nvm/versions/node/v22.18.0/bin/node',
+    realpath: (p) => p,
+  });
+  assert.equal(nonCellar.command, '/custom/nvm/versions/node/v22.18.0/bin/node');
+
+  // Keg-only Homebrew formula (e.g. node@22): when /opt/homebrew/bin/node points elsewhere, normalize to /opt/homebrew/opt/node@22/bin/node if realpath matches
+  const kegCellar = '/opt/homebrew/Cellar/node@22/22.18.0/bin/node';
+  const kegMatch = cliMcpLaunch({
+    env: { BRAGI_VAULT: '/tmp/v' },
+    platform: 'darwin',
+    execPath: kegCellar,
+    realpath: (p) => {
+      if (p === '/opt/homebrew/bin/node') return '/opt/homebrew/Cellar/node/25.8.0/bin/node';
+      if (p === '/opt/homebrew/opt/node@22/bin/node' || p === kegCellar) return kegCellar;
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    },
+  });
+  assert.equal(kegMatch.command, '/opt/homebrew/opt/node@22/bin/node');
+
+  // Keg-only mismatch -> keep original Cellar path
+  const kegMismatch = cliMcpLaunch({
+    env: { BRAGI_VAULT: '/tmp/v' },
+    platform: 'darwin',
+    execPath: kegCellar,
+    realpath: (p) => (p === kegCellar ? kegCellar : '/opt/homebrew/Cellar/node@22/22.17.0/bin/node'),
+  });
+  assert.equal(kegMismatch.command, kegCellar);
+});

@@ -17,7 +17,7 @@ type Webhooks = { endpoints: Endpoint[]; outbox: Outbox };
 
 const ChevronIcon = () => <svg className="settings-fold-chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M4 6.25 8 10.25l4-4" /></svg>;
 const PlusIcon = () => <svg className="settings-plus-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M8 3.25v9.5M3.25 8h9.5" /></svg>;
-const CheckGlyph = () => <svg className="bragi-check-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3.2 8.4 6.5 11.7 12.8 4.6" /></svg>;
+const CheckGlyph = () => <svg className="bragi-check-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3.2 8.4 6.5 11.7 12.8 4.6" /></svg>;
 
 export function HttpMcpSection() {
   const [open, setOpen] = useState(false);

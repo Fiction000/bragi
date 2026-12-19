@@ -9,6 +9,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
+import { loadSettings } from '@wle/core';
 import { ProviderError } from '../providers/errors.mjs';
 import { registry } from '../providers/registry.mjs';
 import { testSecrets } from './fixtures/secret-store.mjs';
@@ -252,9 +253,12 @@ test('settings: applyAgent accepts agent: "none", clears active env agent, and p
       assert.equal(app.env.BRAGI_CLAUDE_BIN, undefined, 'BRAGI_CLAUDE_BIN must be cleared');
       assert.deepEqual(app.stored, [CANARY], 'secret store must retain the saved API key');
       const saved = JSON.parse(await readFile(app.configFile, 'utf8'));
-      assert.equal(saved.agent, 'none');
+      assert.equal(saved.agent, undefined, 'agent key must be omitted instead of writing invalid "none"');
       assert.equal('claudeBin' in saved, false);
       assert.equal('provider' in saved, false);
+      assert.doesNotThrow(() => loadSettings({ BRAGI_CONFIG: app.configFile }), 'saved config must remain valid for loadSettings()');
+      const dashboard = await app.get('/api/dashboard');
+      assert.equal(dashboard.status, 200, dashboard.text);
 
       // Switching back to anthropic reuses the preserved key without needing re-entry.
       const back = await app.post('/api/settings/agent', { agent: 'anthropic' });

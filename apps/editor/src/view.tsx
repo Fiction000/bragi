@@ -72,6 +72,12 @@ type Event = { type: 'edit' | 'saving' | 'saved' | 'failed' | 'conflict' | 'back
 // Why the finished text did not reach the file, in words; an unknown reason is quoted as the server gave it.
 const WRITE_BACK_REASONS = ['changed', 'dialect_violation', 'encoding_changed', 'missing'];
 const writeBackKey = (reason?: string) => (WRITE_BACK_REASONS.includes(reason ?? '') ? `writeBack.${reason}` : 'writeBack.other') as MessageKey;
+const writeBackIssueOf = (wb: unknown): { written: boolean; reason?: string; backupWarning?: boolean } | null => {
+  if (!wb || typeof wb !== 'object') return null;
+  const rec = wb as { written?: unknown; reason?: unknown; backupWarning?: unknown };
+  if (rec.written !== false && !rec.backupWarning) return null;
+  return { written: rec.written !== false, reason: typeof rec.reason === 'string' ? rec.reason : undefined, backupWarning: Boolean(rec.backupWarning) };
+};
 const gitReason = (g: { reason?: string; message?: string }) => { const key = `finish.git.reason.${g.reason}` as MessageKey; return t(key) !== key ? t(key) : g.message ?? ''; };
 const reducer = (m: Model, e: Event): Model => {
   if (e.type === 'reset') return { save: 'clean', finish: 'idle' };
@@ -699,7 +705,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (draftGenRef.current !== askedGen) return null; // a later load was asked for meanwhile
     readonlyReviewApplied.current = false;
     resetConflict(); setFinishAsk(false); setFinishError('');
-    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(null); setWriteBackWritten(Boolean(data.writeBack?.written === true)); setRuleProposalCount(null);
+    const loadedWriteBack = data.finished ? data.writeBack : null;
+    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(writeBackIssueOf(loadedWriteBack)); setWriteBackWritten(Boolean(loadedWriteBack?.written === true)); setRuleProposalCount(null);
     setReviewRequest(null);
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceOpenGenRef.current += 1; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; setFrontRefresh(n => n + 1); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
@@ -1598,7 +1605,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       const wb = result.writeBack;
       if (targetIdRef.current === id && draftGenRef.current === gen) {
         setWriteBackWritten(wb?.written === true);
-        setWriteBackIssue(wb && (wb.written === false || wb.backupWarning) ? { written: wb.written !== false, reason: typeof wb.reason === 'string' ? wb.reason : undefined, backupWarning: Boolean(wb.backupWarning) } : null);
+        setWriteBackIssue(writeBackIssueOf(wb));
         if (wb?.written === false && wb.reason === 'changed') void checkOutsideConflict();
       }
       if (targetIdRef.current !== id || draftGenRef.current !== gen) return;

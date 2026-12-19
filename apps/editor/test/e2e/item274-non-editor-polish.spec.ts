@@ -217,10 +217,71 @@ test.describe('Item 274 — Completion screen', () => {
       await expect(page.locator('.top .save-state')).toHaveCount(0);
       const mobilePrimary = (await page.locator('.completion-actions .btn-primary').boundingBox())!;
       expect(Math.round(mobilePrimary.height)).toBeGreaterThanOrEqual(44);
+      const mobileDotContents = await page.locator('.completion-meta span').evaluateAll(els => els.map(el => getComputedStyle(el, '::after').content));
+      expect(mobileDotContents.every(c => c === 'none'), `completion meta ::after on 375px should be none, got ${JSON.stringify(mobileDotContents)}`).toBe(true);
       await assertNoSlopAndNoOverflow(page, 'completion 375');
 
       expect(consoleErrors).toEqual([]);
       expect(pageErrors).toEqual([]);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('reload restores writeBackIssue notice when finished draft write-back failed or warned', async ({ page }) => {
+    const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-274-wb-')));
+    const vault = path.join(tmp, 'vault');
+    await mkdir(vault, { recursive: true });
+    const origFile = path.join(vault, 'note.md');
+    await writeFile(origFile, '# Title\n\nOriginal sentence.\n');
+    const server = await createEditorServer({
+      port: 0,
+      desktopToken: null,
+      webhookUrl: undefined,
+      github: null,
+      taskNotesDir: null,
+      distill: null,
+      draftsRoot: path.join(vault, '.bragi', 'runs'),
+      ledgerDir: path.join(vault, '.bragi', 'ledger'),
+      proposalsDir: path.join(vault, '.bragi', 'proposals'),
+      plainRoot: vault,
+      scope: { kind: 'folder', folders: [''] },
+    });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${origin}/?lang=en`);
+      await page.locator('.q-row').first().getByRole('link').first().click();
+      await expect(page.locator('.ProseMirror')).toBeVisible();
+
+      const runBase = page.url().replace(/#.*$/, '').replace(/\/$/, '');
+      const draftRes = await page.request.get(`${runBase}/api/drafts/text`);
+      const draft = await draftRes.json();
+      const put = await page.request.put(`${runBase}/api/drafts/text`, {
+        headers: { 'content-type': 'application/json', origin },
+        data: { state: { markdown: (draft.state.markdown as string).replace('Original', 'Edited'), notes: [] }, baseRevision: draft.revision },
+      });
+      expect(put.status()).toBe(200);
+      // Modify original file externally and finish via API to persist writeBack: { written: false, reason: 'changed' }.
+      await writeFile(origFile, '# Title\n\nExternally changed sentence.\n');
+      const updatedDraft = await (await page.request.get(`${runBase}/api/drafts/text`)).json();
+      const fin = await page.request.post(`${runBase}/api/drafts/text/finish`, {
+        headers: { 'content-type': 'application/json', origin },
+        data: { baseRevision: updatedDraft.revision },
+      });
+      expect(fin.status()).toBe(200);
+      const finBody = await fin.json();
+      expect(finBody.writeBack?.written).toBe(false);
+      expect(finBody.writeBack?.reason).toBe('changed');
+
+      await page.reload();
+      await expect(page.getByRole('heading', { level: 1, name: en['completion.title'] })).toBeVisible();
+      const notice = page.getByTestId('writeback-notice');
+      await expect(notice).toBeVisible();
+      await expect(notice).toHaveAttribute('data-reason', 'changed');
+      await expect(notice).toHaveAttribute('role', 'alert');
+      await expect(page.getByTestId('completion-save-status')).toHaveCount(0);
     } finally {
       await new Promise(resolve => server.close(resolve));
       await rm(tmp, { recursive: true, force: true });
@@ -416,10 +477,10 @@ test.describe('Item 274 — Settings (Desktop 3-Tab, Mobile 375px, Web-only)', (
       await page.getByTestId('http-mcp-toggle').click();
       await expect(page.getByTestId('http-mcp-toggle')).toHaveAttribute('aria-expanded', 'true');
 
-      // S8: Choosing エージェントを使わない saves agent: 'none' and preserves saved API key!
+      // S8: Choosing エージェントを使わない removes agent key (valid for loadSettings) and preserves saved API key!
       const noneRadio = page.locator('[data-section="agent"]').getByRole('radio', { name: ja['settings.agent.none.name'] });
       await noneRadio.check();
-      await expect.poll(async () => JSON.parse(await readFile(configFile, 'utf8')).agent).toBe('none');
+      await expect.poll(async () => JSON.parse(await readFile(configFile, 'utf8')).agent).toBeUndefined();
       expect(stored).toEqual(['sk-ant-saved-key-preserved-test-123456']);
       await assertNoSlopAndNoOverflow(page, 'settings tab2 1440');
 
@@ -451,6 +512,36 @@ test.describe('Item 274 — Settings (Desktop 3-Tab, Mobile 375px, Web-only)', (
       await expect(page.locator('main.settings h1')).toBeVisible();
       expect((await swLabel.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await assertNoSlopAndNoOverflow(page, 'settings mobile 375');
+
+      // B2: Verify all 3 tabs fit without horizontal clipping at 375px and 320px for both EN and JA.
+      for (const [lang, expectedTabs] of [
+        ['en', [en['settings.tab.general'], en['settings.tab.agent'], en['settings.tab.notifications']]],
+        ['ja', [ja['settings.tab.general'], ja['settings.tab.agent'], ja['settings.tab.notifications']]],
+      ] as const) {
+        for (const width of [375, 320]) {
+          await page.setViewportSize({ width, height: 812 });
+          await page.goto(`${origin}/?lang=${lang}#/settings`);
+          const tabList = page.getByRole('tablist');
+          await expect(tabList.getByRole('tab')).toHaveCount(3);
+          for (const label of expectedTabs) {
+            await expect(tabList.getByRole('tab', { name: label })).toBeVisible();
+          }
+          const metrics = await tabList.evaluate(el => ({
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+            tabs: Array.from(el.querySelectorAll('[role="tab"]')).map(tab => {
+              const r = tab.getBoundingClientRect();
+              return { text: tab.textContent, left: r.left, right: r.right };
+            }),
+          }));
+          expect(metrics.scrollWidth, `${lang} ${width}px tablist scrollWidth`).toBeLessThanOrEqual(metrics.clientWidth);
+          for (const tab of metrics.tabs) {
+            expect(tab.left, `${lang} ${width}px tab "${tab.text}" left`).toBeGreaterThanOrEqual(0);
+            expect(tab.right, `${lang} ${width}px tab "${tab.text}" right`).toBeLessThanOrEqual(width);
+          }
+          await assertNoSlopAndNoOverflow(page, `settings mobile ${lang} ${width}`);
+        }
+      }
 
       // Web/Server mode without webhooks -> 0 tabs (no tablist)
       await page.goto('about:blank');

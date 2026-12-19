@@ -383,8 +383,8 @@ export async function applyAgent({ configFile, agent, apiKey, env = process.env,
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
   if (agent === NO_AGENT) {
     const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
-    const { claudeBin: _old, provider: _provider, ...rest } = saved;
-    await atomicWrite(configFile, JSON.stringify({ ...rest, agent: NO_AGENT }, null, 2) + '\n');
+    const { claudeBin: _old, provider: _provider, agent: _agent, ...rest } = saved;
+    await atomicWrite(configFile, JSON.stringify(rest, null, 2) + '\n');
     delete env.BRAGI_AGENT;
     delete env.BRAGI_CLAUDE_BIN;
     return agentStatus({ env, secrets, lookup });

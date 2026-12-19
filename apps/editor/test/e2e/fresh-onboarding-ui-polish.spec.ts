@@ -469,11 +469,13 @@ test.describe('P1-5 & P1-6: Finish screen (No-Agent card and CLI/CMS accurate co
         await expect(page.getByTestId('writeback-notice')).toBeVisible();
         await expect(page.getByText(d['completion.meta.written'])).toHaveCount(0);
 
-        // Reloading the finished draft must NOT falsely claim the original file was updated.
+        // Reloading the finished draft must restore the write-back failure notice and NOT falsely claim it was updated.
         await page.reload();
         await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
+        await expect(page.getByTestId('writeback-notice')).toBeVisible();
+        await expect(page.getByTestId('writeback-notice')).toHaveAttribute('data-reason', 'changed');
         await expect(page.getByText(d['completion.meta.written'])).toHaveCount(0);
-        await expect(page.getByTestId('completion-save-status')).toHaveText(d['completion.meta.saved']);
+        await expect(page.getByTestId('completion-save-status')).toHaveCount(0);
       } finally {
         await page.unrouteAll({ behavior: 'ignoreErrors' });
         await new Promise(resolve => server.close(resolve));

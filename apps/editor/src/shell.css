@@ -1656,9 +1656,10 @@ a.masthead-brand:focus-visible {
   .completion .completion-meta {
     font-size: var(--text-xs);
     column-gap: 12px;
+    row-gap: 2px;
   }
 
-  .completion .completion-meta span::after {
+  .completion .completion-meta span:not(:last-child)::after {
     content: none;
   }
 

@@ -1,4 +1,4 @@
-// Settings (Direction A 3-Tab Editorial): General & location / Agent & MCP / Notifications & webhooks.
+// Settings (Direction A 3-Tab Editorial): General / Agent & MCP / Notifications.
 // In server/web mode, Agent, MCP, Activity log, and desktop workspace controls are omitted: 2 tabs when Webhooks
 // are enabled, or 1 clean section with no tab bar when Webhooks are absent. No path of this machine and no key is ever drawn.
 import { useCallback, useEffect, useRef, useState } from 'react';

@@ -29,7 +29,7 @@ async function startDesktop(withSettings: boolean) {
     child.stdout!.on('data', d => { const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(String(d)); if (m) resolve(m[1]); });
     child.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
   });
-  return { origin, vault, close: async () => { child.removeAllListeners('exit'); child.kill(); await rm(tmp, { recursive: true, force: true }); } };
+  return { origin, vault, close: async () => { child.removeAllListeners('exit'); child.kill(); await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } };
 }
 
 async function startList() {

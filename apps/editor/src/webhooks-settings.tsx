@@ -185,7 +185,7 @@ export function WebhooksSection({ Row, canRegister = true, finishWorkspace, onCo
       : <div className="settings-add-hook-wrap">
         <button type="button" className="btn-secondary settings-add-hook" data-testid="webhook-add-toggle" aria-expanded={formOpen} onClick={() => setFormOpen(v => !v)}>
           <PlusIcon />
-          <span>{t('settings.webhooks.add')}</span>
+          <span>{t(formOpen ? 'action.close' : 'settings.webhooks.add')}</span>
         </button>
         <Fold open={formOpen} className="settings-fold-body">{addForm}</Fold>
       </div>)}

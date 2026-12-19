@@ -1277,9 +1277,13 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
     display: none;
   }
 
-  .setup-top nav ol,
-  .setup-step {
+  .setup-top nav ol {
     height: 72px;
+  }
+
+  .setup-step {
+    height: auto;
+    padding-block: var(--space-1);
   }
 
   .setup-top .setup-sep {

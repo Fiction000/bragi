@@ -276,7 +276,7 @@ test('13 finish records exact changed and reason counts; unchanged finish report
   await page.getByRole('button', { name: '編集を完了' }).click();
   await page.locator('dialog[open]').getByRole('button', { name: '編集を完了' }).click();
   await expect(page.getByRole('heading', { name: '編集が完了しました' })).toBeVisible();
-  await expect(page.getByText('変更を元のファイルに保存しました。変更前の原稿も残しています。')).toBeVisible();
+  await expect(page.getByText('編集内容を確定版として保存しました。変更前の原稿も残しています。')).toBeVisible();
   await expect(page.getByTestId('diff-passage')).toHaveCount(1);
   // D-9: the primary gives way to a plain mark, and the band offers the next version.
   await expect(page.locator('.top .finished-mark')).toHaveText('編集完了');

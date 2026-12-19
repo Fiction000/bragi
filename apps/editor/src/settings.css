@@ -48,21 +48,25 @@
 
 .settings-line {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 24px;
+  column-gap: 24px;
+  row-gap: 12px;
   min-height: 30px;
 }
 
 .settings-main {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 200px;
+  min-width: 180px;
 }
 
 .settings-actions {
   display: flex;
   align-items: center;
-  flex: none;
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+  max-width: 100%;
   gap: var(--space-2);
 }
 
@@ -532,6 +536,11 @@
     flex-direction: column;
     align-items: stretch;
     gap: 12px;
+  }
+
+  .settings-main {
+    flex: 0 0 auto;
+    min-width: 0;
   }
 
   .settings-actions {

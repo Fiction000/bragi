@@ -192,15 +192,16 @@ function Root() {
   }, [editorRoute, dashboard]);
   // An editor opened directly still needs to know whether there is a list to go back to and a ledger to link. This check only
   // decides that: on failure it tries again on the next navigation; it never settles `dashboard`, so the list keeps its own check.
-  const [shellMode, setShellMode] = useState<{ dashboard: boolean; ledger: boolean }>();
+  const [shellMode, setShellMode] = useState<{ dashboard: boolean; ledger: boolean; mcp: boolean }>();
   useEffect(() => {
     if (!editorRoute || dashboard !== undefined || shellMode) return;
     let live = true;
-    fetch('/api/mode').then(r => (r.ok ? r.json() : Promise.reject())).then(m => { if (live) setShellMode({ dashboard: Boolean(m.dashboard), ledger: Boolean(m.ledger) }); }).catch(() => {});
+    fetch('/api/mode').then(r => (r.ok ? r.json() : Promise.reject())).then(m => { if (live) setShellMode({ dashboard: Boolean(m.dashboard), ledger: Boolean(m.ledger), mcp: Boolean(m.mcp) }); }).catch(() => {});
     return () => { live = false; };
   }, [editorRoute, dashboard, shellMode, pathname]);
   const showShell = dashboard ?? shellMode?.dashboard ?? false;
   const ledgerOn = dashboard !== undefined ? ledger : Boolean(shellMode?.ledger);
+  const agentSettings = dashboard !== undefined ? mcp : shellMode?.mcp;
   // Redirect retired legacy hashes (#/published, #/others, #/finished -> #/done; #/agents -> #/; #/connect -> #/settings).
   useEffect(() => {
     if (editorRoute || !dashboard) return;
@@ -353,7 +354,7 @@ function Root() {
     : <CopyProof key={`catalog:${activeCopyCatalogId ?? ''}`} catalogId={activeCopyCatalogId} screen={copyParsed?.screen ?? null} onNavigate={go} onBack={backFromCopy} onChanged={refreshCounts} />);
   if (dashboard === false && !editorRoute) {
     if (proof) return <>{proof}{help.dialog}</>;
-    return <><App onHelp={help.show} />{help.dialog}</>;
+    return <><App onHelp={help.show} agentSettings={false} />{help.dialog}</>;
   }
   const list = isListView(view) ? view : null;
   const other = !editorRoute && !copyRoute && dashboard;
@@ -368,7 +369,7 @@ function Root() {
   return <>
     {showShell ? <Shell view={view} drafts={drafts} ledger={ledgerOn} counts={counts} copyCatalogs={copyCatalogs} activeCopyCatalogId={activeCopyCatalogId} go={go} onNew={newDraft} onHelp={help.show} onSearch={triggerSearch} canNew={canCreate} switchable={canRescope} hidden={editorRoute || copyRoute}>{content}</Shell> : content}
     {proof}
-    {editorRoute && <App key={pathname} onBack={backToList} backLabel={showShell ? viewLabel(backView, drafts) : undefined} backHref={`/${hashOf(backView)}`} onOpen={navigateWith} onLedger={ledgerOn ? () => go('#/ledger') : undefined} onExamples={ledgerOn ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} onHelp={help.show} />}
+    {editorRoute && <App key={pathname} onBack={backToList} backLabel={showShell ? viewLabel(backView, drafts) : undefined} backHref={`/${hashOf(backView)}`} onOpen={navigateWith} onLedger={ledgerOn ? () => go('#/ledger') : undefined} onExamples={ledgerOn ? () => go('#/ledger/examples') : undefined} onHome={showShell ? go : undefined} onSettings={showShell ? () => go('#/settings') : undefined} agentSettings={agentSettings} onHelp={help.show} />}
     {help.dialog}
   </>;
 }

@@ -74,7 +74,7 @@ function CandidateRow({ c, medium, retired, onAdopt, onReject, onUndo }: { c: Ca
   </article>;
 }
 
-export function FinishJudgments({ apiBase, targetId, medium, edited = true }: { apiBase: string; targetId: string; medium: string; edited?: boolean }) {
+export function FinishJudgments({ apiBase, targetId, medium, edited = true, canSuggestRules = true, hasAgentSettings, onSettings }: { apiBase: string; targetId: string; medium: string; edited?: boolean; canSuggestRules?: boolean; hasAgentSettings?: boolean; onSettings?: () => void }) {
   const [result, setResult] = useState<Result | null>(null);
   // Decisions this finish put in the ledger that were taken back out again (the ledger is where that is recorded).
   const [retired, setRetired] = useState<Set<string>>(new Set());
@@ -141,16 +141,26 @@ export function FinishJudgments({ apiBase, targetId, medium, edited = true }: { 
     finally { setStarting(false); }
   };
 
-  if (!result || result.status === 'off') return null;
+  if (!result) return null;
   const heading = (n?: number) => <header className="judgments-head"><h2>{n !== undefined && n > 0 ? t('judge.titleCount', { n }) : t('judge.title')}</h2>
     {n !== undefined && n > 0 && <p>{t('judge.lead')}</p>}</header>;
+  if (result.status === 'off') {
+    if (!edited || !canSuggestRules || hasAgentSettings === undefined) return null;
+    const settingsLink = <a href="/#/settings" className="judgment-settings-link" onClick={e => { if (onSettings && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onSettings(); } }}>{t('shell.tab.settings')}</a>;
+    return <section className="judgments" data-testid="judgments-off">{heading()}
+      <div className="judgment judgment-info">
+        <p className="judgment-info-body">{hasAgentSettings ? <T k="judge.off.settings" parts={{ link: settingsLink }} /> : t('judge.off.cli')}</p>
+        <p className="judgment-why">{t('judge.off.manual')}</p>
+      </div>
+    </section>;
+  }
   if (result.status === 'working') return <section className="judgments" aria-busy="true">{heading()}<p className="judgments-status" role="status">{t('judge.working')}</p></section>;
   if (result.status === 'none') return <section className="judgments">{heading()}
     <p className="judgments-status">{t('judge.none')}<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>{t('judge.find')}</button></p></section>;
   if (result.status === 'unreadable') return <section className="judgments">{heading()}
     <p className="judgments-status judgments-failed" role="alert">{result.error}<button type="button" className="btn-secondary" onClick={() => void load()}>{t('judge.reload')}</button></p></section>;
   if (result.status === 'failed') return <section className="judgments">{heading()}
-    <p className="judgments-status judgments-failed" role="alert">{t('judge.failed', { error: agentErrorText(result, t('judge.startFailed')) })}<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>{t('action.retry')}</button></p>
+    <p className="judgments-status judgments-failed" role="alert">{t('judge.failed', { error: agentErrorText(result, t('judge.startFailed'), { hasSettings: hasAgentSettings }) })}<button type="button" className="btn-secondary" disabled={starting} onClick={() => void start()}>{t('action.retry')}</button></p>
     <p className="judgments-status">{t('judge.finished')}</p></section>;
   const n = result.candidates.length + result.recurrence.length;
   // Only when the writer decided on review proposals: what the agent was told about them. Results saved before this carry none.

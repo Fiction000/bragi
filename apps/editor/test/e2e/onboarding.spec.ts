@@ -567,6 +567,9 @@ for (const lang of ['ja', 'en'] as const) {
       await page.goto(`${origin}/?lang=${lang}`);
       await page.getByRole('button', { name: d['setup.sample.link'] }).click();
       await expect(page.getByRole('heading', { name: d['setup.agent.title'] })).toBeVisible();
+      await expect(page.getByRole('radio', { name: d['setup.agent.none.name'] })).toBeChecked();
+      await expect(page.getByRole('button', { name: d['setup.start'] })).toBeEnabled();
+      await page.getByRole('radio', { name: d['settings.agent.api'] }).check();
       await expect(page.getByRole('button', { name: d['setup.start'] })).toBeDisabled();
       await page.getByRole('radio', { name: d['setup.agent.none.name'] }).check();
       await expect(page.getByRole('button', { name: d['setup.start'] })).toBeEnabled();

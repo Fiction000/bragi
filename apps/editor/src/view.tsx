@@ -299,7 +299,7 @@ function DialogSection({ trap = true, ...props }: ComponentProps<'section'> & { 
   return <section ref={ref} {...props} />;
 }
 
-export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedger, onExamples, onHome, onHelp }: { onBack?: () => void; backLabel?: string; backHref?: string; onOpen?: (path: string, direction?: Direction, replace?: boolean) => void; onLedger?: () => void; onExamples?: () => void; onHome?: (hash: string) => void; onHelp?: () => void } = {}) {
+export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedger, onExamples, onHome, onSettings, agentSettings, onHelp }: { onBack?: () => void; backLabel?: string; backHref?: string; onOpen?: (path: string, direction?: Direction, replace?: boolean) => void; onLedger?: () => void; onExamples?: () => void; onHome?: (hash: string) => void; onSettings?: () => void; agentSettings?: boolean; onHelp?: () => void } = {}) {
   // Fixed for this editor's lifetime: work still in flight after leaving must reach the run it started in.
   const [apiBase] = useState(routeApiBase);
   const [targets, setTargets] = useState<Target[]>([]);
@@ -354,6 +354,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   // Each conflict check is numbered: an answer to an older one (two focus events close together) never overwrites a newer one.
   const conflictCheckSeq = useRef(0);
   const [writeBackIssue, setWriteBackIssue] = useState<{ written: boolean; reason?: string; backupWarning?: boolean } | null>(null);
+  const [writeBackWritten, setWriteBackWritten] = useState(false);
   // Store proposals (agent propose_patch) the writer took or left since the last save: sent once with the next save.
   const storeDecisions = useRef(new Map<string, StoreDecision>());
   const [storeDecisionFailed, setStoreDecisionFailed] = useState(false);
@@ -696,7 +697,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (draftGenRef.current !== askedGen) return null; // a later load was asked for meanwhile
     readonlyReviewApplied.current = false;
     resetConflict(); setFinishAsk(false); setFinishError('');
-    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(null);
+    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(null); setWriteBackWritten(Boolean(data.writeBack?.written === true));
     setReviewRequest(null);
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceOpenGenRef.current += 1; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; setFrontRefresh(n => n + 1); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
@@ -1594,6 +1595,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       // Never silent: a file left as it was (or a backup that could not be kept) is said on the finish screen.
       const wb = result.writeBack;
       if (targetIdRef.current === id && draftGenRef.current === gen) {
+        setWriteBackWritten(wb?.written === true);
         setWriteBackIssue(wb && (wb.written === false || wb.backupWarning) ? { written: wb.written !== false, reason: typeof wb.reason === 'string' ? wb.reason : undefined, backupWarning: Boolean(wb.backupWarning) } : null);
         if (wb?.written === false && wb.reason === 'changed') void checkOutsideConflict();
       }
@@ -1798,11 +1800,34 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   };
   const copyConflicted = () => { const gen = conflictGen.current; writeMarkdown(); void copyTextToClipboard(state.current.markdown).then(ok => { if (conflictGen.current === gen) setConflictCopy(ok ? 'copied' : 'failed'); }); };
 
+  const measureNotesRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    let live = true;
+    void document.fonts?.ready.then(() => { if (live) measureNotesRef.current?.(); });
+    return () => { live = false; };
+  }, []);
+
   // Align each note to the real top of its anchored block; stack downward so notes never overlap.
+  // Also auto-size note textareas (native field-sizing: content plus scrollHeight fallback) before reading offsetHeight.
   useLayoutEffect(() => {
     const shell = shellRef.current;
     if (!editor || !shell) return;
+    const syncNoteHeights = () => {
+      const supportsFieldSizing = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
+      for (const ta of shell.querySelectorAll<HTMLTextAreaElement>('textarea[data-note]')) {
+        if (!supportsFieldSizing) {
+          ta.style.height = 'auto';
+          const borderY = ta.offsetHeight - ta.clientHeight;
+          ta.style.height = `${Math.max(24, ta.scrollHeight + borderY)}px`;
+        } else {
+          ta.style.height = '';
+          const borderY = ta.offsetHeight - ta.clientHeight;
+          if (ta.scrollHeight > ta.clientHeight + 1) ta.style.height = `${ta.scrollHeight + borderY}px`;
+        }
+      }
+    };
     const measure = () => {
+      syncNoteHeights();
       const list = blocks(state.current.markdown);
       const children = (Array.from(editor.view.dom.children) as HTMLElement[]).filter(el => !el.classList.contains('review-slot'));
       const shellTop = shell.getBoundingClientRect().top;
@@ -1822,10 +1847,12 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       const plus = children.flatMap((el, index) => el.dataset.changed === 'true' && !noted.has(index) ? [{ index, top: Math.round(el.getBoundingClientRect().top - shellTop) }] : []);
       setPlusTops(prev => JSON.stringify(prev) === JSON.stringify(plus) ? prev : plus);
     };
+    measureNotesRef.current = measure;
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(editor.view.dom);
-    return () => ro.disconnect();
+    for (const noteEl of shell.querySelectorAll<HTMLElement>('.note')) ro.observe(noteEl);
+    return () => { ro.disconnect(); };
   });
 
   // The plus button lives in the right margin, outside the paragraph box, so track the row band (column + both margins) rather than CSS :hover.
@@ -2195,13 +2222,13 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-column">
         {askCard}
-        <header className="completion-head"><h1>{t('completion.title')}</h1>{!(writeBackIssue && !writeBackIssue.written) && <p>{t('completion.written')}</p>}
+        <header className="completion-head"><h1>{t('completion.title')}</h1>{!(writeBackIssue && !writeBackIssue.written) && <p>{t(writeBackWritten ? 'completion.written' : 'completion.saved')}</p>}
           {writeBackIssue && <p className="writeback-notice" role={writeBackIssue.written ? 'status' : 'alert'} data-testid="writeback-notice" data-reason={writeBackIssue.reason ?? (writeBackIssue.backupWarning ? 'backup' : undefined)}>{t(writeBackIssue.written ? 'writeBack.backupWarning' : writeBackKey(writeBackIssue.reason), { reason: writeBackIssue.reason ?? '' })}</p>}
           {/* In the header, which spans both columns of a wide finish screen. */}
           {pushable && <FinishPush key={`push-${target.id}-${draftGen}-${workspace.current}`} initial={pushable} workspace={workspace.current} onSent={() => { if (targetIdRef.current === target.id && draftGenRef.current === draftGen) setPushed(true); }} />}</header>
         <FrontmatterDrawer key={`fm-done-${target.id}`} apiBase={apiBase} targetId={target.id} readonly />
         <FinishDiff key={`diff-${target.id}`} before={source} after={draft.markdown} examples={activeBrief.draft ? { draft: activeBrief.draft, medium: target.medium || null, mediumLabel: mediumLabel(target.medium), title: target.title } : null} />
-        <FinishJudgments key={`judgments-${target.id}`} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} />
+        <FinishJudgments key={`judgments-${target.id}`} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} canSuggestRules={Boolean(activeBrief.draft)} hasAgentSettings={agentSettings} onSettings={onSettings} />
         <div className="completion-actions">
           {next ? <div className="completion-next">
             {next.targetId ? <button type="button" className="btn-primary" onClick={() => void switchTo(next.targetId!)}>{t('completion.next.try')}</button>
@@ -2283,7 +2310,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       {/* At rest every section start carries a faint mark at the end of its line: a pointer to the pill, which the caret or a hover brings up. */}
       {!sourceSession && reviewStart && entries.map((entry, index) => { if (triggers.some(x => x.index === index)) return null; const place = headingPlace(entry.el); return place.fits ? <span key={`hint-${index}`} className="section-hint" aria-hidden="true" style={place.style} onMouseDown={e => e.preventDefault()} onClick={() => revealSection(entry.el)}><BubbleIcon /></span> : null; })}
       {!sourceSession && <div className="plus-layer">{!readonly && plusTops.map(p => <button key={p.index} type="button" className={`add-note${p.index === activeBlock || p.index === caretBlock ? ' visible' : ''}`} style={{ top: p.top }} aria-label={t('note.add')} title={t('note.add')} onMouseDown={e => e.preventDefault()} onClick={() => addNote(p.index)}><NoteIcon /></button>)}</div>}
-      {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <div className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim() && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }} /><button type="button" className="note-remove" aria-label={t('note.remove')} disabled={reviewApplyBusy || readonly} onClick={() => removeNote(note.id)} onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }}><CloseIcon /></button></div>)}</div>}</section>
+      {!sourceSession && <div className="notes-layer">{draft.notes.map(note => <div className="note" key={note.id} style={{ top: noteTops[note.id] ?? 0 }}><textarea rows={1} data-note={note.id} aria-label={t('note.label')} disabled={reviewApplyBusy} value={note.body} onChange={e => updateNote(note.id, e.target.value)} onBlur={e => { if (!e.target.value.trim() && !e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }} /><button type="button" className="note-remove" aria-label={t('note.remove')} disabled={reviewApplyBusy || readonly} onClick={() => removeNote(note.id)} onBlur={e => { if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) pruneNote(note.id); }}><CloseIcon /></button></div>)}</div>}</section>
       </div>
       <ReviewPanel key={target.id} judgments={activeJudgments} apiBase={apiBase} targetId={target.id} revision={base.current} markdown={draft.markdown} save={save} onAnchorFocus={focusReviewAnchor} onAnchors={publishReviewAnchors} onView={publishReviewView} onJudgmentState={publishRailState} onFocusFindingReady={setReviewFindingFocus} onSectionStartReady={setReviewStart} onDetachReady={setDetachReview} onApplyBusyChange={busy => { if (busy) { cancelInlineRequest(); sourceOpenGenRef.current += 1; } reviewApplyBusyRef.current = busy; setReviewApplyBusy(busy); editor.setEditable(!readonlyRef.current && !busy); }} linked={linked} onLink={linkNumbers} onApplied={(markdown, revision, finding) => { loading.current = true; sourceOpenGenRef.current += 1; readonlyReviewApplied.current = readonlyRef.current; base.current = revision; savedStyle.current = fileStyle(markdown); forgetUnwritten(); state.current = { ...state.current, markdown }; setDraft(state.current); const proposals = serializeSuggestions(editor.state); editor.commands.setContent(markdown, { contentType: 'markdown', emitUpdate: false }); restoreSuggestions(editor, proposals, { keep: true }); if (sourceSessionRef.current) { const rebased = createSourceSession(frontRef.current, markdown, pendingFrontRef.current); sourceSessionRef.current = rebased; setSourceSession(rebased); } settleAccepted(finding); dispatch({ type: 'reset' }); queueMicrotask(() => { loading.current = false; }); }} />
       </div>

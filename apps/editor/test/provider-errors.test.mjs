@@ -129,6 +129,9 @@ test('every kind reads as a fixed sentence in Japanese and English, whatever tex
       assert.equal(agentFailureText({ errorCode: 'rate_limit' }), dict['agent.error.rate_limit_wait']);
       assert.equal(agentFailureText({ errorCode: 'not_logged_in', provider: 'claude-cli' }), dict['agent.error.not_logged_in'].replace('{cmd}', 'claude'));
       assert.equal(agentFailureText({ errorCode: 'not_installed', provider: 'claude-cli' }), dict['agent.error.not_installed'].replace('{name}', 'Claude Code'));
+      assert.equal(agentFailureText({ errorCode: 'not_installed', provider: 'claude-cli' }, { hasSettings: false }), dict['agent.error.not_installed.cli'].replace('{name}', 'Claude Code'));
+      assert.equal(agentFailureText({ errorCode: 'auth', provider: 'anthropic' }, { hasSettings: false }), dict['agent.error.auth.cli']);
+      assert.equal(agentErrorText({ errorCode: 'not_installed', provider: 'claude-cli' }, 'fallback', { hasSettings: false }), dict['agent.error.not_installed.cli'].replace('{name}', 'Claude Code'));
       // Old answers and old saved results carry no kind: nothing from them is read but Bragi's own code.
       assert.equal(agentFailureText({ error: SAID }), null);
       assert.equal(agentFailureText({ errorCode: SAID }), null);

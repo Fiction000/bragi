@@ -25,13 +25,18 @@ const usable = (o: AgentOption) => o.kind === 'apiKey' || o.detected;
 
 /**
  * The card chosen when the cards arrive: the one chosen now, else the saved one, while each can still be used; else the
- * only CLI found here; else the key card when no CLI is found. Two CLIs found and nothing saved: the writer picks.
+ * only CLI found here; else an already-configured API key card; else NO_AGENT so a brand-new user can start immediately.
+ * Two CLIs found and nothing saved: the writer picks.
  */
 export function initialAgent(options: AgentOption[], saved: string | null | undefined, current: string | null): string | null {
   for (const name of [current, saved]) if (name && (name === NO_AGENT || options.some(o => o.agent === name && usable(o)))) return name;
   const found = options.filter(o => o.kind === 'cli' && o.detected);
   if (found.length === 1) return found[0].agent;
-  return found.length === 0 ? options.find(o => o.kind === 'apiKey')?.agent ?? null : null;
+  if (found.length === 0) {
+    const configuredKey = options.find(o => o.kind === 'apiKey' && o.keyConfigured);
+    return configuredKey ? configuredKey.agent : NO_AGENT;
+  }
+  return null;
 }
 
 export const optionName = (o: AgentOption) => (o.kind === 'apiKey' ? t('agent.key.name', { name: o.label[getLang()] }) : o.label[getLang()]);

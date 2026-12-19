@@ -490,7 +490,7 @@ jobs:
             sha256sum --check tarball.sha256
           )
           node scripts/smoke-pack.mjs "release-assets/${TARBALL_NAME}"
-      - name: Publish tarball to npmjs.org (separated token vs OIDC >= 11.5.1 paths)
+      - name: Publish or stage tarball to npmjs.org (token publish vs OIDC >= 11.15.0 staged publish)
         shell: bash
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -537,14 +537,15 @@ jobs:
               exit 1
             fi
             unset NODE_AUTH_TOKEN NPM_TOKEN
-            npm install -g 'npm@^11.5.1'
+            npm install -g 'npm@^11.15.0'
             hash -r
             npm --version
-            npm publish "./release-assets/${TARBALL_NAME}" \
+            npm stage publish "./release-assets/${TARBALL_NAME}" \
               --registry https://registry.npmjs.org \
               --access public \
               --provenance \
               "${DIST_TAG_ARGS[@]}"
+            echo "Staged ${TARBALL_NAME} for publishing. Complete release via npmjs.com Staged Packages (2FA approval required)." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Skipping npm publish: neither secrets.NPM_TOKEN nor vars.BRAGI_NPM_OIDC_ENABLED=true is configured." >> "$GITHUB_STEP_SUMMARY"
             exit 0

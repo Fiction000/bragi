@@ -6,7 +6,7 @@
 // P1-5: Finish screen no-agent guidance card (desktop settings link / CLI env hint)
 // P1-6: CLI/CMS finish screen accurate save copy (not write-back) and CLI agent error hint
 import { test, expect, type Page } from '@playwright/test';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 // @ts-expect-error plain .mjs module without types
@@ -20,8 +20,6 @@ import ja from '../../src/locales/ja.ts';
 import en from '../../src/locales/en.ts';
 
 const SHOT_DIR = process.env.BRAGI_PRB_SCREENSHOT_DIR || '';
-let portCursor = 0;
-const nextPort = () => 14440 + (portCursor++ % 10);
 
 async function maybeShot(page: Page, name: string, fullPage = false) {
   if (!SHOT_DIR) return;
@@ -47,7 +45,7 @@ test.describe('P1-1: Step 3 agent picker layout, default choice, and EN vignette
       const configFile = path.join(tmp, 'app', 'bragi.config.json');
       await mkdir(path.dirname(configFile), { recursive: true });
       const server = await createEditorServer({
-        port: nextPort(),
+        port: 0,
         desktopToken: null,
         webhookUrl: undefined,
         github: null,
@@ -139,7 +137,7 @@ test.describe('P1-2 & P1-3: Desktop Settings 4-button layout, HTTP MCP snippet, 
       await writeFile(configFile, JSON.stringify({ layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', scope }));
       const storeDir = path.join(tmp, 'state');
       const server = await createEditorServer({
-        port: nextPort(),
+        port: 0,
         desktopToken: null,
         webhookUrl: undefined,
         github: null,
@@ -227,7 +225,7 @@ test.describe('P1-4: Inline comment margin textarea auto-grow', () => {
         '# Sample\n\nFirst paragraph for editing.\n\nSecond paragraph for editing.\n\nThird paragraph.\n',
       );
       const server = await createEditorServer({
-        port: nextPort(),
+        port: 0,
         desktopToken: null,
         webhookUrl: undefined,
         github: null,
@@ -323,7 +321,7 @@ test.describe('P1-5 & P1-6: Finish screen (No-Agent card and CLI/CMS accurate co
       await mkdir(path.dirname(configFile), { recursive: true });
       await writeFile(configFile, JSON.stringify({ layout: 'plain', vault, drafts: '.bragi/runs', ledger: '.bragi/ledger', proposals: '.bragi/proposals', scope }));
       const server = await createEditorServer({
-        port: nextPort(),
+        port: 0,
         desktopToken: null,
         webhookUrl: undefined,
         github: null,
@@ -381,7 +379,7 @@ test.describe('P1-5 & P1-6: Finish screen (No-Agent card and CLI/CMS accurate co
         JSON.stringify({ targets: [{ id: 'v1', title: 'Sample Article', medium: 'Blog', version: 'v1', source: '05_final/draft.md' }] }),
       );
       const server = await createEditorServer({
-        port: nextPort(),
+        port: 0,
         desktopToken: null,
         webhookUrl: undefined,
         github: null,
@@ -415,6 +413,95 @@ test.describe('P1-5 & P1-6: Finish screen (No-Agent card and CLI/CMS accurate co
         await expect(alert).toContainText('BRAGI_CLAUDE_BIN');
         await expect(alert).not.toContainText(lang === 'ja' ? '設定で別の連携先' : 'in Settings');
         await maybeShot(page, `finish-cli-cms-${lang}.png`);
+      } finally {
+        await new Promise(resolve => server.close(resolve));
+        await rm(tmp, { recursive: true, force: true });
+      }
+    });
+
+    test(`${lang}: failed plain write-back does not falsely show completion.written after reload`, async ({ page }) => {
+      const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-prb-wb-reload-')));
+      const vault = path.join(tmp, 'Bragi');
+      await mkdir(vault, { recursive: true });
+      const filePath = path.join(vault, 'draft.md');
+      await writeFile(filePath, '# Draft\n\nOriginal paragraph.\n');
+      const server = await createEditorServer({
+        port: 0,
+        desktopToken: null,
+        webhookUrl: undefined,
+        github: null,
+        taskNotesDir: null,
+        distill: null,
+        draftsRoot: path.join(vault, '.bragi', 'runs'),
+        ledgerDir: path.join(vault, '.bragi', 'ledger'),
+        proposalsDir: path.join(vault, '.bragi', 'proposals'),
+        plainRoot: vault,
+        scope: { kind: 'folder', folders: [''] },
+      });
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      try {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto(`${origin}/?lang=${lang}`);
+        await page.locator('.q-row').first().getByRole('link').first().click();
+        await expect(page.locator('.ProseMirror')).toBeVisible();
+        await page.locator('.ProseMirror p').first().click();
+        await page.keyboard.press('End');
+        await page.keyboard.insertText(' Revised.');
+        await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 5000 });
+
+        // Trigger a real server-side write-back failure (external modification right as /finish arrives).
+        await page.route('**/api/drafts/*/finish', async route => {
+          await writeFile(filePath, '# Draft\n\nModified externally before write-back.\n');
+          await route.continue();
+        });
+        await page.getByRole('button', { name: d['finish.button'] }).click();
+        await page.locator('dialog[open]').getByRole('button', { name: d['finish.ask.confirm'] }).click();
+
+        await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
+        await expect(page.getByTestId('writeback-notice')).toBeVisible();
+        await expect(page.getByText(d['completion.written'])).toHaveCount(0);
+
+        // Reloading the finished draft must NOT falsely claim the original file was updated.
+        await page.reload();
+        await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
+        await expect(page.getByText(d['completion.written'])).toHaveCount(0);
+        await expect(page.getByText(d['completion.saved'])).toBeVisible();
+      } finally {
+        await page.unrouteAll({ behavior: 'ignoreErrors' });
+        await new Promise(resolve => server.close(resolve));
+        await rm(tmp, { recursive: true, force: true });
+      }
+    });
+
+    test(`${lang}: --run-only mode (no ledger) hides the no-agent guidance card on finish`, async ({ page }) => {
+      const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-prb-runonly-')));
+      const run = path.join(tmp, 'run');
+      await cp(path.resolve('test/fixtures/run'), run, { recursive: true });
+      const server = await createEditorServer({
+        run,
+        port: 0,
+        desktopToken: null,
+        webhookUrl: undefined,
+        github: null,
+        taskNotesDir: null,
+        distill: null,
+      });
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      try {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto(`${origin}/?lang=${lang}`);
+        await expect(page.locator('.ProseMirror')).toBeVisible();
+        await page.locator('.ProseMirror p').first().click();
+        await page.keyboard.press('End');
+        await page.keyboard.insertText(' Edited in run-only mode.');
+        await expect(page.locator('.save-state')).toHaveAttribute('data-save-state', 'saved', { timeout: 5000 });
+        await page.getByRole('button', { name: d['finish.button'] }).click();
+        await page.locator('dialog[open]').getByRole('button', { name: d['finish.ask.confirm'] }).click();
+
+        await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
+        await expect(page.getByText(d['completion.written'])).toHaveCount(0);
+        await expect(page.getByText(d['completion.saved'])).toBeVisible();
+        await expect(page.getByTestId('judgments-off')).toHaveCount(0);
       } finally {
         await new Promise(resolve => server.close(resolve));
         await rm(tmp, { recursive: true, force: true });

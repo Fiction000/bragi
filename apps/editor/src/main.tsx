@@ -201,7 +201,7 @@ function Root() {
   }, [editorRoute, dashboard, shellMode, pathname]);
   const showShell = dashboard ?? shellMode?.dashboard ?? false;
   const ledgerOn = dashboard !== undefined ? ledger : Boolean(shellMode?.ledger);
-  const agentSettings = dashboard !== undefined ? mcp : Boolean(shellMode?.mcp);
+  const agentSettings = dashboard !== undefined ? mcp : shellMode?.mcp;
   // Redirect retired legacy hashes (#/published, #/others, #/finished -> #/done; #/agents -> #/; #/connect -> #/settings).
   useEffect(() => {
     if (editorRoute || !dashboard) return;

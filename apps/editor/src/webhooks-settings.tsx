@@ -6,7 +6,7 @@ import { t, type MessageKey } from './i18n';
 import { copyTextToClipboard } from './clipboard';
 
 export const MCP_HTTP_URL = 'http://127.0.0.1:4328/mcp';
-const SNIPPET = JSON.stringify({ mcpServers: { 'writing-local-editor': { type: 'http', url: MCP_HTTP_URL, headers: { Authorization: 'Bearer <BRAGI_MCP_TOKEN>' } } } }, null, 2);
+const SNIPPET = JSON.stringify({ mcpServers: { bragi: { type: 'http', url: MCP_HTTP_URL, headers: { Authorization: 'Bearer <BRAGI_MCP_TOKEN>' } } } }, null, 2);
 const EVENTS = ['review.requested', 'doc.finalized', 'proposal.accepted', 'proposal.rejected', 'copy.submitted', 'copy.review_requested'] as const;
 const MASK = '••••••••';
 
@@ -31,7 +31,7 @@ export function HttpMcpSection() {
     <p className="settings-sub">{t('settings.httpMcp.lead')}</p>
     <dl className="settings-facts">
       <dt>{t('settings.httpMcp.url')}</dt><dd><code>{MCP_HTTP_URL}</code></dd>
-      <dt>{t('settings.httpMcp.start')}</dt><dd><code>wle-mcp --http</code></dd>
+      <dt>{t('settings.httpMcp.start')}</dt><dd><code>bragi-mcp --http</code></dd>
     </dl>
     <p className="settings-sub">{t('settings.httpMcp.token')}</p>
     <div className="settings-mcp-prompt-actions">
@@ -49,7 +49,7 @@ export function WebhooksSection({ Row, canRegister = true, finishWorkspace, onCo
   // Set before the first await: a second click in the same moment (before `busy` renders) sends nothing.
   const sending = useRef(false);
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
-  const [form, setForm] = useState({ name: finishWorkspace ? 'bragi-finish' : 'orca', url: '', signingSecret: '', allowHttpsHost: false, eventTypes: [finishWorkspace ? 'doc.finalized' : 'review.requested'] as string[] });
+  const [form, setForm] = useState({ name: finishWorkspace ? 'bragi-finish' : '', url: '', signingSecret: '', allowHttpsHost: false, eventTypes: [finishWorkspace ? 'doc.finalized' : 'review.requested'] as string[] });
   useEffect(() => {
     let live = true;
     fetch('/api/webhooks').then(async r => { if (!live) return; if (r.status === 404) setAbsent(true); else if (r.ok) { const answer = await r.json(); if (live) setData(answer); } }).catch(() => {});
@@ -118,7 +118,7 @@ export function WebhooksSection({ Row, canRegister = true, finishWorkspace, onCo
     </div>}
     {canRegister && <form className="settings-mcp-prompt settings-webhook-form" onSubmit={e => void save(e)} data-testid="webhook-form" autoComplete="off">
       <p className="settings-mcp-prompt-title">{t(finishWorkspace ? 'hub.newHook' : 'settings.webhooks.form')}</p>
-      <label className="settings-field"><span>{t('settings.webhooks.name')}</span><input name="name" value={form.name} maxLength={64} required onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></label>
+      <label className="settings-field"><span>{t('settings.webhooks.name')}</span><input name="name" value={form.name} placeholder={t('settings.webhooks.namePlaceholder')} maxLength={64} required onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></label>
       <label className="settings-field"><span>{t('settings.webhooks.url')}</span><input name="url" type="password" autoComplete="off" spellCheck={false} value={form.url} placeholder={!finishWorkspace && known ? t('settings.webhooks.urlKeep') : 'http://127.0.0.1:…'} required={Boolean(finishWorkspace) || !known} onChange={e => setForm(f => ({ ...f, url: e.target.value }))} /></label>
       <label className="settings-field"><span>{t('settings.webhooks.secret')}</span><input name="signingSecret" type="password" autoComplete="off" spellCheck={false} value={form.signingSecret} onChange={e => setForm(f => ({ ...f, signingSecret: e.target.value }))} /></label>
       <label className="settings-check"><input type="checkbox" name="allowHttpsHost" checked={form.allowHttpsHost} onChange={e => setForm(f => ({ ...f, allowHttpsHost: e.target.checked }))} /><span>{t('settings.webhooks.allowHost')}</span></label>

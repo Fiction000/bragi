@@ -77,6 +77,9 @@ for (const [lang, d, viewport] of [['ja', ja, { width: 1440, height: 900 }], ['e
     await expect(page.getByTestId('webhooks-none')).toHaveText(d['settings.webhooks.none']);
     await expectNoOverflow(page, '[data-section="webhooks"], [data-testid="http-mcp"]');
 
+    const nameInput = form.locator('input[name="name"]');
+    await expect(nameInput).toHaveValue('');
+    await nameInput.fill('my-hook');
     const url = form.locator('input[name="url"]');
     await expect(url).toHaveAttribute('type', 'password');
     await url.fill(hookUrl);
@@ -88,7 +91,7 @@ for (const [lang, d, viewport] of [['ja', ja, { width: 1440, height: 900 }], ['e
     expect(await page.content()).not.toContain(HOOK_MARK);
     const listed = await (await page.request.get(`${origin}/api/webhooks`)).text();
     expect(listed).not.toContain(HOOK_MARK);
-    expect(JSON.parse(listed).endpoints[0]).toMatchObject({ name: 'orca', has_url: true, enabled: true });
+    expect(JSON.parse(listed).endpoints[0]).toMatchObject({ name: 'my-hook', has_url: true, enabled: true });
     await page.locator('[data-section="webhooks"]').screenshot({ path: path.join(EVIDENCE, `pr4b-webhooks-${lang}-${viewport.width}.png`) });
     await page.getByTestId('http-mcp').screenshot({ path: path.join(EVIDENCE, `pr4b-http-mcp-${lang}-${viewport.width}.png`) });
     await expectNoOverflow(page, '[data-section="webhooks"], [data-testid="http-mcp"]');
@@ -125,6 +128,7 @@ test('webhook save: a double press sends once; a URL typed meanwhile stays, the 
   await page.route('**/api/webhooks', async route => { if (route.request().method() !== 'POST') return route.continue(); posts++; await held; await route.continue(); });
   await page.goto(`${origin}/?lang=ja#/connect`);
   const form = page.getByTestId('webhook-form');
+  await form.locator('input[name="name"]').fill('my-hook');
   await form.locator('input[name="url"]').fill(hookUrl);
   await form.locator('input[name="signingSecret"]').fill('signing-secret-for-e2e-01');
   const save = form.getByRole('button', { name: ja['settings.webhooks.save'] });
@@ -186,10 +190,11 @@ test('PR-5 webhooks UI: copy event checkboxes register in desktop mode; CMS serv
   await expect(copyReview).toBeVisible();
   await copySubmitted.check();
   await copyReview.check();
+  await form.locator('input[name="name"]').fill('my-hook');
   await form.locator('input[name="url"]').fill(hookUrl);
   await form.getByRole('button', { name: ja['settings.webhooks.save'] }).click();
   await expect(page.getByTestId('webhook-said')).toHaveText(ja['settings.webhooks.saved']);
-  const endpointRow = page.getByTestId('webhook-endpoints').locator('li[data-endpoint="orca"]');
+  const endpointRow = page.getByTestId('webhook-endpoints').locator('li[data-endpoint="my-hook"]');
   await expect(endpointRow).toContainText(ja['settings.webhooks.event.copy.submitted']);
   await expect(endpointRow).toContainText(ja['settings.webhooks.event.copy.review_requested']);
 

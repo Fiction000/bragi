@@ -1951,6 +1951,32 @@ a.masthead-brand:focus-visible {
   color: inherit;
 }
 
+.completion .judgment-info {
+  gap: var(--space-2);
+}
+
+.completion .judgment-info-body {
+  color: var(--ink);
+  font: var(--text-sm)/1.65 var(--font-sans);
+}
+
+.completion .judgment-settings-link {
+  color: var(--ink-strong);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--rule);
+}
+
+.completion .judgment-settings-link:hover {
+  text-decoration-color: var(--ink-strong);
+}
+
+.completion .judgment-settings-link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
 .completion .judgment-evidence {
   display: grid;
 }

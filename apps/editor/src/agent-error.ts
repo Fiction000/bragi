@@ -8,15 +8,19 @@ const KINDS = new Set(['not_installed', 'not_logged_in', 'auth', 'rate_limit', '
 const NAMES: Record<string, string> = { 'claude-cli': 'Claude Code', anthropic: 'Anthropic API' };
 const COMMANDS: Record<string, string> = { 'claude-cli': 'claude' };
 
+export type AgentErrorOptions = { hasSettings?: boolean };
+
 /** The writer's sentence for a failure of a known kind, or null when the answer names none. */
-export function agentFailureText(failure: AgentFailure | null | undefined): string | null {
+export function agentFailureText(failure: AgentFailure | null | undefined, options?: AgentErrorOptions): string | null {
   const kind = failure?.errorCode;
   const provider = failure?.provider ?? '';
   if (!kind || !KINDS.has(kind)) return failure?.code === 'agent_unreachable' ? t('agent.unreachable') : null; // answers from before errorCode
   if (kind === 'network' && !NAMES[provider]) return t('agent.unreachable');
   if (kind === 'rate_limit') return typeof failure.retryAfterMs === 'number' ? t('agent.error.rate_limit', { n: Math.max(1, Math.ceil(failure.retryAfterMs / 1000)) }) : t('agent.error.rate_limit_wait');
-  return t(`agent.error.${kind}` as MessageKey, { name: NAMES[provider] ?? t('agent.name.unknown'), cmd: COMMANDS[provider] ?? 'claude' });
+  const hasSettings = options?.hasSettings ?? true;
+  const key = !hasSettings && (kind === 'not_installed' || kind === 'auth') ? `agent.error.${kind}.cli` : `agent.error.${kind}`;
+  return t(key as MessageKey, { name: NAMES[provider] ?? t('agent.name.unknown'), cmd: COMMANDS[provider] ?? 'claude' });
 }
 
 /** What the writer reads when an agent call fails: the kind's sentence, else Bragi's own message, else the fallback. */
-export const agentErrorText = (failure: AgentFailure | null | undefined, fallback: string) => agentFailureText(failure) ?? (failure?.error || fallback);
+export const agentErrorText = (failure: AgentFailure | null | undefined, fallback: string, options?: AgentErrorOptions) => agentFailureText(failure, options) ?? (failure?.error || fallback);

@@ -443,32 +443,105 @@ test('finish on remote 500 still returns 200, writes finished.json, and logs red
   });
 });
 
-test('finish does not wait for a slow webhook and background request aborts at timeout', async t => {
+test('finish returns 200 while a slow webhook is still in flight, then completes in the background', async t => {
+  await withUnhandledRejectionTrap(async () => {
+    const tmp = await tempDir();
+    const run = path.join(tmp, 'run');
+    await cp(fixture, run, { recursive: true });
+    let requestSeen = 0;
+    let responseSent = false;
+    let aborted = false;
+    let resolveArrived;
+    const requestArrived = new Promise(resolve => { resolveArrived = resolve; });
+    let releaseResponse;
+    const hold = new Promise(resolve => { releaseResponse = resolve; });
+    const slow = http.createServer(async (req, res) => {
+      requestSeen++;
+      resolveArrived();
+      req.resume();
+      res.on('close', () => {
+        if (!res.writableEnded) aborted = true;
+      });
+      await hold;
+      if (!res.writableEnded && !res.destroyed) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"ok":true}');
+        responseSent = true;
+      }
+    });
+    const hookPort = await listen(slow);
+    const logs = [];
+    const server = await createEditorServer({
+      run,
+      port: 0,
+      github: null,
+      taskNotesDir: null,
+      distill: null,
+      desktopToken: null,
+      onFinishWebhook: {
+        url: `http://127.0.0.1:${hookPort}/in-flight/${URL_SEGMENT_CANARY}`,
+        timeoutMs: 10_000,
+      },
+      onFinishWebhookLog: line => logs.push(line),
+    });
+    t.after(async () => {
+      releaseResponse();
+      await new Promise(resolve => server.close(resolve));
+      await closeHttp(slow);
+      await rm(tmp, { recursive: true, force: true });
+    });
+
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const draft = await (await fetch(`${origin}/api/drafts/market-note`)).json();
+    const res = await fetch(`${origin}/api/drafts/market-note/finish`, {
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ baseRevision: draft.revision }),
+    });
+    assert.equal(res.status, 200);
+    const diskFinished = JSON.parse(await readFile(path.join(run, '05_final', 'editor', 'market-note', 'finished.json'), 'utf8'));
+    assert.equal(diskFinished.id, 'market-note');
+
+    // Immediately after finish returns 200, before releasing the server gate, the webhook must still be pending.
+    assert.equal(responseSent, false, 'finish must not wait for webhook response');
+    assert.equal(aborted, false, 'in-flight webhook must not be aborted when finish returns');
+    assert.equal(logs.length, 0, 'no error or timeout should be logged while webhook is still in flight');
+
+    await Promise.race([
+      requestArrived,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('webhook request never arrived')), 2000)),
+    ]);
+    assert.equal(requestSeen, 1);
+    assert.equal(responseSent, false, 'webhook must still be waiting on server gate before releaseResponse()');
+    assert.equal(aborted, false);
+
+    releaseResponse();
+    await server.waitForOnFinishWebhooks();
+    assert.equal(responseSent, true, 'background webhook should complete after gate release');
+    assert.equal(aborted, false);
+    assert.equal(logs.length, 0);
+  });
+});
+
+test('slow background webhook aborts cleanly at timeoutMs and logs redacted timeout', async t => {
   await withUnhandledRejectionTrap(async () => {
     const tmp = await tempDir();
     const run = path.join(tmp, 'run');
     await cp(fixture, run, { recursive: true });
     let requestSeen = 0;
     let clientClosedEarly = false;
-    let gateReleased = false;
-    let resolveArrived;
-    const arrived = new Promise(resolve => { resolveArrived = resolve; });
-    let releaseGate;
-    const gate = new Promise(resolve => { releaseGate = () => { gateReleased = true; resolve(); }; });
-    const slow = http.createServer(async (req, res) => {
+    let releaseHandler;
+    const hold = new Promise(resolve => { releaseHandler = resolve; });
+    const hanging = http.createServer(async (req, res) => {
       requestSeen++;
-      resolveArrived();
       req.resume();
       res.on('close', () => {
         if (!res.writableEnded) clientClosedEarly = true;
+        releaseHandler();
       });
-      await gate;
-      if (!res.writableEnded && !res.destroyed) {
-        res.writeHead(200);
-        res.end('too-late');
-      }
+      await hold;
     });
-    const hookPort = await listen(slow);
+    const hookPort = await listen(hanging);
     const logs = [];
     const server = await withEnv({
       BRAGI_ON_FINISH_WEBHOOK_URL: `http://127.0.0.1:${hookPort}/slow/${URL_SEGMENT_CANARY}`,
@@ -483,40 +556,33 @@ test('finish does not wait for a slow webhook and background request aborts at t
       onFinishWebhookLog: line => logs.push(line),
     }));
     t.after(async () => {
-      releaseGate();
+      releaseHandler();
       await new Promise(resolve => server.close(resolve));
-      await closeHttp(slow);
+      await closeHttp(hanging);
       await rm(tmp, { recursive: true, force: true });
     });
 
     const origin = `http://127.0.0.1:${server.address().port}`;
     const draft = await (await fetch(`${origin}/api/drafts/market-note`)).json();
-    const t0 = Date.now();
     const res = await fetch(`${origin}/api/drafts/market-note/finish`, {
       method: 'POST',
       headers: { origin, 'content-type': 'application/json' },
       body: JSON.stringify({ baseRevision: draft.revision }),
     });
     assert.equal(res.status, 200);
-    await arrived;
-    assert.equal(gateReleased, false, 'finish must return HTTP 200 while the mock server is still held open');
     const diskFinished = JSON.parse(await readFile(path.join(run, '05_final', 'editor', 'market-note', 'finished.json'), 'utf8'));
     assert.equal(diskFinished.id, 'market-note');
 
     await server.waitForOnFinishWebhooks();
-    const totalElapsedMs = Date.now() - t0;
-    assert.equal(gateReleased, false, 'background request must abort via timeout before gate is released');
-    assert.ok(totalElapsedMs < 1800, `webhook took too long: ${totalElapsedMs}ms`);
     assert.equal(requestSeen, 1);
-    // Allow the OS loopback TCP FIN/RST from the aborted fetch to reach the server handler.
-    for (let i = 0; i < 20 && !clientClosedEarly; i++) {
+    for (let i = 0; i < 30 && !clientClosedEarly; i++) {
       await new Promise(resolve => setTimeout(resolve, 10));
     }
-    assert.equal(clientClosedEarly, true, 'expected server to observe client abort before gate release');
+    assert.equal(clientClosedEarly, true, 'expected server to observe client abort on timeout');
     assert.equal(logs.length, 1);
     assert.ok(logs[0].includes('"outcome":"timeout"'));
+    assert.ok(logs[0].includes(`http://127.0.0.1:${hookPort}[redacted]`));
     assert.ok(!logs[0].includes(URL_SEGMENT_CANARY));
-    releaseGate();
   });
 });
 

@@ -133,9 +133,28 @@ test('DEF-01: agent=none shows localized setup guidance on Cmd+K, Cmd+Shift+K, a
     const dialog = page.locator('.inline-request');
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('エージェントがまだ設定されていません');
+    await expect(dialog).toContainText('「エージェント・MCP」');
     await expect(dialog).not.toContainText('Agent API is not configured');
     await expect(dialog.locator('a[href="/#/settings"]')).toBeVisible();
+    const fit1440 = await page.evaluate(() => {
+      const box = document.querySelector('.inline-request')!.getBoundingClientRect();
+      return { overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, inside: box.left >= 0 && box.right <= window.innerWidth };
+    });
+    expect(fit1440).toEqual({ overflow: false, inside: true });
     await maybeShot(page, 'def01-noagent-cmdk-1440-ja.png');
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    const fit375 = await page.evaluate(() => {
+      const box = document.querySelector('.inline-request')!.getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        noticeOverflow: (() => { const p = document.querySelector('.inline-request-notice')!; return p.scrollWidth > p.clientWidth; })(),
+        inside: box.left >= 0 && box.right <= window.innerWidth,
+      };
+    });
+    expect(fit375).toEqual({ overflow: false, noticeOverflow: false, inside: true });
+    await maybeShot(page, 'def01-noagent-cmdk-375-ja.png');
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
@@ -143,6 +162,7 @@ test('DEF-01: agent=none shows localized setup guidance on Cmd+K, Cmd+Shift+K, a
     await page.keyboard.press('Meta+Shift+k');
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('エージェントがまだ設定されていません');
+    await expect(dialog).toContainText('「エージェント・MCP」');
     await expect(dialog.locator('a[href="/#/settings"]')).toBeVisible();
     await page.keyboard.press('Escape');
 
@@ -159,7 +179,7 @@ test('DEF-01: agent=none shows localized setup guidance on Cmd+K, Cmd+Shift+K, a
   }
 });
 
-test('DEF-01: CLI mode shows BRAGI_AGENT/BRAGI_CLAUDE_BIN guidance and handles 503 code agent_unconfigured cleanly', async ({ page }) => {
+test('DEF-01: CLI mode shows BRAGI_AGENT=claude guidance and handles 503 code agent_unconfigured cleanly', async ({ page }) => {
   const app = await startPlain({ desktop: false });
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -171,8 +191,8 @@ test('DEF-01: CLI mode shows BRAGI_AGENT/BRAGI_CLAUDE_BIN guidance and handles 5
     await page.keyboard.press('Meta+k');
     const dialog = page.locator('.inline-request');
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('BRAGI_AGENT');
-    await expect(dialog).toContainText('BRAGI_CLAUDE_BIN');
+    await expect(dialog).toContainText('BRAGI_AGENT=claude');
+    await expect(dialog).not.toContainText('BRAGI_CLAUDE_BIN');
     await expect(dialog).not.toContainText('Agent API is not configured');
     await page.keyboard.press('Escape');
 
@@ -197,8 +217,27 @@ test('DEF-01: CLI mode shows BRAGI_AGENT/BRAGI_CLAUDE_BIN guidance and handles 5
     await expect(dialog.locator('input')).toBeVisible();
     await dialog.locator('input').fill('短くして');
     await dialog.locator('input').press('Enter');
-    await expect(dialog.locator('.inline-request-error')).toContainText('BRAGI_AGENT');
+    await expect(dialog.locator('.inline-request-error')).toContainText('BRAGI_AGENT=claude');
+    await expect(dialog).not.toContainText('BRAGI_CLAUDE_BIN');
     await expect(dialog).not.toContainText('Agent API is not configured');
+  } finally {
+    await app.close();
+  }
+});
+
+test('DEF-01: /api/reviews/enabled failure does not falsely show agent-unconfigured in the editor menu', async ({ page }) => {
+  const app = await startPlain({ desktop: true, sample: true });
+  try {
+    await page.route('**/api/reviews/enabled*', route => route.fulfill({ status: 500, json: { error: 'boom' } }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${app.origin}/?lang=ja`);
+    await page.locator('[data-testid="untouched-files"] a.open').first().click();
+    await expect(page.locator('.ProseMirror')).toBeVisible();
+    await page.getByRole('button', { name: '編集メニュー' }).click();
+    const reviewItem = page.getByRole('menuitem', { name: /この節をレビュー/ });
+    await expect(reviewItem).toBeVisible();
+    await expect(reviewItem).toBeEnabled();
+    await expect(reviewItem).not.toContainText('エージェント未設定');
   } finally {
     await app.close();
   }
@@ -383,7 +422,7 @@ test('DEF-10: Finish confirm dialog reports frontmatter-only edits and reverts t
     await page.locator('.finish-primary').click();
     const dialog = page.locator('dialog.finish-confirm[open]');
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('原稿の情報の変更を保存し、この原稿を完了にします。');
+    await expect(dialog).toContainText('「原稿の情報」の変更を保存し、この原稿を完了にします。');
     await expect(dialog).not.toContainText('変更はありません');
     await maybeShot(page, 'def10-frontmatter-finish-1440-ja.png');
 

@@ -451,7 +451,7 @@ Read-only (`readOnlyHint`):
 |---|---|
 | `list_drafts` | every article: slug, title, medium, stage, who it waits on, open decisions, due date, PRs |
 | `get_draft` | everything the scanner knows about one article, including why it is at that stage |
-| `get_context` | the active style rules and examples that apply to an article as Markdown to paste into a brief (`slug` is optional in MCP; omit it or pass a planned slug with optional `medium` to fetch global/medium rules before creating a draft; the CLI `bragi context <draft>` still requires a registered slug) |
+| `get_context` | the active style rules and examples that apply to an article, as Markdown to paste into a brief. `slug` is optional: before a draft exists, omit it or pass a planned slug, and add `medium` to include that medium's rules. The CLI `bragi context <draft>` still requires a registered slug |
 | `get_candidates` | the questions of one article's review reports as candidate decisions |
 | `get_recurrence` | how many articles each active decision recurs in |
 
@@ -462,7 +462,7 @@ Writes (neither writes the ledger or adopts/finishes a draft):
 | `propose_decision` | creates one file in the proposals folder. Never touches the ledger and never reaches `get_context` until a person adopts it |
 | `submit_draft` | submits an inline Markdown draft (and optional copy-review report) into Bragi and returns a clickable editor URL. Refuses by default when uncommitted human edits exist |
 
-Unknown draft ids (except optional `slug` on `get_context`) come back as an error that lists the known ones. `stdout` carries only the protocol.
+An unknown draft slug comes back as an error that lists the known ones. The exception is `get_context`, which returns the global rules (plus the `medium` rules, if you pass one). `stdout` carries only the protocol.
 
 </details>
 

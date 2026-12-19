@@ -70,7 +70,28 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
     if (!response.ok) throw Object.assign(new Error(agentErrorText(data, t('review.connectFailed'), { hasSettings: hasAgentSettings })), { status: response.status, code: data.code, scope: data.scope });
     return data;
   };
-  useEffect(() => { let live = true; setSections([]); setSectionId(''); setSession(null); setStale(false); setAnswers({}); setMessage(''); setError(''); onEnabledChange?.(null); fetch(url('/enabled')).then(response => response.json()).then(data => { if (live) { const on = Boolean(data.enabled); setEnabled(on); onEnabledChange?.(on); } }).catch(() => { if (live) { setEnabled(false); onEnabledChange?.(false); } }); return () => { live = false; }; }, [apiBase, targetId, onEnabledChange]);
+  useEffect(() => {
+    let live = true;
+    setSections([]); setSectionId(''); setSession(null); setStale(false); setAnswers({}); setMessage(''); setError('');
+    onEnabledChange?.(null);
+    fetch(url('/enabled'))
+      .then(async response => {
+        if (!response.ok) return null;
+        const data = await response.json().catch(() => null);
+        return typeof data?.enabled === 'boolean' ? data.enabled : null;
+      })
+      .then(state => {
+        if (!live) return;
+        setEnabled(state === true);
+        onEnabledChange?.(state);
+      })
+      .catch(() => {
+        if (!live) return;
+        setEnabled(false);
+        onEnabledChange?.(null);
+      });
+    return () => { live = false; };
+  }, [apiBase, targetId, onEnabledChange]);
   useEffect(() => {
     if (!enabled) return;
     let live = true;

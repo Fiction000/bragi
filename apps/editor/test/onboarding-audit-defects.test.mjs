@@ -80,20 +80,22 @@ test('DEF-01: agentErrorText localizes code agent_unconfigured in ja and en for 
   setLang('ja');
   try {
     assert.equal(agentErrorText(raw, 'fallback', { hasSettings: true }), ja['agent.unconfigured.settings']);
+    assert.match(agentErrorText(raw, 'fallback', { hasSettings: true }), /エージェント・MCP/);
     assert.doesNotMatch(agentErrorText(raw, 'fallback', { hasSettings: true }), /Agent API is not configured/);
     assert.equal(agentErrorText(raw, 'fallback', { hasSettings: false }), ja['agent.unconfigured.cli']);
-    assert.match(agentErrorText(raw, 'fallback', { hasSettings: false }), /BRAGI_AGENT/);
-    assert.match(agentErrorText(raw, 'fallback', { hasSettings: false }), /BRAGI_CLAUDE_BIN/);
+    assert.match(agentErrorText(raw, 'fallback', { hasSettings: false }), /BRAGI_AGENT=claude/);
+    assert.doesNotMatch(agentErrorText(raw, 'fallback', { hasSettings: false }), /BRAGI_CLAUDE_BIN/);
   } finally {
     setLang('ja');
   }
   setLang('en');
   try {
     assert.equal(agentErrorText(raw, 'fallback', { hasSettings: true }), en['agent.unconfigured.settings']);
+    assert.match(agentErrorText(raw, 'fallback', { hasSettings: true }), /Agent & MCP/);
     assert.doesNotMatch(agentErrorText(raw, 'fallback', { hasSettings: true }), /Agent API is not configured/);
     assert.equal(agentErrorText(raw, 'fallback', { hasSettings: false }), en['agent.unconfigured.cli']);
-    assert.match(agentErrorText(raw, 'fallback', { hasSettings: false }), /BRAGI_AGENT/);
-    assert.match(agentErrorText(raw, 'fallback', { hasSettings: false }), /BRAGI_CLAUDE_BIN/);
+    assert.match(agentErrorText(raw, 'fallback', { hasSettings: false }), /BRAGI_AGENT=claude/);
+    assert.doesNotMatch(agentErrorText(raw, 'fallback', { hasSettings: false }), /BRAGI_CLAUDE_BIN/);
   } finally {
     setLang('ja');
   }
@@ -106,6 +108,9 @@ test('DEF-04 & DEF-05: README matches shipped beta.4 DMG version and MCP get_con
   assert.doesNotMatch(readme, /`slug` is required; unregistered slugs return an error/);
   assert.match(readme, /get_context[\s\S]{0,220}optional/i);
   assert.match(readme, /get_context[\s\S]{0,260}medium/i);
+  assert.match(readme, /An unknown draft slug comes back as an error/);
+  assert.match(readme, /The exception is `get_context`/);
+  assert.match(readme, /article, as Markdown to paste into a brief/);
   assert.match(readme, /bragi context <draft>/);
 });
 

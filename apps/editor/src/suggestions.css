@@ -303,6 +303,7 @@
 .inline-settings-link {
   color: var(--accent-text);
   font-weight: 500;
+  white-space: nowrap;
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;

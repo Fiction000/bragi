@@ -170,16 +170,24 @@ test('config resolution handles disabled state, file defaults, field-by-field en
     headers: { 'X-Custom': 'v1' },
   }));
 
-  // Reserved protocol headers are stripped; CRLF values are rejected.
+  // Reserved protocol headers (including expect and proxy-*) are stripped; CRLF and non-Latin-1 values are rejected.
   assert.deepEqual(sanitizeOnFinishHeaders({
     'X-Safe': 'ok',
     'Content-Type': 'text/plain',
     'User-Agent': 'spoof',
     'X-Bragi-Signature-256': 'sha256=bad',
     'Connection': 'close',
+    'Expect': '100-continue',
+    'Proxy-Authorization': 'Basic abc',
+    'proxy-connection': 'keep-alive',
   }), { 'X-Safe': 'ok' });
   assert.throws(() => sanitizeOnFinishHeaders({ 'X-Bad': 'a\r\nb' }));
+  assert.throws(() => sanitizeOnFinishHeaders({ 'X-NonLatin': 'value-\u3042' }));
   assert.throws(() => sanitizeOnFinishHeaders({ 'Bad Header': 'ok' }));
+  assert.throws(() => resolveOnFinishWebhookConfig({
+    BRAGI_ON_FINISH_WEBHOOK_URL: 'https://hooks.example.com/ok',
+    [ENV_HOOK_AUTH]: 'AuthCanary \u3042',
+  }, null));
 });
 
 test('payload builder produces exact v1 keys and counts without manuscript text', () => {
@@ -366,10 +374,9 @@ test('finish returns 200 and sends signed draft.finished payload with accurate c
     assert.equal(body.draftId, 'market-note');
     assert.equal(body.finishedAt, finishRecord.finishedAt);
     assert.equal(body.changedBlocks, finishRecord.changedBlocks);
-    assert.ok(body.changedBlocks >= 1);
+    assert.equal(body.changedBlocks, 1);
     assert.equal(body.notes, 1);
-    assert.equal(typeof body.unchanged, 'number');
-    assert.ok(body.unchanged >= 0);
+    assert.equal(body.unchanged, 6);
     assert.equal(body.judgmentCount, 1);
     assert.equal(body.editorUrl, `${origin}/`);
     assert.deepEqual(logs, []);
@@ -649,6 +656,64 @@ test('config file webhooks.onFinish works with env secret override and keyed das
     assert.equal(body.judgmentCount, 1);
     assert.equal(body.editorUrl, `https://editor.example.com/r/${encodeURIComponent(runKey)}/`);
   });
+});
+
+test('env URL merges with sibling fields in bragi.config.json when file url is omitted or invalid', async t => {
+  for (const [label, fileUrl] of [['omitted', undefined], ['invalid', `ftp://invalid.example/${URL_SEGMENT_CANARY}`]]) {
+    await withUnhandledRejectionTrap(async () => {
+      const tmp = await tempDir();
+      const run = path.join(tmp, 'run');
+      await cp(fixture, run, { recursive: true });
+      const received = [];
+      const hookServer = http.createServer(async (req, res) => {
+        const rawBody = await readReqBody(req);
+        received.push({ headers: req.headers, rawBody });
+        res.writeHead(204);
+        res.end();
+      });
+      const hookPort = await listen(hookServer);
+      const configFile = path.join(tmp, 'bragi.config.json');
+      await writeFile(configFile, JSON.stringify({
+        webhooks: {
+          onFinish: hookObj(fileUrl, HMAC_CANARY, OVERRIDE_FILE_AUTH, {
+            timeoutMs: 2000,
+            headers: { 'X-Merge-Case': label },
+          }),
+        },
+      }));
+      const server = await withEnv({
+        BRAGI_CONFIG: configFile,
+        BRAGI_ON_FINISH_WEBHOOK_URL: `http://127.0.0.1:${hookPort}/env-target`,
+      }, () => createEditorServer({
+        run,
+        port: 0,
+        github: null,
+        taskNotesDir: null,
+        distill: null,
+        desktopToken: null,
+      }));
+      t.after(async () => {
+        await new Promise(resolve => server.close(resolve));
+        await closeHttp(hookServer);
+        await rm(tmp, { recursive: true, force: true });
+      });
+
+      const origin = `http://127.0.0.1:${server.address().port}`;
+      const draft = await (await fetch(`${origin}/api/drafts/market-note`)).json();
+      const res = await fetch(`${origin}/api/drafts/market-note/finish`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ baseRevision: draft.revision }),
+      });
+      assert.equal(res.status, 200, label);
+      await server.waitForOnFinishWebhooks();
+      assert.equal(received.length, 1, label);
+      const [{ headers, rawBody }] = received;
+      assert.equal(headers['x-merge-case'], label, label);
+      assert.equal(headers['authorization'], OVERRIDE_FILE_AUTH, label);
+      assert.equal(headers['x-bragi-signature-256'], signOnFinishPayload(HMAC_CANARY, rawBody), label);
+    });
+  }
 });
 
 test('unconfigured onFinish webhook makes zero outbound HTTP calls and invalid env URL fails startup', async t => {

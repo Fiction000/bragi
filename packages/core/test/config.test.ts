@@ -356,4 +356,74 @@ test('settings: webhooks.onFinish parses valid config and emits redacted warning
     assert.doesNotMatch(s.warnings.join('\n'), /canary/);
     assert.equal(s.warnings.length, 4);
   });
+
+  // Missing url (env-only URL override): no warning, all valid sibling fields preserved.
+  await withFile({
+    webhooks: {
+      onFinish: {
+        secret: sampleKey,
+        authorization: sampleAuth,
+        timeoutMs: 1800,
+        headers: { 'X-Custom': 'env-override' },
+      },
+    },
+  }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual(s.warnings, []);
+    assert.deepEqual(s.webhooks.onFinish, {
+      secret: sampleKey,
+      authorization: sampleAuth,
+      timeoutMs: 1800,
+      headers: { 'X-Custom': 'env-override' },
+    });
+  });
+
+  // Invalid file url: emits redacted warning and omits url, while keeping valid sibling fields.
+  await withFile({
+    webhooks: {
+      onFinish: {
+        url: 'ftp://example.com/canary-invalid',
+        secret: sampleKey,
+        authorization: sampleAuth,
+        headers: { 'X-Keep': 'yes' },
+      },
+    },
+  }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.equal(s.warnings.length, 1);
+    assert.doesNotMatch(s.warnings[0], /canary/);
+    assert.deepEqual(s.webhooks.onFinish, {
+      secret: sampleKey,
+      authorization: sampleAuth,
+      headers: { 'X-Keep': 'yes' },
+    });
+  });
+
+  // Empty webhooks.onFinish (no valid fields at all) resolves to null.
+  await withFile({ webhooks: { onFinish: {} } }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual(s.warnings, []);
+    assert.equal(s.webhooks.onFinish, null);
+  });
+
+  // Non-Latin-1 characters (> U+00FF) in authorization or headers emit redacted warnings and are ignored.
+  const nonLatinAuth = 'AuthSample \u3042';
+  const nonLatinHdr = 'val-\u65e5\u672c\u8a9e';
+  await withFile({
+    webhooks: {
+      onFinish: {
+        url: 'https://hooks.example.com/ok',
+        authorization: nonLatinAuth,
+        headers: { 'X-Good': 'ascii-ok', 'X-NonLatin': nonLatinHdr },
+      },
+    },
+  }, (file) => {
+    const s = loadSettings({ BRAGI_CONFIG: file });
+    assert.deepEqual(s.webhooks.onFinish, {
+      url: 'https://hooks.example.com/ok',
+      headers: { 'X-Good': 'ascii-ok' },
+    });
+    assert.equal(s.warnings.length, 2);
+    assert.doesNotMatch(s.warnings.join('\n'), /\u3042|\u65e5\u672c\u8a9e/);
+  });
 });

@@ -35,13 +35,18 @@ Configure the `onFinish` webhook via environment variables, `bragi.config.json`,
 }
 ```
 
-- `url` (string, required): target `http:` or `https:` URL.
+- `url` (string, optional when `BRAGI_ON_FINISH_WEBHOOK_URL` is set in the environment): target `http:` or `https:` URL.
 - `secret` (string, optional): HMAC-SHA256 signing secret.
-- `authorization` (string, optional): explicit `Authorization` header value (takes precedence over any case-variant `authorization` entry in `headers`).
+- `authorization` (string, optional): explicit `Authorization` header value (Latin-1 only; takes precedence over any case-variant `authorization` entry in `headers`).
 - `timeoutMs` (number, optional): clamped to `500..30000`, defaulting to `5000`.
-- `headers` (object, optional): extra string headers. Reserved protocol headers (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Content-Type`, `User-Agent`, `X-Bragi-Event`, `X-Bragi-Signature-256`) are ignored.
+- `headers` (object, optional): extra Latin-1 string headers. Reserved protocol headers (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Expect`, `Proxy-*`, `Content-Type`, `User-Agent`, `X-Bragi-Event`, `X-Bragi-Signature-256`) are ignored.
 
-Invalid entries inside `bragi.config.json` emit redacted warnings (naming only the setting key, never its value) and leave the webhook disabled so desktop startup does not reset the config file. Changes to `webhooks.onFinish` in `bragi.config.json` take effect after restarting Bragi. An invalid `BRAGI_ON_FINISH_WEBHOOK_URL` environment variable — or control characters in `BRAGI_ON_FINISH_WEBHOOK_SECRET` / `BRAGI_ON_FINISH_WEBHOOK_AUTHORIZATION` — fails server startup without echoing the value.
+Inside `bragi.config.json`, fields are validated independently so desktop startup never resets the config file:
+
+- An invalid `url` emits a redacted warning (naming only the setting key, never its value) and is ignored; the webhook stays disabled unless `BRAGI_ON_FINISH_WEBHOOK_URL` is set in the environment, in which case valid sibling fields still apply.
+- Invalid optional fields (`secret`, `authorization`, `timeoutMs`, or individual `headers` entries, including control characters or non-Latin-1 header values) emit redacted warnings and are ignored.
+- Changes to `webhooks.onFinish` in `bragi.config.json` take effect after restarting Bragi.
+- An invalid `BRAGI_ON_FINISH_WEBHOOK_URL` environment variable — or control characters in `BRAGI_ON_FINISH_WEBHOOK_SECRET` / `BRAGI_ON_FINISH_WEBHOOK_AUTHORIZATION`, or non-Latin-1 characters in `BRAGI_ON_FINISH_WEBHOOK_AUTHORIZATION` — fails server startup without echoing the value.
 
 ## Request Format
 

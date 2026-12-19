@@ -134,7 +134,7 @@ const fileSchema = z
   .partial();
 
 export type OnFinishWebhookFileConfig = {
-  url: string;
+  url?: string;
   secret?: string;
   authorization?: string;
   timeoutMs?: number;
@@ -146,6 +146,7 @@ export type WebhooksSettings = {
 };
 
 const ON_FINISH_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const ON_FINISH_NON_LATIN1_RE = /[^\u0000-\u00ff]/;
 const ON_FINISH_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 function parseWebhooksSettings(raw: unknown): { webhooks: WebhooksSettings; warnings: string[] } {
@@ -167,30 +168,31 @@ function parseWebhooksSettings(raw: unknown): { webhooks: WebhooksSettings; warn
     return { webhooks: { onFinish: null }, warnings };
   }
   const entry = onFinishRaw as Record<string, unknown>;
-  if (typeof entry.url !== 'string' || !entry.url.trim() || ON_FINISH_CONTROL_CHAR_RE.test(entry.url)) {
-    warnings.push('setting "webhooks.onFinish.url" is missing or invalid and is ignored');
-    return { webhooks: { onFinish: null }, warnings };
+  const onFinish: OnFinishWebhookFileConfig = {};
+
+  if (entry.url !== undefined && entry.url !== null) {
+    if (typeof entry.url !== 'string' || !entry.url.trim() || ON_FINISH_CONTROL_CHAR_RE.test(entry.url)) {
+      warnings.push('setting "webhooks.onFinish.url" is invalid and is ignored');
+    } else {
+      let parsedUrl: URL | null = null;
+      try {
+        parsedUrl = new URL(entry.url.trim());
+      } catch {
+        warnings.push('setting "webhooks.onFinish.url" is invalid and is ignored');
+      }
+      if (parsedUrl) {
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+          warnings.push('setting "webhooks.onFinish.url" must use http: or https: and is ignored');
+        } else if (parsedUrl.username !== '' || parsedUrl.password !== '') {
+          warnings.push('setting "webhooks.onFinish.url" must not contain credentials and is ignored');
+        } else if (parsedUrl.hash !== '' || entry.url.includes('#')) {
+          warnings.push('setting "webhooks.onFinish.url" must not contain a fragment and is ignored');
+        } else {
+          onFinish.url = parsedUrl.href;
+        }
+      }
+    }
   }
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(entry.url.trim());
-  } catch {
-    warnings.push('setting "webhooks.onFinish.url" is invalid and is ignored');
-    return { webhooks: { onFinish: null }, warnings };
-  }
-  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-    warnings.push('setting "webhooks.onFinish.url" must use http: or https: and is ignored');
-    return { webhooks: { onFinish: null }, warnings };
-  }
-  if (parsedUrl.username !== '' || parsedUrl.password !== '') {
-    warnings.push('setting "webhooks.onFinish.url" must not contain credentials and is ignored');
-    return { webhooks: { onFinish: null }, warnings };
-  }
-  if (parsedUrl.hash !== '' || entry.url.includes('#')) {
-    warnings.push('setting "webhooks.onFinish.url" must not contain a fragment and is ignored');
-    return { webhooks: { onFinish: null }, warnings };
-  }
-  const onFinish: OnFinishWebhookFileConfig = { url: parsedUrl.href };
   if (entry.secret !== undefined) {
     if (typeof entry.secret === 'string' && !ON_FINISH_CONTROL_CHAR_RE.test(entry.secret)) {
       if (entry.secret.length > 0) onFinish.secret = entry.secret;
@@ -199,7 +201,7 @@ function parseWebhooksSettings(raw: unknown): { webhooks: WebhooksSettings; warn
     }
   }
   if (entry.authorization !== undefined) {
-    if (typeof entry.authorization === 'string' && !ON_FINISH_CONTROL_CHAR_RE.test(entry.authorization)) {
+    if (typeof entry.authorization === 'string' && !ON_FINISH_CONTROL_CHAR_RE.test(entry.authorization) && !ON_FINISH_NON_LATIN1_RE.test(entry.authorization)) {
       if (entry.authorization.length > 0) onFinish.authorization = entry.authorization;
     } else {
       warnings.push('setting "webhooks.onFinish.authorization" is invalid and is ignored');
@@ -216,7 +218,7 @@ function parseWebhooksSettings(raw: unknown): { webhooks: WebhooksSettings; warn
     if (entry.headers && typeof entry.headers === 'object' && !Array.isArray(entry.headers)) {
       const headers: Record<string, string> = {};
       for (const [k, v] of Object.entries(entry.headers as Record<string, unknown>)) {
-        if (ON_FINISH_HEADER_NAME_RE.test(k) && typeof v === 'string' && !ON_FINISH_CONTROL_CHAR_RE.test(v)) {
+        if (ON_FINISH_HEADER_NAME_RE.test(k) && typeof v === 'string' && !ON_FINISH_CONTROL_CHAR_RE.test(v) && !ON_FINISH_NON_LATIN1_RE.test(v)) {
           headers[k] = v;
         } else {
           warnings.push('an invalid entry in "webhooks.onFinish.headers" is ignored');
@@ -227,7 +229,7 @@ function parseWebhooksSettings(raw: unknown): { webhooks: WebhooksSettings; warn
       warnings.push('setting "webhooks.onFinish.headers" must be an object and is ignored');
     }
   }
-  return { webhooks: { onFinish }, warnings };
+  return { webhooks: { onFinish: Object.keys(onFinish).length > 0 ? onFinish : null }, warnings };
 }
 
 export class ConfigError extends Error {}

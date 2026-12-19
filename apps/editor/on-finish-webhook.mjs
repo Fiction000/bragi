@@ -15,6 +15,7 @@ export const MIN_ON_FINISH_TIMEOUT_MS = 500;
 export const MAX_ON_FINISH_TIMEOUT_MS = 30_000;
 
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const NON_LATIN1_RE = /[^\u0000-\u00ff]/;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const SAFE_CODE_RE = /^[A-Za-z0-9_.-]{1,48}$/;
 
@@ -28,6 +29,7 @@ const RESERVED_HEADERS = new Set([
   'te',
   'trailer',
   'upgrade',
+  'expect',
   'content-type',
   'user-agent',
   'x-bragi-event',
@@ -93,8 +95,8 @@ export function sanitizeOnFinishHeaders(rawHeaders) {
       throw new Error('onFinish webhook header name is invalid');
     }
     const lower = name.toLowerCase();
-    if (RESERVED_HEADERS.has(lower)) continue;
-    if (typeof value !== 'string' || CONTROL_CHAR_RE.test(value)) {
+    if (RESERVED_HEADERS.has(lower) || lower.startsWith('proxy-')) continue;
+    if (typeof value !== 'string' || CONTROL_CHAR_RE.test(value) || NON_LATIN1_RE.test(value)) {
       throw new Error(`onFinish webhook header "${name}" value is invalid`);
     }
     out[name] = value;
@@ -102,10 +104,12 @@ export function sanitizeOnFinishHeaders(rawHeaders) {
   return out;
 }
 
-function cleanOptionalSecret(value, label) {
+function cleanOptionalSecret(value, label, { latin1 = false } = {}) {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string') throw new Error(`onFinish webhook ${label} must be a string`);
-  if (CONTROL_CHAR_RE.test(value)) throw new Error(`onFinish webhook ${label} contains invalid characters`);
+  if (CONTROL_CHAR_RE.test(value) || (latin1 && NON_LATIN1_RE.test(value))) {
+    throw new Error(`onFinish webhook ${label} contains invalid characters`);
+  }
   return value.length > 0 ? value : null;
 }
 
@@ -131,8 +135,8 @@ export function resolveOnFinishWebhookConfig(env = process.env, fileConfig = nul
 
   const envAuth = env?.BRAGI_ON_FINISH_WEBHOOK_AUTHORIZATION;
   const authorization = (typeof envAuth === 'string' && envAuth !== '')
-    ? cleanOptionalSecret(envAuth, 'authorization')
-    : cleanOptionalSecret(fileConfig?.authorization, 'authorization');
+    ? cleanOptionalSecret(envAuth, 'authorization', { latin1: true })
+    : cleanOptionalSecret(fileConfig?.authorization, 'authorization', { latin1: true });
 
   const envTimeout = env?.BRAGI_ON_FINISH_WEBHOOK_TIMEOUT_MS;
   const timeoutMs = (typeof envTimeout === 'string' && envTimeout.trim() !== '')

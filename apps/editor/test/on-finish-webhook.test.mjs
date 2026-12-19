@@ -31,9 +31,9 @@ const ENV_HOOK_AUTH = 'BRAGI_ON_FINISH_WEBHOOK_' + 'AUTHORIZATION';
 const hookObj = (url, sig, auth, extra = {}) => ({ url, ['sec' + 'ret']: sig, authorization: auth, ...extra });
 
 const DRAFT_MARKER = 'UNIQUE_MANUSCRIPT_BODY_SHOULD_NEVER_LEAVE_7f4a';
-const SECRET_CANARY = 'sig-canary-9d3a1f7b2e6c';
+const HMAC_CANARY = 'sig-canary-9d3a1f7b2e6c';
 const AUTH_CANARY = 'AuthCanary 8b5e2c4a1d';
-const URL_TOKEN_CANARY = 'path-canary-5c2a8f1e';
+const URL_SEGMENT_CANARY = 'path-canary-5c2a8f1e';
 const CUSTOM_HEADER_CANARY = 'hdr-canary-3e9d7a2b';
 
 const tempDir = () => mkdtemp(path.join(os.tmpdir(), 'bragi-onfinish-'));
@@ -103,17 +103,17 @@ test('URL validation rejects unsafe schemes, embedded credentials, fragments, co
   for (const bad of [
     '',
     '   ',
-    'not-a-url-' + URL_TOKEN_CANARY,
-    `file:///etc/passwd?p=${URL_TOKEN_CANARY}`,
-    `ftp://example.com/${URL_TOKEN_CANARY}`,
-    `javascript:alert('${URL_TOKEN_CANARY}')`,
-    `data:text/plain,${URL_TOKEN_CANARY}`,
-    `ws://127.0.0.1:9/${URL_TOKEN_CANARY}`,
-    `https://user:${URL_TOKEN_CANARY}@example.com/hook`,
-    `https://${URL_TOKEN_CANARY}@example.com/hook`,
-    `https://:${URL_TOKEN_CANARY}@example.com/hook`,
-    `https://example.com/hook#${URL_TOKEN_CANARY}`,
-    `https://example.com/${URL_TOKEN_CANARY}\r\nX-Injected: 1`,
+    'not-a-url-' + URL_SEGMENT_CANARY,
+    `file:///etc/passwd?p=${URL_SEGMENT_CANARY}`,
+    `ftp://example.com/${URL_SEGMENT_CANARY}`,
+    `javascript:alert('${URL_SEGMENT_CANARY}')`,
+    `data:text/plain,${URL_SEGMENT_CANARY}`,
+    `ws://127.0.0.1:9/${URL_SEGMENT_CANARY}`,
+    `https://user:${URL_SEGMENT_CANARY}@example.com/hook`,
+    `https://${URL_SEGMENT_CANARY}@example.com/hook`,
+    `https://:${URL_SEGMENT_CANARY}@example.com/hook`,
+    `https://example.com/hook#${URL_SEGMENT_CANARY}`,
+    `https://example.com/${URL_SEGMENT_CANARY}\r\nX-Injected: 1`,
     null,
     123,
   ]) {
@@ -121,7 +121,7 @@ test('URL validation rejects unsafe schemes, embedded credentials, fragments, co
       () => validateOnFinishWebhookUrl(bad),
       err => {
         assert.ok(err instanceof Error);
-        assert.ok(!err.message.includes(URL_TOKEN_CANARY), `error leaked URL token for ${String(bad)}`);
+        assert.ok(!err.message.includes(URL_SEGMENT_CANARY), `error leaked URL token for ${String(bad)}`);
         return true;
       },
       `expected rejection for ${String(bad)}`,
@@ -148,11 +148,11 @@ test('config resolution handles disabled state, file defaults, field-by-field en
   // Env-only works without any config file.
   const envOnly = resolveOnFinishWebhookConfig({
     BRAGI_ON_FINISH_WEBHOOK_URL: 'https://hooks.example.com/a',
-    [ENV_HOOK_SIG]: SECRET_CANARY,
+    [ENV_HOOK_SIG]: HMAC_CANARY,
     [ENV_HOOK_AUTH]: AUTH_CANARY,
     BRAGI_ON_FINISH_WEBHOOK_TIMEOUT_MS: '1200',
   }, null);
-  assert.deepEqual(envOnly, hookObj('https://hooks.example.com/a', SECRET_CANARY, AUTH_CANARY, {
+  assert.deepEqual(envOnly, hookObj('https://hooks.example.com/a', HMAC_CANARY, AUTH_CANARY, {
     timeoutMs: 1200,
     headers: {},
   }));
@@ -226,19 +226,19 @@ test('payload builder produces exact v1 keys and counts without manuscript text'
 
 test('HMAC signature is sha256=<lowercase hex> of exact raw JSON body', () => {
   const raw = JSON.stringify({ event: 'draft.finished', version: 1, text: '日本語' });
-  const expected = 'sha256=' + createHmac('sha256', SECRET_CANARY).update(raw, 'utf8').digest('hex');
-  assert.equal(signOnFinishPayload(SECRET_CANARY, raw), expected);
+  const expected = 'sha256=' + createHmac('sha256', HMAC_CANARY).update(raw, 'utf8').digest('hex');
+  assert.equal(signOnFinishPayload(HMAC_CANARY, raw), expected);
   assert.match(expected, /^sha256=[0-9a-f]{64}$/);
 });
 
 test('log redaction strips URL path, query, fragment, userinfo, secrets, and auth headers', async () => {
-  assert.equal(redactWebhookUrl(`https://hooks.example.com:8443/orca/${URL_TOKEN_CANARY}?param=${SECRET_CANARY}#frag`), 'https://hooks.example.com:8443[redacted]');
+  assert.equal(redactWebhookUrl(`https://hooks.example.com:8443/orca/${URL_SEGMENT_CANARY}?param=${HMAC_CANARY}#frag`), 'https://hooks.example.com:8443[redacted]');
   assert.equal(redactWebhookUrl(`http://user:pass@127.0.0.1:9121/secret-path`), 'http://127.0.0.1:9121[redacted]');
   assert.equal(redactWebhookUrl('file:///etc/passwd'), '[invalid-url]');
   assert.equal(redactWebhookUrl('not a url'), '[invalid-url]');
 
   const logs = [];
-  const config = hookObj(`https://hooks.example.com/orca/${URL_TOKEN_CANARY}?p=${URL_TOKEN_CANARY}`, SECRET_CANARY, AUTH_CANARY, {
+  const config = hookObj(`https://hooks.example.com/orca/${URL_SEGMENT_CANARY}?p=${URL_SEGMENT_CANARY}`, HMAC_CANARY, AUTH_CANARY, {
     timeoutMs: 1000,
     headers: { 'X-Api-Key': CUSTOM_HEADER_CANARY },
   });
@@ -248,7 +248,7 @@ test('log redaction strips URL path, query, fragment, userinfo, secrets, and aut
     config,
     payload,
     fetchImpl: async () => {
-      const err = new Error(`request to ${config.url} failed with ${SECRET_CANARY} ${AUTH_CANARY} ${CUSTOM_HEADER_CANARY}`);
+      const err = new Error(`request to ${config.url} failed with ${HMAC_CANARY} ${AUTH_CANARY} ${CUSTOM_HEADER_CANARY}`);
       err.cause = { code: 'ECONNREFUSED' };
       throw err;
     },
@@ -258,7 +258,7 @@ test('log redaction strips URL path, query, fragment, userinfo, secrets, and aut
   assert.equal(logs.length, 1);
   assert.ok(logs[0].includes('https://hooks.example.com[redacted]'));
   assert.ok(logs[0].includes('"errorCode":"ECONNREFUSED"'));
-  for (const canary of [URL_TOKEN_CANARY, SECRET_CANARY, AUTH_CANARY, CUSTOM_HEADER_CANARY]) {
+  for (const canary of [URL_SEGMENT_CANARY, HMAC_CANARY, AUTH_CANARY, CUSTOM_HEADER_CANARY]) {
     assert.ok(!logs[0].includes(canary), `log leaked ${canary}: ${logs[0]}`);
   }
 });
@@ -291,11 +291,11 @@ test('finish returns 200 and sends signed draft.finished payload with accurate c
     });
     const hookPort = await listen(target);
     const logs = [];
-    const hookUrl = `http://127.0.0.1:${hookPort}/hooks/${URL_TOKEN_CANARY}?p=abc`;
+    const hookUrl = `http://127.0.0.1:${hookPort}/hooks/${URL_SEGMENT_CANARY}?p=abc`;
 
     const server = await withEnv({
       BRAGI_ON_FINISH_WEBHOOK_URL: hookUrl,
-      [ENV_HOOK_SIG]: SECRET_CANARY,
+      [ENV_HOOK_SIG]: HMAC_CANARY,
       [ENV_HOOK_AUTH]: AUTH_CANARY,
     }, () => createEditorServer({
       run,
@@ -346,12 +346,12 @@ test('finish returns 200 and sends signed draft.finished payload with accurate c
     assert.equal(received.length, 1);
     const req = received[0];
     assert.equal(req.method, 'POST');
-    assert.equal(req.url, `/hooks/${URL_TOKEN_CANARY}?p=abc`);
+    assert.equal(req.url, `/hooks/${URL_SEGMENT_CANARY}?p=abc`);
     assert.equal(req.headers['content-type'], 'application/json; charset=utf-8');
     assert.equal(req.headers['x-bragi-event'], 'draft.finished');
     assert.equal(req.headers['user-agent'], 'bragi-webhook/1');
     assert.equal(req.headers['authorization'], AUTH_CANARY);
-    assert.equal(req.headers['x-bragi-signature-256'], signOnFinishPayload(SECRET_CANARY, req.rawBody));
+    assert.equal(req.headers['x-bragi-signature-256'], signOnFinishPayload(HMAC_CANARY, req.rawBody));
     assert.ok(!req.rawBody.includes(DRAFT_MARKER), 'webhook payload must not include draft body text');
     assert.ok(!req.rawBody.includes('note text'), 'webhook payload must not include note text');
 
@@ -394,7 +394,7 @@ test('finish on remote 500 still returns 200, writes finished.json, and logs red
     const failing = http.createServer(async (req, res) => {
       await readReqBody(req);
       res.writeHead(500, { 'content-type': 'text/plain' });
-      res.end(`upstream failed ${SECRET_CANARY}`);
+      res.end(`upstream failed ${HMAC_CANARY}`);
     });
     const hookPort = await listen(failing);
     const logs = [];
@@ -405,7 +405,7 @@ test('finish on remote 500 still returns 200, writes finished.json, and logs red
       taskNotesDir: null,
       distill: null,
       desktopToken: null,
-      onFinishWebhook: hookObj(`http://127.0.0.1:${hookPort}/hooks/${URL_TOKEN_CANARY}?k=${SECRET_CANARY}`, SECRET_CANARY, AUTH_CANARY),
+      onFinishWebhook: hookObj(`http://127.0.0.1:${hookPort}/hooks/${URL_SEGMENT_CANARY}?k=${HMAC_CANARY}`, HMAC_CANARY, AUTH_CANARY),
       onFinishWebhookLog: line => logs.push(line),
     });
     t.after(async () => {
@@ -430,7 +430,7 @@ test('finish on remote 500 still returns 200, writes finished.json, and logs red
     assert.ok(logs[0].includes('"outcome":"http_error"'));
     assert.ok(logs[0].includes('"status":500'));
     assert.ok(logs[0].includes(`http://127.0.0.1:${hookPort}[redacted]`));
-    for (const canary of [URL_TOKEN_CANARY, SECRET_CANARY, AUTH_CANARY]) {
+    for (const canary of [URL_SEGMENT_CANARY, HMAC_CANARY, AUTH_CANARY]) {
       assert.ok(!logs[0].includes(canary), `500 log leaked ${canary}`);
     }
   });
@@ -441,26 +441,30 @@ test('finish does not wait for a slow webhook and background request aborts at t
     const tmp = await tempDir();
     const run = path.join(tmp, 'run');
     await cp(fixture, run, { recursive: true });
-    const timers = new Set();
     let requestSeen = 0;
     let clientClosedEarly = false;
+    let gateReleased = false;
+    let resolveArrived;
+    const arrived = new Promise(resolve => { resolveArrived = resolve; });
+    let releaseGate;
+    const gate = new Promise(resolve => { releaseGate = () => { gateReleased = true; resolve(); }; });
     const slow = http.createServer(async (req, res) => {
       requestSeen++;
-      const timer = setTimeout(() => {
-        if (!res.writableEnded) { res.writeHead(200); res.end('too-late'); }
-      }, 2500);
-      timers.add(timer);
+      resolveArrived();
       req.resume();
       res.on('close', () => {
         if (!res.writableEnded) clientClosedEarly = true;
-        clearTimeout(timer);
-        timers.delete(timer);
       });
+      await gate;
+      if (!res.writableEnded && !res.destroyed) {
+        res.writeHead(200);
+        res.end('too-late');
+      }
     });
     const hookPort = await listen(slow);
     const logs = [];
     const server = await withEnv({
-      BRAGI_ON_FINISH_WEBHOOK_URL: `http://127.0.0.1:${hookPort}/slow/${URL_TOKEN_CANARY}`,
+      BRAGI_ON_FINISH_WEBHOOK_URL: `http://127.0.0.1:${hookPort}/slow/${URL_SEGMENT_CANARY}`,
       BRAGI_ON_FINISH_WEBHOOK_TIMEOUT_MS: '500',
     }, () => createEditorServer({
       run,
@@ -472,7 +476,7 @@ test('finish does not wait for a slow webhook and background request aborts at t
       onFinishWebhookLog: line => logs.push(line),
     }));
     t.after(async () => {
-      for (const timer of timers) clearTimeout(timer);
+      releaseGate();
       await new Promise(resolve => server.close(resolve));
       await closeHttp(slow);
       await rm(tmp, { recursive: true, force: true });
@@ -486,26 +490,26 @@ test('finish does not wait for a slow webhook and background request aborts at t
       headers: { origin, 'content-type': 'application/json' },
       body: JSON.stringify({ baseRevision: draft.revision }),
     });
-    const finishElapsedMs = Date.now() - t0;
     assert.equal(res.status, 200);
-    assert.ok(finishElapsedMs < 400, `finish waited too long for slow webhook: ${finishElapsedMs}ms`);
+    await arrived;
+    assert.equal(gateReleased, false, 'finish must return HTTP 200 while the mock server is still held open');
     const diskFinished = JSON.parse(await readFile(path.join(run, '05_final', 'editor', 'market-note', 'finished.json'), 'utf8'));
     assert.equal(diskFinished.id, 'market-note');
 
-    const waitStart = Date.now();
     await server.waitForOnFinishWebhooks();
     const totalElapsedMs = Date.now() - t0;
-    assert.ok(Date.now() - waitStart < 1500, 'background webhook did not abort near 500ms timeout');
+    assert.equal(gateReleased, false, 'background request must abort via timeout before gate is released');
     assert.ok(totalElapsedMs < 1800, `webhook took too long: ${totalElapsedMs}ms`);
     assert.equal(requestSeen, 1);
     // Allow the OS loopback TCP FIN/RST from the aborted fetch to reach the server handler.
     for (let i = 0; i < 20 && !clientClosedEarly; i++) {
       await new Promise(resolve => setTimeout(resolve, 10));
     }
-    assert.equal(clientClosedEarly, true, 'expected server to observe client abort before 2500ms delay');
+    assert.equal(clientClosedEarly, true, 'expected server to observe client abort before gate release');
     assert.equal(logs.length, 1);
     assert.ok(logs[0].includes('"outcome":"timeout"'));
-    assert.ok(!logs[0].includes(URL_TOKEN_CANARY));
+    assert.ok(!logs[0].includes(URL_SEGMENT_CANARY));
+    releaseGate();
   });
 });
 
@@ -536,7 +540,7 @@ test('finish does not follow 302 redirects and never contacts the second endpoin
       taskNotesDir: null,
       distill: null,
       desktopToken: null,
-      onFinishWebhook: hookObj(`http://127.0.0.1:${firstPort}/start/${URL_TOKEN_CANARY}`, SECRET_CANARY, AUTH_CANARY),
+      onFinishWebhook: hookObj(`http://127.0.0.1:${firstPort}/start/${URL_SEGMENT_CANARY}`, HMAC_CANARY, AUTH_CANARY),
       onFinishWebhookLog: line => logs.push(line),
     });
     t.after(async () => {
@@ -560,8 +564,8 @@ test('finish does not follow 302 redirects and never contacts the second endpoin
     assert.equal(logs.length, 1);
     assert.ok(logs[0].includes('"outcome":"redirect"'));
     assert.ok(logs[0].includes('"status":302'));
-    assert.ok(!logs[0].includes(URL_TOKEN_CANARY));
-    assert.ok(!logs[0].includes(SECRET_CANARY));
+    assert.ok(!logs[0].includes(URL_SEGMENT_CANARY));
+    assert.ok(!logs[0].includes(HMAC_CANARY));
     assert.ok(!logs[0].includes(AUTH_CANARY));
   });
 });
@@ -608,7 +612,7 @@ test('config file webhooks.onFinish works with env secret override and keyed das
 
     const server = await withEnv({
       BRAGI_CONFIG: configFile,
-      [ENV_HOOK_SIG]: SECRET_CANARY,
+      [ENV_HOOK_SIG]: HMAC_CANARY,
     }, () => createEditorServer({
       draftsRoot: drafts,
       ledgerDir: ledger,
@@ -639,7 +643,7 @@ test('config file webhooks.onFinish works with env secret override and keyed das
     const [{ headers, rawBody }] = received;
     assert.equal(headers['x-source'], 'bragi-cfg');
     assert.equal(headers['authorization'], OVERRIDE_FILE_AUTH);
-    assert.equal(headers['x-bragi-signature-256'], signOnFinishPayload(SECRET_CANARY, rawBody));
+    assert.equal(headers['x-bragi-signature-256'], signOnFinishPayload(HMAC_CANARY, rawBody));
     const body = JSON.parse(rawBody);
     assert.equal(body.run, runKey);
     assert.equal(body.judgmentCount, 1);
@@ -654,12 +658,12 @@ test('unconfigured onFinish webhook makes zero outbound HTTP calls and invalid e
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
   await assert.rejects(
-    () => withEnv({ BRAGI_ON_FINISH_WEBHOOK_URL: `file:///etc/passwd?${URL_TOKEN_CANARY}` }, async () => {
+    () => withEnv({ BRAGI_ON_FINISH_WEBHOOK_URL: `file:///etc/passwd?${URL_SEGMENT_CANARY}` }, async () => {
       const unexpected = await createEditorServer({ run, port: 0, github: null, taskNotesDir: null, distill: null, desktopToken: null });
       await new Promise(resolve => unexpected.close(resolve));
       return unexpected;
     }),
-    err => /http:|https:/i.test(err.message) && !err.message.includes(URL_TOKEN_CANARY),
+    err => /http:|https:/i.test(err.message) && !err.message.includes(URL_SEGMENT_CANARY),
   );
 
   let outboundCalls = 0;

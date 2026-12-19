@@ -24,8 +24,8 @@ Configure the `onFinish` webhook via environment variables, `bragi.config.json`,
   "webhooks": {
     "onFinish": {
       "url": "https://hooks.example.com/bragi/finish",
-      "secret": "replace-with-shared-secret",
-      "authorization": "Bearer replace-with-token",
+      "secret": "<your-shared-secret>",
+      "authorization": "Bearer <your-token>",
       "timeoutMs": 5000,
       "headers": {
         "X-Custom-Source": "bragi"
@@ -41,7 +41,7 @@ Configure the `onFinish` webhook via environment variables, `bragi.config.json`,
 - `timeoutMs` (number, optional): clamped to `500..30000`, defaulting to `5000`.
 - `headers` (object, optional): extra string headers. Reserved protocol headers (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Content-Type`, `User-Agent`, `X-Bragi-Event`, `X-Bragi-Signature-256`) are ignored.
 
-Invalid entries inside `bragi.config.json` emit redacted warnings (naming only the setting key, never its value) and leave the webhook disabled so desktop startup does not reset the config file. An invalid `BRAGI_ON_FINISH_WEBHOOK_URL` environment variable fails server startup without echoing the URL.
+Invalid entries inside `bragi.config.json` emit redacted warnings (naming only the setting key, never its value) and leave the webhook disabled so desktop startup does not reset the config file. Changes to `webhooks.onFinish` in `bragi.config.json` take effect after restarting Bragi. An invalid `BRAGI_ON_FINISH_WEBHOOK_URL` environment variable — or control characters in `BRAGI_ON_FINISH_WEBHOOK_SECRET` / `BRAGI_ON_FINISH_WEBHOOK_AUTHORIZATION` — fails server startup without echoing the value.
 
 ## Request Format
 
@@ -97,7 +97,7 @@ export function verifyBragiOnFinishSignature(rawBody, secret, headerValue) {
 ## Reliability and Security Model
 
 - **Trigger timing**: Fired only after `finished.json` is atomically written. Requests that return `409` (already finished or stale revision) never trigger the webhook.
-- **Non-blocking**: The finish endpoint returns HTTP `200` without waiting for the remote server. Delivery runs in the background with internal error handling so it never produces unhandled promise rejections or breaks `finish`.
+- **Non-blocking**: The finish endpoint returns HTTP `200` without waiting for the remote server. Delivery runs in the background as best-effort without retries, with internal error handling so it never produces unhandled promise rejections or breaks `finish`.
 - **Short timeout**: Default `5000ms` via `AbortController`. Response bodies are cancelled immediately without unbounded buffering.
 - **No redirects**: `fetch` runs with `redirect: 'manual'`. Any `3xx` response is logged as a `redirect` failure and never followed.
 - **URL validation and threat model**: Only `http:` and `https:` URLs are allowed. `file:`, `ftp:`, `javascript:`, `data:`, malformed URLs, control characters, embedded credentials (`username:password@`), and fragments are rejected. Loopback (`127.0.0.1`, `localhost`, `[::1]`), Tailscale (`100.x.x.x`), private LAN, and public hosts are allowed because this URL is configured by the local/self-hosted Bragi owner (not untrusted end-user input).

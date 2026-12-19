@@ -820,6 +820,33 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
       const finalFull = draft.front + draft.state.markdown;
       const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, finalFull, { scope: reviewOptions.scope }).catch(error => ({ written: false, reason: error.message })) : null;
+      // Generic OSS onFinish webhook: fire-and-forget right after finish persistence + write-back so later legacy webhook/outbox failures can never drop it.
+      if (onFinish?.config) {
+        const editorUrl = onFinish.editorUrlFor(runId);
+        const pending = (async () => {
+          const judgmentCount = await reviewOptions.briefFor(target).then(b => (Number.isInteger(b?.count) ? b.count : 0), () => 0);
+          const payload = buildOnFinishPayload({
+            run: runId,
+            draftId: id,
+            finishedAt: record.finishedAt,
+            changedBlocks: counts.changedBlocks,
+            notes: record.notes,
+            unchanged: counts.unchanged,
+            judgmentCount,
+            editorUrl,
+          });
+          return dispatchOnFinishWebhook({
+            config: onFinish.config,
+            payload,
+            fetchImpl: onFinish.fetchImpl,
+            logger: onFinish.logger,
+          });
+        })().catch(error => {
+          const log = onFinish.logger ?? (line => console.warn(line));
+          try { log(`[onFinish-webhook] ${JSON.stringify({ event: 'draft.finished', outcome: 'error', errorCode: safeErrorCode(error), run: runId, draftId: id })}`); } catch { /* ignore */ }
+        });
+        onFinish.track(pending);
+      }
       const durableFinishPath = await exists(finishFiles.markdown) ? finishFiles.markdown : finishFiles.finished;
       storeBridge?.recordEdit({
         ...editMeta(),
@@ -863,33 +890,6 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       if (webhookEnabled && !queued) {
         const outbox = await createFinishedEvent({ runDir, target, runId, record, eventId: randomUUID() });
         void sendOutboxEvent({ file: outbox.file ?? path.join(finishFiles.dir, 'finished-event.json'), url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch }).catch(() => {});
-      }
-      // Generic OSS onFinish webhook: strictly non-blocking fire-and-forget after finished.json is persisted.
-      if (onFinish?.config) {
-        const editorUrl = onFinish.editorUrlFor(runId);
-        const pending = (async () => {
-          const judgmentCount = await reviewOptions.briefFor(target).then(b => (Number.isInteger(b?.count) ? b.count : 0), () => 0);
-          const payload = buildOnFinishPayload({
-            run: runId,
-            draftId: id,
-            finishedAt: record.finishedAt,
-            changedBlocks: counts.changedBlocks,
-            notes: record.notes,
-            unchanged: counts.unchanged,
-            judgmentCount,
-            editorUrl,
-          });
-          return dispatchOnFinishWebhook({
-            config: onFinish.config,
-            payload,
-            fetchImpl: onFinish.fetchImpl,
-            logger: onFinish.logger,
-          });
-        })().catch(error => {
-          const log = onFinish.logger ?? (line => console.warn(line));
-          try { log(`[onFinish-webhook] ${JSON.stringify({ event: 'draft.finished', outcome: 'error', errorCode: safeErrorCode(error), run: runId, draftId: id })}`); } catch { /* ignore */ }
-        });
-        onFinish.track(pending);
       }
       return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult, reopenable: true } : record);
     });

@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { readLiveEditorOrigin } from '@wle/core';
 
 const entry = path.resolve(import.meta.dirname, '../server.mjs');
 const runFixture = path.resolve(import.meta.dirname, 'fixtures/run');
@@ -188,7 +189,13 @@ test('CLI bragi-editor --run mode and a second server do not overwrite or delete
   await second.stop();
   assert.deepEqual(JSON.parse(await readFile(originFile, 'utf8')), initialRecord);
 
-  // 4. Stopping the first server cleans up its own editor-origin.json cleanly.
+  // 4. Stopping the first server cleans up its own editor-origin.json cleanly on POSIX.
+  // On Windows, child.kill('SIGTERM') maps to TerminateProcess (no JS signal handler runs),
+  // so verify the stale PID record is ignored by readLiveEditorOrigin instead.
   await first.stop();
-  await assert.rejects(() => readFile(originFile, 'utf8'), { code: 'ENOENT' });
+  if (process.platform === 'win32') {
+    assert.equal(readLiveEditorOrigin({ BRAGI_CONFIG: configFile }), null);
+  } else {
+    await assert.rejects(() => readFile(originFile, 'utf8'), { code: 'ENOENT' });
+  }
 });

@@ -66,6 +66,26 @@ test.describe('welcome', () => {
   test.afterEach(async () => { await app.close(); });
 
   for (const scheme of ['light', 'dark'] as const) {
+    test(`active step underline sits below the label in ${scheme} mode`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      for (const lang of ['en', 'ja']) {
+        await page.goto(`${app.origin}/?lang=${lang}`);
+        const nav = page.locator('.setup-top nav.has-indicator');
+        await expect(nav).toBeVisible();
+        const gap = await nav.evaluate(async el => {
+          await document.fonts.ready;
+          await Promise.allSettled(el.getAnimations({ subtree: true }).map(animation => animation.finished));
+          const text = document.createRange();
+          text.selectNodeContents(el.querySelector('li.now .setup-step')!.lastChild!);
+          const bar = el.querySelector('.setup-step-indicator')!.getBoundingClientRect();
+          return bar.top - text.getBoundingClientRect().bottom;
+        });
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThanOrEqual(8);
+      }
+    });
+
     test(`1440 ${scheme}: no path before a source is chosen; choosing one opens the folder field`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width: 1440, height: 900 });

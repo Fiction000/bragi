@@ -1,7 +1,7 @@
 {
   "name": "bragi-cms",
   "version": "0.2.1",
-  "description": "Bragi: local-first editorial CMS, author decision ledger, and MCP server for human-agent co-writing.",
+  "description": "Local-first desktop app, CLI, and MCP server for writing with AI without losing your voice — turns your edits into plain Markdown style rules.",
   "license": "MIT",
   "author": "Fiction000",
   "homepage": "https://github.com/Fiction000/bragi#readme",

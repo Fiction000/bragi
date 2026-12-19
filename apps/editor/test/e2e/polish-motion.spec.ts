@@ -100,9 +100,9 @@ test.describe('welcome', () => {
       expect(await page.locator('.setup').innerText()).not.toMatch(RAW_PATH);
       expect(await page.locator('.setup input').evaluateAll(els => els.map(e => (e as HTMLInputElement).placeholder + (e as HTMLInputElement).value).join(' '))).not.toMatch(RAW_PATH);
       await expect(page.locator('.setup-foot')).toHaveCount(0);
-      // The sample is the primary: obsidian by day, paper-ink by night.
+      // The sample card uses the accent wash until a folder is ready.
       const sampleBg = await page.locator('.setup-sample-card').evaluate(el => getComputedStyle(el).backgroundColor);
-      expect(sampleBg).toBe(scheme === 'light' ? 'rgb(28, 25, 22)' : 'rgb(236, 231, 222)');
+      expect(sampleBg).toBe(scheme === 'light' ? 'rgb(242, 234, 217)' : 'rgb(42, 36, 25)');
       // "Coming soon" is one quiet line, not dashed chips.
       expect(await page.locator('.setup-soon button').first().evaluate(el => getComputedStyle(el).borderTopStyle)).toBe('none');
       await noOverflow(page, `welcome 1440 ${scheme}`);
@@ -110,7 +110,7 @@ test.describe('welcome', () => {
 
       await page.getByRole('radio', { name: 'Obsidian' }).check();
       await expect(page.locator('.setup-card-kind.on')).toHaveCount(1);
-      await expect(page.locator('.setup-card-kind.on .setup-check')).toBeVisible();
+      await expect(page.locator('.setup-card-kind.on .setup-source-go')).toBeVisible();
       await expect(page.locator('.setup-reveal-wrap')).not.toHaveAttribute('inert', '');
       const field = page.getByRole('textbox', { name: 'フォルダのパス' });
       await expect(field).toBeVisible();

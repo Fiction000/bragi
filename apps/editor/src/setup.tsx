@@ -22,7 +22,7 @@ type Counted = { key: string; preview?: Preview; error?: string };
 type Desktop = { chooseFolder?: () => Promise<string | null> };
 const desktop = (): Desktop | undefined => (window as unknown as { bragiDesktop?: Desktop }).bragiDesktop;
 
-const KINDS: Kind[] = ['obsidian', 'github', 'folder'];
+const KINDS: Kind[] = ['folder', 'obsidian'];
 const STEPS: Step[] = ['where', 'scope', 'agent'];
 const SOON = [{ id: 'notion', name: 'setup.soon.notion' }, { id: 'gdocs', name: 'setup.soon.gdocs' }] as const;
 
@@ -58,7 +58,7 @@ const post = async (url: string, body: unknown) => {
 export default function Setup({ onDone, rescope, relocate = false, onCancel }: { onDone: (left?: string) => void; rescope?: Scope; relocate?: boolean; onCancel?: () => void }) {
   const [facts, setFacts] = useState<Facts>();
   const [step, setStep] = useState<Step>(rescope ? 'scope' : 'where');
-  const [kind, setKind] = useState<Kind>(rescope ? (rescope.kind === 'sample' ? 'folder' : rescope.kind) : 'obsidian');
+  const [kind, setKind] = useState<Kind>(rescope ? (rescope.kind === 'sample' ? 'folder' : rescope.kind) : 'folder');
   // The entry step opens with no source chosen; choosing a card is what opens the folder field under the cards.
   const [picked, setPicked] = useState(Boolean(rescope));
   const [folder, setFolder] = useState('');

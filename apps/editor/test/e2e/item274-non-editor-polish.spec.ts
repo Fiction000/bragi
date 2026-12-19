@@ -326,8 +326,11 @@ test.describe('Item 274 — Onboarding Step 1–3', () => {
       expect(vignetteBg).toBe('rgba(0, 0, 0, 0)');
       await assertDelInsGap(page, '.setup-vignette-line', 4);
 
-      // O2: Step 1 3-row list + Try a sample first + collapsible Other ways to start.
-      await expect(page.locator('.setup-card-kind')).toHaveCount(3);
+      // O2: Step 1 2-row local destination list + Try a sample first + collapsible Other ways to start.
+      await expect(page.locator('.setup-card-kind')).toHaveCount(2);
+      await expect(page.getByRole('radio', { name: en['setup.kind.folder.name'] })).toBeVisible();
+      await expect(page.getByRole('radio', { name: en['setup.kind.obsidian.name'] })).toBeVisible();
+      await expect(page.getByRole('radio', { name: 'GitHub', exact: true })).toHaveCount(0);
       const otherBtn = page.getByRole('button', { name: en['setup.otherWays'] });
       await expect(otherBtn).toHaveAttribute('aria-expanded', 'false');
       await otherBtn.click();

@@ -169,7 +169,7 @@ test.describe('welcome (初回)', () => {
     expect(await bg(page, '.setup-panel')).toBe(rgb(LIGHT.masthead));
     expect(await bg(page, '.setup-pane')).not.toBe(rgb(LIGHT.masthead));
     await expect(page.locator('.setup-top .setup-step')).toHaveText(['1 保存先', '2 対象フォルダ', '3 エージェント']);
-    await expect(page.locator('.setup-card-kind')).toHaveCount(3);
+    await expect(page.locator('.setup-card-kind')).toHaveCount(2);
     expect(await page.locator('.setup-card-kind').first().evaluate(el => getComputedStyle(el).borderTopWidth)).toBe('1px');
     await expect(page.getByText(/^\/(Users|var|private|tmp)/)).toHaveCount(0);
     await noOverflow(page, 'welcome 1440');

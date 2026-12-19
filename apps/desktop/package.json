@@ -1,6 +1,6 @@
 {
   "name": "bragi-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Bragi as a Mac app: an Electron shell around the editor server.",
   "author": "Bragi",

@@ -104,12 +104,12 @@ test('390px setup entry and agent step keep cards, descriptions, radios, and foo
     // The check that marks the chosen card sits inside the card's right edge.
     await expect(card.locator('.setup-radio')).toHaveCount(0);
     const opensBox = await card.locator('.setup-opens').boundingBox();
-    const checkBox = await card.locator('.setup-check').boundingBox();
+    const checkBox = await card.locator('.setup-source-go').boundingBox();
     expect(opensBox).not.toBeNull();
     expect(opensBox!.x + opensBox!.width).toBeLessThanOrEqual(checkBox!.x);
     expect(checkBox!.x + checkBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
     expect(opensBox!.height).toBeLessThanOrEqual(24);
-    await expect(card.locator('.setup-who')).toBeHidden();
+    await expect(card.locator('.setup-who')).toHaveCount(0);
   }
 
   await page.getByRole('button', { name: /まずサンプルで試す/ }).click();
@@ -126,7 +126,7 @@ test('390px setup entry and agent step keep cards, descriptions, radios, and foo
     expect(radioBox).not.toBeNull();
     expect(radioBox!.x + radioBox!.width).toBeLessThanOrEqual(390);
 
-    const whoBox = await card.locator('.setup-who').boundingBox();
+    const whoBox = await card.locator('.setup-opens').boundingBox();
     expect(whoBox).not.toBeNull();
     expect(whoBox!.width).toBeGreaterThanOrEqual(200);
     expect(whoBox!.x + whoBox!.width).toBeLessThanOrEqual(390);
@@ -136,7 +136,9 @@ test('390px setup entry and agent step keep cards, descriptions, radios, and foo
   const summaryBox = await page.locator('.setup-summary').boundingBox();
   expect(backBox).not.toBeNull();
   expect(summaryBox).not.toBeNull();
-  expect(backBox!.x + backBox!.width).toBeLessThanOrEqual(summaryBox!.x + 1);
+  // On 390px mobile, summary stacks cleanly above the Back/Start action row (never overlaps Back).
+  const separated = (backBox!.x + backBox!.width <= summaryBox!.x + 1) || (summaryBox!.y + summaryBox!.height <= backBox!.y + 1);
+  expect(separated).toBe(true);
 });
 
 test('390px first-step card stacks its words over its one way in, with the close button inside the screen', async ({ page }) => {
@@ -245,6 +247,7 @@ test('keyboard focus uses the unified ink ring on light surfaces and high-contra
   await expect(page.getByRole('heading', { level: 1, name: /下書き/ })).toBeVisible();
 
   await page.getByRole('link', { name: '設定' }).click();
+  await page.getByRole('tab', { name: 'エージェント・MCP' }).click();
   const summary = page.locator('.connect-manual summary');
   await expect(summary).toBeVisible();
   await summary.focus();

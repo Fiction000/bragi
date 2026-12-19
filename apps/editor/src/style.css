@@ -438,8 +438,7 @@ span.doc-title {
 }
 
 .actions button,
-.error button,
-.completion button {
+.error button {
   border: 1px solid var(--border);
   background: transparent;
   color: var(--ink);
@@ -449,8 +448,7 @@ span.doc-title {
 }
 
 .actions button:hover,
-.error button:hover,
-.completion button:hover {
+.error button:hover {
   border-color: var(--accent);
 }
 

@@ -381,6 +381,14 @@ export async function applyHygiene({ configFile, hygiene }) {
  */
 export async function applyAgent({ configFile, agent, apiKey, env = process.env, lookup = {}, secrets = defaultSecrets(), probe = null }) {
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
+  if (agent === NO_AGENT) {
+    const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
+    const { claudeBin: _old, provider: _provider, ...rest } = saved;
+    await atomicWrite(configFile, JSON.stringify({ ...rest, agent: NO_AGENT }, null, 2) + '\n');
+    delete env.BRAGI_AGENT;
+    delete env.BRAGI_CLAUDE_BIN;
+    return agentStatus({ env, secrets, lookup });
+  }
   const { descriptor, bin: claudeBin, key } = await checkAgent({ agent, apiKey, env, lookup, secrets, probe });
   const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
   // Used at once, even over an older key in the environment.

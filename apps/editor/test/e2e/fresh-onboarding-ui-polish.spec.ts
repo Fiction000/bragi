@@ -80,7 +80,10 @@ test.describe('P1-1: Step 3 agent picker layout, default choice, and EN vignette
           await page.locator('.setup-card[data-agent="anthropic"]').click();
           const keyInput = page.locator('input.setup-key');
           await expect(keyInput).toBeVisible();
-          await expect(page.getByRole('button', { name: d['setup.start'] })).toBeDisabled();
+          // Start Bragi stays clickable with inline helper; pressing with empty key marks aria-invalid and focuses keyInput.
+          await expect(page.getByRole('button', { name: d['setup.start'] })).toBeEnabled();
+          await expect(page.locator('.setup-key-hint')).toBeVisible();
+          await page.evaluate(() => Promise.allSettled(document.getAnimations({ subtree: true }).map(a => a.finished)));
 
           const cards = page.locator('.agent-picker .setup-card');
           const cardCount = await cards.count();
@@ -105,10 +108,10 @@ test.describe('P1-1: Step 3 agent picker layout, default choice, and EN vignette
               expect(intersects(keyBox!, cBox!, 1), `input.setup-key must not intersect sibling card ${agentAttr}`).toBe(false);
             }
             const headBox = await card.locator('.setup-card-head strong').boundingBox();
-            const radioBox = await card.locator('.setup-radio').boundingBox();
+            const trailingBox = await card.locator('.setup-radio, .setup-acts').first().boundingBox();
             expect(headBox).not.toBeNull();
-            expect(radioBox).not.toBeNull();
-            expect(intersects(headBox!, radioBox!, 0), `heading must not collide with radio in card ${agentAttr}`).toBe(false);
+            expect(trailingBox).not.toBeNull();
+            expect(intersects(headBox!, trailingBox!, 0), `heading must not collide with trailing control in card ${agentAttr}`).toBe(false);
           }
 
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -189,8 +192,11 @@ test.describe('P1-2 & P1-3: Desktop Settings 4-button layout, HTTP MCP snippet, 
         }
 
         // P1-3: HTTP MCP command/server name and Webhook default name
+        const dict = (lang === 'ja' ? ja : en) as Record<string, string>;
+        await page.getByRole('tab', { name: dict['settings.tab.agent'] }).click();
         const httpMcp = page.getByTestId('http-mcp');
         await expect(httpMcp).toBeVisible();
+        await page.getByTestId('http-mcp-toggle').click();
         await expect(httpMcp).toContainText('bragi-mcp --http');
         await expect(httpMcp).toContainText('"bragi"');
         await expect(httpMcp).not.toContainText('wle-mcp');
@@ -198,6 +204,8 @@ test.describe('P1-2 & P1-3: Desktop Settings 4-button layout, HTTP MCP snippet, 
         await httpMcp.scrollIntoViewIfNeeded();
         await maybeShot(page, `settings-http-mcp-${lang}.png`);
 
+        await page.getByRole('tab', { name: dict['settings.tab.notifications'] }).click();
+        await page.getByTestId('webhook-add-toggle').click();
         const webhookName = page.getByTestId('webhook-form').locator('input[name="name"]');
         await expect(webhookName).toHaveValue('');
         const placeholder = await webhookName.getAttribute('placeholder');
@@ -354,8 +362,8 @@ test.describe('P1-5 & P1-6: Finish screen (No-Agent card and CLI/CMS accurate co
         await page.locator('dialog[open]').getByRole('button', { name: d['finish.ask.confirm'] }).click();
 
         await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
-        // Plain mode actually wrote back -> completion.written is accurate here.
-        await expect(page.getByText(d['completion.written'])).toBeVisible();
+        // Plain mode actually wrote back -> completion.meta.written is accurate here.
+        await expect(page.getByTestId('completion-save-status')).toHaveText(d['completion.meta.written']);
         // P1-5: No-agent card is shown in right column with a direct Settings link.
         const offCard = page.getByTestId('judgments-off');
         await expect(offCard).toBeVisible();
@@ -404,8 +412,8 @@ test.describe('P1-5 & P1-6: Finish screen (No-Agent card and CLI/CMS accurate co
 
         await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
         // P1-6: CLI/CMS mode (writeBack == null) must NOT claim original file was overwritten; show accurate finalized-copy text.
-        await expect(page.getByText(d['completion.written'])).toHaveCount(0);
-        await expect(page.getByText(d['completion.saved'])).toBeVisible();
+        await expect(page.getByText(d['completion.meta.written'])).toHaveCount(0);
+        await expect(page.getByTestId('completion-save-status')).toHaveText(d['completion.meta.saved']);
         // Distill error must point CLI users to BRAGI_AGENT / BRAGI_CLAUDE_BIN, never to Settings.
         const alert = page.locator('.judgments-failed');
         await expect(alert).toBeVisible();
@@ -459,13 +467,13 @@ test.describe('P1-5 & P1-6: Finish screen (No-Agent card and CLI/CMS accurate co
 
         await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
         await expect(page.getByTestId('writeback-notice')).toBeVisible();
-        await expect(page.getByText(d['completion.written'])).toHaveCount(0);
+        await expect(page.getByText(d['completion.meta.written'])).toHaveCount(0);
 
         // Reloading the finished draft must NOT falsely claim the original file was updated.
         await page.reload();
         await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
-        await expect(page.getByText(d['completion.written'])).toHaveCount(0);
-        await expect(page.getByText(d['completion.saved'])).toBeVisible();
+        await expect(page.getByText(d['completion.meta.written'])).toHaveCount(0);
+        await expect(page.getByTestId('completion-save-status')).toHaveText(d['completion.meta.saved']);
       } finally {
         await page.unrouteAll({ behavior: 'ignoreErrors' });
         await new Promise(resolve => server.close(resolve));
@@ -501,8 +509,8 @@ test.describe('P1-5 & P1-6: Finish screen (No-Agent card and CLI/CMS accurate co
 
         await judgmentsSettled;
         await expect(page.getByRole('heading', { name: d['completion.title'] })).toBeVisible();
-        await expect(page.getByText(d['completion.written'])).toHaveCount(0);
-        await expect(page.getByText(d['completion.saved'])).toBeVisible();
+        await expect(page.getByText(d['completion.meta.written'])).toHaveCount(0);
+        await expect(page.getByTestId('completion-save-status')).toHaveText(d['completion.meta.saved']);
         await expect(page.getByTestId('judgments-off')).toHaveCount(0);
       } finally {
         await new Promise(resolve => server.close(resolve));

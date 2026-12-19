@@ -2663,7 +2663,6 @@
   .shell-main .dash .dash-view-title,
   .shell-main .dash.ledger > header h1,
   .shell-main .dash.ledger > header .ledger-head-count,
-  .shell-main .dash.settings h1,
   .shell-main .dash h1.cand-title {
     position: absolute;
     width: 1px;

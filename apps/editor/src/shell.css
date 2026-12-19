@@ -1083,52 +1083,237 @@ a.masthead-brand:focus-visible {
 }
 
 .completion {
-  width: min(1160px, calc(100% - var(--space-5) * 2));
+  width: min(1208px, calc(100% - var(--space-5) * 2));
   margin: 0 auto;
-  padding: var(--space-6) 0 var(--space-6);
+  padding: 28px 0 64px;
 }
 
 .completion .completion-column {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-5);
+  gap: 32px;
   align-items: start;
 }
 
-.completion .completion-head h1 {
-  margin: 0 0 var(--space-3);
-  font: 500 var(--text-xl)/1.4 var(--font-display);
+.completion .completion-head {
+  display: grid;
+  gap: var(--space-3);
 }
 
-.completion .completion-head p {
+/* Top outcome summary bar (Direction B summary bar harmonized to Direction A 4px card) */
+.completion .completion-banner {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 20px 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+.completion .completion-seal {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  flex: none;
+}
+
+.completion .completion-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.completion .completion-banner h1 {
   margin: 0;
+  font: 500 var(--text-lg)/1.4 var(--font-serif);
+  color: var(--ink-strong);
+  text-wrap: balance;
+}
+
+.completion .completion-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 2px 0 0;
   color: var(--ink-muted);
-  font: var(--text-sm)/1.8 var(--font-sans);
+  font: 400 var(--text-sm)/1.6 var(--font-sans);
+}
+
+.completion .completion-meta span {
+  white-space: nowrap;
+}
+
+.completion .completion-meta span:not(:last-child)::after {
+  content: '·';
+  margin: 0 8px;
+}
+
+.completion .completion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 0;
+  font: var(--text-sm)/1 var(--font-sans);
+}
+
+.completion .btn-primary,
+.completion .completion-closeout,
+.completion .completion-actions .btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--button-h);
+  min-height: var(--button-h);
+  border-radius: var(--radius-control);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.completion .btn-primary {
+  padding: 0 20px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--ink-inverse);
+  margin-left: 4px;
+}
+
+.completion .btn-primary:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.completion .completion-closeout {
+  padding: 0 14px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink-strong);
+}
+
+.completion .completion-closeout:hover:not(:disabled) {
+  border-color: var(--control-edge);
+  background: var(--sunken);
+}
+
+.completion .completion-closeout:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.completion .completion-actions .btn-quiet {
+  padding: 0 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+.completion .completion-actions .btn-quiet:hover:not(:disabled) {
+  color: var(--ink-strong);
+  background: var(--side-hover);
+}
+
+.completion .completion-actions .btn-quiet:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.completion .closeout-failed,
+.completion .reopen-failed {
+  margin: 0;
+  color: var(--danger);
+  font: var(--text-xs)/1.6 var(--font-sans);
 }
 
 .completion h2 {
   margin: 0;
-  font: 500 var(--text-sm)/1.5 var(--font-sans);
-  color: var(--ink);
+  font: 500 var(--text-base)/1.6 var(--font-serif);
+  color: var(--ink-strong);
 }
 
-/* What you changed: one card, a row per passage; deletions muted and struck, insertions underlined in the accent. */
+/* What you changed: Direction A paper rows separated by hairlines, word-level diffs with explicit gap. */
 .completion .finish-diff {
   min-width: 0;
 }
 
 .completion .finish-diff-head {
+  padding-bottom: 12px;
+}
+
+.completion .finish-diff-head-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  padding: 0 0 var(--space-3);
-  border-bottom: 1px solid var(--border-strong);
+  gap: 8px 12px;
 }
 
 .completion .finish-diff-count {
   color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+  white-space: nowrap;
+}
+
+.completion .finish-diff-lead {
+  margin: 2px 0 0;
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
+}
+
+.completion .finish-diff-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+}
+
+.completion .finish-diff-legend :is(del, ins),
+.completion .finish-diff-text :is(del, ins) {
+  text-decoration: none;
+  border-radius: var(--radius-mark);
+  padding: 1px 3px 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.completion .finish-diff-legend del,
+.completion .finish-diff-text del {
+  background: var(--diff-del-bg);
+  color: var(--diff-del-ink);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  margin-inline: 1px;
+}
+
+.completion .finish-diff-legend ins,
+.completion .finish-diff-text ins {
+  background: var(--diff-ins-bg);
+  color: var(--diff-ins-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--diff-ins-line);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  margin-inline: 1px;
+}
+
+.completion .finish-diff-legend :is(del, ins) {
+  margin: 0;
+  text-underline-offset: 3px;
+}
+
+.completion .finish-diff-text .diff-nb {
+  white-space: nowrap;
+}
+
+.completion .finish-diff-text del:has(+ ins) {
+  margin-inline-end: var(--diff-gap);
 }
 
 .completion .finish-diff-list {
@@ -1138,193 +1323,71 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .finish-diff-passage {
-  padding: var(--space-4) 0;
-  border-bottom: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 24px;
+  align-items: start;
+  padding: 18px 0;
+  border-top: 1px solid var(--hair);
 }
 
-.completion .finish-diff-passage p {
+.completion .finish-diff-text {
+  grid-column: 1;
+  grid-row: 1;
   margin: 0;
-  font: var(--text-base)/1.9 var(--font-serif);
+  font: 400 var(--text-base)/1.95 var(--font-serif);
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 
-.completion .finish-diff-passage del {
-  color: var(--ink-muted);
-  text-decoration: line-through;
-}
-
-.completion .finish-diff-passage ins {
-  color: var(--accent-text);
-  text-decoration: underline;
-  text-decoration-color: var(--accent-mark);
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 4px;
+.completion .finish-diff-text:lang(en) {
+  overflow-wrap: normal;
 }
 
 .completion .finish-diff-empty {
   margin: 0;
-  padding: var(--space-3) 0;
+  padding: 16px 0;
+  border-top: 1px solid var(--hair);
   color: var(--ink-muted);
-  font: var(--text-sm)/1.8 var(--font-sans);
+  font: 400 var(--text-base)/1.8 var(--font-serif);
 }
 
-.completion .finish-diff-toggle {
-  margin-left: auto;
-  border: 0;
-  background: none;
-  padding: 0;
-  color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  cursor: pointer;
-}
-
-.completion .finish-diff-toggle:hover {
-  border: 0;
-  color: var(--ink);
-}
-
-/* The action row: the one primary action with a line about where it goes, quiet actions on the right. */
-.completion .completion-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3) var(--space-5);
-  padding: 0;
-  font: var(--text-sm)/1.5 var(--font-sans);
-}
-
-.completion .completion-next {
-  display: contents;
-}
-
-.completion .completion-next p {
-  order: 3;
-  flex: 1 0 100%;
-  margin: 0;
-  min-width: 0;
-  color: var(--ink-muted);
-  font: var(--text-xs)/1.6 var(--font-sans);
-  overflow-wrap: anywhere;
-}
-
-.completion .btn-primary {
+.completion .finish-diff-more {
   display: inline-flex;
   align-items: center;
-  min-height: 40px;
-  padding: 0 var(--space-5);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--ink-inverse);
-  font: 500 var(--text-sm)/1.5 var(--font-sans);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.completion .btn-primary:hover {
-  border-color: var(--accent-hover);
-  background: var(--accent-hover);
-}
-
-.completion .completion-closeout {
-  display: inline-flex;
-  align-items: center;
-  min-height: 40px;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink);
-  font: 500 var(--text-sm)/1.5 var(--font-sans);
-  white-space: nowrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  margin-top: 4px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--side-hover);
+  color: var(--ink-strong);
+  font: 500 var(--text-sm)/1 var(--font-sans);
   cursor: pointer;
 }
 
-.completion .completion-closeout:hover:not(:disabled) {
-  background: var(--paper-hover);
+.completion .finish-diff-more:hover {
+  background: var(--sunken);
 }
 
-.completion .completion-closeout:disabled {
-  opacity: 0.5;
-  cursor: default;
+.completion .finish-diff-chev {
+  transition: rotate var(--dur-mid) var(--ease-out);
 }
 
-.completion .completion-quiet {
-  display: flex;
-  align-items: center;
-  gap: var(--space-5);
-  flex: none;
-  order: 2;
+.completion .finish-diff-more[aria-expanded="true"] .finish-diff-chev {
+  rotate: 180deg;
 }
 
-.completion .completion-quiet .to-list {
-  color: var(--ink-muted);
-  font: var(--text-sm)/1.5 var(--font-sans);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
-
-.completion .completion-quiet .reopen-draft {
-  border: 0;
-  background: none;
-  padding: 0;
-  color: var(--ink-muted);
-  font: var(--text-sm)/1.5 var(--font-sans);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.completion .completion-quiet .reopen-draft:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.completion .completion-quiet .reopen-draft:hover {
-  border: 0;
-  color: var(--ink);
-}
-
-.completion .closeout-failed,
-.completion .reopen-failed {
-  margin: 0;
-  color: var(--danger);
-  font: var(--text-xs)/1.5 var(--font-sans);
-}
-
-.completion .finish-diff-legend {
-  display: flex;
-  gap: var(--space-4);
-  margin: var(--space-3) 0 0;
-  color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
-}
-
-.completion .finish-diff-legend del {
-  color: var(--ink-muted);
-  text-decoration: line-through;
-}
-
-.completion .finish-diff-legend ins {
-  color: var(--accent-text);
-  text-decoration: underline;
-  text-decoration-color: var(--accent-mark);
-  text-underline-offset: 3px;
-}
-
-/* From 960px the finish screen is two columns: what changed on the left, the judgments it showed and the next step on the right,
-   so the primary action stays inside a 900px-high window. Below that everything stacks. */
-@media (min-width: 960px) {
+/* From 1024px the finish screen is two columns: Direction A editorial paper left, rule proposals right,
+   with the top outcome summary bar spanning both columns so actions are immediately reachable. */
+@media (min-width: 1024px) {
   .completion .completion-column {
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-    /* The last row takes any extra height of the left column (an open 事例として残す bar), so the next step never moves down. */
-    grid-template-rows: auto auto 1fr;
+    grid-template-columns: minmax(0, 1fr) 440px;
     column-gap: 64px;
-    row-gap: var(--space-5);
+    row-gap: 32px;
   }
 
   .completion .completion-head {
@@ -1333,20 +1396,9 @@ a.masthead-brand:focus-visible {
 
   .completion .finish-diff {
     grid-column: 1;
-    grid-row: 2 / span 2;
   }
 
   .completion .judgments {
-    grid-column: 2;
-    grid-row: 2;
-  }
-
-  .completion .completion-actions {
-    grid-column: 2;
-    grid-row: 3;
-  }
-
-  .completion .reopen-failed {
     grid-column: 2;
   }
 }
@@ -1556,6 +1608,29 @@ a.masthead-brand:focus-visible {
     padding: 0 var(--space-2);
   }
 
+  .top.is-finished {
+    flex-wrap: nowrap;
+    height: 52px;
+    min-height: 52px;
+    padding: 0 var(--space-3);
+  }
+
+  .top.is-finished::after {
+    display: none;
+  }
+
+  .top.is-finished .doc-title {
+    white-space: nowrap;
+  }
+
+  .top.is-finished .doc-title-text {
+    display: block;
+    -webkit-line-clamp: unset;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .top .mobile-editor-menu {
     right: var(--space-2);
   }
@@ -1563,46 +1638,65 @@ a.masthead-brand:focus-visible {
 
 @media (max-width: 760px) {
   .completion {
-    width: calc(100% - var(--space-5) * 2);
-    padding-top: var(--space-5);
+    width: calc(100% - var(--space-4) * 2);
+    padding: 16px 0 48px;
+  }
+
+  .completion .completion-banner {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 18px;
+    gap: 14px 12px;
+  }
+
+  .completion .completion-banner h1 {
+    font-size: var(--text-lg);
+  }
+
+  .completion .completion-meta {
+    font-size: var(--text-xs);
+    column-gap: 12px;
+  }
+
+  .completion .completion-meta span::after {
+    content: none;
   }
 
   .completion .completion-actions {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-4);
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    width: 100%;
   }
 
-  .completion .completion-next {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-3);
+  .completion .completion-actions .btn-primary {
+    order: -1;
+    flex: 1 0 100%;
+    margin-left: 0;
   }
 
-  .completion .btn-primary,
-  .completion .completion-closeout {
-    justify-content: center;
-    min-height: 44px;
-    white-space: normal;
-    text-align: center;
+  .completion .completion-actions .completion-closeout,
+  .completion .completion-actions .btn-quiet {
+    flex: 1 1 auto;
   }
 
-  .completion .completion-quiet {
-    justify-content: space-between;
+  .completion .completion-actions .btn-quiet {
+    border-color: var(--border);
   }
 
-  .completion .completion-quiet .reopen-draft,
-  .completion .completion-quiet .to-list,
-  .completion .finish-diff-toggle {
-    min-height: 44px;
-    display: inline-flex;
-    align-items: center;
+  .completion .finish-diff-passage {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 10px;
+  }
+
+  .completion .finish-diff-more {
+    height: 48px;
   }
 }
 
 @media (max-width: 760px) {
   .top .finished-mark {
-    margin-right: var(--space-3);
+    margin-right: 0;
+    white-space: nowrap;
   }
 }
 
@@ -1843,30 +1937,37 @@ a.masthead-brand:focus-visible {
   text-align: center;
 }
 
-/* Judgments distilled at finish (T0). */
+/* Judgments distilled at finish (T0): Direction A quiet editorial cards. */
 .completion .judgments {
   font-family: var(--font-sans);
 }
 
 .completion .judgments-head {
-  display: grid;
-  gap: var(--space-3);
-  padding: 0;
-  border: 0;
+  padding-bottom: 12px;
+}
+
+.completion .judgments-head-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .completion .judgments-head h2 {
   margin: 0;
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--border-strong);
   color: var(--ink-strong);
-  font: 500 var(--text-sm)/1.5 var(--font-sans);
+  font: 500 var(--text-base)/1.6 var(--font-serif);
+}
+
+.completion .judgments-count {
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+  white-space: nowrap;
 }
 
 .completion .judgments-head p {
-  margin: var(--space-2) 0 0;
+  margin: 2px 0 0;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.6 var(--font-sans);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
 }
 
 .completion .judgments-status {
@@ -1885,17 +1986,22 @@ a.masthead-brand:focus-visible {
 
 .completion .judgment {
   display: grid;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  gap: 8px;
+  padding: 18px 20px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: none;
 }
 
+.completion .judgment + .judgment {
+  margin-top: 12px;
+}
+
 .completion .judgment.is-resolved {
-  opacity: 0.55;
+  opacity: 0.65;
+  gap: 4px;
+  padding: 12px 16px;
 }
 
 /* A judgment taken into the ledger: the same flat card, marked by its brass "adopted" line. */
@@ -1905,6 +2011,13 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .judgment.is-adopted .judgment-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-h);
+  padding: 0 12px 0 10px;
+  border-radius: var(--radius-control);
+  background: var(--accent-wash);
   color: var(--accent-text);
 }
 
@@ -1912,20 +2025,27 @@ a.masthead-brand:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
+  gap: 8px;
+  margin-top: 4px;
 }
 
 .completion .judgment .judgment-undo {
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-h);
+  padding: 0 10px;
   white-space: nowrap;
   border: 0;
-  background: none;
-  padding: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
   color: var(--ink-muted);
-  font: var(--text-sm)/1.5 var(--font-sans);
-  text-decoration: underline;
-  text-underline-offset: 4px;
+  font: 500 var(--text-xs)/1 var(--font-sans);
   cursor: pointer;
+}
+
+.completion .judgment .judgment-undo:hover:not(:disabled) {
+  color: var(--ink-strong);
+  background: var(--side-hover);
 }
 
 .completion .judgment p {
@@ -1938,8 +2058,9 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .judgment-rule {
-  font: var(--text-base)/1.75 var(--font-serif);
-  color: var(--ink);
+  font: 400 var(--text-base)/1.75 var(--font-serif);
+  color: var(--ink-strong);
+  text-wrap: pretty;
 }
 
 .completion .judgment-why {
@@ -1961,15 +2082,15 @@ a.masthead-brand:focus-visible {
 }
 
 .completion .judgment-settings-link {
-  color: var(--ink-strong);
+  color: var(--accent-text);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: var(--rule);
+  text-decoration-thickness: 1px;
 }
 
 .completion .judgment-settings-link:hover {
-  text-decoration-color: var(--ink-strong);
+  color: var(--ink-strong);
 }
 
 .completion .judgment-settings-link:focus-visible {
@@ -1984,39 +2105,65 @@ a.masthead-brand:focus-visible {
 /* The pairs fold open under the toggle; their top padding stands in for the gap, so it folds away with them. */
 .completion .judgment-evidence-pairs {
   display: grid;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
+  gap: 6px;
+  padding: 4px 0 8px;
 }
 
 .completion .judgment-evidence-toggle {
   justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-h);
   border: 0;
   background: none;
   padding: 0;
   color: var(--ink-muted);
-  font: 500 var(--text-xs)/1.6 var(--font-sans);
+  font: 500 var(--text-xs)/1.4 var(--font-sans);
   cursor: pointer;
+}
+
+.completion .judgment-evidence-toggle:hover {
+  color: var(--ink-strong);
+}
+
+.completion .judgment-evidence-chev {
+  transition: rotate var(--dur-mid) var(--ease-out);
+}
+
+.completion .judgment-evidence-toggle[aria-expanded="true"] .judgment-evidence-chev {
+  rotate: 180deg;
 }
 
 .completion .judgment-pair {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
+  padding: 10px 12px;
   background: var(--sunken);
-  border-radius: var(--radius-sm);
-  font: var(--text-sm)/1.7 var(--font-serif);
+  border-radius: var(--radius-control);
+  font: var(--text-sm)/1.8 var(--font-serif);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
 .completion .judgment-pair del {
-  color: var(--ink-muted);
+  background: var(--diff-del-bg);
+  color: var(--diff-del-ink);
+  padding: 1px 3px 2px;
+  border-radius: var(--radius-mark);
   text-decoration: line-through;
+  justify-self: start;
 }
 
 .completion .judgment-pair ins {
-  text-decoration: none;
-  color: var(--ink);
+  background: var(--diff-ins-bg);
+  color: var(--diff-ins-ink);
+  padding: 1px 3px 2px;
+  border-radius: var(--radius-mark);
+  text-decoration: underline;
+  text-decoration-color: var(--diff-ins-line);
+  text-underline-offset: 3px;
+  justify-self: start;
 }
 
 .completion .judgment-pair-empty {
@@ -2028,7 +2175,8 @@ a.masthead-brand:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: 8px;
+  margin-top: 4px;
   flex-wrap: wrap;
 }
 
@@ -2040,34 +2188,44 @@ a.masthead-brand:focus-visible {
   font: var(--text-xs) var(--font-sans);
 }
 
+.completion .judgment-scope > span {
+  display: none;
+}
+
 .completion .judgment-scope > div {
   position: relative;
   isolation: isolate;
   display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  height: var(--control-h);
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius-control);
   background: var(--sunken);
 }
 
 .completion .judgment .judgment-scope button {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-thumb);
   background: transparent;
-  padding: var(--space-1) var(--space-3);
+  padding: 0 11px;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
+  font: 400 var(--text-xs)/1 var(--font-sans);
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .completion .judgment .judgment-scope button:hover:not(.is-on) {
-  color: var(--ink);
+  color: var(--ink-strong);
 }
 
 .completion .judgment .judgment-scope button.is-on {
-  border-color: var(--border-strong);
-  background: var(--surface);
+  border-color: var(--rule);
+  background: var(--thumb);
   color: var(--ink-strong);
   font-weight: 500;
 }
@@ -2079,48 +2237,65 @@ a.masthead-brand:focus-visible {
 
 .completion .judgment-buttons {
   display: flex;
-  gap: var(--space-1);
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 
 .completion .judgment .judgment-reject {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
   border: 0;
-  background: none;
-  padding: var(--space-2);
+  border-radius: var(--radius-control);
+  background: transparent;
+  padding: 0 10px;
   color: var(--ink-muted);
-  font: var(--text-sm) var(--font-sans);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.completion .judgment .judgment-reject:hover:not(:disabled) {
+  color: var(--ink-strong);
+  background: var(--side-hover);
 }
 
 .completion .judgment .judgment-adopt {
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--ink-strong);
-  padding: var(--space-2) var(--space-4);
-  font: 500 var(--text-sm) var(--font-sans);
+  padding: 0 12px;
+  font: 500 var(--text-sm)/1 var(--font-sans);
+  cursor: pointer;
 }
 
-.completion .judgment .judgment-adopt:hover {
+.completion .judgment .judgment-adopt:hover:not(:disabled) {
   background: var(--sunken);
-  border-color: var(--border-strong);
+  border-color: var(--control-edge);
 }
 
 .completion .judgment-done {
   font: 500 var(--text-xs)/1.6 var(--font-sans);
-  color: var(--ink);
+  color: var(--ink-muted);
 }
 
 .completion .judgment-done .judgment-check {
-  margin-right: var(--space-1);
-  vertical-align: -1px;
+  flex: none;
 }
 
-/* The chosen scope is framed by one ink-bordered surface tile that glides between segments once measured (no black fill). */
+/* The chosen scope is framed by one subtle surface tile that glides between segments once measured. */
 .completion .judgment-scope-thumb {
   z-index: -1;
   box-sizing: border-box;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-thumb);
+  background: var(--thumb);
 }
 
 .completion .judgment .judgment-scope > .has-indicator button.is-on {
@@ -2135,27 +2310,49 @@ a.masthead-brand:focus-visible {
 @media (max-width: 760px) {
   .completion .judgment-actions {
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
+  }
+
+  .completion .judgment-scope > div {
+    width: 100%;
+  }
+
+  .completion .judgment .judgment-scope button {
+    flex: 1;
+  }
+
+  .completion .judgment-buttons {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .completion .judgment .judgment-reject,
+  .completion .judgment .judgment-adopt {
+    flex: 1;
   }
 
   .completion .judgment-rule {
     font-size: var(--text-base);
     line-height: 1.7;
   }
-
-  .completion .judgment .judgment-scope button,
-  .completion .judgment .judgment-reject,
-  .completion .judgment .judgment-adopt,
-  .completion .judgment-evidence-toggle {
-    min-height: 44px;
-  }
 }
 
 
 .completion .judgments-status .btn-secondary {
-  padding: 0 var(--space-4);
-  min-height: 32px;
-  font-size: var(--text-xs);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  height: var(--control-h);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink-strong);
+  font: 500 var(--text-xs)/1 var(--font-sans);
+}
+
+.completion .judgments-status .btn-secondary:hover:not(:disabled) {
+  border-color: var(--control-edge);
+  background: var(--sunken);
 }
 
 .git-result {

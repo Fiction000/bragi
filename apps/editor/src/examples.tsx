@@ -53,7 +53,8 @@ function Marked({ text, from, to, mark }: { text: string; from: number; to: numb
 }
 
 // Drawn once when the example is kept: the same 260ms stroke as an adopted judgment (motion.css `.judgment-check`).
-export const CheckMark = () => <svg className="judgment-check" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 4.8 9 10 3" pathLength={1} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+export const CheckMark = () => <svg className="judgment-check" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.2 8.4 6.5 11.7 12.8 4.6" pathLength={1} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+const PlusIcon = () => <svg className="example-plus-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M8 3.25v9.5M3.25 8h9.5" /></svg>;
 
 /** A row of scope choices with one brass thumb that glides to the chosen one. */
 export function ScopeSegments({ label, options, value, onChange, disabled }: { label: string; options: ScopeOption[]; value: ExampleScope; onChange: (v: ExampleScope) => void; disabled?: boolean }) {
@@ -93,6 +94,12 @@ export function SaveAsExample({ before, after, target }: { before: string; after
     (next === 'field' ? field : next === 'undo' ? undoRef : next === 'trigger' ? trigger : null)?.current?.focus();
   }, [state.phase]);
   const problem = pairProblem(before, after);
+  const tooLong = before.length > EXAMPLE_LIMITS.text || after.length > EXAMPLE_LIMITS.text;
+  if (tooLong) {
+    return <div className="example-save" data-testid="example-save" data-phase="too-long">
+      <div className="example-save-head"><span className="example-too-long">{t('example.tooLong')}</span></div>
+    </div>;
+  }
   if (problem) return null;
   const busy = state.phase === 'saving';
   const open = state.phase === 'open' || state.phase === 'saving';
@@ -114,22 +121,31 @@ export function SaveAsExample({ before, after, target }: { before: string; after
     focusNext.current = 'trigger';
     setState({ phase: 'idle' });
   };
+  const toggleOpen = () => {
+    if (busy) return;
+    setError('');
+    focusNext.current = open ? 'trigger' : 'field';
+    setState(open ? { phase: 'idle' } : { phase: 'open' });
+  };
   return <div className="example-save" data-testid="example-save" data-phase={state.phase}>
-    {state.phase === 'saved'
-      ? <p className="example-saved" role="status"><span><CheckMark />{t(state.duplicate ? 'example.already' : 'example.saved')}</span>
-        {!state.duplicate && <button type="button" ref={undoRef} className="example-link" disabled={undoing} onClick={() => void undo()}>{t('example.undo')}</button>}</p>
-      : <button type="button" ref={trigger} className="example-link example-save-trigger" aria-expanded={open} disabled={busy} onClick={() => { if (busy) return; setError(''); focusNext.current = open ? null : 'field'; setState(open ? { phase: 'idle' } : { phase: 'open' }); }}>{t('example.save')}</button>}
+    <div className="example-save-head">
+      {state.phase === 'saved'
+        ? <>
+          <span className="example-saved-badge" role="status"><CheckMark />{t(state.duplicate ? 'example.already' : 'example.saved')}</span>
+          {!state.duplicate && <button type="button" ref={undoRef} className="btn-quiet example-undo-btn" disabled={undoing} onClick={() => void undo()}>{t('example.undo')}</button>}
+        </>
+        : open
+          ? <button type="button" ref={trigger} className="btn-quiet example-cancel-trigger" aria-expanded="true" disabled={busy} onClick={toggleOpen}>{t('example.cancel')}</button>
+          : <button type="button" ref={trigger} className="example-save-trigger" aria-expanded="false" disabled={busy} onClick={toggleOpen}><PlusIcon />{t('example.save')}</button>}
+    </div>
     <Fold open={open} className="example-save-fold">
-      <form className="example-save-bar" onSubmit={e => void save(e)}>
+      <form className="example-save-bar" aria-busy={busy || undefined} onSubmit={e => void save(e)}>
         <ScopeSegments label={t('example.scope')} options={options} value={scope} onChange={setScope} disabled={busy} />
         <input ref={field} type="text" className="example-why-input" value={why} maxLength={EXAMPLE_LIMITS.why} placeholder={t('example.why')} aria-label={t('example.why')} disabled={busy} onChange={e => setWhy(e.target.value)} />
-        <div className="example-save-buttons">
-          <button type="button" className="example-cancel" disabled={busy} onClick={() => { setError(''); focusNext.current = 'trigger'; setState({ phase: 'idle' }); }}>{t('example.cancel')}</button>
-          <button type="submit" className="example-keep" disabled={busy}>{t('example.keep')}</button>
-        </div>
+        <button type="submit" className="example-keep" disabled={busy}>{t('example.keep')}</button>
       </form>
     </Fold>
-    {error && <p className="example-error" role="alert">{error}</p>}
+    {error && <p className="example-error example-save-error" role="alert">{error}</p>}
   </div>;
 }
 

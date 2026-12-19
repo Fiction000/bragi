@@ -101,8 +101,15 @@ test('tokens.css carries the Brand Book 5 palette exactly', () => {
   const wrong = Object.entries(expected).filter(([name, hex]) => !new RegExp(`${name}\\s*:\\s*${hex}\\s*;`, 'i').test(css)).map(([name]) => name);
   assert.deepEqual(wrong, [], `tokens with the wrong value: ${wrong.join(', ')}`);
   assert.match(css, /--scrim\s*:\s*rgba\(28, 25, 22, 0\.28\)/);
-  assert.match(css, /--radius-sm\s*:\s*2px/);
-  assert.match(css, /--radius-md\s*:\s*4px/);
+  assert.match(css, /--radius-mark\s*:\s*2px/);
+  assert.match(css, /--radius-thumb\s*:\s*3px/);
+  assert.match(css, /--radius-control\s*:\s*4px/);
+  assert.match(css, /--radius-card\s*:\s*4px/);
+  assert.match(css, /--radius-sm\s*:\s*var\(--radius-mark\)/);
+  assert.match(css, /--radius-md\s*:\s*var\(--radius-control\)/);
+  assert.match(css, /--control-h\s*:\s*32px/);
+  assert.match(css, /--button-h\s*:\s*36px/);
+  assert.match(css, /--diff-gap\s*:\s*4px/);
   assert.match(css, /--shadow-md\s*:\s*0 12px 32px rgba\(28, 25, 22, 0\.14\)/);
   assert.match(css, /--shadow-sm\s*:\s*none/);
   assert.match(css, /--text-lg\s*:\s*22px/);
@@ -162,6 +169,8 @@ const DARK = {
   '--hold': '#2C261B', '--selection': '#4A3D26', '--accent-soft': '#3A3222', '--accent-wash': '#2A2419', '--border': '#37312A', '--hair': '#2E2924', '--rule': '#4F473E',
   '--border-strong': '#DBD5CA', '--accent-border': '#3A342D', '--ink-strong': '#ECE7DE', '--ink': '#DBD5CA', '--ink-muted': '#C0B9AC', '--ink-inverse': '#161311',
   '--on-accent-muted': '#C0B9AC', '--accent': '#ECE7DE', '--accent-hover': '#D6CFC3', '--accent-text': '#E0BC72', '--accent-mark': '#D4AD63', '--danger': '#F5A596',
+  '--diff-del-bg': '#3B251F', '--diff-del-ink': '#E5AC9D', '--diff-ins-bg': '#3A2F1B', '--diff-ins-ink': '#E9CB8E', '--diff-ins-line': '#D4AD63',
+  '--control-edge': '#857B6D', '--thumb': '#37312A', '--selected': '#2E281D', '--selected-edge': '#7D6638',
 };
 
 // The body of the first `{ ... }` block that follows `header` (nested one level for the media query).
@@ -189,7 +198,7 @@ test('dark tokens: the OS media query and data-theme="dark" declare the same nam
   assert.match(mediaBlock, /:root:not\(\[data-theme="light"\]\)\s*\{/);
   const fromMedia = parseDecls(declarationsAfter(mediaBlock, ':root:not([data-theme="light"])'));
   const fromAttr = parseDecls(declarationsAfter(css, ':root[data-theme="dark"]'));
-  assert.equal(fromMedia.size, 33, 'Brand Book 9 + --hair + 4 Linear neutral surface tokens: 33 tokens, plus color-scheme');
+  assert.equal(fromMedia.size, 42, 'Brand Book 9 + --hair + 4 Linear neutral surface tokens + 9 Direction A diff/control tokens: 42 tokens, plus color-scheme');
   assert.deepEqual([...fromAttr.entries()].sort(), [...fromMedia.entries()].sort());
   for (const [name, hex] of Object.entries(DARK)) assert.equal(fromAttr.get(name)?.toUpperCase(), hex, name);
   assert.equal(fromAttr.get('--side-hover'), 'rgba(236, 231, 222, 0.045)');

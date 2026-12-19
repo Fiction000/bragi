@@ -652,3 +652,38 @@ test('a sync that meets a file it cannot copy stops with that error after every 
     for (const name of names.slice(0, 20)) await stat(path.join(root, '.bragi', 'runs', slugFor(name), 'v1', 'source.md'));
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
+
+test('write-back status persists across reload for finished plain-folder drafts (C5)', async () => {
+  const { tmp, root } = await workspace({ 'ok.md': '# OK\n\nBefore.\n', 'conflict.md': '# Conflict\n\nBefore.\n' });
+  const { api, close } = await serve(root);
+  try {
+    await api('/api/dashboard');
+    const okBase = `/r/${runKey(`${slugFor('ok.md')}/v1`)}`;
+    const okRes = await finishWith(api, okBase, '# OK\n\nAfter.\n');
+    assert.equal(okRes.status, 200);
+    const okFinished = await okRes.json();
+    assert.equal(okFinished.writeBack?.written, true);
+
+    // Reloading the finished draft must retain writeBack.written === true.
+    const okReloaded = await (await api(`${okBase}/api/drafts/text`)).json();
+    assert.equal(okReloaded.finished, true);
+    assert.equal(okReloaded.writeBack?.written, true);
+
+    // When write-back fails (external change), reload must retain writeBack.written === false.
+    const conflictBase = `/r/${runKey(`${slugFor('conflict.md')}/v1`)}`;
+    const draft = await (await api(`${conflictBase}/api/drafts/text`)).json();
+    const put = await api(`${conflictBase}/api/drafts/text`, { method: 'PUT', body: JSON.stringify({ state: { markdown: '# Conflict\n\nAuthor.\n', notes: [] }, baseRevision: draft.revision }) });
+    const rev = (await put.json()).revision;
+    await writeFile(path.join(root, 'conflict.md'), '# Conflict\n\nExternal.\n');
+    const badRes = await api(`${conflictBase}/api/drafts/text/finish`, { method: 'POST', body: JSON.stringify({ baseRevision: rev }) });
+    assert.equal(badRes.status, 200);
+    const badFinished = await badRes.json();
+    assert.equal(badFinished.writeBack?.written, false);
+    assert.equal(badFinished.writeBack?.reason, 'changed');
+
+    const badReloaded = await (await api(`${conflictBase}/api/drafts/text`)).json();
+    assert.equal(badReloaded.finished, true);
+    assert.equal(badReloaded.writeBack?.written, false);
+    assert.equal(badReloaded.writeBack?.reason, 'changed');
+  } finally { await close(); await rm(tmp, { recursive: true, force: true }); }
+});

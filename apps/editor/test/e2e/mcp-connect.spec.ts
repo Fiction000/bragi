@@ -68,8 +68,9 @@ for (const lang of ['ja', 'en'] as const) {
       const file = path.join(home, '.claude.json');
       await writeFile(file, JSON.stringify({ keep: 1, mcpServers: { other: { command: 'x' } } }));
       await page.goto(`${origin}/?lang=${lang}`);
-      // The agent connection lives in Settings now: the gear link is the way in.
+      // The agent connection lives in Settings -> Agent & MCP tab.
       await page.getByRole('link', { name: d['shell.tab.settings'] }).click();
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       await expect(page.getByRole('heading', { name: d['settings.mcp.title'] })).toBeVisible();
       const row = page.locator('li[data-client="claude-code"]');
       await expect(row).toHaveAttribute('data-state', 'absent');
@@ -82,6 +83,7 @@ for (const lang of ['ja', 'en'] as const) {
       expect([saved.keep, Object.keys(saved.mcpServers)]).toEqual([1, ['other', 'bragi']]);
 
       await page.reload();
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       await expect(row).toHaveAttribute('data-state', 'current');
       // Registering again changes nothing: the screen offers 外す instead of a second press, so the server is asked directly.
       const again = await page.request.post(`${origin}/api/mcp/register`, { headers: { origin }, data: { client: 'claude-code' } });
@@ -91,6 +93,7 @@ for (const lang of ['ja', 'en'] as const) {
       // An entry left by an earlier location of the app is offered an update, and converges.
       await writeFile(file, JSON.stringify({ ...saved, mcpServers: { ...saved.mcpServers, bragi: { type: 'stdio', command: '/old/Bragi', args: [], env: {} } } }));
       await page.reload();
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       await expect(row).toHaveAttribute('data-state', 'outdated');
       await row.getByRole('button', { name: d['connect.update'] }).click();
       await expect(row).toHaveAttribute('data-state', 'current');
@@ -129,6 +132,7 @@ for (const lang of ['ja', 'en'] as const) {
       const file = path.join(home, '.claude.json');
       await writeFile(file, '{ broken');
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       const row = page.locator('li[data-client="claude-code"]');
       await expect(row).toHaveAttribute('data-state', 'error');
       await expect(row.getByRole('alert')).toHaveText(d['connect.err.parse']);
@@ -145,6 +149,7 @@ for (const lang of ['ja', 'en'] as const) {
       await desktop();
       const file = path.join(home, '.claude.json');
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       const row = page.locator('li[data-client="claude-code"]');
       await expect(row).toHaveAttribute('data-state', 'absent');
       await writeFile(file, '[1]');
@@ -174,6 +179,7 @@ for (const lang of ['ja', 'en'] as const) {
       await mkdir(path.dirname(other), { recursive: true });
       await writeFile(other, '{ broken');
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       const code = page.locator('li[data-client="claude-code"]'), app = page.locator('li[data-client="claude-desktop"]');
       await expect(app).toHaveAttribute('data-state', 'error');
       await expect(code).toHaveAttribute('data-state', 'absent');
@@ -200,6 +206,7 @@ for (const lang of ['ja', 'en'] as const) {
     test('register waits while the state is read after a refused press', async ({ page }) => {
       await desktop();
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       const code = page.locator('li[data-client="claude-code"]'), app = page.locator('li[data-client="claude-desktop"]');
       await expect(app.getByRole('button', { name: d['connect.register'] })).toBeEnabled();
       await writeFile(path.join(home, '.claude.json'), '[1]');
@@ -283,6 +290,7 @@ for (const lang of ['ja', 'en'] as const) {
       await page.locator('.mhead-menu').click();
       await page.getByRole('dialog').locator('a[data-view="settings"]').click();
       await expect(page.getByRole('dialog')).toHaveCount(0);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       await expect(page.locator('li[data-client]')).toHaveCount(4);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       const boxes = (selector: string) => page.locator(selector).evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
@@ -302,6 +310,7 @@ for (const lang of ['ja', 'en'] as const) {
       // 1. Without codex or agy in PATH: Codex appears as unavailable, Antigravity is hidden.
       await desktop();
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       const codexMissing = page.locator('li[data-client="codex"]');
       await expect(codexMissing).toHaveAttribute('data-state', 'unavailable');
       await expect(codexMissing).toContainText(d['connect.state.unavailable']);
@@ -355,6 +364,7 @@ process.exit(1);
 `);
       await desktop({ PATH: `${binDir}${path.delimiter}${path.dirname(process.execPath)}` });
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
 
       const codex = page.locator('li[data-client="codex"]');
       const agy = page.locator('li[data-client="antigravity"]');
@@ -370,6 +380,7 @@ process.exit(1);
       await expect(agy.getByRole('status')).toHaveText(d['connect.done.generic'].replace('{name}', 'Antigravity'));
 
       await page.reload();
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       await expect(codex).toHaveAttribute('data-state', 'current');
       await expect(agy).toHaveAttribute('data-state', 'current');
 
@@ -401,6 +412,7 @@ process.exit(1);
         await route.continue();
       });
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       const windsurf = page.locator('li[data-client="windsurf"]');
       await expect(windsurf).toContainText('Windsurf');
       await expect(windsurf).toHaveAttribute('data-state', 'absent');
@@ -422,6 +434,7 @@ process.exit(1);
         });
       });
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
 
       const disclosure = page.getByTestId('mcp-snippets');
       await expect(disclosure).toBeVisible();
@@ -492,6 +505,7 @@ process.exit(1);
         await route.fulfill({ response, json: body });
       });
       await page.reload();
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       await expect(page.locator('[data-section="mcp"]').getByRole('alert')).toHaveText(d['connect.blocked.temporary']);
       await expect(page.getByTestId('mcp-snippets')).toHaveCount(0);
     });
@@ -511,6 +525,7 @@ process.exit(1);
         await route.fulfill({ status: 500, json: { error: 'raw error', code: 'unknown_future_code' } });
       });
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       const row = page.locator('li[data-client="claude-code"]');
       await row.getByRole('button', { name: d['connect.register'] }).click();
       await expect(row).toHaveAttribute('data-state', 'error');

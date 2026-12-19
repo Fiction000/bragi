@@ -164,7 +164,12 @@ async function currentDraft(runDir, target) {
   if (!validateSuggestions(suggestions)) throw new Error('Invalid saved suggestions');
   // The revision names the text: an edit to the front matter alone leaves it as it was.
   const revision = state.markdown === source.body && state.notes.length === 0 && suggestions.length === 0 && !(saved && notes) ? sourceRevision(target, state.markdown) : revisionFor(state, suggestions);
-  return { files, state, front, suggestions, revision, finished: await exists(files.finished) };
+  let finishedRecord = null;
+  const finished = await exists(files.finished);
+  if (finished) {
+    try { finishedRecord = JSON.parse(await fs.readFile(files.finished, 'utf8')); } catch { /* unreadable finish metadata still counts as finished */ }
+  }
+  return { files, state, front, suggestions, revision, finished, finishedRecord };
 }
 
 // A plain workspace refreshes an unedited snapshot when its file changes, so its untouched revision names the text it
@@ -552,7 +557,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       const known = new Set(suggestions.map(item => item.id));
       suggestions = [...suggestions, ...storeBridge.listPendingPatchProposals(editMeta()).filter(item => !known.has(item.id))];
     }
-    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: src.body, state: draft.state, suggestions, revision: draft.revision, finished: draft.finished, ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }), ...(github && (draft.finished ? { git: await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }) } : { commitNote: true })) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
+    const writeBack = draft.finished && draft.finishedRecord?.writeBack && typeof draft.finishedRecord.writeBack === 'object' ? draft.finishedRecord.writeBack : null;
+    return response(res, 200, { target: { id: target.id, title: target.title, medium: target.medium, version: target.version }, sourceMarkdown: src.body, state: draft.state, suggestions, revision: draft.revision, finished: draft.finished, ...(writeBack && { writeBack }), ...(reopenable && { reopenable }), ...(plainDraft && { plainDraft }), ...(github && (draft.finished ? { git: await pushState(reviewOptions.plainRoot, { env: reviewOptions.gitEnv }) } : { commitNote: true })) }, { 'x-editor-run-id': runId, 'x-editor-workspace': workspace });
   }
   if (req.method === 'PUT' && !match[2]) {
     const body = await readBody(req);
@@ -814,6 +820,14 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
       const finalFull = draft.front + draft.state.markdown;
       const writeBackResult = reviewOptions.plainRoot && target.origin ? await writeBack(reviewOptions.plainRoot, runDir, finalFull, { scope: reviewOptions.scope }).catch(error => ({ written: false, reason: error.message })) : null;
+      if (writeBackResult) {
+        const persistedWriteBack = {
+          written: Boolean(writeBackResult.written),
+          ...(typeof writeBackResult.reason === 'string' ? { reason: writeBackResult.reason } : {}),
+          ...(writeBackResult.backupWarning ? { backupWarning: true } : {}),
+        };
+        await atomicWrite(finishFiles.finished, JSON.stringify({ ...record, writeBack: persistedWriteBack }, null, 2) + '\n').catch(() => {});
+      }
       const durableFinishPath = await exists(finishFiles.markdown) ? finishFiles.markdown : finishFiles.finished;
       storeBridge?.recordEdit({
         ...editMeta(),

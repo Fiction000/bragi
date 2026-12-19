@@ -9,6 +9,7 @@ import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { createAccessVerifier } from './access.mjs';
 import { handleCopyApi } from './copy-api.mjs';
 import { checkFinishWebhook, createFinishedEvent, createOutboxWorker, createSecretResolver, describeWebhooks, ensureLegacyEnvEndpoint, importLegacyOutboxes, listPendingOutboxes, saveWebhookEndpoint, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
+import { buildOnFinishPayload, dispatchOnFinishWebhook, resolveOnFinishWebhookConfig, safeErrorCode } from './on-finish-webhook.mjs';
 import { handleReviewApi, hasActiveReviews, reviewSections } from './review.mjs';
 import { handleEditsApi, hasActiveEdits } from './edits.mjs';
 import { handleAskApi, hasActiveAsks } from './ask.mjs';
@@ -257,12 +258,16 @@ async function readBody(req, limit = MAX_BODY) {
   catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
 }
 
-function changedCount(source, markdown) {
+function blockDiffCounts(source, markdown) {
   const blocks = text => text.split(/\n\s*\n/).map(s => s.trim().replace(/^#{1,6}\s+|^>\s?|^[-*+]\s+|^\d+\.\s+/gm, '').replace(/[*_`\[\]()]/g, '').trim()).filter(Boolean);
   const a = blocks(source), b = blocks(markdown), rows = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) rows[i][j] = a[i] === b[j] ? rows[i + 1][j + 1] + 1 : Math.max(rows[i + 1][j], rows[i][j + 1]);
   const common = rows[0][0];
-  return Math.max(a.length, b.length) - common;
+  return { changedBlocks: Math.max(a.length, b.length) - common, unchanged: common };
+}
+
+function changedCount(source, markdown) {
+  return blockDiffCounts(source, markdown).changedBlocks;
 }
 
 // Images: an article refers to them by a path relative to its source file. Reads stay inside the run; uploads go to
@@ -474,7 +479,7 @@ function resolveStoreProposal({ storeBridge, target, editMeta, proposalId, decis
 }
 
 // One run's API (everything under /api/targets and /api/drafts). `apiPath` is the path with any /r/<key> prefix removed.
-async function handleRun({ req, res, url, apiPath, runDir, targets, runId, workspace, webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions }) {
+async function handleRun({ req, res, url, apiPath, runDir, targets, runId, workspace, webhookUrl, webhookSecret, webhookEnabled, webhookFetch, onFinish = null, reviewOptions }) {
   const edits = await handleEditsApi({ req, res, apiPath, runDir, targets, ...reviewOptions });
   if (edits !== false) return edits;
   // 「尋ねる」 gets the readers only, never saveDraft: a question cannot change the draft.
@@ -808,7 +813,8 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       if (body.baseRevision !== draft.revision) return response(res, 409, { revision: draft.revision });
       const finishFiles = await draftFiles(runDir, id, { create: true });
       const src = await readSource(target), sourceMarkdown = src.body;
-      const record = { id, finishedAt: new Date().toISOString(), sourceSha256: createHash('sha256').update(src.raw).digest('hex'), finalSha256: createHash('sha256').update(draft.front + draft.state.markdown).digest('hex'), changedBlocks: changedCount(sourceMarkdown, draft.state.markdown), notes: draft.state.notes.length, unchanged: sourceMarkdown === draft.state.markdown && draft.front === src.front };
+      const counts = blockDiffCounts(sourceMarkdown, draft.state.markdown);
+      const record = { id, finishedAt: new Date().toISOString(), sourceSha256: createHash('sha256').update(src.raw).digest('hex'), finalSha256: createHash('sha256').update(draft.front + draft.state.markdown).digest('hex'), changedBlocks: counts.changedBlocks, notes: draft.state.notes.length, unchanged: sourceMarkdown === draft.state.markdown && draft.front === src.front };
       if (!await atomicWriteOnce(finishFiles.finished, JSON.stringify(record, null, 2) + '\n')) return response(res, 409, { error: 'Already finished' });
       reviewOptions.activity?.record('finish');
       // The finish is recorded first; writing the writer's file back is reported alongside it and never undoes it.
@@ -857,6 +863,33 @@ async function handleRun({ req, res, url, apiPath, runDir, targets, runId, works
       if (webhookEnabled && !queued) {
         const outbox = await createFinishedEvent({ runDir, target, runId, record, eventId: randomUUID() });
         void sendOutboxEvent({ file: outbox.file ?? path.join(finishFiles.dir, 'finished-event.json'), url: webhookUrl, signingKey: webhookSecret, fetchImpl: webhookFetch }).catch(() => {});
+      }
+      // Generic OSS onFinish webhook: strictly non-blocking fire-and-forget after finished.json is persisted.
+      if (onFinish?.config) {
+        const editorUrl = onFinish.editorUrlFor(runId);
+        const pending = (async () => {
+          const judgmentCount = await reviewOptions.briefFor(target).then(b => (Number.isInteger(b?.count) ? b.count : 0), () => 0);
+          const payload = buildOnFinishPayload({
+            run: runId,
+            draftId: id,
+            finishedAt: record.finishedAt,
+            changedBlocks: counts.changedBlocks,
+            notes: record.notes,
+            unchanged: counts.unchanged,
+            judgmentCount,
+            editorUrl,
+          });
+          return dispatchOnFinishWebhook({
+            config: onFinish.config,
+            payload,
+            fetchImpl: onFinish.fetchImpl,
+            logger: onFinish.logger,
+          });
+        })().catch(error => {
+          const log = onFinish.logger ?? (line => console.warn(line));
+          try { log(`[onFinish-webhook] ${JSON.stringify({ event: 'draft.finished', outcome: 'error', errorCode: safeErrorCode(error), run: runId, draftId: id })}`); } catch { /* ignore */ }
+        });
+        onFinish.track(pending);
       }
       return response(res, 200, writeBackResult ? { ...record, writeBack: writeBackResult, reopenable: true } : record);
     });
@@ -1014,7 +1047,7 @@ function exampleRequest(body) {
 // opens any scanned run at /r/<key>/. ledgerDir: the decision ledger folder (null: no ledger; the CLI passes the default). Only runs the scanner finds can be opened; a key is never a path.
 // publicHost: also answer for this hostname (behind Cloudflare Access, reached through the tunnel). Then
 // verifyAccess must be given, and every request with that Host needs a verified Access assertion.
-export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false, storeDir = undefined, storeBusyTimeoutMs = undefined, storeBridgeFactory = createStoreBridge, secretStore = undefined, outboxIntervalMs = 15_000, copySources = undefined, copyWorktreeBaseDir = undefined, copyExecGit = undefined, copyExecGh = undefined, mcpToken = undefined, mcpTokenPath = undefined }) {
+export async function createEditorServer({ run: runPath, draftsRoot, port = PORT, github, prRepos = [], taskNotesDir, draftsIndex, ledgerDir = null, proposalsDir = null, publicHost = null, verifyAccess = null, webhookUrl = process.env.BRAGI_WEBHOOK_URL, webhookSecret = process.env.BRAGI_WEBHOOK_SECRET, webhookFetch = fetch, onFinishWebhook = undefined, onFinishWebhookFetch = fetch, onFinishWebhookLog = undefined, distill, plainRoot = null, scope = null, git = null, setup = null, activityLog = null, desktopToken = process.env.BRAGI_DESKTOP_TOKEN || null, missingFolder = null, settingsReset = false, storeDir = undefined, storeBusyTimeoutMs = undefined, storeBridgeFactory = createStoreBridge, secretStore = undefined, outboxIntervalMs = 15_000, copySources = undefined, copyWorktreeBaseDir = undefined, copyExecGit = undefined, copyExecGh = undefined, mcpToken = undefined, mcpTokenPath = undefined }) {
   if (!runPath && draftsRoot === undefined && !setup) throw new Error('--run <dir> is required');
   if (publicHost && typeof verifyAccess !== 'function') throw new Error('--public-host needs Access settings');
   // distill: undefined -> the chosen agent, read at each finish so a change in Settings applies at once; null -> none.
@@ -1036,6 +1069,38 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
   const notesDir = taskNotesDir === undefined ? defaultTaskNotesDir() : taskNotesDir;
   const slugOf = runDir => path.basename(path.dirname(runDir)).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'article';
   const serverEnv = setup?.env ?? process.env;
+  const effectiveConfigEnv = setup?.configFile && !serverEnv.BRAGI_CONFIG
+    ? { ...serverEnv, BRAGI_CONFIG: setup.configFile }
+    : serverEnv;
+  let settingsEditorUrl = null;
+  let fileOnFinishWebhook = null;
+  try {
+    const cfg = loadSettings(effectiveConfigEnv);
+    settingsEditorUrl = cfg.editorUrl ?? null;
+    fileOnFinishWebhook = cfg.webhooks?.onFinish ?? null;
+  } catch { /* broken config handled by CLI/desktop startup */ }
+  const onFinishWebhookConfig = (onFinishWebhook === null || onFinishWebhook === false)
+    ? null
+    : (onFinishWebhook && typeof onFinishWebhook === 'object')
+      ? resolveOnFinishWebhookConfig({}, onFinishWebhook)
+      : resolveOnFinishWebhookConfig(effectiveConfigEnv, fileOnFinishWebhook);
+  const inFlightOnFinish = new Set();
+  const trackOnFinish = promise => {
+    inFlightOnFinish.add(promise);
+    promise.finally(() => inFlightOnFinish.delete(promise));
+  };
+  const onFinishBaseUrl = () => settingsEditorUrl ?? (publicHost ? `https://${publicHost}` : (server.address()?.port ? `http://127.0.0.1:${server.address().port}` : null));
+  const onFinishFor = keyedMode => onFinishWebhookConfig ? {
+    config: onFinishWebhookConfig,
+    fetchImpl: onFinishWebhookFetch,
+    logger: onFinishWebhookLog,
+    editorUrlFor: runId => {
+      const base = onFinishBaseUrl();
+      if (!base) return null;
+      return keyedMode && runId ? `${base}/r/${encodeURIComponent(runId)}/` : `${base}/`;
+    },
+    track: trackOnFinish,
+  } : null;
   const resolveCopySources = () => {
     if (Array.isArray(copySources)) return copySources;
     try { return loadSettings(setup?.configFile ? { ...serverEnv, BRAGI_CONFIG: setup.configFile } : serverEnv).copySources ?? []; } catch { return []; }
@@ -1799,11 +1864,11 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!found) return response(res, 404, { error: 'Unknown run' });
         const rest = keyedMatch[2] ?? '/';
         if (req.method === 'GET' && !rest.startsWith('/api/')) return rest === '/' ? await serveStatic(req, res, '/') : response(res, 404, { error: 'Not found' });
-        const handled = await runTracked(found.dir, req.method, rest, res, async () => handleRun({ req, res, url, apiPath: rest, runDir: found.dir, targets: found.targets, runId: found.runId, workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: await reviewOptions(found.dir) }));
+        const handled = await runTracked(found.dir, req.method, rest, res, async () => handleRun({ req, res, url, apiPath: rest, runDir: found.dir, targets: found.targets, runId: found.runId, workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, onFinish: onFinishFor(true), reviewOptions: await reviewOptions(found.dir) }));
         return handled === false ? response(res, 404, { error: 'Not found' }) : handled;
       }
       if (runDir) {
-        const handled = await runTracked(runDir, req.method, rawPath, res, async () => handleRun({ req, res, url, apiPath: rawPath, runDir, targets, runId: path.basename(runDir), workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, reviewOptions: await reviewOptions(runDir) }));
+        const handled = await runTracked(runDir, req.method, rawPath, res, async () => handleRun({ req, res, url, apiPath: rawPath, runDir, targets, runId: path.basename(runDir), workspace: workspaceTag(), webhookUrl, webhookSecret, webhookEnabled, webhookFetch, onFinish: onFinishFor(false), reviewOptions: await reviewOptions(runDir) }));
         if (handled !== false) return handled;
       } else if (rawPath.startsWith('/api/')) return response(res, 404, { error: 'Not found' });
       if (req.method === 'GET') return await serveStatic(req, res, url.pathname);
@@ -1845,6 +1910,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     }
     await outbox.kick();
   })().catch(error => console.warn(`outbox: ${error.message}`)) : Promise.resolve();
+  server.waitForOnFinishWebhooks = () => Promise.allSettled([...inFlightOnFinish]);
   return server;
 }
 

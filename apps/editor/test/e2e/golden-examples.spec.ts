@@ -367,7 +367,7 @@ test.describe('gate round 2', () => {
     await page.route('**/api/examples', async route => { if (route.request().method() === 'POST') { posts++; await gate; } await route.continue(); });
     await save.getByRole('button', { name: '修正例に追加' }).click();
     await save.getByRole('button', { name: '追加', exact: true }).click();
-    const trigger = save.getByRole('button', { name: '修正例に追加' });
+    const trigger = save.getByRole('button', { name: 'キャンセル' });
     await expect(trigger).toBeDisabled();
     await trigger.click({ force: true });
     await expect(save.getByRole('button', { name: '追加', exact: true })).toBeVisible();

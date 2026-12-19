@@ -5,10 +5,11 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin: var(--space-4) 0 0;
+  margin: 0;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-card);
+  background: var(--surface);
 }
 
 /* The extra class outranks the completion header's own paragraph style. */
@@ -33,12 +34,22 @@
 
 .completion .finish-push button,
 .completion .finish-push-pr {
-  min-height: 36px;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--ink);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  font: 500 var(--text-sm) var(--font-sans);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--button-h);
+  padding: 0 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink-strong);
+  font: 500 var(--text-sm)/1 var(--font-sans);
+}
+
+.completion .finish-push button:hover:not(:disabled),
+.completion .finish-push-pr:hover {
+  border-color: var(--control-edge);
+  background: var(--sunken);
 }
 
 .completion .finish-push-pr {

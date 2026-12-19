@@ -83,9 +83,38 @@
   --space-5: 24px;
   --space-6: 40px;
 
-  /* Radii (2 steps) */
-  --radius-sm: 2px;
-  --radius-md: 4px;
+  /* Diff: muted terracotta for deletions, burnished brass for insertions (Direction A) */
+  --diff-del-bg: #F3E2DB;
+  --diff-del-ink: #8A3B2F;
+  --diff-ins-bg: #F0E3C6;
+  --diff-ins-ink: #674A1A;
+  --diff-ins-line: #8B672D;
+  --diff-gap: 4px;
+  /* Dark-surface diff tokens for the obsidian onboarding panel (dark in both themes) */
+  --mast-del-bg: #3B251F;
+  --mast-del-ink: #E5AC9D;
+  --mast-ins-bg: #3A2F1B;
+  --mast-ins-ink: #E9CB8E;
+  --mast-ins-line: #D4AD63;
+
+  /* Controls and selection */
+  --control-edge: #8A8274;
+  --thumb: #FBF9F4;
+  --selected: #F2EAD9;
+  --selected-edge: #B9995F;
+  --check-on: var(--accent);
+
+  /* Control heights (Direction A) */
+  --control-h: 32px;
+  --button-h: 36px;
+
+  /* Radii (Direction A) */
+  --radius-mark: 2px;
+  --radius-thumb: 3px;
+  --radius-control: 4px;
+  --radius-card: 4px;
+  --radius-sm: var(--radius-mark);
+  --radius-md: var(--radius-control);
 
   /* Focus ring (1 unified ring + inverse for dark surfaces) */
   --focus-ring: 2px solid var(--ink);
@@ -103,6 +132,13 @@
 
   /* Layout frame */
   --frame-pad: max(var(--space-5), calc((100vw - 1160px) / 2));
+}
+
+@media (max-width: 640px) {
+  :root {
+    --control-h: 44px;
+    --button-h: 44px;
+  }
 }
 
 /* Dark (Brand Book 9). The OS asks for it unless the writer chose Light in Settings; choosing Dark asks for it outright.
@@ -139,6 +175,15 @@
     --accent-text: #E0BC72;
     --accent-mark: #D4AD63;
     --danger: #F5A596;
+    --diff-del-bg: #3B251F;
+    --diff-del-ink: #E5AC9D;
+    --diff-ins-bg: #3A2F1B;
+    --diff-ins-ink: #E9CB8E;
+    --diff-ins-line: #D4AD63;
+    --control-edge: #857B6D;
+    --thumb: #37312A;
+    --selected: #2E281D;
+    --selected-edge: #7D6638;
     --scrim: rgba(0, 0, 0, 0.56);
     --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.48);
     --focus-ring: 2px solid var(--ink-strong);
@@ -177,6 +222,15 @@
   --accent-text: #E0BC72;
   --accent-mark: #D4AD63;
   --danger: #F5A596;
+  --diff-del-bg: #3B251F;
+  --diff-del-ink: #E5AC9D;
+  --diff-ins-bg: #3A2F1B;
+  --diff-ins-ink: #E9CB8E;
+  --diff-ins-line: #D4AD63;
+  --control-edge: #857B6D;
+  --thumb: #37312A;
+  --selected: #2E281D;
+  --selected-edge: #7D6638;
   --scrim: rgba(0, 0, 0, 0.56);
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.48);
   --focus-ring: 2px solid var(--ink-strong);

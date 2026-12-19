@@ -117,11 +117,11 @@
 }
 
 /* Buttons: a quick tint on hover and a small detent under the finger. */
-:is(.btn-primary, .btn-secondary, .btn-quiet, .btn-ink, .btn-danger, .setup-go, .setup-sample-card, .setup-reveal-go, .cand-adopt, .cand-skip, .load-actions button, .settings-segments button) {
+:is(.btn-primary, .btn-secondary, .btn-quiet, .btn-ink, .btn-danger, .setup-go, .setup-sample-card, .setup-reveal-go, .cand-adopt, .cand-skip, .load-actions button, .settings-segments button, .example-save-trigger, .finish-diff-more, .settings-add-hook) {
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
 }
 
-:is(.btn-primary, .btn-secondary, .btn-quiet, .btn-ink, .btn-danger, .setup-go, .setup-sample-card, .setup-reveal-go, .cand-adopt, .cand-skip, .load-actions button):active:not(:disabled) {
+:is(.btn-primary, .btn-secondary, .btn-quiet, .btn-ink, .btn-danger, .setup-go, .setup-sample-card, .setup-reveal-go, .cand-adopt, .cand-skip, .load-actions button, .example-save-trigger, .finish-diff-more, .settings-add-hook):active:not(:disabled) {
   scale: 0.985;
 }
 
@@ -138,11 +138,13 @@
 }
 
 /* Toggles: the thumb travels on a small spring. */
-.review-switch-thumb {
-  transition: transform var(--dur-mid) var(--ease-spring);
+.review-switch-thumb,
+.bragi-switch-track::after {
+  transition: transform var(--dur-mid) var(--ease-spring), translate var(--dur-mid) var(--ease-spring);
 }
 
-.review-switch-track {
+.review-switch-track,
+.bragi-switch-track {
   transition: background-color var(--dur-fast) var(--ease-out);
 }
 

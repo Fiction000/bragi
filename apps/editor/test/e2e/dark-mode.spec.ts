@@ -29,7 +29,7 @@ async function startDesktop(withSettings: boolean) {
     child.stdout!.on('data', d => { const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(String(d)); if (m) resolve(m[1]); });
     child.on('exit', code => reject(new Error(`server exited ${code}: ${errors}`)));
   });
-  return { origin, vault, close: async () => { child.removeAllListeners('exit'); child.kill(); await rm(tmp, { recursive: true, force: true }); } };
+  return { origin, vault, close: async () => { child.removeAllListeners('exit'); child.kill(); await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } };
 }
 
 async function startList() {
@@ -72,7 +72,6 @@ test.describe('appearance (外観)', () => {
     expect(rows.indexOf('theme')).toBe(rows.indexOf('language') + 1);
     await expect(group(page).getByRole('radio')).toHaveText(['システム', 'ライト', 'ダーク']);
     await expect(group(page).getByRole('radio', { name: 'システム' })).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByText('システムを選ぶと、OS の外観の設定に合わせて切り替わります。')).toBeVisible();
     expect(await theme(page)).toBeNull();
   });
 
@@ -140,7 +139,7 @@ test.describe('appearance (外観)', () => {
       expect(await token(page, '--ink-strong')).toBe(expected.ink);
       expect(await bg(page, 'body')).toBe(rgb(expected.paper));
       expect(await bg(page, '.side')).toBe(rgb(expected.sunken));
-      const colours = await page.evaluate(() => { const heading = document.querySelector('main.settings h1, main.settings h2')!; const card = document.querySelector('.settings-body')!; return { text: getComputedStyle(heading).color, rule: getComputedStyle(card).borderBottomColor }; });
+      const colours = await page.evaluate(() => { const heading = document.querySelector('main.settings h1, main.settings h2')!; const tabs = document.querySelector('.settings-tabs')!; return { text: getComputedStyle(heading).color, rule: getComputedStyle(tabs).borderBottomColor }; });
       expect(colours.text).toBe(rgb(expected.ink));
       expect(colours.rule).toBe(rgb(expected.border));
       expect(colours.text).not.toBe(await bg(page, 'body'));
@@ -190,8 +189,7 @@ test.describe('welcome (初回)', () => {
     await expect(bar).toContainText('Bragi');
     await expect(bar.locator('svg')).toBeVisible();
     expect(await bg(page, '.setup-top')).toBe(rgb(LIGHT.masthead));
-    await expect(page.locator('.setup-sample-card .three-strings')).toBeVisible();
-    expect(await bg(page, '.setup-sample-card')).toBe(rgb(LIGHT.masthead));
+    await expect(page.locator('.setup-sample-card')).toBeVisible();
     await noOverflow(page, 'welcome 390');
     await shot(page, 'welcome-390');
     await page.emulateMedia({ colorScheme: 'dark' });

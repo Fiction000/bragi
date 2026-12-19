@@ -98,3 +98,77 @@ test('pickNextDraft orders candidates by title, not by the order the list came i
   assert.equal(pickNextDraft(drafts, '/r/a/').href, '/r/i/');
   assert.equal(pickNextDraft([...drafts].reverse(), '/r/a/').href, '/r/i/');
 });
+
+test('charDiff diffs English prose by word/phrase rather than character-level fragments', () => {
+  const cases = [
+    [
+      'In this update, we plan to align the drafts list, completion review, and settings under one calm design language.',
+      'In this update, we will unify the drafts list, completion screen, and settings under one editorial design language.',
+      [['plan to align', 'will unify'], ['review', 'screen'], ['calm', 'editorial']],
+    ],
+    [
+      'Every decision a writer makes becomes concrete evidence for the next draft.',
+      'Every decision a writer makes becomes reusable guidance for future drafts.',
+      [['concrete evidence', 'reusable guidance'], ['the next draft', 'future drafts']],
+    ],
+  ];
+  for (const [before, after, pairs] of cases) {
+    const d = charDiff(before, after);
+    assert.equal(side(d, 'del'), before);
+    assert.equal(side(d, 'ins'), after);
+    const changes = [];
+    for (let i = 0; i < d.length; i++) {
+      if (d[i].type === 'del' && d[i + 1]?.type === 'ins') {
+        changes.push([d[i].text.trim(), d[i + 1].text.trim()]);
+        i++;
+      }
+    }
+    assert.deepEqual(changes, pairs);
+  }
+});
+
+test('charDiff handles Japanese phrase edits and deletions cleanly', () => {
+  const d1 = charDiff('こんにちは、下書き。今日は見直しをします。', 'こんにちは、！Draft。今日は見直しをします。');
+  assert.deepEqual(d1, [
+    { type: 'same', text: 'こんにちは、' },
+    { type: 'del', text: '下書き' },
+    { type: 'ins', text: '！Draft' },
+    { type: 'same', text: '。今日は見直しをします。' },
+  ]);
+  const d2 = charDiff('一貫した手触りに整える予定です。', '一貫した手触りに整える予定。');
+  assert.deepEqual(d2, [
+    { type: 'same', text: '一貫した手触りに整える予定' },
+    { type: 'del', text: 'です' },
+    { type: 'same', text: '。' },
+  ]);
+});
+
+test('charDiff falls back to word/punctuation tokenization when Intl.Segmenter is unavailable', () => {
+  const orig = Intl.Segmenter;
+  Object.defineProperty(Intl, 'Segmenter', { value: undefined, configurable: true, writable: true });
+  try {
+    const before = 'We plan to align under one calm language.';
+    const after = 'We will unify under one editorial language.';
+    const d = charDiff(before, after);
+    assert.equal(side(d, 'del'), before);
+    assert.equal(side(d, 'ins'), after);
+    assert.ok(d.some(s => s.type === 'del' && s.text.trim() === 'plan to align'));
+    assert.ok(d.some(s => s.type === 'ins' && s.text.trim() === 'will unify'));
+    assert.ok(d.some(s => s.type === 'del' && s.text.trim() === 'calm'));
+    assert.ok(d.some(s => s.type === 'ins' && s.text.trim() === 'editorial'));
+  } finally {
+    Object.defineProperty(Intl, 'Segmenter', { value: orig, configurable: true, writable: true });
+  }
+});
+
+test('compactSegments aligns English ellipsis truncation to word boundaries', () => {
+  const before = 'This very long introductory sentence appears before the calm paragraph and continues with many extra words afterward.';
+  const after = 'This very long introductory sentence appears before the editorial paragraph and continues with many extra words afterward.';
+  const compact = compactSegments(charDiff(before, after), 20);
+  assert.match(compact[0].text, /^…[A-Za-z]/);
+  // Should not slice "sentence" or "appears" in the middle of a word
+  assert.ok(!compact[0].text.startsWith('…tence') && !compact[0].text.startsWith('…pears'), `unexpected mid-word start cut: ${compact[0].text}`);
+  const tail = compact.at(-1).text;
+  assert.match(tail, /…$/);
+  assert.ok(!tail.endsWith('continu…') && !tail.endsWith('conti…'), `unexpected mid-word end cut: ${tail}`);
+});

@@ -1,7 +1,7 @@
 import { boldFix } from './bold-fix';
 // The heavier mincho is the editor's alone (the heading the caret is under); the list never draws it, so it loads with this file.
 import '@fontsource/shippori-mincho/600.css';
-import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentProps, type CSSProperties } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type CSSProperties } from 'react';
 import { runViewTransition, type Direction } from './view-transition';
 import { EditorContent, useEditor } from '@tiptap/react';
 import WriterToolbar from './toolbar';
@@ -25,7 +25,7 @@ import { BrandHome } from './shell';
 import { FinishDiff } from './finish-diff';
 import { FinishPush, type PushState } from './finish-push';
 import { CommitNote } from './finish-note';
-import { pickNextDraft } from './finish-summary.mjs';
+import { pickNextDraft, summarizeEdits } from './finish-summary.mjs';
 import { pickInitialTarget, slugFromApiBase } from './run-selection.mjs';
 import { findReplacements, previewContext, replaceSelected } from './search-replace.mjs';
 import { buildImageTransaction, buildMultiTransaction, deleteInlineRange, imageRequestTarget, inlineAnswer, inlineTargetKey, inlineTargetPlugin, inlineTargetSpans, liveImageAt, locateInlineQuote, parseReplacementContent, requestTarget, type InlineAnswer, type RequestImage, type RequestTarget } from './inline-request.mjs';
@@ -72,6 +72,12 @@ type Event = { type: 'edit' | 'saving' | 'saved' | 'failed' | 'conflict' | 'back
 // Why the finished text did not reach the file, in words; an unknown reason is quoted as the server gave it.
 const WRITE_BACK_REASONS = ['changed', 'dialect_violation', 'encoding_changed', 'missing'];
 const writeBackKey = (reason?: string) => (WRITE_BACK_REASONS.includes(reason ?? '') ? `writeBack.${reason}` : 'writeBack.other') as MessageKey;
+const writeBackIssueOf = (wb: unknown): { written: boolean; reason?: string; backupWarning?: boolean } | null => {
+  if (!wb || typeof wb !== 'object') return null;
+  const rec = wb as { written?: unknown; reason?: unknown; backupWarning?: unknown };
+  if (rec.written !== false && !rec.backupWarning) return null;
+  return { written: rec.written !== false, reason: typeof rec.reason === 'string' ? rec.reason : undefined, backupWarning: Boolean(rec.backupWarning) };
+};
 const gitReason = (g: { reason?: string; message?: string }) => { const key = `finish.git.reason.${g.reason}` as MessageKey; return t(key) !== key ? t(key) : g.message ?? ''; };
 const reducer = (m: Model, e: Event): Model => {
   if (e.type === 'reset') return { save: 'clean', finish: 'idle' };
@@ -355,6 +361,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const conflictCheckSeq = useRef(0);
   const [writeBackIssue, setWriteBackIssue] = useState<{ written: boolean; reason?: string; backupWarning?: boolean } | null>(null);
   const [writeBackWritten, setWriteBackWritten] = useState(false);
+  const [ruleProposalCount, setRuleProposalCount] = useState<number | null>(null);
   // Store proposals (agent propose_patch) the writer took or left since the last save: sent once with the next save.
   const storeDecisions = useRef(new Map<string, StoreDecision>());
   const [storeDecisionFailed, setStoreDecisionFailed] = useState(false);
@@ -365,6 +372,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const [source, setSource] = useState('');
   const [draft, setDraft] = useState<State>({ markdown: '', notes: [] });
   const [model, dispatch] = useReducer(reducer, { save: 'clean', finish: 'idle' });
+  const finishedPassageCount = useMemo(() => (model.finish === 'finished' ? summarizeEdits(source, draft.markdown).total : 0), [model.finish, source, draft.markdown]);
   const shellRef = useRef<HTMLElement | null>(null);
   const frontmatterFlush = useRef<(() => Promise<boolean>) | null>(null);
   const frontRef = useRef('');
@@ -697,7 +705,8 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     if (draftGenRef.current !== askedGen) return null; // a later load was asked for meanwhile
     readonlyReviewApplied.current = false;
     resetConflict(); setFinishAsk(false); setFinishError('');
-    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(null); setWriteBackWritten(Boolean(data.writeBack?.written === true));
+    const loadedWriteBack = data.finished ? data.writeBack : null;
+    storeDecisions.current.clear(); setStoreDecisionFailed(false); setOutsideConflict(null); setConflictPanel(false); setConflictNotice(''); setConflictResolved(false); setWriteBackIssue(writeBackIssueOf(loadedWriteBack)); setWriteBackWritten(Boolean(loadedWriteBack?.written === true)); setRuleProposalCount(null);
     setReviewRequest(null);
     loading.current = true; setReviewApplyBusy(false); bulkUndo.current = undefined; bulkUndoApplied.current = undefined; selectedHitsIdentity.current = ''; setSelectedHits([]); setBulkResult(''); headingOriginRef.current = null; lastJumpOriginRef.current = null; setCanReturnToOrigin(false); setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(false); sourceOpenGenRef.current += 1; sourceSessionRef.current = null; setSourceSession(null); setSourceSchemaError(false); pendingFrontRef.current = null; sourceComposing.current = false; frontRef.current = ''; frontRevRef.current = ''; frontSyncedRef.current = false; setFrontRefresh(n => n + 1); base.current = data.revision; runId.current = r.headers.get('x-editor-run-id') ?? runId.current; workspace.current = r.headers.get('x-editor-workspace') ?? workspace.current;
     savedStyle.current = fileStyle(data.state.markdown);
@@ -1596,7 +1605,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
       const wb = result.writeBack;
       if (targetIdRef.current === id && draftGenRef.current === gen) {
         setWriteBackWritten(wb?.written === true);
-        setWriteBackIssue(wb && (wb.written === false || wb.backupWarning) ? { written: wb.written !== false, reason: typeof wb.reason === 'string' ? wb.reason : undefined, backupWarning: Boolean(wb.backupWarning) } : null);
+        setWriteBackIssue(writeBackIssueOf(wb));
         if (wb?.written === false && wb.reason === 'changed') void checkOutsideConflict();
       }
       if (targetIdRef.current !== id || draftGenRef.current !== gen) return;
@@ -2187,7 +2196,7 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
   const inspectorHasData = activeJudgments.length > 0 || activeBrief.examples.length > 0 || count > 0;
   const askFinish = () => { if (!finishBlocked) { setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setFinishAsk(true); } };
   return <div className={`app${expanded ? ' has-expanded-mobile-sheet' : ''}`}>
-    <header className={`top${headerHidden ? ' is-hidden' : ''}`}><div className="masthead-left">{!backLink && <BrandHome go={onHome} back />}{backLink}{backLink && <span className="masthead-divider" aria-hidden="true" />}{targets.length > 1 ? <button className="doc-title has-versions" aria-haspopup="dialog" aria-label={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}><span className="doc-title-text">{target.title}</span></button> : <span className="doc-title" title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })}><span className="doc-title-text">{target.title}</span></span>}</div>{protectedCount > 0 && !sourceSession && <span className="protected-notice" title={t('protected.notice', { n: protectedCount })}><ProtectedLock /><span className="protected-notice-text">{t('protected.notice', { n: protectedCount })}</span></span>}<div className="masthead-right"><span role="status" data-save-state={model.save} key={`save-${savePulse}`} className={`save-state ${model.save}${savePulse ? ' is-confirmed' : ''}`} title={t('save.shortcut')}>{statusText(model.save)}</span>{model.finish !== 'finished' && sourceSession && <button type="button" className="source-toggle" data-testid="source-toggle" disabled={sourceBlocked} aria-pressed="true" title={t('source.back')} onClick={() => exitSource()}><BragiIcon name="editor-source" size={14} className="top-btn-icon" />{t('source.back')}</button>}{model.finish !== 'finished' && !sourceSession && <button type="button" ref={inspectorToggleRef} className="inspector-toggle" data-testid="inspector-toggle" aria-expanded={inspectorOpen} onClick={toggleInspector}>{inspectorHasData && <span className="inspector-dot" aria-hidden="true" />}<span>{inspectorTotal > 0 ? t('inspector.toggleCount', { n: inspectorTotal }) : t('inspector.toggle')}</span></button>}<button type="button" ref={menuTriggerRef} className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-haspopup="menu" aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" aria-haspopup="dialog" disabled={finishBlocked} onClick={askFinish}><BragiIcon name="editor-done" size={14} className="top-btn-icon" />{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu switchable={targets.length > 1} version={t('doc.version', { medium: mediumLabel(target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} sourceDisabled={sourceBlocked} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)}
+    <header className={`top${headerHidden ? ' is-hidden' : ''}${model.finish === 'finished' ? ' is-finished' : ''}`}><div className="masthead-left">{!backLink && <BrandHome go={onHome} back />}{backLink}{backLink && <span className="masthead-divider" aria-hidden="true" />}{targets.length > 1 ? <button className="doc-title has-versions" aria-haspopup="dialog" aria-label={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })} onClick={() => { headingOriginRef.current = null; setDiffLegendOpen(false); setSheet('none'); setExpanded(false); setSwitcher(true); }}><span className="doc-title-text">{target.title}</span></button> : <span className="doc-title" title={t('doc.label', { title: target.title, medium: mediumLabel(target.medium), version: target.version })}><span className="doc-title-text">{target.title}</span></span>}</div>{protectedCount > 0 && !sourceSession && <span className="protected-notice" title={t('protected.notice', { n: protectedCount })}><ProtectedLock /><span className="protected-notice-text">{t('protected.notice', { n: protectedCount })}</span></span>}<div className="masthead-right">{model.finish !== 'finished' && <span role="status" data-save-state={model.save} key={`save-${savePulse}`} className={`save-state ${model.save}${savePulse ? ' is-confirmed' : ''}`} title={t('save.shortcut')}>{statusText(model.save)}</span>}{model.finish !== 'finished' && sourceSession && <button type="button" className="source-toggle" data-testid="source-toggle" disabled={sourceBlocked} aria-pressed="true" title={t('source.back')} onClick={() => exitSource()}><BragiIcon name="editor-source" size={14} className="top-btn-icon" />{t('source.back')}</button>}{model.finish !== 'finished' && !sourceSession && <button type="button" ref={inspectorToggleRef} className="inspector-toggle" data-testid="inspector-toggle" aria-expanded={inspectorOpen} onClick={toggleInspector}>{inspectorHasData && <span className="inspector-dot" aria-hidden="true" />}<span>{inspectorTotal > 0 ? t('inspector.toggleCount', { n: inspectorTotal }) : t('inspector.toggle')}</span></button>}<button type="button" ref={menuTriggerRef} className="mobile-menu-trigger" aria-label={t('menu.aria')} aria-haspopup="menu" aria-expanded={sheet === 'menu'} onClick={() => { setDiffLegendOpen(false); setSheet(sheet === 'menu' ? 'none' : 'menu'); setExpanded(false); }}>⋯</button>{model.finish === 'finished' ? <span className="finished-mark" role="status"><span className="finished-check" aria-hidden="true" />{t('finish.done')}</span> : <button type="button" className="btn-primary finish-primary" aria-haspopup="dialog" disabled={finishBlocked} onClick={askFinish}><BragiIcon name="editor-done" size={14} className="top-btn-icon" />{t('finish.button')}</button>}</div>{sheet === 'menu' && <EditorMenu switchable={targets.length > 1} version={t('doc.version', { medium: mediumLabel(target.medium), version: target.version })} readonly={readonly} finished={model.finish === 'finished'} sourceMode={Boolean(sourceSession)} sourceDisabled={sourceBlocked} pendingSuggestions={suggestions.length > 0 ? suggestions.filter(item => item.status !== 'invalid').length : null} showList={Boolean(apiBase)}
       onDismiss={refocus => { setSheet('none'); setExpanded(false); if (refocus) menuTriggerRef.current?.focus(); }}
       onSwitch={() => { headingOriginRef.current = null; setDiffLegendOpen(false); menuTriggerRef.current?.focus(); setSheet('none'); setExpanded(false); setSwitcher(true); }}
       onToggleSource={() => { setSheet('none'); setExpanded(false); if (sourceSession) exitSource(); else void openSource(); }}
@@ -2222,25 +2231,36 @@ export default function App({ onBack, backLabel, backHref = '/', onOpen, onLedge
     {model.finish === 'finished' ? <section className="completion" aria-label={t('completion.title')}>
       <div className="completion-column">
         {askCard}
-        <header className="completion-head"><h1>{t('completion.title')}</h1>{!(writeBackIssue && !writeBackIssue.written) && <p>{t(writeBackWritten ? 'completion.written' : 'completion.saved')}</p>}
+        <header className="completion-head">
+          <div className="completion-banner" data-testid="completion-banner">
+            <span className="completion-seal" aria-hidden="true"><BragiIcon name="editor-done" size={16} /></span>
+            <div className="completion-banner-text">
+              <h1>{t('completion.title')}</h1>
+              <p className="completion-meta" title={!(writeBackIssue && !writeBackIssue.written) ? t(writeBackWritten ? 'completion.written' : 'completion.saved') : undefined}>
+                <span>{finishedPassageCount === 0 ? t('completion.meta.unchanged') : t('completion.meta.edited', { n: finishedPassageCount })}</span>
+                {ruleProposalCount !== null && ruleProposalCount > 0 && <span>{t('completion.meta.rules', { n: ruleProposalCount })}</span>}
+                {!(writeBackIssue && !writeBackIssue.written) && <span data-testid="completion-save-status">{t(writeBackWritten ? 'completion.meta.written' : 'completion.meta.saved')}</span>}
+              </p>
+            </div>
+            <div className="completion-actions completion-banner-actions">
+              {reopenable && <button type="button" className="btn-quiet reopen-draft" disabled={reopening === 'busy'} onClick={() => void reopen()}>{t('completion.reopen')}</button>}
+              {next && apiBase && <a className="btn-quiet to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('nav.toList')}</a>}
+              {Boolean(closeoutSlug) && <button type="button" className="btn-secondary completion-closeout" data-testid="completion-closeout" disabled={closingOut === 'busy'} aria-busy={closingOut === 'busy'} onClick={() => void closeOut()}>{t(closingOut === 'busy' ? 'completion.closeoutBusy' : 'completion.closeout')}</button>}
+              {next ? (next.targetId
+                ? <button type="button" className="btn-primary" title={t('completion.next.hint', { title: next.title })} onClick={() => void switchTo(next.targetId!)}>{t('completion.next.try')}</button>
+                : <a className="btn-primary" href={next.href} title={t('completion.next.hint', { title: next.title })} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!, 'forward'); }}>{t('completion.next.try')}</a>)
+                : apiBase && <a className="btn-primary" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('completion.toDrafts')}</a>}
+            </div>
+          </div>
           {writeBackIssue && <p className="writeback-notice" role={writeBackIssue.written ? 'status' : 'alert'} data-testid="writeback-notice" data-reason={writeBackIssue.reason ?? (writeBackIssue.backupWarning ? 'backup' : undefined)}>{t(writeBackIssue.written ? 'writeBack.backupWarning' : writeBackKey(writeBackIssue.reason), { reason: writeBackIssue.reason ?? '' })}</p>}
+          {closeoutError && <p className="closeout-failed" role="alert" data-testid="closeout-error">{closeoutError}</p>}
+          {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
           {/* In the header, which spans both columns of a wide finish screen. */}
-          {pushable && <FinishPush key={`push-${target.id}-${draftGen}-${workspace.current}`} initial={pushable} workspace={workspace.current} onSent={() => { if (targetIdRef.current === target.id && draftGenRef.current === draftGen) setPushed(true); }} />}</header>
+          {pushable && <FinishPush key={`push-${target.id}-${draftGen}-${workspace.current}`} initial={pushable} workspace={workspace.current} onSent={() => { if (targetIdRef.current === target.id && draftGenRef.current === draftGen) setPushed(true); }} />}
+        </header>
         <FrontmatterDrawer key={`fm-done-${target.id}`} apiBase={apiBase} targetId={target.id} readonly />
         <FinishDiff key={`diff-${target.id}`} before={source} after={draft.markdown} examples={activeBrief.draft ? { draft: activeBrief.draft, medium: target.medium || null, mediumLabel: mediumLabel(target.medium), title: target.title } : null} />
-        <FinishJudgments key={`judgments-${target.id}`} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} canSuggestRules={Boolean(activeBrief.draft)} hasAgentSettings={agentSettings} onSettings={onSettings} />
-        <div className="completion-actions">
-          {next ? <div className="completion-next">
-            {next.targetId ? <button type="button" className="btn-primary" onClick={() => void switchTo(next.targetId!)}>{t('completion.next.try')}</button>
-              : <a className="btn-primary" href={next.href} onClick={e => { if (!onOpen || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onOpen(next.href!, 'forward'); }}>{t('completion.next.try')}</a>}
-            <p>{t('completion.next.hint', { title: next.title })}</p></div>
-            : apiBase && <a className="btn-primary" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('completion.toDrafts')}</a>}
-          {Boolean(closeoutSlug) && <button type="button" className="btn-secondary completion-closeout" data-testid="completion-closeout" disabled={closingOut === 'busy'} aria-busy={closingOut === 'busy'} onClick={() => void closeOut()}>{t(closingOut === 'busy' ? 'completion.closeoutBusy' : 'completion.closeout')}</button>}
-          <div className="completion-quiet">
-            {next && apiBase && <a className="to-list" href="/" onClick={e => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); goBack(); }}>{t('nav.toList')}</a>}
-            {reopenable && <button type="button" className="reopen-draft" disabled={reopening === 'busy'} onClick={() => void reopen()}>{t('completion.reopen')}</button>}</div></div>
-        {closeoutError && <p className="closeout-failed" role="alert" data-testid="closeout-error">{closeoutError}</p>}
-        {reopening === 'failed' && <p className="reopen-failed" role="alert">{t('completion.reopenFailed')}</p>}
+        <FinishJudgments key={`judgments-${target.id}`} apiBase={apiBase} targetId={target.id} medium={target.medium} edited={finishedChanges > 0} canSuggestRules={Boolean(activeBrief.draft)} hasAgentSettings={agentSettings} onSettings={onSettings} onCount={setRuleProposalCount} />
       </div></section> : <>
       <div className={`editor-workspace${!sourceSession && inspectorOpen ? ' is-inspector-open' : ''}`}>
       <div className="editor-workspace-main">

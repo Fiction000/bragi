@@ -22,11 +22,13 @@ type Result =
   | { status: 'done'; draft: string; candidates: Candidate[]; recurrence: Recurrence[]; reviewFeedback?: ReviewFeedback };
 type Scope = 'draft' | 'medium' | 'global';
 
+const EvidenceChevron = () => <svg className="judgment-evidence-chev" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M4 6.25 8 10.25l4-4" /></svg>;
+
 function Evidence({ pairs }: { pairs: Pair[] }) {
   const [open, setOpen] = useState(false);
   if (!pairs.length) return null;
   return <div className="judgment-evidence">
-    <button type="button" className="judgment-evidence-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{t('judge.evidence', { n: pairs.length })} {open ? '▴' : '▾'}</button>
+    <button type="button" className="judgment-evidence-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{t('judge.evidence', { n: pairs.length })}<EvidenceChevron /></button>
     <Fold open={open} className="judgment-evidence-fold"><div className="judgment-evidence-pairs">{pairs.map(p => p.review === 'dismissed' ? <div className="judgment-pair is-dismissed" key={p.id}>
       <del>{p.before}</del>
       <span className="judgment-pair-empty">{t('judge.reviewDismissed')}: {p.offered}</span>
@@ -39,7 +41,7 @@ function Evidence({ pairs }: { pairs: Pair[] }) {
 }
 
 // Drawn once when the card turns to "taken": the stroke runs from the short arm to the long one (motion.css `.judgment-check`).
-const CheckMark = () => <svg className="judgment-check" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5 4.8 9 10 3" pathLength={1} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+const CheckMark = () => <svg className="judgment-check" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.2 8.4 6.5 11.7 12.8 4.6" pathLength={1} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 
 function CandidateRow({ c, medium, retired, onAdopt, onReject, onUndo }: { c: Candidate; medium: string; retired: boolean; onAdopt: (scope: Scope) => Promise<void>; onReject: () => Promise<void>; onUndo: () => Promise<void> }) {
   const [scope, setScope] = useState<Scope>(c.scope);
@@ -74,7 +76,7 @@ function CandidateRow({ c, medium, retired, onAdopt, onReject, onUndo }: { c: Ca
   </article>;
 }
 
-export function FinishJudgments({ apiBase, targetId, medium, edited = true, canSuggestRules = true, hasAgentSettings, onSettings }: { apiBase: string; targetId: string; medium: string; edited?: boolean; canSuggestRules?: boolean; hasAgentSettings?: boolean; onSettings?: () => void }) {
+export function FinishJudgments({ apiBase, targetId, medium, edited = true, canSuggestRules = true, hasAgentSettings, onSettings, onCount }: { apiBase: string; targetId: string; medium: string; edited?: boolean; canSuggestRules?: boolean; hasAgentSettings?: boolean; onSettings?: () => void; onCount?: (count: number | null) => void }) {
   const [result, setResult] = useState<Result | null>(null);
   // Decisions this finish put in the ledger that were taken back out again (the ledger is where that is recorded).
   const [retired, setRetired] = useState<Set<string>>(new Set());
@@ -124,6 +126,12 @@ export function FinishJudgments({ apiBase, targetId, medium, edited = true, canS
     return () => clearTimeout(t);
   }, [result, load]);
 
+  useEffect(() => {
+    if (!onCount) return;
+    if (result?.status === 'done') onCount(result.candidates.length + result.recurrence.length);
+    else onCount(null);
+  }, [result, onCount]);
+
   const post = async (path: string, body: unknown) => {
     const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error ?? t('judge.saveFailedStatus', { status: r.status })); }
@@ -142,8 +150,13 @@ export function FinishJudgments({ apiBase, targetId, medium, edited = true, canS
   };
 
   if (!result) return null;
-  const heading = (n?: number) => <header className="judgments-head"><h2>{n !== undefined && n > 0 ? t('judge.titleCount', { n }) : t('judge.title')}</h2>
-    {n !== undefined && n > 0 && <p>{t('judge.lead')}</p>}</header>;
+  const heading = (n?: number) => <header className="judgments-head">
+    <h2 className="judgments-head-row">
+      <span>{t('judge.title')}</span>
+      {n !== undefined && n > 0 && <>{' '}<span className="judgments-count">{t('judge.count', { n })}</span></>}
+    </h2>
+    {n !== undefined && n > 0 && <p>{t('judge.lead')}</p>}
+  </header>;
   if (result.status === 'off') {
     if (!edited || !canSuggestRules || hasAgentSettings === undefined) return null;
     const settingsLink = <a href="/#/settings" className="judgment-settings-link" onClick={e => { if (onSettings && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onSettings(); } }}>{t('shell.tab.settings')}</a>;

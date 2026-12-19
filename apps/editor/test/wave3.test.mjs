@@ -56,9 +56,10 @@ test('R2-F13 no ungrammatical 戻しられ in the Japanese copy', () => {
 
 test('the spring curve is kept for toggle thumbs: the setup check mark settles with ease-out', async () => {
   const css = await readFile(new URL('../src/setup.css', import.meta.url), 'utf8');
-  const at = css.search(/\.setup-check[\s,{]/);
+  const at = css.search(/\.setup-cards\.agent-picker \.setup-radio[\s,{]/);
   assert.ok(at >= 0);
   const rule = css.slice(at, css.indexOf('}', at));
   assert.ok(rule.includes('transition'));
   assert.ok(!rule.includes('--ease-spring'));
+  assert.ok(!css.includes('--ease-spring'), 'setup.css must not use --ease-spring');
 });

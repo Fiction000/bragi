@@ -46,7 +46,7 @@ async function editAndFinish(page) {
 test('the completion screen lists the judgments; 採る with 全体 writes a global decision, 捨てる marks the proposal', async ({ page }) => {
   await editAndFinish(page);
   await expect(page.getByText('直した内容からルール案を探しています…')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'この直しから見つかったルール案　3 件' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /この直しから見つかったルール案\s*3 件/ })).toBeVisible();
   const first = page.locator('article.judgment').first();
   await expect(first.getByRole('radio', { name: 'エッセイ' })).toHaveAttribute('aria-checked', 'true');
   await first.getByRole('button', { name: /元になった直し 1 か所/ }).click();
@@ -70,7 +70,7 @@ test('a failing agent shows the error and 再試行 brings the judgments', async
   await expect(page.getByText('編集内容は保存済みです。')).toBeVisible();
   fail = false;
   await page.getByRole('button', { name: '再試行' }).click();
-  await expect(page.getByRole('heading', { name: 'この直しから見つかったルール案　3 件' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /この直しから見つかったルール案\s*3 件/ })).toBeVisible();
 });
 
 test('a finish without judgments offers ルール案を探す instead of waiting forever', async ({ page }) => {
@@ -86,7 +86,7 @@ test('a finish without judgments offers ルール案を探す instead of waiting
   const file = path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json');
   await expect.poll(async () => JSON.parse(await readFile(file, 'utf8').catch(() => '{}')).status).toBe('done');
   await page.getByRole('button', { name: 'ルール案を探す' }).click();
-  await expect(page.getByRole('heading', { name: 'この直しから見つかったルール案　3 件' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /この直しから見つかったルール案\s*3 件/ })).toBeVisible();
 });
 
 test('a read that fails offers 再読み込み, which reads again instead of starting a new run', async ({ page }) => {
@@ -100,5 +100,5 @@ test('a read that fails offers 再読み込み, which reads again instead of sta
   const file = path.join(tmp, 'drafts/editing-sample/editor-run/05_final/editor/editing-v1/judgments.json');
   await expect.poll(async () => JSON.parse(await readFile(file, 'utf8').catch(() => '{}')).status).toBe('done');
   await page.getByRole('button', { name: '再読み込み' }).click();
-  await expect(page.getByRole('heading', { name: 'この直しから見つかったルール案　3 件' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /この直しから見つかったルール案\s*3 件/ })).toBeVisible();
 });

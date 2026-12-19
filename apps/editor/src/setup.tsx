@@ -26,12 +26,16 @@ const KINDS: Kind[] = ['obsidian', 'github', 'folder'];
 const STEPS: Step[] = ['where', 'scope', 'agent'];
 const SOON = [{ id: 'notion', name: 'setup.soon.notion' }, { id: 'gdocs', name: 'setup.soon.gdocs' }] as const;
 
-// One slot per card, so a mark is swapped in one place. Obsidian's is a plain faceted stone, not its logo.
+// One slot per card, so a mark is swapped in one place. Obsidian's is a plain faceted stone (1.25px), GitHub uses its official brand mark per ICONS.md, Folder uses 1.25px stroke.
 const CARD_ICONS: Record<Kind, ReactNode> = {
-  obsidian: <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2 15.6 6l-1.2 8.3L10 17.8l-4.4-3.5L4.4 6zM10 2.2 8 10l2 7.8M15.6 6 8 10 5.6 14.3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>,
-  github: <svg viewBox="0 0 98 96" aria-hidden="true"><path fillRule="evenodd" clipRule="evenodd" d="M48.854 0C21.839 0 0 22 0 49.217c0 21.756 13.993 40.172 33.405 46.69 2.427.49 3.316-1.059 3.316-2.362 0-1.141-.08-5.052-.08-9.127-13.59 2.934-16.42-5.867-16.42-5.867-2.184-5.704-5.42-7.17-5.42-7.17-4.448-3.015.324-3.015.324-3.015 4.934.326 7.523 5.052 7.523 5.052 4.367 7.496 11.404 5.378 14.235 4.074.404-3.178 1.699-5.378 3.074-6.6-10.839-1.141-22.243-5.378-22.243-24.283 0-5.378 1.94-9.778 5.014-13.2-.485-1.222-2.184-6.275.486-13.038 0 0 4.125-1.304 13.426 5.052a46.97 46.97 0 0 1 12.214-1.63c4.125 0 8.33.571 12.213 1.63 9.302-6.356 13.427-5.052 13.427-5.052 2.67 6.763.97 11.816.485 13.038 3.155 3.422 5.015 7.822 5.015 13.2 0 18.905-11.404 23.06-22.324 24.283 1.78 1.548 3.316 4.481 3.316 9.126 0 6.6-.08 11.897-.08 13.526 0 1.304.89 2.853 3.316 2.364 19.412-6.52 33.405-24.935 33.405-46.691C97.707 22 75.788 0 48.854 0z" fill="currentColor" /></svg>,
-  folder: <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1 1 0 0 1 1-1h4l1.8 2h7.2a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>,
+  obsidian: <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1.75 12.5 4.8l-1 6.65L8 14.25l-3.5-2.8-1-6.65zM8 1.75 6.4 8 8 14.25M12.5 4.8 6.4 8l-1.9 3.45" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" /></svg>,
+  github: <svg viewBox="0 0 98 96" aria-hidden="true" focusable="false"><path fillRule="evenodd" clipRule="evenodd" d="M48.854 0C21.839 0 0 22 0 49.217c0 21.756 13.993 40.172 33.405 46.69 2.427.49 3.316-1.059 3.316-2.362 0-1.141-.08-5.052-.08-9.127-13.59 2.934-16.42-5.867-16.42-5.867-2.184-5.704-5.42-7.17-5.42-7.17-4.448-3.015.324-3.015.324-3.015 4.934.326 7.523 5.052 7.523 5.052 4.367 7.496 11.404 5.378 14.235 4.074.404-3.178 1.699-5.378 3.074-6.6-10.839-1.141-22.243-5.378-22.243-24.283 0-5.378 1.94-9.778 5.014-13.2-.485-1.222-2.184-6.275.486-13.038 0 0 4.125-1.304 13.426 5.052a46.97 46.97 0 0 1 12.214-1.63c4.125 0 8.33.571 12.213 1.63 9.302-6.356 13.427-5.052 13.427-5.052 2.67 6.763.97 11.816.485 13.038 3.155 3.422 5.015 7.822 5.015 13.2 0 18.905-11.404 23.06-22.324 24.283 1.78 1.548 3.316 4.481 3.316 9.126 0 6.6-.08 11.897-.08 13.526 0 1.304.89 2.853 3.316 2.364 19.412-6.52 33.405-24.935 33.405-46.691C97.707 22 75.788 0 48.854 0z" fill="currentColor" /></svg>,
+  folder: <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.25 4.2a1.2 1.2 0 0 1 1.2-1.2h3.1l1.4 1.6h4.6a1.2 1.2 0 0 1 1.2 1.2v6a1.2 1.2 0 0 1-1.2 1.2h-9.1a1.2 1.2 0 0 1-1.2-1.2V4.2Z" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" /></svg>,
 };
+const ArrowRight = () => <svg className="setup-arrow-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 8h9.75M9 4.25 12.75 8 9 11.75" /></svg>;
+const ArrowLeft = () => <svg className="setup-arrow-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M13 8H3.25M7 4.25 3.25 8 7 11.75" /></svg>;
+const ChevronIcon = () => <svg className="setup-chev-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M4 6.25 8 10.25l4-4" /></svg>;
+const CheckSmall = () => <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3.2 8.4 6.5 11.7 12.8 4.6" /></svg>;
 
 const bump = (id: string) => { try { localStorage.setItem(`bragi.soon.${id}`, String(Number(localStorage.getItem(`bragi.soon.${id}`) ?? 0) + 1)); } catch { /* the count is only a note to ourselves */ } };
 // A server code the screen has words for is shown in the writer's language; anything else shows the server's own sentence.
@@ -70,6 +74,9 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   const [chosenCount, setChosenCount] = useState(0);
   const [agent, setAgent] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState('');
+  const [keyInvalid, setKeyInvalid] = useState(false);
+  const [otherWaysOpen, setOtherWaysOpen] = useState(false);
+  const keyInputRef = useRef<HTMLInputElement>(null);
   const [said, setSaid] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -189,11 +196,23 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   };
   const submit = async () => {
     if (busyRef.current) return;
+    if (!agent) {
+      setError(t('setup.err.agent'));
+      document.querySelector<HTMLInputElement>('.agent-picker input[type="radio"]:not(:disabled)')?.focus();
+      return;
+    }
+    const activeChoice = facts?.agents.find(o => o.agent === agent);
+    if (agent !== NO_AGENT && activeChoice?.kind === 'apiKey' && !activeChoice.keyConfigured && apiKey.trim() === '') {
+      setKeyInvalid(true);
+      keyInputRef.current?.focus();
+      return;
+    }
+    setKeyInvalid(false);
     hold(true); setError('');
     try {
       await post('/api/setup', {
         ...(sample ? { sample: true } : { folder: info!.root, ...(scope ? { scope } : {}) }),
-        agent, apiKey: agent !== NO_AGENT && facts?.agents.find(o => o.agent === agent)?.kind === 'apiKey' ? apiKey.trim() || undefined : undefined, lang: getLang(),
+        agent, apiKey: agent !== NO_AGENT && activeChoice?.kind === 'apiKey' ? apiKey.trim() || undefined : undefined, lang: getLang(),
       });
       onDone();
     } catch (e) { setError((e as Error).message); hold(false); }
@@ -222,7 +241,6 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   const steps = useSlidingIndicator<HTMLElement>(`${stepIndex}:${Boolean(facts)}`);
 
   if (!facts) return <main className="setup">{error && <p role="alert" className="setup-error">{error}</p>}</main>;
-  const chosen = facts.agents.find(o => o.agent === agent);
   const kindName = t(`setup.kind.${kind}.name` as MessageKey);
   const rootLabel = (path: string) => (path === '' ? t(`setup.root.${kind}` as MessageKey) : path);
   // A folder with no .md of its own (only subfolders) has nothing to pick, so it is left out; ones already picked stay.
@@ -241,8 +259,8 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   else if (step === 'scope') {
     primary = { label: rescope ? t('setup.rescope.save') : relocate ? t('setup.relocate.open') : t(kind === 'folder' ? 'setup.go.folder' : 'setup.go.scope'), disabled: busy || !info || Boolean(gitBad) || !hasArticles || (kind === 'github' && sel.length !== 1), run: () => (rescope ? void saveScope() : relocate ? void openPlace(false) : (setError(''), setChosenCount(count), setStep('agent'))) };
   } else {
-    const ready = agent === NO_AGENT || Boolean(chosen && (chosen.kind === 'cli' ? chosen.detected : chosen.keyConfigured || apiKey.trim() !== ''));
-    primary = { label: t('setup.start'), disabled: busy || !ready, run: () => void submit() };
+    // Keep Start Bragi clickable except while submitting (`busy`); empty API key is guided inline on press.
+    primary = { label: busy ? t('setup.starting') : t('setup.start'), disabled: busy, run: () => void submit() };
   }
 
   const previewLine = () => {
@@ -266,9 +284,9 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
     <aside className="setup-panel" aria-label="Bragi">
       <BrandWordmark className="setup-panel-word" />
       <p className="setup-panel-tagline">{t('setup.brand.tagline')}</p>
-      {/* The product in one glance: a line of prose is revised, and the revision leaves a judgment behind. */}
+      {/* The product in one glance: a line of prose is revised directly on the obsidian panel, and the revision leaves a judgment behind. */}
       <figure className="setup-vignette" aria-hidden="true">
-        <p className="setup-vignette-line">{t('setup.vignette.before')}<del>{t('setup.vignette.cut')}</del><ins>{t('setup.vignette.add')}</ins>{t('setup.vignette.end')}</p>
+        <p className="setup-vignette-line">{t('setup.vignette.before')}<del>{t('setup.vignette.cut').trim()}</del><ins>{t('setup.vignette.add')}</ins>{t('setup.vignette.end')}</p>
         <span className="setup-vignette-link" />
         <p className="setup-vignette-chip"><ThreeStrings className="setup-vignette-strings" height={12} />{t('setup.vignette.judgment')}</p>
       </figure>
@@ -279,7 +297,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
       {!rescope && !relocate && <span className="setup-stepof">{t('setup.stepOf', { n: stepIndex + 1 })}<strong>{t(`setup.step.${step}` as MessageKey)}</strong></span>}
       {!rescope && !relocate && <div className="setup-progress" aria-hidden="true">{STEPS.map((s, i) => <span key={s} className={i <= stepIndex ? 'on' : ''} />)}</div>}
       {!rescope && !relocate && <nav aria-label={t('setup.steps')} ref={steps}><ol>{STEPS.map((s, i) => <li key={s} aria-current={i === stepIndex ? 'step' : undefined} className={i === stepIndex ? 'now' : i < stepIndex ? 'done' : ''}>
-        {i > 0 && <span className="setup-sep" aria-hidden="true">›</span>}<span className="setup-step" data-indicator-on={i === stepIndex || undefined}>{i < stepIndex ? '✓' : i + 1} {t(`setup.step.${s}` as MessageKey)}</span></li>)}</ol><span className="slide-indicator is-underline setup-step-indicator" aria-hidden="true" /></nav>}
+        <span className="setup-step" data-indicator-on={i === stepIndex || undefined}><span className="setup-step-num">{i < stepIndex ? <CheckSmall /> : i + 1}</span>{' '}{t(`setup.step.${s}` as MessageKey)}</span></li>)}</ol><span className="slide-indicator is-underline setup-step-indicator" aria-hidden="true" /></nav>}
     </header>
     <main className="setup-body">
       <div key={step} className={`setup-step-pane is-${moved.dir}`}>
@@ -290,37 +308,44 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
         {!rescope && !relocate && (facts.missingFolder || facts.settingsReset) && <p className="setup-recovery" role="status">
           {facts.missingFolder ? t(`setup.missing.${facts.missingFolder.reason}` as MessageKey, { name: facts.missingFolder.name }) : t('setup.settingsReset')}
         </p>}
-        <button type="button" className={`setup-sample-card${nextReady ? ' is-secondary' : ''}`} onClick={goSample} disabled={busy}>
-          <ThreeStrings className="setup-sample-strings" height={36} />
-          <span className="setup-sample-text"><strong>{t('setup.sample.link')}</strong><span>{t('setup.sample.note')}</span></span>
-          <span className="setup-sample-go" aria-hidden="true">→</span>
-        </button>
-        {!relocate && <div className="hub-actions hub-links">
-          {!rescope && <a className="hub-link" href="#/copy-demo">{t('copy.demo.open')} →</a>}
-          <a className="hub-link" href="#/setup">{t('hub.title')} →</a>
-          {!facts.missingFolder && <button type="button" className="setup-link" disabled={busy} onClick={tryLesson}>{t('hub.quick')}</button>}
-        </div>}
-        <p className="setup-own">{t('setup.sample.heading')}</p>
         <div className="setup-cards setup-sources" role="radiogroup" aria-label={t('setup.sample.heading')}>
           {KINDS.map(k => { const on = picked && kind === k; return <label key={k} className={`setup-card setup-card-kind${on ? ' on' : ''}`}>
             <input type="radio" name="kind" className="setup-card-input" checked={on} onChange={() => { if (!busyRef.current) { setKind(k); setPicked(true); } }} disabled={busy} aria-label={t(`setup.kind.${k}.name` as MessageKey)} />
             <span className="setup-icon">{CARD_ICONS[k]}</span>
             <span className="setup-card-text"><strong>{t(`setup.kind.${k}.name` as MessageKey)}</strong><span className="setup-opens">{t(`setup.kind.${k}.opens` as MessageKey)}</span></span>
-            <span className="setup-check" aria-hidden="true" />
+            <span className="setup-source-go" aria-hidden="true"><ArrowRight /></span>
           </label>; })}
         </div>
         {/* The folder is asked for only once a source is chosen; until then the field is closed and out of the tab order. */}
         <div className={`disclose setup-reveal-wrap${picked ? ' is-open' : ''}`} inert={!picked || undefined}>
           <div><div className="setup-reveal">
             {!canPick && <input className="setup-path-input" aria-label={t('setup.folderPath')} placeholder="~/Documents/notes" value={folder} onChange={e => setFolder(e.target.value)} disabled={busy} onKeyDown={e => { if (isImeComposing(e)) return; if (e.key === 'Enter' && folder.trim()) void chooseAndInspect(kind); }} />}
-            <button type="button" className="setup-reveal-go" disabled={primary.disabled} onClick={primary.run}>{primary.label}<span className="setup-reveal-arrow" aria-hidden="true">→</span></button>
+            <button type="button" className="setup-reveal-go" disabled={primary.disabled} onClick={primary.run}>{primary.label}<ArrowRight /></button>
           </div></div>
         </div>
-        <p className="setup-soon">
-          <span className="setup-soon-label">{t('setup.soon')}</span>
-          {SOON.map(s => <button key={s.id} type="button" className={said?.id === s.id ? 'pressed' : ''} onClick={() => { bump(s.id); setSaid({ id: s.id, text: t('setup.soon.said', { name: t(s.name) }) }); }}>{t(s.name)}</button>)}
-          {said && <span className="setup-soon-said" role="status">{said.text}</span>}
-        </p>
+        <button type="button" className={`setup-sample-card${nextReady ? ' is-secondary' : ''}`} onClick={goSample} disabled={busy}>
+          <span className="setup-sample-text"><strong>{t('setup.sample.link')}</strong><span>{t('setup.sample.note')}</span></span>
+          <span className="setup-sample-go" aria-hidden="true"><ArrowRight /></span>
+        </button>
+        <div className="setup-end">
+          {!relocate && <div className="setup-other-ways">
+            <button type="button" className="setup-other-toggle" aria-expanded={otherWaysOpen} onClick={() => setOtherWaysOpen(v => !v)}>
+              <span>{t('setup.otherWays')}</span><ChevronIcon />
+            </button>
+            <div className={`disclose setup-other-fold${otherWaysOpen ? ' is-open' : ''}`} inert={!otherWaysOpen || undefined}>
+              <div><div className="hub-actions hub-links">
+                {!rescope && <a className="hub-link" href="#/copy-demo">{t('copy.demo.open')}</a>}
+                <a className="hub-link" href="#/setup">{t('hub.title')}</a>
+                {!facts.missingFolder && <button type="button" className="setup-link" disabled={busy} onClick={tryLesson}>{t('hub.quick')}</button>}
+              </div></div>
+            </div>
+          </div>}
+          <p className="setup-soon">
+            <span className="setup-soon-label">{t('setup.soon')}</span>
+            {SOON.map(s => <button key={s.id} type="button" className={said?.id === s.id ? 'pressed' : ''} onClick={() => { bump(s.id); setSaid({ id: s.id, text: t('setup.soon.said', { name: t(s.name) }) }); }}>{t(s.name)}</button>)}
+            {said && <span className="setup-soon-said" role="status">{said.text}</span>}
+          </p>
+        </div>
       </>}
       {step === 'scope' && info && <>
         <h1>{kind === 'github' ? t('setup.github.title') : kind === 'folder' ? (info.over ? t('setup.over.title') : t('setup.folder.title')) : t('setup.obsidian.title')}</h1>
@@ -330,8 +355,13 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
         {kind === 'github' && info.git.repo && <p className="setup-git"><span className="setup-git-label">{t('setup.git.label')}</span><span>{info.git.name}</span><span className="setup-git-branch">{info.git.branch ? t('setup.git.branch', { branch: info.git.branch }) : t('setup.git.detached')}</span></p>}
         {kind === 'obsidian' && !info.obsidian && <p className="setup-note">{t('setup.obsidian.missing')}</p>}
         {asVault && !rescope && <p className="setup-note">{t('setup.folder.obsidian')} <button type="button" className="setup-link small" disabled={busy} onClick={() => { if (busyRef.current) return; setKind('obsidian'); startScope(info, 'obsidian'); }}>{t('setup.folder.asObsidian')} ›</button></p>}
-        {kind === 'folder' && !info.over && <table className="setup-table"><thead><tr><th>{t('setup.folder.count', { n: info.total })}</th><th className="num">{t('setup.folder.first', { n: info.preview.length })}</th></tr></thead>
-          <tbody>{info.preview.map(p => <tr key={p.path} className="title-row"><td colSpan={2}>{p.title}</td></tr>)}{info.total > info.preview.length && <tr><td colSpan={2} className="muted">{t('setup.folder.more', { n: info.total - info.preview.length })}</td></tr>}</tbody></table>}
+        {kind === 'folder' && !info.over && (info.total === 0 && rescope
+          ? <div className="setup-empty-folder">
+            <p className="setup-note">{t('setup.folder.empty')}</p>
+            <button type="button" className="setup-act-btn" disabled={busy} onClick={() => { if (!busyRef.current) { if (canPick) void chooseAndInspect(kind); else setStep('where'); } }}>{t('setup.folder.chooseAnother')}</button>
+          </div>
+          : <table className="setup-table"><thead><tr><th>{t('setup.folder.count', { n: info.total })}</th><th className="num">{t('setup.folder.first', { n: info.preview.length })}</th></tr></thead>
+            <tbody>{info.preview.map(p => <tr key={p.path} className="title-row"><td colSpan={2}>{p.title}</td></tr>)}{info.total > info.preview.length && <tr><td colSpan={2} className="muted">{t('setup.folder.more', { n: info.total - info.preview.length })}</td></tr>}</tbody></table>)}
         {kind === 'folder' && info.over && <>
           <p className="setup-lead">{t('setup.over.note')}</p>
           <table className="setup-table"><thead><tr><th>{t('setup.table.folder')}</th><th className="num">{t('setup.table.md')}</th></tr></thead>
@@ -353,15 +383,18 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
       </>}
       {step === 'agent' && <>
         <h1>{t('setup.agent.title')}</h1>
-        <SetupAgentPicker options={facts.agents} choice={agent} onChoose={setAgent} busy={busy} checking={busy && agent !== NO_AGENT} title={t('setup.agent.title')} keychain={facts.keychain}
-          apiKey={apiKey} onApiKey={setApiKey} looking={looking} onLookAgain={() => { if (lookingRef.current) return; setError(''); void loadFacts(); }} />
+        <SetupAgentPicker options={facts.agents} choice={agent} onChoose={next => { setAgent(next); setKeyInvalid(false); setError(''); }} busy={busy} checking={busy && agent !== NO_AGENT} title={t('setup.agent.title')} keychain={facts.keychain}
+          apiKey={apiKey} onApiKey={v => { setApiKey(v); if (keyInvalid) setKeyInvalid(false); }} keyInputRef={keyInputRef} keyInvalid={keyInvalid} looking={looking} onLookAgain={() => { if (lookingRef.current) return; setError(''); void loadFacts(); }} />
       </>}
       </div>
       {shownError && <div className="setup-error-row"><p role="alert" className="setup-error">{shownError}</p>{current?.error && !error && <button type="button" className="setup-link small" disabled={busy} onClick={retryPreview}>{t('action.retry')}</button>}</div>}
     </main>
     {(step !== 'where' || rescope || relocate) && <footer className="setup-foot">
-      <button type="button" className="setup-back" onClick={back} disabled={busy}>‹ {t('setup.back')}</button>
-      <div className="setup-foot-body"><div className="setup-foot-note" aria-live="polite">{footNote()}</div>{step !== 'where' && <button type="button" className="setup-go" disabled={primary.disabled} onClick={primary.run}>{primary.label}</button>}</div>
+      <div className="setup-foot-body">
+        <button type="button" className="setup-back" onClick={back} disabled={busy}><ArrowLeft />{t('setup.back')}</button>
+        <div className="setup-foot-note" aria-live="polite">{footNote()}</div>
+        {step !== 'where' && <button type="button" className="setup-go" disabled={primary.disabled} aria-busy={busy || undefined} onClick={primary.run}>{primary.label}{step === 'agent' && !busy && <ArrowRight />}</button>}
+      </div>
     </footer>}
     </div>
   </div>;

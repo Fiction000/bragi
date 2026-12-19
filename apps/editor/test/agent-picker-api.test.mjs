@@ -9,6 +9,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createEditorServer } from '../server.mjs';
+import { loadSettings } from '@wle/core';
 import { ProviderError } from '../providers/errors.mjs';
 import { registry } from '../providers/registry.mjs';
 import { testSecrets } from './fixtures/secret-store.mjs';
@@ -227,4 +228,69 @@ test('registry.probe: a CLI that is not there is not_installed; a provider with 
     await assert.rejects(registry.probe({ id: 'claude-cli', bin: path.join(home, 'none', process.platform === 'win32' ? 'claude.exe' : 'claude') }, { PATH: '' }), error => error.kind === 'not_installed');
     await assert.rejects(registry.probe({ id: 'hermes-runs' }, {}), error => error.kind === 'unsupported');
   });
+});
+
+test('settings: applyAgent accepts agent: "none", clears active env agent, and preserves previously saved API key', async () => {
+  await withHome(async home => {
+    const app = await desktop(home, {
+      probe: async () => ({ ok: true }),
+    });
+    try {
+      // First configure anthropic with a key.
+      const setKey = await app.post('/api/settings/agent', { agent: 'anthropic', apiKey: CANARY });
+      assert.equal(setKey.status, 200, setKey.text);
+      assert.equal(setKey.body.agent.mode, 'anthropic');
+      assert.equal(setKey.body.agent.keyConfigured, true);
+      assert.deepEqual(app.stored, [CANARY]);
+      app.env.BRAGI_CLAUDE_BIN = '/tmp/claude';
+
+      // Now turn off the agent with agent: 'none'.
+      const off = await app.post('/api/settings/agent', { agent: 'none' });
+      assert.equal(off.status, 200, off.text);
+      assert.equal(off.body.agent.mode, null);
+      assert.equal(off.body.agent.keyConfigured, true, 'saved API key must be preserved');
+      assert.equal(app.env.BRAGI_AGENT, undefined, 'BRAGI_AGENT must be cleared');
+      assert.equal(app.env.BRAGI_CLAUDE_BIN, undefined, 'BRAGI_CLAUDE_BIN must be cleared');
+      assert.deepEqual(app.stored, [CANARY], 'secret store must retain the saved API key');
+      const saved = JSON.parse(await readFile(app.configFile, 'utf8'));
+      assert.equal(saved.agent, undefined, 'agent key must be omitted instead of writing invalid "none"');
+      assert.equal('claudeBin' in saved, false);
+      assert.equal('provider' in saved, false);
+      assert.doesNotThrow(() => loadSettings({ BRAGI_CONFIG: app.configFile }), 'saved config must remain valid for loadSettings()');
+      const dashboard = await app.get('/api/dashboard');
+      assert.equal(dashboard.status, 200, dashboard.text);
+
+      // Switching back to anthropic reuses the preserved key without needing re-entry.
+      const back = await app.post('/api/settings/agent', { agent: 'anthropic' });
+      assert.equal(back.status, 200, back.text);
+      assert.equal(back.body.agent.mode, 'anthropic');
+      assert.equal(back.body.agent.keyConfigured, true);
+    } finally { await app.close(); }
+  });
+});
+
+test('initialAgent ignores saved anthropic when no key is configured and falls back to none', async () => {
+  const { transformWithEsbuild } = await import('vite');
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath, pathToFileURL } = await import('node:url');
+  const pickerPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'agent-picker.tsx');
+  const { code } = await transformWithEsbuild(readFileSync(pickerPath, 'utf8'), pickerPath, { jsx: 'automatic', format: 'esm' });
+  const stubbed = code
+    .replace(/import\s+['"][^'"]+\.css['"];?/g, '')
+    .replace(/from ['"]\.\/i18n['"]/g, `from 'data:text/javascript,export const getLang=()=>"en";export const t=k=>k;'`)
+    .replace(/from ['"]\.\/i18n-react['"]/g, `from 'data:text/javascript,export const T=()=>null;'`)
+    .replace(/from ['"]\.\/agent-error['"]/g, `from 'data:text/javascript,export const agentFailureText=()=>"";'`)
+    .replace(/from ['"](react(?:\/jsx-runtime)?)['"]/g, (_, spec) => `from '${import.meta.resolve(spec)}'`);
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(stubbed).toString('base64')}`);
+  const optsNoKey = [
+    { id: 'claude-cli', agent: 'claude', kind: 'cli', label: { ja: 'Claude Code', en: 'Claude Code' }, detected: false },
+    { id: 'anthropic', agent: 'anthropic', kind: 'apiKey', label: { ja: 'Anthropic API', en: 'Anthropic API' }, detected: true, keyConfigured: false },
+  ];
+  assert.equal(mod.initialAgent(optsNoKey, 'anthropic', null), 'none', 'saved anthropic without key must not auto-select');
+  const optsWithKey = [
+    optsNoKey[0],
+    { ...optsNoKey[1], keyConfigured: true },
+  ];
+  assert.equal(mod.initialAgent(optsWithKey, 'anthropic', null), 'anthropic', 'saved anthropic with key should select');
+  assert.equal(mod.initialAgent(optsWithKey, null, null), 'anthropic', 'unselected with configured key selects anthropic');
 });

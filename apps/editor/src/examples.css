@@ -26,96 +26,139 @@
   cursor: default;
 }
 
-/* ---- Finish screen: one bar under an edited passage ---- */
+/* ---- Finish screen: Direction A right-margin promoted trigger + full-width drawer ---- */
 
 .completion .example-save {
-  display: grid;
-  justify-items: end;
-  margin-top: var(--space-2);
+  display: contents;
 }
 
-/* .completion button gives every button a frame; these are text actions. */
-.completion .example-save .example-link {
+.completion .example-save-head {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 156px;
+}
+
+.completion .example-save .example-save-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--control-h);
+  min-height: var(--control-h);
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink-strong);
+  font: 500 var(--text-xs)/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.completion .example-save .example-save-trigger .example-plus-icon {
+  color: var(--accent-text);
+  flex: none;
+}
+
+.completion .example-save .example-save-trigger:hover:not(:disabled) {
+  background: var(--accent-wash);
+  border-color: var(--accent-mark);
+  color: var(--accent-text);
+}
+
+.completion .example-save .example-cancel-trigger,
+.completion .example-save .example-undo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
+  min-height: var(--control-h);
+  padding: 0 10px;
   border: 0;
-  padding: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
+  font: 500 var(--text-xs)/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.completion .example-save .example-link:hover {
-  border: 0;
-  color: var(--ink);
+.completion .example-save .example-cancel-trigger:hover:not(:disabled),
+.completion .example-save .example-undo-btn:hover:not(:disabled) {
+  color: var(--ink-strong);
+  background: var(--side-hover);
+}
+
+.completion .example-save .example-too-long {
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
+  text-align: right;
 }
 
 .completion .example-save-fold {
-  justify-self: stretch;
+  grid-column: 1 / -1;
+  grid-row: 2;
 }
 
 .completion .example-save-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  gap: 10px;
+  margin-top: 14px;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--accent-wash);
 }
 
 .completion .example-why-input {
-  flex: 1 1 200px;
+  flex: 1 1 180px;
   min-width: 0;
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--paper, var(--surface));
-  color: var(--ink);
-  font: var(--text-xs)/1.5 var(--font-sans);
+  height: var(--control-h);
+  padding: 0 10px;
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink-strong);
+  font: 400 var(--text-sm)/1 var(--font-sans);
 }
 
 .completion .example-why-input::placeholder {
   color: var(--ink-muted);
+  opacity: 1;
 }
 
 .completion .example-why-input:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: 0;
-  border-color: var(--accent-border, var(--border-strong));
-}
-
-.completion .example-save-buttons {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-left: auto;
-}
-
-.completion .example-save .example-cancel {
-  border: 0;
-  background: none;
-  padding: var(--space-2);
-  color: var(--ink-muted);
-  font: var(--text-sm) var(--font-sans);
-}
-
-.completion .example-save .example-cancel:hover {
-  border: 0;
-  color: var(--ink);
+  outline: 2px solid var(--accent-mark);
+  outline-offset: -1px;
+  border-color: transparent;
 }
 
 .completion .example-save .example-keep {
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink-strong);
-  padding: var(--space-2) var(--space-4);
-  font: 500 var(--text-sm) var(--font-sans);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
+  min-height: var(--control-h);
+  min-width: 64px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: var(--ink-inverse);
+  font: 500 var(--text-xs)/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .completion .example-save .example-keep:hover:not(:disabled) {
-  background: var(--sunken);
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
 }
 
 .completion .example-save button:disabled {
@@ -123,20 +166,23 @@
   cursor: default;
 }
 
-/* Kept: a brass status line with the drawn check, and a quiet undo. */
-.completion .example-save .example-saved {
-  display: flex;
+/* Kept: a brass pill with the drawn check, and a quiet undo beneath/beside it. */
+.completion .example-save .example-saved-badge {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-4);
-  margin: 0;
+  gap: 6px;
+  height: var(--control-h);
+  padding: 0 12px 0 10px;
+  border-radius: var(--radius-control);
+  background: var(--accent-wash);
   color: var(--accent-text);
-  font: 500 var(--text-xs)/1.6 var(--font-sans);
+  font: 500 var(--text-xs)/1 var(--font-sans);
+  white-space: nowrap;
   animation: content-in 200ms var(--ease-out) backwards;
 }
 
-.completion .example-saved .judgment-check {
-  margin-right: var(--space-1);
-  vertical-align: -1px;
+.completion .example-saved-badge .judgment-check {
+  flex: none;
 }
 
 .example-error {
@@ -145,14 +191,15 @@
   font: var(--text-xs)/1.6 var(--font-sans);
 }
 
-.completion .example-save .example-error {
-  justify-self: stretch;
+.completion .example-save .example-save-error {
+  grid-column: 1 / -1;
+  grid-row: 3;
   margin: var(--space-2) 0 0;
   color: var(--danger);
   font: var(--text-xs)/1.6 var(--font-sans);
 }
 
-/* ---- A scope picker: flat segments on a sunken track, chosen one framed by a 1px ink rule (no black fill) ---- */
+/* ---- A scope picker: full-height hit area, inset sliding thumb ---- */
 
 .example-scope {
   display: flex;
@@ -162,25 +209,34 @@
   font: var(--text-xs) var(--font-sans);
 }
 
+.example-scope > span {
+  white-space: nowrap;
+}
+
 .example-scope > div {
   position: relative;
   isolation: isolate;
   display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  height: var(--control-h);
+  padding: 3px;
+  border: 0;
+  border-radius: var(--radius-control);
   background: var(--sunken);
 }
 
 .example-scope button,
 .completion .example-scope button {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-thumb);
   background: transparent;
-  padding: var(--space-1) var(--space-3);
+  padding: 0 12px;
   color: var(--ink-muted);
-  font: var(--text-xs)/1.5 var(--font-sans);
+  font: 400 var(--text-xs)/1 var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
@@ -190,14 +246,14 @@
 .completion .example-scope button:hover:not(.is-on) {
   border-color: transparent;
   background: transparent;
-  color: var(--ink);
+  color: var(--ink-strong);
 }
 
 .example-scope button.is-on,
 .completion .example-scope button.is-on,
 .completion .example-scope button.is-on:hover {
-  border-color: var(--border-strong);
-  background: var(--surface);
+  border-color: var(--rule);
+  background: var(--thumb);
   color: var(--ink-strong);
   font-weight: 500;
 }
@@ -218,9 +274,9 @@
 .example-scope-thumb {
   z-index: -1;
   box-sizing: border-box;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-thumb);
+  background: var(--thumb);
 }
 
 /* ---- Judgments tab: 判断ルール | 修正事例 ---- */
@@ -566,25 +622,51 @@
     min-height: 44px;
   }
 
+  .completion .example-save-head {
+    grid-column: 1;
+    grid-row: 2;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    min-width: 0;
+  }
+
+  .completion .example-save-fold {
+    grid-row: 3;
+  }
+
+  .completion .example-save .example-save-error {
+    grid-row: 4;
+  }
+
   .completion .example-save-bar {
     align-items: stretch;
   }
 
+  .completion .example-save-bar .example-scope {
+    flex: 1 0 100%;
+  }
+
+  .completion .example-save-bar .example-scope > span {
+    display: none;
+  }
+
+  .completion .example-save-bar .example-scope > div {
+    width: 100%;
+  }
+
+  .completion .example-save-bar .example-scope button {
+    flex: 1;
+  }
+
   .completion .example-why-input {
     flex-basis: 100%;
-    min-height: 44px;
+    font-size: 16px;
   }
 
-  .completion .example-scope button,
-  .completion .example-save .example-cancel,
-  .completion .example-save .example-keep,
-  .completion .example-save .example-save-trigger,
-  .example-scope button {
-    min-height: 44px;
-  }
-
-  .completion .example-save-buttons {
+  .completion .example-save .example-keep {
     margin-left: auto;
+    min-width: 88px;
   }
 }
 

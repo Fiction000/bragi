@@ -70,12 +70,19 @@ for (const [lang, d, viewport] of [['ja', ja, { width: 1440, height: 900 }], ['e
   test(`${lang} ${viewport.width}px: register a webhook in Settings with its URL hidden, then request a review from the editor`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.goto(`${origin}/?lang=${lang}#/connect`);
+    await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
+    await expect(page.getByTestId('http-mcp')).toContainText('http://127.0.0.1:4328/mcp');
+    await page.getByTestId('http-mcp-toggle').click();
+    await expect(page.getByTestId('http-mcp')).toContainText('<BRAGI_MCP_TOKEN>');
+    await expectNoOverflow(page, '[data-testid="http-mcp"]');
+    await page.getByTestId('http-mcp').screenshot({ path: path.join(EVIDENCE, `pr4b-http-mcp-${lang}-${viewport.width}.png`) });
+
+    await page.getByRole('tab', { name: d['settings.tab.notifications'] }).click();
+    await expect(page.getByTestId('webhooks-none')).toHaveText(d['settings.webhooks.none']);
+    await page.getByTestId('webhook-add-toggle').click();
     const form = page.getByTestId('webhook-form');
     await expect(form).toBeVisible();
-    await expect(page.getByTestId('http-mcp')).toContainText('http://127.0.0.1:4328/mcp');
-    await expect(page.getByTestId('http-mcp')).toContainText('<BRAGI_MCP_TOKEN>');
-    await expect(page.getByTestId('webhooks-none')).toHaveText(d['settings.webhooks.none']);
-    await expectNoOverflow(page, '[data-section="webhooks"], [data-testid="http-mcp"]');
+    await expectNoOverflow(page, '[data-section="webhooks"]');
 
     const nameInput = form.locator('input[name="name"]');
     await expect(nameInput).toHaveValue('');
@@ -93,8 +100,7 @@ for (const [lang, d, viewport] of [['ja', ja, { width: 1440, height: 900 }], ['e
     expect(listed).not.toContain(HOOK_MARK);
     expect(JSON.parse(listed).endpoints[0]).toMatchObject({ name: 'my-hook', has_url: true, enabled: true });
     await page.locator('[data-section="webhooks"]').screenshot({ path: path.join(EVIDENCE, `pr4b-webhooks-${lang}-${viewport.width}.png`) });
-    await page.getByTestId('http-mcp').screenshot({ path: path.join(EVIDENCE, `pr4b-http-mcp-${lang}-${viewport.width}.png`) });
-    await expectNoOverflow(page, '[data-section="webhooks"], [data-testid="http-mcp"]');
+    await expectNoOverflow(page, '[data-section="webhooks"]');
 
     await page.goto(`${origin}/?lang=${lang}`);
     await page.locator('.q-row').filter({ has: page.getByRole('heading', { name: 'Story', exact: true }) }).getByRole('link', { name: 'Story', exact: true }).click();
@@ -127,6 +133,8 @@ test('webhook save: a double press sends once; a URL typed meanwhile stays, the 
   const held = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/api/webhooks', async route => { if (route.request().method() !== 'POST') return route.continue(); posts++; await held; await route.continue(); });
   await page.goto(`${origin}/?lang=ja#/connect`);
+  await page.getByRole('tab', { name: ja['settings.tab.notifications'] }).click();
+  await page.getByTestId('webhook-add-toggle').click();
   const form = page.getByTestId('webhook-form');
   await form.locator('input[name="name"]').fill('my-hook');
   await form.locator('input[name="url"]').fill(hookUrl);
@@ -182,6 +190,8 @@ test('a request waiting for article A does not block article B; the item is off 
 
 test('PR-5 webhooks UI: copy event checkboxes register in desktop mode; CMS server mode hides the URL/secret form and keeps list + toggle', async ({ page }) => {
   await page.goto(`${origin}/?lang=ja#/settings`);
+  await page.getByRole('tab', { name: ja['settings.tab.notifications'] }).click();
+  await page.getByTestId('webhook-add-toggle').click();
   const form = page.getByTestId('webhook-form');
   await expect(form).toBeVisible();
   const copySubmitted = form.getByLabel(ja['settings.webhooks.event.copy.submitted']);
@@ -216,14 +226,17 @@ test('PR-5 webhooks UI: copy event checkboxes register in desktop mode; CMS serv
       data: { name: 'receiver', url: hookUrl, eventTypes: ['copy.submitted', 'copy.review_requested'] },
     });
     await page.goto(`${cmsOrigin}/?lang=ja#/settings`);
+    await page.getByRole('tab', { name: ja['settings.tab.notifications'] }).click();
     await expect(page.getByTestId('webhook-endpoints')).toBeVisible();
     await expect(page.getByTestId('webhook-form')).toHaveCount(0);
     const receiverRow = page.getByTestId('webhook-endpoints').locator('li[data-endpoint="receiver"]');
     await expect(receiverRow).toContainText(ja['settings.webhooks.event.copy.submitted']);
     await expect(receiverRow).toContainText(ja['settings.webhooks.on']);
-    await receiverRow.getByRole('button', { name: ja['settings.webhooks.turnOff'] }).click();
+    const toggle = receiverRow.getByRole('switch');
+    await expect(toggle).toBeChecked();
+    await toggle.click();
     await expect(receiverRow).toContainText(ja['settings.webhooks.off']);
-    await expect(receiverRow.getByRole('button', { name: ja['settings.webhooks.turnOn'] })).toBeVisible();
+    await expect(toggle).not.toBeChecked();
   } finally {
     await new Promise(resolve => cmsServer.close(resolve));
     await rm(cmsDir, { recursive: true, force: true });

@@ -1,59 +1,118 @@
-/* Settings (Plan A: centered 680px, section headings over --surface group cards with 1px --border and 6px radius,
-   2-column label/control alignment, zero top/left accent bands). */
+/* Settings (Direction A: 3-Tab Editorial, 168px label gutter + content column, hairline dividers,
+   strict 12/14/17/22/30px type scale, unified buttons/segments/custom ink checkboxes/tactile switches). */
 .shell-main .dash.settings {
   max-width: none;
-  padding: 36px 28px 80px;
+  padding: 40px 24px 64px;
 }
 
 .settings-wrap {
-  width: min(680px, 100%);
+  width: min(928px, 100%);
   margin: 0 auto;
 }
 
 .dash.settings h1 {
-  margin: 0 0 6px;
+  margin: 0;
   padding: 0;
   border-bottom: 0;
-  font: 500 26px/1.3 var(--font-serif);
+  font: 500 var(--text-xl)/1.4 var(--font-serif);
   color: var(--ink-strong);
 }
 
-.settings-lede {
-  margin: 0 0 26px;
-  color: var(--ink-muted);
-  font: 13px/1.5 var(--font-sans);
+/* Horizontal 3-tab bar with sliding 2px underline indicator */
+.settings-tabs {
+  position: relative;
+  display: flex;
+  gap: 28px;
+  margin-top: 16px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.settings-row {
-  display: block;
-  margin-bottom: 24px;
+.settings-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 44px;
   padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: 400 var(--text-sm)/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.settings-tabs button:hover {
+  color: var(--ink-strong);
+}
+
+.settings-tabs button[aria-selected="true"] {
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.settings-tabline {
+  background: var(--ink-strong);
+}
+
+.settings-tabs:not(.has-indicator) button[aria-selected="true"] {
+  box-shadow: inset 0 -2px 0 var(--ink-strong);
+}
+
+/* Direction A editorial row: left label gutter + right content column, hairline rule between rows */
+.settings-row {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 32px;
+  margin: 0;
+  padding: 24px 0;
+  border-bottom: 1px solid var(--hair);
+}
+
+.settings-row:last-child {
   border-bottom: 0;
 }
 
+.settings-row.is-single {
+  padding: 16px 0;
+  align-items: center;
+}
+
+.settings-row.is-single .settings-body {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .dash.settings h2 {
-  margin: 0 0 10px 2px;
+  margin: 0;
   padding: 0;
-  font: 500 13px/1.3 var(--font-sans);
+  font: 500 var(--text-sm)/32px var(--font-sans);
   color: var(--ink-strong);
 }
 
 .settings-body {
   min-width: 0;
-  padding: 14px 18px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .settings-line {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  column-gap: 24px;
+  column-gap: 16px;
   row-gap: 12px;
-  min-height: 30px;
+  min-height: 40px;
 }
 
 .settings-main {
@@ -67,28 +126,37 @@
   flex-wrap: wrap;
   flex: 0 1 auto;
   max-width: 100%;
-  gap: var(--space-2);
+  gap: 8px;
+}
+
+.settings-workspace-actions {
+  flex: 1 0 100%;
+  margin-top: 4px;
 }
 
 .settings-name {
   margin: 0;
   color: var(--ink-strong);
-  font: 500 13.5px/1.45 var(--font-sans);
+  font: 500 var(--text-sm)/1.5 var(--font-sans);
   overflow-wrap: anywhere;
+}
+
+.settings-name.settings-ws-name {
+  font: 500 var(--text-base)/1.5 var(--font-serif);
 }
 
 .settings-sub {
   margin: 2px 0 0;
   color: var(--ink-muted);
-  font: 12px/1.55 var(--font-sans);
+  font: 400 var(--text-xs)/1.6 var(--font-sans);
 }
 
 .settings-lead {
-  margin-bottom: var(--space-3);
+  margin: 0 0 12px;
 }
 
 .settings-hint {
-  margin-top: var(--space-3);
+  margin-top: 12px;
 }
 
 .settings-note,
@@ -102,9 +170,14 @@
   color: var(--danger);
 }
 
+.settings-readonly-val {
+  color: var(--ink-strong);
+  font: 500 var(--text-sm)/1.5 var(--font-sans);
+}
+
 /* Recent places, under the open one. */
 .settings-places {
-  margin-top: var(--space-4);
+  margin-top: 20px;
 }
 
 .dash.settings .settings-places h3 {
@@ -112,34 +185,73 @@
   font-weight: 500;
 }
 
-/* Buttons: Secondary is a flat 1px strong rule on the surface; Quiet is text only. */
+/* S2: Unified button parity for <a> and <button> */
+.settings .btn-secondary,
+.settings .btn-primary,
+.settings .btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--control-h);
+  min-height: var(--control-h);
+  border-radius: var(--radius-control);
+  font: 500 var(--text-xs)/1 var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 .settings .btn-secondary {
-  border-color: var(--border);
-  background: var(--sunken);
-  color: var(--ink-strong);
-  min-height: 30px;
   padding: 0 12px;
-  border-radius: var(--radius-md);
-  font-size: 13px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink-strong);
 }
 
 .settings .btn-secondary:hover:not(:disabled) {
-  background: var(--hold);
+  border-color: var(--control-edge);
+  background: var(--sunken);
+}
+
+.settings .btn-primary {
+  padding: 0 16px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--ink-inverse);
+  font-size: var(--text-sm);
+}
+
+.settings .btn-primary:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.settings .btn-primary:disabled,
+.settings .btn-secondary:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .btn-quiet {
-  min-height: 30px;
-  padding: 0 var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
+  min-height: var(--control-h);
+  padding: 0 10px;
   border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-muted);
-  font: 13px var(--font-sans);
+  font: 500 var(--text-xs)/1 var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .btn-quiet:hover:not(:disabled) {
-  color: var(--ink);
+  color: var(--ink-strong);
+  background: var(--side-hover);
 }
 
 .btn-quiet:disabled {
@@ -147,34 +259,46 @@
   cursor: default;
 }
 
-.settings button:focus-visible,
+.settings :is(button, a):focus-visible,
 .settings-card:has(input:focus-visible) {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 
-/* Agent: two flat radio cards; the chosen one has the strong rule and a filled dot. */
+/* Agent: 3 clean Direction A radio rows (CLI, API key, No agent) */
 .settings-cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+}
+
+.settings-agent-item {
+  display: grid;
 }
 
 .settings-card {
   position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
+  align-items: center;
+  gap: 14px;
   min-width: 0;
-  padding: var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  min-height: 56px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.settings-card:not(.off):not(.on):hover {
+  background: var(--side-hover);
 }
 
 .settings-card.on {
-  border-color: var(--border-strong);
+  background: var(--selected);
+  border-color: var(--selected-edge);
 }
 
 .settings-card.off {
@@ -193,19 +317,27 @@
 
 .settings-radio {
   flex: none;
+  display: grid;
+  place-items: center;
   box-sizing: border-box;
-  width: 16px;
-  height: 16px;
-  margin-top: var(--space-1);
-  border: 1px solid var(--ink-muted);
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--control-edge);
   border-radius: 50%;
-  background: var(--surface);
+  background: transparent;
+  color: transparent;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 
 .settings-card.on .settings-radio {
-  border-color: var(--border-strong);
-  background: var(--border-strong);
-  box-shadow: inset 0 0 0 3px var(--surface);
+  border-color: var(--check-on);
+  background: var(--check-on);
+  color: var(--paper);
+  box-shadow: none;
+}
+
+.settings-card.off .settings-radio {
+  border-style: dashed;
 }
 
 .settings-card-text {
@@ -215,13 +347,14 @@
 }
 
 .settings-card-name {
-  font: 500 var(--text-sm)/1.6 var(--font-sans);
+  color: var(--ink-strong);
+  font: 500 var(--text-sm)/1.5 var(--font-sans);
   overflow-wrap: anywhere;
 }
 
 .settings-card-note {
   color: var(--ink-muted);
-  font: var(--text-xs)/1.6 var(--font-sans);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
   overflow-wrap: anywhere;
 }
 
@@ -230,39 +363,54 @@
   color: var(--ink-muted);
 }
 
-/* The key form, right under the cards. */
+/* The key form under the API key row, keeping the safety note */
 .settings-key {
-  margin-top: var(--space-4);
+  padding: 6px 12px 12px 46px;
 }
 
 .settings-key label {
   display: block;
   margin-bottom: var(--space-1);
-  font: 500 var(--text-xs)/1.6 var(--font-sans);
+  color: var(--ink-muted);
+  font: 500 var(--text-xs)/1.5 var(--font-sans);
 }
 
 .settings-key-line {
   display: flex;
-  gap: var(--space-2);
+  gap: 8px;
 }
 
-.settings-key input {
+.settings-key input,
+.settings-input {
   flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
-  min-height: 40px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-sm);
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-control);
   background: var(--surface);
-  color: var(--ink);
-  font: var(--text-sm) var(--font-sans);
+  color: var(--ink-strong);
+  font: 400 var(--text-sm)/1 var(--font-sans);
+}
+
+.settings-key input:focus,
+.settings-input:focus {
+  outline: 2px solid var(--accent-mark);
+  outline-offset: -1px;
+  border-color: transparent;
+}
+
+.settings .settings-key-save {
+  height: 40px;
+  min-height: 40px;
 }
 
 .settings-key .settings-sub {
-  margin-top: var(--space-2);
+  margin-top: 6px;
 }
 
-/* MCP clients: one row each, divided by the line colour. */
+/* MCP clients & Webhook endpoints: hairline-separated rows */
 .settings-clients {
   margin: 0;
   padding: 0;
@@ -270,7 +418,7 @@
 }
 
 .settings-clients li {
-  padding: 10px 0;
+  padding: 6px 0;
   border-top: 1px solid var(--hair);
 }
 
@@ -282,28 +430,29 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
-  min-height: 48px;
+  gap: 16px;
+  min-height: 44px;
 }
 
 .settings-client-name {
   min-width: 0;
-  font: var(--text-sm) var(--font-sans);
+  color: var(--ink-strong);
+  font: 500 var(--text-sm)/1.5 var(--font-sans);
 }
 
 .settings-client-actions {
   display: flex;
   align-items: center;
   flex: none;
-  gap: var(--space-2);
+  gap: 6px;
 }
 
 .settings-done {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  color: var(--ink);
-  font: var(--text-sm) var(--font-sans);
+  gap: 4px;
+  color: var(--accent-text);
+  font: 500 var(--text-xs)/1.5 var(--font-sans);
 }
 
 .settings-client-missing,
@@ -312,10 +461,10 @@
 }
 
 .settings-client-missing {
-  font: var(--text-sm) var(--font-sans);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
 }
 
-/* Agent instructions copy row inside MCP settings: quiet rule separator, no decorative header bar. */
+/* Agent instructions copy row inside MCP settings */
 .settings-mcp-prompt {
   margin-top: 14px;
   padding-top: 14px;
@@ -323,8 +472,8 @@
 }
 
 .settings-mcp-prompt-title {
-  margin: 0 0 var(--space-1);
-  color: var(--ink);
+  margin: 0;
+  color: var(--ink-strong);
   font: 500 var(--text-sm)/1.5 var(--font-sans);
 }
 
@@ -332,8 +481,8 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
+  gap: 10px;
+  margin-top: 12px;
 }
 
 .settings-copy-status {
@@ -345,35 +494,71 @@
   color: var(--danger);
 }
 
-/* Language and appearance: flat segments on a sunken track; the chosen one is framed by a 1px ink rule and bold ink text (no black fill, as Settings has no primary CTA). */
+/* S6: Collapsible disclosure for HTTP MCP (endpoint shown inline when collapsed) */
+.settings-fold {
+  margin-top: 8px;
+}
+
+.settings-fold-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-h);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 500 var(--text-sm)/1.4 var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-fold-toggle:hover {
+  color: var(--ink-strong);
+}
+
+.settings-fold-chev {
+  flex: none;
+  color: var(--ink-muted);
+  rotate: -90deg;
+  transition: rotate var(--dur-mid) var(--ease-out);
+}
+
+.settings-fold-toggle[aria-expanded="true"] .settings-fold-chev {
+  rotate: 0deg;
+}
+
+.settings-fold-code {
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.4 var(--font-mono);
+}
+
+.settings-http-inner {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 10px 0 4px;
+}
+
+/* S3: Unified segmented control across Language, Appearance, and Hygiene */
 .settings-segments {
   position: relative;
   isolation: isolate;
   display: inline-flex;
-  padding: 2px;
+  height: var(--control-h);
+  padding: 3px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   background: var(--sunken);
+  flex: none;
 }
 
 .settings-thumb {
   z-index: -1;
   box-sizing: border-box;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-}
-
-:root[data-theme="dark"] .settings-thumb,
-:root[data-theme="dark"] .settings-segments button.on {
-  background: var(--surface);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .settings-thumb,
-  :root:not([data-theme="light"]) .settings-segments button.on {
-    background: var(--surface);
-  }
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-thumb);
+  background: var(--thumb);
 }
 
 .settings-segments.has-indicator button.on {
@@ -383,23 +568,27 @@
 
 .settings-segments button {
   position: relative;
-  min-height: 26px;
-  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0 13px;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: var(--radius-thumb);
   background: transparent;
   color: var(--ink-muted);
-  font: 12.5px var(--font-sans);
+  font: 400 var(--text-xs)/1 var(--font-sans);
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .settings-segments button:hover:not(.on) {
-  color: var(--ink);
+  color: var(--ink-strong);
 }
 
 .settings-segments button.on {
-  border-color: var(--border);
-  background: var(--surface);
+  border-color: var(--rule);
+  background: var(--thumb);
   color: var(--ink-strong);
   font-weight: 500;
 }
@@ -408,12 +597,17 @@
   outline-offset: -2px;
 }
 
-/* HTTP MCP and webhooks: facts, a snippet and a short form, in the same quiet type as the rows above. */
+.settings-segments button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* HTTP MCP facts & snippet */
 .settings-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-1) var(--space-3);
-  margin: var(--space-3) 0;
+  gap: 4px 16px;
+  margin: 0;
   font: var(--text-xs)/1.6 var(--font-sans);
 }
 
@@ -429,113 +623,239 @@
 
 .settings-facts code,
 .settings-snippet {
-  font: var(--text-xs)/1.5 var(--font-mono);
+  font: 400 var(--text-xs)/1.7 var(--font-mono);
 }
 
 .settings-snippet {
-  margin: var(--space-3) 0 0;
-  padding: var(--space-3) var(--space-4);
-  background: var(--paper-muted);
-  border-radius: var(--radius-sm);
+  width: 100%;
+  margin: 0;
+  padding: 14px 16px;
+  background: var(--sunken);
+  border-radius: var(--radius-control);
   color: var(--ink);
   white-space: pre-wrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   overflow-wrap: anywhere;
 }
 
+/* S4: Custom monochrome ink checkboxes (ZERO browser blue) */
+.bragi-check {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-h);
+  color: var(--ink);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+  cursor: pointer;
+}
+
+.bragi-check input {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.bragi-check-box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--control-edge);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: transparent;
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.bragi-check:hover .bragi-check-box {
+  border-color: var(--ink-strong);
+}
+
+.bragi-check input:checked + .bragi-check-box {
+  background: var(--check-on);
+  border-color: var(--check-on);
+  color: var(--paper);
+}
+
+.bragi-check input:focus-visible + .bragi-check-box {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* S4: Tactile 40x24px switches with >=32px desktop / 44px mobile hit target & spring thumb */
+.bragi-switch {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: var(--control-h);
+  flex: none;
+  cursor: pointer;
+}
+
+.bragi-switch input {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.bragi-switch-track {
+  position: relative;
+  width: 40px;
+  height: 24px;
+  border-radius: 12px;
+  background: var(--control-edge);
+  pointer-events: none;
+}
+
+.bragi-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--paper);
+}
+
+.bragi-switch input:checked + .bragi-switch-track {
+  background: var(--check-on);
+}
+
+.bragi-switch input:checked + .bragi-switch-track::after {
+  translate: 16px 0;
+}
+
+.bragi-switch input:disabled + .bragi-switch-track {
+  opacity: 0.45;
+}
+
+.bragi-switch input:focus-visible + .bragi-switch-track {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+/* Webhook list & collapsible add form */
 .settings-webhook-main {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: var(--space-1) 0;
+  padding: 4px 0;
 }
 
 .settings-webhook-meta {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 12px;
+  column-gap: 10px;
   overflow-wrap: anywhere;
 }
 
+.settings-add-hook-wrap {
+  margin-top: 12px;
+}
+
+.settings-add-hook .settings-plus-icon {
+  transition: rotate var(--dur-mid) var(--ease-out);
+}
+
+.settings-add-hook[aria-expanded="true"] .settings-plus-icon {
+  rotate: 45deg;
+}
+
 .settings-webhook-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  padding-top: 18px;
 }
 
-.settings-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  font: 500 var(--text-xs)/1.6 var(--font-sans);
+.settings-webhook-grid {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 10px 16px;
+  align-items: center;
 }
 
-.settings-field input {
-  min-width: 0;
-  min-height: 40px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--ink);
-  font: var(--text-sm) var(--font-sans);
+.settings-field-label {
+  color: var(--ink-muted);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
 }
 
 .settings-events {
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  gap: 0 24px;
+  min-width: 0;
+}
+
+.settings-webhook-submit {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
+  align-items: center;
 }
 
-.settings-events legend {
-  width: 100%;
-  margin-bottom: var(--space-1);
-  padding: 0;
-  font: 500 var(--text-xs)/1.6 var(--font-sans);
+/* Hygiene rows */
+.settings-hygiene-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.settings-check {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  min-width: 0;
-  color: var(--ink);
-  font: var(--text-xs)/1.6 var(--font-sans);
-}
-
-.settings-check input {
-  flex: none;
-  margin: 3px 0 0;
-}
-
-.settings-field input:focus-visible,
-.settings-check input:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
+.settings-hygiene-sep {
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
 }
 
 @media (max-width: 760px) {
   .shell-main .dash.settings {
-    padding: 16px 16px 64px;
+    padding: 20px 20px 56px;
   }
 
   .dash.settings h1 {
-    margin-top: 0;
-    font-size: 22px;
+    font-size: 26px;
   }
 
-  .settings-body {
-    padding: 14px;
+  .settings-tabs {
+    margin: 12px -20px 0;
+    padding: 0 20px;
+    gap: 16px;
+  }
+
+  .settings-tabs button {
+    height: 48px;
+  }
+
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 20px 0;
+  }
+
+  .settings-row.is-single {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+  }
+
+  .dash.settings h2 {
+    line-height: 1.5;
   }
 
   .settings-line {
     flex-direction: column;
     align-items: stretch;
-    gap: 12px;
+    gap: 10px;
   }
 
   .settings-main {
@@ -548,38 +868,69 @@
     justify-content: flex-start;
   }
 
-  .settings-cards {
-    grid-template-columns: minmax(0, 1fr);
+  .settings-hygiene-list .settings-segments {
+    width: 100%;
+  }
+
+  .settings-hygiene-list .settings-segments button {
+    flex: 1;
+  }
+
+  .settings-key {
+    padding: 6px 12px 12px;
   }
 
   .settings-key-line {
     flex-direction: column;
   }
 
+  .settings-key input,
+  .settings-input {
+    height: 44px;
+    font-size: 16px;
+  }
+
+  .settings .settings-key-save {
+    height: 44px;
+    min-height: 44px;
+  }
+
   .settings-client-line {
     flex-wrap: wrap;
   }
 
-  .settings .btn-secondary,
-  .btn-quiet,
-  .settings-segments button {
-    min-height: 44px;
+  .settings-webhook-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .settings-field-spacer {
+    display: none;
+  }
+
+  .settings-events {
+    grid-template-columns: repeat(2, max-content);
   }
 }
 
-/* PR 1: Hygiene settings rows */
-.settings-hygiene-list {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+@media (max-width: 420px) {
+  .settings-tabs {
+    gap: 12px;
+  }
+
+  .settings-tabs button {
+    font-size: var(--text-xs);
+  }
 }
 
-.settings-hygiene-sep {
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
+@media (max-width: 360px) {
+  .shell-main .dash.settings {
+    padding-inline: 12px;
+  }
 
-.settings-segments button:disabled {
-  opacity: 0.6;
-  cursor: default;
+  .settings-tabs {
+    margin: 12px -12px 0;
+    padding: 0 12px;
+    gap: 10px;
+  }
 }

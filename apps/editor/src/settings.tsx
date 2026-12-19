@@ -1,7 +1,6 @@
-// Settings (Figma A-3): where you write, the agent and its key, the MCP clients, the language and the local log, on one
-// page. The server decides what exists: server mode answers 404 for the agent, MCP and log parts, so those rows are not
-// drawn, nor are changing the range and opening another place; the workspace row and the language are always there.
-// No path of this machine and no key is ever drawn.
+// Settings (Direction A 3-Tab Editorial): General / Agent & MCP / Notifications.
+// In server/web mode, Agent, MCP, Activity log, and desktop workspace controls are omitted: 2 tabs when Webhooks
+// are enabled, or 1 clean section with no tab bar when Webhooks are absent. No path of this machine and no key is ever drawn.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_HYGIENE, isAutoArchived, type HygieneDays, type HygieneDraftInput, type HygieneSettings } from '@wle/core/lifecycle';
 import './dashboard.css';
@@ -18,7 +17,7 @@ import type { Scope } from './setup';
 import { useSlidingIndicator } from './view-transition';
 import { roving } from './roving';
 import { GitBadge, useWorkspaces, WorkspaceRows, type GitState } from './workspaces';
-import { probeFailureText, SettingsAgentPicker, type AgentOption } from './agent-picker';
+import { NO_AGENT, probeFailureText, SettingsAgentPicker, type AgentOption } from './agent-picker';
 import type { AgentFailure } from './agent-error';
 import { HttpMcpSection, WebhooksSection } from './webhooks-settings';
 
@@ -26,6 +25,7 @@ type AgentAnswer = { agent: { mode: string | null }; agents: AgentOption[] };
 type ScanScope = { kind: 'obsidian' | 'github' | 'folder' | 'sample' | null; folders: string[] | null; frontmatter?: { key: string; value: string }; root: string; count: number; git?: GitState | null };
 type Scan = { root: string; drafts: (HygieneDraftInput & { archived?: boolean })[]; scope?: ScanScope; hygiene?: HygieneSettings; hygieneWritable?: boolean };
 type HygieneAnswer = { hygiene: HygieneSettings; writable: boolean };
+type SettingsTab = 'general' | 'agent' | 'notifications';
 const HYGIENE_CHOICES: readonly HygieneDays[] = [null, 7, 14, 30];
 type Desktop = { revealActivityLog?: () => Promise<boolean>; revealWorkspace?: () => Promise<boolean> };
 const desktopApi = () => (window as unknown as { bragiDesktop?: Desktop }).bragiDesktop;
@@ -44,8 +44,8 @@ const agentReason = (body: AgentFailure, status: number): Said => {
   return body.code && t(key) !== key ? { ok: false, key } : { ok: false, text: body.error || String(status) };
 };
 
-function Row({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
-  return <section className="settings-row" aria-labelledby={`settings-${id}`} data-section={id}>
+function Row({ id, title, single = false, children }: { id: string; title: string; single?: boolean; children: React.ReactNode }) {
+  return <section className={`settings-row${single ? ' is-single' : ''}`} aria-labelledby={`settings-${id}`} data-section={id}>
     <h2 id={`settings-${id}`}>{title}</h2>
     <div className="settings-body">{children}</div>
   </section>;
@@ -68,17 +68,17 @@ function Workspace({ scan, onRescope, onRelocate }: { scan: Scan; onRescope?: (s
   return <>
     <div className="settings-line">
       <div className="settings-main">
-        <p className="settings-name" data-testid="settings-workspace">{title}</p>
+        <p className="settings-name settings-ws-name" data-testid="settings-workspace">{title}</p>
         <p className="settings-sub" data-testid="settings-count">{sentence}</p>
         <p className="settings-sub" data-testid="settings-split">{split}</p>
         {kind === 'github' && scope?.git && <p className="settings-sub"><GitBadge git={scope.git} /></p>}
       </div>
-      <div className="settings-actions">
+      {(onRescope || onRelocate || reveal) && <div className="settings-actions settings-workspace-actions">
         {onRescope && kind && <button type="button" className="btn-secondary" onClick={() => onRescope({ kind, folders: raw, ...(scope?.frontmatter ? { frontmatter: scope.frontmatter } : {}) })}>{t('dash.scope.change')}</button>}
         {onRelocate && <a className="btn-secondary" href="#/setup">{t('hub.title')}</a>}
         {onRelocate && <button type="button" className="btn-secondary" onClick={onRelocate}>{t('settings.where.open')}</button>}
         {reveal && <button type="button" className="btn-quiet" onClick={() => { setFailed(false); void reveal().then(ok => setFailed(!ok), () => setFailed(true)); }}>{t('settings.reveal')}</button>}
-      </div>
+      </div>}
     </div>
     {failed && <p className="settings-problem" role="alert">{t('settings.reveal.failed')}</p>}
     {places.list.length >= 2 && <div className="settings-places">
@@ -97,8 +97,8 @@ function AgentRow() {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const [attempt, setAttempt] = useState(0);
-  // The card of the agent in use, or null when none is configured yet so either card can be picked cleanly.
-  const take = useCallback((b: AgentAnswer) => { setAgent(b); setChoice(b.agent.mode); }, []);
+  // When no agent is active (mode === null), highlight NO_AGENT ("Don't use an agent").
+  const take = useCallback((b: AgentAnswer) => { setAgent(b); setChoice(b.agent.mode ?? NO_AGENT); }, []);
   useEffect(() => {
     let live = true;
     getJson<AgentAnswer>('/api/settings', b => typeof b.agent === 'object' && Array.isArray(b.agents)).then(b => { if (live) { take(b); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); });
@@ -110,7 +110,7 @@ function AgentRow() {
       const response = await fetch('/api/settings/agent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: next, ...(apiKey ? { apiKey } : {}) }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) { setSaid(agentReason(body, response.status)); return false; }
-      setAgent(body); setChoice(body.agent.mode ?? next); setKey('');
+      setAgent(body); setChoice(body.agent.mode ?? (next === NO_AGENT ? NO_AGENT : next)); setKey('');
       if (apiKey) setSaid({ ok: true, key: 'settings.key.saved' });
       return true;
     } catch (e) { setSaid({ ok: false, text: (e as Error).message }); return false; }
@@ -120,10 +120,10 @@ function AgentRow() {
   const pick = (next: string) => {
     if (busy || next === choice) return;
     setSaid(null);
-    // A CLI, or a key already kept, switches at once (after its check); without a key the form opens first, and the agent
-    // changes when the key is saved.
+    // NO_AGENT, a CLI, or a key already kept switches at once; an unconfigured API key opens the key form first.
     const before = choice;
     setChoice(next);
+    if (next === NO_AGENT) { void send(NO_AGENT).then(ok => { if (!ok) setChoice(before); }); return; }
     const option = agent.agents.find(o => o.agent === next);
     if (option?.kind === 'cli' || option?.keyConfigured) void send(next).then(ok => { if (!ok) setChoice(before); });
   };
@@ -164,11 +164,11 @@ function McpRow() {
         <div className="settings-client-line">
           <span className="settings-client-name">{clientName(c)}</span>
           <span className="settings-client-actions">
-            {c.state === 'current' && <><span className="settings-done" data-testid={`registered-${c.id}`}><BragiIcon name="editor-done" size={15} />{t('settings.mcp.done')}</span>
+            {c.state === 'current' && <><span className="settings-done" data-testid={`registered-${c.id}`}><BragiIcon name="editor-done" size={14} />{t('settings.mcp.done')}</span>
               <button type="button" className="btn-quiet" disabled={off} onClick={() => void unregister(c.id)}>{t('settings.mcp.remove')}</button></>}
             {c.state === 'unavailable' && <span className="settings-client-missing">{t('connect.state.unavailable')}</span>}
             {c.state === 'error' && <button type="button" className="btn-secondary" disabled={off} onClick={recheck}>{t('connect.recheck')}</button>}
-            {(c.state === 'absent' || c.state === 'outdated') && <button type="button" className="btn-secondary" disabled={off || status.blocked !== null} onClick={() => void register(c.id)}>{t(busy === c.id ? 'connect.writing' : c.state === 'absent' ? 'connect.register' : 'connect.update')}</button>}
+            {(c.state === 'absent' || c.state === 'outdated') && <button type="button" className="btn-secondary" disabled={off || status.blocked !== null} aria-busy={busy === c.id || undefined} onClick={() => void register(c.id)}>{t(busy === c.id ? 'connect.writing' : c.state === 'absent' ? 'connect.register' : 'connect.update')}</button>}
           </span>
         </div>
         {c.state === 'unavailable' && <p className="settings-note">{t('connect.unavailable', { name: clientName(c) })}</p>}
@@ -179,13 +179,15 @@ function McpRow() {
       </li>;
     })}</ul>
     <div className="settings-mcp-prompt">
-      <div className="settings-mcp-prompt-head">
-        <p className="settings-mcp-prompt-title">{t('settings.mcp.promptHeading')}</p>
-        <p className="settings-sub">{t('settings.mcp.promptNote')}</p>
-      </div>
-      <div className="settings-mcp-prompt-actions">
-        <button type="button" className="btn-secondary" data-testid="copy-agent-prompt" data-copied={promptCopy.state === 'copied' || undefined} data-failed={promptCopy.state === 'failed' || undefined} onClick={() => void copyPrompt()}>{t('settings.mcp.promptCopy')}</button>
-        {promptCopy.state !== 'idle' && <span className={`settings-copy-status${promptCopy.state === 'failed' ? ' is-failed' : ''}`} role="status" data-testid="copy-agent-prompt-status">{copyStatusText}</span>}
+      <div className="settings-line">
+        <div className="settings-main">
+          <p className="settings-mcp-prompt-title">{t('settings.mcp.promptHeading')}</p>
+          <p className="settings-sub">{t('settings.mcp.promptNote')}</p>
+        </div>
+        <div className="settings-actions">
+          <button type="button" className="btn-secondary" data-testid="copy-agent-prompt" data-copied={promptCopy.state === 'copied' || undefined} data-failed={promptCopy.state === 'failed' || undefined} onClick={() => void copyPrompt()}>{t('settings.mcp.promptCopy')}</button>
+          {promptCopy.state !== 'idle' && <span className={`settings-copy-status${promptCopy.state === 'failed' ? ' is-failed' : ''}`} role="status" data-testid="copy-agent-prompt-status">{copyStatusText}</span>}
+        </div>
       </div>
     </div>
     {!status.blocked && <McpSnippets snippets={status.snippets} />}
@@ -193,7 +195,7 @@ function McpRow() {
   </Row>;
 }
 
-function HygieneRow({ scan }: { scan?: Scan }) {
+function HygieneRow({ scan, activeTab }: { scan?: Scan; activeTab: SettingsTab }) {
   const [saved, setSaved] = useState<HygieneSettings>(() => scan?.hygiene ?? DEFAULT_HYGIENE);
   const [writable, setWritable] = useState<boolean>(() => Boolean(scan?.hygieneWritable));
   const [pendingAuto, setPendingAuto] = useState<HygieneDays | undefined>(undefined);
@@ -290,6 +292,9 @@ function HygieneRow({ scan }: { scan?: Scan }) {
 
   const autoKeys = roving(HYGIENE_CHOICES.map(autoKey), autoKey(displayAuto), k => chooseAuto(k === 'off' ? null : (Number(k) as HygieneDays)));
   const draftKeys = roving(HYGIENE_CHOICES.map(autoKey), autoKey(saved.inactiveDraftDays), k => chooseDraft(k === 'off' ? null : (Number(k) as HygieneDays)));
+  // S3 fix: Hygiene uses the same useSlidingIndicator thumb as Language & Appearance.
+  const autoSegments = useSlidingIndicator<HTMLDivElement>(`${autoKey(displayAuto)}:${activeTab}:${writable}:${loaded}:${getLang()}`);
+  const draftSegments = useSlidingIndicator<HTMLDivElement>(`${autoKey(saved.inactiveDraftDays)}:${activeTab}:${writable}:${loaded}:${getLang()}`);
 
   if (!loaded) return null;
 
@@ -301,14 +306,17 @@ function HygieneRow({ scan }: { scan?: Scan }) {
           {previewCount !== null && <p className="settings-sub" data-testid="hygiene-auto-preview">{t('settings.hygiene.preview', { n: previewCount })}</p>}
         </div>
         <div className="settings-actions">
-          <div className="settings-segments" role="radiogroup" aria-label={t('settings.hygiene.auto')} onKeyDown={autoKeys.onKeyDown} data-testid="hygiene-auto-group">
-            {HYGIENE_CHOICES.map(v => {
-              const id = autoKey(v);
-              const on = displayAuto === v;
-              return <button key={id} type="button" role="radio" aria-checked={on} tabIndex={autoKeys.tabIndex(id)} disabled={!writable || busy} data-hygiene-auto={id} className={on ? 'on' : undefined} onClick={() => chooseAuto(v)}>{autoLabel(v)}</button>;
-            })}
-          </div>
-          {needsConfirm && <button type="button" className="btn-secondary" data-testid="hygiene-auto-apply" disabled={busy} onClick={() => void save({ ...saved, autoArchiveDoneDays: pendingAuto! })}>{t('clean.apply')}</button>}
+          {writable ? <>
+            <div className="settings-segments" role="radiogroup" aria-label={t('settings.hygiene.auto')} onKeyDown={autoKeys.onKeyDown} ref={autoSegments} data-testid="hygiene-auto-group">
+              {HYGIENE_CHOICES.map(v => {
+                const id = autoKey(v);
+                const on = displayAuto === v;
+                return <button key={id} type="button" role="radio" aria-checked={on} tabIndex={autoKeys.tabIndex(id)} disabled={busy} data-hygiene-auto={id} className={on ? 'on' : undefined} data-indicator-on={on || undefined} onClick={() => chooseAuto(v)}>{autoLabel(v)}</button>;
+              })}
+              <span className="slide-indicator settings-thumb" aria-hidden="true" />
+            </div>
+            {needsConfirm && <button type="button" className="btn-secondary" data-testid="hygiene-auto-apply" disabled={busy} onClick={() => void save({ ...saved, autoArchiveDoneDays: pendingAuto! })}>{t('clean.apply')}</button>}
+          </> : <span className="settings-readonly-val" data-testid="hygiene-auto-group">{autoLabel(displayAuto)}</span>}
         </div>
       </div>
       <div className="settings-line settings-hygiene-sep">
@@ -316,13 +324,14 @@ function HygieneRow({ scan }: { scan?: Scan }) {
           <p className="settings-name">{t('settings.hygiene.draft')}</p>
         </div>
         <div className="settings-actions">
-          <div className="settings-segments" role="radiogroup" aria-label={t('settings.hygiene.draft')} onKeyDown={draftKeys.onKeyDown} data-testid="hygiene-draft-group">
+          {writable ? <div className="settings-segments" role="radiogroup" aria-label={t('settings.hygiene.draft')} onKeyDown={draftKeys.onKeyDown} ref={draftSegments} data-testid="hygiene-draft-group">
             {HYGIENE_CHOICES.map(v => {
               const id = autoKey(v);
               const on = saved.inactiveDraftDays === v;
-              return <button key={id} type="button" role="radio" aria-checked={on} tabIndex={draftKeys.tabIndex(id)} disabled={!writable || busy} data-hygiene-draft={id} className={on ? 'on' : undefined} onClick={() => chooseDraft(v)}>{autoLabel(v)}</button>;
+              return <button key={id} type="button" role="radio" aria-checked={on} tabIndex={draftKeys.tabIndex(id)} disabled={busy} data-hygiene-draft={id} className={on ? 'on' : undefined} data-indicator-on={on || undefined} onClick={() => chooseDraft(v)}>{autoLabel(v)}</button>;
             })}
-          </div>
+            <span className="slide-indicator settings-thumb" aria-hidden="true" />
+          </div> : <span className="settings-readonly-val" data-testid="hygiene-draft-group">{autoLabel(saved.inactiveDraftDays)}</span>}
         </div>
       </div>
     </div>
@@ -331,48 +340,33 @@ function HygieneRow({ scan }: { scan?: Scan }) {
   </Row>;
 }
 
-function LanguageRow({ onLang }: { onLang: () => void }) {
+function LanguageRow({ onLang, activeTab }: { onLang: () => void; activeTab: SettingsTab }) {
   const current = getLang();
   const choose = (lang: Lang) => {
     if (lang === current) return;
     try { localStorage.setItem(LANG_STORAGE_KEY, lang); } catch { /* the choice then lasts for this page only */ }
     setLang(lang); onLang();
   };
-  const segments = useSlidingIndicator<HTMLDivElement>(current);
+  const segments = useSlidingIndicator<HTMLDivElement>(`${current}:${activeTab}`);
   const keys = roving(LANGS.map(l => l.id), current, choose);
-  return <Row id="language" title={t('settings.lang.title')}>
-    <div className="settings-line">
-      <div className="settings-main">
-        <p className="settings-name" aria-hidden="true">{t('settings.lang.title')}</p>
-      </div>
-      <div className="settings-actions">
-        <div className="settings-segments" role="radiogroup" aria-label={t('settings.lang.title')} onKeyDown={keys.onKeyDown} ref={segments}>
-          {LANGS.map(l => <button key={l.id} type="button" role="radio" aria-checked={current === l.id} tabIndex={keys.tabIndex(l.id)} lang={l.id} className={current === l.id ? 'on' : undefined} data-indicator-on={current === l.id || undefined} onClick={() => choose(l.id)}>{l.label}</button>)}
-          <span className="slide-indicator settings-thumb" aria-hidden="true" />
-        </div>
-      </div>
+  return <Row id="language" title={t('settings.lang.title')} single>
+    <div className="settings-segments" role="radiogroup" aria-label={t('settings.lang.title')} onKeyDown={keys.onKeyDown} ref={segments}>
+      {LANGS.map(l => <button key={l.id} type="button" role="radio" aria-checked={current === l.id} tabIndex={keys.tabIndex(l.id)} lang={l.id} className={current === l.id ? 'on' : undefined} data-indicator-on={current === l.id || undefined} onClick={() => choose(l.id)}>{l.label}</button>)}
+      <span className="slide-indicator settings-thumb" aria-hidden="true" />
     </div>
   </Row>;
 }
 
 // Appearance: follow the system, or stay light or dark. It applies at once, no restart; Settings is the only place it is set.
-function ThemeRow() {
+function ThemeRow({ activeTab }: { activeTab: SettingsTab }) {
   const [mode, setMode] = useState<ThemeMode>(getTheme);
   const choose = (next: ThemeMode) => { setMode(next); setTheme(next); };
   const keys = roving(THEME_MODES, mode, choose);
-  const segments = useSlidingIndicator<HTMLDivElement>(mode);
-  return <Row id="theme" title={t('settings.theme.title')}>
-    <div className="settings-line">
-      <div className="settings-main">
-        <p className="settings-name" aria-hidden="true">{t('settings.theme.title')}</p>
-        <p className="settings-sub">{t('settings.theme.hint')}</p>
-      </div>
-      <div className="settings-actions">
-        <div className="settings-segments" role="radiogroup" aria-label={t('settings.theme.title')} onKeyDown={keys.onKeyDown} ref={segments}>
-          {THEME_MODES.map(m => <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={keys.tabIndex(m)} data-theme-choice={m} className={mode === m ? 'on' : undefined} data-indicator-on={mode === m || undefined} onClick={() => choose(m)}>{t(`settings.theme.${m}` as MessageKey)}</button>)}
-          <span className="slide-indicator settings-thumb" aria-hidden="true" />
-        </div>
-      </div>
+  const segments = useSlidingIndicator<HTMLDivElement>(`${mode}:${activeTab}:${getLang()}`);
+  return <Row id="theme" title={t('settings.theme.title')} single>
+    <div className="settings-segments" role="radiogroup" aria-label={t('settings.theme.title')} onKeyDown={keys.onKeyDown} ref={segments}>
+      {THEME_MODES.map(m => <button key={m} type="button" role="radio" aria-checked={mode === m} tabIndex={keys.tabIndex(m)} data-theme-choice={m} className={mode === m ? 'on' : undefined} data-indicator-on={mode === m || undefined} onClick={() => choose(m)}>{t(`settings.theme.${m}` as MessageKey)}</button>)}
+      <span className="slide-indicator settings-thumb" aria-hidden="true" />
     </div>
   </Row>;
 }
@@ -383,7 +377,7 @@ function ActivityRow() {
   return <Row id="activity" title={t('settings.activity.title')}>
     <div className="settings-line">
       <p className="settings-sub settings-main">{t('settings.activity.note')}</p>
-      {reveal && <div className="settings-actions"><button type="button" className="btn-quiet" onClick={() => { setFailed(false); void reveal().then(ok => setFailed(!ok), () => setFailed(true)); }}>{t('settings.reveal')}</button></div>}
+      {reveal && <div className="settings-actions"><button type="button" className="btn-secondary" onClick={() => { setFailed(false); void reveal().then(ok => setFailed(!ok), () => setFailed(true)); }}>{t('settings.reveal')}</button></div>}
     </div>
     {failed && <p className="settings-problem" role="alert">{t('settings.reveal.failed')}</p>}
   </Row>;
@@ -393,24 +387,47 @@ export default function Settings({ desktop, activity, onRescope, onRelocate, onL
   const [scan, setScan] = useState<Scan>();
   const [failure, setFailure] = useState<LoadFailure | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // Track whether /api/webhooks is available so Web mode shows 2 tabs or 0 tabs cleanly without empty panes.
+  const [webhooksAvailable, setWebhooksAvailable] = useState<boolean | null>(null);
+  const [tab, setTab] = useState<SettingsTab>('general');
   useEffect(() => {
     let live = true;
     getJson<Scan>('/api/dashboard', b => Array.isArray(b.drafts)).then(b => { if (live) { setScan(b); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); });
     return () => { live = false; };
   }, [attempt]);
+
+  const tabs: { id: SettingsTab; label: string }[] = [
+    { id: 'general', label: t('settings.tab.general') },
+    ...(desktop ? [{ id: 'agent' as const, label: t('settings.tab.agent') }] : []),
+    ...(webhooksAvailable === true ? [{ id: 'notifications' as const, label: t('settings.tab.notifications') }] : []),
+  ];
+  const activeTab: SettingsTab = tabs.some(item => item.id === tab) ? tab : 'general';
+  const showTabs = tabs.length > 1;
+  const tabKeys = roving(tabs.map(item => item.id), activeTab, setTab);
+  const tabBarRef = useSlidingIndicator<HTMLDivElement>(`${activeTab}:${tabs.length}:${getLang()}`);
+
   return <main className="dash settings" data-testid="settings">
     <div className="settings-wrap">
       <h1>{t('settings.title')}</h1>
-      <p className="settings-lede">{t('settings.lede')}</p>
-      {scan ? <Row id="where" title={t('settings.where.title')}><Workspace scan={scan} onRescope={desktop ? onRescope : undefined} onRelocate={desktop ? onRelocate : undefined} /></Row>
-        : failure ? <Row id="where" title={t('settings.where.title')}><LoadError what={t('settings.where.title')} failure={failure} onRetry={() => setAttempt(n => n + 1)} /></Row> : null}
-      {desktop && <AgentRow />}
-      {desktop && <McpRow />}
-      <HygieneRow scan={scan} />
-      <WebhooksSection Row={Row} canRegister={desktop} />
-      <LanguageRow onLang={onLang} />
-      <ThemeRow />
-      {desktop && activity && <ActivityRow />}
+      {showTabs && <div className="settings-tabs" role="tablist" aria-label={t('settings.tabs.aria')} onKeyDown={tabKeys.onKeyDown} ref={tabBarRef}>
+        {tabs.map(item => <button key={item.id} type="button" role="tab" id={`settings-tab-${item.id}`} aria-selected={activeTab === item.id} aria-controls={`settings-panel-${item.id}`} tabIndex={tabKeys.tabIndex(item.id)} data-settings-tab={item.id} data-indicator-on={activeTab === item.id || undefined} onClick={() => setTab(item.id)}>{item.label}</button>)}
+        <span className="slide-indicator is-underline settings-tabline" aria-hidden="true" />
+      </div>}
+      <div role={showTabs ? 'tabpanel' : undefined} id="settings-panel-general" aria-labelledby={showTabs ? 'settings-tab-general' : undefined} hidden={showTabs && activeTab !== 'general'}>
+        {scan ? <Row id="where" title={t('settings.where.title')}><Workspace scan={scan} onRescope={desktop ? onRescope : undefined} onRelocate={desktop ? onRelocate : undefined} /></Row>
+          : failure ? <Row id="where" title={t('settings.where.title')}><LoadError what={t('settings.where.title')} failure={failure} onRetry={() => setAttempt(n => n + 1)} /></Row> : null}
+        <LanguageRow onLang={onLang} activeTab={activeTab} />
+        <ThemeRow activeTab={activeTab} />
+        <HygieneRow scan={scan} activeTab={activeTab} />
+        {desktop && activity && <ActivityRow />}
+      </div>
+      {desktop && <div role="tabpanel" id="settings-panel-agent" aria-labelledby="settings-tab-agent" hidden={activeTab !== 'agent'}>
+        <AgentRow />
+        <McpRow />
+      </div>}
+      <div role={showTabs ? 'tabpanel' : undefined} id="settings-panel-notifications" aria-labelledby={showTabs ? 'settings-tab-notifications' : undefined} hidden={!showTabs || activeTab !== 'notifications'}>
+        <WebhooksSection Row={Row} canRegister={desktop} onAvailable={setWebhooksAvailable} />
+      </div>
     </div>
   </main>;
 }

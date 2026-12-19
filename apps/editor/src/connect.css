@@ -63,13 +63,39 @@
 }
 
 .connect-manual {
-  margin: var(--space-5) 0 0;
+  margin: 12px 0 0;
   color: var(--ink-muted);
   font: var(--text-xs)/1.6 var(--font-sans);
 }
 
 .connect-manual summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-h);
+  list-style: none;
+  color: var(--ink);
+  font: 500 var(--text-sm)/1.4 var(--font-sans);
   cursor: pointer;
+}
+
+.connect-manual summary::-webkit-details-marker {
+  display: none;
+}
+
+.connect-manual-chev {
+  flex: none;
+  color: var(--ink-muted);
+  rotate: -90deg;
+  transition: rotate var(--dur-mid) var(--ease-out);
+}
+
+.connect-manual[open] .connect-manual-chev {
+  rotate: 0deg;
+}
+
+.connect-manual summary:hover {
+  color: var(--ink-strong);
 }
 
 .connect-clients button:focus-visible,

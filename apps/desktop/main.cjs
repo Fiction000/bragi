@@ -21,7 +21,8 @@ let quitting = false;
 let starting = false;
 const desktopConfigFile = () => path.join(app.getPath('userData'), 'bragi.config.json');
 const clearDesktopOrigin = () => {
-  try { clearEditorOrigin(desktopConfigFile(), serverPid ? { pid: serverPid } : {}); } catch { /* ignore */ }
+  if (!serverPid) return;
+  try { clearEditorOrigin(desktopConfigFile(), { pid: serverPid }); } catch { /* ignore */ }
 };
 
 // Windows and Linux: the server keeps API keys through this process's safeStorage (macOS uses the Keychain itself).
@@ -98,7 +99,12 @@ async function launch() {
       return;
     }
     // The window may have been closed, or the app asked to quit, while the server was starting.
-    if (quitting || !windowAlive()) { started.child.kill(); clearEditorOrigin(configFile); return; }
+    if (quitting || !windowAlive()) {
+      const earlyPid = started.child.pid;
+      started.child.kill();
+      if (earlyPid) clearEditorOrigin(configFile, { pid: earlyPid });
+      return;
+    }
     server = started.child;
     origin = `http://127.0.0.1:${started.port}`;
     serverPid = started.child.pid ?? process.pid;

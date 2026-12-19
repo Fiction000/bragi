@@ -585,12 +585,13 @@ export function mcpLaunch({
   };
 }
 
-const HOMEBREW_CELLAR_NODE_RE = /^(\/opt\/homebrew|\/usr\/local)\/Cellar\/node(?:@[^/]+)?\/[^/]+\/bin\/node$/;
+const HOMEBREW_CELLAR_NODE_RE = /^(\/opt\/homebrew|\/usr\/local)\/Cellar\/(node(?:@[^/]+)?)\/[^/]+\/bin\/node$/;
 
 /**
- * Normalizes a Homebrew Cellar Node binary path (e.g. /opt/homebrew/Cellar/node/25.8.0/bin/node)
- * to the stable Homebrew symlink (/opt/homebrew/bin/node) when that symlink resolves to the same binary,
- * so `brew upgrade node` never breaks registered MCP client entries.
+ * Normalizes a Homebrew Cellar Node binary path (e.g. /opt/homebrew/Cellar/node/25.8.0/bin/node or
+ * keg-only /opt/homebrew/Cellar/node@22/22.18.0/bin/node) to the stable Homebrew symlink
+ * (/opt/homebrew/bin/node or /opt/homebrew/opt/node@22/bin/node) when that symlink resolves to the
+ * same binary, so `brew upgrade node` never breaks registered MCP client entries.
  */
 export function normalizeNodeExecPath(
   execPath: string,
@@ -602,11 +603,20 @@ export function normalizeNodeExecPath(
   if (platform !== 'darwin' && platform !== 'linux') return execPath;
   const match = HOMEBREW_CELLAR_NODE_RE.exec(execPath);
   if (!match) return execPath;
-  const stableBin = `${match[1]}/bin/node`;
+  const [, prefix, formula] = match;
+  let realExec: string;
   try {
-    if (realpath(stableBin) === realpath(execPath)) return stableBin;
+    realExec = realpath(execPath);
   } catch {
-    // Stable symlink is absent or unreadable; preserve original execPath.
+    return execPath;
+  }
+  const candidates = [`${prefix}/bin/node`, ...(formula !== 'node' ? [`${prefix}/opt/${formula}/bin/node`] : [])];
+  for (const stableBin of candidates) {
+    try {
+      if (realpath(stableBin) === realExec) return stableBin;
+    } catch {
+      // Candidate symlink is absent or unreadable; try next candidate.
+    }
   }
   return execPath;
 }

@@ -30,7 +30,7 @@ import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalE
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { compactRow } from './src/compact-rows.mjs';
-import { clearEditorOriginFile, createGhGraphql, createLocalFsAdapter, decodeRunKey, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff, writeEditorOriginFile } from '@wle/core';
+import { clearEditorOriginFile, createGhGraphql, createLocalFsAdapter, decodeRunKey, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, readLiveEditorOrigin, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff, writeEditorOriginFile } from '@wle/core';
 import { BragiToolError, generateUlid, replayDeadOutboxEvents, setWebhookEndpointEnabled } from '@wle/core';
 // Where an agent woken by review.requested reads the article back: Bragi's Streamable HTTP MCP (apps/mcp --http). No token.
 const MCP_HTTP = { http_url: 'http://127.0.0.1:4328/mcp', server_name: 'writing-local-editor' };
@@ -1614,7 +1614,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           const missingDraftsDir =
             !plainRoot &&
             error?.code === 'ENOENT' &&
-            await fs.lstat(draftsRoot).then(() => false, err => err?.code === 'ENOENT');
+            await fs.lstat(draftsRoot).then(() => false, err => err?.code === 'ENOENT') &&
+            await fs.stat(path.dirname(draftsRoot)).then(info => info.isDirectory(), () => false);
           if (missingDraftsDir) {
             let author = '著者';
             try { author = loadSettings(env).author; } catch { /* fall back to default author */ }
@@ -1858,7 +1859,9 @@ if (isDirectServerInvocation()) {
   const port = Number(option('--port') ?? PORT);
   normalizeAgentEnv();
   let started;
+  let shouldRecordOrigin = false;
   if (args.includes('--desktop')) {
+    shouldRecordOrigin = true;
     // The desktop app: everything comes from the settings file (BRAGI_CONFIG), which the first-launch screen writes.
     started = (async () => {
       const configFile = process.env.BRAGI_CONFIG;
@@ -1903,6 +1906,18 @@ if (isDirectServerInvocation()) {
       const run = option('--run');
       const explicitDraftsRoot = option('--drafts-root');
       const settings = !run && !explicitDraftsRoot ? loadSettings() : null;
+      if (!run) {
+        if (!explicitDraftsRoot) {
+          shouldRecordOrigin = true;
+        } else if (process.env.BRAGI_CONFIG?.trim()) {
+          try {
+            const cfgDrafts = loadSettings().draftsRoot;
+            shouldRecordOrigin = Boolean(cfgDrafts && path.resolve(explicitDraftsRoot) === path.resolve(cfgDrafts));
+          } catch {
+            shouldRecordOrigin = false;
+          }
+        }
+      }
       const draftsRoot = explicitDraftsRoot ?? (run ? undefined : defaultDraftsRoot());
       const ledgerDir = draftsRoot === undefined ? null : (option('--ledger') ?? defaultLedgerDir());
       const proposalsDir = option('--proposals') ?? settings?.proposalsDir ?? null;
@@ -1925,14 +1940,30 @@ if (isDirectServerInvocation()) {
   started.then(server => {
     const listeningOrigin = `http://127.0.0.1:${server.address().port}`;
     const runtimeConfig = process.env.BRAGI_CONFIG?.trim();
-    if (runtimeConfig) {
+    if (shouldRecordOrigin && runtimeConfig) {
       try {
-        writeEditorOriginFile(runtimeConfig, { origin: listeningOrigin, pid: process.pid });
-        const clear = () => clearEditorOriginFile(runtimeConfig, { pid: process.pid });
-        server.once('close', clear);
-        process.once('exit', clear);
-        process.once('SIGINT', () => { clear(); process.exit(130); });
-        process.once('SIGTERM', () => { clear(); process.exit(0); });
+        const existingLive = readLiveEditorOrigin({ BRAGI_CONFIG: runtimeConfig });
+        if (!existingLive) {
+          writeEditorOriginFile(runtimeConfig, { origin: listeningOrigin, pid: process.pid });
+          const clear = () => clearEditorOriginFile(runtimeConfig, { pid: process.pid });
+          const shutdown = (code) => {
+            clear();
+            let finished = false;
+            const done = () => { if (!finished) { finished = true; process.exit(code); } };
+            const guard = setTimeout(done, 1500);
+            guard.unref?.();
+            try {
+              server.close(done);
+              server.closeIdleConnections?.();
+            } catch {
+              done();
+            }
+          };
+          server.once('close', clear);
+          process.once('exit', clear);
+          process.once('SIGINT', () => shutdown(130));
+          process.once('SIGTERM', () => shutdown(0));
+        }
       } catch {
         // Non-fatal: server still runs even if runtime origin file cannot be written.
       }

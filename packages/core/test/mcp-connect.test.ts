@@ -411,4 +411,27 @@ test('cliMcpLaunch normalizes Homebrew Cellar node execPath to stable symlink on
     realpath: (p) => p,
   });
   assert.equal(nonCellar.command, '/custom/nvm/versions/node/v22.18.0/bin/node');
+
+  // Keg-only Homebrew formula (e.g. node@22): when /opt/homebrew/bin/node points elsewhere, normalize to /opt/homebrew/opt/node@22/bin/node if realpath matches
+  const kegCellar = '/opt/homebrew/Cellar/node@22/22.18.0/bin/node';
+  const kegMatch = cliMcpLaunch({
+    env: { BRAGI_VAULT: '/tmp/v' },
+    platform: 'darwin',
+    execPath: kegCellar,
+    realpath: (p) => {
+      if (p === '/opt/homebrew/bin/node') return '/opt/homebrew/Cellar/node/25.8.0/bin/node';
+      if (p === '/opt/homebrew/opt/node@22/bin/node' || p === kegCellar) return kegCellar;
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    },
+  });
+  assert.equal(kegMatch.command, '/opt/homebrew/opt/node@22/bin/node');
+
+  // Keg-only mismatch -> keep original Cellar path
+  const kegMismatch = cliMcpLaunch({
+    env: { BRAGI_VAULT: '/tmp/v' },
+    platform: 'darwin',
+    execPath: kegCellar,
+    realpath: (p) => (p === kegCellar ? kegCellar : '/opt/homebrew/Cellar/node@22/22.17.0/bin/node'),
+  });
+  assert.equal(kegMismatch.command, kegCellar);
 });

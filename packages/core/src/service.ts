@@ -1,5 +1,5 @@
 // The three reads shared by the CLI (bragi) and the MCP server. Read-only.
-import { stat } from 'node:fs/promises';
+import { lstat, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { loadLedger } from './ledger.ts';
 import { examplesDirFor, loadExamples } from './examples.ts';
@@ -120,6 +120,13 @@ export async function getContext(o: ServiceOptions, slug?: string | null, extra?
   return (await getContextWithMedium(o, slug, extra)).text;
 }
 
+async function isDraftsDirMissingInValidParent(draftsRoot: string | null): Promise<boolean> {
+  if (!draftsRoot) return false;
+  const missingSelf = await lstat(draftsRoot).then(() => false, (err: NodeJS.ErrnoException) => err?.code === 'ENOENT');
+  if (!missingSelf) return false;
+  return stat(path.dirname(draftsRoot)).then((info) => info.isDirectory(), () => false);
+}
+
 /** The context Markdown plus the medium it was built for (null: unknown), so a caller can warn without parsing the text. */
 export async function getContextWithMedium(
   o: ServiceOptions,
@@ -139,6 +146,11 @@ export async function getContextWithMedium(
         throw Object.assign(new Error(`vault is not a directory: ${vault}`), { code: 'ENOTDIR' });
       }
     }
+  } else if (cleanSlug === null) {
+    const existsAsDir = await stat(o.draftsRoot).then((info) => info.isDirectory(), () => false);
+    if (!existsAsDir && !(await isDraftsDirMissingInValidParent(o.draftsRoot))) {
+      await stat(o.draftsRoot);
+    }
   }
 
   let targetDraft: string | null = cleanSlug;
@@ -152,8 +164,12 @@ export async function getContextWithMedium(
       targetMedium = draft.medium ?? requestedMedium;
       preDraft = false;
     } catch (e) {
-      const isMissingDraft = e instanceof UnknownDraft || (e as NodeJS.ErrnoException)?.code === 'ENOENT';
-      if (!extra.allowUnknownDraft || !isMissingDraft) throw e;
+      let tolerableMissing = e instanceof UnknownDraft;
+      if (!tolerableMissing && (e as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        const resolvedDraftsRoot = o.draftsRoot ?? (() => { try { return defaultDraftsRoot(); } catch { return null; } })();
+        tolerableMissing = await isDraftsDirMissingInValidParent(resolvedDraftsRoot);
+      }
+      if (!extra.allowUnknownDraft || !tolerableMissing) throw e;
       targetDraft = cleanSlug;
       targetMedium = requestedMedium;
       preDraft = true;

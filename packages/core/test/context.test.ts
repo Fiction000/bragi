@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { createDecision, decisionsByLayer, decisionsFor, getContext, getDraft, listDrafts, loadLedger, renderContext, retireDecision, UnknownDraft, type Decision, type DecisionInput } from '../src/index.ts';
+import { createDecision, decisionsByLayer, decisionsFor, getContext, getContextWithMedium, getDraft, listDrafts, loadLedger, renderContext, retireDecision, UnknownDraft, type Decision, type DecisionInput } from '../src/index.ts';
 
 const run = promisify(execFile);
 const drafts = path.resolve('test/fixtures/drafts');
@@ -166,5 +166,29 @@ test('context: decisionsFor matches SNS（X @sample_writer） and X（@sample_wr
     assert.match(md, /有効なルール 2件（共通 0・掲載先 2・この原稿 0）/);
     assert.ok(md.includes('D-2026-12-10-sns-x') && md.includes('D-2026-12-11-plain-x'));
     assert.ok(!md.includes('D-2026-12-11-zenn') && !md.includes('D-2026-12-11-kotori') && !md.includes('D-2026-12-11-journal'));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('getContextWithMedium(allowUnknownDraft): rejects missing/unmounted draftsRoot parent while allowing missing drafts/ under an existing vault', async () => {
+  const { dir, L } = await ledger();
+  try {
+    // 1. Explicit --drafts-root whose parent does NOT exist -> must throw ENOENT instead of silently returning 未登録原稿.
+    const unmountedDrafts = path.join(dir, 'unmounted-parent', 'drafts');
+    await assert.rejects(
+      () => getContextWithMedium({ draftsRoot: unmountedDrafts, ledgerDir: L, taskNotesDir: null }, 'planned-post', { allowUnknownDraft: true }),
+      (e: NodeJS.ErrnoException) => e.code === 'ENOENT',
+    );
+
+    // 2. Parent vault exists, drafts/ folder not created yet -> succeeds with pre-draft global context.
+    const existingVault = path.join(dir, 'empty-vault');
+    await mkdir(existingVault, { recursive: true });
+    const ok = await getContextWithMedium(
+      { draftsRoot: path.join(existingVault, 'drafts'), ledgerDir: L, taskNotesDir: null },
+      'planned-post',
+      { allowUnknownDraft: true, medium: '解説記事' },
+    );
+    assert.match(ok.text, /planned-post（未登録原稿・事前コンテキスト）/);
+    assert.match(ok.text, /D-2026-11-16-g-q01/);
+    assert.match(ok.text, /D-2026-11-16-m-q02/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -244,6 +244,20 @@ test('release.yml enforces human approval gate, OIDC npm >= 11.5.1, tag ref chec
   const checksumIdx = draftJob.steps.indexOf(checksumStep);
   const uploadIdx = draftJob.steps.indexOf(draftReleaseStep);
   assert.ok(checksumIdx >= 0 && uploadIdx > checksumIdx, 'checksum verification must run before uploading release assets');
+
+  // 8. Every needs.verify-version.outputs.<key> referenced in release.yml is declared on verify-version,
+  //    and every job invoking verify-release-checksums.mjs checks out the repository first.
+  const declaredOutputs = new Set(Object.keys(wf.jobs['verify-version'].outputs ?? {}));
+  for (const [, outputKey] of raw.matchAll(/needs\.verify-version\.outputs\.([A-Za-z0-9_]+)/g)) {
+    assert.ok(declaredOutputs.has(outputKey), `verify-version must declare output "${outputKey}"`);
+  }
+  for (const [jobName, job] of Object.entries(wf.jobs)) {
+    const steps = job.steps ?? [];
+    const verifyStepIdx = steps.findIndex((s) => typeof s.run === 'string' && s.run.includes('verify-release-checksums.mjs'));
+    if (verifyStepIdx === -1) continue;
+    const checkoutIdx = steps.findIndex((s) => typeof s.uses === 'string' && s.uses.startsWith('actions/checkout@'));
+    assert.ok(checkoutIdx !== -1 && checkoutIdx < verifyStepIdx, `${jobName} must checkout repo before running verify-release-checksums.mjs`);
+  }
 });
 
 test('SHA256SUMS.txt integrity guard rejects dist/-prefixed paths and mismatches, accepts basename-only entries', async (t) => {

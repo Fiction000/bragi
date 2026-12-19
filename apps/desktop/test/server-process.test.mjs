@@ -211,3 +211,13 @@ test('desktop server persists editor-origin.json alongside bragi.config.json whi
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('desktop main.cjs never clears editor-origin.json without an explicit pid', async () => {
+  const mainSrc = await readFile(new URL('../main.cjs', import.meta.url), 'utf8');
+  const calls = [...mainSrc.matchAll(/clearEditorOrigin\(([^;]+)\)/g)].map((m) => m[1]);
+  assert.ok(calls.length >= 2, `expected at least 2 clearEditorOrigin calls, found ${calls.length}`);
+  for (const args of calls) {
+    assert.match(args, /,\s*\{\s*pid:\s*[^}\s]+\s*\}/, `clearEditorOrigin(${args}) must pass explicit { pid }`);
+  }
+  assert.match(mainSrc, /if\s*\(\s*!serverPid\s*\)\s*return/, 'clearDesktopOrigin must skip clearing when serverPid is null');
+});

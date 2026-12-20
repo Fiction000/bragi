@@ -655,6 +655,12 @@
   z-index: 2;
 }
 
+.q-row .q-row-menu-spacer {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
 .q-row .q-row-menu-trigger {
   width: 28px;
   height: 28px;
@@ -2905,6 +2911,10 @@
 
   .q-row .q-row-menu.is-phone-only {
     display: block;
+  }
+
+  .q-row .q-row-menu-spacer {
+    display: none;
   }
 
   .q-row .q-menu-archive {

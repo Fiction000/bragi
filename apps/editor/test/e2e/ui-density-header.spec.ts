@@ -363,6 +363,16 @@ test('Row metadata deduplication: never shows both 確認が必要 and 要確認
     const cleanRow = page.locator('.q-row[data-slug="clean-writing"]');
     await expect(cleanRow.locator('.q-meta')).toHaveCount(0);
 
+    // Desktop right-edge alignment: status labels (確認が必要) across rows with and without hidden PR links
+    // share the exact same right-edge X coordinate (within 1px), and timestamps share the exact same right-edge X.
+    const plainRow = page.locator('.q-row[data-slug="review-plain"]');
+    const prMetaRight = (await prRow.locator('.q-meta').boundingBox())!;
+    const plainMetaRight = (await plainRow.locator('.q-meta').boundingBox())!;
+    expect(Math.abs((prMetaRight.x + prMetaRight.width) - (plainMetaRight.x + plainMetaRight.width))).toBeLessThanOrEqual(1);
+    const prTimeBox = (await prRow.locator('.q-time').boundingBox())!;
+    const plainTimeBox = (await plainRow.locator('.q-time').boundingBox())!;
+    expect(Math.abs((prTimeBox.x + prTimeBox.width) - (plainTimeBox.x + plainTimeBox.width))).toBeLessThanOrEqual(1);
+
     // Done row with only unknown PR (status === null): attaches tooltipNotes to draft title link AND exposes PR URL in row ⋯ menu
     await page.goto(`${fx.origin}/?lang=ja#/done`);
     const donePrRow = page.locator('.q-row[data-slug="done-open-pr"]');

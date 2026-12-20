@@ -730,6 +730,23 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
     }
   };
 
+  const presentDraft = (d: Draft) => formatRowMeta({
+    plain: Boolean(scan.plain),
+    shownView,
+    grouped,
+    searching,
+    rawAuthor: scan.author,
+    now,
+    stageText: stageText(d),
+    draft: d,
+  });
+  const anyDesktopMenu = [
+    ...sections.flatMap(s => s.items),
+    ...searchArchivedMatches,
+    ...searchUntouchedMatches,
+    ...allUntouchedMatches,
+  ].some(d => Boolean(scan.plain && !d.archived && openRun(d)) || (d.prs.length > 0 && presentDraft(d).hiddenPrLinks.length > 0));
+
   const row = (d: Draft) => {
     const run = openRun(d);
     const href = run ? `/r/${run.key}/` : undefined;
@@ -737,16 +754,7 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
     const isDone = (d.lifecycle ?? (queueOf(d) === 'done' ? 'done' : 'draft')) === 'done';
     const activityIso = d.lastActivityAt ?? d.updatedAt ?? null;
     const age = ageInfo(activityIso, now, { isDraft: isDraft && !d.archived && !d.untouched, inactiveDays: hygiene.inactiveDraftDays });
-    const presented = formatRowMeta({
-      plain: Boolean(scan.plain),
-      shownView,
-      grouped,
-      searching,
-      rawAuthor: scan.author,
-      now,
-      stageText: stageText(d),
-      draft: d,
-    });
+    const presented = presentDraft(d);
     const progress = scan.plain ? null : targetProgressOf(d);
     const resumable = scan.plain && isDone && !d.archived && href;
     const menuOpen = openMenuSlug === d.slug;
@@ -810,6 +818,7 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
             {menuArchive && <button type="button" role="menuitem" className="q-menu-archive" aria-label={t('dash.archiveAria', { title: d.title })} onClick={() => { setOpenMenuSlug(null); void applyArchiveBatch([d.slug], true, t('dash.quoteTitle', { title: d.title })); }}>{t('dash.archive')}</button>}
           </div>}
         </div>}
+        {anyDesktopMenu && !hasDesktopMenu && <span className="q-row-menu-spacer" aria-hidden="true" />}
         {activityIso
           ? <time className={`q-time figures${age.tone === 'muted' ? ' is-muted' : age.tone === 'stale' ? ' is-stale' : ''}`} dateTime={activityIso} title={age.title ?? t('dash.updatedTitle', { date: new Date(activityIso).toLocaleString(localeTag()) })}>{age.label}</time>
           : <span className="q-time is-muted">{age.label}</span>}

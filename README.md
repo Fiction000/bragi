@@ -7,8 +7,8 @@
 A local-first macOS app that turns your edits into plain Markdown **Style rules** and **Examples** that AI agents read before the next draft.
 
 <p>
-  <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.5/Bragi-0.1.0-beta.5-arm64.dmg">
-    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.1.0--beta.5--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.1.0-beta.5-arm64.dmg)">
+  <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.6/Bragi-0.1.0-beta.6-arm64.dmg">
+    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.1.0--beta.6--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.1.0-beta.6-arm64.dmg)">
   </a>
 </p>
 
@@ -38,7 +38,7 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 ## Quick Start in 3 Steps
 
-1. **Install Bragi** — Download [`Bragi-0.1.0-beta.5-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.5/Bragi-0.1.0-beta.5-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, start the local web editor from the [CLI section](#cli) instead.
+1. **Install Bragi** — Download [`Bragi-0.1.0-beta.6-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.6/Bragi-0.1.0-beta.6-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, start the local web editor from the [CLI section](#cli) instead.
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
 3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 

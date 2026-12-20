@@ -9,7 +9,7 @@ const { WINDOW_BOUNDS_FILE, resolveWindowBounds, readWindowBounds, trackWindowBo
 const { applyThemeSource } = require('./theme-source.cjs');
 const { savedPlace } = require('./saved-place.cjs');
 const { attachSecretBroker, createSecretBroker } = require('./secret-broker.cjs');
-const { registerProtocolClient, loadInitialWindowUrl, navigateToUrl, createDeepLinkController } = require('./deep-link.cjs');
+const { registerProtocolClient, loadInitialWindowUrl, navigateToUrl, attachWebContentsLoadTracking, createDeepLinkController } = require('./deep-link.cjs');
 
 const RESTART_URL = 'bragi-desktop://restart';
 const serverEntry = app.isPackaged ? path.join(process.resourcesPath, 'server', 'server.mjs') : path.join(__dirname, 'bundle', 'server.mjs');
@@ -142,6 +142,11 @@ async function launch() {
     await loadInitialWindowUrl({
       loadUrl: () => targetWin.loadURL(initialUrl),
       isTargetAlive: () => !quitting && !targetWin.isDestroyed() && win === targetWin,
+      watchClosed: onClose => {
+        if (targetWin.isDestroyed()) { onClose(); return () => {}; }
+        targetWin.once('closed', onClose);
+        return () => { if (!targetWin.isDestroyed()) targetWin.removeListener('closed', onClose); };
+      },
       onFatal: failLaunch,
     });
   } finally { starting = false; }
@@ -185,12 +190,10 @@ function createWindow() {
     openOutside(url);
   });
   const created = win;
-  created.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL, isMainFrame) => {
-    if (isMainFrame && errorCode !== -3 && validatedURL) deepLinks.markLoadFailed(validatedURL);
-  });
-  created.webContents.on('did-finish-load', () => {
-    const u = getCurrentWindowUrl(created);
-    if (u && origin && u.startsWith(origin + '/')) deepLinks.markLoadSucceeded(u);
+  attachWebContentsLoadTracking(created.webContents, {
+    getOrigin: () => origin,
+    markLoadFailed: deepLinks.markLoadFailed,
+    markLoadSucceeded: deepLinks.markLoadSucceeded,
   });
   created.on('closed', () => { if (win === created) win = null; });
 }

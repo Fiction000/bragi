@@ -121,16 +121,70 @@ function isNavigationAbortedError(error) {
   return Boolean(error && (error.code === 'ERR_ABORTED' || error.errno === -3));
 }
 
-async function loadInitialWindowUrl({ loadUrl, isTargetAlive = () => true, onFatal }) {
-  try {
-    await loadUrl();
-    return 'loaded';
-  } catch (error) {
-    if (isNavigationAbortedError(error)) return 'aborted';
-    if (!isTargetAlive()) return 'detached';
-    if (typeof onFatal === 'function') onFatal(error);
-    return 'failed';
+async function loadInitialWindowUrl({ loadUrl, isTargetAlive = () => true, watchClosed, onFatal }) {
+  const settledLoad = Promise.resolve()
+    .then(loadUrl)
+    .then(
+      () => ({ status: 'loaded' }),
+      error => ({ status: 'error', error }),
+    );
+
+  let outcome;
+  if (typeof watchClosed === 'function') {
+    let cleanup = () => {};
+    const closedPromise = new Promise(resolve => {
+      const done = () => resolve({ status: 'detached' });
+      cleanup = watchClosed(done) || (() => {});
+    });
+    try {
+      outcome = await Promise.race([settledLoad, closedPromise]);
+    } finally {
+      cleanup();
+    }
+  } else {
+    outcome = await settledLoad;
   }
+
+  if (outcome.status === 'loaded') return 'loaded';
+  if (outcome.status === 'detached') return 'detached';
+  if (isNavigationAbortedError(outcome.error)) return 'aborted';
+  if (!isTargetAlive()) return 'detached';
+  if (typeof onFatal === 'function') onFatal(outcome.error);
+  return 'failed';
+}
+
+function attachWebContentsLoadTracking(webContents, { getOrigin, markLoadFailed, markLoadSucceeded }) {
+  let currentNavigationFailed = false;
+
+  const onStartNavigation = (_event, url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace && !(typeof url === 'string' && url.startsWith('chrome-error:'))) {
+      currentNavigationFailed = false;
+    }
+  };
+
+  const onFailLoad = (_event, errorCode, _desc, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    currentNavigationFailed = true;
+    if (validatedURL) markLoadFailed(validatedURL);
+  };
+
+  const onFinishLoad = () => {
+    if (currentNavigationFailed) return;
+    let url = null;
+    try { url = webContents.getURL(); } catch { url = null; }
+    const origin = getOrigin();
+    if (url && origin && url.startsWith(origin + '/')) markLoadSucceeded(url);
+  };
+
+  webContents.on('did-start-navigation', onStartNavigation);
+  webContents.on('did-fail-load', onFailLoad);
+  webContents.on('did-finish-load', onFinishLoad);
+
+  return () => {
+    webContents.removeListener?.('did-start-navigation', onStartNavigation);
+    webContents.removeListener?.('did-fail-load', onFailLoad);
+    webContents.removeListener?.('did-finish-load', onFinishLoad);
+  };
 }
 
 function navigateToUrl(target, href, { focusWindow, onSuccess, onFailure, logger = console } = {}) {
@@ -301,5 +355,6 @@ module.exports = {
   isNavigationAbortedError,
   loadInitialWindowUrl,
   navigateToUrl,
+  attachWebContentsLoadTracking,
   createDeepLinkController,
 };

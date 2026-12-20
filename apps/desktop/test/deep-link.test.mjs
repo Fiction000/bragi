@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -14,6 +15,7 @@ const {
   isNavigationAbortedError,
   loadInitialWindowUrl,
   navigateToUrl,
+  attachWebContentsLoadTracking,
   createDeepLinkController,
 } = createRequire(import.meta.url)('../deep-link.cjs');
 
@@ -534,6 +536,44 @@ test('regression: initial loadURL non-abort failure after target window was clos
   assert.equal(killed, true);
 });
 
+test('regression: loadInitialWindowUrl resolves detached when watchClosed fires during a pending loadURL, unsubscribes, and swallows late rejections', async () => {
+  let rejectPending;
+  const pendingLoad = new Promise((_resolve, reject) => { rejectPending = reject; });
+  let triggerClose;
+  let unsubscribed = 0;
+  let fatalCalls = 0;
+  const unhandled = [];
+  const onUnhandled = reason => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+
+  try {
+    const promise = loadInitialWindowUrl({
+      loadUrl: () => pendingLoad,
+      isTargetAlive: () => false,
+      watchClosed: onClose => {
+        triggerClose = onClose;
+        return () => { unsubscribed += 1; };
+      },
+      onFatal: () => { fatalCalls += 1; },
+    });
+
+    assert.equal(typeof triggerClose, 'function');
+    triggerClose();
+    const outcome = await promise;
+    assert.equal(outcome, 'detached');
+    assert.equal(unsubscribed, 1);
+    assert.equal(fatalCalls, 0);
+
+    // Late rejection from the abandoned loadURL must never become an unhandledRejection
+    rejectPending(Object.assign(new Error('ERR_FAILED'), { code: 'ERR_FAILED', errno: -2 }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(unhandled, []);
+    assert.equal(fatalCalls, 0);
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+  }
+});
+
 test('regression: navigateToUrl ignores ERR_ABORTED, reports onSuccess/onFailure, and logs non-abort failures', async () => {
   assert.equal(typeof navigateToUrl, 'function');
   const logged = [];
@@ -734,6 +774,68 @@ test('regression: same-URL shortcut retries loadURL after a failed load and resu
   assert.deepEqual(h.log, [['show'], ['focus']]);
 });
 
+test('regression: attachWebContentsLoadTracking keeps failedHref across error-page did-finish-load and clears only after a clean navigation succeeds', () => {
+  assert.equal(typeof attachWebContentsLoadTracking, 'function');
+  const origin = 'http://127.0.0.1:43170';
+  const href = `${origin}/r/error_page_draft/`;
+  const h = createHarness({
+    ready: true,
+    origin,
+    hasWindow: true,
+    currentUrl: href,
+  });
+
+  const webContents = new EventEmitter();
+  webContents.getURL = () => href;
+
+  const detach = attachWebContentsLoadTracking(webContents, {
+    getOrigin: () => h.state.origin,
+    markLoadFailed: h.controller.markLoadFailed,
+    markLoadSucceeded: h.controller.markLoadSucceeded,
+  });
+
+  // Main-frame navigation starts, fails, and Chromium immediately emits did-finish-load for the error page with the failed URL still in getURL()
+  webContents.emit('did-start-navigation', {}, href, false, true);
+  webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', href, true);
+  webContents.emit('did-finish-load');
+
+  // In-place navigation on the error page must NOT clear currentNavigationFailed
+  webContents.emit('did-start-navigation', {}, `${href}#anchor`, true, true);
+  webContents.emit('did-finish-load');
+
+  // Repeat deep link to the failed URL must retry loadURL instead of focusing the error page
+  const retry = h.controller.handleUrl('bragi://r/error_page_draft');
+  assert.deepEqual(retry, {
+    accepted: true,
+    status: 'navigated',
+    url: href,
+    pathname: '/r/error_page_draft/',
+  });
+  assert.deepEqual(h.log, [['show'], ['focus'], ['loadURL', href]]);
+
+  // New main-frame navigation succeeds cleanly -> did-finish-load clears failedHref
+  webContents.emit('did-start-navigation', {}, href, false, true);
+  // Subframe failures and ERR_ABORTED (-3) must NOT poison main-frame state
+  webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', `${origin}/subframe`, false);
+  webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', href, true);
+  webContents.emit('did-finish-load');
+
+  h.log.length = 0;
+  const focused = h.controller.handleUrl('bragi://r/error_page_draft');
+  assert.deepEqual(focused, {
+    accepted: true,
+    status: 'focused',
+    url: href,
+    pathname: '/r/error_page_draft/',
+  });
+  assert.deepEqual(h.log, [['show'], ['focus']]);
+
+  detach();
+  assert.equal(webContents.listenerCount('did-start-navigation'), 0);
+  assert.equal(webContents.listenerCount('did-fail-load'), 0);
+  assert.equal(webContents.listenerCount('did-finish-load'), 0);
+});
+
 test('main.cjs registers single-instance lock, protocol client, synchronous open-url before whenReady, and keeps same-origin navigation guard', async () => {
   const main = await readFile(new URL('main.cjs', root), 'utf8');
   assert.match(main, /require\('\.\/deep-link\.cjs'\)/);
@@ -745,11 +847,11 @@ test('main.cjs registers single-instance lock, protocol client, synchronous open
   assert.match(main, /deepLinks\.consumeInitialUrl\(origin\)/);
   assert.match(main, /loadInitialWindowUrl\(/);
   assert.match(main, /isTargetAlive:/);
+  assert.match(main, /watchClosed:/);
   assert.match(main, /navigateToUrl\(/);
+  assert.match(main, /attachWebContentsLoadTracking\(/);
   assert.match(main, /markLoadFailed/);
   assert.match(main, /markLoadSucceeded/);
-  assert.match(main, /did-fail-load/);
-  assert.match(main, /did-finish-load/);
   assert.match(main, /app\.focus\(\{\s*steal:\s*true\s*\}\)/);
   assert.match(main, /isStarting:\s*\(\)\s*=>\s*starting/);
   assert.match(main, /getCurrentUrl:/);

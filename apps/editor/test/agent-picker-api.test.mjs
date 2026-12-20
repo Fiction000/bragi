@@ -319,3 +319,17 @@ test('first launch and Settings share the Codex model and reject invalid overrid
     } finally { await app.close(); }
   });
 });
+
+test('running setup again removes the previous Codex provider and model', async () => {
+  await withHome(async home => {
+    const app = await desktop(home, { ready: false });
+    try {
+      await put(app.configFile, JSON.stringify({ provider: { id: 'codex-cli', model: 'old' } }));
+      const result = await app.post('/api/setup', { folder: app.vault, agent: 'claude' });
+      assert.equal(result.status, 200);
+      const saved = JSON.parse(await readFile(app.configFile, 'utf8'));
+      assert.equal(saved.provider, undefined);
+      assert.equal(saved.agent, 'claude');
+    } finally { await app.close(); }
+  });
+});

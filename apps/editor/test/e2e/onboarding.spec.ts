@@ -536,6 +536,20 @@ for (const lang of ['ja', 'en'] as const) {
       expect(problems).toEqual([]);
     });
 
+    test('Codex keeps an unsaved model when checking for Claude again', async ({ page }) => {
+      await rm(path.join(tmp, 'bin/claude'));
+      await writeFile(path.join(tmp, 'bin/codex'), '#!/bin/sh\n', { mode: 0o755 });
+      await page.goto(`${origin}/?lang=${lang}`);
+      await page.getByRole('button', { name: d['setup.sample.link'] }).click();
+      await page.getByRole('radio', { name: 'Codex' }).check();
+      const input = page.getByLabel(d['agent.model.label']);
+      await input.fill('custom-v2');
+      const retry = page.locator('[data-agent="claude"]').getByRole('button', { name: d['setup.claude.retry'] });
+      await Promise.all([page.waitForResponse(r => r.url().endsWith('/api/setup')), retry.click()]);
+      await expect(retry).toBeEnabled();
+      await expect(input).toHaveValue('custom-v2');
+    });
+
     test('the sample: from nothing to the agent\'s first reply, without choosing a folder', async ({ page }) => {
       test.setTimeout(90_000);
       await page.goto(`${origin}/?lang=${lang}`);

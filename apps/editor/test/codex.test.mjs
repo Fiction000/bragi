@@ -142,3 +142,120 @@ test('Codex fallback refuses invalid TOML and a concurrent change without overwr
   await assert.rejects(mcpRegister('codex', { ...ctx, beforeCommit: () => writeFile(file, '# newer') }), { code: 'changed' });
   assert.equal(await readFile(file, 'utf8'), '# newer');
 });
+
+test('Codex text calls disable every tool, external context and delegation', unix, async t => {
+  const { home, env } = await fixture(t);
+  const bin = path.join(home, 'codex');
+  await writeFile(bin, '#!' + process.execPath + '\nconsole.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:JSON.stringify(process.argv.slice(2))}}));\n', { mode: 0o755 });
+  const answer = await registry.provider({}, { ...env, BRAGI_CODEX_BIN: bin }).complete({ prompt: 'x' });
+  const args = JSON.parse(answer.text);
+  assert.deepEqual(args.filter((_, i) => args[i-1] === '--disable'), [
+    'shell_tool', 'unified_exec', 'code_mode_host', 'apps', 'browser_use', 'computer_use', 'in_app_browser',
+    'view_image', 'image_generation', 'multi_agent', 'plugins', 'memories', 'hooks', 'goals',
+  ]);
+  assert.deepEqual(args.filter((_, i) => args[i-1] === '-c'), ['web_search="disabled"', 'project_doc_max_bytes=0']);
+  for (const flag of ['--ignore-user-config', '--ignore-rules', '--no-subagents', '--ephemeral', '--skip-git-repo-check']) assert.ok(args.includes(flag), flag);
+  assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only');
+  assert.ok(!args.includes('--enable'));
+});
+
+test('busy Codex temp cleanup cannot replace success or timeout', unix, async t => {
+  const { home, env } = await fixture(t);
+  const { promises: fs } = await import('node:fs');
+  const { codexCliAgent } = await import('../providers/adapters/codex-cli.mjs');
+  const command = path.join(home, 'codex');
+  const attempts = [];
+  const mock = t.mock.method(fs, 'rm', async (_, opts) => { attempts.push(opts); throw Object.assign(new Error(), { code: 'EBUSY' }); });
+  try {
+    await writeFile(command, '#!/bin/sh\necho \'{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\'\n', { mode: 0o755 });
+    assert.equal(await codexCliAgent({ env: { ...env, TMPDIR: home }, command })('x'), 'ok');
+    await writeFile(command, '#!/bin/sh\nexec sleep 30\n');
+    await assert.rejects(codexCliAgent({ env: { ...env, TMPDIR: home }, command, timeoutMs: 50 })('x'), { kind: 'timeout' });
+    assert.deepEqual(attempts, Array(2).fill({ recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  } finally { mock.mock.restore(); }
+});
+
+test('stale saved binaries use the same PATH fallback as Settings, including after startup', unix, async t => {
+  const { home, env, bin } = await fixture(t);
+  const { applyAgentSettings } = await import('../setup.mjs');
+  const stale = path.join(home, 'removed');
+  for (const name of ['codex', 'claude']) {
+    const answer = name === 'claude' ? { result: 'ok' } : { type: 'item.completed', item: { type: 'agent_message', text: 'ok' } };
+    await writeFile(path.join(bin, name), "#!/bin/sh\necho '" + JSON.stringify(answer) + "'\n", { mode: 0o755 });
+    const saved = name === 'claude' ? { agent: name, claudeBin: stale } : { provider: { id: 'codex-cli', bin: stale } };
+    const runtime = { HOME: home, PATH: env.PATH };
+    for (const settings of [saved, {}]) {
+      assert.equal((await registry.provider(settings, runtime).complete({ prompt: 'x' })).text, 'ok');
+      applyAgentSettings(saved, runtime);
+    }
+    await writeFile(stale, 'not executable');
+  }
+});
+
+test('Claude distillation never receives Codex model flags', unix, async t => {
+  const { env, bin } = await fixture(t);
+  await writeFile(path.join(bin, 'claude'), '#!/bin/sh\ncase "$*" in *--model*) exit 1;; esac\necho \'{"result":"ok"}\'\n', { mode: 0o755 });
+  const provider = registry.provider({}, { ...env, BRAGI_AGENT_MODEL: 'gpt-6.3-astra', BRAGI_DISTILL: 'claude' }, { role: 'distill' });
+  assert.equal((await provider.complete({ prompt: 'x' })).text, 'ok');
+});
+
+test('Codex file-only registration creates tables, keeps CRLF and never replaces a dangling link', async t => {
+  const ctx = await fixture(t);
+  const dir = path.join(ctx.home, '.codex');
+  await mkdir(dir);
+  const file = path.join(dir, 'config.toml');
+  for (const prior of [null, 'model = "keep"\r\n# keep\r\n']) {
+    if (prior) await writeFile(file, prior);
+    assert.equal((await mcpRegister('codex', ctx)).state, 'current');
+    const data = await readFile(file, 'utf8');
+    if (prior) { assert.ok(data.startsWith(prior)); assert.doesNotMatch(data, /(?<!\r)\n/); }
+    assert.equal((await mcpUnregister('codex', ctx)).state, 'absent');
+    assert.deepEqual(parse(await readFile(file, 'utf8')), parse(prior ?? ''));
+  }
+  if (process.platform === 'win32') return;
+  await rm(file);
+  await symlink('missing-target', file);
+  await assert.rejects(mcpRegister('codex', ctx), { code: 'read' });
+  assert.equal(await (await import('node:fs/promises')).readlink(file), 'missing-target');
+});
+
+for (const layout of ['both', 'old', 'new', 'none', 'app']) {
+  test('Antigravity file migration and removal: ' + layout, async t => {
+    const ctx = await fixture(t);
+    const old = path.join(ctx.home, '.gemini/config/mcp_config.json');
+    const current = path.join(ctx.home, '.gemini/antigravity/mcp_config.json');
+    const other = { command: 'keep' };
+    const saved = { command: 'old', args: [], env: {} };
+    const put = async (file, servers) => {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify({ theme: 'dark', mcpServers: servers }));
+    };
+    if (['both', 'old'].includes(layout)) await put(old, { bragi: saved, other });
+    if (['both', 'new'].includes(layout)) await put(current, { other });
+    if (layout === 'app') {
+      await mkdir(path.dirname(old), { recursive: true });
+      const { promises: fs } = await import('node:fs');
+      const access = fs.access;
+      t.mock.method(fs, 'access', (file, mode) => file === '/Applications/Antigravity.app' ? Promise.resolve() : access(file, mode));
+      ctx.platform = 'darwin';
+      ctx.checkSystemApps = true;
+    }
+    const status = async () => (await mcpStatus(ctx)).clients.find(c => c.id === 'antigravity')?.state;
+    if (layout === 'none') {
+      assert.equal(await status(), undefined);
+      await assert.rejects(mcpRegister('antigravity', ctx), { code: 'unavailable' });
+      return;
+    }
+    if (['both', 'old'].includes(layout)) assert.equal(await status(), 'outdated');
+    assert.equal((await mcpRegister('antigravity', ctx)).state, 'current');
+    const read = async file => JSON.parse(await readFile(file, 'utf8'));
+    assert.equal((await read(current)).mcpServers.bragi.command, ctx.launch.command);
+    if (['both', 'old'].includes(layout)) {
+      assert.deepEqual(await read(old), { theme: 'dark', mcpServers: { other } });
+      await put(old, { other, bragi: saved });
+    }
+    assert.equal((await mcpUnregister('antigravity', ctx)).state, 'absent');
+    if (['both', 'old'].includes(layout)) assert.deepEqual((await read(old)).mcpServers, { other });
+    if (['both', 'new'].includes(layout)) assert.deepEqual((await read(current)).mcpServers, { other });
+  });
+}

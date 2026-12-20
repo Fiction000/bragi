@@ -137,6 +137,11 @@ for (const lang of ['ja', 'en'] as const) {
       await page.reload();
       await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       await expect(model).toHaveValue('gpt-6.3-astra');
+      await model.fill('draft-model');
+      await page.locator('[data-agent="claude"]').getByRole('radio').check();
+      await card.getByRole('radio').check();
+      await expect(model).toHaveValue('draft-model');
+      await expect(save).toBeEnabled();
       await page.getByRole('button', { name: /custom-v1/ }).click();
       await save.click();
       await expect(card).toContainText('custom-v1');

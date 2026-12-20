@@ -58,3 +58,23 @@ test('the login PATH is framed, cached and bounded even when a profile hangs', {
   await writeFile(path.join(home, '.zprofile'), 'exec /bin/sleep 15\n');
   assert.equal((await run()).stdout.trim(), 'true false false');
 });
+
+test('a failed login probe is retried and a successful result is cached', { skip: process.platform !== 'darwin' }, async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'bragi-retry-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await writeFile(path.join(home, '.zprofile'), 'if [[ ! -f tried ]]; then touch tried; exit 1; fi\nexport PATH=/retry/bin:$PATH\n');
+  const code = "import { enrichedPath } from " + JSON.stringify(new URL('../src/cli-path.ts', import.meta.url).href)
+    + "; for (let i=0;i<2;i++) console.log((await enrichedPath()).includes('/retry/bin'));";
+  const result = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code], {
+    env: { HOME: home, SHELL: '/bin/zsh', PATH: '/usr/bin:/bin' }, cwd: home, timeout: 10000,
+  });
+  assert.equal(result.stdout.trim(), 'false\ntrue');
+});
+
+test('desktop child environment has one canonical Windows PATH', async () => {
+  const cli = await import('../src/cli-path.ts');
+  const env = await cli.desktopServerEnv({ platform: 'win32', env: { USERPROFILE: 'C:\\User', Path: 'C:\\Tools', PaTh: 'old', OTHER: 'keep' } });
+  assert.deepEqual(Object.keys(env).filter(k => k.toUpperCase() === 'PATH'), ['PATH']);
+  assert.equal(env.PATH.split(';')[0], 'C:\\Tools');
+  assert.equal(env.OTHER, 'keep');
+});

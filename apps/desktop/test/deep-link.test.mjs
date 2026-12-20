@@ -198,29 +198,54 @@ test('extractDeepLinkFromArgv picks the first valid bragi:// argument and skips 
   assert.equal(extractDeepLinkFromArgv(null), null);
 });
 
-test('registerProtocolClient handles packaged apps, dev defaultApp mode, and stub/error environments safely', () => {
+test('registerProtocolClient registers packaged apps, skips unpackaged dev by default, and supports dev opt-in', () => {
   const calls = [];
-  const fakeApp = {
+  const makeApp = isPackaged => ({
+    isPackaged,
     setAsDefaultProtocolClient: (...args) => {
       calls.push(args);
       return true;
     },
-  };
+  });
 
-  assert.equal(registerProtocolClient(fakeApp, { defaultApp: false, execPath: '/App/Bragi', argv: ['/App/Bragi'] }), true);
+  // Packaged app registers directly
+  assert.equal(registerProtocolClient(makeApp(true), { defaultApp: false, execPath: '/App/Bragi', argv: ['/App/Bragi'], env: {} }), true);
   assert.deepEqual(calls.at(-1), [SCHEME]);
 
-  assert.equal(registerProtocolClient(fakeApp, { defaultApp: true, execPath: '/bin/electron', argv: ['/bin/electron', 'apps/desktop/main.cjs'] }), true);
+  // Unpackaged dev mode skips registration by default so it does not hijack installed Bragi.app
+  const beforeDevDefault = calls.length;
+  assert.equal(registerProtocolClient(makeApp(false), { defaultApp: true, execPath: '/bin/electron', argv: ['/bin/electron', 'apps/desktop/main.cjs'], env: {} }), false);
+  assert.equal(registerProtocolClient(makeApp(false), { defaultApp: false, execPath: '/bin/electron', argv: ['/bin/electron'], env: {} }), false);
+  assert.equal(calls.length, beforeDevDefault);
+
+  // Dev mode with explicit opt-in registers with execPath + resolved entry script
+  assert.equal(
+    registerProtocolClient(makeApp(false), {
+      defaultApp: true,
+      execPath: '/bin/electron',
+      argv: ['/bin/electron', 'apps/desktop/main.cjs'],
+      env: { BRAGI_REGISTER_DEV_PROTOCOL: '1' },
+    }),
+    true,
+  );
   assert.deepEqual(calls.at(-1), [SCHEME, '/bin/electron', [path.resolve('apps/desktop/main.cjs')]]);
 
-  // Dev mode without entry script does not call setAsDefaultProtocolClient with bogus args
-  const before = calls.length;
-  assert.equal(registerProtocolClient(fakeApp, { defaultApp: true, execPath: '/bin/electron', argv: ['/bin/electron'] }), false);
-  assert.equal(calls.length, before);
+  // Dev opt-in without entry script does not call setAsDefaultProtocolClient with bogus args
+  const beforeMissingEntry = calls.length;
+  assert.equal(
+    registerProtocolClient(makeApp(false), {
+      defaultApp: true,
+      execPath: '/bin/electron',
+      argv: ['/bin/electron'],
+      env: { BRAGI_REGISTER_DEV_PROTOCOL: '1' },
+    }),
+    false,
+  );
+  assert.equal(calls.length, beforeMissingEntry);
 
   // Missing method or thrown error fails safely
-  assert.equal(registerProtocolClient({}, { defaultApp: false }), false);
-  assert.equal(registerProtocolClient({ setAsDefaultProtocolClient: () => { throw new Error('unsupported'); } }, { defaultApp: false }), false);
+  assert.equal(registerProtocolClient({}, { defaultApp: false, env: {} }), false);
+  assert.equal(registerProtocolClient({ isPackaged: true, setAsDefaultProtocolClient: () => { throw new Error('unsupported'); } }, { defaultApp: false, env: {} }), false);
 });
 
 function createHarness({ ready = false, origin = null, hasWindow = false, minimized = false, starting = false, currentUrl = null } = {}) {
@@ -397,7 +422,7 @@ test('lifecycle: macOS no-window state with stopped server recreates window, buf
   });
   assert.equal(h.state.createCount, 1);
   assert.equal(h.state.startCount, 1);
-  assert.deepEqual(h.log, [['createWindow'], ['startServer']]);
+  assert.deepEqual(h.log, [['createWindow'], ['show'], ['focus'], ['startServer']]);
 
   h.state.origin = 'http://127.0.0.1:43170';
   assert.equal(h.controller.consumeInitialUrl(h.state.origin), 'http://127.0.0.1:43170/r/restarted_draft/');
@@ -483,36 +508,103 @@ test('regression: initial loadURL ERR_ABORTED (code or errno -3) does not kill s
   assert.equal(stopped, 'ERR_CONNECTION_REFUSED');
 });
 
-test('regression: navigateToUrl ignores ERR_ABORTED and logs non-abort navigation failures', async () => {
+test('regression: initial loadURL non-abort failure after target window was closed or replaced does not kill a healthy server', async () => {
+  let targetAlive = true;
+  let killed = false;
+  const errFailed = Object.assign(new Error('ERR_FAILED'), { code: 'ERR_FAILED', errno: -2 });
+
+  const detached = await loadInitialWindowUrl({
+    loadUrl: () => {
+      targetAlive = false;
+      return Promise.reject(errFailed);
+    },
+    isTargetAlive: () => targetAlive,
+    onFatal: () => { killed = true; },
+  });
+  assert.equal(detached, 'detached');
+  assert.equal(killed, false);
+
+  // When target window is still alive, the same ERR_FAILED error DOES trigger onFatal
+  const fatal = await loadInitialWindowUrl({
+    loadUrl: () => Promise.reject(errFailed),
+    isTargetAlive: () => true,
+    onFatal: () => { killed = true; },
+  });
+  assert.equal(fatal, 'failed');
+  assert.equal(killed, true);
+});
+
+test('regression: navigateToUrl ignores ERR_ABORTED, reports onSuccess/onFailure, and logs non-abort failures', async () => {
   assert.equal(typeof navigateToUrl, 'function');
   const logged = [];
+  const successes = [];
+  const failures = [];
   const logger = { error: (...args) => logged.push(args) };
   let focused = 0;
   const focusWindow = () => { focused += 1; };
 
   await navigateToUrl(
+    { loadURL: () => Promise.resolve() },
+    'http://127.0.0.1:43170/r/ok/',
+    { focusWindow, logger, onSuccess: href => successes.push(href), onFailure: (href, err) => failures.push([href, err]) },
+  );
+  assert.deepEqual(successes, ['http://127.0.0.1:43170/r/ok/']);
+  assert.deepEqual(failures, []);
+
+  await navigateToUrl(
     { loadURL: () => Promise.reject(Object.assign(new Error('aborted'), { code: 'ERR_ABORTED' })) },
     'http://127.0.0.1:43170/r/a/',
-    { focusWindow, logger },
+    { focusWindow, logger, onSuccess: href => successes.push(href), onFailure: (href, err) => failures.push([href, err]) },
   );
   await navigateToUrl(
     { loadURL: () => Promise.reject(Object.assign(new Error('aborted'), { errno: -3 })) },
     'http://127.0.0.1:43170/r/b/',
-    { focusWindow, logger },
+    { focusWindow, logger, onSuccess: href => successes.push(href), onFailure: (href, err) => failures.push([href, err]) },
   );
-  assert.equal(focused, 2);
+  assert.equal(focused, 3);
   assert.deepEqual(logged, []);
+  assert.deepEqual(failures, []);
 
   const boom = Object.assign(new Error('ERR_FAILED'), { code: 'ERR_FAILED', errno: -2 });
   await navigateToUrl(
     { loadURL: () => Promise.reject(boom) },
     'http://127.0.0.1:43170/r/c/',
-    { focusWindow, logger },
+    { focusWindow, logger, onSuccess: href => successes.push(href), onFailure: (href, err) => failures.push([href, err]) },
   );
-  assert.equal(focused, 3);
+  assert.equal(focused, 4);
   assert.equal(logged.length, 1);
   assert.equal(logged[0][0], '[bragi-desktop] deep-link navigation failed:');
   assert.equal(logged[0][1], boom);
+  assert.deepEqual(failures, [['http://127.0.0.1:43170/r/c/', boom]]);
+});
+
+test('regression: minimized/existing window with origin=null is focused while buffering on open-url and second-instance', () => {
+  const h1 = createHarness({ ready: true, origin: null, hasWindow: true, minimized: true, starting: true });
+  assert.deepEqual(h1.controller.handleUrl('bragi://r/wait_focus'), {
+    accepted: true,
+    status: 'buffered',
+    pathname: '/r/wait_focus/',
+  });
+  assert.deepEqual(h1.log, [['restore'], ['show'], ['focus']]);
+  assert.equal(h1.state.startCount, 0);
+
+  const h2 = createHarness({ ready: true, origin: null, hasWindow: true, minimized: true, starting: true });
+  assert.deepEqual(h2.controller.handleSecondInstance(['Bragi.exe', 'bragi://r/second_wait']), {
+    accepted: true,
+    status: 'buffered',
+    pathname: '/r/second_wait/',
+  });
+  assert.deepEqual(h2.log, [['restore'], ['show'], ['focus']]);
+  assert.equal(h2.state.startCount, 0);
+
+  // Recreated window on second-instance / activate when origin=null is also focused
+  const h3 = createHarness({ ready: true, origin: null, hasWindow: false, starting: true });
+  assert.deepEqual(h3.controller.handleSecondInstance(['Bragi.exe']), { accepted: false, status: 'recreated' });
+  assert.deepEqual(h3.log, [['createWindow'], ['show'], ['focus']]);
+  h3.log.length = 0;
+  h3.closeWindow();
+  assert.deepEqual(h3.controller.handleActivate(), { status: 'starting' });
+  assert.deepEqual(h3.log, [['createWindow'], ['show'], ['focus']]);
 });
 
 test('regression: in-flight server startup (isStarting=true, origin=null) buffers deep links without double-starting server', () => {
@@ -553,7 +645,7 @@ test('regression: server restart clears stale origin so mid-restart deep link bu
     pathname: '/r/mid_restart/',
   });
   assert.equal(h.state.startCount, 0);
-  assert.deepEqual(h.log, []);
+  assert.deepEqual(h.log, [['show'], ['focus']]);
 
   // Replacement server finishes on a new port
   h.state.starting = false;
@@ -603,6 +695,45 @@ test('regression: repeat deep link matching current window URL focuses without r
   assert.deepEqual(h.log, [['show'], ['focus'], ['loadURL', 'http://127.0.0.1:43170/']]);
 });
 
+test('regression: same-URL shortcut retries loadURL after a failed load and resumes focus-only after load succeeds', async () => {
+  const h = createHarness({
+    ready: true,
+    origin: 'http://127.0.0.1:43170',
+    hasWindow: true,
+    currentUrl: 'http://127.0.0.1:43170/r/flaky_draft/',
+  });
+  assert.equal(typeof h.controller.markLoadFailed, 'function');
+  assert.equal(typeof h.controller.markLoadSucceeded, 'function');
+
+  // Chromium error page keeps the failed URL in webContents.getURL()
+  h.controller.markLoadFailed('http://127.0.0.1:43170/r/flaky_draft/');
+
+  // Unrelated chrome-error URL finishing must not clear the failed URL marker
+  h.controller.markLoadSucceeded('chrome-error://chromewebdata/');
+
+  // Clicking the same bragi:// link must retry loadURL instead of focusing the error page
+  const retry = h.controller.handleUrl('bragi://r/flaky_draft');
+  assert.deepEqual(retry, {
+    accepted: true,
+    status: 'navigated',
+    url: 'http://127.0.0.1:43170/r/flaky_draft/',
+    pathname: '/r/flaky_draft/',
+  });
+  assert.deepEqual(h.log, [['show'], ['focus'], ['loadURL', 'http://127.0.0.1:43170/r/flaky_draft/']]);
+
+  // Once the load succeeds, a subsequent repeat click focuses without reloading
+  h.controller.markLoadSucceeded('http://127.0.0.1:43170/r/flaky_draft/');
+  h.log.length = 0;
+  const repeat = h.controller.handleUrl('bragi://r/flaky_draft');
+  assert.deepEqual(repeat, {
+    accepted: true,
+    status: 'focused',
+    url: 'http://127.0.0.1:43170/r/flaky_draft/',
+    pathname: '/r/flaky_draft/',
+  });
+  assert.deepEqual(h.log, [['show'], ['focus']]);
+});
+
 test('main.cjs registers single-instance lock, protocol client, synchronous open-url before whenReady, and keeps same-origin navigation guard', async () => {
   const main = await readFile(new URL('main.cjs', root), 'utf8');
   assert.match(main, /require\('\.\/deep-link\.cjs'\)/);
@@ -613,7 +744,13 @@ test('main.cjs registers single-instance lock, protocol client, synchronous open
   assert.match(main, /app\.on\('second-instance',\s*\(_event,\s*argv\)\s*=>\s*\{\s*deepLinks\.handleSecondInstance\(argv\);/);
   assert.match(main, /deepLinks\.consumeInitialUrl\(origin\)/);
   assert.match(main, /loadInitialWindowUrl\(/);
+  assert.match(main, /isTargetAlive:/);
   assert.match(main, /navigateToUrl\(/);
+  assert.match(main, /markLoadFailed/);
+  assert.match(main, /markLoadSucceeded/);
+  assert.match(main, /did-fail-load/);
+  assert.match(main, /did-finish-load/);
+  assert.match(main, /app\.focus\(\{\s*steal:\s*true\s*\}\)/);
   assert.match(main, /isStarting:\s*\(\)\s*=>\s*starting/);
   assert.match(main, /getCurrentUrl:/);
   assert.match(main, /app\.whenReady\(\)\.then\(\(\)\s*=>\s*\{\s*ensureMainWindow\(\);\s*return launch\(\);\s*\}\)/);

@@ -101,14 +101,17 @@ function extractDeepLinkFromArgv(argv) {
 function registerProtocolClient(app, proc = process) {
   if (!app || typeof app.setAsDefaultProtocolClient !== 'function') return false;
   try {
-    if (proc?.defaultApp) {
+    if (app.isPackaged) {
+      return Boolean(app.setAsDefaultProtocolClient(SCHEME));
+    }
+    if (proc?.defaultApp && proc?.env?.BRAGI_REGISTER_DEV_PROTOCOL === '1') {
       const entry = Array.isArray(proc.argv) ? proc.argv[1] : null;
       if (typeof entry !== 'string' || entry.length === 0 || typeof proc.execPath !== 'string' || proc.execPath.length === 0) {
         return false;
       }
       return Boolean(app.setAsDefaultProtocolClient(SCHEME, proc.execPath, [path.resolve(entry)]));
     }
-    return Boolean(app.setAsDefaultProtocolClient(SCHEME));
+    return false;
   } catch {
     return false;
   }
@@ -118,22 +121,30 @@ function isNavigationAbortedError(error) {
   return Boolean(error && (error.code === 'ERR_ABORTED' || error.errno === -3));
 }
 
-async function loadInitialWindowUrl({ loadUrl, onFatal }) {
+async function loadInitialWindowUrl({ loadUrl, isTargetAlive = () => true, onFatal }) {
   try {
     await loadUrl();
     return 'loaded';
   } catch (error) {
     if (isNavigationAbortedError(error)) return 'aborted';
+    if (!isTargetAlive()) return 'detached';
     if (typeof onFatal === 'function') onFatal(error);
     return 'failed';
   }
 }
 
-function navigateToUrl(target, href, { focusWindow, logger = console } = {}) {
+function navigateToUrl(target, href, { focusWindow, onSuccess, onFailure, logger = console } = {}) {
   if (typeof focusWindow === 'function') focusWindow(target);
-  return Promise.resolve().then(() => target.loadURL(href)).catch(error => {
-    if (!isNavigationAbortedError(error)) logger.error('[bragi-desktop] deep-link navigation failed:', error);
-  });
+  return Promise.resolve()
+    .then(() => target.loadURL(href))
+    .then(() => {
+      if (typeof onSuccess === 'function') onSuccess(href);
+    })
+    .catch(error => {
+      if (isNavigationAbortedError(error)) return;
+      if (typeof onFailure === 'function') onFailure(href, error);
+      logger.error('[bragi-desktop] deep-link navigation failed:', error);
+    });
 }
 
 function createDeepLinkController({
@@ -149,12 +160,21 @@ function createDeepLinkController({
   focusWindow,
 }) {
   let pending = null;
+  let failedHref = null;
 
   const fallbackHome = origin => {
     const home = resolveDeepLinkUrl({ pathname: '/', key: null }, origin);
     if (!home) throw new Error('Invalid desktop server origin');
     return home;
   };
+
+  function markLoadFailed(href) {
+    if (typeof href === 'string' && href.length > 0) failedHref = href;
+  }
+
+  function markLoadSucceeded(href) {
+    if (typeof href === 'string' && failedHref === href) failedHref = null;
+  }
 
   function deliver(parsed) {
     if (isQuitting()) return { accepted: false, status: 'quitting' };
@@ -165,7 +185,8 @@ function createDeepLinkController({
     const origin = getOrigin();
     if (!origin) {
       pending = parsed;
-      if (!getWindow()) ensureWindow();
+      const target = getWindow() ?? ensureWindow();
+      if (target) focusWindow(target);
       if (!isStarting()) startServer();
       return { accepted: true, status: 'buffered', pathname: parsed.pathname };
     }
@@ -178,7 +199,7 @@ function createDeepLinkController({
       return { accepted: true, status: 'buffered', pathname: parsed.pathname };
     }
     pending = null;
-    if (existing && getCurrentUrl(existing) === href) {
+    if (existing && getCurrentUrl(existing) === href && failedHref !== href) {
       focusWindow(existing);
       return { accepted: true, status: 'focused', url: href, pathname: parsed.pathname };
     }
@@ -212,7 +233,10 @@ function createDeepLinkController({
       if (created) {
         const origin = getOrigin();
         if (origin) navigateWindow(created, consumeInitialUrl(origin));
-        else if (!isStarting()) startServer();
+        else {
+          focusWindow(created);
+          if (!isStarting()) startServer();
+        }
         return { accepted: false, status: 'recreated' };
       }
     }
@@ -234,6 +258,7 @@ function createDeepLinkController({
       navigateWindow(created, href);
       return { status: 'navigated', url: href };
     }
+    focusWindow(created);
     if (!isStarting()) startServer();
     return { status: 'starting' };
   }
@@ -259,6 +284,8 @@ function createDeepLinkController({
     handleActivate,
     consumeInitialUrl,
     getPending,
+    markLoadFailed,
+    markLoadSucceeded,
   };
 }
 

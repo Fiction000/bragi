@@ -137,8 +137,13 @@ async function launch() {
     if (quitting || server !== started.child) return;
     origin = nextOrigin;
     if (!windowAlive()) return;
+    const targetWin = win;
     const initialUrl = deepLinks.consumeInitialUrl(origin);
-    await loadInitialWindowUrl({ loadUrl: () => win.loadURL(initialUrl), onFatal: failLaunch });
+    await loadInitialWindowUrl({
+      loadUrl: () => targetWin.loadURL(initialUrl),
+      isTargetAlive: () => !quitting && !targetWin.isDestroyed() && win === targetWin,
+      onFatal: failLaunch,
+    });
   } finally { starting = false; }
 }
 
@@ -179,7 +184,15 @@ function createWindow() {
     event.preventDefault();
     openOutside(url);
   });
-  win.on('closed', () => { win = null; });
+  const created = win;
+  created.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL, isMainFrame) => {
+    if (isMainFrame && errorCode !== -3 && validatedURL) deepLinks.markLoadFailed(validatedURL);
+  });
+  created.webContents.on('did-finish-load', () => {
+    const u = getCurrentWindowUrl(created);
+    if (u && origin && u.startsWith(origin + '/')) deepLinks.markLoadSucceeded(u);
+  });
+  created.on('closed', () => { if (win === created) win = null; });
 }
 
 const fromOurPage = event => Boolean(origin) && windowAlive() && event.senderFrame?.url.startsWith(origin + '/');
@@ -214,10 +227,15 @@ ipcMain.handle('bragi:reveal-activity-log', async event => {
   return (await shell.openPath(app.getPath('userData'))) === '';
 });
 
+function getCurrentWindowUrl(target) {
+  try { return target && !target.isDestroyed() ? target.webContents.getURL() : null; } catch { return null; }
+}
+
 function focusWindow(target) {
   if (!target || target.isDestroyed()) return;
   if (target.isMinimized()) target.restore();
   if (typeof target.show === 'function') target.show();
+  if (process.platform === 'darwin' && typeof app.focus === 'function') app.focus({ steal: true });
   target.focus();
 }
 
@@ -232,12 +250,14 @@ const deepLinks = createDeepLinkController({
   isQuitting: () => quitting,
   getOrigin: () => origin,
   getWindow: () => (windowAlive() ? win : null),
-  getCurrentUrl: target => {
-    try { return target && !target.isDestroyed() ? target.webContents.getURL() : null; } catch { return null; }
-  },
+  getCurrentUrl: target => getCurrentWindowUrl(target),
   ensureWindow: () => ensureMainWindow(),
   startServer: () => { launch().catch(error => showStopped(error.message)); },
-  navigateWindow: (target, href) => navigateToUrl(target, href, { focusWindow }),
+  navigateWindow: (target, href) => navigateToUrl(target, href, {
+    focusWindow,
+    onSuccess: deepLinks.markLoadSucceeded,
+    onFailure: deepLinks.markLoadFailed,
+  }),
   focusWindow,
 });
 

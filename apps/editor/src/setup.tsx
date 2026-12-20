@@ -242,7 +242,6 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   const steps = useSlidingIndicator<HTMLElement>(`${stepIndex}:${Boolean(facts)}`);
 
   if (!facts) return <main className="setup">{error && <p role="alert" className="setup-error">{error}</p>}</main>;
-  const kindName = t(`setup.kind.${kind}.name` as MessageKey);
   const rootLabel = (path: string) => (path === '' ? t(`setup.root.${kind}` as MessageKey) : path);
   // A folder with no .md of its own (only subfolders) has nothing to pick, so it is left out; ones already picked stay.
   const rows = info ? [...info.folders.filter(f => f.path !== ''), ...info.folders.filter(f => f.path === '')].filter(f => f.count > 0 || sel.includes(f.path)) : [];
@@ -276,7 +275,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   };
   const footNote = () => {
     if (step === 'scope') return kind === 'folder' && info && !info.over ? null : kind === 'folder' && info?.over && overPick === null ? <p className="setup-titles">{t('setup.over.hint')}</p> : kind !== 'folder' && info && sel.length === 0 ? <p className="setup-titles">{t('setup.pick.hint')}</p> : previewLine();
-    if (step === 'agent') return <p className="setup-summary">{sample ? t('setup.summary.sample', { path: '~/Documents/Bragi' }) : t('setup.summary', { kind: kindName, name: info?.name ?? '', n: chosenCount })}</p>;
+    if (step === 'agent') return <p className="setup-summary">{sample ? t('setup.summary.sample', { path: '~/Documents/Bragi' }) : t('setup.summary', { name: info?.name ?? '', n: chosenCount })}</p>;
     return null;
   };
 

@@ -143,7 +143,8 @@ test.describe('welcome', () => {
         await expect(page.getByRole('textbox', { name: 'フォルダのパス' })).toBeVisible();
         await noOverflow(page, `welcome ${width} ${scheme} chosen`);
         const cards = await page.locator('.setup-card-kind').evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
-        for (const box of cards) { expect(box.right).toBeLessThanOrEqual(width); expect(box.height).toBeLessThan(100); }
+        // Consolidated local-folder/Git label + subtitle wrap cleanly to 2+2 lines at 390px JA (~112px).
+        for (const box of cards) { expect(box.right).toBeLessThanOrEqual(width); expect(box.height).toBeLessThan(128); }
       }
     });
   }

@@ -233,7 +233,7 @@ for (const lang of ['ja', 'en'] as const) {
       });
       return { arrived, release: open };
     }
-    const summary = (kind: string, name: string, n: number) => say('setup.summary', n).replace('{kind}', kind).replace('{name}', name);
+    const summary = (name: string, n: number) => say('setup.summary', n).replace('{name}', name);
     async function manyFolder(): Promise<string> {
       const dir = path.join(home, 'many');
       await mkdir(path.join(dir, 'a'), { recursive: true });
@@ -260,7 +260,7 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByText(say('setup.count', 2), { exact: true })).toBeVisible();
       await expect(go).toBeEnabled();
       await go.click();
-      await expect(page.getByText(summary(d['setup.kind.obsidian.name'], 'vault', 2), { exact: true })).toBeVisible();
+      await expect(page.getByText(summary('vault', 2), { exact: true })).toBeVisible();
     });
 
     test('a condition the server refuses leaves no count and no way forward, and fixing it brings both back', async ({ page }) => {
@@ -319,7 +319,7 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByText(say('setup.count', 205), { exact: true })).toBeVisible();
       await expect(go).toBeEnabled();
       await go.click();
-      await expect(page.getByText(summary(d['setup.kind.folder.name'], 'many', 205), { exact: true })).toBeVisible();
+      await expect(page.getByText(summary('many', 205), { exact: true })).toBeVisible();
     });
 
     test('changing the range of a folder over 500 starts on the folder already chosen', async ({ page }) => {

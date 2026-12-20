@@ -4,7 +4,7 @@
 
 **Your edits, remembered by AI. Write with AI. Keep your voice.**
 
-A local-first macOS desktop app for writing with AI without losing your voice — turn your edits into plain Markdown **Style rules** and **Examples** that AI agents follow on every next draft.
+A local-first macOS app that turns your edits into plain Markdown **Style rules** and **Examples** that AI agents read before the next draft.
 
 <p>
   <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.4/Bragi-0.1.0-beta.4-arm64.dmg">
@@ -12,8 +12,8 @@ A local-first macOS desktop app for writing with AI without losing your voice �
   </a>
 </p>
 
-**Signed &amp; notarized for macOS 14+ (Apple Silicon)** — no terminal needed.  
-On Linux, Windows, or CLI? Run `npx bragi-cms` (Node.js 22.18+).
+**Beta for macOS 14+ (Apple Silicon)**, signed &amp; notarized. No terminal needed.  
+On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 <p>
   <a href="https://github.com/Fiction000/bragi/actions/workflows/ci.yml"><img src="https://github.com/Fiction000/bragi/actions/workflows/ci.yml/badge.svg" alt="CI (Linux, macOS, Windows)"></a>
@@ -28,9 +28,9 @@ On Linux, Windows, or CLI? Run `npx bragi-cms` (Node.js 22.18+).
 
 <br>
 
-<img src="docs/images/editor.png" alt="Bragi desktop editor with a highlighted passage and the Command+K rewrite prompt open" width="100%">
+<img src="docs/images/completion.png" alt="Bragi completion screen showing word-level diff with Save as example and a suggested rule ready to add in one click" width="100%">
 
-<sub><b>Editor &amp; <code>⌘K</code> rewrite</b> — Select any passage, press <code>⌘K</code> to give an instruction, and review changes locally before accepting.</sub>
+<sub><b>Finish editing &amp; 1-click diff-to-rule</b> — Inspect what you changed, save an edit as an example, and add suggested style rules in one click.</sub>
 
 </div>
 
@@ -38,9 +38,9 @@ On Linux, Windows, or CLI? Run `npx bragi-cms` (Node.js 22.18+).
 
 ## Quick Start in 3 Steps
 
-1. **Install Bragi** — Download [`Bragi-0.1.0-beta.4-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.4/Bragi-0.1.0-beta.4-arm64.dmg) on macOS 14+ (Apple Silicon), or run `npx bragi-cms` on macOS, Linux, or Windows.
-2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any **Folder / Local Git repo** or **Obsidian Vault**. Your Markdown files stay in place.
-3. **Edit with `⌘K`, click Finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to inspect your diff and turn any edit into a reusable style rule or example in one click.
+1. **Install Bragi** — Download [`Bragi-0.1.0-beta.4-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.4/Bragi-0.1.0-beta.4-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, start the local web editor from the [CLI section](#cli) instead.
+2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
+3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to see what changed. Add a suggested rule in one click, or save an edit as an example.
 
 > AI features (`⌘K` rewrites, section reviews, and finish-time suggested rules) use Claude Code CLI or an Anthropic API key. You can also **Start without an agent** to write, inspect diffs, and manage style rules right away, then connect an agent later in **Settings**.
 
@@ -50,17 +50,17 @@ On Linux, Windows, or CLI? Run `npx bragi-cms` (Node.js 22.18+).
 
 Every screen is designed around one loop: revise your draft in plain Markdown, capture the judgment behind your edit, and pass only the rules you approved to your next draft.
 
-### Finish editing &amp; 1-click diff-to-rule
+### Editor &amp; `⌘K` rewrites
 
-When you click **Finish editing**, Bragi saves back to your original `.md` file (keeping a backup in `.bragi/backups/`), shows a word-level diff of what you changed, lets you save a passage as an **Example**, and suggests concise style rules you can add in one click.
+Edit your Markdown locally, select any passage, and press `⌘K` to give a targeted rewrite instruction. Every suggested change stays visible inline until you accept or dismiss it.
 
 <p align="center">
-  <img src="docs/images/completion.png" alt="Bragi completion screen showing word-level diff with Save as example and a suggested rule ready to add in one click" width="100%">
+  <img src="docs/images/editor.png" alt="Bragi desktop editor with a highlighted passage and the Command+K rewrite prompt open" width="100%">
 </p>
 
 ### Drafts list
 
-Drafts, finished pieces, and untouched Markdown files stay organized in one quiet view without moving or renaming anything in your folder or Obsidian vault.
+See your drafts and the Markdown files you haven't edited yet. Finished pieces move to **Done** in the sidebar; the files stay where they are.
 
 <p align="center">
   <img src="docs/images/list.png" alt="Bragi drafts list showing five Markdown documents from a local folder alongside the sidebar navigation" width="100%">
@@ -68,7 +68,7 @@ Drafts, finished pieces, and untouched Markdown files stay organized in one quie
 
 ### Suggested rules
 
-Rules distilled from your edits — or suggested by an agent over MCP — wait in **Suggested rules** until you explicitly add (`A`) or dismiss (`S`) them. An AI agent can never add, edit, or delete your rules on its own.
+Rules distilled from your edits — or suggested by an agent over MCP — wait in **Suggested rules** until you explicitly add (`A`) or dismiss (`S`) them. Bragi's MCP server gives agents no way to add, edit, or delete your rules.
 
 <p align="center">
   <img src="docs/images/proposals.png" alt="Bragi suggested rules view showing pending rules with Add rule and Dismiss keyboard actions" width="100%">
@@ -82,7 +82,7 @@ Every rule you add is stored as one readable Markdown file (`D-YYYY-MM-DD-<slug>
   <img src="docs/images/ledger.png" alt="Bragi style rules ledger listing four active rules with provenance, scope, type, and added date" width="100%">
 </p>
 
-<sub>Bragi supports English and Japanese UI — switch anytime in <b>Settings</b> (<code>#/settings</code>), via <code>?lang=en</code> / <code>?lang=ja</code>, or with <code>BRAGI_LANG</code>.</sub>
+<sub>Bragi supports English and Japanese UI — switch anytime in <b>Settings</b>, via <code>?lang=en</code> / <code>?lang=ja</code>, or with <code>BRAGI_LANG</code>.</sub>
 
 ---
 
@@ -90,11 +90,16 @@ Every rule you add is stored as one readable Markdown file (`D-YYYY-MM-DD-<slug>
 
 | Plain Markdown style rules | Human-only write boundary | Local-first privacy |
 | :--- | :--- | :--- |
-| One rule per Markdown file (`D-YYYY-MM-DD-<slug>.md`), scoped to **Everywhere**, a medium, or a single draft. Diffable in Git, readable in Obsidian, and reversible without losing history. | Agents read active rules via MCP (`get_context`) and can only suggest candidates (`propose_decision`). The MCP server has **no tool to add, dismiss, or modify style rules**. | Plain files in folders you own. No database, no cloud account, no telemetry. The local editor binds strictly to `127.0.0.1` (with optional Cloudflare Access for self-hosting). |
+| One rule per Markdown file (`D-YYYY-MM-DD-<slug>.md`), scoped to **Everywhere**, a medium, or one document. Diffable in Git, readable in Obsidian, and reversible without losing history. | Agents read active rules via MCP (`get_context`) and can only suggest candidates (`propose_decision`). The MCP server has **no tool to add, dismiss, or modify style rules**. | Plain files in folders you own. No database, no Bragi account, no telemetry. If you use the AI features, the text they need goes to Anthropic through Claude Code or your API key. The local editor binds strictly to `127.0.0.1` (with optional Cloudflare Access for self-hosting). |
 
 ---
 
 ## Measured Results
+
+In our tests, drafts written with Bragi's context met 98.7% of the checked rules, against 70.1% with no rules. Pasting all 42 rules into `CLAUDE.md` scored about the same (97.6%), but Bragi used 39–67% fewer characters.
+
+<details>
+<summary>Full evaluation table and methodology</summary>
 
 Evaluated on a 42-rule multi-medium decision ledger across **36 tasks** in 4 media (**24 unseen holdout**), **120 generations** (`gemini-4-neon-medium`), **144 blind cross-family judge comparisons** (Anthropic Claude 5.5, AB/BA position-swapped), and **10 blind human-author pairs**.
 
@@ -106,6 +111,8 @@ Evaluated on a 42-rule multi-medium decision ledger across **36 tasks** in 4 med
 
 - **Author blind calibration (Pilot v1, pre-PR #164, 10 pairs):** **70.0%** win rate (**7–3** overall; **4–2** vs flat 42-rule `CLAUDE.md`).
 - **Conditions &amp; calibration limits:** Flat `CLAUDE.md` arms concatenated the 42 (or 120) rule files without Golden Examples, while Bragi v2 also included filtered Golden Examples (up to 3 global fallbacks); the 120-rule arm is a synthetic stress file (42 real rules + 78 synthetic rules from 13 cross-medium templates). On near-tied outputs where explicit rules were already satisfied, LLM judge agreement with subtle author preference was low (50% on decided pairs in v1; `κ = −0.087` on v2 calibration), so judge scores are reported alongside deterministic compliance, context size, and author blind wins rather than standalone.
+
+</details>
 
 Run the **$0 local deterministic regression suite** (`< 1s`, zero network/LLM calls) and read the full methodology in [`benchmarks/README.md`](benchmarks/README.md):
 
@@ -121,24 +128,24 @@ npm run benchmark
 
 ### Connect AI agents (MCP)
 
-In the desktop app, open **Settings** (`#/settings`; legacy `#/connect` redirects) to connect **Claude Code**, **Claude Desktop**, **Cursor**, or **Codex** over local MCP in one click — plus copy-paste JSON snippets for **Windsurf**, **Zed**, and **Gemini CLI**.
+In the desktop app, open **Settings** to connect **Claude Code**, **Claude Desktop**, **Cursor**, or **Codex** over local MCP in one click — plus copy-paste JSON snippets for **Windsurf**, **Zed**, and **Gemini CLI**.
 
 When an agent calls `get_context` (with an optional `slug` and `medium`), Bragi returns only the active style rules and examples matching that draft or medium — even before a draft file exists.
 
 ### Install the CLI &amp; local web editor (macOS, Linux, Windows)
 
-Requires **Node.js 22.18+** (`gh` is optional for GitHub PR status). Zero runtime dependencies (`bragi`, `bragi-cms`, `bragi-mcp`, `bragi-editor`).
+Requires **Node.js 22.18+** (`gh` is optional for GitHub PR status). Zero runtime dependencies (`bragi`, `bragi-cms`, `bragi-mcp`, `bragi-editor`). The Mac app and the npm package have separate version numbers.
 
 ```sh
-# Run without installing globally (latest v0.2.1 on npm)
+# Open the local web editor and sample picker (macOS / Linux shell; opens http://127.0.0.1:4317)
+BRAGI_CONFIG="$HOME/bragi.config.json" npx --package=bragi-cms bragi-editor --desktop
+
+# Run the CLI without installing globally
 npx bragi-cms --help
 
 # Or install globally via npm
 npm install -g bragi-cms
 bragi --help
-
-# Homebrew (macOS / Linux)
-brew install fiction000/tap/bragi
 ```
 
 Quick CLI setup on a local folder:

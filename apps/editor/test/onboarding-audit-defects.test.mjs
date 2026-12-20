@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -118,6 +118,17 @@ test('DEF-04 & DEF-05: README and reference docs match shipped beta.5 DMG versio
   assert.match(reference, /The exception is `get_context`/);
   assert.match(reference, /article, as Markdown to paste into a brief/);
   assert.match(reference, /bragi context <draft>/);
+});
+
+test('README restores docs/images/readme-hero.png hero banner and asset exists on disk', async () => {
+  const readme = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
+  const heroRel = 'docs/images/readme-hero.png';
+  const heroIdx = readme.indexOf(`src="${heroRel}"`);
+  assert.ok(heroIdx >= 0, `expected README.md to reference ${heroRel}`);
+  const completionIdx = readme.indexOf('src="docs/images/completion.png"');
+  assert.ok(completionIdx > heroIdx, 'expected readme-hero.png to appear before completion.png');
+  const heroStat = await stat(path.join(repoRoot, heroRel));
+  assert.ok(heroStat.isFile() && heroStat.size > 0, `expected ${heroRel} to be a non-empty file on disk`);
 });
 
 test('N05: workspace switcher uses dedicated short workspace.kind.* labels instead of Step 1 card titles', async () => {

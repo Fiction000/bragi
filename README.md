@@ -1,8 +1,8 @@
 <div align="center">
 
-# Bragi
-
-**Your edits, remembered by AI. Write with AI. Keep your voice.**
+<p>
+  <img src="docs/images/readme-hero.png" alt="Bragi — Your edits, remembered by AI. Write with AI. Keep your voice." width="100%">
+</p>
 
 A local-first macOS app that turns your edits into plain Markdown **Style rules** and **Examples** that AI agents read before the next draft.
 

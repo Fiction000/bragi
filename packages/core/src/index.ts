@@ -29,3 +29,4 @@ export * from './mcp-connect.ts';
 export * from './doctor.ts';
 // Canonical document model, shared contracts, the sidecar SQLite store and path checks (item 121 / item 120).
 export * from '@wle/store';
+export { resolveAgentCli, codexShimTarget } from './cli-path.ts';

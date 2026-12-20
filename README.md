@@ -42,7 +42,7 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
 3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 
-> AI features (`⌘K` rewrites, section reviews, and finish-time suggested rules) use Claude Code CLI or an Anthropic API key. You can also **Start without an agent** to write, inspect diffs, and manage style rules right away, then connect an agent later in **Settings**.
+> AI features (`⌘K` rewrites, section reviews, and finish-time suggested rules) use Codex CLI, Claude Code CLI, or an Anthropic API key. You can also **Start without an agent** to write, inspect diffs, and manage style rules right away, then connect an agent later in **Settings**.
 
 ---
 
@@ -90,7 +90,7 @@ Every rule you add is stored as one readable Markdown file (`D-YYYY-MM-DD-<slug>
 
 | Plain Markdown style rules | Human-only write boundary | Local-first privacy |
 | :--- | :--- | :--- |
-| One rule per Markdown file (`D-YYYY-MM-DD-<slug>.md`), scoped to **Everywhere**, a medium, or one document. Diffable in Git, readable in Obsidian, and reversible without losing history. | Agents read active rules via MCP (`get_context`) and can only suggest candidates (`propose_decision`). The MCP server has **no tool to add, dismiss, or modify style rules**. | Plain files in folders you own. No database, no Bragi account, no telemetry. If you use the AI features, the text they need goes to Anthropic through Claude Code or your API key. The local editor binds strictly to `127.0.0.1` (with optional Cloudflare Access for self-hosting). |
+| One rule per Markdown file (`D-YYYY-MM-DD-<slug>.md`), scoped to **Everywhere**, a medium, or one document. Diffable in Git, readable in Obsidian, and reversible without losing history. | Agents read active rules via MCP (`get_context`) and can only suggest candidates (`propose_decision`). The MCP server has **no tool to add, dismiss, or modify style rules**. | Plain files in folders you own. No database, no Bragi account, no telemetry. If you use the AI features, the text they need goes to your chosen AI provider. The local editor binds strictly to `127.0.0.1` (with optional Cloudflare Access for self-hosting). |
 
 ---
 
@@ -128,7 +128,7 @@ npm run benchmark
 
 ### Connect AI agents (MCP)
 
-In the desktop app, open **Settings** to connect **Claude Code**, **Claude Desktop**, **Cursor**, or **Codex** over local MCP in one click — plus copy-paste JSON snippets for **Windsurf**, **Zed**, and **Gemini CLI**.
+In the desktop app, open **Settings** to connect **Claude Code**, **Claude Desktop**, **Cursor**, **Codex**, or **Antigravity** over local MCP in one click — plus copy-paste JSON snippets for **Windsurf**, **Zed**, and **Gemini CLI**.
 
 When an agent calls `get_context` (with an optional `slug` and `medium`), Bragi returns only the active style rules and examples matching that draft or medium — even before a draft file exists.
 
@@ -161,6 +161,8 @@ bragi connect                  # register Bragi MCP server and workflow skill wi
 bragi submit ./draft.md        # register a draft and print its editor URL
 bragi-editor                   # start the local editor at http://127.0.0.1:4317
 ```
+
+To use Codex for rewrites, questions, section reviews, and rule suggestions, sign in with `codex login` and set `BRAGI_AGENT=codex`. Bragi uses the top-level `model` in your Codex settings when available. Set `BRAGI_AGENT_MODEL=gpt-6.3-astra` to choose Astra 6.3 explicitly. In desktop Settings, choose **Codex** under **Built-in AI agent**. **External agents (MCP)** controls which apps can access Bragi.
 
 Verify your setup in another terminal with `BRAGI_VAULT=~/bragi bragi doctor`.
 

@@ -1,6 +1,6 @@
 // Settings (Direction A 3-Tab Editorial): General / Agent & MCP / Notifications.
 // In server/web mode, Agent, MCP, Activity log, and desktop workspace controls are omitted: 2 tabs when Webhooks
-// are enabled, or 1 clean section with no tab bar when Webhooks are absent. No path of this machine and no key is ever drawn.
+// are enabled, or 1 clean section with no tab bar when Webhooks are absent. Agent executable paths are shortened at the home directory.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_HYGIENE, isAutoArchived, type HygieneDays, type HygieneDraftInput, type HygieneSettings } from '@wle/core/lifecycle';
 import './dashboard.css';
@@ -95,28 +95,37 @@ function AgentRow() {
   // The card the writer points at. It differs from the saved mode only while a key is still to be entered.
   const [choice, setChoice] = useState<string | null>(null);
   const [key, setKey] = useState('');
+  const [model, setModel] = useState('');
+  const savedCodexModel = useRef('');
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const [attempt, setAttempt] = useState(0);
   // When no agent is active (mode === null), highlight NO_AGENT ("Don't use an agent").
-  const take = useCallback((b: AgentAnswer) => { setAgent(b); setChoice(b.agent.mode ?? NO_AGENT); }, []);
+  const take = useCallback((b: AgentAnswer, keepDraft = false) => {
+    setAgent(b);
+    setChoice(b.agent.mode ?? NO_AGENT);
+    if (b.agent.mode === 'codex') {
+      savedCodexModel.current = b.agents.find(o => o.agent === 'codex')?.model ?? '';
+      if (!keepDraft) setModel(savedCodexModel.current);
+    }
+  }, []);
   useEffect(() => {
     let live = true;
     getJson<AgentAnswer>('/api/settings', b => typeof b.agent === 'object' && Array.isArray(b.agents)).then(b => { if (live) { take(b); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); });
     return () => { live = false; };
   }, [attempt, take]);
-  const send = useCallback(async (next: string, apiKey?: string) => {
+  const send = useCallback(async (next: string, apiKey?: string, model?: string, keepDraft = false) => {
     setBusy(true); setSaid(null);
     try {
-      const response = await fetch('/api/settings/agent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: next, ...(apiKey ? { apiKey } : {}) }) });
+      const response = await fetch('/api/settings/agent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: next, model, ...(apiKey ? { apiKey } : {}) }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) { setSaid(agentReason(body, response.status)); return false; }
-      setAgent(body); setChoice(body.agent.mode ?? (next === NO_AGENT ? NO_AGENT : next)); setKey('');
+      take(body, keepDraft); setKey('');
       if (apiKey) setSaid({ ok: true, key: 'settings.key.saved' });
       return true;
     } catch (e) { setSaid({ ok: false, text: (e as Error).message }); return false; }
     finally { setBusy(false); }
-  }, []);
+  }, [take]);
   if (!agent) return <Row id="agent" title={t('settings.agent.title')}>{failure ? <LoadError what={t('settings.agent.title')} failure={failure} onRetry={() => { setFailure(null); setAttempt(n => n + 1); }} /> : <Loading />}</Row>;
   const pick = (next: string) => {
     if (busy || next === choice) return;
@@ -126,10 +135,11 @@ function AgentRow() {
     setChoice(next);
     if (next === NO_AGENT) { void send(NO_AGENT).then(ok => { if (!ok) setChoice(before); }); return; }
     const option = agent.agents.find(o => o.agent === next);
-    if (option?.kind === 'cli' || option?.keyConfigured) void send(next).then(ok => { if (!ok) setChoice(before); });
+    if (option?.kind === 'cli' || option?.keyConfigured) void send(next, undefined, next === 'codex' ? savedCodexModel.current : undefined, true).then(ok => { if (!ok) setChoice(before); });
   };
   return <Row id="agent" title={t('settings.agent.title')}>
-    <SettingsAgentPicker options={agent.agents} choice={choice} onChoose={pick} busy={busy} checking={busy} title={t('settings.agent.title')}
+    <p className="settings-sub settings-lead">{t('settings.agent.lead')}</p>
+    <SettingsAgentPicker model={model} onModel={value => { setSaid(null); setModel(value); }} onSaveModel={() => void send('codex', undefined, model)} options={agent.agents} choice={choice} onChoose={pick} busy={busy} checking={busy} title={t('settings.agent.title')}
       apiKey={key} onApiKey={setKey} onSaveKey={() => void send(choice!, key)} />
     {said && <p className={said.ok ? 'settings-note' : 'settings-problem'} role={said.ok ? 'status' : 'alert'}>{saidText(said)}</p>}
   </Row>;
@@ -163,7 +173,7 @@ function McpRow() {
       const rowError = c.state === 'error' ? mcpReason(c.code, t('connect.err.cli')) : null;
       return <li key={c.id} data-client={c.id} data-state={c.state}>
         <div className="settings-client-line">
-          <span className="settings-client-name">{clientName(c)}</span>
+          <span className="settings-client-name">{clientName(c)}{c.bin && <code className="agent-bin">{c.bin}</code>}</span>
           <span className="settings-client-actions">
             {c.state === 'current' && <><span className="settings-done" data-testid={`registered-${c.id}`}><BragiIcon name="editor-done" size={14} />{t('settings.mcp.done')}</span>
               <button type="button" className="btn-quiet" disabled={off} onClick={() => void unregister(c.id)}>{t('settings.mcp.remove')}</button></>}

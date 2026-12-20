@@ -393,19 +393,22 @@ test('DEF-02: Setup input is never crushed <= 700px and primary controls stay >=
       await expect(page.locator('.setup-back')).toBeVisible();
       expect(Math.round((await page.locator('.setup-back').boundingBox())?.height ?? 0), `${vp.width} step2 back`).toBeGreaterThanOrEqual(44);
       await page.locator('.setup-go').click();
-      await expect(page.locator('.setup-act-btn')).toBeVisible();
+      for (const agent of ['claude', 'codex']) {
+        const card = page.locator(`[data-agent="${agent}"]`);
+        for (const selector of ['.setup-act-btn', '.setup-act-quiet']) {
+          const control = card.locator(selector);
+          await expect(control).toBeVisible();
+          expect(Math.round((await control.boundingBox())!.height), `${vp.width} ${agent} ${selector}`).toBeGreaterThanOrEqual(44);
+        }
+      }
       const metrics3 = await page.evaluate(() => {
         const h = (sel: string) => Math.round(document.querySelector(sel)?.getBoundingClientRect().height ?? 0);
         return {
           back: h('.setup-back'),
-          actBtn: h('.setup-act-btn'),
-          actQuiet: h('.setup-act-quiet'),
           overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
         };
       });
       expect(metrics3.back, `${vp.width} step3 back`).toBeGreaterThanOrEqual(44);
-      expect(metrics3.actBtn, `${vp.width} step3 act-btn`).toBeGreaterThanOrEqual(44);
-      expect(metrics3.actQuiet, `${vp.width} step3 act-quiet`).toBeGreaterThanOrEqual(44);
       expect(metrics3.overflow, `${vp.width} step3 overflow`).toBe(false);
       if (vp.shot3) await maybeShot(page, vp.shot3);
     }

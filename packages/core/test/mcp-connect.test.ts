@@ -146,6 +146,7 @@ test('connectClients --dry-run writes nothing and invokes no client CLI, then re
   await withHome(async ({ home, env, configFile }) => {
     const binDir = path.join(home, 'fake-bin');
     const codexLog = (await installFakeCli(binDir, 'codex', FAKE_CODEX)).log;
+    await mkdir(path.join(home, '.gemini/config'), { recursive: true }); // legacy agy layout
     const agyLog = (await installFakeCli(binDir, 'agy', FAKE_AGY)).log;
     await mkdir(path.join(home, '.orca'), { recursive: true });
     await writeFile(path.join(home, '.claude.json'), JSON.stringify({ keep: true, mcpServers: { other: { command: 'x' } } }));

@@ -116,6 +116,44 @@ for (const lang of ['ja', 'en'] as const) {
       expect(JSON.parse(await readFile(configFile, 'utf8')).scope).toEqual({ kind: 'obsidian', folders: ['記事'] });
     });
 
+    test('Codex inherits its model, saves an override and returns to the default', async ({ page }) => {
+      await start();
+      await mkdir(path.join(tmp, '.codex'));
+      await writeFile(path.join(tmp, '.codex/config.toml'), 'model = "custom-v1"\n');
+      await writeFile(path.join(tmp, 'bin/codex'), '#!/bin/sh\n', { mode: 0o755 });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
+      const card = page.locator('[data-agent="codex"]');
+      await card.getByRole('radio').check();
+      const model = page.getByLabel(d['agent.model.label']);
+      await expect(model).toHaveAttribute('placeholder', /custom-v1/);
+      await expect(card).toContainText('~/bin/codex');
+      await expect(page.getByText(d['settings.agent.lead'], { exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: d['settings.mcp.title'] })).toBeVisible();
+      await expect(page.getByText(d['settings.mcp.lead'], { exact: true })).toBeVisible();
+      const save = page.getByRole('button', { name: d['agent.model.save'] });
+      await model.fill('--invalid');
+      await save.click();
+      await expect(page.locator('[data-section="agent"]').getByRole('alert')).toHaveText(d['agent.error.invalid_model']);
+      await model.fill('gpt-6.3-astra');
+      await save.click();
+      await expect(card).toContainText('gpt-6.3-astra');
+      await expectNoOverflow(page, 390);
+      await page.reload();
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
+      await expect(model).toHaveValue('gpt-6.3-astra');
+      await model.fill('draft-model');
+      await page.locator('[data-agent="claude"]').getByRole('radio').check();
+      await card.getByRole('radio').check();
+      await expect(model).toHaveValue('draft-model');
+      await expect(save).toBeEnabled();
+      await page.getByRole('button', { name: /custom-v1/ }).click();
+      await save.click();
+      await expect(card).toContainText('custom-v1');
+      expect(JSON.parse(await readFile(configFile, 'utf8')).provider.model).toBeUndefined();
+    });
+
     test('the agent: Claude Code is found; choosing the API key asks for a key, saves it, and never shows it', async ({ page }) => {
       await start();
       await page.goto(`${origin}/?lang=${lang}#/settings`);

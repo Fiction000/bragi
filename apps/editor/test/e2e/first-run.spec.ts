@@ -7,6 +7,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import ja from '../../src/locales/ja.ts';
 
 const RULE = '機能の説明は、押すボタンの名前から書きはじめる。';
 
@@ -94,7 +95,7 @@ test('first launch to a judgment reaching the next article, on screen only', asy
   await expect(page.getByRole('heading', { name: '原稿の保存先を選ぶ' })).toBeVisible();
   await setUpFolder(page, notes);
   await page.getByRole('button', { name: 'このフォルダで進む' }).click();
-  await expect(page.getByText('この Mac で見つかりました')).toBeVisible();
+  await expect(page.locator('[data-agent="claude"]').getByText(ja['setup.claude.found'])).toBeVisible();
   await expect(page.locator('.setup-path-details')).not.toHaveAttribute('open', '');
   await expect(page.locator('.setup-path-code')).toBeHidden();
   await page.locator('.setup-path-details summary').click();

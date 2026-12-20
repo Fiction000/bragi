@@ -5,7 +5,7 @@ export type ProviderId = 'claude-cli' | 'codex-cli' | 'agy-cli' | 'hermes-runs' 
   | 'anthropic' | 'openai' | 'gemini' | 'xai' | 'openai-compatible';
 export type AdapterId = 'claude-cli' | 'codex-cli' | 'agy-cli' | 'hermes-cli' | 'hermes-runs'
   | 'anthropic-messages' | 'openai-chat' | 'gemini';
-export type ErrorKind = 'not_installed' | 'not_logged_in' | 'auth' | 'rate_limit' | 'network'
+export type ErrorKind = 'invalid_model' | 'not_installed' | 'not_logged_in' | 'auth' | 'rate_limit' | 'network'
   | 'timeout' | 'cancelled' | 'refused' | 'truncated' | 'parse' | 'unsupported' | 'unknown';
 export type AuthType = 'cli' | 'apiKey' | 'customUrl' | 'loopbackToken';
 
@@ -29,7 +29,7 @@ export interface ProviderDescriptor {
   name: string;
   label: { ja: string; en: string };
   /** CLI: the program names to look for on PATH and in the install places a Finder-launched app does not have on PATH. */
-  detect?: { names: string[]; windowsNames: string[]; extraDirs: (home: string) => string[] };
+  detect?: { names: string[] };
   /** API: where the key comes from. Never written to the settings file. */
   key?: { keychainService: string; keychainAccount: string; envVar: string; prefixes: string[] };
   /** CLI: where the screens send a writer who does not have it yet. */

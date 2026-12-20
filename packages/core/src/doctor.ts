@@ -1,5 +1,6 @@
 // `bragi doctor`: 7-category end-to-end readiness diagnostics (config, folders, ledger, mcp_server, clients, skills, editor_http).
 // Strictly read-only (never writes files or alters client configs), never leaks secrets, and returns structured JSON or human-readable output.
+import { resolveAgentCli } from './cli-path.ts';
 import { spawn } from 'node:child_process';
 import { constants, promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -10,7 +11,7 @@ import {
   cliEnv,
   cliMcpLaunch,
   CONNECT_CLIENT_IDS,
-  findCli,
+  enrichedPath,
   inspectConnectClients,
   type ConnectClientId,
   type LaunchSpec,
@@ -67,24 +68,6 @@ const CLI_AGENT_BINARIES: Readonly<Record<string, string>> = {
   'hermes-cli': 'hermes',
 };
 
-async function resolveExecutableCandidate(
-  candidate: string,
-  opts: { home: string; env: Record<string, string | undefined>; platform: NodeJS.Platform; systemDirs?: string[] },
-): Promise<string | null> {
-  const trimmed = candidate.trim();
-  if (!trimmed) return null;
-  if (trimmed.includes('/') || trimmed.includes('\\')) {
-    try {
-      await fs.access(trimmed, opts.platform === 'win32' ? constants.F_OK : constants.X_OK);
-      if ((await fs.stat(trimmed)).isFile()) return trimmed;
-    } catch {
-      return null;
-    }
-    return null;
-  }
-  return findCli(trimmed, opts);
-}
-
 async function checkConfiguredAgentBinary(
   settings: Settings | null,
   env: Record<string, string | undefined>,
@@ -99,10 +82,12 @@ async function checkConfiguredAgentBinary(
   const customBin =
     chosen === 'claude' || chosen === 'claude-cli'
       ? (env.BRAGI_CLAUDE_BIN?.trim() || (settings?.provider?.id === 'claude-cli' ? settings.provider.bin : null) || settings?.claudeBin || null)
-      : (settings?.provider?.id === chosen ? (settings.provider.bin ?? null) : null);
+      : chosen === 'codex' || chosen === 'codex-cli'
+        ? env.BRAGI_CODEX_BIN?.trim() || (settings?.provider?.id === 'codex-cli' ? settings.provider.bin : null)
+        : (settings?.provider?.id === chosen ? (settings.provider.bin ?? null) : null);
 
   const targetBin = customBin || defaultBin;
-  const resolved = await resolveExecutableCandidate(targetBin, { ...opts, env });
+  const resolved = (await resolveAgentCli(targetBin, defaultBin, { ...opts, env }))?.file;
   if (resolved) {
     return {
       id: 'agent',
@@ -128,7 +113,7 @@ async function pingMcpServer(
   launch: LaunchSpec,
   { home, env, platform, timeoutMs }: { home: string; env: Record<string, string | undefined>; platform: NodeJS.Platform; timeoutMs: number },
 ): Promise<{ toolCount: number; hasSubmitDraft: boolean; hasGetContext: boolean; listDraftsWarnings: number; listDraftsError: string | null }> {
-  const safeBase = cliEnv({ env, home, platform });
+  const safeBase = cliEnv({ env: { ...env, PATH: await enrichedPath({ env, home, platform }) }, home, platform });
   const child = spawn(launch.command, launch.args, {
     env: { ...safeBase, ...launch.env },
     stdio: ['pipe', 'pipe', 'pipe'],

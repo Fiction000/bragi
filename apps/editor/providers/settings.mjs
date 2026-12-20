@@ -45,7 +45,7 @@ export function resolveProviderSettings(saved = {}, env = process.env) {
   if (!id) return { id: null, agent: null, bin: null, model: null, baseUrl: null, source, unknownId };
   // A value written for one provider is never handed to another.
   const entry = saved.provider?.id === id ? saved.provider : null;
-  const bin = id === 'claude-cli' ? env.BRAGI_CLAUDE_BIN || entry?.bin || saved.claudeBin : CLI_IDS.includes(id) && entry?.bin;
+  const bin = id === 'claude-cli' ? env.BRAGI_CLAUDE_BIN || entry?.bin || saved.claudeBin : id === 'codex-cli' ? env.BRAGI_CODEX_BIN || entry?.bin : CLI_IDS.includes(id) && entry?.bin;
   return { id, agent: own(AGENT_NAMES, id), bin: bin || null, model: env.BRAGI_AGENT_MODEL || entry?.model || null, baseUrl: baseUrlFor(id, env, entry), source, unknownId };
 }
 

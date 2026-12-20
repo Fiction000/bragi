@@ -81,7 +81,9 @@ async function launch() {
     const configFile = desktopConfigFile();
     let started;
     try {
+      const { desktopServerEnv } = require(path.join(path.dirname(serverEntry), 'cli-path.cjs'));
       started = await startServer({
+        baseEnv: await desktopServerEnv(),
         // The broker answers from the first message on: the server reads its key before it reports a port.
         fork: (entry, args, options) => {
           const child = utilityProcess.fork(entry, args, options);

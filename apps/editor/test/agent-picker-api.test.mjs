@@ -55,7 +55,8 @@ test('both screens get the cards from the registry, in its order, with safe fact
     try {
       const { body, text } = await app.get('/api/setup');
       assert.deepEqual(body.agents, [
-        { id: 'claude-cli', agent: 'claude', kind: 'cli', label: { ja: 'Claude Code', en: 'Claude Code' }, detected: true, bin: path.join(app.bin, CLAUDE), installUrl: 'https://docs.claude.com/en/docs/claude-code/setup' },
+        { id: 'claude-cli', agent: 'claude', kind: 'cli', label: { ja: 'Claude Code', en: 'Claude Code' }, detected: true, bin: path.join('~', 'bin', CLAUDE), installUrl: 'https://docs.claude.com/en/docs/claude-code/setup' },
+        { id: 'codex-cli', agent: 'codex', kind: 'cli', label: { ja: 'Codex', en: 'Codex' }, detected: false, installUrl: 'https://developers.openai.com/codex/cli/' },
         { id: 'anthropic', agent: 'anthropic', kind: 'apiKey', label: { ja: 'Anthropic API', en: 'Anthropic API' }, detected: true, keyConfigured: false, keyPrefixes: ['sk-ant-'] },
       ]);
       // The runs server is chosen through the environment only: it has no card.
@@ -67,8 +68,8 @@ test('both screens get the cards from the registry, in its order, with safe fact
     try {
       app.env.BRAGI_ANTHROPIC_API_KEY = CANARY;
       const { body, text } = await app.get('/api/settings');
-      // Settings draws no path of this machine, so none is sent.
-      assert.deepEqual(body.agents.map(a => [a.id, a.detected, a.bin, a.keyConfigured]), [['claude-cli', false, undefined, undefined], ['anthropic', true, undefined, true]]);
+      // Missing CLIs expose no path.
+      assert.deepEqual(body.agents.map(a => [a.id, a.detected, a.bin, a.keyConfigured]), [['claude-cli', false, undefined, undefined], ['codex-cli', false, undefined, undefined], ['anthropic', true, undefined, true]]);
       assert.ok(!text.includes(CANARY) && !text.includes(home), text);
     } finally { await app.close(); }
   });
@@ -293,4 +294,42 @@ test('initialAgent ignores saved anthropic when no key is configured and falls b
   ];
   assert.equal(mod.initialAgent(optsWithKey, 'anthropic', null), 'anthropic', 'saved anthropic with key should select');
   assert.equal(mod.initialAgent(optsWithKey, null, null), 'anthropic', 'unselected with configured key selects anthropic');
+});
+
+test('first launch and Settings share the Codex model and reject invalid overrides before probing', async () => {
+  await withHome(async home => {
+    const app = await desktop(home, { ready: false });
+    try {
+      const bin = path.join(app.bin, process.platform === 'win32' ? 'codex.exe' : 'codex');
+      await writeFile(bin, '#!/bin/sh\n', { mode: 0o755 });
+      const model = 'gpt-6.3-astra';
+      const invalid = await app.post('/api/setup', { folder: app.vault, agent: 'codex', model: '--help' });
+      assert.equal(invalid.body.errorCode, 'invalid_model');
+      assert.equal(app.probed.length, 0);
+      const answer = await app.post('/api/setup', { folder: app.vault, agent: 'codex', model });
+      assert.equal(answer.status, 200);
+      assert.equal(app.probed[0].id, 'codex-cli');
+      assert.equal(JSON.parse(await readFile(app.configFile)).provider.model, model);
+      const status = (await app.get('/api/settings')).body;
+      assert.equal(status.agent.mode, 'codex');
+      assert.equal(status.agents.find(a => a.agent === 'codex').model, model);
+      await app.post('/api/settings/agent', { agent: 'claude' });
+      assert.equal(app.env.BRAGI_AGENT_MODEL, undefined);
+      assert.equal(app.env.BRAGI_CODEX_BIN, undefined);
+    } finally { await app.close(); }
+  });
+});
+
+test('running setup again removes the previous Codex provider and model', async () => {
+  await withHome(async home => {
+    const app = await desktop(home, { ready: false });
+    try {
+      await put(app.configFile, JSON.stringify({ provider: { id: 'codex-cli', model: 'old' } }));
+      const result = await app.post('/api/setup', { folder: app.vault, agent: 'claude' });
+      assert.equal(result.status, 200);
+      const saved = JSON.parse(await readFile(app.configFile, 'utf8'));
+      assert.equal(saved.provider, undefined);
+      assert.equal(saved.agent, 'claude');
+    } finally { await app.close(); }
+  });
 });

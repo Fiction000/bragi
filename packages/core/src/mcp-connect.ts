@@ -4,12 +4,14 @@
 // - jsonFile: edits the client's JSON settings file directly (Claude Code, Claude Desktop, Cursor) via atomic
 //   read-verify-rename with retry, preserving all unrelated keys, BOM, permissions, and symlinks.
 // - ownCli: delegates add/remove to the client's own CLI (Codex, Antigravity) using execFile (shell: false),
-//   an allowlisted environment (no BRAGI_* or API keys), and a hard timeout. Never rewrites TOML directly.
+//   an allowlisted environment (no BRAGI_* or API keys), and a hard timeout. Config-only installs use verified file edits.
 // - composite (CLI only): Orca shares agent MCP configs with its underlying CLIs (claude-code/codex/antigravity)
 //   and installs the cross-agent `bragi-workflow` skill into ~/.agents/skills/.
+import { enrichedPath, findCli } from './cli-path.ts';
+export { enrichedPath, findCli } from './cli-path.ts';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { constants, existsSync, promises as fs, realpathSync } from 'node:fs';
+import { existsSync, promises as fs, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -170,42 +172,9 @@ export function cliEnv({ env = process.env, home, extraKeys = [], platform = pro
   return out;
 }
 
-const defaultSystemDirs = (platform: NodeJS.Platform) => (platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin']);
-
-export async function findCli(
-  binary: string,
-  { home, env = process.env, platform = process.platform, systemDirs }: { home?: string; env?: Record<string, string | undefined>; platform?: NodeJS.Platform; systemDirs?: string[] } = {},
-): Promise<string | null> {
-  const pathMod = platform === 'win32' ? path.win32 : path.posix;
-  const delim = platform === 'win32' ? ';' : ':';
-  const rawPath = env?.PATH ?? env?.Path ?? '';
-  const dirs = [
-    ...rawPath.split(delim).filter(Boolean),
-    ...(home ? [pathMod.join(home, '.local', 'bin')] : []),
-    ...(platform === 'win32' && env?.APPDATA ? [pathMod.join(env.APPDATA, 'npm')] : []),
-    ...(systemDirs ?? defaultSystemDirs(platform)),
-  ];
-  const candidates = platform === 'win32' ? [`${binary}.exe`, `${binary}.cmd`, `${binary}.bat`] : [binary];
-  const seen = new Set<string>();
-  for (const dir of dirs) {
-    if (seen.has(dir)) continue;
-    seen.add(dir);
-    for (const fileName of candidates) {
-      const full = pathMod.join(dir, fileName);
-      try {
-        await fs.access(full, platform === 'win32' ? constants.F_OK : constants.X_OK);
-        if ((await fs.stat(full)).isFile()) return full;
-      } catch {
-        // next
-      }
-    }
-  }
-  return null;
-}
-
 export const quoteWindowsCmdArg = (arg: string) => (/^[\w\-.:/\\]+$/.test(arg) ? arg : `"${arg.replace(/(\\+)$/, '$1$1')}"`);
 
-function runClientCli(
+async function runClientCli(
   bin: string,
   argv: string[],
   {
@@ -226,7 +195,7 @@ function runClientCli(
     execPath?: string;
   } = {},
 ): Promise<{ stdout: string }> {
-  const safeEnv = cliEnv({ env, home, extraKeys: extraEnv, platform, bin, execPath });
+  const safeEnv = cliEnv({ env: { ...env, PATH: await enrichedPath({ env, home, platform }) }, home, extraKeys: extraEnv, platform, bin, execPath });
   const isWinCmd = platform === 'win32' && /\.(cmd|bat)$/i.test(bin);
   if (isWinCmd && [bin, ...argv].some((arg) => WIN_CMD_UNSAFE.test(arg))) {
     return Promise.reject(fail('cli', `${clientName} command rejected unsafe characters`, 400));
@@ -301,7 +270,7 @@ export function codexConfigPath({ home = os.homedir(), env = process.env, platfo
 
 export function agyConfigPath({ home = os.homedir(), platform = process.platform }: { home?: string; platform?: NodeJS.Platform }) {
   const { join } = platform === 'win32' ? path.win32 : path.posix;
-  return join(home, '.gemini', 'config', 'mcp_config.json');
+  return join(home, '.gemini', 'antigravity', 'mcp_config.json');
 }
 
 async function readTextIfPresent(file: string): Promise<string | null> {
@@ -326,6 +295,7 @@ export interface LaunchSpec {
 }
 
 export interface McpRegistrarOptions {
+  checkSystemApps?: boolean;
   home?: string;
   env?: Record<string, string | undefined>;
   platform?: NodeJS.Platform;
@@ -407,6 +377,66 @@ async function codexStatus(options: McpRegistrarOptions) {
   return { available: true, state: same ? ('current' as const) : ('outdated' as const) };
 }
 
+// Without the CLI, edit only standalone Bragi tables. Verify the entire semantic diff before replacing a byte.
+async function changeCodex(options: McpRegistrarOptions, server: ServerEntry | null) {
+  const file = codexConfigPath(options);
+  // readTextIfPresent uses lstat and realpath to reject dangling links, including before rename.
+  const raw = await readTextIfPresent(file);
+  const target = raw === null ? file : await fs.realpath(file);
+  const source = (raw ?? '').replace(/^\ufeff/, '');
+  let next: string;
+  try {
+    const expected = parseToml(source);
+    const servers = isObject(expected.mcp_servers) ? expected.mcp_servers : Object.create(null);
+    const addition = server ? stringifyToml({ mcp_servers: { bragi: server } }) : '';
+    if (server) servers.bragi = (parseToml(addition).mcp_servers as Record<string, unknown>).bragi;
+    else delete servers.bragi;
+    if (Object.keys(servers).length) expected.mcp_servers = servers;
+    else delete expected.mcp_servers;
+    let skip = false;
+    next = source.split(/(?<=\n)/).filter(line => {
+      if (/^\s*\[/.test(line)) skip = /^\s*\[mcp_servers\.bragi(?:\.[\w.-]+)?\]\s*(?:#.*)?$/.test(line.trim());
+      return !skip || /^\s*(?:#|$)/.test(line);
+    }).join('');
+    if (server) {
+      const newline = source.includes('\r\n') ? '\r\n' : '\n';
+      next += (next && !next.endsWith('\n') ? newline : '') + addition.replace(/\r?\n/g, newline);
+    }
+    const actual = parseToml(next);
+    if (isObject(actual.mcp_servers) && !Object.keys(actual.mcp_servers).length) delete actual.mcp_servers;
+    if (!isDeepStrictEqual(actual, expected)) throw new Error();
+  } catch { throw fail('shape', 'Cannot safely update this Codex configuration'); }
+  const mode = raw === null ? 0o600 : (await fs.stat(target)).mode & 0o777;
+  await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+  await atomicWrite(target, (raw?.startsWith('\ufeff') ? '\ufeff' : '') + next, {
+    mode, beforeRename: async () => {
+      await options.beforeCommit?.();
+      if (await readTextIfPresent(file) !== raw) throw fail('changed', 'Codex settings changed during registration');
+    },
+  });
+}
+
+// Old agy installations keep a separate server list. Only invoke agy for an
+// exclusively legacy install. The app can manage its JSON even without a CLI.
+function oldAgyFile(options: DetectClientOptions) {
+  const join = (options.platform ?? process.platform) === 'win32' ? path.win32.join : path.posix.join;
+  return join(options.home ?? os.homedir(), '.gemini', 'config', 'mcp_config.json');
+}
+
+async function hasAgyApp(options: DetectClientOptions) {
+  return (options.platform ?? process.platform) === 'darwin' &&
+    (options.checkSystemApps ?? options.systemDirs === undefined) && await pathExists('/Applications/Antigravity.app');
+}
+
+async function legacyAgyCli(options: McpRegistrarOptions) {
+  if (existsSync(path.dirname(agyConfigPath(options))) || !existsSync(path.dirname(oldAgyFile(options))) || await hasAgyApp(options)) return null;
+  return findCli('agy', options);
+}
+
+function oldAgyClient(): ClientDescriptor {
+  return { ...CLIENTS.antigravity, file: oldAgyFile };
+}
+
 function parseAgyListState(stdout: string, wanted: ServerEntry): 'current' | 'outdated' | 'absent' {
   const expected = [wanted.command, ...wanted.args].join(' ');
   for (const rawLine of stdout.split(/\r?\n/)) {
@@ -422,36 +452,17 @@ function parseAgyListState(stdout: string, wanted: ServerEntry): 'current' | 'ou
 
 async function agyStatus(options: McpRegistrarOptions) {
   const wanted = serverOf(options.launch);
-  const file = agyConfigPath(options);
-  const raw = await readTextIfPresent(file);
-  if (raw !== null) {
-    let data: unknown;
-    try {
-      data = JSON.parse(raw.replace(/^\ufeff/, ''));
-    } catch {
-      throw fail('parse', 'This settings file is not valid JSON');
-    }
-    if (!isObject(data) || (data.mcpServers !== undefined && !isObject(data.mcpServers))) {
-      throw fail('shape', 'This settings file does not hold the settings object expected');
-    }
-    const servers = data.mcpServers as Record<string, unknown> | undefined;
-    const saved = servers?.[NAME];
-    if (saved === undefined) return { available: true, state: 'absent' as const };
-    const savedObj = isObject(saved) ? saved : null;
-    const savedArgs = savedObj?.args === undefined ? [] : savedObj.args;
-    const savedEnv = savedObj?.env === undefined ? {} : plainEnv(savedObj.env);
-    const same =
-      savedObj !== null &&
-      savedObj.disabled !== true &&
-      savedObj.command === wanted.command &&
-      isDeepStrictEqual(savedArgs, wanted.args) &&
-      isDeepStrictEqual(savedEnv, wanted.env);
-    return { available: true, state: same ? ('current' as const) : ('outdated' as const) };
+  const legacy = await readConfig(oldAgyFile(options));
+  const bin = await legacyAgyCli(options);
+  if (bin) {
+    if (legacy.raw !== null) return { available: true, state: stateIn(legacy.data, wanted) };
+    const { stdout } = await runClientCli(bin, ['mcp', 'list'], { ...options, clientName: 'Antigravity' });
+    return { available: true, state: parseAgyListState(stdout, wanted) };
   }
-  const bin = await findCli('agy', options);
-  if (!bin) throw fail('unavailable', 'Antigravity is not available', 409);
-  const { stdout } = await runClientCli(bin, ['mcp', 'list'], { ...options, clientName: 'Antigravity' });
-  return { available: true, state: parseAgyListState(stdout, wanted) };
+  const current = await readConfig(agyConfigPath(options));
+  // Surface an old registration even if the new file is absent or already current.
+  const state = stateIn(legacy.data, wanted) === 'absent' ? stateIn(current.data, wanted) : 'outdated' as const;
+  return { available: true, state };
 }
 
 export interface ClientDescriptor {
@@ -512,19 +523,22 @@ const CLIENTS: Record<string, ClientDescriptor> = {
     name: 'Codex',
     mode: 'ownCli',
     alwaysShow: true,
-    available: async (options) => Boolean(await findCli('codex', options)),
+    available: options => detectConnectClient('codex', options),
     status: codexStatus,
     register: async (server, options) => {
       const bin = await findCli('codex', options);
-      if (!bin) throw fail('unavailable', 'Codex is not available', 409);
       if ((await codexStatus(options)).state === 'current') return;
+      if (!bin) return changeCodex(options, server);
+      // Codex creates its default directory, but requires an explicit CODEX_HOME to exist.
+      const customHome = (options.env ?? process.env).CODEX_HOME;
+      if (customHome && path.isAbsolute(customHome)) await fs.mkdir(customHome, { recursive: true, mode: 0o700 });
       const argv = ['mcp', 'add', NAME, ...sortedEnvFlags(server.env), '--', server.command, ...server.args];
       await runClientCli(bin, argv, { ...options, extraEnv: ['CODEX_HOME'], clientName: 'Codex' });
     },
     unregister: async (options) => {
       const bin = await findCli('codex', options);
-      if (!bin) throw fail('unavailable', 'Codex is not available', 409);
       if ((await codexStatus(options)).state === 'absent') return;
+      if (!bin) return changeCodex(options, null);
       await runClientCli(bin, ['mcp', 'remove', NAME], { ...options, extraEnv: ['CODEX_HOME'], clientName: 'Codex' });
     },
   },
@@ -533,18 +547,32 @@ const CLIENTS: Record<string, ClientDescriptor> = {
     name: 'Antigravity',
     mode: 'ownCli',
     alwaysShow: false,
-    available: async (options) => Boolean(await findCli('agy', options)),
+    available: options => detectConnectClient('antigravity', options),
+    file: ({ home, platform }) => agyConfigPath({ home, platform }),
+    entry: server => server,
     status: agyStatus,
     register: async (server, options) => {
-      const bin = await findCli('agy', options);
-      if (!bin) throw fail('unavailable', 'Antigravity is not available', 409);
+      const bin = await legacyAgyCli(options);
+      if (!bin) {
+        // Check both files first. Write the new registration before removing the old one.
+        await agyStatus(options);
+        await jsonFileRegister(CLIENTS.antigravity, options);
+        await jsonFileUnregister(oldAgyClient(), options);
+        return;
+      }
       if ((await agyStatus(options)).state === 'current') return;
       const argv = ['mcp', 'add', ...sortedEnvFlags(server.env), NAME, server.command, ...server.args];
       await runClientCli(bin, argv, { ...options, clientName: 'Antigravity' });
     },
     unregister: async (options) => {
-      const bin = await findCli('agy', options);
-      if (!bin) throw fail('unavailable', 'Antigravity is not available', 409);
+      const bin = await legacyAgyCli(options);
+      if (!bin) {
+        // Refuse malformed settings before changing either file.
+        await agyStatus(options);
+        await jsonFileUnregister(CLIENTS.antigravity, options);
+        await jsonFileUnregister(oldAgyClient(), options);
+        return;
+      }
       if ((await agyStatus(options)).state === 'absent') return;
       await runClientCli(bin, ['mcp', 'remove', NAME], { ...options, clientName: 'Antigravity' });
     },
@@ -715,6 +743,7 @@ function stateIn(data: Record<string, unknown>, wanted: ServerEntry): 'absent' |
   const savedObj = isObject(saved) ? saved : null;
   const same =
     savedObj !== null &&
+    savedObj.disabled !== true &&
     (savedObj.type ?? wanted.type) === wanted.type &&
     savedObj.command === wanted.command &&
     isDeepStrictEqual(savedObj.args, wanted.args) &&
@@ -956,9 +985,11 @@ export async function detectConnectClient(id: ConnectClientId, opts: DetectClien
         (await pathExists(join(home, '.claude')))
       );
     case 'antigravity':
-      return Boolean(await findCli('agy', cliOpts)) || (await pathExists(agyConfigPath({ home, platform })));
+      return Boolean(await findCli('agy', cliOpts)) || await pathExists(join(home, '.gemini', 'antigravity')) ||
+        await pathExists(oldAgyFile(opts)) || await hasAgyApp(opts);
     case 'codex':
-      return Boolean(await findCli('codex', cliOpts)) || (await pathExists(codexConfigPath({ home, env, platform })));
+      return Boolean(await findCli('codex', cliOpts)) || await pathExists(env.CODEX_HOME || join(home, '.codex')) ||
+        (checkApps && platform === 'darwin' && await pathExists('/Applications/Codex.app'));
     case 'cursor':
       return (
         (await pathExists(join(home, '.cursor'))) ||
@@ -1044,7 +1075,7 @@ export async function inspectConnectClients(
   const env = opts.env ?? process.env;
   const platform = opts.platform ?? process.platform;
   const launch = opts.launch ?? cliMcpLaunch({ configPath: opts.configPath, editorUrl: opts.editorUrl, env, platform });
-  const regOpts: McpRegistrarOptions = { home, env, platform, launch, systemDirs: opts.systemDirs, cliTimeoutMs: opts.cliTimeoutMs };
+  const regOpts: McpRegistrarOptions = { home, env, platform, launch, checkSystemApps: opts.checkSystemApps, systemDirs: opts.systemDirs, cliTimeoutMs: opts.cliTimeoutMs };
 
   const detectedEntries = await Promise.all(
     CONNECT_CLIENT_IDS.map(async (id) => [id, await detectConnectClient(id, { home, env, platform, systemDirs: opts.systemDirs, checkSystemApps: opts.checkSystemApps })] as const),
@@ -1101,7 +1132,7 @@ export async function connectClients(opts: ConnectOptions = {}): Promise<Connect
     }
   }
   const envKeys = Object.keys(resolvedLaunchEnv).sort();
-  const regOpts: McpRegistrarOptions = { home, env: effectiveEnv, platform, launch, systemDirs: opts.systemDirs, cliTimeoutMs: opts.cliTimeoutMs };
+  const regOpts: McpRegistrarOptions = { home, env: effectiveEnv, platform, launch, checkSystemApps: opts.checkSystemApps, systemDirs: opts.systemDirs, cliTimeoutMs: opts.cliTimeoutMs };
 
   const inspected = await inspectConnectClients({ ...opts, env: effectiveEnv, home, platform, launch });
 
@@ -1125,7 +1156,7 @@ export async function connectClients(opts: ConnectOptions = {}): Promise<Connect
         ? mcpConfigPath(id, { home, env: effectiveEnv, platform })
         : id === 'codex'
           ? codexConfigPath({ home, env: effectiveEnv, platform })
-          : agyConfigPath({ home, platform });
+          : await legacyAgyCli(regOpts) ? oldAgyFile(regOpts) : agyConfigPath(regOpts);
 
     if (!cur || cur.state === 'unavailable') {
       return { action: 'skip_unavailable', state: 'unavailable', target: targetPath, env_keys: envKeys };

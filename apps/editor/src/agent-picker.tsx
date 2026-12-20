@@ -1,6 +1,6 @@
 // The agent cards of the first-launch screen and of Settings (§4.8), drawn from the registry's list the server sends: a
 // CLI found on this machine, or a key to paste. A new provider is one more entry there and no code here. Each screen keeps
-// its own quiet card (setup-card / settings-card); the cards say nothing of models.
+// its own card layout and shares the Codex model control.
 import type { RefObject } from 'react';
 import { getLang, t } from './i18n';
 import { T } from './i18n-react';
@@ -14,7 +14,8 @@ export type AgentOption = {
   kind: 'cli' | 'apiKey';
   label: { ja: string; en: string };
   detected: boolean;
-  /** Setup only: where the CLI was found. Settings draws no path. */
+  defaultModel?: string;
+  model?: string;
   bin?: string;
   installUrl?: string;
   keyConfigured?: boolean;
@@ -49,7 +50,25 @@ export const keyPlaceholder = (o: AgentOption) => (o.keyPrefixes?.[0] ? `${o.key
 /** The writer's sentence for a refused save: a failed connection check by its kind (§4.5), else null. */
 export const probeFailureText = (body: AgentFailure) => (body.code === 'probe' ? agentFailureText(body) : null);
 
-type Common = { options: AgentOption[]; choice: string | null; onChoose: (agent: string) => void; busy: boolean; title: string; checking: boolean };
+type ModelProps = { model: string; onModel: (value: string) => void; onSaveModel?: () => void };
+function CodexModel({ option, model, onModel, onSaveModel, busy }: ModelProps & { option: AgentOption; busy: boolean }) {
+  const fallback = option.defaultModel ? t('agent.model.inheritNamed', { model: option.defaultModel }) : t('agent.model.inherit');
+  return <div className="codex-model">
+    <label>
+      {t('agent.model.label')}
+      <input type="text" list="codex-models" value={model} disabled={busy} maxLength={128} autoComplete="off" spellCheck={false}
+        placeholder={fallback} onChange={e => onModel(e.target.value)} />
+    </label>
+    <datalist id="codex-models"><option value="gpt-6.3-astra">Astra 6.3</option></datalist>
+    <div className="codex-model-actions">
+      <button type="button" className="btn-quiet" disabled={busy || !model} onClick={() => onModel('')}>{fallback}</button>
+      {onSaveModel && <button type="button" className="btn-secondary" disabled={busy || model === (option.model ?? '')} onClick={onSaveModel}>{t('agent.model.save')}</button>}
+    </div>
+    <p>{t('agent.model.hint')}</p>
+  </div>;
+}
+
+type Common = ModelProps & { options: AgentOption[]; choice: string | null; onChoose: (agent: string) => void; busy: boolean; title: string; checking: boolean };
 
 /** While a choice is checked with the agent before it is saved: a CLI can take a few seconds to answer. */
 const Checking = () => <p className="agent-picker-checking" aria-live="polite">{t('agent.checking')}</p>;
@@ -63,7 +82,7 @@ function Radio({ checked, disabled }: { checked: boolean; disabled?: boolean }) 
 const MCP_CLIENTS = ['Claude Code', 'Cursor', 'Codex', 'Antigravity'] as const;
 
 /** First launch: clean Direction A hairline rows, ink check radio, inline empty-key recovery, and MCP discoverability strip. */
-export function SetupAgentPicker({ options, choice, onChoose, busy, title, checking, keychain, apiKey, onApiKey, keyInputRef, keyInvalid, looking, onLookAgain, allowNone = true }: Common & {
+export function SetupAgentPicker({ model, onModel, options, choice, onChoose, busy, title, checking, keychain, apiKey, onApiKey, keyInputRef, keyInvalid, looking, onLookAgain, allowNone = true }: Common & {
   keychain: boolean; apiKey: string; onApiKey: (value: string) => void; keyInputRef?: RefObject<HTMLInputElement | null>; keyInvalid?: boolean; looking: boolean; onLookAgain: () => void; allowNone?: boolean;
 }) {
   const cardCount = options.length + (allowNone ? 1 : 0);
@@ -96,6 +115,7 @@ export function SetupAgentPicker({ options, choice, onChoose, busy, title, check
               <code className="setup-path-code">{o.bin}</code>
             </details>
           </div>}
+          {o.agent === 'codex' && on && <CodexModel option={o} model={model} onModel={onModel} busy={busy} />}
           {o.kind === 'apiKey' && !o.keyConfigured && <div className={`disclose setup-key-disclose${on ? ' is-open' : ''}`} inert={!on || undefined}>
             <div>
               <div className="setup-key-box">
@@ -140,8 +160,7 @@ export function SetupAgentPicker({ options, choice, onChoose, busy, title, check
   </>;
 }
 
-/** Settings: 3 quiet Direction A radio rows (CLI, API key, No agent), keeping the API key safety note. */
-export function SettingsAgentPicker({ options, choice, onChoose, busy, title, checking, apiKey, onApiKey, onSaveKey }: Common & {
+export function SettingsAgentPicker({ model, onModel, onSaveModel, options, choice, onChoose, busy, title, checking, apiKey, onApiKey, onSaveKey }: Common & {
   apiKey: string; onApiKey: (value: string) => void; onSaveKey: () => void;
 }) {
   const chosen = options.find(o => o.agent === choice);
@@ -155,8 +174,13 @@ export function SettingsAgentPicker({ options, choice, onChoose, busy, title, ch
           <label className={`settings-card${on ? ' on' : ''}${off ? ' off' : ''}`} data-agent={o.agent}>
             <input type="radio" name="agent" value={o.agent} checked={on} disabled={busy || off} onChange={() => onChoose(o.agent)} />
             <span className={`settings-radio${on ? ' on' : ''}${off ? ' off' : ''}`} aria-hidden="true">{on && <CheckGlyph />}</span>
-            <span className="settings-card-text"><span className="settings-card-name">{optionName(o)}</span><span className="settings-card-note">{note}</span></span>
+            <span className="settings-card-text"><span className="settings-card-name">{optionName(o)}</span><span className="settings-card-note">
+              <span className={o.kind === 'cli' ? 'agent-status' : undefined}>{note}</span>
+              {o.bin && <code>{o.bin}</code>}
+              {on && o.agent === 'codex' && (o.model || o.defaultModel) && <strong>{o.model || o.defaultModel}</strong>}
+            </span></span>
           </label>
+          {o.agent === 'codex' && on && <CodexModel option={o} model={model} onModel={onModel} onSaveModel={onSaveModel} busy={busy} />}
           {o.kind === 'apiKey' && on && <form className="settings-key" onSubmit={e => { e.preventDefault(); if (apiKey && !busy) onSaveKey(); }}>
             <label htmlFor="settings-key-input">{t('settings.key.label')}</label>
             <div className="settings-key-line">

@@ -73,6 +73,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
   // The count the writer saw on the range step; the preview itself is dropped once that step is left.
   const [chosenCount, setChosenCount] = useState(0);
   const [agent, setAgent] = useState<string | null>(null);
+  const [model, setModel] = useState<string>();
   const [apiKey, setApiKey] = useState('');
   const [keyInvalid, setKeyInvalid] = useState(false);
   const [otherWaysOpen, setOtherWaysOpen] = useState(false);
@@ -95,6 +96,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
       if (!r.ok) throw new Error(String(r.status));
       const f: Facts = await r.json();
       // The agent chosen before is chosen again, as long as it is still on this machine; a lone CLI found is chosen for the writer.
+      setModel(draft => draft ?? f.agents.find(o => o.agent === 'codex')?.model ?? '');
       setFacts(f); setAgent(a => initialAgent(f.agents, f.agent, a));
     } catch { setError(t('setup.loadFailed')); }
     finally { lookingRef.current = false; setLooking(false); }
@@ -213,7 +215,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
     try {
       await post('/api/setup', {
         ...(sample ? { sample: true } : { folder: info!.root, ...(scope ? { scope } : {}) }),
-        agent, apiKey: agent !== NO_AGENT && activeChoice?.kind === 'apiKey' ? apiKey.trim() || undefined : undefined, lang: getLang(),
+        agent, ...(agent === 'codex' ? { model } : {}), apiKey: agent !== NO_AGENT && activeChoice?.kind === 'apiKey' ? apiKey.trim() || undefined : undefined, lang: getLang(),
       });
       onDone();
     } catch (e) { setError((e as Error).message); hold(false); }
@@ -385,7 +387,7 @@ export default function Setup({ onDone, rescope, relocate = false, onCancel }: {
       </>}
       {step === 'agent' && <>
         <h1>{t('setup.agent.title')}</h1>
-        <SetupAgentPicker options={facts.agents} choice={agent} onChoose={next => { setAgent(next); setKeyInvalid(false); setError(''); }} busy={busy} checking={busy && agent !== NO_AGENT} title={t('setup.agent.title')} keychain={facts.keychain}
+        <SetupAgentPicker model={model ?? ''} onModel={setModel} options={facts.agents} choice={agent} onChoose={next => { setAgent(next); setKeyInvalid(false); setError(''); }} busy={busy} checking={busy && agent !== NO_AGENT} title={t('setup.agent.title')} keychain={facts.keychain}
           apiKey={apiKey} onApiKey={v => { setApiKey(v); if (keyInvalid) setKeyInvalid(false); }} keyInputRef={keyInputRef} keyInvalid={keyInvalid} looking={looking} onLookAgain={() => { if (lookingRef.current) return; setError(''); void loadFacts(); }} />
       </>}
       </div>

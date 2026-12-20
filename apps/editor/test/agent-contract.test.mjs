@@ -10,7 +10,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'nod
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDecision } from '@wle/core';
 import { createEditorServer } from '../server.mjs';
 import { reviewSections } from '../review.mjs';
@@ -27,7 +27,7 @@ const FAKE_KEY = 'test-only-fake-key';
 const QUOTE = '夕方、買い物の帰りに川沿いの道へ回りました。';
 const IMAGE = { src: 'images/a.png', alt: '図', title: null };
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
-const ENV_KEYS = ['BRAGI_AGENT', 'BRAGI_HERMES_API_URL', 'BRAGI_HERMES_API_KEY', 'BRAGI_CLAUDE_BIN', 'BRAGI_AGENT_MODEL', 'BRAGI_ANTHROPIC_API_KEY', 'BRAGI_ANTHROPIC_BASE_URL', 'BRAGI_DISTILL', 'BRAGI_DISTILL_MODEL'];
+const ENV_KEYS = ['BRAGI_CODEX_BIN', 'CODEX_HOME', 'BRAGI_AGENT', 'BRAGI_HERMES_API_URL', 'BRAGI_HERMES_API_KEY', 'BRAGI_CLAUDE_BIN', 'BRAGI_AGENT_MODEL', 'BRAGI_ANTHROPIC_API_KEY', 'BRAGI_ANTHROPIC_BASE_URL', 'BRAGI_DISTILL', 'BRAGI_DISTILL_MODEL'];
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 const body = async req => { const chunks = []; for await (const chunk of req) chunks.push(chunk); return Buffer.concat(chunks).toString(); };
 const textOf = content => (typeof content === 'string' ? content : content.filter(part => part.type === 'text').map(part => part.text).join(''));
@@ -70,8 +70,8 @@ async function fakeAnthropic(calls) {
   return { env: { BRAGI_AGENT: 'anthropic', BRAGI_ANTHROPIC_API_KEY: FAKE_KEY, BRAGI_ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, BRAGI_AGENT_MODEL: 'fake-model' }, close: () => new Promise(r => server.close(r)) };
 }
 
-// A stand-in for `claude -p`: plain text on stdin answers {"result": ...}; stream-json input (pictures) answers result events.
-async function fakeClaudeCli(calls, tmp) {
+// Both CLIs receive prompts on stdin. Codex emits JSONL events and Claude also accepts images.
+async function fakeCli(calls, tmp, codex = false) {
   const log = path.join(tmp, 'claude-calls.jsonl');
   const script = path.join(tmp, 'fake-claude.mjs');
   await writeFile(script, `import { appendFileSync } from 'node:fs';
@@ -81,26 +81,33 @@ const stream = args[args.indexOf('--input-format') + 1] === 'stream-json';
 let input = '';
 process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {
-  if (!stream) { appendFileSync(${json(log)}, JSON.stringify({ text: input, images: [] }) + '\\n'); process.stdout.write(JSON.stringify({ result: fakeModel(input) })); return; }
+  if (!stream) { appendFileSync(${json(log)}, JSON.stringify({ text: input, images: [] }) + '\\n'); process.stdout.write(JSON.stringify(${codex} ? { type: 'item.completed', item: { type: 'agent_message', text: fakeModel(input) } } : { result: fakeModel(input) })); return; }
   const content = JSON.parse(input.trim()).message.content;
   const text = content.filter(part => part.type === 'text').map(part => part.text).join('');
   appendFileSync(${json(log)}, JSON.stringify({ text, images: content.filter(part => part.type === 'image') }) + '\\n');
   process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init' }) + '\\n' + JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: fakeModel(text) }) + '\\n');
 });
 `);
+  if (codex && process.platform === 'win32') {
+    const dir = path.join(tmp, 'global/5/node_modules/@openai/codex/bin');
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'codex.js'), 'import(' + json(pathToFileURL(script).href) + ')');
+  }
   const bin = path.join(tmp, process.platform === 'win32' ? 'fake-claude.cmd' : 'fake-claude');
-  await writeFile(bin, process.platform === 'win32' ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  const shim = codex ? '@node "%~dp0\\global\\5\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n' : `@"${process.execPath}" "${script}" %*\r\n`;
+  await writeFile(bin, process.platform === 'win32' ? shim : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
   await chmod(bin, 0o755);
   return {
-    env: { BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: bin },
+    env: codex ? { BRAGI_AGENT: 'codex', BRAGI_CODEX_BIN: bin, CODEX_HOME: tmp } : { BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: bin },
     async sync() { calls.splice(0, calls.length, ...(await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))); },
     close: async () => {},
   };
 }
 
 const ADAPTERS = [
+  { adapter: 'codex-cli', name: 'codex', make: (calls, tmp) => fakeCli(calls, tmp, true), stream: false, replaysConversation: true, vision: false },
   { adapter: 'hermes-runs', name: 'hermes', make: fakeRunsServer, stream: true, replaysConversation: false, vision: false },
-  { adapter: 'claude-cli', name: 'claude', make: fakeClaudeCli, stream: false, replaysConversation: true, vision: true },
+  { adapter: 'claude-cli', name: 'claude', make: fakeCli, stream: false, replaysConversation: true, vision: true },
   { adapter: 'anthropic-messages', name: 'anthropic', make: fakeAnthropic, stream: false, replaysConversation: true, vision: true },
 ];
 
@@ -234,9 +241,9 @@ test('the registry: the runs server stays the default when its URL and key are s
   // The same configuration keeps the same runs: a poll after a start must reach the run it started.
   assert.equal(resolveAgent({ BRAGI_AGENT: 'claude' }), resolveAgent({ BRAGI_AGENT: 'claude' }));
   // Every provider is data: its adapter is known, and each one the registry lists can be resolved.
-  assert.deepEqual(registry.list().map(d => [d.id, d.adapter, d.name]), [['claude-cli', 'claude-cli', 'claude'], ['anthropic', 'anthropic-messages', 'anthropic'], ['hermes-runs', 'hermes-runs', 'hermes']]);
+  assert.deepEqual(registry.list().map(d => [d.id, d.adapter, d.name]), [['claude-cli', 'claude-cli', 'claude'], ['codex-cli', 'codex-cli', 'codex'], ['anthropic', 'anthropic-messages', 'anthropic'], ['hermes-runs', 'hermes-runs', 'hermes']]);
   assert.equal(registry.resolve({ agent: 'claude' }, {}).provider, 'claude-cli', 'a settings file chooses as the environment does');
-  assert.equal(registry.resolve({ provider: { id: 'codex-cli' } }, {}), null, 'a file\'s choice this version cannot run counts as none');
+  assert.equal(registry.resolve({ provider: { id: 'agy-cli' } }, {}), null, 'a file\'s choice this version cannot run counts as none');
 });
 
 test('one-shot runs: idempotent start, failure and restart are reported, old runs are pruned', async () => {

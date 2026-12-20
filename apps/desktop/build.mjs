@@ -21,4 +21,10 @@ for (const [entry, name] of [[path.join(editor, 'server.mjs'), 'server.mjs'], [p
     outfile: path.join(out, name),
   });
 }
+// Main needs the same executable search path before it forks the embedded server.
+await build({
+  entryPoints: [path.resolve(import.meta.dirname, '../../packages/core/src/cli-path.ts')],
+  bundle: true, platform: 'node', format: 'cjs', target: 'node22',
+  outfile: path.join(out, 'cli-path.cjs'),
+});
 await cp(path.join(editor, 'dist'), path.join(out, 'dist'), { recursive: true });

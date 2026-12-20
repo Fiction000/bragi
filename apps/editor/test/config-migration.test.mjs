@@ -46,6 +46,8 @@ async function boot(t, settings, extraEnv = {}, notesCount = 1) {
 }
 
 for (const [label, settings, chosen] of [
+  ['codex', { agent: 'codex' }, ['codex', 'codex']],
+  ['codex with model', { provider: { id: 'codex-cli', model: 'gpt-6.3-astra' } }, ['codex', 'codex']],
   ['no agent', {}, [null, null]],
   ['claude with its program', { agent: 'claude', claudeBin: '/somewhere/claude' }, ['claude', 'claude']],
   ['claude without its program', { agent: 'claude' }, ['claude', 'claude']],
@@ -70,7 +72,7 @@ test('an unknown top-level key is warned about on stdout and nothing is moved as
   assert.equal(app.errors(), '');
 });
 
-for (const id of ['future-agent-v9', 'codex-cli']) {
+for (const id of ['future-agent-v9', 'agy-cli']) {
   test(`a provider this version cannot run (${id}) opens with nothing chosen`, async t => {
     const app = await boot(t, { agent: 'claude', provider: { id, model: null, baseUrl: null } });
     assert.deepEqual(await app.chosen(), [null, null]);

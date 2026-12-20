@@ -421,3 +421,13 @@ test('bragi doctor checks configured CLI agent binary (BRAGI_AGENT=claude / code
     assert.equal(claudePass.status, 'pass');
   });
 });
+
+test('doctor trims whitespace around BRAGI_CODEX_BIN', async () => {
+  await withWorkspace(async ({ home, configFile, env }) => {
+    const report = await runDoctor({
+      configPath: configFile, home, noMcpPing: true, noHttp: true, systemDirs: [], checkSystemApps: false,
+      env: { ...env, PATH: '', BRAGI_AGENT: 'codex', BRAGI_CODEX_BIN: '  ' + process.execPath + '  ' },
+    });
+    assert.equal(report.checks.find(c => c.id === 'agent')?.status, 'pass');
+  });
+});

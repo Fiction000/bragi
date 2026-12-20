@@ -10,6 +10,7 @@ import { detectGit, excludeBragi } from './git.mjs';
 import { defaultSecrets, KEY_SHAPE } from './secrets.mjs';
 import { DESCRIPTORS, descriptorFor } from './providers/descriptors.mjs';
 import { asProviderError, failureFields } from './providers/errors.mjs';
+import { codexDefaultModel, validCodexModel } from './providers/adapters/codex-cli.mjs';
 import { findCli, registry } from './providers/registry.mjs';
 import { listMarkdown, STATE_DIR, titleFor } from './plain.mjs';
 import { publicWorkspace, recentWorkspaces, rememberWorkspace } from './workspaces.mjs';
@@ -34,19 +35,23 @@ const hasAnthropicKey = (env, secrets) => hasKey(descriptorFor('anthropic'), env
  * The cards both screens draw, in the registry's order. Facts only: whether a CLI was found (and, for the setup screen
  * that shows it, where), whether a key is there and what keys look like. Never a key.
  */
-export async function agentOptions({ env = process.env, secrets = defaultSecrets(), lookup = {}, paths = false } = {}) {
+export async function agentOptions({ env = process.env, secrets = defaultSecrets(), lookup = {} } = {}) {
   const found = await registry.detect({ env, ...lookup, keychain: () => null });
   return Promise.all(PICKABLE.map(async d => {
     const base = { id: d.id, agent: d.name, kind: d.detect ? 'cli' : 'apiKey', label: d.label };
     if (d.key) return { ...base, detected: true, keyConfigured: await hasKey(d, env, secrets), keyPrefixes: [...d.key.prefixes] };
     const at = found.find(f => f.id === d.id)?.path;
-    return { ...base, detected: Boolean(at), ...(paths && at ? { bin: at } : {}), ...(d.installUrl ? { installUrl: d.installUrl } : {}) };
+    const home = lookup.home ?? env.HOME ?? os.homedir();
+    const bin = at?.startsWith(home + path.sep) ? '~' + at.slice(home.length) : at;
+    const defaultModel = d.name === 'codex' && at ? await codexDefaultModel(env, home) : null;
+    const model = d.name === 'codex' && env.BRAGI_AGENT === 'codex' && validCodexModel(env.BRAGI_AGENT_MODEL) ? env.BRAGI_AGENT_MODEL : null;
+    return { ...base, detected: Boolean(at), ...(bin ? { bin } : {}), ...(defaultModel ? { defaultModel } : {}), ...(model ? { model } : {}), ...(d.installUrl ? { installUrl: d.installUrl } : {}) };
   }));
 }
 
 /** `keychain`: a key entered here is kept across restarts (the Keychain, or safeStorage on Windows and Linux). */
 export async function setupFacts({ env = process.env, secrets = defaultSecrets(), lookup = {} } = {}) {
-  return { home: os.homedir(), keychain: await secrets.canPersist(), agents: await agentOptions({ env, secrets, lookup, paths: true }) };
+  return { home: os.homedir(), keychain: await secrets.canPersist(), agents: await agentOptions({ env, secrets, lookup }) };
 }
 
 const GONE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP']);
@@ -82,12 +87,16 @@ const checkKey = key => { if (typeof key !== 'string' || !KEY_SHAPE.test(key)) t
  * and (with `probe`) a connection check of exactly that, before anything is written. A key already kept is not checked
  * again: nothing new was entered. A failed check is refused with its kind (§4.5); the answer never carries the key.
  */
-async function checkAgent({ agent, apiKey, env, lookup, secrets, probe }) {
+async function checkAgent({ agent, model = '', apiKey, env, lookup, secrets, probe }) {
   const descriptor = pickable(agent);
   if (!descriptor) throw fail('Choose an agent', 400, 'agent');
+  if (agent === 'codex' && model !== '' && !validCodexModel(model)) {
+    throw Object.assign(fail('Invalid Codex model', 400, 'probe'), { failure: { errorCode: 'invalid_model', provider: descriptor.id } });
+  }
   let bin = null, key = null;
   if (descriptor.detect) {
     bin = await findCli(descriptor, { env, ...lookup });
+    if (!bin && agent === 'codex') throw Object.assign(fail('Codex was not found', 400, 'probe'), { failure: { errorCode: 'not_installed', provider: descriptor.id } });
     if (!bin) throw fail('Claude Code was not found. Install it, or choose an API key.', 400, 'noClaude');
   } else if (apiKey !== undefined && apiKey !== null && apiKey !== '') {
     key = String(apiKey);
@@ -100,7 +109,10 @@ async function checkAgent({ agent, apiKey, env, lookup, secrets, probe }) {
       throw Object.assign(fail('The agent did not answer the connection check', 400, 'probe'), { failure: { errorCode, ...(provider ? { provider } : {}), ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) } });
     }
   }
-  return { descriptor, bin, key };
+  const choice = agent === 'codex'
+    ? { agent, provider: { id: descriptor.id, bin, ...(model ? { model } : {}) } }
+    : { agent, ...(bin ? { claudeBin: bin } : {}) };
+  return { descriptor, choice, key };
 }
 
 // Two cohesive articles. The first teaches review, finishing and adopting a judgment; the second is an unfinished draft
@@ -213,27 +225,24 @@ async function preparePlace(checked, { sample: wantSample, lang, env, home, seed
 const placeSettings = ({ root, scope, git }) => ({ layout: 'plain', vault: root, ...LAYOUT, ...(scope ? { scope } : {}), ...(git ? { git } : {}) });
 
 /** Validates the choice, prepares the folder and writes the settings file. Returns what the server needs to switch to it. */
-export async function applySetup({ configFile, folder, agent, apiKey, lang = 'ja', scope: rawScope = null, sample: wantSample = false, env = process.env, lookup = {}, home = os.homedir(), secrets = defaultSecrets(), probe = null }) {
+export async function applySetup({ configFile, folder, agent, model = '', apiKey, lang = 'ja', scope: rawScope = null, sample: wantSample = false, env = process.env, lookup = {}, home = os.homedir(), secrets = defaultSecrets(), probe = null }) {
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
   const checked = await checkPlace({ folder, scope: rawScope, sample: wantSample, env, home });
   const noAgent = agent === null || agent === NO_AGENT;
-  const { descriptor, bin: claudeBin, key } = noAgent
-    ? { descriptor: null, bin: null, key: null }
-    : await checkAgent({ agent, apiKey, env, lookup, secrets, probe });
+  const { descriptor, choice, key } = noAgent
+    ? { descriptor: null, choice: {}, key: null }
+    : await checkAgent({ agent, model, apiKey, env, lookup, secrets, probe });
   // Kept by the store, and held in this process's memory so it is used at once, even over an older one in the environment.
   if (key) await secrets.set(descriptor.key.keychainAccount, key);
   const placed = await preparePlace(checked, { sample: wantSample, lang, env, home });
   const previous = await savedSettings(configFile);
   const kept = Object.fromEntries(Object.entries(previous).filter(([key]) => !CHOSEN.includes(key)));
-  const settings = { ...kept, ...placeSettings(placed), ...(!noAgent ? { agent } : {}), ...(claudeBin ? { claudeBin } : {}), ...(lang === 'en' || lang === 'ja' ? { lang } : {}) };
+  const settings = { ...kept, ...placeSettings(placed), ...choice, ...(lang === 'en' || lang === 'ja' ? { lang } : {}) };
   settings.recentWorkspaces = rememberWorkspace(previous, settings);
   await fs.mkdir(path.dirname(configFile), { recursive: true });
   await atomicWrite(configFile, JSON.stringify(settings, null, 2) + '\n');
   applyAgentSettings(settings, env, { override: true });
-  if (noAgent) {
-    delete env.BRAGI_AGENT;
-    delete env.BRAGI_CLAUDE_BIN;
-  }
+  if (noAgent) delete env.BRAGI_AGENT;
   return { root: placed.root, sample: placed.sample, samples: placed.samples, settings, scope: placed.scope, git: placed.git };
 }
 
@@ -380,25 +389,24 @@ export async function applyHygiene({ configFile, hygiene }) {
  * written, so a refusal changes nothing. The key goes to the store (`secrets`), which also holds it in this process's
  * memory: never to the settings file or the environment, and no message made here carries it.
  */
-export async function applyAgent({ configFile, agent, apiKey, env = process.env, lookup = {}, secrets = defaultSecrets(), probe = null }) {
+export async function applyAgent({ configFile, agent, model = '', apiKey, env = process.env, lookup = {}, secrets = defaultSecrets(), probe = null }) {
   if (!configFile) throw fail('No settings file is configured (BRAGI_CONFIG)', 500);
   if (agent === NO_AGENT) {
     const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
     const { claudeBin: _old, provider: _provider, agent: _agent, ...rest } = saved;
     await atomicWrite(configFile, JSON.stringify(rest, null, 2) + '\n');
+    applyAgentSettings({}, env, { override: true });
     delete env.BRAGI_AGENT;
-    delete env.BRAGI_CLAUDE_BIN;
     return agentStatus({ env, secrets, lookup });
   }
-  const { descriptor, bin: claudeBin, key } = await checkAgent({ agent, apiKey, env, lookup, secrets, probe });
+  const { descriptor, choice, key } = await checkAgent({ agent, model, apiKey, env, lookup, secrets, probe });
   const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
   // Used at once, even over an older key in the environment.
   if (key) await secrets.set(descriptor.key.keychainAccount, key);
   // A saved `provider` would win over `agent` on the next start, so the choice made here removes it.
   const { claudeBin: _old, provider: _provider, ...rest } = saved;
-  await atomicWrite(configFile, JSON.stringify({ ...rest, agent, ...(claudeBin ? { claudeBin } : {}) }, null, 2) + '\n');
-  applyAgentSettings({ agent, ...(claudeBin ? { claudeBin } : {}) }, env, { override: true });
-  if (!claudeBin) delete env.BRAGI_CLAUDE_BIN;
+  await atomicWrite(configFile, JSON.stringify({ ...rest, ...choice }, null, 2) + '\n');
+  applyAgentSettings(choice, env, { override: true });
   return agentStatus({ env, secrets, lookup });
 }
 
@@ -409,10 +417,15 @@ const modelFromFile = new WeakMap();
 export function applyAgentSettings(settings, env = process.env, { override = false } = {}) {
   normalizeAgentEnv(env);
   const saved = resolveProviderSettings(settings, {});
+  // An explicit model belongs to the provider it was selected for, including an environment override.
+  if (override && env.BRAGI_AGENT && env.BRAGI_AGENT !== saved.agent) delete env.BRAGI_AGENT_MODEL;
   if (saved.agent && (override || !env.BRAGI_AGENT)) env.BRAGI_AGENT = saved.agent;
   // The program is kept even when another agent runs: BRAGI_DISTILL=claude uses it.
   const claudeBin = saved.id === 'claude-cli' ? saved.bin : settings.claudeBin;
   if (claudeBin && (override || !env.BRAGI_CLAUDE_BIN)) env.BRAGI_CLAUDE_BIN = claudeBin;
+  if (override && !claudeBin) delete env.BRAGI_CLAUDE_BIN;
+  if (saved.id === 'codex-cli' && saved.bin && (override || !env.BRAGI_CODEX_BIN)) env.BRAGI_CODEX_BIN = saved.bin;
+  else if (override) delete env.BRAGI_CODEX_BIN;
   if (override && modelFromFile.has(env)) {
     if (env.BRAGI_AGENT_MODEL === modelFromFile.get(env)) delete env.BRAGI_AGENT_MODEL;
     modelFromFile.delete(env);

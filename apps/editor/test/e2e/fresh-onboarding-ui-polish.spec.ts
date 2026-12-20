@@ -414,12 +414,12 @@ test.describe('P1-5 & P1-6: Finish screen (No-Agent card and CLI/CMS accurate co
         // P1-6: CLI/CMS mode (writeBack == null) must NOT claim original file was overwritten; show accurate finalized-copy text.
         await expect(page.getByText(d['completion.meta.written'])).toHaveCount(0);
         await expect(page.getByTestId('completion-save-status')).toHaveText(d['completion.meta.saved']);
-        // Distill error must point CLI users to BRAGI_AGENT / BRAGI_CLAUDE_BIN, never to Settings.
+        // The CLI recovery message names the missing program and the provider setting.
         const alert = page.locator('.judgments-failed');
         await expect(alert).toBeVisible();
         await expect(alert).toContainText('BRAGI_AGENT');
-        await expect(alert).toContainText('BRAGI_CLAUDE_BIN');
-        await expect(alert).not.toContainText(lang === 'ja' ? '設定で別の連携先' : 'in Settings');
+        await expect(alert).toContainText(d['agent.error.not_installed.cli'].replace('{name}', 'Claude Code'));
+        await expect(alert).not.toContainText(lang === 'ja' ? '「内蔵 AI エージェント」' : 'in Settings');
         await maybeShot(page, `finish-cli-cms-${lang}.png`);
       } finally {
         await new Promise(resolve => server.close(resolve));

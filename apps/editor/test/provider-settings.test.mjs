@@ -26,6 +26,7 @@ test('the old agent keys of a settings file become a provider', () => {
 });
 
 test('a known provider in the file wins over the old keys', () => {
+  resolved({ agent: 'claude', provider: { id: 'codex-cli', bin: '/bin/codex' } }, {}, { id: 'codex-cli', agent: 'codex', bin: '/bin/codex', source: 'file' });
   resolved({ agent: 'claude', claudeBin: '/old', provider: { id: 'anthropic', model: 'm', baseUrl: 'https://elsewhere.test' } }, {}, { ...anthropic, model: 'm', source: 'file' });
   resolved({ agent: 'anthropic', claudeBin: '/old', provider: { id: 'claude-cli', bin: '/new' } }, {}, { ...claude, bin: '/new', source: 'file' });
   resolved({ claudeBin: '/old', provider: { id: 'claude-cli' } }, {}, { ...claude, bin: '/old', source: 'file' });
@@ -39,7 +40,6 @@ test('an id this version has never heard of is no choice at all, and the old key
 });
 
 test('a provider that is known but not built yet is named and cannot run', () => {
-  resolved({ agent: 'claude', provider: { id: 'codex-cli', bin: '/bin/codex' } }, {}, { id: 'codex-cli', bin: '/bin/codex', source: 'file' });
   resolved({ provider: { id: 'openai-compatible', model: 'm', baseUrl: 'https://gw.test/v1' } }, {}, { id: 'openai-compatible', model: 'm', baseUrl: 'https://gw.test/v1', source: 'file' });
   // Only the generic endpoint takes its address from the file.
   for (const id of ['agy-cli', 'hermes-cli', 'openai', 'gemini', 'xai']) resolved({ provider: { id, baseUrl: 'https://elsewhere.test' } }, {}, { id, source: 'file' });
@@ -49,7 +49,7 @@ test('BRAGI_AGENT takes old names and new ids, and beats the file', () => {
   const saved = { agent: 'anthropic' };
   for (const [name, expected] of [
     ['claude', claude], ['claude-cli', claude], [' Claude ', claude], ['anthropic', anthropic], ['hermes', hermes], ['hermes-runs', hermes],
-    ['codex', { id: 'codex-cli' }], ['codex-cli', { id: 'codex-cli' }], ['agy', { id: 'agy-cli' }], ['agy-cli', { id: 'agy-cli' }],
+    ['codex', { id: 'codex-cli', agent: 'codex' }], ['codex-cli', { id: 'codex-cli', agent: 'codex' }], ['agy', { id: 'agy-cli' }], ['agy-cli', { id: 'agy-cli' }],
     ['openai', { id: 'openai' }], ['gemini', { id: 'gemini' }], ['xai', { id: 'xai' }], ['openai-compatible', { id: 'openai-compatible' }],
     ['gpt', { unknownId: 'gpt' }], ['constructor', { unknownId: 'constructor' }],
   ]) resolved(saved, { BRAGI_AGENT: name }, { ...expected, source: 'env' });
@@ -89,7 +89,7 @@ test('startup puts the saved choice in the variables the agents read, and the en
 });
 
 test('startup with a provider this version cannot run chooses nothing', () => {
-  for (const id of ['future-agent-v9', 'codex-cli']) {
+  for (const id of ['future-agent-v9', 'agy-cli']) {
     const env = started({ agent: 'anthropic', provider: { id, model: 'm' } });
     assert.deepEqual(env, {});
     assert.equal(resolveAgent(env), null);
@@ -109,7 +109,7 @@ test('a new id in BRAGI_AGENT runs the same agent as the old name; one not built
     normalizeAgentEnv(env);
     assert.equal(env.BRAGI_AGENT, value);
   }
-  assert.throws(() => resolveAgent(started({ agent: 'claude' }, { BRAGI_AGENT: 'codex' })), { status: 503 });
+  assert.equal(resolveAgent(started({ agent: 'claude' }, { BRAGI_AGENT: 'codex' })).provider, 'codex-cli');
 });
 
 test('the distiller keeps its order: BRAGI_DISTILL, then the chosen agent, which may be the runs server', () => {

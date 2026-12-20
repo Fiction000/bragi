@@ -374,8 +374,10 @@ test.describe('Item 274 — Onboarding Step 1–3', () => {
       await expect(noneRadio).toBeChecked();
 
       // Hit target check on Look again (>= 32px desktop)
-      const lookBtn = page.getByRole('button', { name: en['setup.claude.retry'] });
-      expect((await lookBtn.boundingBox())!.height).toBeGreaterThanOrEqual(32);
+      for (const agent of ['claude', 'codex']) {
+        const lookBtn = page.locator(`[data-agent="${agent}"]`).getByRole('button', { name: en['setup.claude.retry'] });
+        expect((await lookBtn.boundingBox())!.height).toBeGreaterThanOrEqual(32);
+      }
 
       await assertNoSlopAndNoOverflow(page, 'onboarding step3 1440');
       await page.setViewportSize({ width: 375, height: 812 });

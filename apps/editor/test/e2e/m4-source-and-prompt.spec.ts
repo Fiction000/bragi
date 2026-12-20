@@ -940,6 +940,7 @@ test.describe('M4 Settings MCP agent instructions copy', () => {
 
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       const copyBtn = page.getByTestId('copy-agent-prompt');
       await expect(copyBtn).toBeVisible();
       await expect(copyBtn).toHaveText(d['settings.mcp.promptCopy']);
@@ -988,6 +989,7 @@ test.describe('M4 Settings MCP agent instructions copy', () => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize(viewport);
       await page.goto(`${origin}/?lang=ja#/settings`);
+      await page.getByRole('tab', { name: ja['settings.tab.agent'] }).click();
       await expect(page.getByTestId('copy-agent-prompt')).toBeVisible();
       await expectNoHorizontalOverflow(page, viewport.width, 'main.settings');
       await page.locator('[data-section="mcp"]').scrollIntoViewIfNeeded();

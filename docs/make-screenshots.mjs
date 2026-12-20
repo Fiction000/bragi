@@ -1,66 +1,119 @@
-// Regenerates docs/images/*.png from a small made-up vault. Run from the repository root after `npm run build`:
-//   node docs/make-screenshots.mjs
-// Nothing here reads your own folders: the vault is built in a temp directory and thrown away.
+// From the repo root: npm run build && node docs/make-screenshots.mjs
+// Requires Playwright Chromium. All drafts and agent suggestions are fictional.
 import { chromium } from '@playwright/test';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createEditorServer } from '../apps/editor/server.mjs';
-import { proposeDecision } from '../packages/core/src/index.ts';
+import { createDecision, proposeDecision } from '@wle/core';
 
-process.env.BRAGI_AUTHOR = 'Sam';
-const out = path.join(path.dirname(fileURLToPath(import.meta.url)), 'images');
+const out = path.join(import.meta.dirname, 'images');
 const base = await mkdtemp(path.join(os.tmpdir(), 'bragi-docs-'));
-const drafts = path.join(base, 'drafts'), ledger = path.join(base, 'decisions'), proposals = path.join(base, 'proposed');
-const put = async (file, text) => { await mkdir(path.dirname(file), { recursive: true }); await writeFile(file, text); };
-const run = (slug, id, title, medium, body) => Promise.all([
-  put(path.join(drafts, slug, 'editor-run/editor-targets.json'), JSON.stringify({ targets: [{ id, title, medium, version: 'draft 2', source: '05_final/post.md' }] })),
-  put(path.join(drafts, slug, 'editor-run/05_final/post.md'), body),
-]);
+const plainRoot = path.join(base, 'Field notes');
+const state = path.join(plainRoot, '.bragi');
+const ledgerDir = path.join(state, 'ledger');
+const proposalsDir = path.join(state, 'proposals');
+const title = 'The last ferry';
+const selected = 'The departure of the ferry was announced by three short blasts.';
+const story = [
+  'At six, the ticket clerk put a saucer over his tea and walked down to the landing. I followed him with my bicycle.',
+  selected,
+  'Nobody moved. Across the water, a girl in a yellow coat came running down the hill, one hand on her hat.',
+  '“Every Thursday,” the clerk said.',
+  'He leaned my bicycle against the rail and went back for his tea.',
+];
 
-// Articles, one folder each. The stage of each is derived from the files, as in real use.
-await put(path.join(drafts, 'my-post-20261101/copy-review-report-1.md'),
-  'status: needs_input\nmedium: explainer\n\n## Questions\n\n### Q01 Should the opening admit the first draft was wrong?\n### Q02 Is "surprised" in the source table, or ours?\n');
-await put(path.join(drafts, 'my-post-20261101/status.override.json'), JSON.stringify({ due: '2026-11-28' }));
-await run('tide-tables-20261104', 'main', 'Reading a tide table', 'explainer', 'Low water is at 〔Sam\'s own experience〕 on the north jetty.\n');
-await run('slow-bread-20261106', 'main', 'Why slow bread is not slower', 'essay', 'A finished draft.\n');
-await put(path.join(drafts, 'slow-bread-20261106/status.override.json'), JSON.stringify({ stage: 'gate-ci', waiting_on: 'ci' }));
-await put(path.join(drafts, 'notes-on-maps-20261109/brief.md'), '# Brief\n\nA short piece on old survey maps.\n');
-await put(path.join(drafts, 'harbour-walk-20261024/status.override.json'), JSON.stringify({ stage: 'published' }));
-await put(path.join(drafts, 'harbour-walk-20261024/brief.md'), '# Brief\n');
+async function seed() {
+  await mkdir(plainRoot);
+  for (const [name, body] of [
+    [title, story.join('\n\n')],
+    ['A tide table in the kitchen', 'My father kept the tide table next to the stove.'],
+    ['Bread for the night shift', 'The first loaves came out at midnight.'],
+    ['Notes on a folded map', 'Each crease marks a place we stopped.'],
+    ['The bell at low water', 'At low water we could walk to the island.'],
+  ]) await writeFile(path.join(plainRoot, name + '.md'), '# ' + name + '\n\n' + body + '\n');
 
-// Decisions, one file each.
-const decision = (id, fm, text) => put(path.join(ledger, `${id}.md`), `---\nid: ${id}\n${fm}\ndecided_by: Sam\ncheck:\n  type: none\n---\n\n${text}\n`);
-await decision('D-2026-11-16-no-unsourced-feelings', 'scope: medium\nmedium: explainer\ndraft: null\nkind: fact-policy\nstatus: active\ndecided_at: 2026-11-16\nsource: drafts/harbour-walk-20261024/copy-review-report-1.md#Q01', 'State only the feelings the source table gives. Leave out "surprised" and "cast a shadow" unless a source says so.');
-await decision('D-2026-11-18-no-superlatives', 'scope: global\nmedium: null\ndraft: null\nkind: phrasing\nstatus: active\ndecided_at: 2026-11-18\nsource: written by hand', 'No "the best" or "the most" unless the source ranks it.');
-await decision('D-2026-11-12-open-with-the-mistake', 'scope: draft\nmedium: null\ndraft: slow-bread-20261106\nkind: structure\nstatus: retired\nretired_at: 2026-11-20\ndecided_at: 2026-11-12\nsource: drafts/slow-bread-20261106/copy-review-report-1.md#Q03', 'Open with the mistake, not the method.');
+  for (const [slug, body] of [
+    ['open', 'Open with a scene before giving the history of a place.'],
+    ['dialogue', 'Keep the speaker’s own words in dialogue.'],
+    ['ending', 'End on a detail the reader can picture.'],
+  ]) await createDecision(ledgerDir, {
+    id: 'D-2026-11-15-' + slug, scope: 'global', kind: 'phrasing', status: 'active',
+    decided_by: 'Sam', decided_at: '2026-11-15', source: 'manual', body,
+  });
+  await proposeDecision(proposalsDir, ledgerDir, {
+    slug: 'time', proposed_by: 'Bragi', scope: 'global', kind: 'phrasing',
+    source: 'editor', body: 'Spell out the time of day in narrative prose.',
+  }, '2026-11-21');
+}
 
-// Candidates an agent proposed. They sit in their own folder until a person adopts them.
-await proposeDecision(proposals, ledger, { slug: 'secondary-source-label', proposed_by: 'writing-agent', scope: 'medium', medium: 'explainer', kind: 'fact',
-  source: 'drafts/tide-tables-20261104/copy-review-report-1.md#Q02', body: 'When a date rests on a secondary source only, say so in the references.' }, '2026-11-21');
-await proposeDecision(proposals, ledger, { slug: 'no-reader-address', proposed_by: 'writing-agent', scope: 'global', kind: 'phrasing',
-  source: 'drafts/my-post-20261101/copy-review-report-1.md#Q02', body: 'Do not address the reader as "you" in the first paragraph.' }, '2026-11-21');
-
-const server = await createEditorServer({ draftsRoot: drafts, port: 0, taskNotesDir: null, ledgerDir: ledger, proposalsDir: proposals });
-const origin = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch();
+for (const key of Object.keys(process.env)) if (key.startsWith('BRAGI_')) delete process.env[key];
+// Open the rewrite prompt without submitting a request or invoking a local agent.
+Object.assign(process.env, { BRAGI_AUTHOR: 'Sam', BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: path.join(base, 'unused') });
+let browser, server;
 try {
-  const page = await browser.newPage({ viewport: { width: 1200, height: 300 }, deviceScaleFactor: 2 });
-  // The footer prints the folder being read and the time. Hide it so the pictures carry no local path.
-  const shoot = async (hash, file, ready) => {
-    await page.goto(origin + '/#/' + hash); await page.waitForSelector(ready);
-    await page.addStyleTag({ content: 'footer{display:none!important}' });
-    await page.screenshot({ path: path.join(out, file), fullPage: true });
+  await seed();
+  server = await createEditorServer({
+    port: 0, github: null, taskNotesDir: null, plainRoot, scope: { kind: 'folder', folders: [''] },
+    draftsRoot: path.join(state, 'runs'), ledgerDir, proposalsDir,
+    distill: async () => JSON.stringify({
+      candidates: [{
+        scope: 'global', kind: 'phrasing', rule: 'Name the person doing the action.',
+        why: 'The captain now sounds the horn in the revised sentence.', evidence: ['E00'],
+      }], recurrence: [],
+    }),
+  });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  browser = await chromium.launch();
+  const page = await browser.newPage({
+    viewport: { width: 1080, height: 640 }, deviceScaleFactor: 2,
+    locale: 'en-US', colorScheme: 'light', reducedMotion: 'reduce',
+  });
+  page.setDefaultTimeout(6000);
+  const shoot = async (file, height) => {
+    await page.setViewportSize({ width: 1080, height });
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => document.fonts.ready);
+    console.log(file, await page.locator('body').innerText());
+    await page.screenshot({ path: path.join(out, file + '.png'), animations: 'disabled' });
   };
-  await shoot('', 'list.png', 'tbody tr');
-  await shoot('proposals', 'proposals.png', 'button.adopt');
-  await page.goto(origin + '/#/proposals'); await page.waitForSelector('button.adopt');
-  page.once('dialog', d => d.accept());
-  await page.locator('button.adopt').first().click();
-  await page.waitForTimeout(600);
-  await page.goto(origin + '/#/ledger'); await page.waitForSelector('.retire');
-  const box = page.getByLabel(/取り消し済みも表示/); if (await box.count()) await box.check();
-  await page.addStyleTag({ content: 'footer{display:none!important}' });
-  await page.screenshot({ path: path.join(out, 'ledger.png'), fullPage: true });
-} finally { await browser.close(); server.close(); await rm(base, { recursive: true, force: true }); }
+  await page.goto(origin + '/?lang=en');
+  const row = page.locator('.q-row').filter({ hasText: title });
+  await page.locator('.dash-orient-close').click();
+  await row.getByRole('link').first().click();
+  await page.locator('.ProseMirror').waitFor();
+  await page.goto(origin + '/');
+  await row.waitFor();
+  await shoot('list', 540);
+  await row.getByRole('link').first().click();
+  const passage = page.locator('.ProseMirror p').filter({ hasText: selected });
+  await passage.click();
+  await passage.evaluate(p => window.getSelection().selectAllChildren(p));
+  await page.keyboard.press('Meta+k');
+  const prompt = page.getByRole('dialog', { name: 'Rewrite request' });
+  await prompt.getByRole('textbox').fill('Make the captain the subject. Keep the three blasts.');
+  await shoot('editor', 660);
+  await page.keyboard.press('Escape');
+
+  await passage.evaluate(p => window.getSelection().selectAllChildren(p));
+  const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/api/drafts/text'));
+  await page.keyboard.insertText('The captain sounded three short blasts.');
+  await saved;
+  await page.locator('.finish-primary').click();
+  await page.locator('dialog[open]').getByRole('button', { name: 'Finish editing' }).click();
+  await page.locator('article.judgment').waitFor();
+  await shoot('completion', 560);
+  await page.goto(origin + '/?lang=en#/proposals');
+  await page.getByRole('button', { name: 'Add rule' }).first().waitFor();
+  await shoot('proposals', 510);
+  await page.getByText('Name the person doing the action.', { exact: true }).first().click();
+  await page.getByRole('button', { name: 'Add rule' }).first().click();
+  await page.locator('.cand-toast').waitFor();
+  await page.locator('a[data-view="ledger"]').click();
+  await page.getByText('Keep the speaker’s own words in dialogue.').waitFor();
+  await shoot('ledger', 520);
+} finally {
+  await browser?.close();
+  if (server) await new Promise(resolve => server.close(resolve));
+  await rm(base, { recursive: true, force: true });
+}

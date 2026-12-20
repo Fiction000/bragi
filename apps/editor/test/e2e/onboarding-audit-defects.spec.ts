@@ -369,7 +369,7 @@ test('DEF-02: Setup input is never crushed <= 700px and primary controls stay >=
     ]) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto(`${app.origin}/?lang=ja`);
-      await page.locator('.setup-card-kind').nth(2).click();
+      await page.locator('.setup-card-kind').first().click();
       const input = page.locator('.setup-path-input');
       await expect(input).toBeVisible();
       await page.waitForTimeout(250);
@@ -461,7 +461,7 @@ test('DEF-08: Read-only folder is caught on Step 1 before advancing, and selecti
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${app.origin}/?lang=ja`);
-    await page.locator('.setup-card-kind').nth(2).click();
+    await page.locator('.setup-card-kind').first().click();
     await page.locator('.setup-path-input').fill(readonlyDir);
     await page.locator('.setup-reveal-go').click();
 

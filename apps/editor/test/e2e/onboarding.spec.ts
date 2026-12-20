@@ -76,8 +76,8 @@ for (const lang of ['ja', 'en'] as const) {
     });
     test.afterEach(async () => { await stopServer(server); await rm(tmp, { recursive: true, force: true }); });
 
-    const pickKind = (page: Page, kind: 'obsidian' | 'github' | 'folder') => page.getByRole('radio', { name: d[`setup.kind.${kind}.name`] });
-    async function whereAndNext(page: Page, kind: 'obsidian' | 'github' | 'folder', folder: string) {
+    const pickKind = (page: Page, kind: 'obsidian' | 'folder') => page.getByRole('radio', { name: d[`setup.kind.${kind}.name`] });
+    async function whereAndNext(page: Page, kind: 'obsidian' | 'folder', folder: string) {
       await page.goto(`${origin}/?lang=${lang}`);
       await expect(page.getByRole('heading', { name: d['setup.where.title'] })).toBeVisible();
       await pickKind(page, kind).check();
@@ -153,7 +153,16 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.locator('.q-row')).toHaveCount(2);
     });
 
-    test('a git clone: confirming an article commits that file once and pushes nothing', async ({ page }) => {
+    test('step 1 consolidates local sources to Folder / Local Git repo and Obsidian Vault without a standalone GitHub card', async ({ page }) => {
+      await page.goto(`${origin}/?lang=${lang}`);
+      const cards = page.locator('.setup-card-kind');
+      await expect(cards).toHaveCount(2);
+      await expect(pickKind(page, 'folder')).toBeVisible();
+      await expect(pickKind(page, 'obsidian')).toBeVisible();
+      await expect(page.getByRole('radio', { name: 'GitHub', exact: true })).toHaveCount(0);
+    });
+
+    test('a local git clone opens through Folder / Local Git repo, and legacy github scope still commits once and pushes nothing', async ({ page }) => {
       test.setTimeout(90_000);
       const remote = path.join(tmp, 'remote.git');
       const repo = path.join(home, 'blog');
@@ -173,14 +182,18 @@ for (const lang of ['ja', 'en'] as const) {
       const remoteBefore = git(remote, 'rev-parse', 'main');
       const countBefore = Number(git(repo, 'rev-list', '--count', 'HEAD'));
 
-      await whereAndNext(page, 'github', repo);
-      await expect(page.getByRole('heading', { name: d['setup.github.title'] })).toBeVisible();
+      // Step 1 opens a local git repository cleanly via Folder / Local Git repo.
+      await whereAndNext(page, 'folder', repo);
+      await expect(page.getByRole('heading', { name: d['setup.folder.title'] })).toBeVisible();
       await expect(page.locator('.setup-vault-name')).toHaveText('blog');
-      await expect(page.getByText(lang === 'ja' ? 'ブランチ main' : 'Branch main')).toBeVisible();
-      await expect(page.getByText(d['setup.github.commit'])).toBeVisible();
-      await page.getByRole('radio', { name: /content\/posts/ }).check();
-      await page.getByRole('button', { name: d['setup.go.scope'] }).click();
-      await toAgentAndStart(page);
+
+      // Backwards compatibility: existing/API-configured legacy `github` scope still works end-to-end.
+      const res = await page.request.post(`${origin}/api/setup`, {
+        headers: { origin },
+        data: { folder: repo, scope: { kind: 'github', folders: ['content/posts'] }, agent: 'claude', lang },
+      });
+      expect(res.status()).toBe(200);
+      await page.goto(`${origin}/?lang=${lang}`);
 
       await expect(page.locator('.q-row')).toHaveCount(2);
       await page.getByText('時刻表メモ').first().click();
@@ -197,13 +210,16 @@ for (const lang of ['ja', 'en'] as const) {
       expect(git(remote, 'rev-parse', 'main'), 'the remote was never pushed to').toBe(remoteBefore);
     });
 
-    test('a folder that is not a git clone is refused for GitHub, with its reason', async ({ page }) => {
+    test('a folder that is not a git clone is still refused by the legacy github API contract', async ({ page }) => {
       const plain = path.join(home, 'plain');
       await mkdir(plain);
       await writeFile(path.join(plain, 'a.md'), '# 読書メモ\n');
-      await whereAndNext(page, 'github', plain);
-      await expect(page.getByRole('alert')).toHaveText(d['setup.err.notRepo']);
-      await expect(page.getByRole('button', { name: d['setup.go.scope'] })).toBeDisabled();
+      const res = await page.request.post(`${origin}/api/setup`, {
+        headers: { origin },
+        data: { folder: plain, scope: { kind: 'github', folders: [''] }, agent: 'claude', lang },
+      });
+      expect(res.status()).toBe(400);
+      expect((await res.json()).code).toBe('notRepo');
     });
 
     // Holds the range previews that follow (the first `first` of them) until release(); `arrived` settles once one is waiting.
@@ -217,7 +233,7 @@ for (const lang of ['ja', 'en'] as const) {
       });
       return { arrived, release: open };
     }
-    const summary = (kind: string, name: string, n: number) => say('setup.summary', n).replace('{kind}', kind).replace('{name}', name);
+    const summary = (name: string, n: number) => say('setup.summary', n).replace('{name}', name);
     async function manyFolder(): Promise<string> {
       const dir = path.join(home, 'many');
       await mkdir(path.join(dir, 'a'), { recursive: true });
@@ -244,7 +260,7 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByText(say('setup.count', 2), { exact: true })).toBeVisible();
       await expect(go).toBeEnabled();
       await go.click();
-      await expect(page.getByText(summary(d['setup.kind.obsidian.name'], 'vault', 2), { exact: true })).toBeVisible();
+      await expect(page.getByText(summary('vault', 2), { exact: true })).toBeVisible();
     });
 
     test('a condition the server refuses leaves no count and no way forward, and fixing it brings both back', async ({ page }) => {
@@ -303,7 +319,7 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByText(say('setup.count', 205), { exact: true })).toBeVisible();
       await expect(go).toBeEnabled();
       await go.click();
-      await expect(page.getByText(summary(d['setup.kind.folder.name'], 'many', 205), { exact: true })).toBeVisible();
+      await expect(page.getByText(summary('many', 205), { exact: true })).toBeVisible();
     });
 
     test('changing the range of a folder over 500 starts on the folder already chosen', async ({ page }) => {
@@ -339,16 +355,12 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.locator('.dash-scope')).toContainText(expected);
     });
 
-    test('a GitHub repository with one article folder can retry preview after a failure and continue', async ({ page }) => {
-      const repo = path.join(home, 'solo-blog');
-      await mkdir(path.join(repo, 'posts'), { recursive: true });
-      await writeFile(path.join(repo, 'posts', 'one.md'), '# First\n\nBody.\n');
-      await writeFile(path.join(repo, 'posts', 'two.md'), '# Second\n\nBody.\n');
-      git(home, 'init', '-b', 'main', repo);
-      git(repo, 'config', 'user.name', 'Test Writer');
-      git(repo, 'config', 'user.email', 'writer@example.com');
-      git(repo, 'add', '.');
-      git(repo, 'commit', '-m', 'init');
+    test('a vault folder selection can retry preview after a failure and continue', async ({ page }) => {
+      const vault = path.join(home, 'solo-vault');
+      await mkdir(path.join(vault, '.obsidian'), { recursive: true });
+      await mkdir(path.join(vault, 'posts'), { recursive: true });
+      await writeFile(path.join(vault, 'posts', 'one.md'), '# First\n\nBody.\n');
+      await writeFile(path.join(vault, 'posts', 'two.md'), '# Second\n\nBody.\n');
 
       let attempts = 0;
       await page.route('**/api/setup/preview', async route => {
@@ -356,9 +368,9 @@ for (const lang of ['ja', 'en'] as const) {
         return route.continue();
       });
 
-      await whereAndNext(page, 'github', repo);
-      await expect(page.getByRole('heading', { name: d['setup.github.title'] })).toBeVisible();
-      await expect(page.getByRole('radio', { name: 'posts', exact: true })).toBeChecked();
+      await whereAndNext(page, 'obsidian', vault);
+      await expect(page.getByRole('heading', { name: d['setup.obsidian.title'] })).toBeVisible();
+      await page.getByRole('checkbox', { name: 'posts', exact: true }).check();
       await expect(page.getByRole('alert')).toHaveText('preview down');
       const go = page.getByRole('button', { name: d['setup.go.scope'] });
       await expect(go).toBeDisabled();

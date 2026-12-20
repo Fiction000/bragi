@@ -101,17 +101,38 @@ test('DEF-01: agentErrorText localizes code agent_unconfigured in ja and en for 
   }
 });
 
-test('DEF-04 & DEF-05: README matches shipped beta.4 DMG version and MCP get_context optional slug/medium behavior', async () => {
+test('DEF-04 & DEF-05: README and reference docs match shipped beta.4 DMG version and MCP get_context optional slug/medium behavior', async () => {
   const readme = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
+  const reference = await readFile(path.join(repoRoot, 'docs', 'reference.md'), 'utf8');
   assert.doesNotMatch(readme, /0\.1\.0-beta\.3/);
   assert.match(readme, /v0\.1\.0-beta\.4\/Bragi-0\.1\.0-beta\.4-arm64\.dmg/);
   assert.doesNotMatch(readme, /`slug` is required; unregistered slugs return an error/);
   assert.match(readme, /get_context[\s\S]{0,220}optional/i);
   assert.match(readme, /get_context[\s\S]{0,260}medium/i);
-  assert.match(readme, /An unknown draft slug comes back as an error/);
-  assert.match(readme, /The exception is `get_context`/);
-  assert.match(readme, /article, as Markdown to paste into a brief/);
-  assert.match(readme, /bragi context <draft>/);
+  assert.doesNotMatch(reference, /0\.1\.0-beta\.3/);
+  assert.doesNotMatch(reference, /`slug` is required; unregistered slugs return an error/);
+  assert.match(reference, /get_context[\s\S]{0,220}optional/i);
+  assert.match(reference, /get_context[\s\S]{0,260}medium/i);
+  assert.match(reference, /An unknown draft slug comes back as an error/);
+  assert.match(reference, /The exception is `get_context`/);
+  assert.match(reference, /article, as Markdown to paste into a brief/);
+  assert.match(reference, /bragi context <draft>/);
+});
+
+test('N05: workspace switcher uses dedicated short workspace.kind.* labels instead of Step 1 card titles', async () => {
+  const src = await readFile(path.join(repoRoot, 'apps', 'editor', 'src', 'workspaces.tsx'), 'utf8');
+  assert.match(src, /`workspace\.kind\.\$\{kind\}`/);
+  assert.doesNotMatch(src, /setup\.kind\.\$\{kind\}\.name/);
+  assert.equal(en['workspace.kind.folder'], 'Folder');
+  assert.equal(en['workspace.kind.obsidian'], 'Obsidian');
+  assert.equal(en['workspace.kind.github'], 'GitHub');
+  assert.equal(en['workspace.kind.sample'], 'Sample');
+  assert.equal(ja['workspace.kind.folder'], 'フォルダ');
+  assert.equal(ja['workspace.kind.obsidian'], 'Obsidian');
+  assert.equal(ja['workspace.kind.github'], 'GitHub');
+  assert.equal(ja['workspace.kind.sample'], 'サンプル');
+  assert.notEqual(en['workspace.kind.folder'], en['setup.kind.folder.name']);
+  assert.notEqual(ja['workspace.kind.folder'], ja['setup.kind.folder.name']);
 });
 
 test('DEF-06: bragi-editor supports --help, -h, --version, and -v without BRAGI_VAULT', async () => {

@@ -1277,9 +1277,13 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
     display: none;
   }
 
-  .setup-top nav ol,
-  .setup-step {
+  .setup-top nav ol {
     height: 72px;
+  }
+
+  .setup-step {
+    height: auto;
+    padding-block: var(--space-1);
   }
 
   .setup-top .setup-sep {
@@ -1447,7 +1451,7 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
   color: var(--ink-strong);
 }
 
-/* Direction A Step 1: 3-row hairline-separated destination list */
+/* Direction A Step 1: 2-row hairline-separated destination list */
 .setup-cards.setup-sources {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1506,6 +1510,8 @@ html[data-desktop-platform="darwin"] .setup-top :is(a, button, input, [role="but
 .setup-sources .setup-card-kind strong {
   font: 500 var(--text-base)/1.5 var(--font-serif);
   color: var(--ink-strong);
+  word-break: auto-phrase;
+  text-wrap: balance;
 }
 
 .setup-sources .setup-opens {

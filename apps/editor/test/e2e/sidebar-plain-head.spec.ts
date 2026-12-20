@@ -190,6 +190,8 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const clipped = await nav.evaluate(root => [...root.querySelectorAll<HTMLElement>('.side-label, .ws-name, .ws-kind, .git-state, .side-new, .side-group')]
       .filter(e => e.scrollWidth > e.clientWidth + 0.5 || e.getBoundingClientRect().right > root.getBoundingClientRect().right + 0.5).map(e => e.textContent));
     expect(clipped).toEqual([]);
+    const wsKinds = await nav.locator('.ws-kind').allTextContents();
+    for (const label of wsKinds) expect(['Folder', 'Obsidian', 'GitHub', 'Sample']).toContain(label);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   });
 }

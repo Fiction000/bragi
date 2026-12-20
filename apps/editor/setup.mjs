@@ -199,7 +199,8 @@ async function preparePlace(checked, { sample: wantSample, lang, env, home, seed
     for (const article of articles) if (await atomicWriteOnce(path.join(root, article.name), article.text)) { samples.push(article.name); sample ??= article.name; }
   }
   for (const dir of Object.values(LAYOUT)) await fs.mkdir(path.join(root, dir), { recursive: true });
-  if (checked.git) await excludeBragi(root, { env });
+  // Keep .bragi/ out of git status whenever the chosen folder is inside a local Git repo (no-op for plain non-Git folders).
+  if (checked.git || !wantSample) await excludeBragi(root, { env });
   if (seed && (await listMarkdown(root)).length === 0) {
     for (const article of articles) { await atomicWrite(path.join(root, article.name), article.text); samples.push(article.name); sample ??= article.name; }
   }
@@ -289,7 +290,7 @@ export async function applyScope({ configFile, root, scope: rawScope, env = proc
   }
   next.recentWorkspaces = rememberWorkspace(saved, next);
   await atomicWrite(configFile, JSON.stringify(next, null, 2) + '\n');
-  if (scope.kind === 'github') await excludeBragi(root, { env });
+  await excludeBragi(root, { env });
   return { scope, git: next.git ?? null };
 }
 

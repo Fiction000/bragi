@@ -66,6 +66,26 @@ test.describe('welcome', () => {
   test.afterEach(async () => { await app.close(); });
 
   for (const scheme of ['light', 'dark'] as const) {
+    test(`active step underline sits below the label in ${scheme} mode`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      for (const lang of ['en', 'ja']) {
+        await page.goto(`${app.origin}/?lang=${lang}`);
+        const nav = page.locator('.setup-top nav.has-indicator');
+        await expect(nav).toBeVisible();
+        const gap = await nav.evaluate(async el => {
+          await document.fonts.ready;
+          await Promise.allSettled(el.getAnimations({ subtree: true }).map(animation => animation.finished));
+          const text = document.createRange();
+          text.selectNodeContents(el.querySelector('li.now .setup-step')!.lastChild!);
+          const bar = el.querySelector('.setup-step-indicator')!.getBoundingClientRect();
+          return bar.top - text.getBoundingClientRect().bottom;
+        });
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThanOrEqual(8);
+      }
+    });
+
     test(`1440 ${scheme}: no path before a source is chosen; choosing one opens the folder field`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -80,9 +100,9 @@ test.describe('welcome', () => {
       expect(await page.locator('.setup').innerText()).not.toMatch(RAW_PATH);
       expect(await page.locator('.setup input').evaluateAll(els => els.map(e => (e as HTMLInputElement).placeholder + (e as HTMLInputElement).value).join(' '))).not.toMatch(RAW_PATH);
       await expect(page.locator('.setup-foot')).toHaveCount(0);
-      // The sample is the primary: obsidian by day, paper-ink by night.
+      // The sample card uses the accent wash until a folder is ready.
       const sampleBg = await page.locator('.setup-sample-card').evaluate(el => getComputedStyle(el).backgroundColor);
-      expect(sampleBg).toBe(scheme === 'light' ? 'rgb(28, 25, 22)' : 'rgb(236, 231, 222)');
+      expect(sampleBg).toBe(scheme === 'light' ? 'rgb(242, 234, 217)' : 'rgb(42, 36, 25)');
       // "Coming soon" is one quiet line, not dashed chips.
       expect(await page.locator('.setup-soon button').first().evaluate(el => getComputedStyle(el).borderTopStyle)).toBe('none');
       await noOverflow(page, `welcome 1440 ${scheme}`);
@@ -90,7 +110,7 @@ test.describe('welcome', () => {
 
       await page.getByRole('radio', { name: 'Obsidian' }).check();
       await expect(page.locator('.setup-card-kind.on')).toHaveCount(1);
-      await expect(page.locator('.setup-card-kind.on .setup-check')).toBeVisible();
+      await expect(page.locator('.setup-card-kind.on .setup-source-go')).toBeVisible();
       await expect(page.locator('.setup-reveal-wrap')).not.toHaveAttribute('inert', '');
       const field = page.getByRole('textbox', { name: 'フォルダのパス' });
       await expect(field).toBeVisible();
@@ -123,7 +143,8 @@ test.describe('welcome', () => {
         await expect(page.getByRole('textbox', { name: 'フォルダのパス' })).toBeVisible();
         await noOverflow(page, `welcome ${width} ${scheme} chosen`);
         const cards = await page.locator('.setup-card-kind').evaluateAll(els => els.map(e => e.getBoundingClientRect().toJSON()));
-        for (const box of cards) { expect(box.right).toBeLessThanOrEqual(width); expect(box.height).toBeLessThan(100); }
+        // Consolidated local-folder/Git label + subtitle wrap cleanly to 2+2 lines at 390px JA (~112px).
+        for (const box of cards) { expect(box.right).toBeLessThanOrEqual(width); expect(box.height).toBeLessThan(128); }
       }
     });
   }

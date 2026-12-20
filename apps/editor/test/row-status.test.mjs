@@ -255,9 +255,34 @@ test('plain folder mode preserves folder label and single state indicator', () =
     assert.equal(editing.status?.label, '編集中');
 
     const done = runMeta({ folder: '', lifecycle: 'done', stage: 'finished' }, { plain: true, shownView: 'done' });
-    assert.equal(done.folder, '直下');
+    assert.equal(done.folder, null, 'root-level files must not spam 直下 on every row');
     assert.equal(done.status?.kind, 'plain-state');
     assert.equal(done.status?.variant, 'finished');
+  });
+});
+
+test('plain mode preserves unfinished-edits warning on done drafts with unsaved edits', () => {
+  withLang('ja', () => {
+    const res = runMeta({ lifecycle: 'done', stage: 'finished', edited: true }, { plain: true, shownView: 'done' });
+    assert.equal(res.status?.kind, 'unfinished');
+    assert.equal(res.status?.testId, 'badge-unfinished-edits');
+  });
+});
+
+test('non-inline openDecisions, placeholders, and PR diagnostic warnings stay in tooltipNotes', () => {
+  withLang('ja', () => {
+    const aiRow = runMeta({
+      aiWorking: true,
+      openDecisions: 2,
+      placeholders: ['要確認：数字'],
+      prUnchecked: true,
+      prs: [{ url: 'https://github.com/example/site/pull/161', number: 161, state: 'unknown', via: 'record' }],
+      warnings: ['PR #161: GitHub offline'],
+    });
+    assert.equal(aiRow.status?.kind, 'ai');
+    assert.ok(aiRow.tooltipNotes.some(n => n.includes('回答が必要（2）')), 'openDecisions preserved in tooltip');
+    assert.ok(aiRow.tooltipNotes.some(n => n.includes('要確認：数字')), 'placeholder note preserved in tooltip');
+    assert.ok(aiRow.tooltipNotes.some(n => n.includes('PR #161: GitHub offline')), 'PR diagnostic warning preserved in tooltip');
   });
 });
 
@@ -350,7 +375,9 @@ test('P2-2: manual stage override uses descriptive tooltip and omits duplicate w
     assert.ok(noReason.status?.title?.includes('ステージを手動で設定'));
 
     const withReason = runMeta({ stage: 'awaiting-confirm', overridden: true, reasons: ['手動で「確認が必要」に設定'] });
-    assert.ok(!withReason.status?.title?.includes('ステージを手動で設定'));
+    assert.ok(withReason.status?.title);
+    assert.ok(withReason.status.title.includes('手動で「確認が必要」に設定'));
+    assert.ok(!withReason.status.title.includes('ステージを手動で設定'));
   });
   withLang('en', () => {
     const noReason = runMeta({ stage: 'awaiting-confirm', overridden: true, reasons: [] });

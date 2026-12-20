@@ -237,7 +237,7 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
   useEffect(() => {
     if (prevShownView.current === shownView) return;
     prevShownView.current = shownView;
-    if (!searchFocusPending.current && !(texts[shownView] ?? '').trim()) setSearchOpen(false);
+    if (!searchFocusPending.current) setSearchOpen((texts[shownView] ?? '').trim() !== '');
   }, [shownView, texts]);
 
   // `/` finds, as in most lists; it never steals a key from a field the writer is typing in, nor reaches under a dialog.
@@ -248,6 +248,7 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
       if (view === null && (document.querySelector('main.ledger') || [...document.querySelectorAll('[role="search"] input')].some(input => input.getClientRects().length > 0))) return;
       if (view !== null) {
         e.preventDefault();
+        setDisplayOpen(false);
         searchFocusPending.current = true;
         setSearchOpen(true);
         setSearchFocusSeq(n => n + 1);
@@ -255,6 +256,7 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
       }
       if (!onFindAll) return;
       e.preventDefault();
+      setDisplayOpen(false);
       searchFocusPending.current = true;
       setSearchOpen(true);
       setSearchFocusSeq(n => n + 1);
@@ -266,8 +268,9 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
   const lastSearchTick = useRef(searchTick);
   useEffect(() => {
     if (searchTick === lastSearchTick.current) return;
-    lastSearchTick.current = searchTick;
     if (editor) return;
+    lastSearchTick.current = searchTick;
+    setDisplayOpen(false);
     searchFocusPending.current = true;
     setSearchOpen(true);
     setSearchFocusSeq(n => n + 1);
@@ -898,11 +901,12 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
     });
   };
   const openMobileSearch = () => {
+    setDisplayOpen(false);
     searchFocusPending.current = true;
     setSearchOpen(true);
     setSearchFocusSeq(n => n + 1);
   };
-  const clear = () => { narrow({ text: '', folder: null }); findRef.current?.focus(); };
+  const clear = () => { setSearchOpen(true); narrow({ text: '', folder: null }); findRef.current?.focus(); };
   const orderChoices: readonly ListOrder[] = canGroup ? ['category', 'updated', 'name'] : ['updated', 'name'];
   const onDisplayMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Tab') {
@@ -1027,15 +1031,16 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
         <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.25" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" /></svg>
         <span className="sr-only">{t('dash.find.label')}</span>
         <input ref={findRef} type="search" value={text} placeholder={t('dash.find.placeholder')} aria-keyshortcuts="/" autoComplete="off" spellCheck={false}
-          onChange={e => narrow({ text: e.target.value })}
+          onFocus={() => setSearchOpen(true)}
+          onChange={e => { setSearchOpen(true); narrow({ text: e.target.value }); }}
           onKeyDown={e => {
             if (e.key === 'Escape') {
               e.preventDefault();
-              if (text) narrow({ text: '' });
+              if (text) { setSearchOpen(true); narrow({ text: '' }); }
               else closeSearchBar();
             }
           }} />
-        {text && <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { narrow({ text: '' }); findRef.current?.focus(); }}><CloseIcon /></button>}
+        {text && <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { setSearchOpen(true); narrow({ text: '' }); findRef.current?.focus(); }}><CloseIcon /></button>}
       </label>
       <button type="button" className="dash-search-close" aria-label={t('action.close')} onClick={() => { narrow({ text: '' }); closeSearchBar(); }}><CloseIcon /></button>
     </div>}

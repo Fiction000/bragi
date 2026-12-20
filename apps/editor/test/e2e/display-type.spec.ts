@@ -47,6 +47,8 @@ for (const lang of ['ja', 'en'] as const) {
     await page.locator('nav.side a[data-view="mine"]').click();
     await page.locator('.q-row a.open').first().click();
     await expect(page.locator('.ProseMirror')).toBeVisible();
-    expect(await firstFamily(page.locator('.ProseMirror'))).toMatch(/Shippori Mincho|Hiragino Mincho ProN|serif/i);
+    const proseFamily = await firstFamily(page.locator('.ProseMirror'));
+    expect(proseFamily).toMatch(/Shippori Mincho|Hiragino Mincho ProN/i);
+    expect(proseFamily).not.toMatch(/sans-serif|-apple-system|Hiragino Sans/i);
   });
 }

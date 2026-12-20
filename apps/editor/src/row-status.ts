@@ -243,16 +243,21 @@ export function formatRowMeta(input: RowStatusInput): RowMetaPresentation {
     ? t('dash.placeholders', { items: d.placeholders.join(' / ') })
     : null;
 
-  const tooltipNotes = [
+  const tooltipBase = [
     ...d.reasons,
-    ...actionableWarnings,
+    ...d.warnings,
     ...knownPrNotes,
     ...unknownPrNotes,
+    ...(placeholderNote ? [placeholderNote] : []),
     ...extraFlags,
   ];
-  const fullTooltip = joinTooltip(tooltipNotes);
+  const tooltipWithDecisions = joinTooltip([
+    ...(openDecisionsNote ? [openDecisionsNote] : []),
+    ...tooltipBase,
+  ]);
+  const tooltipWithoutDecisions = joinTooltip(tooltipBase);
 
-  const folder = d.folder !== undefined ? folderLabel(d.folder) : null;
+  const folder = d.folder ? folderLabel(d.folder) : null;
   const showMedium = !plain && !grouped && Boolean(d.medium);
   const contextParts: string[] = plain
     ? []
@@ -270,66 +275,70 @@ export function formatRowMeta(input: RowStatusInput): RowMetaPresentation {
     : undefined;
 
   if (searching && shownView !== 'archived' && d.archived) {
-    status = { kind: 'archived-tag', label: t('search.archivedTag'), testId: 'search-archived-tag', title: fullTooltip };
+    status = { kind: 'archived-tag', label: t('search.archivedTag'), testId: 'search-archived-tag', title: tooltipWithDecisions };
   } else if (shownView === 'archived' && d.archived) {
     status = d.archivedBy === 'auto'
       ? {
           kind: 'archive-source',
           label: t('archive.auto', { date: formatShortDate(d.autoArchivedAt ?? activityIso, now) }),
           testId: 'archive-source-auto',
-          title: fullTooltip,
+          title: tooltipWithDecisions,
         }
       : {
           kind: 'archive-source',
           label: t('archive.manual'),
           testId: 'archive-source-manual',
-          title: fullTooltip,
+          title: tooltipWithDecisions,
         };
   } else if (plain) {
     if (d.aiWorking) {
-      status = { kind: 'ai', label: t('work.ai'), testId: 'badge-ai', title: fullTooltip };
+      status = { kind: 'ai', label: t('work.ai'), testId: 'badge-ai', title: tooltipWithoutDecisions };
+    } else if (isDone && d.edited) {
+      status = { kind: 'unfinished', label: t('life.unfinishedEdits'), testId: 'badge-unfinished-edits', title: tooltipWithoutDecisions };
     } else if (isDone) {
-      status = { kind: 'plain-state', variant: 'finished', label: t('dash.row.finished'), title: fullTooltip };
+      status = { kind: 'plain-state', variant: 'finished', label: t('dash.row.finished'), title: tooltipWithoutDecisions };
     } else if (d.openDecisions != null && d.openDecisions > 0) {
-      status = { kind: 'plain-state', variant: 'open', label: t('dash.row.open', { n: d.openDecisions }), title: fullTooltip };
+      status = { kind: 'plain-state', variant: 'open', label: t('dash.row.open', { n: d.openDecisions }), title: tooltipWithoutDecisions };
     } else if (d.edited) {
-      status = { kind: 'plain-state', variant: 'editing', label: t('dash.row.editing'), title: fullTooltip };
+      status = { kind: 'plain-state', variant: 'editing', label: t('dash.row.editing'), title: tooltipWithoutDecisions };
     } else if (actionableWarnings.length > 0) {
-      status = { kind: 'warn', label: t('dash.check'), title: fullTooltip };
+      status = { kind: 'warn', label: t('dash.check'), title: tooltipWithoutDecisions };
     }
   } else {
     // CMS mode: 1 row = 1 calm, non-redundant status indicator.
     // On drafts, writer-action states outrank ordinary PRs so review/answer cues are never masked.
     if (d.aiWorking) {
-      status = { kind: 'ai', label: t('work.ai'), testId: 'badge-ai', title: fullTooltip };
+      status = { kind: 'ai', label: t('work.ai'), testId: 'badge-ai', title: tooltipWithDecisions };
     } else if (isDone && d.edited) {
-      status = { kind: 'unfinished', label: t('life.unfinishedEdits'), testId: 'badge-unfinished-edits', title: fullTooltip };
+      status = { kind: 'unfinished', label: t('life.unfinishedEdits'), testId: 'badge-unfinished-edits', title: tooltipWithDecisions };
     } else if (isDraft && d.stage === 'awaiting-decision') {
       const label = d.openDecisions != null && d.openDecisions > 0
         ? t('dash.open', { n: d.openDecisions })
         : stageText;
-      status = { kind: 'stage', label, title: joinTooltip([placeholderNote, ...tooltipNotes]) };
+      status = { kind: 'stage', label, title: tooltipWithoutDecisions };
     } else if (isDraft && d.openDecisions != null && d.openDecisions > 0) {
-      status = { kind: 'open', label: t('dash.open', { n: d.openDecisions }), title: joinTooltip([placeholderNote, ...tooltipNotes]) };
+      status = { kind: 'open', label: t('dash.open', { n: d.openDecisions }), title: tooltipWithoutDecisions };
     } else if (isDraft && d.stage === 'awaiting-confirm') {
-      status = { kind: 'stage', label: stageText, title: fullTooltip };
+      status = { kind: 'stage', label: stageText, title: tooltipWithDecisions };
     } else if (knownPrs.length > 0) {
       const prExtraNotes = [
         ...(isDraft ? d.reasons : []),
         ...(openDecisionsNote ? [openDecisionsNote] : []),
         ...(placeholderNote ? [placeholderNote] : []),
-        ...actionableWarnings,
+        ...d.warnings,
         ...unknownPrNotes,
         ...extraFlags,
       ];
       status = formatKnownPr(knownPrs, rawAuthor, prExtraNotes);
     } else if (actionableWarnings.length > 0) {
-      status = { kind: 'warn', label: t('dash.check'), title: fullTooltip };
+      status = { kind: 'warn', label: t('dash.check'), title: tooltipWithDecisions };
     }
   }
 
   const inlinePrUrl = status?.kind === 'pr' ? status.pr.url : null;
   const hiddenPrLinks = recPrs.filter(p => p.url !== inlinePrUrl);
+  const inlineSurfacesDecisions = Boolean(openDecisionsNote && status && 'label' in status && status.label === openDecisionsNote);
+  const rowTooltip = inlineSurfacesDecisions ? tooltipWithoutDecisions : tooltipWithDecisions;
   const hasInlineMeta = Boolean(folder || contextParts.length > 0 || status || newVersionTag);
   return {
     folder,
@@ -338,7 +347,7 @@ export function formatRowMeta(input: RowStatusInput): RowMetaPresentation {
     status,
     ...(newVersionTag ? { newVersionTag } : {}),
     hiddenPrLinks,
-    tooltipNotes: fullTooltip ? fullTooltip.split('\n') : [],
+    tooltipNotes: rowTooltip ? rowTooltip.split('\n') : [],
     hasInlineMeta,
   };
 }

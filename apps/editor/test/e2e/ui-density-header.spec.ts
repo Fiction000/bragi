@@ -13,6 +13,8 @@ const DAY_MS = 86_400_000;
 
 async function makeFixture({ github = null as any } = {}) {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-item315-e2e-'));
+  let server: Awaited<ReturnType<typeof createEditorServer>> | null = null;
+  try {
   const drafts = path.join(tmp, 'drafts');
   const ledger = path.join(tmp, 'ledger');
   const proposals = path.join(tmp, 'proposals');
@@ -70,7 +72,7 @@ async function makeFixture({ github = null as any } = {}) {
     await stamp(path.join(runDir, 'editor-targets.json'), item.hoursAgo);
   }
 
-  // Done item with known open PR (for connected GitHub test)
+  // Done item with PR (for connected/disconnected GitHub tests)
   {
     const dir = path.join(drafts, 'done-open-pr');
     const runDir = path.join(dir, 'editor-run');
@@ -108,7 +110,7 @@ async function makeFixture({ github = null as any } = {}) {
     body: '見出しは体言止めで揃える。',
   }, '2026-12-20');
 
-  const server = await createEditorServer({
+  server = await createEditorServer({
     draftsRoot: drafts,
     ledgerDir: ledger,
     proposalsDir: proposals,
@@ -117,14 +119,20 @@ async function makeFixture({ github = null as any } = {}) {
     taskNotesDir: null,
     author: '著者',
   });
-  const origin = `http://127.0.0.1:${server.address().port}`;
+  const liveServer = server;
+  const origin = `http://127.0.0.1:${liveServer.address().port}`;
   return {
     origin,
     close: async () => {
-      await new Promise(r => server.close(r));
+      await new Promise(r => liveServer.close(r));
       await rm(tmp, { recursive: true, force: true });
     },
   };
+  } catch (err) {
+    if (server) await new Promise(r => server!.close(r));
+    await rm(tmp, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 test('Option A typography, density, sidebar tightening, and serif editor preservation', async ({ page }) => {
@@ -212,10 +220,14 @@ test('Option A typography, density, sidebar tightening, and serif editor preserv
       };
     });
     expect(editorMetrics.overflow).toBeLessThanOrEqual(0);
-    expect(editorMetrics.proseFamily).toMatch(/Shippori Mincho|Hiragino Mincho ProN|serif/i);
-    expect(editorMetrics.pFamily).toMatch(/Shippori Mincho|Hiragino Mincho ProN|serif/i);
-    expect(editorMetrics.h1Family).toMatch(/Shippori Mincho|Hiragino Mincho ProN|serif/i);
+    expect(editorMetrics.proseFamily).toMatch(/Shippori Mincho|Hiragino Mincho ProN/i);
+    expect(editorMetrics.proseFamily).not.toMatch(/sans-serif|-apple-system|Hiragino Sans/i);
+    expect(editorMetrics.pFamily).toMatch(/Shippori Mincho|Hiragino Mincho ProN/i);
+    expect(editorMetrics.pFamily).not.toMatch(/sans-serif|-apple-system|Hiragino Sans/i);
+    expect(editorMetrics.h1Family).toMatch(/Shippori Mincho|Hiragino Mincho ProN/i);
+    expect(editorMetrics.h1Family).not.toMatch(/sans-serif|-apple-system|Hiragino Sans/i);
     expect(editorMetrics.chromeFamily).toMatch(/-apple-system|Hiragino Sans|sans-serif/i);
+    expect(editorMetrics.chromeFamily).not.toMatch(/Mincho|Bodoni|Noto Sans JP/i);
     expect(errors).toEqual([]);
   } finally {
     await fx.close();
@@ -298,6 +310,34 @@ test('Header consolidation: single search entry (sidebar/Cmd+K/slash), no すべ
     await page.keyboard.press('ControlOrMeta+k');
     await expect(searchBox).toBeVisible();
     await expect(searchBox).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.dash-search-bar')).toHaveCount(0);
+    await expect(page.getByTestId('side-search')).toBeFocused();
+
+    // Regression: returning to a view with a saved search query keeps searchOpen synced so clearing
+    // the query never unmounts the input mid-edit or drops focus to document.body.
+    await page.keyboard.press('/');
+    await expect(searchBox).toBeFocused();
+    await searchBox.fill('Zenn');
+    await expect(page.locator('.q-row')).toHaveCount(2);
+    // Switch to Done view (no search text) -> bar hides
+    await page.locator('nav.side a[data-view="done"]').click();
+    await expect(page.locator('.dash-search-bar')).toHaveCount(0);
+    // Return to Drafts view -> bar reappears with saved 'Zenn'
+    await page.locator('nav.side a[data-view="mine"]').click();
+    await expect(searchBox).toBeVisible();
+    await expect(searchBox).toHaveValue('Zenn');
+    // Click in-field clear button -> input MUST stay mounted & focused and accept new typing
+    await page.locator('.dash-search-bar .ledger-find-clear').click();
+    await expect(searchBox).toBeVisible();
+    await expect(searchBox).toBeFocused();
+    await expect(searchBox).toHaveValue('');
+    await page.keyboard.type('X');
+    await expect(searchBox).toHaveValue('X');
+    // First Escape clears text (keeping bar open), second Escape closes bar and restores focus
+    await page.keyboard.press('Escape');
+    await expect(searchBox).toBeVisible();
+    await expect(searchBox).toHaveValue('');
     await page.keyboard.press('Escape');
     await expect(page.locator('.dash-search-bar')).toHaveCount(0);
     await expect(page.getByTestId('side-search')).toBeFocused();

@@ -385,6 +385,7 @@ test('F33 at 390px the list header stays slim with folder + Display trigger at 4
     const find = page.getByRole('searchbox', { name: '原稿を検索' });
     await expect(find).toBeVisible();
     const box = await find.boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(260);
     expect(box!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally {

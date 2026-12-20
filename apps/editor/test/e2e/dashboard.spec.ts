@@ -415,7 +415,7 @@ test('shell: one tab frame with counts; two tabs and Settings in one obsidian ba
     await expect(page.getByRole('heading', { name: 'スタイルルール' })).toBeVisible();
     await expect(tabs.getByRole('link', { name: /^スタイルルール$/ })).toHaveAttribute('aria-current', 'page');
     await page.setViewportSize({ width: 390, height: 844 });
-    // Phones: a 52px paper header with the menu at the top; nothing is fixed to the bottom.
+    // Phones: a 44px paper header with the menu at the top; nothing is fixed to the bottom.
     const phone = await page.locator('.mhead').boundingBox();
     expect(phone?.y).toBe(0);
     expect(Math.round(phone?.height ?? 0)).toBe(44);

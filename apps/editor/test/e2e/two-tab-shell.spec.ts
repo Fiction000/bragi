@@ -48,7 +48,7 @@ const titleSlug = async (page: Page, title: string) => (await (await page.reques
 
 const side = (page: Page) => page.getByRole('navigation', { name: 'ビューの切り替え' });
 
-test('the sidebar over a plain folder: a 60px obsidian masthead, the drafts and judgments groups, and the menu header with no fixed bar on 390', async ({ page }) => {
+test('the sidebar over a plain folder: a 44px obsidian masthead, the drafts and judgments groups, and the menu header with no fixed bar on 390', async ({ page }) => {
   await start();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);

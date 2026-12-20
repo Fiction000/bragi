@@ -149,7 +149,7 @@ test('every var() in the stylesheets and components refers to a defined token', 
 
 test('the shell uses a paper bar with --hair divider, an obsidian primary CTA on paper, and macOS-only drag regions', () => {
   const css = stripComments(readCss('shell.css'));
-  assert.match(css, /\.mhead,\s*\.top\s*\{[^}]*height:\s*52px[^}]*border-bottom:\s*1px solid var\(--hair\)[^}]*background:\s*var\(--paper\)[^}]*color:\s*var\(--ink\)/);
+  assert.match(css, /\.mhead,\s*\.top\s*\{[^}]*height:\s*44px[^}]*border-bottom:\s*1px solid var\(--hair\)[^}]*background:\s*var\(--paper\)[^}]*color:\s*var\(--ink\)/);
   assert.match(css, /\.top \.finish-primary\s*\{[^}]*background:\s*var\(--accent\)[^}]*color:\s*var\(--ink-inverse\)/);
   assert.match(css, /html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*padding-left:\s*max\(20px,\s*84px\)/);
   // Only the macOS hidden title bar needs a drag region; Windows and Linux keep their own frame.

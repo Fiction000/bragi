@@ -225,7 +225,8 @@ test('PR1 end-to-end: Drafts banner/AI badge, Done PR badges/open-PR top orderin
     await page.goto(`${fx.origin}/#/published`);
     await expect(page).toHaveURL(`${fx.origin}/#/done`);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^完了$/);
-    await page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '更新順' }).click();
+    await page.getByTestId('dash-display-trigger').click();
+    await page.getByTestId('dash-display-menu').getByRole('menuitemradio', { name: '更新順' }).click();
     const doneSlugs = await page.locator('.q-row[data-slug]').evaluateAll(els => els.map(e => e.getAttribute('data-slug')));
     expect(doneSlugs[0]).toBe('done-open-pr');
     await expect(page.locator('.q-row[data-slug="done-open-pr"]')).toContainText('PR #201');

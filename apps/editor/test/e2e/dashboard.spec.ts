@@ -55,11 +55,10 @@ test('20 the home screen is a read-only queue: the author first, each queue its 
   await expect(rows).toHaveCount(9);
   // Row badges & metadata.
   const meta = (slug: string) => stageRow(page, slug).locator('.q-meta');
-  await expect(meta('deciding-sample')).toContainText('回答が必要');
-  await expect(meta('deciding-sample')).toContainText('要回答 3');
+  await expect(meta('deciding-sample')).toContainText('回答が必要（3）');
   await expect(meta('deciding-sample')).toContainText('期限 2026-12-05');
   await expect(meta('editing-sample')).toContainText('確認が必要');
-  await expect(meta('placeholder-sample')).toContainText('要回答 1');
+  await expect(meta('placeholder-sample')).toContainText('回答が必要（1）');
   // Guessed PRs (from report text without article.yaml) are not shown as row badges.
   await expect(stageRow(page, 'pr-sample').getByRole('link', { name: /PR #7/ })).toHaveCount(0);
   // Needs-attention drafts come first.
@@ -408,7 +407,7 @@ test('shell: one tab frame with counts; two tabs and Settings in one obsidian ba
     const tabs = page.getByRole('navigation', { name: 'ビューの切り替え' });
     const sideBox = await tabs.boundingBox();
     expect(sideBox?.y).toBe(0);
-    expect(Math.round(sideBox?.width ?? 0)).toBe(220);
+    expect(Math.round(sideBox?.width ?? 0)).toBe(216);
     await expect(tabs.getByRole('link', { name: /^下書き/ })).toHaveAttribute('aria-current', 'page');
     await expect(tabs.getByRole('link', { name: /^スタイルルール$/ })).toBeVisible();
     await expect(tabs.getByRole('link', { name: '設定' })).toBeVisible();
@@ -416,10 +415,10 @@ test('shell: one tab frame with counts; two tabs and Settings in one obsidian ba
     await expect(page.getByRole('heading', { name: 'スタイルルール' })).toBeVisible();
     await expect(tabs.getByRole('link', { name: /^スタイルルール$/ })).toHaveAttribute('aria-current', 'page');
     await page.setViewportSize({ width: 390, height: 844 });
-    // Phones: a 52px paper header with the menu at the top; nothing is fixed to the bottom.
+    // Phones: a 44px paper header with the menu at the top; nothing is fixed to the bottom.
     const phone = await page.locator('.mhead').boundingBox();
     expect(phone?.y).toBe(0);
-    expect(Math.round(phone?.height ?? 0)).toBe(52);
+    expect(Math.round(phone?.height ?? 0)).toBe(44);
     await expect(tabs).toBeHidden();
     expect(await page.evaluate(() => [...document.querySelectorAll('body *')].filter(el => getComputedStyle(el).position === 'fixed' && el.getBoundingClientRect().bottom >= innerHeight - 1).length)).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
@@ -776,7 +775,8 @@ test('25c B1/F28: a one-queue view has no skipped heading level, and a bulk arch
   expect(allLevels[0]).toBe(1);
   for (let i = 1; i < allLevels.length; i++) expect(allLevels[i] - allLevels[i - 1]).toBeLessThanOrEqual(1);
   expect(await page.getByRole('main').locator('.q-title').first().evaluate(el => el.tagName)).toBe('H4');
-  await page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '更新順' }).click();
+  await page.getByTestId('dash-display-trigger').click();
+  await page.getByTestId('dash-display-menu').getByRole('menuitemradio', { name: '更新順' }).click();
   expect(await page.getByRole('main').locator('.q-title').first().evaluate(el => el.tagName)).toBe('H3');
 
   const side = page.getByRole('navigation', { name: 'ビューの切り替え' });

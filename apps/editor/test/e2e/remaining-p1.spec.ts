@@ -102,7 +102,9 @@ for (const scheme of ['light', 'dark'] as const) {
       const fm = page.locator('.editor-shell .fm');
       await fm.locator('button.fm-toggle').click();
       await expect(fm.locator('.fm-row dt')).toHaveText(['タイトル', '絵文字', '種類', 'トピック', '公開', 'myCustomKey']);
-      expect(await fm.locator('.fm-row dt').first().evaluate(el => getComputedStyle(el).fontFamily)).toContain('Noto Sans JP');
+      const fmFont = await fm.locator('.fm-row dt').first().evaluate(el => getComputedStyle(el).fontFamily);
+      expect(fmFont).toMatch(/-apple-system|Hiragino Sans|sans-serif/i);
+      expect(fmFont).not.toMatch(/Shippori Mincho|Bodoni Moda/i);
       // P1-17: an off switch has an edge you can see against the paper.
       const off = await fm.locator('[role=switch][aria-checked="false"]').evaluate(el => ({ edge: getComputedStyle(el).borderTopColor, paper: getComputedStyle(document.body).backgroundColor }));
       expect(contrast(off.edge, off.paper)).toBeGreaterThanOrEqual(3);

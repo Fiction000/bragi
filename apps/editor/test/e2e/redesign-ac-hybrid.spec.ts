@@ -96,7 +96,7 @@ test('tokens, two-inbox sidebar, and 1-line high-density list meet Plan 2 (A+C) 
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--hair').trim().toLowerCase())).toBe('#2e2924');
   await page.emulateMedia({ colorScheme: 'light' });
 
-  // No obsidian masthead; 220px sunken sidebar with zero right border
+  // No obsidian masthead; 216px sunken sidebar with zero right border
   await expect(page.locator('.shell-masthead')).toHaveCount(0);
   const side = page.locator('nav.side');
   const sideMetrics = await side.evaluate(el => ({
@@ -104,7 +104,7 @@ test('tokens, two-inbox sidebar, and 1-line high-density list meet Plan 2 (A+C) 
     borderRight: getComputedStyle(el).borderRightWidth,
     y: Math.round(el.getBoundingClientRect().top),
   }));
-  expect(sideMetrics).toEqual({ width: 220, borderRight: '0px', y: 0 });
+  expect(sideMetrics).toEqual({ width: 216, borderRight: '0px', y: 0 });
 
   // Unified sidebar IA (PR 2): Documents (Drafts, Done), Style (Style rules, Examples, Suggested rules), and Archive + Settings below the divider; no Library toggle.
   await expect(side.locator('a.side-item[data-view]')).toHaveCount(7);
@@ -127,7 +127,8 @@ test('tokens, two-inbox sidebar, and 1-line high-density list meet Plan 2 (A+C) 
   const groupedFirstY = (await page.locator('.q-row').first().boundingBox())!.y;
   expect(groupedFirstY).toBeLessThanOrEqual(115);
 
-  await page.getByRole('button', { name: '更新順' }).click();
+  await page.getByTestId('dash-display-trigger').click();
+  await page.getByTestId('dash-display-menu').getByRole('menuitemradio', { name: '更新順' }).click();
   const flatMetrics = await page.evaluate(() => {
     const rows = [...document.querySelectorAll('.q-row')].map(r => r.getBoundingClientRect());
     const visible = rows.filter(r => r.top >= 0 && r.bottom <= window.innerHeight).length;
@@ -135,7 +136,7 @@ test('tokens, two-inbox sidebar, and 1-line high-density list meet Plan 2 (A+C) 
   });
   expect(flatMetrics.firstY).toBeLessThanOrEqual(115);
   expect(flatMetrics.visible).toBeGreaterThanOrEqual(13);
-  expect(flatMetrics.height).toBeLessThanOrEqual(46);
+  expect(flatMetrics.height).toBeLessThanOrEqual(40);
 
   // Zero border-left accent bands on rows or sidebar links
   const leftBorders = await page.evaluate(() => [...document.querySelectorAll('.side-item, .q-row')].filter(el => parseFloat(getComputedStyle(el).borderLeftWidth) > 0).length);
@@ -153,7 +154,7 @@ test('editor paper bar, closed-by-default right inspector, Plan C proposals, Pla
     h: Math.round(el.getBoundingClientRect().height),
     bg: getComputedStyle(el).backgroundColor,
   }));
-  expect(topStyle.h).toBe(52);
+  expect(topStyle.h).toBe(44);
   expect(topStyle.bg).toBe('rgb(246, 243, 236)');
   await expect(page.locator('.editor-tip')).toHaveCount(0);
 

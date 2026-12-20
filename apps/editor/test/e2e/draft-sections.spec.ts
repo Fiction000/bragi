@@ -133,9 +133,11 @@ test('default 分類表示 groups normalized projects/mediums in newest-first or
   await page.goto(origin);
 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^下書き\s*15$/);
-  const sort = page.getByRole('group', { name: '並べ替え' });
-  await expect(sort.getByRole('button')).toHaveText(['カテゴリ別', '更新順', '名前順']);
-  await expect(sort.getByRole('button', { name: 'カテゴリ別' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('dash-display-trigger').click();
+  const menu = page.getByTestId('dash-display-menu');
+  await expect(menu.getByRole('menuitemradio')).toHaveText(['カテゴリ別', '更新順', '名前順']);
+  await expect(menu.getByRole('menuitemradio', { name: 'カテゴリ別' })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
 
   // Verify section order (newest updated section first) and normalized labels + counts
   const groups = page.locator('.q-group');
@@ -217,12 +219,20 @@ test('1-click switching between 分類表示 / 更新順 / 名前順 persists ac
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
 
-  const sort = page.getByRole('group', { name: '並べ替え' });
+  const pickSort = async (name: string) => {
+    await page.getByTestId('dash-display-trigger').click();
+    await page.getByTestId('dash-display-menu').getByRole('menuitemradio', { name }).click();
+  };
+  const expectCheckedSort = async (name: string) => {
+    await page.getByTestId('dash-display-trigger').click();
+    await expect(page.getByTestId('dash-display-menu').getByRole('menuitemradio', { name })).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+  };
   await expect(page.locator('.q-group')).toHaveCount(8);
 
   // Switch to 更新順
-  await sort.getByRole('button', { name: '更新順' }).click();
-  await expect(sort.getByRole('button', { name: '更新順' })).toHaveAttribute('aria-pressed', 'true');
+  await pickSort('更新順');
+  await expectCheckedSort('更新順');
   await expect(page.locator('.q-group')).toHaveCount(0);
   const byUpdated = await page.locator('.q-row').evaluateAll(list => list.map(r => r.getAttribute('data-slug')));
   expect(byUpdated[0]).toBe('site-workflow');
@@ -231,14 +241,14 @@ test('1-click switching between 分類表示 / 更新順 / 名前順 persists ac
 
   // Reload keeps 更新順
   await page.reload();
-  await expect(page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '更新順' })).toHaveAttribute('aria-pressed', 'true');
+  await expectCheckedSort('更新順');
   await expect(page.locator('.q-group')).toHaveCount(0);
 
   // Switch to 名前順 and reload
-  await page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '名前順' }).click();
-  await expect(page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '名前順' })).toHaveAttribute('aria-pressed', 'true');
+  await pickSort('名前順');
+  await expectCheckedSort('名前順');
   await page.reload();
-  await expect(page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: '名前順' })).toHaveAttribute('aria-pressed', 'true');
+  await expectCheckedSort('名前順');
   const titles = await page.locator('.q-row[data-waiting="author"] .q-title').allInnerTexts();
   expect(await page.evaluate(list => {
     const c = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
@@ -246,10 +256,10 @@ test('1-click switching between 分類表示 / 更新順 / 名前順 persists ac
   }, titles)).toBe(true);
 
   // Switch back to 分類表示 and reload
-  await page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: 'カテゴリ別' }).click();
+  await pickSort('カテゴリ別');
   await expect(page.locator('.q-group')).toHaveCount(8);
   await page.reload();
-  await expect(page.getByRole('group', { name: '並べ替え' }).getByRole('button', { name: 'カテゴリ別' })).toHaveAttribute('aria-pressed', 'true');
+  await expectCheckedSort('カテゴリ別');
   await expect(page.locator('.q-group')).toHaveCount(8);
 });
 
@@ -257,6 +267,7 @@ test('search filter hides empty sections, updates per-section counts, handles 0 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
 
+  await page.getByTestId('side-search').click();
   const find = page.getByRole('searchbox', { name: '原稿を検索' });
   await find.fill('SQLite');
   await expect(page.locator('.q-group')).toHaveCount(1);

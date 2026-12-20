@@ -75,7 +75,7 @@ test.describe('the wordmark in the mastheads', () => {
       if (!wide) await page.getByRole('button', { name: 'メニューを開く' }).click();
       const brand = page.locator(wide ? '.side-brand .masthead-brand' : '.drawer-head .masthead-brand');
       await expect(brand).toBeVisible();
-      await oneWord(brand, 15.5);
+      await oneWord(brand, 13);
       await noOverflow(page);
       await shot(page, `list-${size.width}-${scheme}`);
       if (!wide) await page.keyboard.press('Escape');

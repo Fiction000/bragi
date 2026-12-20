@@ -67,7 +67,7 @@ test('1440×900: the author queue alone, its first row above 180px and all seven
   const nav = side(page);
   await expect(nav).toBeVisible();
   const box = (await nav.boundingBox())!;
-  expect([Math.round(box.x), Math.round(box.width)]).toEqual([0, 220]);
+  expect([Math.round(box.x), Math.round(box.width)]).toEqual([0, 216]);
   expect(Math.round(box.y)).toBe(0);
   const mine = item(page, /^下書き/);
   await expect(mine).toHaveAttribute('aria-current', 'page');
@@ -130,9 +130,8 @@ test('every sidebar item has its own address, back and forward follow it, and th
   await expect(page.getByTestId('archive-all-done')).toBeVisible();
   await page.goto(`${origin}/#/archived`);
   await expect(page.getByRole('main').locator('.q-row').getByRole('button', { name: /アーカイブから戻す/ })).toBeVisible();
-  // すべての原稿 is reached via the list header switch (not in sidebar), keeps draft then done order, and leaves archived out.
-  await page.goto(`${origin}/#/`);
-  await page.getByTestId('dash-all-switch').click();
+  // #/all keeps draft then done order and leaves archived out (no redundant subtitle switch in header).
+  await page.goto(`${origin}/#/all`);
   await expect(page).toHaveURL(`${origin}/#/all`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^すべての原稿/);
   await expect(async () => {
@@ -200,8 +199,10 @@ test('採否待ち: seven candidates fit in 900px, a decision takes one off the 
 test('an article hides the sidebar, and ← the author queue returns to the same view, search, order and scroll', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 360 });
   await page.goto(`${origin}/#/all`);
+  await page.getByTestId('dash-display-trigger').click();
+  await page.getByTestId('dash-display-menu').getByRole('menuitemradio', { name: '名前順' }).click();
+  await page.getByTestId('side-search').click();
   const find = page.getByRole('searchbox');
-  await page.getByRole('button', { name: '名前順' }).click();
   await find.fill('合成');
   const rows = page.getByRole('main').locator('.q-row');
   const count = await rows.count();
@@ -218,18 +219,20 @@ test('an article hides the sidebar, and ← the author queue returns to the same
   await back.click();
   await expect(page).toHaveURL(`${origin}/#/all`);
   await expect(find).toHaveValue('合成');
-  await expect(page.getByRole('button', { name: '名前順' })).toHaveAttribute('aria-pressed', 'true');
   await expect(rows).toHaveCount(count);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(scrolled);
+  await page.getByTestId('dash-display-trigger').click();
+  await expect(page.getByTestId('dash-display-menu').getByRole('menuitemradio', { name: '名前順' })).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
   // The browser's back button returns the same way.
   await page.getByRole('main').locator('.q-row a.open').first().click();
   await expect(page.locator('.ProseMirror')).toBeVisible();
   await page.goBack();
   await expect(find).toHaveValue('合成');
-  // Each view keeps its own search: the drafts view starts empty.
+  // Each view keeps its own search: the drafts view starts clean.
   await item(page, /^下書き/).click();
-  await expect(find).toHaveValue('');
-  await page.getByTestId('dash-all-switch').click();
+  await expect(page.locator('.dash-search-bar')).toHaveCount(0);
+  await page.goto(`${origin}/#/all`);
   await expect(find).toHaveValue('合成');
   // From the drafts view, the way back is named after it.
   await item(page, /^下書き/).click();
@@ -240,16 +243,18 @@ test('an article hides the sidebar, and ← the author queue returns to the same
 test('/ finds from a list, jumps to すべて from views without a search, and does nothing under a dialog; Esc clears then leaves', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin);
+  await expect(page.locator('.q-row').first()).toBeVisible();
   const find = page.getByRole('searchbox');
-  await expect(find).toBeVisible();
+  await expect(find).toHaveCount(0);
   await page.keyboard.press('/');
+  await expect(find).toBeVisible();
   await expect(find).toBeFocused();
   await page.keyboard.type('合成');
   await page.keyboard.press('Escape');
   await expect(find).toHaveValue('');
   await expect(find).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(find).not.toBeFocused();
+  await expect(page.locator('.dash-search-bar')).toHaveCount(0);
   for (const hash of ['#/proposals', '#/settings']) {
     await page.goto(`${origin}/${hash}`);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
@@ -285,7 +290,7 @@ for (const [width, height] of [[390, 844], [820, 1180]] as const) {
     await expect(side(page)).toBeHidden();
     const head = page.locator('.mhead');
     await expect(head).toBeVisible();
-    expect(Math.round((await head.boundingBox())!.height)).toBe(52);
+    expect(Math.round((await head.boundingBox())!.height)).toBe(44);
     await expect(head).toContainText(/下書き\s*8/);
     const menu = head.getByRole('button', { name: 'メニューを開く' });
     const m = (await menu.boundingBox())!;
@@ -379,6 +384,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
 test('returning from the journal demo keeps the draft search', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(origin + '/#/all');
+  await page.getByTestId('side-search').click();
   const find = page.getByRole('searchbox');
   await find.fill('合成');
   await page.evaluate(() => { location.hash = '#/copy-demo'; });

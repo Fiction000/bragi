@@ -262,8 +262,7 @@ test('keyboard focus uses the unified ink ring on light surfaces and high-contra
   expect(summaryFocus.outlineStyle).toBe('solid');
   expect(summaryFocus.outlineColor).toBe('rgb(43, 39, 35)');
 
-  await page.locator('nav.side a[data-view="mine"]').click();
-  await page.getByTestId('dash-all-switch').click();
+  await page.goto(`${origin}/#/all`);
   await page.getByText('Bragi へようこそ').first().click();
   const p = page.locator('.ProseMirror p').first();
   await expect(p).toBeVisible();

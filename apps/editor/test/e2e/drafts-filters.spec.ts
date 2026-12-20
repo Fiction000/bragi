@@ -47,6 +47,7 @@ test('a search left on when the last live draft is archived keeps its box and it
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${origin}/#/all`);
+  await page.getByTestId('side-search').click();
   const find = page.getByRole('searchbox', { name: '原稿を検索' });
   await find.fill('live-one');
   await expect(page.locator('.q-row')).toHaveCount(1);
@@ -68,12 +69,14 @@ test('/ finds only when no dialog is open', async ({ page }) => {
   server = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, port: 0, github: null, taskNotesDir: null, distill: null });
   origin = `http://127.0.0.1:${server.address().port}`;
   await page.goto(origin);
+  await expect(page.locator('.q-row').first()).toBeVisible();
   const find = page.getByRole('searchbox', { name: '原稿を検索' });
-  await expect(find).toBeVisible();
+  await expect(find).toHaveCount(0);
   await page.evaluate(() => { const d = document.createElement('div'); d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true'); d.id = 'fake-modal'; document.body.append(d); });
   await page.keyboard.press('/');
-  await expect(find).not.toBeFocused();
+  await expect(find).toHaveCount(0);
   await page.evaluate(() => document.getElementById('fake-modal')!.remove());
   await page.keyboard.press('/');
+  await expect(find).toBeVisible();
   await expect(find).toBeFocused();
 });

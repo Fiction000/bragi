@@ -3,8 +3,6 @@ import '@fontsource/bodoni-moda/500.css';
 import '@fontsource/shippori-mincho/400.css';
 import '@fontsource/shippori-mincho/500.css';
 import '@fontsource/m-plus-1-code/400.css';
-import '@fontsource/noto-sans-jp/400.css';
-import '@fontsource/noto-sans-jp/500.css';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 // The editor's styles stay here, where its module used to be imported, so the cascade is the same as when it was one file;

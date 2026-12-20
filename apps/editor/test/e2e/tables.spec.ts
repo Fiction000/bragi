@@ -95,13 +95,14 @@ for (const scheme of ['light', 'dark'] as const) {
     const style = await page.evaluate(() => {
       const table = document.querySelector('.ProseMirror table')!;
       const resolve = (value: string) => { const probe = document.createElement('span'); probe.style.color = value; document.body.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; };
+      const resolveFont = (value: string) => { const probe = document.createElement('span'); probe.style.fontFamily = value; document.body.append(probe); const fam = getComputedStyle(probe).fontFamily; probe.remove(); return fam; };
       const cell = (el: Element) => { const s = getComputedStyle(el); return { align: s.textAlign, bottom: `${s.borderBottomWidth} ${s.borderBottomStyle} ${s.borderBottomColor}`, top: s.borderTopWidth, weight: s.fontWeight, size: s.fontSize, color: s.color }; };
       const wrapper = getComputedStyle(table.closest('.tableWrapper')!), own = getComputedStyle(table);
       return {
         header: [...table.querySelectorAll('th')].map(cell),
         body: [...table.querySelectorAll('td')].map(cell),
         frame: { tableTop: own.borderTopWidth, wrapperTop: wrapper.borderTopWidth, wrapperShadow: wrapper.boxShadow, family: own.fontFamily },
-        sans: getComputedStyle(document.body).getPropertyValue('--font-sans').trim(),
+        sans: resolveFont('var(--font-sans)'),
         muted: resolve('var(--ink-muted)'), border: resolve('var(--border)'), strong: resolve('var(--ink-strong)'),
       };
     });

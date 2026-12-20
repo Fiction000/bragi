@@ -1,7 +1,7 @@
 // The Claude Code CLI (`claude -p`): one isolated call per turn (no settings, MCP, skills or tools), the prompt on stdin.
 // Failures are ProviderErrors of a fixed message: the CLI's stdout and stderr are read only to tell their kind (not logged
 // in, rate limited, …). Its environment is the allow-list in child-env.mjs, never Bragi's keys (I2), and no shell (I3).
-import { runCli, forWindowsShell } from '../run-cli.mjs';
+import { runCli, forWindowsShell, unsafeShellCommand } from '../run-cli.mjs';
 export { forWindowsShell };
 import { cliEnv } from '../child-env.mjs';
 import { ProviderError, kindFromText } from '../errors.mjs';
@@ -24,7 +24,7 @@ function lastResult(stdout) {
 export function refuseOnWindowsShell(command, argv, platform = process.platform) {
   // cmd.exe would still read these inside quotes (and treats CR/LF as command separators); refuse rather than escape.
   const shell = platform === 'win32' && !/\.exe$/i.test(command);
-  if (shell && [command, ...argv].some(a => /["%&|<>^!\r\n]/.test(a))) throw new Error('BRAGI_CLAUDE_BIN and BRAGI_DISTILL_MODEL may not contain " % & | < > ^ ! or newlines on Windows');
+  if (shell && (unsafeShellCommand(command) || argv.some(a => /["%&|<>^!\r\n]/.test(a)))) throw new Error('BRAGI_CLAUDE_BIN and BRAGI_DISTILL_MODEL may not contain " % & | < > ^ ! or newlines on Windows');
 }
 
 /** The CLI's answer, sorted: what it was cut off or refused for counts before the generic error flag. */
@@ -40,7 +40,7 @@ function readAnswer(data) {
  * `complete(prompt, { images, signal }) -> Promise<string>`. `env` is read at each call, not once: the environment it comes
  * from may change while the editor runs.
  */
-export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs = 300_000, env = process.env } = {}) {
+export function claudeCliAgent({ command = 'claude', fallback = false, model = '', args, timeoutMs = 300_000, env = process.env } = {}) {
   const plainArgv = args ?? claudeArgs(model);
   refuseOnWindowsShell(command, plainArgv);
   const complete = async (prompt, { images = [], signal } = {}) => {
@@ -48,7 +48,7 @@ export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs
     const input = images.length
       ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: [...images.map(image => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), { type: 'text', text: prompt }] } })}\n`
       : prompt;
-    const { code, stdout, stderr } = await runCli(command, argv, { input, env: cliEnv(env, ['CLAUDE_CONFIG_DIR']), timeoutMs, signal });
+    const { code, stdout, stderr } = await runCli(command, argv, { input, fallback, env: cliEnv(env, ['CLAUDE_CONFIG_DIR']), timeoutMs, signal });
     // Read for its kind only: a logged-out CLI says so on stdout and exits 1.
     if (code !== 0) throw new ProviderError(kindFromText(`${stdout}\n${stderr}`), CLAUDE);
     let data;
@@ -60,12 +60,12 @@ export function claudeCliAgent({ command = 'claude', model = '', args, timeoutMs
 }
 
 /** `--version`, then `auth status`: installed and signed in, without a prompt or a token spent. */
-export async function probeClaudeCli({ command = 'claude', env = process.env, timeoutMs = PROBE_TIMEOUT } = {}) {
+export async function probeClaudeCli({ command = 'claude', fallback = false, env = process.env, timeoutMs = PROBE_TIMEOUT } = {}) {
   refuseOnWindowsShell(command, []);
   const childEnv = cliEnv(env, ['CLAUDE_CONFIG_DIR']);
-  const version = await runCli(command, ['--version'], { env: childEnv, timeoutMs });
+  const version = await runCli(command, ['--version'], { fallback, env: childEnv, timeoutMs });
   if (version.code !== 0) throw new ProviderError('unknown', CLAUDE);
-  const auth = await runCli(command, ['auth', 'status', '--json'], { env: childEnv, timeoutMs });
+  const auth = await runCli(command, ['auth', 'status', '--json'], { fallback, env: childEnv, timeoutMs });
   let status = null;
   try { status = JSON.parse(auth.stdout); } catch { /* the exit code decides */ }
   if (auth.code !== 0 || status?.loggedIn === false) throw new ProviderError('not_logged_in', CLAUDE);
@@ -75,11 +75,11 @@ export async function probeClaudeCli({ command = 'claude', env = process.env, ti
 }
 
 /** @returns {import('../types.d.ts').AgentProvider} */
-export function claudeCliProvider({ command = 'claude', model = '', env = process.env } = {}) {
-  const complete = claudeCliAgent({ command, model, env });
+export function claudeCliProvider({ command = 'claude', fallback = false, model = '', env = process.env } = {}) {
+  const complete = claudeCliAgent({ command, fallback, model, env });
   return {
     descriptor: descriptorFor(CLAUDE),
     complete: async ({ prompt, images, signal }) => ({ text: await complete(prompt, { images, signal }) }),
-    probe: () => probeClaudeCli({ command, env }),
+    probe: () => probeClaudeCli({ command, fallback, env }),
   };
 }

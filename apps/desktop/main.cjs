@@ -81,9 +81,9 @@ async function launch() {
     const configFile = desktopConfigFile();
     let started;
     try {
-      const { enrichedPath } = require(path.join(path.dirname(serverEntry), 'cli-path.cjs'));
+      const { desktopServerEnv } = require(path.join(path.dirname(serverEntry), 'cli-path.cjs'));
       started = await startServer({
-        baseEnv: { ...process.env, PATH: await enrichedPath(), BRAGI_DESKTOP_PATH_READY: '1' },
+        baseEnv: await desktopServerEnv(),
         // The broker answers from the first message on: the server reads its key before it reports a port.
         fork: (entry, args, options) => {
           const child = utilityProcess.fork(entry, args, options);

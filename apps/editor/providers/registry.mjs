@@ -1,6 +1,6 @@
 // The one factory for agents. The settings file and the environment name a provider (settings.mjs); this turns that
 // choice into the runs every feature calls (⌘K, 尋ねる, the section review and the finish-time distillation alike).
-import { findCli as findExecutable } from '@wle/core';
+import { resolveAgentCli } from '@wle/core';
 import os from 'node:os';
 import { codexCliAgent, codexCliProvider } from './adapters/codex-cli.mjs';
 import { DESCRIPTORS, descriptorFor } from './descriptors.mjs';
@@ -17,15 +17,15 @@ const fail = (message, status) => Object.assign(new Error(message), { status });
 // What each dialect needs from the choice, and how to call it. A new dialect is one entry.
 const ADAPTERS = {
   'claude-cli': {
-    key: c => [c.bin, c.model],
+    key: c => [c.bin, c.model, c.env.HOME, c.env.PATH],
     // The CLI's environment is filtered from the one the choice was made with (child-env.mjs), not always this process's.
-    runs: c => oneShotProvider('claude', claudeCliAgent({ command: c.bin, model: c.model, env: c.env }), { vision: true }),
-    provider: c => claudeCliProvider({ command: c.bin, model: c.model, env: c.env }),
+    runs: c => oneShotProvider('claude', claudeCliAgent({ command: c.bin, fallback: true, model: c.model, env: c.env }), { vision: true }),
+    provider: c => claudeCliProvider({ command: c.bin, fallback: true, model: c.model, env: c.env }),
   },
   'codex-cli': {
     key: c => [c.bin, c.model, c.env.HOME, c.env.CODEX_HOME, c.env.PATH],
-    runs: c => oneShotProvider('codex', codexCliAgent({ command: c.bin, model: c.model, env: c.env })),
-    provider: c => codexCliProvider({ command: c.bin, model: c.model, env: c.env }),
+    runs: c => oneShotProvider('codex', codexCliAgent({ command: c.bin, fallback: true, model: c.model, env: c.env })),
+    provider: c => codexCliProvider({ command: c.bin, fallback: true, model: c.model, env: c.env }),
   },
   'anthropic-messages': {
     key: c => [c.baseUrl, c.model, c.apiKey],
@@ -151,5 +151,6 @@ export function resolveDistill(env = process.env, options) {
 export async function findCli(descriptor, { env = process.env, home, systemDirs } = {}) {
   const bin = descriptor.id === 'codex-cli' ? env.BRAGI_CODEX_BIN : env.BRAGI_CLAUDE_BIN;
   const options = { env, home, systemDirs };
-  return (bin && await findExecutable(bin, options)) || findExecutable(descriptor.detect.names[0], options);
+  const name = descriptor.detect.names[0];
+  return (await resolveAgentCli(bin || name, name, options))?.file ?? null;
 }

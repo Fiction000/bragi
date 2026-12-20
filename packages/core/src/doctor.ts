@@ -1,5 +1,6 @@
 // `bragi doctor`: 7-category end-to-end readiness diagnostics (config, folders, ledger, mcp_server, clients, skills, editor_http).
 // Strictly read-only (never writes files or alters client configs), never leaks secrets, and returns structured JSON or human-readable output.
+import { resolveAgentCli } from './cli-path.ts';
 import { spawn } from 'node:child_process';
 import { constants, promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -11,7 +12,6 @@ import {
   cliMcpLaunch,
   CONNECT_CLIENT_IDS,
   enrichedPath,
-  findCli,
   inspectConnectClients,
   type ConnectClientId,
   type LaunchSpec,
@@ -87,7 +87,7 @@ async function checkConfiguredAgentBinary(
         : (settings?.provider?.id === chosen ? (settings.provider.bin ?? null) : null);
 
   const targetBin = customBin || defaultBin;
-  const resolved = await findCli(targetBin, { ...opts, env });
+  const resolved = (await resolveAgentCli(targetBin, defaultBin, { ...opts, env }))?.file;
   if (resolved) {
     return {
       id: 'agent',

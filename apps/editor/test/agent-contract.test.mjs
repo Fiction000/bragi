@@ -89,12 +89,13 @@ process.stdin.on('end', () => {
 });
 `);
   if (codex && process.platform === 'win32') {
-    const dir = path.join(tmp, 'node_modules/@openai/codex/bin');
+    const dir = path.join(tmp, 'global/5/node_modules/@openai/codex/bin');
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, 'codex.js'), 'import(' + json(pathToFileURL(script).href) + ')');
   }
   const bin = path.join(tmp, process.platform === 'win32' ? 'fake-claude.cmd' : 'fake-claude');
-  await writeFile(bin, process.platform === 'win32' ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  const shim = codex ? '@node "%~dp0\\global\\5\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n' : `@"${process.execPath}" "${script}" %*\r\n`;
+  await writeFile(bin, process.platform === 'win32' ? shim : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
   await chmod(bin, 0o755);
   return {
     env: codex ? { BRAGI_AGENT: 'codex', BRAGI_CODEX_BIN: bin, CODEX_HOME: tmp } : { BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: bin },

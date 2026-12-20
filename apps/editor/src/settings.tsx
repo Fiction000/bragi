@@ -95,23 +95,31 @@ function AgentRow() {
   const [choice, setChoice] = useState<string | null>(null);
   const [key, setKey] = useState('');
   const [model, setModel] = useState('');
+  const savedCodexModel = useRef('');
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const [attempt, setAttempt] = useState(0);
   // When no agent is active (mode === null), highlight NO_AGENT ("Don't use an agent").
-  const take = useCallback((b: AgentAnswer) => { setAgent(b); setModel(b.agents.find(o => o.agent === 'codex')?.model ?? ''); setChoice(b.agent.mode ?? NO_AGENT); }, []);
+  const take = useCallback((b: AgentAnswer, keepDraft = false) => {
+    setAgent(b);
+    setChoice(b.agent.mode ?? NO_AGENT);
+    if (b.agent.mode === 'codex') {
+      savedCodexModel.current = b.agents.find(o => o.agent === 'codex')?.model ?? '';
+      if (!keepDraft) setModel(savedCodexModel.current);
+    }
+  }, []);
   useEffect(() => {
     let live = true;
     getJson<AgentAnswer>('/api/settings', b => typeof b.agent === 'object' && Array.isArray(b.agents)).then(b => { if (live) { take(b); setFailure(null); } }).catch(e => { if (live) setFailure(failureOf(e)); });
     return () => { live = false; };
   }, [attempt, take]);
-  const send = useCallback(async (next: string, apiKey?: string, model?: string) => {
+  const send = useCallback(async (next: string, apiKey?: string, model?: string, keepDraft = false) => {
     setBusy(true); setSaid(null);
     try {
       const response = await fetch('/api/settings/agent', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agent: next, model, ...(apiKey ? { apiKey } : {}) }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) { setSaid(agentReason(body, response.status)); return false; }
-      take(body); setKey('');
+      take(body, keepDraft); setKey('');
       if (apiKey) setSaid({ ok: true, key: 'settings.key.saved' });
       return true;
     } catch (e) { setSaid({ ok: false, text: (e as Error).message }); return false; }
@@ -126,7 +134,7 @@ function AgentRow() {
     setChoice(next);
     if (next === NO_AGENT) { void send(NO_AGENT).then(ok => { if (!ok) setChoice(before); }); return; }
     const option = agent.agents.find(o => o.agent === next);
-    if (option?.kind === 'cli' || option?.keyConfigured) void send(next).then(ok => { if (!ok) setChoice(before); });
+    if (option?.kind === 'cli' || option?.keyConfigured) void send(next, undefined, next === 'codex' ? savedCodexModel.current : undefined, true).then(ok => { if (!ok) setChoice(before); });
   };
   return <Row id="agent" title={t('settings.agent.title')}>
     <p className="settings-sub settings-lead">{t('settings.agent.lead')}</p>

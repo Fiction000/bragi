@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { codexShimTarget } from '@wle/core';
 import * as cli from '../providers/run-cli.mjs';
 import { refuseOnWindowsShell } from '../providers/adapters/claude-cli.mjs';
 
@@ -27,10 +28,10 @@ test('Windows Codex shims resolve npm and pnpm targets without executing batch t
     const target = path.join(dir, 'codex.js');
     await writeFile(target, '');
     await writeFile(file, '@node "' + prefix + '\\' + root.replaceAll('/', '\\') + '\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n');
-    assert.equal(await cli.codexShimTarget(file), target);
+    assert.equal(await codexShimTarget(file), target);
     await rm(target);
     await writeFile(file, '@echo off\r\nmalicious.exe "%USERPROFILE%\\codex.js"');
-    assert.equal(await cli.codexShimTarget(file), null);
+    assert.equal(await codexShimTarget(file), null);
   }
 });
 

@@ -399,7 +399,7 @@ A server started without `--desktop` writes no log unless `--activity-log <file>
 
 ### Using Codex inside Bragi
 
-Run `codex login`, then choose Codex in **Built-in AI agent**. For a settings file, use `"agent": "codex"` or `"provider": { "id": "codex-cli", "model": "gpt-6.3-astra" }`. The environment overrides the file. Leave the model blank to follow the top-level Codex model. The editor sends text on stdin to an ephemeral, read-only `codex exec` session in a temporary folder. It ignores other user configuration, including MCP servers. Codex handles sign-in.
+Run `codex login`, then choose Codex in **Built-in AI agent**. For a settings file, use `"agent": "codex"` or `"provider": { "id": "codex-cli", "model": "gpt-6.3-astra" }`. The environment overrides the file. Leave the model blank to follow the top-level Codex model. The editor sends text on stdin to an ephemeral, read-only `codex exec` session in a temporary folder. It ignores other user configuration, including MCP servers. Bragi disables command execution, web search, project instructions, hooks, plugins, and subagents. A Codex version that rejects these options cannot run the request. Codex handles sign-in.
 
 ### Connecting AI agents in Settings (`#/settings`)
 

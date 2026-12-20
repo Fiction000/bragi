@@ -18,7 +18,7 @@ function probeLoginPath(home: string, env: NodeJS.ProcessEnv): Promise<string> {
   }
   if (!/^\/(?:bin|usr\/bin|opt\/homebrew\/bin|usr\/local\/bin)\/(?:sh|bash|zsh|fish|dash)$/.test(shell)) return Promise.resolve('');
   // A login script can print a banner, block, or fail. Accept only the framed PATH.
-  return loginPath ??= new Promise(resolve => {
+  return loginPath ??= new Promise<string>(resolve => {
     const child = execFile(shell!, ['-lc', 'printf "\\0%s\\0" "$PATH"'], {
       cwd: home, env: { HOME: home, USER: env.USER, SHELL: shell, PATH: env.PATH },
       timeout: 1200, killSignal: 'SIGKILL', maxBuffer: 65536, encoding: 'utf8',
@@ -29,6 +29,9 @@ function probeLoginPath(home: string, env: NodeJS.ProcessEnv): Promise<string> {
     child.stdin?.end();
     // Startup scripts may leave descendants holding the output pipe open.
     const timer = setTimeout(() => resolve(''), 1400);
+  }).then(value => {
+    if (!value) loginPath = undefined;
+    return value;
   });
 }
 
@@ -86,6 +89,50 @@ export async function findCli(binary: string, options: PathOptions = {}): Promis
       await fs.access(file, win ? constants.F_OK : constants.X_OK);
       if ((await fs.stat(file)).isFile()) return file;
     } catch { /* try the next candidate */ }
+  }
+  return null;
+}
+
+export async function desktopServerEnv(options: PathOptions = {}): Promise<NodeJS.ProcessEnv & { PATH: string }> {
+  const env = { ...(options.env ?? process.env) };
+  if ((options.platform ?? process.platform) === 'win32') {
+    for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+  }
+  return { ...env, PATH: await enrichedPath(options), BRAGI_DESKTOP_PATH_READY: '1' };
+}
+
+// npm and pnpm shims contain a literal package entry relative to the shim directory.
+// Never evaluate a batch file or expand arbitrary variables to find it.
+export async function codexShimTarget(file: string): Promise<string | null> {
+  const dir = path.dirname(file);
+  const entry = 'node_modules/@openai/codex/bin/codex.js';
+  const sibling = path.join(dir, entry);
+  if ((await fs.stat(sibling).catch(() => null))?.isFile()) return sibling;
+  const stat = await fs.stat(file).catch(() => null);
+  if (!stat?.isFile() || stat.size > 65536) return null;
+  const text = (await fs.readFile(file, 'utf8').catch(() => '')).replaceAll('\\', '/');
+  for (const match of text.matchAll(/"(?:%~dp0|%dp0%)\/?([^"%\r\n]*?node_modules\/@openai\/codex\/bin\/codex\.js)"/gi)) {
+    const relative = match[1];
+    if (/[:!]/.test(relative) || path.isAbsolute(relative)) continue;
+    const target = path.resolve(dir, relative);
+    if ((await fs.stat(target).catch(() => null))?.isFile()) return target;
+  }
+  return null;
+}
+
+// Settings, doctor and execution all need a runnable command, not just a matching shim.
+export async function resolveAgentCli(binary: string, name: string, options: PathOptions = {}, fallback = true) {
+  const win = (options.platform ?? process.platform) === 'win32';
+  for (const candidate of new Set(fallback ? [binary, name] : [binary])) {
+    const file = await findCli(candidate, options);
+    if (!file) continue;
+    if (win && name === 'codex' && /\.(cmd|bat)$/i.test(file)) {
+      const entry = await codexShimTarget(file);
+      const node = entry && await findCli('node.exe', options);
+      if (node && entry) return { file, command: node, prefix: [entry] };
+      continue;
+    }
+    return { file, command: file, prefix: [] as string[] };
   }
   return null;
 }

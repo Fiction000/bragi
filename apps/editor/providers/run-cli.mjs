@@ -1,12 +1,49 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { enrichedPath, findCli } from '@wle/core';
+import { enrichedPath, resolveAgentCli } from '@wle/core';
 import { ProviderError } from './errors.mjs';
 
 /** cmd.exe joins arguments with spaces and drops empty ones: quote anything that is not a plain word. */
 export const forWindowsShell = args => args.map(a => (/^[\w\-.:/\\=]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`));
+
+// An ampersand in a full path is quoted by forWindowsShell. Expansion and quote
+// characters, or a bare command containing shell operators, are never allowed.
+export const unsafeShellCommand = command =>
+  /["%|<>^!\r\n]/.test(command) || (command.includes('&') && !path.win32.isAbsolute(command));
+
+const active = new Map();
+function stopGroups() {
+  for (const [pid, cleanup] of active) {
+    try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
+    try { cleanup?.(); } catch { /* exiting */ }
+  }
+}
+function parentSignal(signal) {
+  stopGroups();
+  // Respect the server's own shutdown handlers. Otherwise restore the default action.
+  if (process.listenerCount(signal) === 1) {
+    process.off(signal, parentSignal);
+    process.kill(process.pid, signal);
+  }
+}
+function trackGroup(child, cleanup) {
+  if (!child.pid) return;
+  if (!active.size) {
+    process.prependListener('SIGINT', parentSignal);
+    process.prependListener('SIGTERM', parentSignal);
+    process.on('exit', stopGroups);
+  }
+  active.set(child.pid, cleanup);
+  child.once('close', () => {
+    active.delete(child.pid);
+    if (!active.size) {
+      process.off('SIGINT', parentSignal);
+      process.off('SIGTERM', parentSignal);
+      process.off('exit', stopGroups);
+    }
+  });
+}
 
 // cmd.exe answers 9009, and says so, when the command it was asked to start does not exist.
 const NOT_FOUND_ON_WINDOWS = /is not recognized as an internal or external command/i;
@@ -15,22 +52,17 @@ const NOT_FOUND_ON_WINDOWS = /is not recognized as an internal or external comma
  * One run of the CLI to its end: `{ code, stdout, stderr }`, or a ProviderError (not installed, timed out, cancelled).
  * On Windows the CLI is usually a .cmd shim, which Node only starts through cmd.exe; ending it then ends the whole tree.
  */
-export async function runCli(command, argv, { input = '', env, timeoutMs, signal, provider = 'claude-cli', cwd = os.tmpdir() }) {
+export async function runCli(command, argv, { input = '', env, fallback = false, onParentExit, timeoutMs, signal, provider = 'claude-cli', cwd = os.tmpdir() }) {
   env.PATH = await enrichedPath({ env });
   delete env.Path;
-  const resolved = await findCli(command, { env });
+  const resolved = await resolveAgentCli(command, provider === 'codex-cli' ? 'codex' : 'claude', { env }, fallback);
   if (!resolved) throw new ProviderError('not_installed', provider);
-  command = resolved;
-  if (process.platform === 'win32' && provider === 'codex-cli' && /\.(cmd|bat)$/i.test(command)) {
-    // Launch the npm entry point directly. Never send prompts or model names through cmd.exe.
-    const entry = path.join(path.dirname(command), 'node_modules/@openai/codex/bin/codex.js');
-    const node = await findCli('node.exe', { env });
-    if (!node || !existsSync(entry)) throw new ProviderError('not_installed', provider);
-    command = node;
-    argv = [entry, ...argv];
-  }
+  command = resolved.command;
+  argv = [...resolved.prefix, ...argv];
   const shell = process.platform === 'win32' && !/\.exe$/i.test(command);
-  if (shell && (provider !== 'claude-cli' || /["%&|<>^!\r\n]/.test(command))) throw new ProviderError('unsupported', provider);
+  if (shell && (provider !== 'claude-cli' || unsafeShellCommand(command) || argv.some(arg => /["%&|<>^!\r\n]/.test(arg)))) {
+    throw new ProviderError('unsupported', provider);
+  }
   return new Promise((resolve, reject) => {
     let settled = false, child;
     const done = (fn, value) => { if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener('abort', aborted); fn(value); };
@@ -50,6 +82,7 @@ export async function runCli(command, argv, { input = '', env, timeoutMs, signal
     signal?.addEventListener('abort', aborted, { once: true });
     const options = { stdio: ['pipe', 'pipe', 'pipe'], cwd, env, detached: process.platform !== 'win32', windowsHide: true };
     child = shell ? spawn(forWindowsShell([command])[0], forWindowsShell(argv), { ...options, shell: true }) : spawn(command, argv, options);
+    if (options.detached) trackGroup(child, onParentExit);
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');

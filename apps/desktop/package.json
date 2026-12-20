@@ -25,7 +25,8 @@
   "build": {
     "appId": "dev.bragi.desktop",
     "productName": "Bragi",
-    "files": ["main.cjs", "preload.cjs", "server-process.cjs", "window-chrome.cjs", "window-bounds.cjs", "theme-source.cjs", "saved-place.cjs", "secret-broker.cjs"],
+    "protocols": [{ "name": "Bragi", "schemes": ["bragi"] }],
+    "files": ["main.cjs", "preload.cjs", "server-process.cjs", "window-chrome.cjs", "window-bounds.cjs", "theme-source.cjs", "saved-place.cjs", "secret-broker.cjs", "deep-link.cjs"],
     "extraResources": [{ "from": "bundle", "to": "server" }],
     "directories": { "output": "dist" },
     "mac": { "icon": "build/icon.icns", "target": [{ "target": "dmg", "arch": ["arm64"] }], "identity": "-", "hardenedRuntime": false, "category": "public.app-category.productivity" }

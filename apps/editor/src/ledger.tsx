@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 
 import { CloseIcon } from './close-icon';
 import ConfirmDialog from './confirm-dialog';
 import { BragiIcon, type BragiIconName } from './icons';
-import { ledgerScopeIconFor } from './icon-resolve';
+import { ledgerScopeIconFor, viewIconFor } from './icon-resolve';
 import './dashboard.css';
 import { t, tLabel } from './i18n';
 import { formatLedgerSource, formatScope, mediumLabel } from './display-names';
@@ -184,8 +184,9 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
     }
   }
 
-  if (!ledger && failure) return <main className="dash ledger"><header className="ledger-head"><div className="ledger-head-left"><h1>{t('ledger.title')}</h1></div></header><LoadError what={t('ledger.what')} failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
-  if (!ledger) return <main className="dash ledger" aria-busy="true"><header className="ledger-head"><div className="ledger-head-left"><h1>{t('ledger.title')}</h1></div></header><Loading /></main>;
+  const bareTitlebar = <header className="ledger-head titlebar"><div className="ledger-head-left"><h1 className="titlebar-title"><BragiIcon name={viewIconFor('ledger')} size={14} className="titlebar-icon" />{t('ledger.title')}</h1></div></header>;
+  if (!ledger && failure) return <main className="dash ledger">{bareTitlebar}<LoadError what={t('ledger.what')} failure={failure} retrying={loading} onRetry={() => void load()} /></main>;
+  if (!ledger) return <main className="dash ledger" aria-busy="true">{bareTitlebar}<Loading /></main>;
   const listed = ledger.decisions.filter(d => showRetired || d.meta.status === 'active');
   // The filters offer only what the listed decisions hold; one no longer offered falls back to all.
   const scopes = SCOPE_ORDER.filter(sc => listed.some(d => d.meta.scope === sc));
@@ -202,10 +203,10 @@ export default function LedgerPage({ onChanged, view: asked = 'rules', onView }:
   const media = [...new Set([...drafts.map(d => d.medium), ...ledger.decisions.map(d => d.meta.medium), ...(examples ?? []).map(e => e.medium)].filter((m): m is string => Boolean(m)))].sort((a, b) => a.localeCompare(b, 'ja'));
   const activeRules = ledger.decisions.length - retired;
   return <main className="dash ledger" data-view={view}>
-    <header className="ledger-head">
+    <header className="ledger-head titlebar">
       <div className="ledger-head-left">
-        <h1>{view === 'examples' ? t('example.viewTitle') : t('ledger.title')}</h1>
-        <span className="ledger-head-count figures">{view === 'examples' ? (activeExamples ?? 0) : activeRules}</span>
+        <h1 className="titlebar-title"><BragiIcon name={viewIconFor(view === 'examples' ? 'examples' : 'ledger')} size={14} className="titlebar-icon" />{view === 'examples' ? t('example.viewTitle') : t('ledger.title')}</h1>
+        <span className="ledger-head-count titlebar-count figures">{view === 'examples' ? (activeExamples ?? 0) : activeRules}</span>
         <ViewSwitch view={view} rules={activeRules} examples={activeExamples} onView={pick} />
       </div>
       <div className="ledger-head-side">

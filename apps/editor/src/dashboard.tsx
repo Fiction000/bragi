@@ -451,8 +451,9 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
 
   const heading = viewLabel(shownView, scan && { plain: Boolean(scan.plain), author: authorOf(scan.author) });
   const viewIcon = viewIconFor(shownView);
-  if (!scan && failure) return <main className="dash"><h1 className="dash-view-title"><BragiIcon name={viewIcon} size={18} className="dash-view-icon" /><span>{heading}</span></h1><LoadError what={t('dash.what')} failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /></main>;
-  if (!scan) return <main className="dash" aria-busy="true"><h1 className="dash-view-title"><BragiIcon name={viewIcon} size={18} className="dash-view-icon" /><span>{heading}</span></h1><Loading /></main>;
+  const bareTitlebar = <div className="dash-head titlebar"><div className="dash-head-left"><h1 className="dash-view-title titlebar-title"><BragiIcon name={viewIcon} size={14} className="dash-view-icon titlebar-icon" /><span>{heading}</span></h1></div></div>;
+  if (!scan && failure) return <main className="dash">{bareTitlebar}<LoadError what={t('dash.what')} failure={failure} retrying={loading} onRetry={() => setAttempt(n => n + 1)} /></main>;
+  if (!scan) return <main className="dash" aria-busy="true">{bareTitlebar}<Loading /></main>;
 
   const hygiene: HygieneSettings = scan.hygiene ?? DEFAULT_HYGIENE;
   const now = new Date();
@@ -865,7 +866,7 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
             <svg className="q-group-chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
               <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <BragiIcon name={channelIconFor(group.key)} size={14} className="q-group-icon" />
+            <BragiIcon name={channelIconFor(group.key)} size={13} className="q-group-icon" />
             <span className="q-group-name">{group.label}</span>
             <span className="q-group-count figures">{group.items.length}</span>
           </button>
@@ -1003,12 +1004,12 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
   const selectableCount = shownView === 'mine' ? draftQueueItems.length : shownView === 'done' ? doneVisible.length : 0;
 
   return <main ref={mainRef} tabIndex={-1} className="dash" data-view={shownView}>
-    <div className="dash-head">
+    <div className="dash-head titlebar">
       <div className="dash-head-left">
-        <h1 id="dash-view-title" className="dash-view-title">
-          <BragiIcon name={viewIcon} size={18} className="dash-view-icon" />
+        <h1 id="dash-view-title" className="dash-view-title titlebar-title">
+          <BragiIcon name={viewIcon} size={14} className="dash-view-icon titlebar-icon" />
           <span>{heading}</span>
-          {shownView !== 'done' && <span className="dash-view-count figures">{total}</span>}
+          {shownView !== 'done' && <span className="dash-view-count titlebar-count figures">{total}</span>}
         </h1>
       </div>
       <button

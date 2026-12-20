@@ -1,8 +1,8 @@
 'use strict';
 
-// The editor's top bar is a 60px obsidian masthead that doubles as the macOS title bar: the window frame is hidden
-// and the traffic lights sit inside the bar, vertically centred (60px bar, 16px lights: y = 22).
-const TRAFFIC_LIGHTS = { x: 16, y: 22 };
+// The editor's 38px titlebar (apps/editor/src/tokens.css --titlebar-h) is the window's title bar: the native one is hidden and the
+// traffic lights sit inside the bar, vertically centred.
+const TRAFFIC_LIGHTS = { x: 13, y: 12 };
 
 const DEFAULT_RATIO = { width: 0.86, height: 0.82 };
 const DEFAULT_MIN = { width: 960, height: 640 };

@@ -106,7 +106,7 @@ test.describe('the editor of one run', () => {
     const find = jump.getByRole('combobox', { name: '見出しを絞り込む…' });
     await expect(jump.locator('[aria-current="location"]')).toContainText('朝の散歩');
     await expect(jump.locator('[aria-current="location"]')).toBeFocused();
-    expect(await jump.locator('[aria-current="location"]').evaluate(el => getComputedStyle(el).fontWeight)).toBe('600');
+    expect(await jump.locator('[aria-current="location"]').evaluate(el => getComputedStyle(el).fontWeight)).toBe('500');
     // Typing goes to the filter.
     await page.keyboard.press('x');
     await expect(find).toBeFocused();

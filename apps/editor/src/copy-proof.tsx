@@ -1406,14 +1406,14 @@ export default function CopyProof({
   if ((!demo && !catalogId) || (!loading && !catalog)) {
     return (
       <div className="cp-root">
-        <header className="cp-mast">
+        <header className="cp-mast titlebar is-lead">
           <button type="button" className="cp-mast-back" onClick={onBack}>← {t('copy.back')}</button>
           <span className="cp-mast-sep" aria-hidden="true" />
-          <p className="cp-mast-title">{t('side.group.copy')}</p>
+          <p className="cp-mast-title titlebar-title">{t('side.group.copy')}</p>
         </header>
-        <header className="cp-mhead">
+        <header className="cp-mhead titlebar is-lead">
           <button type="button" className="cp-mast-back" aria-label={t('copy.back')} onClick={onBack}>←</button>
-          <p className="cp-mast-title">{t('side.group.copy')}</p>
+          <p className="cp-mast-title titlebar-title">{t('side.group.copy')}</p>
         </header>
         <main className="cp-empty">
           <p>{loadError ?? t('copy.err.emptyCatalog')}</p>
@@ -1507,10 +1507,10 @@ export default function CopyProof({
         />
       ) : (
         <>
-          <header className="cp-mast">
+          <header className="cp-mast titlebar is-lead">
             <button type="button" className="cp-mast-back" onClick={() => void handleBack()}>← {t('copy.back')}</button>
             <span className="cp-mast-sep" aria-hidden="true" />
-            <p className="cp-mast-title">{catalog?.label ?? t('side.group.copy')}</p>
+            <p className="cp-mast-title titlebar-title">{catalog?.label ?? t('side.group.copy')}</p>
             <span className="cp-mast-space" />
             {secondaryLocale && (
               <button
@@ -1542,9 +1542,9 @@ export default function CopyProof({
             </button>
           </header>
 
-          <header className="cp-mhead">
+          <header className="cp-mhead titlebar is-lead">
             <button type="button" className="cp-mast-back" aria-label={t('copy.back')} onClick={() => void handleBack()}>←</button>
-            <p className="cp-mast-title">{activeBucket.label || catalog?.label || t('side.group.copy')}</p>
+            <p className="cp-mast-title titlebar-title">{activeBucket.label || catalog?.label || t('side.group.copy')}</p>
             <span className="cp-mast-space" />
             <span className="cp-mast-count">
               {changedCount > 0 ? (

@@ -592,7 +592,7 @@ test('24 判断の候補: the list shows the pending candidates as a band, 採�
     // On paper: no wash, no shadow, a 1px hair rule under the head.
     expect(await view.evaluate(e => getComputedStyle(e).boxShadow)).toBe('none');
     expect(await view.locator('.cand-list-head').evaluate(e => getComputedStyle(e).borderBottomWidth)).toBe('1px');
-    expect(await detail.getByRole('button', { name: /ルールに追加/ }).evaluate(e => (e as HTMLElement).offsetHeight)).toBeGreaterThanOrEqual(36);
+    expect(await detail.getByRole('button', { name: /ルールに追加/ }).evaluate(e => (e as HTMLElement).offsetHeight)).toBeGreaterThanOrEqual(32);
     // D-12: no red on the page; 使わない uses subtle sunken fill (never danger red or obsidian).
     expect(await detail.getByRole('button', { name: /使わない/ }).evaluate(e => getComputedStyle(e).backgroundColor)).toBe('rgb(238, 233, 222)');
     await mkdir(EVIDENCE, { recursive: true });

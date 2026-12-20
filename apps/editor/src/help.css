@@ -33,7 +33,7 @@
 .help-head h2 {
   margin: 0;
   color: var(--ink-strong);
-  font: 500 var(--text-lg)/1.4 var(--font-display);
+  font: var(--ui-dialog-title);
 }
 
 .help-close {

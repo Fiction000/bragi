@@ -18,86 +18,49 @@
   font-family: var(--font-mono);
 }
 
-/* ---- Desktop 60px obsidian masthead ---- */
-.cp-mast {
-  --ink-inverse: var(--on-masthead);
-  position: sticky;
-  top: 0;
-  z-index: 8;
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  height: 60px;
-  padding: 0 var(--space-5);
-  background: var(--masthead);
-  border-bottom: 1px solid var(--masthead-rule);
-  color: var(--on-masthead);
-}
-
-.cp-mhead {
-  --ink-inverse: var(--on-masthead);
-  position: sticky;
-  top: 0;
-  z-index: 8;
+/* ---- Titlebar (.titlebar in shell.css): the desktop row and the narrow row, never both ---- */
+.cp-mhead.titlebar {
   display: none;
-  align-items: center;
   gap: var(--space-2);
-  height: 56px;
   padding: 0 var(--space-3) 0 var(--space-1);
-  background: var(--masthead);
-  border-bottom: 1px solid var(--masthead-rule);
-  color: var(--on-masthead);
-}
-
-html[data-desktop-platform="darwin"] .cp-mast,
-html[data-desktop-platform="darwin"] .cp-mhead {
-  padding-left: 84px;
-  -webkit-app-region: drag;
-}
-
-html[data-desktop-platform] :is(.cp-mast, .cp-mhead) :is(a, button) {
-  -webkit-app-region: no-drag;
 }
 
 .cp-mast-back {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  height: 32px;
-  padding: 0 var(--space-2) 0 0;
+  height: var(--ui-action-h);
+  padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--bar-text);
-  font: 500 var(--text-sm)/1 var(--font-sans);
+  color: var(--ink-muted);
+  font: var(--ui-nav);
   text-align: start;
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-out);
 }
 
 .cp-mast-back:hover {
-  color: var(--on-masthead);
+  color: var(--ink-strong);
 }
 
 .cp-mast-back:focus-visible,
 .cp-mast-chip:focus-visible,
 .cp-mast-primary:focus-visible {
-  outline: var(--focus-ring-inverse);
+  outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 
 .cp-mast-sep {
   width: 1px;
-  height: 20px;
-  background: var(--masthead-rule);
+  height: 16px;
+  background: var(--hair);
   flex: none;
 }
 
 .cp-mast-title {
-  margin: 0;
-  color: var(--on-masthead);
-  font: 500 var(--text-base)/1 var(--font-serif);
-  white-space: nowrap;
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -108,71 +71,66 @@ html[data-desktop-platform] :is(.cp-mast, .cp-mhead) :is(a, button) {
 }
 
 .cp-mast-chip {
-  height: 32px;
-  padding: 0 var(--space-3);
-  border: 0;
+  height: var(--ui-action-h);
+  padding: 0 8px;
+  border: 1px solid var(--hair);
   border-radius: var(--radius-md);
-  background: var(--bar-tint);
-  color: var(--bar-text);
-  font: 500 var(--text-xs)/1 var(--font-sans);
-  letter-spacing: 0.02em;
+  background: transparent;
+  color: var(--ink);
+  font: var(--ui-action);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .cp-mast-chip:hover:not([aria-pressed="true"]) {
-  background: var(--bar-tint-hover);
-  color: var(--on-masthead);
+  background: var(--side-hover);
+  color: var(--ink-strong);
 }
 
 .cp-mast-chip[aria-pressed="true"] {
-  background: var(--bar-tint-on);
-  color: var(--on-masthead);
+  background: var(--side-active);
+  color: var(--ink-strong);
 }
 
 .cp-mast-count {
-  color: var(--bar-quiet);
-  font: 400 var(--text-xs)/1.4 var(--font-sans);
-  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  font: var(--ui-meta);
   white-space: nowrap;
 }
 
 .cp-mast-count strong {
-  color: var(--on-masthead);
+  color: var(--ink-strong);
   font-weight: 500;
 }
 
 .cp-mast-block-hint {
   margin-left: var(--space-3);
-  color: var(--bar-text);
+  color: var(--ink);
 }
 
-/* Primary on obsidian is paper (matching .top .finish-primary in shell.css). */
+/* The one black on the screen (matching .top .finish-primary in shell.css). */
 .cp-mast-primary {
   flex: none;
-  height: 32px;
-  padding: 0 var(--space-4);
+  height: var(--ui-action-h);
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--ink-inverse);
-  box-shadow: var(--bar-primary-lift);
-  color: var(--masthead);
-  font: 500 var(--text-sm)/1 var(--font-sans);
-  letter-spacing: 0.04em;
+  background: var(--accent);
+  color: var(--ink-inverse);
+  font: var(--ui-action);
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out);
 }
 
 .cp-mast-primary:hover:not(:disabled) {
-  background: var(--bar-primary-hover);
+  background: var(--accent-hover);
 }
 
 .cp-mast-primary:disabled {
-  background: var(--bar-tint);
-  box-shadow: inset 0 0 0 1px var(--masthead-rule);
-  color: var(--bar-quiet);
+  background: var(--sunken);
+  color: var(--ink-muted);
   cursor: default;
 }
 
@@ -180,8 +138,8 @@ html[data-desktop-platform] :is(.cp-mast, .cp-mhead) :is(a, button) {
 .cp-root.is-confirming .cp-mast-primary,
 .cp-root:has(dialog[open]) .cp-mast-primary {
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--masthead-rule);
-  color: var(--bar-text);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  color: var(--ink);
 }
 
 /* ---- Status / error banner ---- */
@@ -219,7 +177,7 @@ html[data-desktop-platform] :is(.cp-mast, .cp-mhead) :is(a, button) {
 .cp-proof {
   display: grid;
   grid-template-columns: clamp(440px, 41.6vw, 600px) minmax(0, 1fr);
-  min-height: calc(100dvh - 60px);
+  min-height: calc(100dvh - var(--titlebar-h));
 }
 
 .cp-proof.is-unscreened {
@@ -239,8 +197,8 @@ html[data-desktop-platform] :is(.cp-mast, .cp-mhead) :is(a, button) {
 /* ---- Left stage (screenshot + pins + screen switcher) ---- */
 .cp-stage {
   position: sticky;
-  top: 60px;
-  height: calc(100dvh - 60px);
+  top: var(--titlebar-h);
+  height: calc(100dvh - var(--titlebar-h));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -696,13 +654,14 @@ html[data-desktop-platform] :is(.cp-mast, .cp-mhead) :is(a, button) {
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 48px;
+  justify-content: center;
+  min-height: 44px;
   padding: 0 var(--space-4);
   border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--ink-inverse);
-  font: 500 var(--text-base)/1 var(--font-sans);
+  font: 500 var(--text-sm)/1 var(--font-sans);
   text-align: start;
   cursor: pointer;
 }
@@ -978,11 +937,11 @@ html[data-desktop-platform] :is(.cp-mast, .cp-mhead) :is(a, button) {
 }
 
 @media (max-width: 1023px) {
-  .cp-mast {
+  .cp-mast.titlebar:not(.cs-demo) {
     display: none;
   }
 
-  .cp-mhead {
+  .cp-mhead.titlebar {
     display: flex;
   }
 
@@ -992,6 +951,12 @@ html[data-desktop-platform] :is(.cp-mast, .cp-mhead) :is(a, button) {
     padding: 0;
     justify-content: center;
     font-size: var(--text-lg);
+  }
+
+  html[data-desktop-platform="darwin"] .cp-mhead .cp-mast-back {
+    width: 28px;
+    height: 28px;
+    font-size: var(--text-base);
   }
 
   .cp-stage {
@@ -1004,7 +969,7 @@ html[data-desktop-platform] :is(.cp-mast, .cp-mhead) :is(a, button) {
 
   .cp-proof {
     display: block;
-    min-height: calc(100dvh - 56px);
+    min-height: calc(100dvh - var(--titlebar-h));
   }
 
   .cp-proof.is-unscreened .cp-ms,

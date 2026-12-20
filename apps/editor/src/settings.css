@@ -1,29 +1,21 @@
 /* Settings (Direction A: 3-Tab Editorial, 168px label gutter + content column, hairline dividers,
-   strict 12/14/17/22/30px type scale, unified buttons/segments/custom ink checkboxes/tactile switches). */
+   unified buttons/segments/custom ink checkboxes/tactile switches). */
 .shell-main .dash.settings {
   max-width: none;
-  padding: 40px 24px 64px;
+  padding: 0 0 64px;
 }
 
 .settings-wrap {
-  width: min(928px, 100%);
+  width: min(928px, 100% - 48px);
   margin: 0 auto;
-}
-
-.dash.settings h1 {
-  margin: 0;
-  padding: 0;
-  border-bottom: 0;
-  font: 500 var(--text-xl)/1.4 var(--font-serif);
-  color: var(--ink-strong);
 }
 
 /* Horizontal 3-tab bar with sliding 2px underline indicator */
 .settings-tabs {
   position: relative;
   display: flex;
-  gap: 28px;
-  margin-top: 16px;
+  gap: 20px;
+  margin-top: 8px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
@@ -38,12 +30,12 @@
   display: inline-flex;
   align-items: center;
   flex: none;
-  height: 44px;
+  height: 36px;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--ink-muted);
-  font: 400 var(--text-sm)/1 var(--font-sans);
+  font: 400 12.5px/1 var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-out);
@@ -93,7 +85,7 @@
 .dash.settings h2 {
   margin: 0;
   padding: 0;
-  font: 500 var(--text-sm)/32px var(--font-sans);
+  font: 500 var(--text-sm)/28px var(--font-sans);
   color: var(--ink-strong);
 }
 
@@ -142,7 +134,7 @@
 }
 
 .settings-name.settings-ws-name {
-  font: 500 var(--text-base)/1.5 var(--font-serif);
+  font: 500 var(--text-sm)/1.5 var(--font-sans);
 }
 
 .settings-sub {
@@ -385,7 +377,7 @@
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  height: 40px;
+  height: var(--button-h);
   padding: 0 12px;
   border: 1px solid var(--control-edge);
   border-radius: var(--radius-control);
@@ -402,8 +394,8 @@
 }
 
 .settings .settings-key-save {
-  height: 40px;
-  min-height: 40px;
+  height: var(--button-h);
+  min-height: var(--button-h);
 }
 
 .settings-key .settings-sub {
@@ -820,15 +812,15 @@
 
 @media (max-width: 760px) {
   .shell-main .dash.settings {
-    padding: 20px 20px 56px;
+    padding: 0 20px 56px;
   }
 
-  .dash.settings h1 {
-    font-size: 26px;
+  .settings-wrap {
+    width: 100%;
   }
 
   .settings-tabs {
-    margin: 12px -20px 0;
+    margin: 0 -20px;
     padding: 0 20px;
     gap: 16px;
   }

@@ -5,33 +5,15 @@
   color: var(--ink);
 }
 
-.dash:focus:not(:focus-visible) {
+/* The pane takes focus from script only (closing the search bar), never from Tab, and it is the whole page: a ring around it
+   says nothing and draws a card over the window's frame. */
+.dash:focus {
   outline: none;
 }
 
 .dash :is(a, button):focus:not(:focus-visible) {
   outline: none;
   box-shadow: none;
-}
-
-.dash header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: var(--space-3);
-  margin-bottom: var(--space-2);
-}
-
-.dash h1 {
-  font: 500 var(--text-xl)/1.4 var(--font-display);
-  margin: 0 0 var(--space-5);
-  overflow-wrap: break-word;
-  min-width: 0;
-}
-
-.dash header h1 {
-  margin: 0;
 }
 
 .dash-meta {
@@ -134,14 +116,9 @@
   margin: 0;
 }
 
-/* The list's head: the title on the left, a quiet live summary and new-draft button on the right. */
+/* The list's titlebar: the view and its count on the left, the list's own actions on the right. */
 .dash-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
-  gap: var(--space-2) var(--space-5);
-  margin: 0 0 var(--space-5);
 }
 
 .dash-head-right {
@@ -150,10 +127,6 @@
   align-items: center;
   gap: var(--space-2) var(--space-3);
   min-width: 0;
-}
-
-.dash .dash-head h1 {
-  margin: 0;
 }
 
 .dash-activity {
@@ -215,12 +188,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 30px;
+  height: 28px;
   margin: 0;
   padding: 0 20px;
   border-bottom: 1px solid var(--hair);
   background: var(--list-band);
-  font: 500 12px/1 var(--font-sans);
+  font: var(--ui-group);
   color: var(--ink-muted);
 }
 
@@ -232,7 +205,8 @@
 
 .q-count {
   color: var(--ink-muted);
-  font-weight: 400;
+  font: var(--ui-group-count);
+  font-variant-numeric: tabular-nums;
 }
 
 .q-section ul {
@@ -246,8 +220,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 38px;
-  min-height: 38px;
+  height: 36px;
+  min-height: 36px;
   margin: 0;
   padding: 0 20px;
   border-bottom: 1px solid var(--hair);
@@ -411,7 +385,7 @@
 
 .q-title {
   margin: 0;
-  font: 500 13px/1.35 var(--font-sans);
+  font: var(--ui-row);
   color: var(--ink-strong);
   white-space: nowrap;
   overflow: hidden;
@@ -441,7 +415,8 @@
 
 .q-progress {
   flex: none;
-  font: 11.5px/1 var(--font-sans);
+  font: var(--ui-meta);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
 }
 
@@ -455,7 +430,8 @@
   overflow: hidden;
   margin: 0;
   color: var(--ink-muted);
-  font: 12px/1.35 var(--font-sans);
+  font: var(--ui-meta);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -508,7 +484,7 @@
   margin: 0;
   padding: 24px 20px;
   color: var(--ink-muted);
-  font: var(--text-sm)/1.6 var(--font-serif);
+  font: var(--ui-row);
 }
 
 .q-published {
@@ -549,15 +525,14 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 30px;
-  min-height: 30px;
+  height: 28px;
+  min-height: 28px;
   padding: 0 20px;
   border: 0;
   border-bottom: 1px solid var(--hair);
   background: var(--list-band);
-  color: var(--ink-muted);
-  font: 500 12px/1 var(--font-sans);
-  letter-spacing: 0.01em;
+  color: var(--ink);
+  font: var(--ui-group);
   text-align: left;
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-out);
@@ -588,7 +563,7 @@
 }
 
 .q-group-icon {
-  display: none;
+  color: var(--ink-muted);
 }
 
 .q-group-name {
@@ -599,7 +574,8 @@
 .q-group-count {
   flex: none;
   color: var(--ink-muted);
-  font-weight: 400;
+  font: var(--ui-group-count);
+  font-variant-numeric: tabular-nums;
 }
 
 .q-group-body {
@@ -645,7 +621,7 @@
 }
 
 .q-row.is-menu-open {
-  z-index: 20;
+  z-index: 19;
 }
 
 .q-row .q-row-menu {
@@ -834,7 +810,7 @@
     display: none;
   }
 
-  .dash header {
+  .dash header:not(.titlebar) {
     display: block;
     border: 0;
     padding: 0;
@@ -854,38 +830,19 @@
 }
 
 /* Ledger (Plan A: 2-row header, tr-only --hair rules, 1-line scope chips, hover/focus-only retire button). */
-.dash.ledger header.ledger-head {
-  display: flex;
-  align-items: center;
+.ledger-head {
   justify-content: space-between;
-  gap: 16px;
-  height: 42px;
-  min-height: 42px;
-  margin: 0;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--hair);
 }
 
 .ledger-head-left {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 8px;
   min-width: 0;
 }
 
-.dash.ledger header.ledger-head h1 {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-  font: 600 13px/1 var(--font-sans);
-  color: var(--ink-strong);
-  white-space: nowrap;
-}
-
-.ledger-head-count {
-  font: 400 12px/1 var(--font-sans);
-  color: var(--ink-muted);
+.ledger-head-left .ledger-views {
+  margin-left: 8px;
 }
 
 .ledger-head-side {
@@ -912,14 +869,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  min-height: 26px;
-  padding: 0 10px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0 8px;
   border: 0;
   border-radius: 3px;
   background: transparent;
   color: var(--ink-muted);
-  font: 500 12.5px/1 var(--font-sans);
+  font: var(--ui-action);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -947,8 +904,7 @@
 
 .dash.ledger .ledger-views-count {
   color: var(--ink-muted);
-  font-size: 12px;
-  font-weight: 400;
+  font: var(--ui-nav-count);
 }
 
 .dash .ledger-toggle {
@@ -957,7 +913,7 @@
   gap: 6px;
   margin: 0;
   color: var(--ink-muted);
-  font: 12px/1.5 var(--font-sans);
+  font: var(--ui-meta);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -984,7 +940,7 @@
 .decision-table thead th {
   border: 0;
   padding: 10px 12px;
-  font: 500 11.5px/1 var(--font-sans);
+  font: var(--ui-section);
   color: var(--ink-muted);
   letter-spacing: 0.03em;
   text-align: left;
@@ -994,7 +950,7 @@
 .decision-table td {
   border: 0;
   padding: 12px 12px;
-  font: 13px/1.5 var(--font-sans);
+  font: 400 12.5px/1.5 var(--font-sans);
   vertical-align: top;
 }
 
@@ -1027,7 +983,8 @@
   border-radius: 3px;
   background: var(--sunken);
   color: var(--ink);
-  font: 12px/1 var(--font-sans);
+  font: var(--ui-meta);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
 }
@@ -1093,7 +1050,7 @@
 
 .decision-table .cell-date {
   color: var(--ink-muted);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .dash td small {
@@ -1193,8 +1150,8 @@
 }
 
 .ledger-tools .ledger-find input {
-  height: 32px;
-  font-size: 12.5px;
+  height: var(--control-h);
+  font-size: 12px;
 }
 
 .ledger-tools .ledger-filter button {
@@ -1204,8 +1161,8 @@
 }
 
 .ledger-tools .ledger-filter-select .ledger-select select {
-  height: 32px;
-  font-size: 12.5px;
+  height: var(--control-h);
+  font-size: 12px;
 }
 
 .ledger-view > .dash-empty,
@@ -1332,14 +1289,14 @@
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: 36px;
-  padding: 0 var(--space-4);
+  min-height: 30px;
+  padding: 0 12px;
   border: 0;
   background: transparent;
   color: var(--ink);
   text-align: left;
   text-decoration: none;
-  font: 13px/1.4 var(--font-sans);
+  font: 400 12.5px/1.4 var(--font-sans);
   cursor: pointer;
 }
 
@@ -1418,7 +1375,7 @@
 
 .confirm-dialog h2 {
   margin: 0;
-  font: 500 var(--text-lg)/1.5 var(--font-display);
+  font: var(--ui-dialog-title);
 }
 
 .confirm-dialog blockquote {
@@ -1453,8 +1410,8 @@
 
 .btn-danger,
 .btn-ink {
-  min-height: 36px;
-  padding: 0 var(--space-4);
+  min-height: var(--button-h);
+  padding: 0 14px;
   border-radius: var(--radius-sm);
   color: var(--ink-inverse);
   font: 500 var(--text-sm) var(--font-sans);
@@ -1577,7 +1534,7 @@
     margin: 0;
     padding: 0;
     border: 0;
-    border-bottom: 1px solid var(--border-strong);
+    border-bottom: 1px solid var(--hair);
   }
 
   .ledger-head-side {
@@ -1727,7 +1684,7 @@
 
 .load-error h2 {
   margin: 0 0 var(--space-1);
-  font: 500 var(--text-base)/1.5 var(--font-display);
+  font: var(--ui-dialog-title);
   color: var(--ink);
 }
 
@@ -1743,7 +1700,7 @@
 }
 
 .load-actions button {
-  height: 36px;
+  height: var(--button-h);
   padding: 0 var(--space-4);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -1943,7 +1900,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 36px;
+  min-height: var(--button-h);
   padding: 0 var(--space-4);
   border-radius: var(--radius-md);
   background: var(--accent);
@@ -2069,7 +2026,7 @@
 .dash-find input {
   width: 100%;
   min-width: 0;
-  height: 36px;
+  height: var(--button-h);
   padding: 0 34px 0 32px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -2135,7 +2092,7 @@
 .dash-folder select {
   width: 100%;
   min-width: 0;
-  height: 36px;
+  height: var(--button-h);
   padding: 0 32px 0 12px;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -2279,7 +2236,8 @@
 .q-time {
   min-width: 64px;
   text-align: right;
-  font: 12px/1 var(--font-sans);
+  font: var(--ui-meta);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
   white-space: nowrap;
   flex: none;
@@ -2342,7 +2300,7 @@
 
 .dash .q-more button,
 .dash .dash-nomatch button {
-  min-height: 36px;
+  min-height: var(--button-h);
   padding: 0 var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -2451,7 +2409,7 @@
   }
 }
 
-/* The view in the unified workbench shell: full-bleed 52px header with --hair bottom rule, then 44px 1-line rows starting near Y=104px. */
+/* The view in the workbench shell: the titlebar, then full-bleed one-line rows. */
 .shell-main .dash {
   max-width: none;
   padding: 0 0 64px;
@@ -2467,41 +2425,12 @@
   padding: 0 0 64px;
 }
 
-.dash .dash-head {
-  flex-wrap: nowrap;
-  height: 42px;
-  min-height: 42px;
-  margin: 0;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--hair);
-}
-
 .dash .dash-head-left {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: none;
   min-width: 0;
-}
-
-.dash .dash-view-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex: none;
-  margin: 0;
-  font: 600 13px/1 var(--font-sans);
-  color: var(--ink-strong);
-}
-
-.dash-view-icon {
-  display: none;
-}
-
-.dash-view-count {
-  margin-left: 0;
-  font: 400 12px/1 var(--font-sans);
-  color: var(--ink-muted);
 }
 
 .dash-mobile-search {
@@ -2511,20 +2440,35 @@
 .dash .dash-head-right {
   flex-wrap: nowrap;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 6px;
   flex: 1 1 auto;
 }
 
 .dash .dash-head .dash-tools {
   flex-wrap: nowrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
   margin: 0;
 }
 
 .dash .dash-head .dash-folder select {
-  height: 26px;
-  font-size: 12px;
+  height: var(--ui-action-h);
+  border-color: var(--hair);
+  font: var(--ui-action);
+}
+
+/* 選択 and 表示 are a pair: the same box, the first without its hairline. */
+.dash .dash-head :is(.q-select-toggle, .q-bulk) {
+  height: var(--ui-action-h);
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  font: var(--ui-action);
+  text-decoration: none;
+}
+
+.dash .dash-head :is(.q-select-toggle, .q-bulk):hover:not(:disabled) {
+  background: var(--side-hover);
+  text-decoration: none;
 }
 
 /* Linear-style top-right Display / Sort trigger + popover menu */
@@ -2537,14 +2481,13 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  min-height: 26px;
+  height: var(--ui-action-h);
   padding: 0 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--hair);
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--ink);
-  font: 500 12px/1 var(--font-sans);
+  font: var(--ui-action);
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
@@ -2606,7 +2549,7 @@
 .dash-display-heading {
   padding: 4px 8px 4px 26px;
   color: var(--ink-muted);
-  font: 500 11.5px/1.2 var(--font-sans);
+  font: var(--ui-section);
 }
 
 .dash-display-menu [role="menuitemradio"] {
@@ -2620,7 +2563,7 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink);
-  font: 400 13px/1 var(--font-sans);
+  font: 400 12.5px/1 var(--font-sans);
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
@@ -2677,7 +2620,7 @@
   border: 0;
   background: transparent;
   padding: 0 32px 0 28px;
-  font: 13px/1 var(--font-sans);
+  font: 400 13px/1 var(--font-sans);
 }
 
 .dash-search-bar .dash-find input:focus-visible {
@@ -2763,7 +2706,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 30px;
+  height: 28px;
   padding: 0 20px;
   border-bottom: 1px solid var(--hair);
   background: var(--list-band);
@@ -2774,12 +2717,12 @@
   align-items: center;
   gap: 8px;
   margin: 0;
-  font: 500 12px/1 var(--font-sans);
+  font: var(--ui-group);
   color: var(--ink-muted);
 }
 
 .q-untouched-all {
-  font: 12.5px/1.4 var(--font-sans);
+  font: var(--ui-meta);
   color: var(--ink-muted);
   text-decoration: none;
   white-space: nowrap;
@@ -2799,12 +2742,9 @@
   .dash .dash-head {
     position: relative;
     height: auto;
-    min-height: 56px;
-    padding: 6px 16px;
+    min-height: 53px;
+    padding: 0 16px;
     gap: 8px;
-    flex-wrap: nowrap;
-    align-items: center;
-    justify-content: space-between;
   }
 
   .dash .dash-head:not(:has(.dash-head-right > *, .dash-mobile-search)) {
@@ -2845,10 +2785,9 @@
     margin-right: 16px;
   }
 
-  .shell-main .dash .dash-view-title,
-  .shell-main .dash.ledger > header h1,
-  .shell-main .dash.ledger > header .ledger-head-count,
-  .shell-main .dash h1.cand-title {
+  .shell-main .dash .titlebar :is(h1, .ledger-head-count),
+  .shell-main .settings-head,
+  .shell-main .cand-empty-head {
     position: absolute;
     left: 0;
     top: 0;
@@ -2916,6 +2855,42 @@
   .dash-search-close {
     width: 44px;
     height: 44px;
+  }
+}
+
+/* Between a phone and the sidebar's width there is room for one bar: the view's actions sit on the right of the titlebar
+   that names the view (.mhead), instead of a second bar under it. The rules' own bar needs a little more room. */
+@media (min-width: 761px) and (max-width: 1023px) {
+  .dash.ledger header.ledger-head,
+  .cand-view .cand-detail-head.titlebar {
+    width: fit-content;
+    margin: calc(-1 * var(--titlebar-h)) 0 0 auto;
+    padding: 0 16px 0 0;
+    border: 0;
+    background: transparent;
+  }
+}
+
+@media (min-width: 641px) and (max-width: 1023px) {
+  .dash .dash-head {
+    position: sticky;
+    width: fit-content;
+    height: var(--titlebar-h);
+    min-height: 0;
+    margin: calc(-1 * var(--titlebar-h)) 0 0 auto;
+    padding: 0 12px 0 0;
+    border: 0;
+    background: transparent;
+  }
+}
+
+/* A pointer, not a thumb, drives the Mac app: its controls fit the bar. */
+@media (max-width: 1023px) {
+  html[data-desktop-platform="darwin"] .dash-head :is(.dash-mobile-search, .q-select-toggle) {
+    width: auto;
+    min-width: var(--ui-action-h);
+    height: var(--ui-action-h);
+    min-height: 0;
   }
 }
 

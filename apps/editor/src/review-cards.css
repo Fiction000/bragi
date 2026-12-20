@@ -214,7 +214,7 @@
 }
 
 .review-btn {
-  min-height: 40px;
+  min-height: var(--button-h);
   padding: 0 var(--space-3);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);

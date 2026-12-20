@@ -178,15 +178,12 @@ test('Option A typography, density, sidebar tightening, and serif editor preserv
     // Sidebar proportions
     expect(metrics.sidebarWidth).toBeGreaterThanOrEqual(210);
     expect(metrics.sidebarWidth).toBeLessThanOrEqual(220);
-    expect(metrics.sidebarBrandHeight).toBeGreaterThanOrEqual(40);
-    expect(metrics.sidebarBrandHeight).toBeLessThanOrEqual(44);
-    expect(metrics.sidebarItemHeight).toBeGreaterThanOrEqual(28);
-    expect(metrics.sidebarItemHeight).toBeLessThanOrEqual(30);
-    expect(metrics.sidebarFontSize).toBe(13);
+    expect(metrics.sidebarBrandHeight).toBe(38);
+    expect(metrics.sidebarItemHeight).toBe(28);
+    expect(metrics.sidebarFontSize).toBe(12.5);
 
     // Main header & row density
-    expect(metrics.mainHeaderHeight).toBeGreaterThanOrEqual(40);
-    expect(metrics.mainHeaderHeight).toBeLessThanOrEqual(44);
+    expect(metrics.mainHeaderHeight).toBe(38);
     for (const h of metrics.rowHeights) {
       expect(h).toBeGreaterThanOrEqual(36);
       expect(h).toBeLessThanOrEqual(40);

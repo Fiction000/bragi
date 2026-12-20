@@ -30,9 +30,9 @@ Channel / view / scope resolvers: [`apps/editor/src/icon-resolve.ts`](apps/edito
 
 One 16×16 drawing serves all UI placements; gaps are verified at the smallest rendered size (`13px`):
 
-- `14px` — Left sidebar navigation items (`.side-icon`), draft category section headings (`.q-group-icon`), editor topbar action buttons (`.source-toggle`, `.finish-primary`), decision ledger tabs (`.ledger-tab-icon`) and scope column (`.cell-scope-icon`), onboarding/setup inline checkmarks
-- `13px` — Editor masthead medium label (`.doc-medium-icon`)
-- `16px`–`18px` — Onboarding 3-beat cards, `#/setup` 3-step visual flow headings, and desktop list page heading (`.dash-view-icon`)
+- `14px` — Left sidebar navigation items (`.side-icon`), the view icon in every titlebar (`.titlebar-icon`), editor topbar action buttons (`.source-toggle`, `.finish-primary`), decision ledger tabs (`.ledger-tab-icon`) and scope column (`.cell-scope-icon`), onboarding/setup inline checkmarks
+- `13px` — Editor masthead medium label (`.doc-medium-icon`), draft category section headings (`.q-group-icon`)
+- `16px`–`18px` — Onboarding 3-beat cards and `#/setup` 3-step visual flow headings
 
 ## Set (21 Icons)
 

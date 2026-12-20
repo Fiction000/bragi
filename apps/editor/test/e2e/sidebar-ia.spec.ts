@@ -209,7 +209,7 @@ test('an article hides the sidebar, and ← the author queue returns to the same
   expect(count).toBeGreaterThan(2);
   await page.evaluate(() => scrollTo(0, 160));
   const scrolled = await page.evaluate(() => scrollY);
-  expect(scrolled).toBeGreaterThan(100);
+  expect(scrolled).toBeGreaterThan(60);
   // A row the writer can see (a click on one under the sticky header would make the browser scroll first).
   await page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>('.shell-list .q-row[data-waiting="author"] a.open, .shell-list .q-row a.open')].find(a => { const r = a.getBoundingClientRect(); return r.top > 56 && r.bottom < innerHeight; })!.click());
   await expect(page.locator('.ProseMirror, .completion').first()).toBeVisible();

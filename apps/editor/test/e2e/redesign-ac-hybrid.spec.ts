@@ -154,7 +154,7 @@ test('editor paper bar, closed-by-default right inspector, Plan C proposals, Pla
     h: Math.round(el.getBoundingClientRect().height),
     bg: getComputedStyle(el).backgroundColor,
   }));
-  expect(topStyle.h).toBe(44);
+  expect(topStyle.h).toBe(38);
   expect(topStyle.bg).toBe('rgb(246, 243, 236)');
   await expect(page.locator('.editor-tip')).toHaveCount(0);
 

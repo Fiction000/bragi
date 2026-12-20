@@ -207,7 +207,7 @@ const en: Record<keyof typeof ja, Message> = {
   "side.aria": "Views",
   "side.group.drafts": "Documents",
   "side.group.judgments": "Style",
-  "side.group.copy": "UI copy",
+  "side.group.copy": "UI",
   "side.all": "All documents",
   "side.archived": "Archive",
   "side.proposals": "Suggested rules",

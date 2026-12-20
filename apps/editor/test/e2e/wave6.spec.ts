@@ -179,6 +179,6 @@ test.describe('settings', () => {
       expect(Math.abs(listY - other), `list ${listY} vs ${hash} ${other}`).toBeLessThanOrEqual(4);
     }
     const settingsY = await top('#/settings', '設定');
-    expect(settingsY).toBeGreaterThan(listY);
+    expect(Math.abs(settingsY - listY), `settings ${settingsY} vs list ${listY}`).toBeLessThanOrEqual(1);
   });
 });

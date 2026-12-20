@@ -137,7 +137,7 @@ function SideItems({ view, drafts, ledger, counts, copyCatalogs, activeCopyCatal
   const hasCopy = Boolean(copyCatalogs && copyCatalogs.length > 0);
   const copyPanelId = `${prefix}-copy-panel`;
   return <>
-    {!drawer && <div className="side-brand">
+    {!drawer && <div className="side-brand titlebar is-lead">
       <BrandHome go={pick} />
       {loaded && <Synced at={drafts!.scannedAt!} loaded={loaded} reload={drafts?.reload} />}
     </div>}
@@ -272,7 +272,7 @@ export default function Shell({ view, drafts, ledger, counts, copyCatalogs, acti
   const pending = ledger ? counts.proposals ?? 0 : 0;
   const loaded = drafts?.scannedAt ? new Date(drafts.scannedAt) : null;
   return <div className="shell" style={hidden ? { display: 'none' } : undefined}>
-    <header className="mhead">
+    <header className="mhead titlebar is-lead">
       <button type="button" className="mhead-menu" ref={menu} aria-label={t('side.open')} aria-expanded={drawer} aria-controls={drawer ? 'side-drawer' : undefined} onClick={() => setDrawer(true)}><SidebarIcon /></button>
       <p className="mhead-title"><span className="mhead-label">{label}</span>{count !== undefined && count > 0 && <span className="mhead-count figures">{count}</span>}</p>
       {pending > 0 && view !== 'proposals' && <a className="mhead-pending" href={`/${hashOf('proposals')}`} onClick={e => { if (!plainClick(e)) return; e.preventDefault(); go(hashOf('proposals')); }}>
@@ -284,7 +284,7 @@ export default function Shell({ view, drafts, ledger, counts, copyCatalogs, acti
       <div className="shell-main">{children}</div>
     </div>
     {drawer && <Drawer onClose={close}>
-      <div className="drawer-head"><BrandHome go={pickFromDrawer} /><button type="button" className="drawer-close" aria-label={t('action.close')} onClick={close}><CloseIcon /></button></div>
+      <div className="drawer-head titlebar is-lead"><BrandHome go={pickFromDrawer} /><button type="button" className="drawer-close" aria-label={t('action.close')} onClick={close}><CloseIcon /></button></div>
       <nav className="side is-drawer" aria-label={t('side.aria')}><SideItems view={view} drafts={drafts} ledger={ledger} counts={counts} copyCatalogs={copyCatalogs} activeCopyCatalogId={activeCopyCatalogId} pick={pickFromDrawer} places={places} onNew={newFromDrawer} canNew={canNew} onHelp={onHelp ? helpFromDrawer : undefined} onSearch={onSearch ? searchFromDrawer : undefined} loaded={loaded} copyOpen={copyOpen} onToggleCopy={toggleCopy} drawer /></nav>
       {loaded && <div className="drawer-foot"><Synced at={drafts!.scannedAt!} loaded={loaded} reload={drafts?.reload} /></div>}
     </Drawer>}

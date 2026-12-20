@@ -27,7 +27,7 @@ const FAKE_KEY = 'test-only-fake-key';
 const QUOTE = '夕方、買い物の帰りに川沿いの道へ回りました。';
 const IMAGE = { src: 'images/a.png', alt: '図', title: null };
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
-const ENV_KEYS = ['BRAGI_AGENT', 'BRAGI_HERMES_API_URL', 'BRAGI_HERMES_API_KEY', 'BRAGI_CLAUDE_BIN', 'BRAGI_AGENT_MODEL', 'BRAGI_ANTHROPIC_API_KEY', 'BRAGI_ANTHROPIC_BASE_URL', 'BRAGI_DISTILL', 'BRAGI_DISTILL_MODEL'];
+const ENV_KEYS = ['BRAGI_CODEX_BIN', 'CODEX_HOME', 'BRAGI_AGENT', 'BRAGI_HERMES_API_URL', 'BRAGI_HERMES_API_KEY', 'BRAGI_CLAUDE_BIN', 'BRAGI_AGENT_MODEL', 'BRAGI_ANTHROPIC_API_KEY', 'BRAGI_ANTHROPIC_BASE_URL', 'BRAGI_DISTILL', 'BRAGI_DISTILL_MODEL'];
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 const body = async req => { const chunks = []; for await (const chunk of req) chunks.push(chunk); return Buffer.concat(chunks).toString(); };
 const textOf = content => (typeof content === 'string' ? content : content.filter(part => part.type === 'text').map(part => part.text).join(''));
@@ -71,7 +71,7 @@ async function fakeAnthropic(calls) {
 }
 
 // A stand-in for `claude -p`: plain text on stdin answers {"result": ...}; stream-json input (pictures) answers result events.
-async function fakeClaudeCli(calls, tmp) {
+async function fakeClaudeCli(calls, tmp, codex = false) {
   const log = path.join(tmp, 'claude-calls.jsonl');
   const script = path.join(tmp, 'fake-claude.mjs');
   await writeFile(script, `import { appendFileSync } from 'node:fs';
@@ -81,7 +81,7 @@ const stream = args[args.indexOf('--input-format') + 1] === 'stream-json';
 let input = '';
 process.stdin.on('data', d => { input += d; });
 process.stdin.on('end', () => {
-  if (!stream) { appendFileSync(${json(log)}, JSON.stringify({ text: input, images: [] }) + '\\n'); process.stdout.write(JSON.stringify({ result: fakeModel(input) })); return; }
+  if (!stream) { appendFileSync(${json(log)}, JSON.stringify({ text: input, images: [] }) + '\\n'); process.stdout.write(JSON.stringify(${codex} ? { type: 'item.completed', item: { type: 'agent_message', text: fakeModel(input) } } : { result: fakeModel(input) })); return; }
   const content = JSON.parse(input.trim()).message.content;
   const text = content.filter(part => part.type === 'text').map(part => part.text).join('');
   appendFileSync(${json(log)}, JSON.stringify({ text, images: content.filter(part => part.type === 'image') }) + '\\n');
@@ -92,13 +92,14 @@ process.stdin.on('end', () => {
   await writeFile(bin, process.platform === 'win32' ? `@"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
   await chmod(bin, 0o755);
   return {
-    env: { BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: bin },
+    env: codex ? { BRAGI_AGENT: 'codex', BRAGI_CODEX_BIN: bin, CODEX_HOME: tmp } : { BRAGI_AGENT: 'claude', BRAGI_CLAUDE_BIN: bin },
     async sync() { calls.splice(0, calls.length, ...(await readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))); },
     close: async () => {},
   };
 }
 
 const ADAPTERS = [
+  { adapter: 'codex-cli', name: 'codex', make: (calls, tmp) => fakeClaudeCli(calls, tmp, true), stream: false, replaysConversation: true, vision: false },
   { adapter: 'hermes-runs', name: 'hermes', make: fakeRunsServer, stream: true, replaysConversation: false, vision: false },
   { adapter: 'claude-cli', name: 'claude', make: fakeClaudeCli, stream: false, replaysConversation: true, vision: true },
   { adapter: 'anthropic-messages', name: 'anthropic', make: fakeAnthropic, stream: false, replaysConversation: true, vision: true },

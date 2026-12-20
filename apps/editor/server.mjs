@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { createAccessVerifier } from './access.mjs';
+import { handleOpenDeepLink, isOpenDeepLinkPath } from './open-deeplink.mjs';
 import { handleCopyApi } from './copy-api.mjs';
 import { checkFinishWebhook, createFinishedEvent, createOutboxWorker, createSecretResolver, describeWebhooks, ensureLegacyEnvEndpoint, importLegacyOutboxes, listPendingOutboxes, saveWebhookEndpoint, sendOutboxEvent, validateWebhookUrl } from './webhook-outbox.mjs';
 import { buildOnFinishPayload, dispatchOnFinishWebhook, resolveOnFinishWebhookConfig, safeErrorCode } from './on-finish-webhook.mjs';
@@ -1342,9 +1343,11 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!accessUser) return response(res, 403, { error: 'Access required' });
       }
     }
+    const isOpenRoute = isOpenDeepLinkPath(req.url);
+    const isReadOnlyRequest = req.method === 'GET' || (req.method === 'HEAD' && isOpenRoute);
     let url;
     try { url = new URL(req.url, `http://${host}`); } catch { return response(res, 400, { error: 'Bad URL' }); }
-    if (req.method !== 'GET') {
+    if (!isReadOnlyRequest) {
       const expectedOrigin = isPublic ? `https://${host}` : `http://${host}`;
       if (isLoopbackSnapshotPost) {
         if (req.headers.origin !== undefined && req.headers.origin !== expectedOrigin) return response(res, 403, { error: 'Bad Origin' });
@@ -1354,9 +1357,10 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       if (req.headers['content-type']?.split(';')[0] !== 'application/json') return response(res, 415, { error: 'Expected application/json' });
     }
     // Any write may change a run; the list's signature moves before it starts and again once it is answered.
-    const writing = req.method !== 'GET' && plainRoot ? runIndexes.get(plainRoot) : null;
+    const writing = !isReadOnlyRequest && plainRoot ? runIndexes.get(plainRoot) : null;
     if (writing) { writing.bump(); res.once('close', () => writing.bump()); }
     try {
+      if (isOpenRoute) return handleOpenDeepLink(req, res, { dashboard });
       if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(setup && dashboard ? { mcp: true } : {}), ...(setup && plainRoot ? { rescope: true } : {}), ...(plainRoot ? { plain: true } : {}), ...(setup && activityLog ? { activity: true } : {}) });
       // Where the local activation log is, for a tester to hand over. Only the desktop app (it has `setup`) answers, also before setup is done.
       if (rawPath === '/api/activity/info') {

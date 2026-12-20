@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile, chmod } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { applySetup, findClaude, SAMPLE } from '../setup.mjs';
+import { applyLocation, applySetup, findClaude, SAMPLE } from '../setup.mjs';
 import ja from '../src/locales/ja.ts';
 import en from '../src/locales/en.ts';
 import { createEditorServer } from '../server.mjs';
@@ -221,6 +221,29 @@ test('GitHub setup needs a git clone, keeps the commit choice, and keeps .bragi 
     const plain = path.join(h, 'plain');
     await mkdir(plain); await writeFile(path.join(plain, 'a.md'), '# a\n');
     await assert.rejects(applySetup({ configFile, folder: plain, agent: 'claude', scope: { kind: 'github', folders: [''] }, env: { ...env, PATH: path.join(tmp, 'nowhere') }, home: h }), { code: 'noGit' }, 'no git program is told apart from no clone');
+  } finally { await rm(tmp, { recursive: true, force: true }); }
+});
+
+test('folder setup excludes .bragi/ via .git/info/exclude when inside a local Git repo, and leaves non-Git folders untouched', async () => {
+  const { tmp, env, home: h, vault, configFile } = await home();
+  try {
+    await makeVault(vault, { obsidian: false });
+    const genv = gitEnv(tmp);
+    execFileSync('git', ['init', '-b', 'main', vault], { env: genv });
+    const done = await applySetup({ configFile, folder: vault, agent: 'claude', scope: { kind: 'folder', folders: [''] }, env: withGit(env), home: h });
+    assert.equal(done.git, null, 'folder kind does not force legacy auto-commit mode');
+    await writeFile(path.join(vault, '.bragi', 'state.json'), '{}\n');
+    execFileSync('git', ['add', '.'], { cwd: vault, env: genv });
+    assert.doesNotMatch(execFileSync('git', ['status', '--porcelain'], { cwd: vault, env: genv, encoding: 'utf8' }), /\.bragi/);
+    assert.equal((await readFile(path.join(vault, '.git', 'info', 'exclude'), 'utf8')).split('\n').filter(l => l === '.bragi/').length, 1);
+
+    // Non-Git plain folder succeeds with real git on PATH and creates no .git directory.
+    const plain = path.join(h, 'plain-notes');
+    await mkdir(plain);
+    await writeFile(path.join(plain, 'note.md'), '# Note\n\nBody.\n');
+    const plainDone = await applyLocation({ configFile, folder: plain, scope: { kind: 'folder', folders: [''] }, env: withGit(env), home: h });
+    assert.equal(plainDone.root, await realpath(plain));
+    await assert.rejects(readFile(path.join(plain, '.git', 'info', 'exclude')), { code: 'ENOENT' });
   } finally { await rm(tmp, { recursive: true, force: true }); }
 });
 

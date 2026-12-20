@@ -76,7 +76,9 @@ export async function findCli(binary: string, options: PathOptions = {}): Promis
   const win = (options.platform ?? process.platform) === 'win32';
   const { join, delimiter } = win ? path.win32 : path.posix;
   const explicit = /[\\/]/.test(binary);
-  const names = win && !/\.(exe|cmd|bat)$/i.test(binary) ? ['.exe', '.cmd', '.bat'].map(ext => binary + ext) : [binary];
+  const names = win && !/\.(exe|cmd|bat)$/i.test(binary)
+    ? [...(explicit ? [binary] : []), binary + '.exe', binary + '.cmd', binary + '.bat']
+    : [binary];
   const dirs = explicit ? [''] : (await enrichedPath(options)).split(delimiter).filter(Boolean);
   for (const dir of dirs) for (const name of names) {
     const file = explicit ? name : join(dir, name);

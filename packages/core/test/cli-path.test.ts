@@ -7,6 +7,16 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { enrichedPath, findCli } from '../src/cli-path.ts';
 
+test('Windows honors an explicit extensionless binary path before trying suffixes', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'bragi-explicit-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, 'custom-agent');
+  await writeFile(file + '.exe', '');
+  assert.equal(await findCli(file, { platform: 'win32' }), file + '.exe');
+  await writeFile(file, '');
+  assert.equal(await findCli(file, { platform: 'win32' }), file);
+});
+
 test('Windows Path includes user npm and local installs without duplicates', async () => {
   const home = 'C:\\Users\\Writer';
   const env = { USERPROFILE: home, Path: 'C:\\Tools;c:\\tools', APPDATA: 'D:\\Roaming' };

@@ -1,0 +1,89 @@
+import { execFile } from 'node:child_process';
+import { constants, promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+interface PathOptions {
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  platform?: NodeJS.Platform;
+  systemDirs?: string[];
+}
+
+let loginPath: Promise<string> | undefined;
+function probeLoginPath(home: string, env: NodeJS.ProcessEnv): Promise<string> {
+  let shell = env.SHELL;
+  if (!shell) {
+    try { shell = os.userInfo().shell || '/bin/sh'; } catch { shell = '/bin/sh'; }
+  }
+  if (!/^\/(?:bin|usr\/bin|opt\/homebrew\/bin|usr\/local\/bin)\/(?:sh|bash|zsh|fish|dash)$/.test(shell)) return Promise.resolve('');
+  // A login script can print a banner, block, or fail. Accept only the framed PATH.
+  return loginPath ??= new Promise(resolve => {
+    const child = execFile(shell!, ['-lc', 'printf "\\0%s\\0" "$PATH"'], {
+      cwd: home, env: { HOME: home, USER: env.USER, SHELL: shell, PATH: env.PATH },
+      timeout: 1200, killSignal: 'SIGKILL', maxBuffer: 65536, encoding: 'utf8',
+    }, (error, output) => {
+      clearTimeout(timer);
+      resolve(error ? '' : output.match(/\0([^\0\r\n]+)\0/)?.[1] ?? '');
+    });
+    child.stdin?.end();
+    // Startup scripts may leave descendants holding the output pipe open.
+    const timer = setTimeout(() => resolve(''), 1400);
+  });
+}
+
+async function versionBins(root: string, suffix: string) {
+  const versions = await fs.readdir(root).catch(() => [] as string[]);
+  return versions.filter(v => /^v?\d+(?:\.\d+)*$/.test(v))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map(v => path.join(root, v, suffix));
+}
+
+export async function enrichedPath({ env = process.env, platform = process.platform, systemDirs,
+  home = (platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir() }: PathOptions = {}): Promise<string> {
+  const win = platform === 'win32';
+  const { join, delimiter, isAbsolute } = win ? path.win32 : path.posix;
+  const inherited = (env.PATH ?? env.Path ?? '').split(delimiter);
+  const local = join(home, '.local/bin');
+  const dirs = [local, join(home, '.npm-global/bin'), join(home, '.bun/bin'), join(home, '.volta/bin'),
+    join(home, '.asdf/shims'), join(home, '.local/share/mise/shims'), join(home, '.nodenv/shims'), join(home, '.claude/local')];
+  if (win) {
+    const app = env.LOCALAPPDATA || join(home, 'AppData/Local');
+    dirs.push(join(env.APPDATA || join(home, 'AppData/Roaming'), 'npm'), join(app, 'Programs/nodejs'), join(app, 'Microsoft/WindowsApps'),
+      join(app, 'Volta/bin'), join(home, 'scoop/shims'));
+  } else {
+    const nvm = env.NVM_DIR || join(home, '.nvm');
+    const fnm = env.FNM_DIR || join(home, '.local/share/fnm');
+    const nodenv = env.NODENV_ROOT || join(home, '.nodenv');
+    const [login, ...versions] = await Promise.all([
+      systemDirs === undefined && home === os.homedir() && process.env.BRAGI_DESKTOP_PATH_READY !== '1' ? probeLoginPath(home, env) : '',
+      versionBins(join(nvm, 'versions/node'), 'bin'), versionBins(join(fnm, 'node-versions'), 'installation/bin'),
+      versionBins(join(home, 'Library/Application Support/fnm/node-versions'), 'installation/bin'),
+      versionBins(join(nodenv, 'versions'), 'bin'),
+    ] as const);
+    inherited.push(...login.split(delimiter));
+    dirs.push(env.NVM_BIN || join(nvm, 'current/bin'), join(fnm, 'aliases/default/bin'), join(nodenv, 'shims'), ...versions.flat());
+  }
+  const unique = new Map<string, string>();
+  for (const dir of [...inherited, ...dirs, ...(systemDirs ?? (win ? [] : ['/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin']))]) {
+    if (!isAbsolute(dir) || dir.includes(delimiter) || /[\r\n\0]/.test(dir)) continue;
+    const key = win ? dir.toLowerCase() : dir;
+    if (!unique.has(key)) unique.set(key, dir);
+  }
+  return [...unique.values()].join(delimiter);
+}
+
+export async function findCli(binary: string, options: PathOptions = {}): Promise<string | null> {
+  const win = (options.platform ?? process.platform) === 'win32';
+  const { join, delimiter } = win ? path.win32 : path.posix;
+  const explicit = /[\\/]/.test(binary);
+  const names = win && !/\.(exe|cmd|bat)$/i.test(binary) ? ['.exe', '.cmd', '.bat'].map(ext => binary + ext) : [binary];
+  const dirs = explicit ? [''] : (await enrichedPath(options)).split(delimiter).filter(Boolean);
+  for (const dir of dirs) for (const name of names) {
+    const file = explicit ? name : join(dir, name);
+    try {
+      await fs.access(file, win ? constants.F_OK : constants.X_OK);
+      if ((await fs.stat(file)).isFile()) return file;
+    } catch { /* try the next candidate */ }
+  }
+  return null;
+}

@@ -1,8 +1,8 @@
 // Why an agent call failed, sorted at each provider's own boundary into one of a few kinds.
 // A ProviderError's message is Bragi's own `<provider>: <kind>`. What an outside process or server said (stderr, stdout,
 // a response body) may be read to pick the kind, and is then dropped: it never reaches a file, a response or the screen.
-export const ERROR_KINDS = Object.freeze(['not_installed', 'not_logged_in', 'auth', 'rate_limit', 'network', 'timeout', 'cancelled', 'refused', 'truncated', 'parse', 'unsupported', 'unknown']);
-export const PROVIDER_IDS = Object.freeze(['claude-cli', 'anthropic', 'hermes-runs']);
+export const ERROR_KINDS = Object.freeze(['invalid_model', 'not_installed', 'not_logged_in', 'auth', 'rate_limit', 'network', 'timeout', 'cancelled', 'refused', 'truncated', 'parse', 'unsupported', 'unknown']);
+export const PROVIDER_IDS = Object.freeze(['claude-cli', 'codex-cli', 'anthropic', 'hermes-runs']);
 
 const KINDS = new Set(ERROR_KINDS);
 export const isErrorKind = value => typeof value === 'string' && KINDS.has(value);

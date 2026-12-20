@@ -829,6 +829,7 @@ test('codex: broken TOML is reported safely and left untouched', async () => {
 test('antigravity: hidden when missing, detected-only add/update/remove with flags before name and zero secret leakage', async () => {
   await withHome(async ({ home, env }) => {
     const binDir = path.join(home, 'fake-bin');
+    await mkdir(path.join(home, '.gemini/config'), { recursive: true }); // legacy agy layout
     const { logPath } = await installFakeCli(binDir, 'agy', FAKE_AGY_SCRIPT);
     const canary = 'sk-ant-canary-agy-secret-54321';
     const cliCtx = {
@@ -886,6 +887,7 @@ test('antigravity: hidden when missing, detected-only add/update/remove with fla
 test('antigravity: falls back to `agy mcp list` when mcp_config.json is absent', async () => {
   await withHome(async ({ home, env }) => {
     const binDir = path.join(home, 'fake-bin');
+    await mkdir(path.join(home, '.gemini/config'), { recursive: true }); // legacy agy layout
     const stateFile = path.join(home, 'agy-list-state.txt');
     await installFakeCli(binDir, 'agy', `
 if (argv[0] === 'mcp' && argv[1] === 'list') {
@@ -908,6 +910,7 @@ process.exit(1);
 test('ownCli: non-zero exit and timeout return safe normalized errors without leaking stderr', async () => {
   await withHome(async ({ home, env }) => {
     const canary = 'SECRET_STDERR_CANARY_77777';
+    await mkdir(path.join(home, '.gemini/config'), { recursive: true }); // legacy agy layout
     const failBin = path.join(home, 'fail-bin');
     await installFakeCli(failBin, 'codex', `console.error(${JSON.stringify('fatal: ' + canary)}); process.exit(1);`);
     await installFakeCli(failBin, 'agy', `console.error(${JSON.stringify('agy fatal: ' + canary)}); process.exit(1);`);
@@ -969,6 +972,7 @@ test('HTTP API exposes Codex and detected Antigravity and hides raw CLI stderr o
   await withHome(async ({ home, env }) => {
     const { configFile, options } = await workspace(home);
     const binDir = path.join(home, 'api-bin');
+    await mkdir(path.join(home, '.gemini/config'), { recursive: true }); // legacy agy layout
     const canary = 'HTTP_STDERR_CANARY_4242';
     await installFakeCli(binDir, 'codex', FAKE_CODEX_SCRIPT);
     await installFakeCli(binDir, 'agy', `if (argv[1] === 'list') { console.log('No MCP servers configured.'); process.exit(0); } console.error(${JSON.stringify(canary)}); process.exit(1);`);
@@ -1239,5 +1243,21 @@ ${FAKE_CODEX_SCRIPT}
     };
     const updated = await mcpRegister('codex', nodeCtx);
     assert.equal(updated.state, 'current');
+  });
+});
+
+test('CLI-only Codex gets a private CODEX_HOME on registration, never during detection', async () => {
+  await withHome(async ({ home, env }) => {
+    const binDir = path.join(home, '.local', 'bin');
+    await installFakeCli(binDir, 'codex', 'if (!existsSync(process.env.CODEX_HOME)) process.exit(1);\n' + FAKE_CODEX_SCRIPT);
+    const dir = path.join(home, 'custom-codex');
+    const ctx = { home, env: { ...env, CODEX_HOME: dir, PATH: '' }, launch, systemDirs: [] };
+    assert.equal((await stateOf(ctx, 'codex')).state, 'absent');
+    await assert.rejects(readFile(dir), { code: 'ENOENT' });
+    assert.equal((await mcpRegister('codex', ctx)).state, 'current');
+    const file = path.join(dir, 'config.toml');
+    const saved = await readFile(file);
+    assert.equal((await mcpRegister('codex', ctx)).state, 'current');
+    assert.deepEqual(await readFile(file), saved);
   });
 });

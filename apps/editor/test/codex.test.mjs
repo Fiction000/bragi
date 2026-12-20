@@ -112,3 +112,32 @@ test('config-only MCP registration preserves settings, comments and other server
     assert.deepEqual(decode(await readFile(target, 'utf8')), decode(source));
   }
 });
+
+test('CLI-only Antigravity registers in the app config and preserves other servers on update', unix, async t => {
+  const ctx = await fixture(t);
+  await symlink(process.execPath, path.join(ctx.bin, 'agy'));
+  const target = path.join(ctx.home, '.gemini/antigravity/mcp_config.json');
+  assert.equal((await mcpRegister('antigravity', ctx)).state, 'current');
+  const data = JSON.parse(await readFile(target));
+  assert.equal(data.mcpServers.bragi.command, ctx.launch.command);
+  data.mcpServers.other = { command: 'keep' };
+  data.mcpServers.bragi.disabled = true;
+  await writeFile(target, JSON.stringify(data));
+  await mcpRegister('antigravity', ctx);
+  const first = await readFile(target, 'utf8');
+  assert.equal(JSON.parse(first).mcpServers.other.command, 'keep');
+  await mcpRegister('antigravity', ctx);
+  assert.equal(await readFile(target, 'utf8'), first);
+});
+
+test('Codex fallback refuses invalid TOML and a concurrent change without overwriting either', async t => {
+  const ctx = await fixture(t);
+  await mkdir(path.join(ctx.home, '.codex'));
+  const file = path.join(ctx.home, '.codex/config.toml');
+  await writeFile(file, '[broken');
+  await assert.rejects(mcpRegister('codex', ctx), { code: 'parseToml' });
+  assert.equal(await readFile(file, 'utf8'), '[broken');
+  await writeFile(file, '# old');
+  await assert.rejects(mcpRegister('codex', { ...ctx, beforeCommit: () => writeFile(file, '# newer') }), { code: 'changed' });
+  assert.equal(await readFile(file, 'utf8'), '# newer');
+});

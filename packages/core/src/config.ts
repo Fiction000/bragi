@@ -112,7 +112,7 @@ const fileSchema = z
     lang: z.enum(['ja', 'en']),
     // Written by the desktop app's first-launch screen.
     layout: z.enum(['plain']),
-    agent: z.enum(['claude', 'anthropic', 'hermes']),
+    agent: z.enum(['claude', 'codex', 'anthropic', 'hermes']),
     claudeBin: z.string().min(1),
     provider: providerSchema,
     distillProvider: providerSchema,
@@ -250,7 +250,7 @@ export type Settings = {
   lang: 'ja' | 'en' | null;
   /** 'plain': the vault is a folder of ordinary .md files (the desktop app). null: one folder per article (the default). */
   layout: 'plain' | null;
-  agent: 'claude' | 'anthropic' | 'hermes' | null;
+  agent: 'claude' | 'codex' | 'anthropic' | 'hermes' | null;
   claudeBin: string | null;
   provider: ProviderChoice | null;
   /** Accepted so a file may hold it; nothing reads it yet. */

@@ -1,0 +1,50 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { enrichedPath, findCli } from '../src/cli-path.ts';
+
+test('Windows Path includes user npm and local installs without duplicates', async () => {
+  const home = 'C:\\Users\\Writer';
+  const env = { USERPROFILE: home, Path: 'C:\\Tools;c:\\tools', APPDATA: 'D:\\Roaming' };
+  const dirs = (await enrichedPath({ platform: 'win32', env })).split(';');
+  assert.deepEqual(dirs.slice(0, 2), ['C:\\Tools', home + '\\.local\\bin']);
+  assert.ok(dirs.includes('D:\\Roaming\\npm'));
+  assert.ok(dirs.includes(home + '\\AppData\\Local\\Programs\\nodejs'));
+});
+
+test('a Finder launch finds version-manager bins, ignores relative paths and prefers inherited commands', { skip: process.platform === 'win32' }, async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'bragi-path-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { HOME: home, PATH: '.::/usr/bin:/bin' };
+  for (const dir of ['.nvm/versions/node/v22.18.0/bin', '.local/share/fnm/node-versions/v24.1.0/installation/bin', '.nodenv/versions/22.5.1/bin']) {
+    await mkdir(path.join(home, dir), { recursive: true });
+    const name = 'tool' + dir.length;
+    const file = path.join(home, dir, name);
+    await symlink(process.execPath, file);
+    assert.equal(await findCli(name, { env, systemDirs: [] }), file);
+  }
+  const dirs = (await enrichedPath({ env, systemDirs: [] })).split(':');
+  assert.deepEqual(dirs.slice(0, 2), ['/usr/bin', '/bin']);
+  assert.ok(!dirs.includes('') && !dirs.includes('.'));
+});
+
+test('the login PATH is framed, cached and bounded even when a profile hangs', { skip: process.platform !== 'darwin' }, async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'bragi-login-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const env = { HOME: home, SHELL: '/bin/zsh', PATH: '/usr/bin:/bin' };
+  const source = new URL('../src/cli-path.ts', import.meta.url).href;
+  const run = () => promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+    import { enrichedPath } from '${source}';
+    const a = await enrichedPath(), b = await enrichedPath();
+    console.log(a === b, a.split(':').includes('/login/bin'), a.includes('banner'));
+  `], { env, cwd: home, timeout: 5000 });
+  await writeFile(path.join(home, '.zprofile'), 'echo banner\nexport PATH=/login/bin:$PATH\necho once >> calls\n');
+  assert.equal((await run()).stdout.trim(), 'true true false');
+  assert.equal(await readFile(path.join(home, 'calls'), 'utf8'), 'once\n');
+  await writeFile(path.join(home, '.zprofile'), 'exec /bin/sleep 15\n');
+  assert.equal((await run()).stdout.trim(), 'true false false');
+});

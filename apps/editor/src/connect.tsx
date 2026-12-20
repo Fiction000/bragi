@@ -10,7 +10,7 @@ import { getJson, failureOf, type LoadFailure } from './load-state';
 export type ClientId = string;
 export type RegistrationMode = 'jsonFile' | 'ownCli';
 export type State = 'absent' | 'current' | 'outdated' | 'error' | 'unavailable';
-export type Client = { id: ClientId; name?: string; mode?: RegistrationMode; available?: boolean; path?: string; state: State; code?: string };
+export type Client = { id: ClientId; name?: string; mode?: RegistrationMode; available?: boolean; bin?: string; path?: string; state: State; code?: string };
 export type SnippetFormat = 'json' | 'toml';
 export type Snippets = Record<SnippetFormat, string>;
 export type Status = { clients: Client[]; entry: { command: string; args: string[]; env: Record<string, string> }; blocked: 'temporary' | 'noServer' | null; snippets?: Snippets | null };

@@ -32,7 +32,7 @@ import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalE
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { compactRow } from './src/compact-rows.mjs';
-import { clearEditorOriginFile, createGhGraphql, createLocalFsAdapter, decodeRunKey, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, readLiveEditorOrigin, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff, writeEditorOriginFile } from '@wle/core';
+import { enrichedPath, findCli, clearEditorOriginFile, createGhGraphql, createLocalFsAdapter, decodeRunKey, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, readLiveEditorOrigin, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff, writeEditorOriginFile } from '@wle/core';
 import { BragiToolError, generateUlid, replayDeadOutboxEvents, setWebhookEndpointEnabled } from '@wle/core';
 // Where an agent woken by review.requested reads the article back: Bragi's Streamable HTTP MCP (apps/mcp --http). No token.
 const MCP_HTTP = { http_url: 'http://127.0.0.1:4328/mcp', server_name: 'writing-local-editor' };
@@ -1483,7 +1483,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         try {
           const body = await readBody(req);
           let done;
-          try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, scope: body?.scope, sample: body?.sample === true, home: setup.home, agent: body?.agent, apiKey: body?.apiKey, lang: body?.lang, secrets: setup.secrets, probe: setup.probe, ...(setup.env ? { env: setup.env } : {}), ...(setup.lookup ? { lookup: setup.lookup } : {}) }); }
+          try { done = await applySetup({ configFile: setup.configFile, folder: body?.folder, scope: body?.scope, sample: body?.sample === true, home: setup.home, agent: body?.agent, model: body?.model, apiKey: body?.apiKey, lang: body?.lang, secrets: setup.secrets, probe: setup.probe, ...(setup.env ? { env: setup.env } : {}), ...(setup.lookup ? { lookup: setup.lookup } : {}) }); }
           catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code, ...error.failure }); }
           plainRoot = done.root;
           scope = done.scope; git = done.git;
@@ -1549,7 +1549,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         try {
           // The same queue as the range: both rewrite the one settings file.
           return await serializeScope(async () => {
-            const done = await (setup.applyAgent ?? applyAgent)({ configFile: setup.configFile, agent: body?.agent, apiKey: body?.apiKey, ...agentOptions });
+            const done = await (setup.applyAgent ?? applyAgent)({ configFile: setup.configFile, agent: body?.agent, model: body?.model, apiKey: body?.apiKey, ...agentOptions });
             return response(res, 200, done);
           });
         } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code, ...error.failure }); }
@@ -1560,7 +1560,17 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
         if (!setup || (rawPath !== '/api/mcp' && !post)) return response(res, 404, { error: 'Not found' });
         if (req.method !== (rawPath === '/api/mcp' ? 'GET' : 'POST')) return response(res, 405, { error: 'Method not allowed' });
         const options = { home: setup.home ?? os.homedir(), env: setup.env ?? process.env, launch: mcpLaunch({ configFile: setup.configFile, here: root, env: setup.env ?? process.env }) };
-        if (req.method === 'GET') return response(res, 200, await mcpStatus(options));
+        if (req.method === 'GET') {
+          const status = await mcpStatus(options);
+          const commands = { 'claude-code': 'claude', codex: 'codex', antigravity: 'agy', cursor: 'cursor' };
+          await Promise.all(status.clients.map(async client => {
+            const command = commands[client.id];
+            if (!command) return;
+            const bin = await findCli(command, options);
+            if (bin) client.bin = bin.startsWith(options.home + path.sep) ? '~' + bin.slice(options.home.length) : bin;
+          }));
+          return response(res, 200, status);
+        }
         const body = await readBody(req);
         try { return response(res, 200, await post(body?.client, options)); }
         catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
@@ -1993,8 +2003,10 @@ function editorUsage(version) {
     '  BRAGI_CONFIG             Path to bragi.config.json',
     '  BRAGI_PORT               Default server port (overridden by --port)',
     '  BRAGI_LANG               Default UI language (ja or en)',
-    '  BRAGI_AGENT              Agent backend (claude, anthropic, or none)',
+    '  BRAGI_AGENT              Agent backend (claude, codex, anthropic, or hermes)',
     '  BRAGI_CLAUDE_BIN         Path to Claude Code CLI binary',
+    '  BRAGI_AGENT_MODEL        Model override (for example gpt-6.3-astra)',
+    '  BRAGI_CODEX_BIN          Path to the Codex executable',
     '  BRAGI_ANTHROPIC_API_KEY  Anthropic API key when using BRAGI_AGENT=anthropic',
     '',
   ].join('\n');
@@ -2012,6 +2024,7 @@ if (isDirectServerInvocation()) {
   }
   const option = name => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
   const port = Number(option('--port') ?? PORT);
+  process.env.PATH = await enrichedPath();
   normalizeAgentEnv();
   let started;
   let shouldRecordOrigin = false;
@@ -2061,6 +2074,7 @@ if (isDirectServerInvocation()) {
       const run = option('--run');
       const explicitDraftsRoot = option('--drafts-root');
       const settings = !run && !explicitDraftsRoot ? loadSettings() : null;
+      if (settings) applyAgentSettings(settings);
       if (!run) {
         if (!explicitDraftsRoot) {
           shouldRecordOrigin = true;

@@ -323,6 +323,7 @@ for (const lang of ['ja', 'en'] as const) {
 
       // 2. With fake codex and agy in PATH: both appear, register, survive reload, unregister, and mask CLI stderr.
       const binDir = path.join(home, 'e2e-bin');
+      await mkdir(path.join(home, '.gemini/config'), { recursive: true }); // legacy agy layout
       const failFlag = path.join(home, 'agy-fail.flag');
       const canary = 'E2E_RAW_STDERR_CANARY_8888';
       await installFakeCli(binDir, 'codex', `

@@ -1,8 +1,8 @@
 // The one factory for agents. The settings file and the environment name a provider (settings.mjs); this turns that
 // choice into the runs every feature calls (⌘K, 尋ねる, the section review and the finish-time distillation alike).
-import { promises as fs, constants } from 'node:fs';
+import { findCli as findExecutable } from '@wle/core';
 import os from 'node:os';
-import path from 'node:path';
+import { codexCliAgent, codexCliProvider } from './adapters/codex-cli.mjs';
 import { DESCRIPTORS, descriptorFor } from './descriptors.mjs';
 import { resolveProviderSettings } from './settings.mjs';
 import { oneShotProvider } from './runs.mjs';
@@ -21,6 +21,11 @@ const ADAPTERS = {
     // The CLI's environment is filtered from the one the choice was made with (child-env.mjs), not always this process's.
     runs: c => oneShotProvider('claude', claudeCliAgent({ command: c.bin, model: c.model, env: c.env }), { vision: true }),
     provider: c => claudeCliProvider({ command: c.bin, model: c.model, env: c.env }),
+  },
+  'codex-cli': {
+    key: c => [c.bin, c.model, c.env.HOME, c.env.CODEX_HOME, c.env.PATH],
+    runs: c => oneShotProvider('codex', codexCliAgent({ command: c.bin, model: c.model, env: c.env })),
+    provider: c => codexCliProvider({ command: c.bin, model: c.model, env: c.env }),
   },
   'anthropic-messages': {
     key: c => [c.baseUrl, c.model, c.apiKey],
@@ -59,13 +64,17 @@ function configure(settings, env, { role = 'agent', keychain = storedAnthropicKe
   const descriptor = chosen.id ? descriptorFor(chosen.id) : null;
   if (!descriptor) {
     // A file's choice this version cannot run counts as none; the environment's is refused, as it always was.
-    if (chosen.source === 'env') throw fail(`BRAGI_AGENT must be hermes, claude or anthropic (got ${chosen.id ?? String(chosen.unknownId).trim().toLowerCase()})`, 503);
+    if (chosen.source === 'env') throw fail(`BRAGI_AGENT must be hermes, claude, codex or anthropic (got ${chosen.id ?? String(chosen.unknownId).trim().toLowerCase()})`, 503);
     return null;
   }
   const config = { descriptor };
   if (descriptor.adapter === 'hermes-runs') {
     config.hermes = hermesApiConfig(env);
     if (!config.hermes) throw fail('BRAGI_AGENT=hermes needs BRAGI_HERMES_API_URL and BRAGI_HERMES_API_KEY', 503);
+  } else if (descriptor.adapter === 'codex-cli') {
+    config.bin = chosen.bin || 'codex';
+    config.env = env;
+    config.model = (distill && env.BRAGI_DISTILL_MODEL) || chosen.model || '';
   } else if (descriptor.adapter === 'claude-cli') {
     config.bin = chosen.bin || 'claude';
     config.env = env;
@@ -117,7 +126,7 @@ export const registry = {
   },
 
   /** Which CLIs are on this machine and whether a key is set. Says whether a key is there; never what it is. */
-  async detect({ env = process.env, home = os.homedir(), systemDirs, keychain = storedAnthropicKey } = {}) {
+  async detect({ env = process.env, home = env.HOME || os.homedir(), systemDirs, keychain = storedAnthropicKey } = {}) {
     return Promise.all(DESCRIPTORS.map(async d => {
       if (d.detect) { const found = await findCli(d, { env, home, systemDirs }); return { id: d.id, found: Boolean(found), ...(found ? { path: found } : {}) }; }
       if (d.key) return { id: d.id, found: true, keyConfigured: Boolean(env[d.key.envVar] || keychain()) };
@@ -139,16 +148,8 @@ export function resolveDistill(env = process.env, options) {
   try { return registry.resolve(null, env, { ...options, role: 'distill' }); } catch { return null; }
 }
 
-// A Finder-launched app gets a bare PATH, so the usual install places are tried as well.
-const SYSTEM_DIRS = process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin'];
-
-/** The first executable file a CLI descriptor names, on PATH or in its usual install places, or null. */
-export async function findCli(descriptor, { env = process.env, home = os.homedir(), systemDirs = SYSTEM_DIRS } = {}) {
-  const dirs = [...(env.PATH ?? '').split(path.delimiter).filter(Boolean), ...descriptor.detect.extraDirs(home), ...systemDirs];
-  const names = process.platform === 'win32' ? descriptor.detect.windowsNames : descriptor.detect.names;
-  for (const dir of dirs) for (const name of names) {
-    const file = path.join(dir, name);
-    try { await fs.access(file, constants.X_OK); if ((await fs.stat(file)).isFile()) return file; } catch { /* next */ }
-  }
-  return null;
+export async function findCli(descriptor, { env = process.env, home, systemDirs } = {}) {
+  const bin = descriptor.id === 'codex-cli' ? env.BRAGI_CODEX_BIN : env.BRAGI_CLAUDE_BIN;
+  const options = { env, home, systemDirs };
+  return (bin && await findExecutable(bin, options)) || findExecutable(descriptor.detect.names[0], options);
 }

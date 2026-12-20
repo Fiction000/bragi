@@ -156,11 +156,11 @@ Nothing is found by a built-in path. Point Bragi at your folders with environmen
 | `BRAGI_TIMEZONE` | | IANA time zone for dates written into files | machine local |
 | `BRAGI_LANG` | `lang` | Editor UI language: `ja` or `en` (`?lang=` in browser overrides) | browser language, else English |
 | `BRAGI_PORT` | | Default loopback port for `bragi-editor` (overridden by `--port`) | `4317` |
-| `BRAGI_AGENT` | | Agent for `⌘K` rewrites and section review: `claude` (Claude Code CLI, `BRAGI_CLAUDE_BIN`), `anthropic` (Anthropic API; key in `BRAGI_ANTHROPIC_API_KEY` or macOS Keychain item `security add-generic-password -s bragi -a anthropic-api-key -w`), or `hermes` (`BRAGI_HERMES_API_URL` and `BRAGI_HERMES_API_KEY`, loopback only); environment only | `hermes` when its URL and key are set, otherwise off |
+| `BRAGI_AGENT` | | Agent for rewrites, questions, reviews, and rule suggestions: `codex` (Codex CLI, `BRAGI_CODEX_BIN`), `claude` (Claude Code CLI, `BRAGI_CLAUDE_BIN`), `anthropic` (Anthropic API; key in `BRAGI_ANTHROPIC_API_KEY` or macOS Keychain item `security add-generic-password -s bragi -a anthropic-api-key -w`), or `hermes` (`BRAGI_HERMES_API_URL` and `BRAGI_HERMES_API_KEY`, loopback only) | `hermes` when its URL and key are set, otherwise off |
 | `BRAGI_ANTHROPIC_BASE_URL` | | Custom Messages API endpoint for `BRAGI_AGENT=anthropic` | `https://api.anthropic.com` |
-| `BRAGI_AGENT_MODEL` | | Model for `BRAGI_AGENT=claude` or `anthropic` | CLI default; `claude-opus-5-5` for API |
+| `BRAGI_AGENT_MODEL` | | Model for `codex`, `claude`, or `anthropic` | CLI default; `claude-opus-5-5` for API |
 | `BRAGI_DISTILL` | | Set to `claude` to distill suggested rules after Finish using Claude Code CLI regardless of `BRAGI_AGENT`; environment only | follows `BRAGI_AGENT` |
-| `BRAGI_DISTILL_MODEL` | | Model for finish-time distillation (Claude Code CLI or Anthropic API) | CLI default; for API, `BRAGI_AGENT_MODEL` |
+| `BRAGI_DISTILL_MODEL` | | Model for finish-time distillation (Codex CLI, Claude Code CLI, or Anthropic API) | CLI default; for API, `BRAGI_AGENT_MODEL` |
 | `BRAGI_ON_FINISH_WEBHOOK_URL` | `webhooks.onFinish.url` | Optional generic webhook notified asynchronously on finish; see [docs/webhooks.md](webhooks.md) | none |
 | `BRAGI_STORE_DIR` | | Workspace SQLite store directory for `bragi-mcp` / workspace tools | auto-detected when present |
 | `BRAGI_MCP_PORT` | | Default port for `bragi-mcp --http` | `4328` |
@@ -379,7 +379,7 @@ When a workspace SQLite store is configured (`--store-dir` / `BRAGI_STORE_DIR` o
 
 1. **Location**: choose **Folder / Local Git repo**, **Obsidian Vault**, or **Try a sample first**.
 2. **Folders**: pick the folders to list (and optional frontmatter filter for Obsidian).
-3. **Agent**: choose Claude Code CLI, an Anthropic API key (stored in macOS Keychain / Electron `safeStorage`), or **Start without an agent**.
+3. **Agent**: choose Codex CLI, Claude Code CLI, an Anthropic API key (stored in macOS Keychain / Electron `safeStorage`), or **Start without an agent**.
 
 It writes `{"layout": "plain", "vault": <folder>, ...}` and switches straight to the drafts list without restarting; an empty folder receives sample articles.
 
@@ -397,12 +397,18 @@ node apps/editor/scripts/activation-median.mjs tester1.jsonl tester2.jsonl   # a
 
 A server started without `--desktop` writes no log unless `--activity-log <file>` is passed.
 
+### Using Codex inside Bragi
+
+Run `codex login`, then choose Codex in **Built-in AI agent**. For a settings file, use `"agent": "codex"` or `"provider": { "id": "codex-cli", "model": "gpt-6.3-astra" }`. The environment overrides the file. Leave the model blank to follow the top-level Codex model. The editor sends text on stdin to an ephemeral, read-only `codex exec` session in a temporary folder. It ignores other user configuration, including MCP servers. Codex handles sign-in.
+
 ### Connecting AI agents in Settings (`#/settings`)
 
-In the desktop app, open **Settings** (`#/settings`; legacy `#/connect` redirects to `#/settings`) for 1-click MCP + skill setup with **Claude Code**, **Claude Desktop**, **Cursor**, and **Codex**, plus copy-paste JSON snippets for **Windsurf**, **Zed**, and **Gemini CLI**. For JSON-configured clients, Bragi adds or updates only `mcpServers.bragi`:
+In the desktop app, open **Settings** (`#/settings`; legacy `#/connect` redirects to `#/settings`) for 1-click MCP + skill setup with **Claude Code**, **Claude Desktop**, **Cursor**, **Codex**, and **Antigravity**, plus copy-paste JSON snippets for **Windsurf**, **Zed**, and **Gemini CLI**. For JSON-configured clients, Bragi adds or updates only `mcpServers.bragi`:
 
 | Client | Config file |
 | --- | --- |
+| Codex | `~/.codex/config.toml` or `$CODEX_HOME/config.toml` (TOML table `mcp_servers.bragi`) |
+| Antigravity | `~/.gemini/antigravity/mcp_config.json` (older CLI installations use `~/.gemini/config/`) |
 | Claude Code | `~/.claude.json`, or `$CLAUDE_CONFIG_DIR/.claude.json` |
 | Claude Desktop (macOS) | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 | Claude Desktop (Windows) | `%APPDATA%\Claude\claude_desktop_config.json` |

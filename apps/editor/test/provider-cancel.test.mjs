@@ -249,7 +249,7 @@ test('probe: each adapter checks its connection without a prompt, and fails only
     await mkdir(bin);
     await writeFile(claude, '#!/bin/sh\n'); await chmod(claude, 0o755);
     const found = await registry.detect({ env: { PATH: bin, BRAGI_HERMES_API_URL: runs.env.BRAGI_HERMES_API_URL, BRAGI_HERMES_API_KEY: KEY }, home: path.join(tmp, 'home'), systemDirs: [], keychain: () => null });
-    assert.deepEqual(found, [{ id: 'claude-cli', found: true, path: claude }, { id: 'anthropic', found: true, keyConfigured: false }, { id: 'hermes-runs', found: true }]);
+    assert.deepEqual(found, [{ id: 'claude-cli', found: true, path: claude }, { id: 'codex-cli', found: false }, { id: 'anthropic', found: true, keyConfigured: false }, { id: 'hermes-runs', found: true }]);
   } finally {
     await api.close(); await runs.close();
     await rm(tmp, { recursive: true, force: true });

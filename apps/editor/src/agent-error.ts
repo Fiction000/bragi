@@ -3,10 +3,10 @@ import { t, type MessageKey } from './i18n.ts';
 /** A failed agent call as the server reports it: `errorCode` is the kind; `error` is Bragi's own text, never the agent's. */
 export type AgentFailure = { error?: string; code?: string; errorCode?: string; provider?: string; retryAfterMs?: number };
 
-const KINDS = new Set(['not_installed', 'not_logged_in', 'auth', 'rate_limit', 'network', 'timeout', 'cancelled', 'refused', 'truncated', 'parse', 'unsupported', 'unknown']);
+const KINDS = new Set(['invalid_model', 'not_installed', 'not_logged_in', 'auth', 'rate_limit', 'network', 'timeout', 'cancelled', 'refused', 'truncated', 'parse', 'unsupported', 'unknown']);
 // The runs server is set up by hand and has no product name to show: it reads as "the agent".
-const NAMES: Record<string, string> = { 'claude-cli': 'Claude Code', anthropic: 'Anthropic API' };
-const COMMANDS: Record<string, string> = { 'claude-cli': 'claude' };
+const NAMES: Record<string, string> = { 'codex-cli': 'Codex', 'claude-cli': 'Claude Code', anthropic: 'Anthropic API' };
+const COMMANDS: Record<string, string> = { 'codex-cli': 'codex', 'claude-cli': 'claude' };
 
 export type AgentErrorOptions = { hasSettings?: boolean };
 

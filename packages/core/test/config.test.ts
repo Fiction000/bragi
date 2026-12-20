@@ -208,7 +208,7 @@ test('settings: provider and distillProvider are read, an id this version does n
 
 test('settings: a known key of the wrong type is still refused, unknown keys beside it or not', async () => {
   for (const content of [
-    { vault: 5 }, { agent: 'codex' }, { recentWorkspaces: [], scope: { kind: 'folder', folders: 'all' } }, { futureFeature: 1, claudeBin: 7 },
+    { vault: 5 }, { agent: 'unknown-agent' }, { recentWorkspaces: [], scope: { kind: 'folder', folders: 'all' } }, { futureFeature: 1, claudeBin: 7 },
     { provider: 'claude-cli' }, { provider: {} }, { provider: { id: 7 } }, { provider: { id: 'anthropic', model: 7 } }, { provider: { id: 'claude-cli', bin: null } },
     { distillProvider: { id: '' } }, [], 'x',
   ]) {

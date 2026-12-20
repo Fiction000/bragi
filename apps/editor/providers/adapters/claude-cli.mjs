@@ -1,7 +1,8 @@
 // The Claude Code CLI (`claude -p`): one isolated call per turn (no settings, MCP, skills or tools), the prompt on stdin.
 // Failures are ProviderErrors of a fixed message: the CLI's stdout and stderr are read only to tell their kind (not logged
 // in, rate limited, …). Its environment is the allow-list in child-env.mjs, never Bragi's keys (I2), and no shell (I3).
-import { spawn } from 'node:child_process';
+import { runCli, forWindowsShell } from '../run-cli.mjs';
+export { forWindowsShell };
 import { cliEnv } from '../child-env.mjs';
 import { ProviderError, kindFromText } from '../errors.mjs';
 import { descriptorFor } from '../descriptors.mjs';
@@ -12,50 +13,12 @@ const PROBE_TIMEOUT = 15_000;
 
 export const claudeArgs = model => ['-p', ...(model ? ['--model', model] : []), '--output-format', 'json', '--max-turns', '1', '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--disable-slash-commands', '--system-prompt', SYSTEM];
 
-/** cmd.exe joins arguments with spaces and drops empty ones: quote anything that is not a plain word. */
-export const forWindowsShell = args => args.map(a => (/^[\w\-.:/\\=]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`));
-
 // With pictures the prompt goes in as one stream-json user message, which carries image blocks; the tools stay off.
 const streamArgs = argv => [...argv.flatMap((arg, i) => (argv[i - 1] === '--output-format' ? ['stream-json'] : [arg])), '--verbose', '--input-format', 'stream-json'];
 function lastResult(stdout) {
   const result = stdout.trim().split('\n').map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(event => event?.type === 'result').at(-1);
   if (!result) throw new Error('no result event');
   return result;
-}
-
-// cmd.exe answers 9009, and says so, when the command it was asked to start does not exist.
-const NOT_FOUND_ON_WINDOWS = /is not recognized as an internal or external command/i;
-
-/**
- * One run of the CLI to its end: `{ code, stdout, stderr }`, or a ProviderError (not installed, timed out, cancelled).
- * On Windows the CLI is usually a .cmd shim, which Node only starts through cmd.exe; ending it then ends the whole tree.
- */
-function runCli(command, argv, { input = '', env, timeoutMs, signal }) {
-  const shell = process.platform === 'win32' && !/\.exe$/i.test(command);
-  return new Promise((resolve, reject) => {
-    let settled = false, child;
-    const done = (fn, value) => { if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener('abort', aborted); fn(value); };
-    const failed = kind => done(reject, new ProviderError(kind, CLAUDE));
-    // Through cmd.exe, child.kill() would stop only cmd.exe and leave the CLI running: end the whole tree.
-    const stop = () => { if (!child) return; if (shell && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => child.kill()); else child.kill(); };
-    const aborted = () => { stop(); failed('cancelled'); };
-    const timer = setTimeout(() => { stop(); failed('timeout'); }, timeoutMs);
-    if (signal?.aborted) return aborted();
-    signal?.addEventListener('abort', aborted, { once: true });
-    const options = { stdio: ['pipe', 'pipe', 'pipe'], cwd: process.env.TMPDIR || undefined, env };
-    child = shell ? spawn(forWindowsShell([command])[0], forWindowsShell(argv), { ...options, shell: true }) : spawn(command, argv, options);
-    let stdout = '', stderr = '';
-    child.stdout.on('data', d => { stdout += d; });
-    child.stderr.on('data', d => { stderr += d; });
-    // A CLI that exits before reading the prompt breaks the pipe; the exit code says why.
-    child.stdin.on('error', () => {});
-    child.on('error', e => failed(e.code === 'ENOENT' ? 'not_installed' : 'unknown'));
-    child.on('close', code => {
-      if (shell && code !== 0 && (code === 9009 || NOT_FOUND_ON_WINDOWS.test(stderr))) return failed('not_installed');
-      done(resolve, { code, stdout, stderr });
-    });
-    child.stdin.end(input);
-  });
 }
 
 export function refuseOnWindowsShell(command, argv, platform = process.platform) {

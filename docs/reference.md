@@ -468,10 +468,10 @@ Requires a **Developer ID Application** certificate (Keychain or `CSC_LINK` / `C
 
 ```sh
 cd apps/desktop
-BRAGI_DMG_VERSION=0.1.0-beta.4 npm run dist:signed
+BRAGI_DMG_VERSION=0.1.0-beta.5 npm run dist:signed
 export BRAGI_NOTARY_PROFILE=<profile>
-npm run notarize -- dist/Bragi-0.1.0-beta.4-arm64.dmg
-npm run verify:signed -- dist/Bragi-0.1.0-beta.4-arm64.dmg
+npm run notarize -- dist/Bragi-0.1.0-beta.5-arm64.dmg
+npm run verify:signed -- dist/Bragi-0.1.0-beta.5-arm64.dmg
 ```
 
 `build/entitlements.mac.plist` requests only `com.apple.security.cs.allow-jit`, required by V8 under the hardened runtime for both the Electron window and `ELECTRON_RUN_AS_NODE=1` MCP execution.

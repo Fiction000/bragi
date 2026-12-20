@@ -1360,7 +1360,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
     const writing = !isReadOnlyRequest && plainRoot ? runIndexes.get(plainRoot) : null;
     if (writing) { writing.bump(); res.once('close', () => writing.bump()); }
     try {
-      if (isOpenRoute) return handleOpenDeepLink(req, res);
+      if (isOpenRoute) return handleOpenDeepLink(req, res, { dashboard });
       if (req.method === 'GET' && rawPath === '/api/mode') return response(res, 200, { run: runDir !== null, dashboard, ledger: dashboard && Boolean(ledgerDir), ...(setup ? { setup: !dashboard } : {}), ...(setup && dashboard ? { mcp: true } : {}), ...(setup && plainRoot ? { rescope: true } : {}), ...(plainRoot ? { plain: true } : {}), ...(setup && activityLog ? { activity: true } : {}) });
       // Where the local activation log is, for a tester to hand over. Only the desktop app (it has `setup`) answers, also before setup is done.
       if (rawPath === '/api/activity/info') {

@@ -30,15 +30,24 @@ const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 
 const ANDROID_TABLET_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const IPAD_LEGACY_UA = 'Mozilla/5.0 (iPad; CPU OS 12_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1 Mobile/15E148 Safari/604.1';
 
+const NONCE_CSP_RE =
+  /^default-src 'none'; script-src 'nonce-([A-Za-z0-9+/=]{16,128})'; style-src 'nonce-\1'; img-src data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'$/;
+const STATIC_CSP =
+  "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'";
+
 function rawRequest(port, reqPath, { method = 'GET', headers = {}, body = undefined } = {}) {
   return new Promise((resolve, reject) => {
+    const reqHeaders = { host: `127.0.0.1:${port}`, ...headers };
+    if (body !== undefined && !Object.keys(reqHeaders).some(k => k.toLowerCase() === 'content-length')) {
+      reqHeaders['content-length'] = Buffer.byteLength(body);
+    }
     const req = http.request(
       {
         hostname: '127.0.0.1',
         port,
         path: reqPath,
         method,
-        headers: { host: `127.0.0.1:${port}`, ...headers },
+        headers: reqHeaders,
       },
       res => {
         const chunks = [];
@@ -53,13 +62,36 @@ function rawRequest(port, reqPath, { method = 'GET', headers = {}, body = undefi
       },
     );
     req.on('error', reject);
-    if (body !== undefined) req.write(body);
-    req.end();
+    req.end(body);
   });
 }
 
-async function setupServer(extra = {}) {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-open-'));
+async function setupDashboardServer(extra = {}) {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-open-dash-'));
+  const draftsRoot = path.join(tmp, 'drafts');
+  const runDir = path.join(draftsRoot, 'my-article', 'editor-run-v1');
+  await cp(fixture, runDir, { recursive: true });
+  const key = encodeRunKey('my-article/editor-run-v1');
+  const server = await createEditorServer({ draftsRoot, port: 0, github: null, taskNotesDir: null, ...extra });
+  const port = server.address().port;
+  const origin = `http://127.0.0.1:${port}`;
+  return {
+    tmp,
+    draftsRoot,
+    key,
+    server,
+    port,
+    origin,
+    request: (reqPath, opts) => rawRequest(port, reqPath, opts),
+    close: async () => {
+      await new Promise(resolve => server.close(resolve));
+      await rm(tmp, { recursive: true, force: true });
+    },
+  };
+}
+
+async function setupSingleRunServer(extra = {}) {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-open-run-'));
   const run = path.join(tmp, 'run');
   await cp(fixture, run, { recursive: true });
   const server = await createEditorServer({ run, port: 0, ...extra });
@@ -91,29 +123,53 @@ function extractInlineStyleNonce(html) {
   return match[1];
 }
 
-function assertStrictSecurityHeaders(headers, { expectNonce = null, expectVaryUA = true } = {}) {
+function runTrampolineScript(code, { userAgent, platform, maxTouchPoints }) {
+  const assigned = [];
+  const replaced = [];
+  const docEl = { dataset: {} };
+  const sandbox = {
+    window: {
+      location: {
+        assign: u => assigned.push(u),
+        replace: u => replaced.push(u),
+      },
+    },
+    navigator: { userAgent, platform, maxTouchPoints },
+    document: { documentElement: docEl },
+    localStorage: { getItem: () => null },
+  };
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(code, ctx);
+  // Running a second time must be a no-op (single-fire guard)
+  vm.runInContext(code, ctx);
+  return { assigned, replaced };
+}
+
+function assertStrictSecurityHeaders(headers, { expectNonce = null, expectNoncePattern = false, expectVaryUA = true } = {}) {
   assert.equal(headers['x-frame-options'], 'DENY');
   assert.equal(headers['x-content-type-options'], 'nosniff');
   assert.equal(headers['referrer-policy'], 'no-referrer');
   assert.equal(headers['cache-control'], 'no-store');
   if (expectVaryUA) {
-    assert.match(headers.vary ?? '', /\bUser-Agent\b/i);
+    assert.equal(headers.vary, 'User-Agent');
   }
   const csp = headers['content-security-policy'] ?? '';
-  assert.ok(csp.includes("default-src 'none'"), `CSP missing default-src 'none': ${csp}`);
-  assert.ok(csp.includes("frame-ancestors 'none'"), `CSP missing frame-ancestors 'none': ${csp}`);
-  assert.ok(csp.includes("base-uri 'none'"), `CSP missing base-uri 'none': ${csp}`);
-  assert.ok(csp.includes("object-src 'none'"), `CSP missing object-src 'none': ${csp}`);
-  assert.ok(csp.includes("form-action 'none'"), `CSP missing form-action 'none': ${csp}`);
   assert.ok(!csp.includes("'unsafe-inline'"), `CSP must never allow unsafe-inline: ${csp}`);
   assert.ok(!csp.includes("'unsafe-eval'"), `CSP must never allow unsafe-eval: ${csp}`);
   if (expectNonce) {
-    assert.ok(csp.includes(`script-src 'nonce-${expectNonce}'`), `CSP missing matching script-src nonce: ${csp}`);
-    assert.ok(csp.includes(`style-src 'nonce-${expectNonce}'`), `CSP missing matching style-src nonce: ${csp}`);
+    assert.equal(
+      csp,
+      `default-src 'none'; script-src 'nonce-${expectNonce}'; style-src 'nonce-${expectNonce}'; img-src data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'`,
+    );
+  } else if (expectNoncePattern) {
+    assert.match(csp, NONCE_CSP_RE);
+  } else {
+    assert.equal(csp, STATIC_CSP);
   }
 }
 
-test('contract parity: allowlist regex and limits match apps/desktop/deep-link.cjs', () => {
+test('contract parity: allowlist regex, limits, accepted routes, and rejected inputs match apps/desktop/deep-link.cjs', () => {
   assert.equal(MAX_KEY_LENGTH, desktopDeepLink.MAX_KEY_LENGTH);
   assert.equal(MAX_URL_LENGTH, desktopDeepLink.MAX_URL_LENGTH);
   assert.equal(RUN_KEY_RE.source, desktopDeepLink.RUN_KEY_RE.source);
@@ -128,6 +184,46 @@ test('contract parity: allowlist regex and limits match apps/desktop/deep-link.c
     assert.ok(desktopParsed, `desktop parser must accept ${parsed.deepLinkUrl}`);
     assert.equal(desktopParsed.pathname, parsed.webPath);
     assert.equal(desktopParsed.key, parsed.key);
+  }
+
+  // Rejection parity: malformed paths, traversal, encoding, query/fragment, control chars, and bad keys
+  // must be rejected by both the HTTPS trampoline parser and the desktop custom-scheme parser.
+  const overKey = 'a'.repeat(MAX_KEY_LENGTH + 1);
+  const sharedRejectedPaths = [
+    '/open?a=1',
+    '/open?',
+    '/open#frag',
+    '/open/r',
+    '/open/r/',
+    '/open/r/.',
+    '/open/r/..',
+    '/open/r/../api/mode',
+    '/open/r/foo/../bar',
+    '/open/r/%2e',
+    '/open/r/%2e%2e',
+    '/open/r/%252e%252e',
+    '/open/r/abc%2fdef',
+    '/open/r/abc%00',
+    '/open/r/abc\\def',
+    '/open/r/abc\0def',
+    '/open/r/abc\r\n',
+    '/open/r/a b',
+    '/open/r/a.b',
+    '/open/r/a<script>',
+    '/open/r/記事',
+    '/open/r/abc?a=1',
+    '/open/r/abc#section',
+    '/open/r/abc/extra',
+    `/open/r/${overKey}`,
+    '/open/foo',
+    '/open/R/abc',
+  ];
+
+  for (const reqPath of sharedRejectedPaths) {
+    const httpParsed = parseOpenDeepLinkRequest(reqPath);
+    const desktopParsed = desktopDeepLink.parseDeepLink(`bragi://${reqPath.slice(1)}`);
+    assert.equal(httpParsed.ok, false, `HTTPS parser must reject ${JSON.stringify(reqPath)}`);
+    assert.equal(desktopParsed, null, `desktop parser must reject bragi://${reqPath.slice(1)}`);
   }
 });
 
@@ -263,10 +359,10 @@ test('renderOpenTrampolineHtml fails closed on untrusted URLs or nonces', () => 
   assert.throws(() => renderOpenTrampolineHtml({ deepLinkUrl: 'bragi://open', webPath: '/', nonce: 'bad"nonce' }));
 });
 
-test('HTTP GET and HEAD /open, /open/, /open/r/<key>, /open/r/<key>/ return trampoline HTML with unique CSP nonces and strict headers', async () => {
-  const t = await setupServer();
+test('HTTP GET and HEAD /open, /open/, /open/r/<key>, /open/r/<key>/ in dashboard mode return trampoline HTML with exact CSP and headers', async () => {
+  const t = await setupDashboardServer();
   try {
-    const key = Buffer.from('article-20261220/editor-run-v1', 'utf8').toString('base64url');
+    const key = t.key;
     const seenNonces = new Set();
 
     const cases = [
@@ -291,69 +387,76 @@ test('HTTP GET and HEAD /open, /open/, /open/r/<key>, /open/r/<key>/ return tram
       assertStrictSecurityHeaders(res.headers, { expectNonce: scriptNonce, expectVaryUA: true });
 
       assert.ok(res.body.includes('Bragi アプリを開いています…'), 'heading present');
+      assert.ok(res.body.includes('アプリが開かないときや、入っていないときは、ブラウザでも開けます。'), 'helper copy present');
       assert.ok(res.body.includes(`href="${c.deepLink}"`), `primary button href=${c.deepLink}`);
       assert.ok(res.body.includes('Bragi アプリでもう一度開く'), 'primary button copy present');
       assert.ok(res.body.includes(`href="${c.webPath}"`), `secondary button href=${c.webPath}`);
-      assert.ok(res.body.includes('ブラウザ版（Web）で開く'), 'secondary button copy present');
+      assert.ok(res.body.includes('ブラウザで開く'), 'secondary button copy present');
 
-      // HEAD returns identical headers and empty body
+      // HEAD returns identical exact CSP format and empty body
       const head = await t.request(c.reqPath, { method: 'HEAD', headers: { 'user-agent': DESKTOP_UA } });
       assert.equal(head.status, 200, `HEAD ${c.reqPath}`);
       assert.equal(head.body, '');
       assert.equal(head.headers['content-type'], 'text/html; charset=utf-8');
       assert.ok(Number(head.headers['content-length']) > 0);
-      assertStrictSecurityHeaders(head.headers, { expectVaryUA: true });
+      assertStrictSecurityHeaders(head.headers, { expectNoncePattern: true, expectVaryUA: true });
     }
   } finally {
     await t.close();
   }
 });
 
-test('trampoline inline script fires bragi:// once on desktop, redirects without bragi:// on iPadOS (Macintosh + maxTouchPoints > 1)', async () => {
-  const t = await setupServer();
+test('trampoline inline script fires bragi:// once on desktop, redirects without bragi:// on iPadOS and mobile UAs', async () => {
+  const t = await setupDashboardServer();
   try {
     const key = 'draft_Key-123';
     const res = await t.request(`/open/r/${key}`, { headers: { 'user-agent': DESKTOP_UA } });
     assert.equal(res.status, 200);
     const { code } = extractInlineScript(res.body);
 
-    const runScript = ({ userAgent, platform, maxTouchPoints }) => {
-      const assigned = [];
-      const replaced = [];
-      const docEl = { dataset: {} };
-      const sandbox = {
-        window: {
-          location: {
-            assign: u => assigned.push(u),
-            replace: u => replaced.push(u),
-          },
-        },
-        navigator: { userAgent, platform, maxTouchPoints },
-        document: { documentElement: docEl },
-        localStorage: { getItem: () => null },
-      };
-      sandbox.globalThis = sandbox;
-      const ctx = vm.createContext(sandbox);
-      vm.runInContext(code, ctx);
-      // Running a second time must be a no-op (single-fire guard)
-      vm.runInContext(code, ctx);
-      return { assigned, replaced };
-    };
-
-    const desktopResult = runScript({ userAgent: DESKTOP_UA, platform: 'MacIntel', maxTouchPoints: 0 });
+    const desktopResult = runTrampolineScript(code, { userAgent: DESKTOP_UA, platform: 'MacIntel', maxTouchPoints: 0 });
     assert.deepEqual(desktopResult.assigned, [`bragi://r/${key}`]);
     assert.deepEqual(desktopResult.replaced, []);
 
-    const iPadOSResult = runScript({ userAgent: DESKTOP_UA, platform: 'MacIntel', maxTouchPoints: 5 });
+    const iPadOSResult = runTrampolineScript(code, { userAgent: DESKTOP_UA, platform: 'MacIntel', maxTouchPoints: 5 });
     assert.deepEqual(iPadOSResult.assigned, []);
     assert.deepEqual(iPadOSResult.replaced, [`/r/${key}/`]);
+
+    // Belt-and-suspenders client regex (generated from MOBILE_UA_RE.source) also redirects mobile UAs cleanly
+    const mobileClientResult = runTrampolineScript(code, { userAgent: ANDROID_UA, platform: 'Linux armv8l', maxTouchPoints: 5 });
+    assert.deepEqual(mobileClientResult.assigned, []);
+    assert.deepEqual(mobileClientResult.replaced, [`/r/${key}/`]);
+  } finally {
+    await t.close();
+  }
+});
+
+test('single-run (--run) mode falls back webPath to / while keeping bragi://r/<key> deep link', async () => {
+  const t = await setupSingleRunServer();
+  try {
+    const key = 'single_run_key_42';
+    const desktop = await t.request(`/open/r/${key}`, { headers: { 'user-agent': DESKTOP_UA } });
+    assert.equal(desktop.status, 200);
+    assert.ok(desktop.body.includes(`href="bragi://r/${key}"`), 'deep link preserves bragi://r/<key>');
+    assert.ok(desktop.body.includes('href="/"'), 'web fallback points to / in --run mode');
+    assert.ok(!desktop.body.includes(`/r/${key}/`), 'must not point to unreachable /r/<key>/ in --run mode');
+
+    const { code } = extractInlineScript(desktop.body);
+    const iPadOSResult = runTrampolineScript(code, { userAgent: DESKTOP_UA, platform: 'MacIntel', maxTouchPoints: 5 });
+    assert.deepEqual(iPadOSResult.assigned, []);
+    assert.deepEqual(iPadOSResult.replaced, ['/']);
+
+    const mobile = await t.request(`/open/r/${key}`, { headers: { 'user-agent': IPHONE_UA } });
+    assert.equal(mobile.status, 302);
+    assert.equal(mobile.headers.location, '/');
+    assertStrictSecurityHeaders(mobile.headers, { expectVaryUA: true });
   } finally {
     await t.close();
   }
 });
 
 test('mobile UAs (iPhone, Android, tablet, legacy iPad) redirect to Web route without firing bragi:// and include Vary: User-Agent', async () => {
-  const t = await setupServer();
+  const t = await setupDashboardServer();
   try {
     const key = 'mobile_key_01';
     for (const ua of [IPHONE_UA, ANDROID_UA, ANDROID_TABLET_UA, IPAD_LEGACY_UA]) {
@@ -390,7 +493,7 @@ test('mobile UAs (iPhone, Android, tablet, legacy iPad) redirect to Web route wi
 });
 
 test('HTTP security boundary: traversal, percent-encoding, bad keys, extra segments, and query abuse are rejected and never return trampoline HTML', async () => {
-  const t = await setupServer();
+  const t = await setupDashboardServer();
   try {
     const overKey = 'a'.repeat(513);
     const bad400 = [
@@ -438,15 +541,22 @@ test('HTTP security boundary: traversal, percent-encoding, bad keys, extra segme
       const res = await t.request(reqPath, { headers: { 'user-agent': DESKTOP_UA } });
       assert.equal(res.status, 404, `expected 404 for ${reqPath}, got ${res.status}`);
       assert.ok(!res.body.includes('bragi://'), `must not return trampoline HTML for ${reqPath}`);
+      assertStrictSecurityHeaders(res.headers, { expectVaryUA: false });
     }
   } finally {
     await t.close();
   }
 });
 
-test('non-GET/HEAD methods on /open and /open/r/<key> are rejected', async () => {
-  const t = await setupServer();
+test('non-GET/HEAD methods on /open and /open/r/<key> are rejected, and HEAD remains restricted to /open routes', async () => {
+  const t = await setupDashboardServer();
   try {
+    // HEAD read-only exception must NOT widen non-/open routes
+    const headApiMode = await t.request('/api/mode', { method: 'HEAD' });
+    assert.equal(headApiMode.status, 403, 'HEAD /api/mode without Origin must remain 403');
+    const headRoot = await t.request('/', { method: 'HEAD' });
+    assert.equal(headRoot.status, 403, 'HEAD / without Origin must remain 403');
+
     for (const method of ['POST', 'PUT', 'DELETE', 'PATCH']) {
       // Without Origin -> 403 Bad Origin
       const noOrigin = await t.request('/open', { method });
@@ -476,7 +586,7 @@ test('non-GET/HEAD methods on /open and /open/r/<key> are rejected', async () =>
 
 test('auth boundary: /open enforces Host, desktopToken cookie, and Cloudflare Access identically to existing routes', async () => {
   // 1. desktopToken enforcement
-  const desk = await setupServer({ desktopToken: 'desktop-a' });
+  const desk = await setupDashboardServer({ desktopToken: 'desktop-a' });
   try {
     assert.equal((await desk.request('/open')).status, 403);
     assert.equal((await desk.request('/open/r/abc')).status, 403);
@@ -507,7 +617,7 @@ test('auth boundary: /open enforces Host, desktopToken cookie, and Cloudflare Ac
     fetchKeys: async () => ({ keys: [jwk] }),
   });
 
-  const pub = await setupServer({ publicHost: 'cms.example.dev', verifyAccess });
+  const pub = await setupDashboardServer({ publicHost: 'cms.example.dev', verifyAccess });
   try {
     assert.equal((await pub.request('/open', { headers: { host: 'cms.example.dev' } })).status, 403);
     assert.equal((await pub.request('/open/r/abc', { headers: { host: 'cms.example.dev' } })).status, 403);
@@ -530,33 +640,26 @@ test('auth boundary: /open enforces Host, desktopToken cookie, and Cloudflare Ac
     assert.equal(okMobile.headers.location, '/r/abc/');
 
     // Existing routes remain protected and functional
-    assert.equal((await pub.request('/api/targets', { headers: { host: 'cms.example.dev' } })).status, 403);
-    assert.equal((await pub.request('/api/targets', { headers: { host: 'cms.example.dev', 'cf-access-jwt-assertion': makeJwt() } })).status, 200);
+    assert.equal((await pub.request('/api/mode', { headers: { host: 'cms.example.dev' } })).status, 403);
+    assert.equal((await pub.request('/api/mode', { headers: { host: 'cms.example.dev', 'cf-access-jwt-assertion': makeJwt() } })).status, 200);
   } finally {
     await pub.close();
   }
 });
 
 test('regression: /open/r/<key> coexists with dashboard /r/<key>/ and /r/<key>/api/targets routes', async () => {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-open-dash-'));
-  const draftsRoot = path.join(tmp, 'drafts');
-  const runDir = path.join(draftsRoot, 'my-article', 'editor-run-v1');
-  await cp(fixture, runDir, { recursive: true });
-  const key = encodeRunKey('my-article/editor-run-v1');
-  const server = await createEditorServer({ draftsRoot, port: 0, github: null, taskNotesDir: null });
-  const port = server.address().port;
+  const t = await setupDashboardServer();
   try {
-    const openRes = await rawRequest(port, `/open/r/${key}`, { headers: { 'user-agent': DESKTOP_UA } });
+    const openRes = await t.request(`/open/r/${t.key}`, { headers: { 'user-agent': DESKTOP_UA } });
     assert.equal(openRes.status, 200);
-    assert.ok(openRes.body.includes(`href="bragi://r/${key}"`));
-    assert.ok(openRes.body.includes(`href="/r/${key}/"`));
+    assert.ok(openRes.body.includes(`href="bragi://r/${t.key}"`));
+    assert.ok(openRes.body.includes(`href="/r/${t.key}/"`));
 
-    const targetsRes = await rawRequest(port, `/r/${key}/api/targets`);
+    const targetsRes = await t.request(`/r/${t.key}/api/targets`);
     assert.equal(targetsRes.status, 200);
     const targets = JSON.parse(targetsRes.body);
     assert.ok(Array.isArray(targets) && targets.length > 0);
   } finally {
-    await new Promise(resolve => server.close(resolve));
-    await rm(tmp, { recursive: true, force: true });
+    await t.close();
   }
 });

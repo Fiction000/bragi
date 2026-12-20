@@ -139,6 +139,7 @@ export function renderOpenTrampolineHtml({ deepLinkUrl, webPath, nonce }) {
   const safeNonceAttr = escapeHtml(nonce);
   const safeDeepLinkJson = safeJsonForScript(deepLinkUrl);
   const safeWebPathJson = safeJsonForScript(webPath);
+  const safeMobileUaPatternJson = safeJsonForScript(MOBILE_UA_RE.source);
 
   return `<!doctype html>
 <html lang="ja">
@@ -300,10 +301,10 @@ p {
       <span>Bragi</span>
     </div>
     <h1 id="open-heading">Bragi アプリを開いています…</h1>
-    <p>アプリが自動で開かない場合や未導入の場合は、下のボタンからブラウザ版を開けます。</p>
+    <p>アプリが開かないときや、入っていないときは、ブラウザでも開けます。</p>
     <div class="actions">
       <a class="btn btn-primary" href="${safeDeepLinkAttr}">Bragi アプリでもう一度開く</a>
-      <a class="btn btn-secondary" href="${safeWebPathAttr}">ブラウザ版（Web）で開く</a>
+      <a class="btn btn-secondary" href="${safeWebPathAttr}">ブラウザで開く</a>
     </div>
   </section>
 </main>
@@ -317,9 +318,10 @@ p {
   window.__bragiOpenAttempted = true;
   var deepLinkUrl = ${safeDeepLinkJson};
   var webPath = ${safeWebPathJson};
+  var mobileUaRe = new RegExp(${safeMobileUaPatternJson}, 'i');
   var ua = navigator.userAgent || '';
   var isIPadOS = (/Macintosh/i.test(ua) || navigator.platform === 'MacIntel') && (navigator.maxTouchPoints || 0) > 1;
-  var isMobile = isIPadOS || /\\b(?:iPhone|iPad|iPod|Android|Mobile|Windows Phone|IEMobile|Opera Mini|BlackBerry|webOS|Silk|Kindle|CriOS|FxiOS)\\b/i.test(ua);
+  var isMobile = isIPadOS || mobileUaRe.test(ua);
   if (isMobile) {
     window.location.replace(webPath);
     return;
@@ -343,7 +345,7 @@ function sendJsonError(req, res, status, error, extraHeaders = {}) {
   return req.method === 'HEAD' ? res.end() : res.end(body);
 }
 
-export function handleOpenDeepLink(req, res) {
+export function handleOpenDeepLink(req, res, { dashboard = true } = {}) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return sendJsonError(req, res, 405, 'Method not allowed', { allow: 'GET, HEAD' });
   }
@@ -353,9 +355,11 @@ export function handleOpenDeepLink(req, res) {
     return sendJsonError(req, res, parsed.status, parsed.error);
   }
 
+  const webPath = dashboard ? parsed.webPath : '/';
+
   if (isMobileUserAgent(req.headers['user-agent'])) {
     res.writeHead(302, {
-      location: parsed.webPath,
+      location: webPath,
       'content-length': 0,
       ...trampolineHeaders({ nonce: null, varyUserAgent: true }),
     });
@@ -365,7 +369,7 @@ export function handleOpenDeepLink(req, res) {
   const nonce = randomBytes(16).toString('base64');
   const html = renderOpenTrampolineHtml({
     deepLinkUrl: parsed.deepLinkUrl,
-    webPath: parsed.webPath,
+    webPath,
     nonce,
   });
   const body = Buffer.from(html, 'utf8');

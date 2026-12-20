@@ -1,0 +1,467 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { buildConfig } from '../build-config.mjs';
+
+const {
+  SCHEME,
+  parseDeepLink,
+  resolveDeepLinkUrl,
+  extractDeepLinkFromArgv,
+  registerProtocolClient,
+  createDeepLinkController,
+} = createRequire(import.meta.url)('../deep-link.cjs');
+
+const root = new URL('../', import.meta.url);
+const DEVELOPER_ID = '  1) AAAA "Developer ID Application: Example Author (TEAM000000)"\n     1 valid identities found\n';
+
+test('parseDeepLink accepts all canonical bragi:// routes and normalizes pathnames', () => {
+  const realKey = Buffer.from('my-article-20261220/editor-run-v1', 'utf8').toString('base64url');
+  const maxKey = 'A'.repeat(512);
+
+  const cases = [
+    ['bragi://', { pathname: '/', key: null }],
+    ['BRAGI://', { pathname: '/', key: null }],
+    ['bragi://open', { pathname: '/', key: null }],
+    ['bragi://open/', { pathname: '/', key: null }],
+    ['Bragi://open/', { pathname: '/', key: null }],
+    [`bragi://open/r/${realKey}`, { pathname: `/r/${realKey}/`, key: realKey }],
+    [`bragi://open/r/${realKey}/`, { pathname: `/r/${realKey}/`, key: realKey }],
+    [`BRAGI://open/r/${realKey}`, { pathname: `/r/${realKey}/`, key: realKey }],
+    [`bragi://r/${realKey}`, { pathname: `/r/${realKey}/`, key: realKey }],
+    [`bragi://r/${realKey}/`, { pathname: `/r/${realKey}/`, key: realKey }],
+    ['bRaGi://r/AbC_09-z', { pathname: '/r/AbC_09-z/', key: 'AbC_09-z' }],
+    ['bragi://r/a', { pathname: '/r/a/', key: 'a' }],
+    [`bragi://r/${maxKey}`, { pathname: `/r/${maxKey}/`, key: maxKey }],
+  ];
+
+  for (const [input, expected] of cases) {
+    assert.deepEqual(parseDeepLink(input), expected, input);
+  }
+});
+
+test('parseDeepLink fails closed on invalid schemes, traversal, encoding, query/fragment, control chars, and bad keys', () => {
+  const overKey = 'a'.repeat(513);
+  const overUrl = `bragi://r/${'a'.repeat(1025)}`;
+
+  const invalid = [
+    // Non-strings and empty
+    null,
+    undefined,
+    123,
+    {},
+    [],
+    '',
+    // Wrong scheme or missing authority separator
+    'http://127.0.0.1:43170/r/abc',
+    'https://example.com/r/abc',
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+    'data:text/html,<script>alert(1)</script>',
+    'bragi-desktop://restart',
+    'bragi:open/r/abc',
+    'bragi:/open/r/abc',
+    'bragi:xxopen/r/abc',
+    'bragi:xxr/abc',
+    // Protocol-relative, empty host, or double slashes
+    '//evil.com/r/abc',
+    'bragi:///',
+    'bragi:////evil.com',
+    'bragi:///r/abc',
+    'bragi://open//',
+    'bragi://open//r/abc',
+    'bragi://open/r//abc',
+    'bragi://open/r/abc//',
+    'bragi://r//abc',
+    'bragi://r/abc//',
+    // Userinfo and ports
+    'bragi://user:pass@open/r/abc',
+    'bragi://user@open/r/abc',
+    'bragi://@open/r/abc',
+    'bragi://open@evil.com/r/abc',
+    'bragi://open:43170/r/abc',
+    'bragi://r:80/abc',
+    // Unknown hosts, routes, casing, or extra segments
+    'bragi://evil.com',
+    'bragi://evil.com/r/abc',
+    'bragi://open/settings',
+    'bragi://open/api/drafts',
+    'bragi://open/r',
+    'bragi://open/r/',
+    'bragi://r',
+    'bragi://r/',
+    'bragi://open/r/abc/extra',
+    'bragi://open/r/abc/api/drafts',
+    'bragi://r/abc/extra',
+    'bragi://OPEN',
+    'bragi://OPEN/r/abc',
+    'bragi://R/abc',
+    // Path traversal and dot-segments (raw & normalized)
+    'bragi://open/r/..',
+    'bragi://open/r/.',
+    'bragi://open/r/../api/mode',
+    'bragi://open/r/foo/../bar',
+    'bragi://open/r/foo/../../r/bar',
+    'bragi://open/r/./abc',
+    'bragi://r/..',
+    'bragi://r/.',
+    'bragi://../open',
+    'bragi://./open',
+    // Percent-encoding and double-encoding
+    'bragi://open/r/%2e%2e',
+    'bragi://open/r/%252e%252e',
+    'bragi://open/r/abc%2fdef',
+    'bragi://open/r/abc%5cdef',
+    'bragi://open/r/abc%00',
+    'bragi://open/r/%61%62%63',
+    // Backslashes, null bytes, control chars, whitespace
+    'bragi://open\\r\\abc',
+    'bragi://open/r/abc\\def',
+    'bragi://open/r/abc\0def',
+    'bragi://open/r/abc\r\n',
+    'bragi://open/r/abc\n',
+    'bragi://open/r/abc\t',
+    'bragi://open/r/abc\x1f',
+    'bragi://open/r/abc\x7f',
+    ' bragi://open/r/abc',
+    'bragi://open/r/abc ',
+    'bragi://open/r/a b',
+    // Query strings and fragments (including test hook abuse)
+    'bragi://?foo=bar',
+    'bragi://#frag',
+    'bragi://open?__test=1',
+    'bragi://open/r/abc?target=main',
+    'bragi://open/r/abc?__test=1',
+    'bragi://open/r/abc?lang=en',
+    'bragi://open/r/abc?',
+    'bragi://open/r/abc#section',
+    'bragi://open/r/abc#',
+    // Invalid charset or oversized key / URL
+    'bragi://r/記事',
+    'bragi://r/abc\u202edef',
+    'bragi://r/a.b',
+    'bragi://r/a+b',
+    'bragi://r/a=b',
+    'bragi://r/a:b',
+    'bragi://r/a;b',
+    'bragi://r/a<script>',
+    `bragi://r/${overKey}`,
+    overUrl,
+  ];
+
+  for (const input of invalid) {
+    assert.equal(parseDeepLink(input), null, `expected null for ${JSON.stringify(input)}`);
+  }
+});
+
+test('resolveDeepLinkUrl strictly binds final URL to trusted desktop origin', () => {
+  const origin = 'http://127.0.0.1:43170';
+  assert.equal(resolveDeepLinkUrl('bragi://', origin), 'http://127.0.0.1:43170/');
+  assert.equal(resolveDeepLinkUrl('bragi://open/', origin), 'http://127.0.0.1:43170/');
+  assert.equal(resolveDeepLinkUrl('bragi://open/r/AbC_123-z', origin), 'http://127.0.0.1:43170/r/AbC_123-z/');
+  assert.equal(resolveDeepLinkUrl({ pathname: '/r/abc/', key: 'abc' }, origin), 'http://127.0.0.1:43170/r/abc/');
+
+  // Malicious or cross-origin pathname objects must be rejected even if parser was bypassed
+  assert.equal(resolveDeepLinkUrl({ pathname: '//evil.com' }, origin), null);
+  assert.equal(resolveDeepLinkUrl({ pathname: '//evil.com/r/abc/' }, origin), null);
+  assert.equal(resolveDeepLinkUrl({ pathname: 'https://evil.com/r/abc/' }, origin), null);
+  assert.equal(resolveDeepLinkUrl({ pathname: '/r/abc/?__test=1' }, origin), null);
+  assert.equal(resolveDeepLinkUrl({ pathname: '/r/abc/#frag' }, origin), null);
+  assert.equal(resolveDeepLinkUrl({ pathname: '/r/foo/../bar/' }, origin), null);
+
+  // Invalid or non-http(s) origins must be rejected
+  assert.equal(resolveDeepLinkUrl('bragi://open', ''), null);
+  assert.equal(resolveDeepLinkUrl('bragi://open', 'not-a-url'), null);
+  assert.equal(resolveDeepLinkUrl('bragi://open', 'file:///tmp'), null);
+  assert.equal(resolveDeepLinkUrl('bragi://open', 'ws://127.0.0.1:43170'), null);
+  assert.equal(resolveDeepLinkUrl('bragi://open', 'ftp://127.0.0.1'), null);
+  assert.equal(resolveDeepLinkUrl('bragi://open', 'javascript:alert(1)'), null);
+  assert.equal(resolveDeepLinkUrl('bragi://open', 'data:text/html,hi'), null);
+});
+
+test('extractDeepLinkFromArgv picks the first valid bragi:// argument and skips executable and invalid args', () => {
+  assert.deepEqual(
+    extractDeepLinkFromArgv(['/Applications/Bragi.app/Contents/MacOS/Bragi', '--flag', 'bragi://r/draft_1']),
+    { pathname: '/r/draft_1/', key: 'draft_1' },
+  );
+  assert.deepEqual(
+    extractDeepLinkFromArgv(['electron', '.', 'bragi://evil.com/r/nope', 'bragi://open/r/good_2/']),
+    { pathname: '/r/good_2/', key: 'good_2' },
+  );
+  assert.equal(extractDeepLinkFromArgv(['bragi://r/ignored-argv0']), null);
+  assert.equal(extractDeepLinkFromArgv(['Bragi.exe', '--hidden', 'bragi://open/r/../escape']), null);
+  assert.equal(extractDeepLinkFromArgv(null), null);
+});
+
+test('registerProtocolClient handles packaged apps, dev defaultApp mode, and stub/error environments safely', () => {
+  const calls = [];
+  const fakeApp = {
+    setAsDefaultProtocolClient: (...args) => {
+      calls.push(args);
+      return true;
+    },
+  };
+
+  assert.equal(registerProtocolClient(fakeApp, { defaultApp: false, execPath: '/App/Bragi', argv: ['/App/Bragi'] }), true);
+  assert.deepEqual(calls.at(-1), [SCHEME]);
+
+  assert.equal(registerProtocolClient(fakeApp, { defaultApp: true, execPath: '/bin/electron', argv: ['/bin/electron', 'apps/desktop/main.cjs'] }), true);
+  assert.deepEqual(calls.at(-1), [SCHEME, '/bin/electron', [path.resolve('apps/desktop/main.cjs')]]);
+
+  // Dev mode without entry script does not call setAsDefaultProtocolClient with bogus args
+  const before = calls.length;
+  assert.equal(registerProtocolClient(fakeApp, { defaultApp: true, execPath: '/bin/electron', argv: ['/bin/electron'] }), false);
+  assert.equal(calls.length, before);
+
+  // Missing method or thrown error fails safely
+  assert.equal(registerProtocolClient({}, { defaultApp: false }), false);
+  assert.equal(registerProtocolClient({ setAsDefaultProtocolClient: () => { throw new Error('unsupported'); } }, { defaultApp: false }), false);
+});
+
+function createHarness({ ready = false, origin = null, hasWindow = false, minimized = false } = {}) {
+  const log = [];
+  let win = null;
+
+  const makeWin = () => ({
+    minimized,
+    destroyed: false,
+    isMinimized() { return this.minimized; },
+    isDestroyed() { return this.destroyed; },
+    restore() { this.minimized = false; log.push(['restore']); },
+    show() { log.push(['show']); },
+    focus() { log.push(['focus']); },
+    loadURL(href) { log.push(['loadURL', href]); return Promise.resolve(); },
+  });
+
+  if (hasWindow) win = makeWin();
+
+  const state = { ready, origin, quitting: false, startCount: 0, createCount: 0 };
+
+  const focusWindow = target => {
+    if (!target || target.isDestroyed()) return;
+    if (target.isMinimized()) target.restore();
+    target.show();
+    target.focus();
+  };
+
+  const controller = createDeepLinkController({
+    isReady: () => state.ready,
+    isQuitting: () => state.quitting,
+    getOrigin: () => state.origin,
+    getWindow: () => (win && !win.isDestroyed() ? win : null),
+    ensureWindow: () => {
+      if (!win || win.isDestroyed()) {
+        state.createCount += 1;
+        win = makeWin();
+        log.push(['createWindow']);
+      }
+      return win;
+    },
+    startServer: () => {
+      state.startCount += 1;
+      log.push(['startServer']);
+    },
+    navigateWindow: (target, href) => {
+      focusWindow(target);
+      return target.loadURL(href);
+    },
+    focusWindow,
+  });
+
+  return {
+    state,
+    log,
+    controller,
+    getWindow: () => win,
+    closeWindow: () => { if (win) { win.destroyed = true; win = null; } },
+  };
+}
+
+test('lifecycle: cold-start open-url before ready is buffered and navigated on ready, immune to later invalid URLs', () => {
+  const h = createHarness({ ready: false, origin: null, hasWindow: false });
+
+  assert.deepEqual(h.controller.handleUrl('bragi://open/r/draft_cold_1'), {
+    accepted: true,
+    status: 'buffered',
+    pathname: '/r/draft_cold_1/',
+  });
+  assert.deepEqual(h.controller.getPending(), { pathname: '/r/draft_cold_1/', key: 'draft_cold_1' });
+
+  // Invalid URL arriving before ready must not overwrite the valid buffered link
+  assert.deepEqual(h.controller.handleUrl('bragi://evil.com/r/nope'), { accepted: false, status: 'ignored' });
+  assert.deepEqual(h.controller.handleUrl('bragi://open/r/../secret'), { accepted: false, status: 'ignored' });
+  assert.deepEqual(h.controller.getPending(), { pathname: '/r/draft_cold_1/', key: 'draft_cold_1' });
+
+  // App becomes ready and server starts -> consumeInitialUrl resolves the buffered deep link
+  h.state.ready = true;
+  h.state.origin = 'http://127.0.0.1:43170';
+  assert.equal(h.controller.consumeInitialUrl(h.state.origin), 'http://127.0.0.1:43170/r/draft_cold_1/');
+  assert.equal(h.controller.getPending(), null);
+
+  // Subsequent launch with no pending link falls back to root /
+  assert.equal(h.controller.consumeInitialUrl(h.state.origin), 'http://127.0.0.1:43170/');
+});
+
+test('lifecycle: cold-start process.argv extraction buffers valid link and ignores invalid args', () => {
+  const h = createHarness({ ready: false, origin: null, hasWindow: false });
+  assert.deepEqual(h.controller.handleArgv(['Bragi', 'bragi://r/argv_key']), {
+    accepted: true,
+    status: 'buffered',
+    pathname: '/r/argv_key/',
+  });
+  assert.deepEqual(h.controller.handleArgv(['Bragi', 'bragi://evil.com']), {
+    accepted: false,
+    status: 'ignored',
+  });
+  assert.equal(h.controller.consumeInitialUrl('http://127.0.0.1:43170'), 'http://127.0.0.1:43170/r/argv_key/');
+});
+
+test('lifecycle: warm open-url restores minimized window, shows, focuses, and navigates', () => {
+  const h = createHarness({ ready: true, origin: 'http://127.0.0.1:43170', hasWindow: true, minimized: true });
+  const res = h.controller.handleUrl('bragi://r/warm_draft');
+  assert.deepEqual(res, {
+    accepted: true,
+    status: 'navigated',
+    url: 'http://127.0.0.1:43170/r/warm_draft/',
+    pathname: '/r/warm_draft/',
+  });
+  assert.deepEqual(h.log, [
+    ['restore'],
+    ['show'],
+    ['focus'],
+    ['loadURL', 'http://127.0.0.1:43170/r/warm_draft/'],
+  ]);
+  assert.equal(h.state.createCount, 0);
+});
+
+test('lifecycle: second-instance extracts deep link, restores/focuses, and navigates; invalid argv only focuses without navigating', () => {
+  const h = createHarness({ ready: true, origin: 'http://127.0.0.1:43170', hasWindow: true, minimized: true });
+
+  const good = h.controller.handleSecondInstance(['Bragi.exe', '--flag', 'bragi://open/r/second_inst']);
+  assert.deepEqual(good, {
+    accepted: true,
+    status: 'navigated',
+    url: 'http://127.0.0.1:43170/r/second_inst/',
+    pathname: '/r/second_inst/',
+  });
+  assert.deepEqual(h.log, [
+    ['restore'],
+    ['show'],
+    ['focus'],
+    ['loadURL', 'http://127.0.0.1:43170/r/second_inst/'],
+  ]);
+
+  h.log.length = 0;
+  const bad = h.controller.handleSecondInstance(['Bragi.exe', 'bragi://evil.com/r/bad']);
+  assert.deepEqual(bad, { accepted: false, status: 'focused' });
+  assert.deepEqual(h.log, [['show'], ['focus']]);
+});
+
+test('lifecycle: macOS no-window state recreates main window and loads resolved deep link URL', () => {
+  // Server already running in background while all windows were closed on macOS
+  const h = createHarness({ ready: true, origin: 'http://127.0.0.1:43170', hasWindow: true });
+  h.closeWindow();
+
+  const res = h.controller.handleUrl('bragi://open/r/dock_reopen');
+  assert.deepEqual(res, {
+    accepted: true,
+    status: 'navigated',
+    url: 'http://127.0.0.1:43170/r/dock_reopen/',
+    pathname: '/r/dock_reopen/',
+  });
+  assert.equal(h.state.createCount, 1);
+  assert.deepEqual(h.log, [
+    ['createWindow'],
+    ['show'],
+    ['focus'],
+    ['loadURL', 'http://127.0.0.1:43170/r/dock_reopen/'],
+  ]);
+});
+
+test('lifecycle: macOS no-window state with stopped server recreates window, buffers link, and restarts server', () => {
+  const h = createHarness({ ready: true, origin: null, hasWindow: false });
+
+  const res = h.controller.handleUrl('bragi://r/restarted_draft');
+  assert.deepEqual(res, {
+    accepted: true,
+    status: 'buffered',
+    pathname: '/r/restarted_draft/',
+  });
+  assert.equal(h.state.createCount, 1);
+  assert.equal(h.state.startCount, 1);
+  assert.deepEqual(h.log, [['createWindow'], ['startServer']]);
+
+  h.state.origin = 'http://127.0.0.1:43170';
+  assert.equal(h.controller.consumeInitialUrl(h.state.origin), 'http://127.0.0.1:43170/r/restarted_draft/');
+});
+
+test('lifecycle: macOS Dock activate recreates window and opens home or buffered deep link', () => {
+  const h = createHarness({ ready: true, origin: 'http://127.0.0.1:43170', hasWindow: false });
+  assert.deepEqual(h.controller.handleActivate(), {
+    status: 'navigated',
+    url: 'http://127.0.0.1:43170/',
+  });
+  assert.equal(h.state.createCount, 1);
+  assert.deepEqual(h.log, [
+    ['createWindow'],
+    ['show'],
+    ['focus'],
+    ['loadURL', 'http://127.0.0.1:43170/'],
+  ]);
+});
+
+test('lifecycle: invalid warm URL is ignored without navigating, focusing, or crashing; quitting ignores deep links', () => {
+  const h = createHarness({ ready: true, origin: 'http://127.0.0.1:43170', hasWindow: true });
+  assert.deepEqual(h.controller.handleUrl('https://evil.com/r/abc'), { accepted: false, status: 'ignored' });
+  assert.deepEqual(h.controller.handleUrl('bragi://open/r/abc?__test=1'), { accepted: false, status: 'ignored' });
+  assert.deepEqual(h.log, []);
+
+  h.state.quitting = true;
+  assert.deepEqual(h.controller.handleUrl('bragi://r/after_quit'), { accepted: false, status: 'quitting' });
+  assert.deepEqual(h.log, []);
+});
+
+test('electron-builder config registers bragi:// protocol and ships deep-link.cjs in both ad-hoc and signed builds', async () => {
+  const pkg = JSON.parse(await readFile(new URL('package.json', root), 'utf8'));
+  assert.deepEqual(pkg.build.protocols, [{ name: 'Bragi', schemes: ['bragi'] }]);
+  assert.ok(pkg.build.files.includes('deep-link.cjs'));
+
+  const adHoc = await buildConfig(pkg.build, { env: {}, platform: 'darwin', listIdentities: () => assert.fail('unused') });
+  assert.deepEqual(adHoc.protocols, [{ name: 'Bragi', schemes: ['bragi'] }]);
+  assert.ok(adHoc.files.includes('deep-link.cjs'));
+
+  const signed = await buildConfig(pkg.build, {
+    env: { BRAGI_MAC_SIGN: '1' },
+    platform: 'darwin',
+    listIdentities: async () => DEVELOPER_ID,
+  });
+  assert.deepEqual(signed.protocols, [{ name: 'Bragi', schemes: ['bragi'] }]);
+  assert.ok(signed.files.includes('deep-link.cjs'));
+});
+
+test('main.cjs registers single-instance lock, protocol client, synchronous open-url before whenReady, and keeps same-origin navigation guard', async () => {
+  const main = await readFile(new URL('main.cjs', root), 'utf8');
+  assert.match(main, /require\('\.\/deep-link\.cjs'\)/);
+  assert.match(main, /if \(!app\.requestSingleInstanceLock\(\)\)\s*\{\s*app\.quit\(\);/);
+  assert.match(main, /registerProtocolClient\(app\);/);
+  assert.match(main, /app\.on\('open-url',\s*\(event,\s*url\)\s*=>\s*\{\s*event\.preventDefault\(\);\s*deepLinks\.handleUrl\(url\);/);
+  assert.match(main, /deepLinks\.handleArgv\(process\.argv\);/);
+  assert.match(main, /app\.on\('second-instance',\s*\(_event,\s*argv\)\s*=>\s*\{\s*deepLinks\.handleSecondInstance\(argv\);/);
+  assert.match(main, /deepLinks\.consumeInitialUrl\(origin\)/);
+
+  // Verify open-url is registered synchronously before app.whenReady()
+  const openUrlPos = main.indexOf("app.on('open-url'");
+  const whenReadyPos = main.indexOf('app.whenReady()');
+  assert.ok(openUrlPos > 0 && whenReadyPos > openUrlPos, 'open-url must be registered before app.whenReady()');
+
+  // Verify origin is assigned after cookies.set so warm deep links never navigate without the desktop cookie
+  const cookiePos = main.indexOf('session.defaultSession.cookies.set');
+  const assignOriginPos = main.indexOf('origin = nextOrigin;');
+  assert.ok(cookiePos > 0 && assignOriginPos > cookiePos, 'origin must be exposed only after session cookie is set');
+
+  // Verify will-navigate allows same-origin and blocks external origins
+  assert.match(main, /new URL\(url\)\.origin === origin/);
+  assert.match(main, /setWindowOpenHandler\(/);
+});

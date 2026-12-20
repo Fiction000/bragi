@@ -131,6 +131,13 @@ function SlidersIcon() {
   </svg>;
 }
 
+function SearchIcon() {
+  return <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <circle cx="7" cy="7" r="4.6" />
+    <path d="M10.4 10.4 14 14" />
+  </svg>;
+}
+
 function DismissCheckIcon() {
   return <svg className="q-dismiss-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
     <circle cx="8" cy="8" r="5.75" />
@@ -184,6 +191,8 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
   const [texts, setTexts] = useState<Partial<Record<ListView, string>>>({});
   // How many rows each section of each view shows; a new search or folder starts that view from its first page again.
   const [limits, setLimits] = useState<Record<string, number>>({});
+  const mainRef = useRef<HTMLElement>(null);
+  const mobileSearchRef = useRef<HTMLButtonElement>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchFocusSeq, setSearchFocusSeq] = useState(0);
@@ -742,9 +751,15 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
     const resumable = scan.plain && isDone && !d.archived && href;
     const menuOpen = openMenuSlug === d.slug;
     const canManage = Boolean(scan.plain && !d.archived && run);
+    const hiddenPrs = presented.hiddenPrLinks;
+    const hasDesktopMenu = canManage || hiddenPrs.length > 0;
     const menuArchive = !d.archived;
     const selectable = selectMode && canSelectView && !d.archived && !d.untouched;
     const checked = selectedSlugs.has(d.slug);
+    const hiddenNotesTooltip = !presented.status && presented.tooltipNotes.length > 0
+      ? presented.tooltipNotes.join('\n')
+      : undefined;
+    const noRunTitle = hiddenNotesTooltip ? `${t('dash.noRun')}\n${hiddenNotesTooltip}` : t('dash.noRun');
     return <li className={`q-row${href ? ' q-openable' : ''}${menuOpen ? ' is-menu-open' : ''}${checked ? ' is-selected' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage} data-lifecycle={isDone ? 'done' : 'draft'}>
       {selectable ? <label className="q-select-cell">
         <input type="checkbox" className="q-select-box" checked={checked} aria-label={t('clean.selectAria', { title: d.title })} onChange={() => toggleSelected(d.slug)} />
@@ -766,7 +781,7 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
         </span>
       </span> : <ProgressRing progress={progress} done={isDone} editing={Boolean(d.edited)} />}
       <div className="q-body">
-        <Title className="q-title">{href ? <a className="open" href={href} onClick={open(href)}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</Title>
+        <Title className="q-title">{href ? <a className="open" href={href} title={hiddenNotesTooltip} onClick={open(href)}>{d.title}</a> : <span title={noRunTitle}>{d.title}</span>}</Title>
         {presented.hasInlineMeta && <p className="q-meta">
           {presented.folder ? <span className="q-folder">{presented.folder}</span> : null}
           {presented.contextParts.length > 0 && <span className="q-meta-text" title={presented.contextTitle}>{presented.contextParts.join(t('sep'))}</span>}
@@ -778,9 +793,18 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
         {resumable && <a className="q-resume" href={href} aria-label={t('dash.row.resumeAria', { title: d.title })} onClick={open(href)}>{t('dash.row.resume')}</a>}
         {d.archived && <button type="button" className="q-archive" disabled={busy} aria-label={t('dash.restoreAria', { title: d.title })} onClick={e => { e.preventDefault(); e.stopPropagation(); void applyArchiveBatch([d.slug], restoreValueForHygiene(), t('dash.quoteTitle', { title: d.title })); }}>{t('dash.restore')}</button>}
         {progress && <span className="q-progress figures" data-testid="draft-progress">{progress.done}/{progress.total}</span>}
-        {(canManage || menuArchive) && <div className={`row-menu q-row-menu${canManage ? '' : ' is-phone-only'}`}>
+        {(hasDesktopMenu || menuArchive) && <div className={`row-menu q-row-menu${hasDesktopMenu ? '' : ' is-phone-only'}`}>
           <button type="button" className="row-menu-trigger q-row-menu-trigger" disabled={busy} aria-label={t('draft.rowActions', { title: d.title })} aria-haspopup="menu" aria-expanded={menuOpen} onClick={e => { menuTrigger.current = e.currentTarget; setOpenMenuSlug(menuOpen ? null : d.slug); }}>⋯</button>
           {menuOpen && <div className="row-menu-list" role="menu" aria-label={t('draft.rowActions', { title: d.title })} ref={focusFirstItem} onKeyDown={menuKeys}>
+            {hiddenPrs.map(p => <a
+              key={p.url}
+              role="menuitem"
+              href={p.url}
+              target="_blank"
+              rel="noreferrer"
+              title={p.error || undefined}
+              onClick={() => setOpenMenuSlug(null)}
+            >{t('dash.pr.openLink', { n: p.number })}</a>)}
             {canManage && <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); setActionError(''); setLifecycleNotice(''); setRenaming(d); }}>{t('draft.rename.action')}</button>}
             {canManage && <button type="button" role="menuitem" onClick={() => { setOpenMenuSlug(null); void duplicateRow(d); }}>{t('draft.duplicate.action')}</button>}
             {menuArchive && <button type="button" role="menuitem" className="q-menu-archive" aria-label={t('dash.archiveAria', { title: d.title })} onClick={() => { setOpenMenuSlug(null); void applyArchiveBatch([d.slug], true, t('dash.quoteTitle', { title: d.title })); }}>{t('dash.archive')}</button>}
@@ -848,6 +872,27 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
       {renderQueueBody(id, items)}
     </section>;
 
+  const closeSearchBar = () => {
+    setSearchOpen(false);
+    requestAnimationFrame(() => {
+      const mobileTrigger = mobileSearchRef.current;
+      if (mobileTrigger && mobileTrigger.getClientRects().length > 0) {
+        mobileTrigger.focus();
+        return;
+      }
+      const sideTrigger = document.querySelector<HTMLElement>('.shell-frame > nav.side [data-testid="side-search"]');
+      if (sideTrigger && sideTrigger.getClientRects().length > 0) {
+        sideTrigger.focus();
+        return;
+      }
+      mainRef.current?.focus();
+    });
+  };
+  const openMobileSearch = () => {
+    searchFocusPending.current = true;
+    setSearchOpen(true);
+    setSearchFocusSeq(n => n + 1);
+  };
   const clear = () => { narrow({ text: '', folder: null }); findRef.current?.focus(); };
   const orderChoices: readonly ListOrder[] = canGroup ? ['category', 'updated', 'name'] : ['updated', 'name'];
   const onDisplayMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -923,14 +968,16 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
         aria-labelledby={displayTriggerId}
         onKeyDown={onDisplayMenuKeyDown}
       >
-        <div className="dash-display-heading" aria-hidden="true">{t('dash.find.sort')}</div>
-        {orderChoices.map(k => <button
-          type="button"
-          key={k}
-          role="menuitemradio"
-          aria-checked={order === k}
-          onClick={() => pickOrder(k)}
-        >{t(`dash.sort.${k}`)}</button>)}
+        <div role="group" aria-label={t('dash.find.sort')}>
+          <div className="dash-display-heading" aria-hidden="true">{t('dash.find.sort')}</div>
+          {orderChoices.map(k => <button
+            type="button"
+            key={k}
+            role="menuitemradio"
+            aria-checked={order === k}
+            onClick={() => pickOrder(k)}
+          >{t(`dash.sort.${k}`)}</button>)}
+        </div>
       </div>}
     </div>}
   </div>;
@@ -942,7 +989,7 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
   const showUntouchedSection = shownView === 'mine' && !narrowed && scan.plain && untouchedDrafts.length > 0;
   const selectableCount = shownView === 'mine' ? draftQueueItems.length : shownView === 'done' ? doneVisible.length : 0;
 
-  return <main className="dash" data-view={shownView}>
+  return <main ref={mainRef} tabIndex={-1} className="dash" data-view={shownView}>
     <div className="dash-head">
       <div className="dash-head-left">
         <h1 id="dash-view-title" className="dash-view-title">
@@ -951,6 +998,15 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
           {shownView !== 'done' && <span className="dash-view-count figures">{total}</span>}
         </h1>
       </div>
+      <button
+        ref={mobileSearchRef}
+        type="button"
+        className="dash-mobile-search"
+        data-testid="dash-mobile-search"
+        aria-label={t('side.searchPlaceholder')}
+        aria-expanded={showSearchBar}
+        onClick={openMobileSearch}
+      ><SearchIcon /></button>
       <div className="dash-head-right">
         {canSelectView && selectableCount > 0 && !selectMode && <button type="button" className="q-archive q-select-toggle" data-testid="select-mode-toggle" disabled={busy} onClick={() => setSelectMode(true)}>{t('clean.select')}</button>}
         {shownView === 'done' && doneVisible.length > 0 && !selectMode && <button type="button" className="q-archive q-bulk" data-testid="archive-all-done" disabled={busy} onClick={() => setBulkAsk({ slugs: doneVisible.map(d => d.slug), label: t('clean.doneLabel', { n: doneVisible.length }) })}>{t('clean.archiveDone')}</button>}
@@ -967,12 +1023,12 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
             if (e.key === 'Escape') {
               e.preventDefault();
               if (text) narrow({ text: '' });
-              else { setSearchOpen(false); e.currentTarget.blur(); }
+              else closeSearchBar();
             }
           }} />
         {text && <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { narrow({ text: '' }); findRef.current?.focus(); }}><CloseIcon /></button>}
       </label>
-      <button type="button" className="dash-search-close" aria-label={t('action.close')} onClick={() => { narrow({ text: '' }); setSearchOpen(false); }}><CloseIcon /></button>
+      <button type="button" className="dash-search-close" aria-label={t('action.close')} onClick={() => { narrow({ text: '' }); closeSearchBar(); }}><CloseIcon /></button>
     </div>}
     {selectMode && canSelectView && <div className="dash-select-bar" role="region" aria-label={t('clean.review')} data-testid="select-bar">
       <button type="button" className="btn-primary dash-select-archive" data-testid="archive-selected" disabled={busy || activeSelectedSlugs.length === 0} onClick={() => { const slugs = [...activeSelectedSlugs]; void applyArchiveBatch(slugs, true, t('dash.partialLabel', { n: slugs.length })); }}>

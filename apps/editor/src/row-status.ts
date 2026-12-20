@@ -1,10 +1,11 @@
 // Pure row metadata & status formatter for the drafts list.
 // Enforces 1 row = 1 calm, non-redundant status indicator:
 // - Never renders both review-needed stage and warning check badges at once.
-// - Never spams unknown/disconnected PR state inline; tucks details into tooltips.
-// - Only surfaces PR badges inline when a recorded PR has genuinely known state (open / merged / closed).
+// - Never spams unknown/disconnected PR state inline; tucks details into tooltips and exposes URLs in hiddenPrLinks.
+// - On drafts, writer-action states outrank ordinary open PRs; multi-PR rows rank actionable PRs first.
 import { recordedPrs } from '@wle/core/lifecycle';
 import { t, type MessageKey } from './i18n.ts';
+import ja from './locales/ja.ts';
 import { mediumLabel } from './display-names.ts';
 import { folderLabel, formatShortDate, queueOf } from './drafts-view.ts';
 import type { ListView } from './routes.ts';
@@ -102,6 +103,7 @@ export type RowMetaPresentation = {
   contextTitle?: string;
   status: RowStatusIndicator | null;
   newVersionTag?: { label: string; testId: 'badge-new-version' };
+  hiddenPrLinks: RowPr[];
   tooltipNotes: string[];
   hasInlineMeta: boolean;
 };
@@ -145,8 +147,41 @@ function joinTooltip(parts: readonly (string | null | undefined)[]): string | un
   return out.length > 0 ? out.join('\n') : undefined;
 }
 
-function formatKnownPr(p: RowPr, rawAuthor: string, extraNotes: readonly string[]): RowPrStatus {
-  const label = `PR #${p.number} ${t(PR_STATE[p.state])}`;
+function prPriorityRank(p: RowPr): number {
+  if (p.state === 'open') {
+    const ciFail = p.ci?.state === 'failure';
+    const gateNeedsAction = p.gate?.verdict === 'BLOCKED' || p.gate?.verdict === 'NEEDS_AUTHOR';
+    if (ciFail || gateNeedsAction) return 0;
+    return 1;
+  }
+  if (p.state === 'merged') return 2;
+  if (p.state === 'closed') return 3;
+  return 4;
+}
+
+function rankKnownPrs(prs: readonly RowPr[]): RowPr[] {
+  return [...prs].sort((a, b) => prPriorityRank(a) - prPriorityRank(b));
+}
+
+function summarizeKnownPr(p: RowPr, rawAuthor: string): string {
+  const parts = [`PR #${p.number} ${t(PR_STATE[p.state])}`];
+  if (p.state === 'open' && p.ci && p.ci.state !== 'none') parts.push(t(CI_LABEL[p.ci.state]));
+  if (p.state === 'open' && p.gate) parts.push(`${t(GATE_LABEL[p.gate.verdict], { author: rawAuthor })}${p.gate.stale ? t('dash.stale') : ''}`);
+  if (p.state === 'open' && p.unresolvedReviews) parts.push(t('dash.unresolved', { n: p.unresolvedReviews }));
+  return parts.join(' · ');
+}
+
+function formatKnownPr(
+  rankedKnown: readonly RowPr[],
+  rawAuthor: string,
+  extraNotes: readonly string[],
+): RowPrStatus {
+  const p = rankedKnown[0];
+  const more = rankedKnown.length - 1;
+  const label = more > 0
+    ? `PR #${p.number} ${t(PR_STATE[p.state])} +${more}`
+    : `PR #${p.number} ${t(PR_STATE[p.state])}`;
+  const otherPrNotes = rankedKnown.slice(1).map(other => summarizeKnownPr(other, rawAuthor));
   const ci = p.state === 'open' && p.ci && p.ci.state !== 'none'
     ? {
         state: p.ci.state,
@@ -169,7 +204,7 @@ function formatKnownPr(p: RowPr, rawAuthor: string, extraNotes: readonly string[
     kind: 'pr',
     pr: p,
     label,
-    title: joinTooltip([p.error, ...extraNotes]),
+    title: joinTooltip([p.error, ...otherPrNotes, ...extraNotes]),
     ...(ci ? { ci } : {}),
     ...(gate ? { gate } : {}),
     ...(unresolved ? { unresolved } : {}),
@@ -186,22 +221,32 @@ export function formatRowMeta(input: RowStatusInput): RowMetaPresentation {
   const isDone = lifecycle === 'done';
   const activityIso = d.lastActivityAt ?? d.updatedAt ?? null;
   const recPrs = recordedPrs(d.prs);
-  const knownPrs = recPrs.filter(p => p.state !== 'unknown');
+  const knownPrs = rankKnownPrs(recPrs.filter(p => p.state !== 'unknown'));
   const unknownPrs = recPrs.filter(p => p.state === 'unknown');
   const hasGuessedPr = d.prs.some(p => p.via !== 'record');
   const hasUnknownPr = Boolean(d.prUnchecked || unknownPrs.length > 0);
 
   const actionableWarnings = d.warnings.filter(w => !isPrDiagnosticWarning(w, hasUnknownPr, hasGuessedPr));
+  const knownPrNotes = knownPrs.map(p => summarizeKnownPr(p, rawAuthor));
   const unknownPrNotes = unknownPrs.map(p =>
     p.error ? `${t('pr.unchecked', { n: p.number })} (${p.error})` : t('pr.unchecked', { n: p.number }),
   );
   const extraFlags: string[] = [];
-  if (d.overridden) extraFlags.push(t('dash.manual'));
+  const reasonsMentionManual = d.reasons.some(r => r.includes(ja['dash.manual']) || /\bmanual(ly)?\b/i.test(r));
+  if (d.overridden && !reasonsMentionManual) extraFlags.push(t('dash.stageManual'));
   if (d.source === 'manual') extraFlags.push(t('dash.handAddedTitle'));
+
+  const openDecisionsNote = !plain && d.openDecisions != null && d.openDecisions > 0
+    ? t('dash.open', { n: d.openDecisions })
+    : null;
+  const placeholderNote = d.placeholders.length
+    ? t('dash.placeholders', { items: d.placeholders.join(' / ') })
+    : null;
 
   const tooltipNotes = [
     ...d.reasons,
     ...actionableWarnings,
+    ...knownPrNotes,
     ...unknownPrNotes,
     ...extraFlags,
   ];
@@ -253,34 +298,38 @@ export function formatRowMeta(input: RowStatusInput): RowMetaPresentation {
       status = { kind: 'warn', label: t('dash.check'), title: fullTooltip };
     }
   } else {
-    // CMS mode: 1 row = 1 calm, non-redundant status indicator
-    const primaryOpenPr = knownPrs.find(p => p.state === 'open');
-    const primaryKnownPr = primaryOpenPr ?? knownPrs[0];
-
+    // CMS mode: 1 row = 1 calm, non-redundant status indicator.
+    // On drafts, writer-action states outrank ordinary PRs so review/answer cues are never masked.
     if (d.aiWorking) {
       status = { kind: 'ai', label: t('work.ai'), testId: 'badge-ai', title: fullTooltip };
     } else if (isDone && d.edited) {
       status = { kind: 'unfinished', label: t('life.unfinishedEdits'), testId: 'badge-unfinished-edits', title: fullTooltip };
-    } else if (isDone && primaryKnownPr) {
-      status = formatKnownPr(primaryKnownPr, rawAuthor, [...actionableWarnings, ...extraFlags]);
-    } else if (isDraft && primaryOpenPr) {
-      status = formatKnownPr(primaryOpenPr, rawAuthor, [...d.reasons, ...actionableWarnings, ...extraFlags]);
     } else if (isDraft && d.stage === 'awaiting-decision') {
       const label = d.openDecisions != null && d.openDecisions > 0
-        ? `${stageText} (${d.openDecisions})`
+        ? t('dash.open', { n: d.openDecisions })
         : stageText;
-      const phTitle = d.placeholders.length ? t('dash.placeholders', { items: d.placeholders.join(' / ') }) : null;
-      status = { kind: 'stage', label, title: joinTooltip([phTitle, ...tooltipNotes]) };
+      status = { kind: 'stage', label, title: joinTooltip([placeholderNote, ...tooltipNotes]) };
     } else if (isDraft && d.openDecisions != null && d.openDecisions > 0) {
-      const phTitle = d.placeholders.length ? t('dash.placeholders', { items: d.placeholders.join(' / ') }) : null;
-      status = { kind: 'open', label: t('dash.open', { n: d.openDecisions }), title: joinTooltip([phTitle, ...tooltipNotes]) };
+      status = { kind: 'open', label: t('dash.open', { n: d.openDecisions }), title: joinTooltip([placeholderNote, ...tooltipNotes]) };
     } else if (isDraft && d.stage === 'awaiting-confirm') {
       status = { kind: 'stage', label: stageText, title: fullTooltip };
+    } else if (knownPrs.length > 0) {
+      const prExtraNotes = [
+        ...(isDraft ? d.reasons : []),
+        ...(openDecisionsNote ? [openDecisionsNote] : []),
+        ...(placeholderNote ? [placeholderNote] : []),
+        ...actionableWarnings,
+        ...unknownPrNotes,
+        ...extraFlags,
+      ];
+      status = formatKnownPr(knownPrs, rawAuthor, prExtraNotes);
     } else if (actionableWarnings.length > 0) {
       status = { kind: 'warn', label: t('dash.check'), title: fullTooltip };
     }
   }
 
+  const inlinePrUrl = status?.kind === 'pr' ? status.pr.url : null;
+  const hiddenPrLinks = recPrs.filter(p => p.url !== inlinePrUrl);
   const hasInlineMeta = Boolean(folder || contextParts.length > 0 || status || newVersionTag);
   return {
     folder,
@@ -288,6 +337,7 @@ export function formatRowMeta(input: RowStatusInput): RowMetaPresentation {
     ...(contextTitle ? { contextTitle } : {}),
     status,
     ...(newVersionTag ? { newVersionTag } : {}),
+    hiddenPrLinks,
     tooltipNotes: fullTooltip ? fullTooltip.split('\n') : [],
     hasInlineMeta,
   };

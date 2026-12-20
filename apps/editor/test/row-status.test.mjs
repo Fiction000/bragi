@@ -191,7 +191,7 @@ test('AI working and unfinished edits take single-indicator priority without dup
   });
 });
 
-test('awaiting-decision and open placeholders each emit one calm indicator with due date as context', () => {
+test('awaiting-decision and open placeholders each emit unified 回答が必要（N） with due date as context', () => {
   withLang('ja', () => {
     const deciding = runMeta({
       stage: 'awaiting-decision',
@@ -200,7 +200,7 @@ test('awaiting-decision and open placeholders each emit one calm indicator with 
       dueFrom: 'brief',
     });
     assert.equal(deciding.status?.kind, 'stage');
-    assert.equal(deciding.status?.label, '回答が必要 (3)');
+    assert.equal(deciding.status?.label, '回答が必要（3）');
     assert.deepEqual(deciding.contextParts, ['期限 2026-12-05']);
 
     const placeholder = runMeta({
@@ -209,8 +209,15 @@ test('awaiting-decision and open placeholders each emit one calm indicator with 
       placeholders: ['要確認：数字'],
     });
     assert.equal(placeholder.status?.kind, 'open');
-    assert.equal(placeholder.status?.label, '要回答 1');
+    assert.equal(placeholder.status?.label, '回答が必要（1）');
     assert.ok(placeholder.status?.title?.includes('要確認：数字'));
+  });
+
+  withLang('en', () => {
+    const deciding = runMeta({ stage: 'awaiting-decision', openDecisions: 2 });
+    assert.equal(deciding.status?.label, 'Needs your answer (2)');
+    const placeholder = runMeta({ stage: 'awaiting-confirm', openDecisions: 1 });
+    assert.equal(placeholder.status?.label, 'Needs your answer (1)');
   });
 });
 
@@ -251,5 +258,102 @@ test('plain folder mode preserves folder label and single state indicator', () =
     assert.equal(done.folder, '直下');
     assert.equal(done.status?.kind, 'plain-state');
     assert.equal(done.status?.variant, 'finished');
+  });
+});
+
+test('P1-2: draft writer-action states outrank an ordinary open PR, keeping PR details in tooltip and hiddenPrLinks', () => {
+  withLang('ja', () => {
+    const openPr = { url: 'https://github.com/example/site/pull/201', number: 201, state: 'open', via: 'record' };
+
+    const withConfirm = runMeta({ stage: 'awaiting-confirm', prs: [openPr] });
+    assert.equal(withConfirm.status?.kind, 'stage');
+    assert.equal(withConfirm.status?.label, '確認が必要');
+    assert.ok(withConfirm.status?.title?.includes('PR #201 オープン'), 'open PR tucked in tooltip');
+    assert.deepEqual(withConfirm.hiddenPrLinks.map(p => p.number), [201]);
+
+    const withOpenDecisions = runMeta({ stage: 'awaiting-decision', openDecisions: 2, prs: [openPr] });
+    assert.equal(withOpenDecisions.status?.kind, 'stage');
+    assert.equal(withOpenDecisions.status?.label, '回答が必要（2）');
+    assert.ok(withOpenDecisions.status?.title?.includes('PR #201 オープン'));
+    assert.deepEqual(withOpenDecisions.hiddenPrLinks.map(p => p.number), [201]);
+  });
+});
+
+test('P1-2: multiple known PRs rank failing CI / NEEDS_AUTHOR first, append +N, and preserve secondary PRs + unknown PRs in tooltip', () => {
+  withLang('ja', () => {
+    const res = runMeta({
+      lifecycle: 'done',
+      stage: 'gate-ci',
+      prs: [
+        { url: 'https://github.com/example/site/pull/201', number: 201, state: 'open', via: 'record', ci: { state: 'success', total: 1, failing: [], pending: 0 } },
+        { url: 'https://github.com/example/site/pull/202', number: 202, state: 'open', via: 'record', ci: { state: 'failure', total: 1, failing: ['test'], pending: 0 } },
+        { url: 'https://github.com/example/site/pull/203', number: 203, state: 'unknown', via: 'record', error: 'rate limited' },
+      ],
+    }, { shownView: 'done' });
+    assert.equal(res.status?.kind, 'pr');
+    assert.equal(res.status?.pr.number, 202, 'failing CI PR must outrank passing open PR');
+    assert.equal(res.status?.label, 'PR #202 オープン +1');
+    assert.equal(res.status?.ci?.label, 'CI 失敗');
+    assert.ok(res.status?.title?.includes('PR #201 オープン'), 'secondary known PR in tooltip');
+    assert.ok(res.status?.title?.includes('PR #203'), 'unknown PR note preserved in tooltip');
+    assert.deepEqual(res.hiddenPrLinks.map(p => p.number), [201, 203]);
+  });
+});
+
+test('P1-1: Done row with one merged + one unknown PR preserves unknown PR note in tooltip and hiddenPrLinks', () => {
+  withLang('ja', () => {
+    const res = runMeta({
+      lifecycle: 'done',
+      stage: 'published',
+      prs: [
+        { url: 'https://github.com/example/site/pull/165', number: 165, state: 'merged', via: 'record' },
+        { url: 'https://github.com/example/site/pull/166', number: 166, state: 'unknown', via: 'record', error: 'offline' },
+      ],
+    }, { shownView: 'done' });
+    assert.equal(res.status?.kind, 'pr');
+    assert.equal(res.status?.label, 'PR #165 マージ済み');
+    assert.ok(res.status?.title?.includes('PR #166'), 'unknown PR note not dropped');
+    assert.deepEqual(res.hiddenPrLinks.map(p => p.number), [166]);
+  });
+});
+
+test('P1-2: draft row with only merged/closed PR (and no writer action) surfaces PR cleanly; draft with only unknown PR exposes hiddenPrLinks + tooltipNotes', () => {
+  withLang('ja', () => {
+    const mergedDraft = runMeta({
+      stage: 'writing',
+      prs: [{ url: 'https://github.com/example/site/pull/150', number: 150, state: 'merged', via: 'record' }],
+    });
+    assert.equal(mergedDraft.status?.kind, 'pr');
+    assert.equal(mergedDraft.status?.label, 'PR #150 マージ済み');
+
+    const closedDraft = runMeta({
+      stage: 'writing',
+      prs: [{ url: 'https://github.com/example/site/pull/151', number: 151, state: 'closed', via: 'record' }],
+    });
+    assert.equal(closedDraft.status?.kind, 'pr');
+    assert.equal(closedDraft.status?.label, 'PR #151 クローズ');
+
+    const unknownOnlyDraft = runMeta({
+      stage: 'writing',
+      prUnchecked: true,
+      prs: [{ url: 'https://github.com/example/site/pull/152', number: 152, state: 'unknown', via: 'record', error: 'GitHub との連携はオフです' }],
+    });
+    assert.equal(unknownOnlyDraft.status, null);
+    assert.ok(unknownOnlyDraft.tooltipNotes.some(n => n.includes('PR #152')));
+    assert.deepEqual(unknownOnlyDraft.hiddenPrLinks.map(p => p.number), [152]);
+  });
+});
+
+test('P2-2: manual stage override uses descriptive tooltip and omits duplicate when reasons already note manual override', () => {
+  withLang('ja', () => {
+    const noReason = runMeta({ stage: 'awaiting-confirm', overridden: true, reasons: [] });
+    assert.ok(noReason.status?.title?.includes('ステージを手動で設定'));
+
+    const withReason = runMeta({ stage: 'awaiting-confirm', overridden: true, reasons: ['手動で「確認が必要」に設定'] });
+    assert.ok(!withReason.status?.title?.includes('ステージを手動で設定'));
+  });
+  withLang('en', () => {
+    const noReason = runMeta({ stage: 'awaiting-confirm', overridden: true, reasons: [] });
+    assert.ok(noReason.status?.title?.includes('Stage set manually'));
   });
 });

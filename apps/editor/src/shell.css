@@ -688,7 +688,7 @@ a.masthead-brand:focus-visible {
   }
 
   .drawer-head .brand-wordmark {
-    --wordmark-cap: 15.5px;
+    --wordmark-cap: 13px;
   }
 
   .drawer-close {

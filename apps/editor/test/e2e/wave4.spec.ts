@@ -361,6 +361,7 @@ test.describe('the list and the ledger', () => {
 
   test('R3-B3 on a phone 絞り込みを戻す is a 44px target', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/all`, 390);
+    await page.getByTestId('dash-mobile-search').click();
     await page.getByRole('searchbox', { name: '原稿を検索' }).fill('どこにもない記事の名前');
     const clear = page.getByRole('button', { name: '絞り込みを解除' });
     await expect(clear).toBeVisible();

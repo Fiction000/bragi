@@ -66,7 +66,7 @@
   /* Typography (UI chrome uses system sans-serif at 13px; body prose stays at 17px serif) */
   --font-display: 'Bodoni Moda', 'Shippori Mincho', serif;
   --font-serif: 'Shippori Mincho', 'Hiragino Mincho ProN', serif;
-  --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", sans-serif;
   --font-mono: 'M PLUS 1 Code', ui-monospace, Menlo, monospace;
   --text-xs: 12px;
   --text-sm: 14px;

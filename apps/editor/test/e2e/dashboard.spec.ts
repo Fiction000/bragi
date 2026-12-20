@@ -55,10 +55,10 @@ test('20 the home screen is a read-only queue: the author first, each queue its 
   await expect(rows).toHaveCount(9);
   // Row badges & metadata.
   const meta = (slug: string) => stageRow(page, slug).locator('.q-meta');
-  await expect(meta('deciding-sample')).toContainText('回答が必要 (3)');
+  await expect(meta('deciding-sample')).toContainText('回答が必要（3）');
   await expect(meta('deciding-sample')).toContainText('期限 2026-12-05');
   await expect(meta('editing-sample')).toContainText('確認が必要');
-  await expect(meta('placeholder-sample')).toContainText('要回答 1');
+  await expect(meta('placeholder-sample')).toContainText('回答が必要（1）');
   // Guessed PRs (from report text without article.yaml) are not shown as row badges.
   await expect(stageRow(page, 'pr-sample').getByRole('link', { name: /PR #7/ })).toHaveCount(0);
   // Needs-attention drafts come first.

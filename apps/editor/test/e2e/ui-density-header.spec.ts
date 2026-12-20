@@ -231,6 +231,7 @@ test('Header consolidation: single search entry (sidebar/Cmd+K/slash), no すべ
 
     // Zero duplicate search input in header at rest; zero すべての原稿 subtitle; zero inline 3-way sort buttons
     await expect(page.locator('.dash-head .dash-find input')).toHaveCount(0);
+    await expect(page.getByTestId('dash-mobile-search')).toBeHidden();
     await expect(page.locator('.dash-all-switch')).toHaveCount(0);
     await expect(page.locator('.dash-head .dash-sort button')).toHaveCount(0);
     await expect(page.getByTestId('side-search')).toBeVisible();
@@ -248,6 +249,7 @@ test('Header consolidation: single search entry (sidebar/Cmd+K/slash), no すべ
     const menu = page.getByTestId('dash-display-menu');
     await expect(menu).toBeVisible();
     await expect(menu).toHaveAttribute('role', 'menu');
+    await expect(menu.getByRole('group', { name: '並べ替え' })).toBeVisible();
 
     const radios = menu.locator('[role="menuitemradio"]');
     await expect(radios).toHaveCount(3);
@@ -289,6 +291,8 @@ test('Header consolidation: single search entry (sidebar/Cmd+K/slash), no すべ
     await expect(searchBox).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('.dash-search-bar')).toHaveCount(0);
+    // Closing search bar restores focus to sidebar search trigger instead of dropping to document.body
+    await expect(page.getByTestId('side-search')).toBeFocused();
 
     // `⌘K` / sidebar search trigger opens search too
     await page.keyboard.press('ControlOrMeta+k');
@@ -296,13 +300,28 @@ test('Header consolidation: single search entry (sidebar/Cmd+K/slash), no すべ
     await expect(searchBox).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('.dash-search-bar')).toHaveCount(0);
+    await expect(page.getByTestId('side-search')).toBeFocused();
 
-    // Mobile 390px: zero horizontal overflow and slim header
+    // Mobile 390px: zero horizontal overflow, 1-tap mobile search, and Display button has clean vertical clearance inside .dash-head
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${fx.origin}/?lang=ja`);
     await expect(page.locator('.q-row').first()).toBeVisible();
     const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(mobileOverflow).toBeLessThanOrEqual(0);
+    const mobileClearance = await page.evaluate(() => {
+      const head = document.querySelector<HTMLElement>('.dash-head')!.getBoundingClientRect();
+      const btn = document.querySelector<HTMLElement>('[data-testid="dash-display-trigger"]')!.getBoundingClientRect();
+      return { topGap: btn.top - head.top, bottomGap: head.bottom - btn.bottom };
+    });
+    expect(mobileClearance.topGap).toBeGreaterThanOrEqual(4);
+    expect(mobileClearance.bottomGap).toBeGreaterThanOrEqual(4);
+    const mobileSearch = page.getByTestId('dash-mobile-search');
+    await expect(mobileSearch).toBeVisible();
+    await mobileSearch.click();
+    await expect(page.getByRole('searchbox', { name: '原稿を検索' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.dash-search-bar')).toHaveCount(0);
+    await expect(mobileSearch).toBeFocused();
   } finally {
     await fx.close();
   }
@@ -323,9 +342,15 @@ test('Row metadata deduplication: never shows both 確認が必要 and 要確認
     await expect(prMeta).not.toContainText('要確認');
     await expect(prMeta).not.toContainText('状態不明');
     await expect(prMeta).not.toContainText('PR #161');
-    // Unknown PR note is calmly tucked in tooltip title
+    // Unknown PR note is calmly tucked in tooltip title AND PR link remains reachable in row ⋯ menu
     const tooltip = await prMeta.locator('[title]').first().getAttribute('title');
     expect(tooltip ?? '').toContain('PR #161');
+    await prRow.hover();
+    await prRow.locator('.q-row-menu-trigger').click();
+    const prLink = prRow.locator('.row-menu-list a[role="menuitem"]');
+    await expect(prLink).toHaveText('PR #161 を開く');
+    await expect(prLink).toHaveAttribute('href', 'https://github.com/example/site/pull/161');
+    await page.keyboard.press('Escape');
 
     // No row anywhere on Drafts shows duplicate 確認が必要 + 要確認 or 状態不明 spam
     const allRowTexts = await page.locator('.q-row').allInnerTexts();
@@ -337,6 +362,19 @@ test('Row metadata deduplication: never shows both 確認が必要 and 要確認
     // Clean writing draft shows zero status badges
     const cleanRow = page.locator('.q-row[data-slug="clean-writing"]');
     await expect(cleanRow.locator('.q-meta')).toHaveCount(0);
+
+    // Done row with only unknown PR (status === null): attaches tooltipNotes to draft title link AND exposes PR URL in row ⋯ menu
+    await page.goto(`${fx.origin}/?lang=ja#/done`);
+    const donePrRow = page.locator('.q-row[data-slug="done-open-pr"]');
+    await expect(donePrRow).toBeVisible();
+    await expect(donePrRow.locator('.q-meta')).toHaveCount(0);
+    const titleTooltip = await donePrRow.locator('a.open').getAttribute('title');
+    expect(titleTooltip ?? '').toContain('PR #201');
+    await donePrRow.hover();
+    await donePrRow.locator('.q-row-menu-trigger').click();
+    const donePrLink = donePrRow.locator('.row-menu-list a[role="menuitem"]');
+    await expect(donePrLink).toHaveText('PR #201 を開く');
+    await expect(donePrLink).toHaveAttribute('href', 'https://github.com/example/site/pull/201');
   } finally {
     await fx.close();
   }

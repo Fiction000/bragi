@@ -40,7 +40,7 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 1. **Install Bragi** — Download [`Bragi-0.1.0-beta.4-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.4/Bragi-0.1.0-beta.4-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, start the local web editor from the [CLI section](#cli) instead.
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
-3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to see what changed. Add a suggested rule in one click, or save an edit as an example.
+3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 
 > AI features (`⌘K` rewrites, section reviews, and finish-time suggested rules) use Claude Code CLI or an Anthropic API key. You can also **Start without an agent** to write, inspect diffs, and manage style rules right away, then connect an agent later in **Settings**.
 
@@ -52,7 +52,7 @@ Every screen is designed around one loop: revise your draft in plain Markdown, c
 
 ### Editor &amp; `⌘K` rewrites
 
-Edit your Markdown locally, select any passage, and press `⌘K` to give a targeted rewrite instruction. Every suggested change stays visible inline until you accept or dismiss it.
+Edit your Markdown locally, select a passage of body text, and press `⌘K` to give a targeted rewrite instruction. Every suggested change stays visible inline until you accept or dismiss it.
 
 <p align="center">
   <img src="docs/images/editor.png" alt="Bragi desktop editor with a highlighted passage and the Command+K rewrite prompt open" width="100%">
@@ -137,7 +137,7 @@ When an agent calls `get_context` (with an optional `slug` and `medium`), Bragi 
 Requires **Node.js 22.18+** (`gh` is optional for GitHub PR status). Zero runtime dependencies (`bragi`, `bragi-cms`, `bragi-mcp`, `bragi-editor`). The Mac app and the npm package have separate version numbers.
 
 ```sh
-# Open the local web editor and sample picker (macOS / Linux shell; opens http://127.0.0.1:4317)
+# Open the local web editor and sample picker (macOS / Linux shell), then visit http://127.0.0.1:4317
 BRAGI_CONFIG="$HOME/bragi.config.json" npx --package=bragi-cms bragi-editor --desktop
 
 # Run the CLI without installing globally
@@ -147,6 +147,8 @@ npx bragi-cms --help
 npm install -g bragi-cms
 bragi --help
 ```
+
+On Windows (PowerShell), run `$env:BRAGI_CONFIG="$HOME\bragi.config.json"; npx --package=bragi-cms bragi-editor --desktop`, then visit `http://127.0.0.1:4317`.
 
 Quick CLI setup on a local folder:
 

@@ -119,6 +119,22 @@ test('DEF-04 & DEF-05: README and reference docs match shipped beta.4 DMG versio
   assert.match(reference, /bragi context <draft>/);
 });
 
+test('N05: workspace switcher uses dedicated short workspace.kind.* labels instead of Step 1 card titles', async () => {
+  const src = await readFile(path.join(repoRoot, 'apps', 'editor', 'src', 'workspaces.tsx'), 'utf8');
+  assert.match(src, /`workspace\.kind\.\$\{kind\}`/);
+  assert.doesNotMatch(src, /setup\.kind\.\$\{kind\}\.name/);
+  assert.equal(en['workspace.kind.folder'], 'Folder');
+  assert.equal(en['workspace.kind.obsidian'], 'Obsidian');
+  assert.equal(en['workspace.kind.github'], 'GitHub');
+  assert.equal(en['workspace.kind.sample'], 'Sample');
+  assert.equal(ja['workspace.kind.folder'], 'フォルダ');
+  assert.equal(ja['workspace.kind.obsidian'], 'Obsidian');
+  assert.equal(ja['workspace.kind.github'], 'GitHub');
+  assert.equal(ja['workspace.kind.sample'], 'サンプル');
+  assert.notEqual(en['workspace.kind.folder'], en['setup.kind.folder.name']);
+  assert.notEqual(ja['workspace.kind.folder'], ja['setup.kind.folder.name']);
+});
+
 test('DEF-06: bragi-editor supports --help, -h, --version, and -v without BRAGI_VAULT', async () => {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-def06-')));
   const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));

@@ -18,7 +18,7 @@ export function startOverInNewPlace(left?: string) {
   location.replace('/');
 }
 
-const kindName = (kind: Workspace['kind']) => t((kind === 'sample' ? 'workspace.kind.sample' : `setup.kind.${kind}.name`) as MessageKey);
+const kindName = (kind: Workspace['kind']) => t(`workspace.kind.${kind}` as MessageKey);
 
 const reasonKey = (code?: string): MessageKey => {
   if (code === 'unknownWorkspace') return 'workspace.err.unknown';

@@ -1143,6 +1143,7 @@ export default {
   "dash.find.top": "直下",
   "dash.find.folderOption": "{folder}（{n}）",
   "dash.find.sort": "並べ替え",
+  "dash.display.button": "表示",
   "dash.sort.category": "カテゴリ別",
   "dash.sort.updated": "更新順",
   "dash.sort.name": "名前順",

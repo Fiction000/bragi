@@ -154,8 +154,8 @@ test('slim Linear-grade sidebar: 28px items, 12.5-13px type, 14px icons, flat se
       };
     });
     for (const h of listMetrics.rowHeights) {
-      expect(h, `${scheme} row height`).toBeGreaterThanOrEqual(40);
-      expect(h, `${scheme} row height`).toBeLessThanOrEqual(48);
+      expect(h, `${scheme} row height`).toBeGreaterThanOrEqual(36);
+      expect(h, `${scheme} row height`).toBeLessThanOrEqual(40);
     }
     expect(listMetrics.bandHeight).toBeGreaterThanOrEqual(28);
     expect(listMetrics.bandHeight).toBeLessThanOrEqual(36);

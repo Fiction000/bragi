@@ -20,8 +20,8 @@
 .dash header.cand-empty-head {
   display: flex;
   align-items: center;
-  height: 52px;
-  min-height: 52px;
+  height: 42px;
+  min-height: 42px;
   margin: 0;
   padding: 0 20px;
   border: 0;
@@ -34,17 +34,17 @@
   align-items: baseline;
   gap: 8px;
   margin: 0;
-  font: 500 18px/1 var(--font-serif);
+  font: 600 13px/1 var(--font-sans);
   color: var(--ink-strong);
 }
 
 .dash h1.cand-title {
   margin: 0;
-  font: 500 18px/1 var(--font-serif);
+  font: 600 13px/1 var(--font-sans);
 }
 
 .cand-count {
-  font: 400 15px/1 var(--font-display);
+  font: 400 12px/1 var(--font-sans);
   color: var(--accent-text);
 }
 

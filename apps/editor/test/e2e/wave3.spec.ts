@@ -199,6 +199,8 @@ test.describe('the ledger', () => {
 test.describe('the list', () => {
   test('R2-F10 the drafts search has its own clear button; R2-F20 the row ⋯ menu opens on its first item, arrows move, Escape returns to ⋯', async ({ browser }) => {
     const page = await open(browser, `${lib.origin}/#/all`, 390);
+    await page.locator('.mhead-menu').click();
+    await page.locator('#side-drawer').getByTestId('side-search').click();
     const find = page.getByRole('searchbox', { name: '原稿を検索' });
     await find.fill('PR');
     const clear = page.locator('.dash-find').getByRole('button', { name: '検索語を消す' });

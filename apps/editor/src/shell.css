@@ -50,14 +50,12 @@
   outline-offset: var(--focus-offset);
 }
 
-/* Unified workbench shell (Plan 2: A+C Hybrid): no obsidian masthead bar.
-   Desktop views sit beside a 220px sunken sidebar (separated by tone only, no right border).
-   Mobile (≤1023px) uses a 52px paper header with a hairline bottom rule; the editor uses a 52px paper top bar. */
+/* Unified workbench shell: slim 44px paper bar for mobile & editor, 216px sunken sidebar on desktop. */
 .mhead,
 .top {
   display: flex;
   align-items: center;
-  height: 52px;
+  height: 44px;
   padding: 0 20px;
   border-bottom: 1px solid var(--hair);
   background: var(--paper);
@@ -75,7 +73,10 @@ html[data-desktop-platform="darwin"] .mhead {
 }
 
 html[data-desktop-platform="darwin"] .side-brand {
+  height: auto;
+  min-height: 62px;
   padding-top: 26px;
+  padding-bottom: 6px;
 }
 
 html[data-desktop-platform="darwin"] .side-brand,
@@ -186,7 +187,7 @@ a.masthead-brand:focus-visible {
 
 .shell-frame {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 216px minmax(0, 1fr);
   align-items: start;
   min-height: 100dvh;
 }
@@ -197,7 +198,7 @@ a.masthead-brand:focus-visible {
   display: flex;
   flex-direction: column;
   height: 100dvh;
-  padding: 12px 10px 10px;
+  padding: 0 8px 10px;
   gap: 2px;
   overflow-y: auto;
   background: var(--sunken);
@@ -222,11 +223,13 @@ a.masthead-brand:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: 2px 4px 10px 8px;
+  height: 42px;
+  min-height: 42px;
+  padding: 0 4px 0 8px;
 }
 
 .side-brand .brand-wordmark {
-  --wordmark-cap: 15.5px;
+  --wordmark-cap: 13px;
 }
 
 .side-search {
@@ -235,7 +238,7 @@ a.masthead-brand:focus-visible {
   gap: 8px;
   width: 100%;
   height: 28px;
-  margin: 0 0 8px;
+  margin: 4px 0 8px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-md);
@@ -360,7 +363,7 @@ a.masthead-brand:focus-visible {
 .side-groups {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   padding-top: 2px;
 }
 
@@ -574,7 +577,7 @@ a.masthead-brand:focus-visible {
 
   .shell-frame {
     display: block;
-    min-height: calc(100dvh - 52px);
+    min-height: calc(100dvh - 44px);
   }
 
   .mhead {
@@ -582,7 +585,7 @@ a.masthead-brand:focus-visible {
     top: 0;
     z-index: 8;
     display: flex;
-    height: 52px;
+    height: 44px;
     padding: 0 var(--space-4) 0 var(--space-2);
     gap: var(--space-2);
   }
@@ -604,12 +607,12 @@ a.masthead-brand:focus-visible {
   .mhead-title {
     display: flex;
     align-items: baseline;
-    gap: var(--space-2);
+    gap: 6px;
     flex: 1;
     min-width: 0;
     margin: 0;
     color: var(--ink-strong);
-    font: 500 17px/1.3 var(--font-serif);
+    font: 600 14px/1.3 var(--font-sans);
   }
 
   .mhead-label {
@@ -622,7 +625,7 @@ a.masthead-brand:focus-visible {
   .mhead-count {
     flex: none;
     color: var(--ink-muted);
-    font-size: 15px;
+    font-size: 12.5px;
     font-weight: 400;
   }
 

@@ -66,7 +66,7 @@ for (const [lang, d, other] of [['ja', ja, ja['completion.reopen']], ['en', en, 
     await page.screenshot({ path: path.join(EVIDENCE, `lifecycle-finished-${lang}.png`), fullPage: true });
 
     await toList(page, d['completion.toDrafts']);
-    await page.getByTestId('dash-all-switch').click();
+    await page.evaluate(() => { location.hash = '#/all'; });
     const sections = () => page.locator('[data-section]').evaluateAll(items => items.map(item => item.getAttribute('data-section')));
     await expect(page.locator('[data-section="done"] h2')).toContainText(d['side.done']);
     // すべて draws only the piles that hold something; the sidebar names the plain folder's two piles and nothing of agents.

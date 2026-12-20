@@ -1,19 +1,19 @@
 import { typing } from './slash-find';
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { DEFAULT_HYGIENE, isDefaultCleanupCandidate, isInactiveDraft, recordedPrs, type ArchivedBy, type HygieneSettings, type Lifecycle } from '@wle/core/lifecycle';
 import { CloseIcon } from './close-icon';
 import { BragiIcon } from './icons';
 import { channelIconFor, viewIconFor } from './icon-resolve';
 import './dashboard.css';
 import ActivityLog from './activity-log';
-import { t, getLang, localeTag, type MessageKey } from './i18n';
-import { mediumLabel } from './display-names';
+import { t, localeTag, type MessageKey } from './i18n';
 import ja from './locales/ja';
 import type { Scope as RescopeScope } from './setup';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { GitBadge, type GitState } from './workspaces';
-import { EMPTY_QUERY, MAX_ROWS, PAGE, ageInfo, effectiveQuery, folderCounts, folderLabel, formatShortDate, isNarrowed, matches, queueCounts, queueOf, sortDrafts, type ListQuery, type SortKey } from './drafts-view';
+import { EMPTY_QUERY, MAX_ROWS, PAGE, ageInfo, effectiveQuery, folderCounts, folderLabel, isNarrowed, matches, queueCounts, queueOf, sortDrafts, type ListQuery, type SortKey } from './drafts-view';
 import { groupDraftsByCategory, readStoredListOrder, resolveListOrder, writeStoredListOrder, type ListOrder } from './draft-sections';
+import { formatRowMeta, type RowStatusIndicator } from './row-status';
 import { QUEUES, hashOf, viewCount, viewLabel, type DraftsSummary, type ListView, type QueueId } from './routes';
 import { CreateDraftDialog, RenameDraftDialog, localizedDraftError, postDuplicateDraft } from './draft-lifecycle-dialogs';
 import ConfirmDialog from './confirm-dialog';
@@ -66,9 +66,6 @@ const STAGE_KEYS = ['writing', 'awaiting-decision', 'awaiting-confirm', 'confirm
 const DEFAULT_AUTHOR = ja['dash.author'];
 export const authorOf = (author: string) => (author === DEFAULT_AUTHOR ? t('dash.author') : author);
 
-const CI_LABEL: Record<Ci['state'], MessageKey> = { success: 'dash.ci.success', failure: 'work.ciFailed', pending: 'work.ci', none: 'dash.ci.none' };
-const GATE_LABEL: Record<Gate['verdict'], MessageKey> = { MERGE_OK: 'dash.gate.MERGE_OK', NEEDS_AUTHOR: 'dash.gate.NEEDS_AUTHOR', MANUAL_CHECK: 'dash.gate.MANUAL_CHECK', BLOCKED: 'dash.gate.BLOCKED' };
-const PR_STATE: Record<Pr['state'], MessageKey> = { open: 'dash.pr.open', merged: 'dash.pr.merged', closed: 'dash.pr.closed', unknown: 'dash.pr.unknown' };
 const slugOf = (d: Draft) => d.slug;
 // A pause in typing before the text search is asked: one read per word, not per key.
 const SEARCH_WAIT_MS = 80;
@@ -126,6 +123,14 @@ function ProgressRing({ progress, done, editing, className = 'q-ring' }: { progr
   </svg>;
 }
 
+function SlidersIcon() {
+  return <svg className="dash-display-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <path d="M2.5 5h3M9 5h4.5M2.5 11h7M13 11h.5" />
+    <circle cx="7.25" cy="5" r="1.6" />
+    <circle cx="11.25" cy="11" r="1.6" />
+  </svg>;
+}
+
 function DismissCheckIcon() {
   return <svg className="q-dismiss-check" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
     <circle cx="8" cy="8" r="5.75" />
@@ -180,9 +185,19 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
   // How many rows each section of each view shows; a new search or folder starts that view from its first page again.
   const [limits, setLimits] = useState<Record<string, number>>({});
   const findRef = useRef<HTMLInputElement>(null);
-  const [searchRevealed, setSearchRevealed] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocusSeq, setSearchFocusSeq] = useState(0);
+  const searchFocusPending = useRef(false);
+  const prevShownView = useRef<ListView>(view ?? 'mine');
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const displayTriggerRef = useRef<HTMLButtonElement>(null);
+  const displayMenuRef = useRef<HTMLDivElement>(null);
+  const displayFocusTarget = useRef<'checked' | 'first' | 'last' | null>(null);
+  const displayTriggerId = useId();
+  const displayMenuId = useId();
   const shownView = view ?? 'mine';
   const text = texts[shownView] ?? '';
+  const showSearchBar = searchOpen || text.trim() !== '';
 
   // Keep last settled GitHub PR states so background revalidation (`github: 'pending'`) never flickers rows between Drafts and Done.
   const lastGithubRef = useRef<{ root: string; bySlug: Map<string, Pick<Draft, 'prs' | 'lifecycle' | 'stage' | 'stageLabel' | 'waitingOn' | 'prUnchecked' | 'archived' | 'archivedBy' | 'autoArchivedAt'>> } | null>(null);
@@ -209,30 +224,89 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
     setSelectMode(false);
     setSelectedSlugs(new Set());
   }, []);
-  useEffect(() => { exitSelect(); }, [shownView, exitSelect]);
+  useEffect(() => { exitSelect(); setDisplayOpen(false); }, [shownView, exitSelect]);
+  useEffect(() => {
+    if (prevShownView.current === shownView) return;
+    prevShownView.current = shownView;
+    if (!searchFocusPending.current && !(texts[shownView] ?? '').trim()) setSearchOpen(false);
+  }, [shownView, texts]);
 
   // `/` finds, as in most lists; it never steals a key from a field the writer is typing in, nor reaches under a dialog.
-  const findOnShow = useRef(false);
   useEffect(() => {
     if (editor) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== '/' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
       if (view === null && (document.querySelector('main.ledger') || [...document.querySelectorAll('[role="search"] input')].some(input => input.getClientRects().length > 0))) return;
-      if (view !== null) { if (!findRef.current) return; e.preventDefault(); findRef.current.focus(); return; }
+      if (view !== null) {
+        e.preventDefault();
+        searchFocusPending.current = true;
+        setSearchOpen(true);
+        setSearchFocusSeq(n => n + 1);
+        return;
+      }
       if (!onFindAll) return;
       e.preventDefault();
-      findOnShow.current = true;
+      searchFocusPending.current = true;
+      setSearchOpen(true);
+      setSearchFocusSeq(n => n + 1);
       onFindAll();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [editor, view, onFindAll]);
-  useEffect(() => { if (view && findOnShow.current) { findOnShow.current = false; findRef.current?.focus(); } }, [view]);
+  const lastSearchTick = useRef(searchTick);
   useEffect(() => {
-    if (!searchTick || editor) return;
-    setSearchRevealed(true);
-    requestAnimationFrame(() => findRef.current?.focus());
+    if (searchTick === lastSearchTick.current) return;
+    lastSearchTick.current = searchTick;
+    if (editor) return;
+    searchFocusPending.current = true;
+    setSearchOpen(true);
+    setSearchFocusSeq(n => n + 1);
   }, [searchTick, editor]);
+  const hasScan = Boolean(scan);
+  useEffect(() => {
+    if (editor || !view || !showSearchBar || !hasScan || !searchFocusPending.current) return;
+    if (findRef.current) {
+      searchFocusPending.current = false;
+      findRef.current.focus();
+      findRef.current.select();
+    }
+  }, [editor, view, showSearchBar, hasScan, searchFocusSeq]);
+  useEffect(() => {
+    if (!displayOpen) return;
+    const menu = displayMenuRef.current;
+    if (menu) {
+      const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not(:disabled)')];
+      const target = displayFocusTarget.current;
+      displayFocusTarget.current = null;
+      if (items.length > 0) {
+        const picked = target === 'last'
+          ? items.at(-1)
+          : target === 'first'
+            ? items[0]
+            : items.find(el => el.getAttribute('aria-checked') === 'true') ?? items[0];
+        picked?.focus();
+      }
+    }
+    const onPointerDown = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('.dash-display')) setDisplayOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setDisplayOpen(false);
+        displayTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [displayOpen]);
   const mounted = useRef(true);
   const reading = useRef<Promise<void> | null>(null);
   const readAgain = useRef(false);
@@ -541,16 +615,15 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
     });
   };
 
-  // Search toolbar appears whenever there are enough drafts across the workspace (including archived/untouched) or search was triggered.
   // Folder dropdown reflects only rows that belong to the active view's non-archived/archived scope so archiving the last item in a folder resets cleanly.
   const folderPool = shownView === 'archived' ? scan.drafts.filter(d => d.archived) : scan.drafts.filter(d => !d.archived);
-  const tools = scan.drafts.length >= TOOLBAR_MIN || searchRevealed || text.trim() !== '';
+  const folders = folderCounts(folderPool);
+  const tools = scan.drafts.length >= TOOLBAR_MIN || showSearchBar || folders.length >= 2;
   const canGroup = !scan.plain;
-  const showOrder = tools || (canGroup && activeDrafts.length >= 2);
+  const showOrder = tools || (canGroup && activeDrafts.length >= 2) || scan.drafts.length >= 2;
   const order: ListOrder = showOrder ? resolveListOrder(storedOrder, Boolean(scan.plain)) : (canGroup ? 'category' : 'updated');
   const grouped = canGroup && order === 'category';
   const flatSort: SortKey = order === 'name' ? 'name' : 'updated';
-  const folders = folderCounts(folderPool);
   const q: ListQuery = effectiveQuery({ ...query, text, sort: flatSort }, { toolbar: tools, folders, pills: false });
   const narrowed = isNarrowed(q);
   const searching = q.text.trim() !== '';
@@ -620,35 +693,56 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
   const Title = single ? (grouped ? 'h3' : 'h2') : (grouped ? 'h4' : 'h3');
   const canSelectView = shownView === 'mine' || shownView === 'done';
 
+  const renderStatus = (status: RowStatusIndicator): ReactNode => {
+    switch (status.kind) {
+      case 'ai':
+        return <span className="badge badge-ai" data-testid={status.testId} title={status.title}>{status.label}</span>;
+      case 'unfinished':
+        return <span className="badge warn badge-unfinished" data-testid={status.testId} title={status.title}>{status.label}</span>;
+      case 'archived-tag':
+        return <span className="badge badge-archived-tag" data-testid={status.testId} title={status.title}>{status.label}</span>;
+      case 'archive-source':
+        return <span className={`badge ${status.testId === 'archive-source-auto' ? 'badge-archive-auto' : 'badge-archive-manual'}`} data-testid={status.testId} title={status.title}>{status.label}</span>;
+      case 'plain-state':
+        return <span className={`q-state q-state-${status.variant}`} title={status.title}>{status.label}</span>;
+      case 'stage':
+        return <span className="q-meta-text q-status-text" title={status.title}>{status.label}</span>;
+      case 'open':
+        return <span className="badge" title={status.title}>{status.label}</span>;
+      case 'warn':
+        return <span className="badge warn" title={status.title}>{status.label}</span>;
+      case 'pr':
+        return <span className={`q-pr pr-${status.pr.state}`}>
+          <a className="badge" href={status.pr.url} target="_blank" rel="noreferrer" title={status.title}>{status.label}</a>
+          {status.ci && <span className={`badge ci-${status.ci.state}`} title={status.ci.title}>{status.ci.label}</span>}
+          {status.gate && <a className={`badge gate-${status.gate.verdict}`} href={status.gate.url ?? undefined} target="_blank" rel="noreferrer" title={status.gate.title}>{status.gate.label}</a>}
+          {status.unresolved && <span className="badge">{status.unresolved}</span>}
+        </span>;
+    }
+  };
+
   const row = (d: Draft) => {
     const run = openRun(d);
     const href = run ? `/r/${run.key}/` : undefined;
     const isDraft = (d.lifecycle ?? (queueOf(d) === 'done' ? 'done' : 'draft')) === 'draft';
     const isDone = (d.lifecycle ?? (queueOf(d) === 'done' ? 'done' : 'draft')) === 'done';
-    const recPrs = recordedPrs(d.prs);
     const activityIso = d.lastActivityAt ?? d.updatedAt ?? null;
     const age = ageInfo(activityIso, now, { isDraft: isDraft && !d.archived && !d.untouched, inactiveDays: hygiene.inactiveDraftDays });
-    const state = scan.plain && (isDone ? <span className="q-state q-state-finished">{t('dash.row.finished')}</span>
-      : d.openDecisions != null && d.openDecisions > 0 ? <span className="q-state q-state-open">{t('dash.row.open', { n: d.openDecisions })}</span>
-      : d.edited ? <span className="q-state q-state-editing">{t('dash.row.editing')}</span> : null);
-    const showMedium = !scan.plain && !grouped && Boolean(d.medium);
-    const showStage = !scan.plain && shownView !== 'archived' && isDraft && (d.stage === 'awaiting-decision' || d.stage === 'awaiting-confirm');
-    const meta = scan.plain ? [] : [showMedium && d.medium && mediumLabel(d.medium), showStage && stageText(d), d.due && t('dash.due', { date: d.due })].filter(Boolean);
+    const presented = formatRowMeta({
+      plain: Boolean(scan.plain),
+      shownView,
+      grouped,
+      searching,
+      rawAuthor: scan.author,
+      now,
+      stageText: stageText(d),
+      draft: d,
+    });
     const progress = scan.plain ? null : targetProgressOf(d);
     const resumable = scan.plain && isDone && !d.archived && href;
     const menuOpen = openMenuSlug === d.slug;
     const canManage = Boolean(scan.plain && !d.archived && run);
     const menuArchive = !d.archived;
-    const showUnfinishedEdits = isDone && Boolean(d.edited);
-    const showNewVersion = Boolean(d.archived && d.archivedBy === 'author' && d.hasNewVersion);
-    const showSearchArchivedTag = Boolean(searching && shownView !== 'archived' && d.archived);
-    const showArchiveSource = shownView === 'archived' && d.archived;
-    const hasInlineMeta = Boolean(
-      d.folder || state || meta.length > 0 || d.aiWorking || showUnfinishedEdits || showNewVersion
-      || showSearchArchivedTag || showArchiveSource
-      || (!scan.plain && d.openDecisions != null && d.openDecisions > 0)
-      || d.overridden || d.source === 'manual' || d.warnings.length > 0 || recPrs.length > 0,
-    );
     const selectable = selectMode && canSelectView && !d.archived && !d.untouched;
     const checked = selectedSlugs.has(d.slug);
     return <li className={`q-row${href ? ' q-openable' : ''}${menuOpen ? ' is-menu-open' : ''}${checked ? ' is-selected' : ''}`} key={d.slug} data-slug={d.slug} data-waiting={d.waitingOn} data-stage={d.stage} data-lifecycle={isDone ? 'done' : 'draft'}>
@@ -673,29 +767,11 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
       </span> : <ProgressRing progress={progress} done={isDone} editing={Boolean(d.edited)} />}
       <div className="q-body">
         <Title className="q-title">{href ? <a className="open" href={href} onClick={open(href)}>{d.title}</a> : <span title={t('dash.noRun')}>{d.title}</span>}</Title>
-        {hasInlineMeta && <p className="q-meta">
-          {d.folder ? <span className="q-folder">{folderLabel(d.folder)}</span> : null}
-          {state}
-          {meta.length > 0 && <span className="q-meta-text" title={[d.reasons.join('\n'), d.dueFrom && t('dash.dueFrom', { source: d.dueFrom })].filter(Boolean).join('\n') || undefined}>{meta.join(t('sep'))}</span>}
-          {d.aiWorking && <span className="badge badge-ai" data-testid="badge-ai">{t('work.ai')}</span>}
-          {showUnfinishedEdits && <span className="badge warn badge-unfinished" data-testid="badge-unfinished-edits">{t('life.unfinishedEdits')}</span>}
-          {showNewVersion && <span className="badge badge-new-version" data-testid="badge-new-version">{t('life.newVersion')}</span>}
-          {showSearchArchivedTag && <span className="badge badge-archived-tag" data-testid="search-archived-tag">{t('search.archivedTag')}</span>}
-          {showArchiveSource && (d.archivedBy === 'auto'
-            ? <span className="badge badge-archive-auto" data-testid="archive-source-auto">{t('archive.auto', { date: formatShortDate(d.autoArchivedAt ?? activityIso, now) })}</span>
-            : <span className="badge badge-archive-manual" data-testid="archive-source-manual">{t('archive.manual')}</span>)}
-          {!scan.plain && d.openDecisions != null && d.openDecisions > 0 && <span className="badge" title={d.placeholders.length ? t('dash.placeholders', { items: d.placeholders.join(' / ') }) : undefined}>{t('dash.open', { n: d.openDecisions })}</span>}
-          {d.overridden && <span className="badge">{t('dash.manual')}</span>}
-          {d.source === 'manual' && <span className="badge" title={t('dash.handAddedTitle')}>{t('dash.handAdded')}</span>}
-          {d.warnings.length > 0 && <span className="badge warn" title={d.warnings.join('\n')}>{t('dash.check')}</span>}
-          {recPrs.map(p => <span className={`q-pr pr-${p.state}`} key={p.url}>
-            {d.prUnchecked && p.state === 'unknown'
-              ? <a className="badge badge-pr-unchecked" data-testid="badge-pr-unchecked" href={p.url} target="_blank" rel="noreferrer" title={p.error || undefined}>{t('pr.unchecked', { n: p.number })}</a>
-              : <a className="badge" href={p.url} target="_blank" rel="noreferrer" title={p.error || undefined}>PR #{p.number} {t(PR_STATE[p.state])}</a>}
-            {p.state === 'open' && p.ci && p.ci.state !== 'none' && <span className={`badge ci-${p.ci.state}`} title={p.ci.failing.length ? t('dash.ci.failing', { items: p.ci.failing.join(', ') }) : undefined}>{t(CI_LABEL[p.ci.state])}</span>}
-            {p.state === 'open' && (p.gate ? <a className={`badge gate-${p.gate.verdict}`} href={p.gate.url ?? undefined} target="_blank" rel="noreferrer" title={p.gate.stale ? t('dash.staleTitle') : undefined}>{t(GATE_LABEL[p.gate.verdict], { author: scan.author })}{p.gate.stale && t('dash.stale')}</a> : null)}
-            {p.state === 'open' && !!p.unresolvedReviews && <span className="badge">{t('dash.unresolved', { n: p.unresolvedReviews })}</span>}
-          </span>)}
+        {presented.hasInlineMeta && <p className="q-meta">
+          {presented.folder ? <span className="q-folder">{presented.folder}</span> : null}
+          {presented.contextParts.length > 0 && <span className="q-meta-text" title={presented.contextTitle}>{presented.contextParts.join(t('sep'))}</span>}
+          {presented.status && renderStatus(presented.status)}
+          {presented.newVersionTag && <span className="badge badge-new-version" data-testid={presented.newVersionTag.testId}>{presented.newVersionTag.label}</span>}
         </p>}
       </div>
       <div className="q-row-end">
@@ -774,25 +850,88 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
 
   const clear = () => { narrow({ text: '', folder: null }); findRef.current?.focus(); };
   const orderChoices: readonly ListOrder[] = canGroup ? ['category', 'updated', 'name'] : ['updated', 'name'];
-  const toolbar: ReactNode = (tools || showOrder) && <div className="dash-tools" role={tools ? 'search' : undefined}>
-    {tools && <label className="dash-find">
-      <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.25" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" /></svg>
-      <span className="sr-only">{t('dash.find.label')}</span>
-      <input ref={findRef} type="search" value={text} placeholder={t('dash.find.placeholder')} aria-keyshortcuts="/" autoComplete="off" spellCheck={false}
-        onChange={e => narrow({ text: e.target.value })}
-        onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); if (text) narrow({ text: '' }); else e.currentTarget.blur(); } }} />
-      {text ? <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { narrow({ text: '' }); findRef.current?.focus(); }}><CloseIcon /></button>
-        : <kbd className="dash-find-key" aria-hidden="true">/</kbd>}
-    </label>}
-    {tools && folders.length >= 2 && <label className="dash-folder">
+  const onDisplayMenuKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Tab') {
+      setDisplayOpen(false);
+      return;
+    }
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not(:disabled)')];
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === 'ArrowDown'
+      ? (at + 1) % items.length
+      : e.key === 'ArrowUp'
+        ? (at - 1 + items.length) % items.length
+        : e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+            ? items.length - 1
+            : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    items[next].focus();
+  };
+  const onDisplayTriggerKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      displayFocusTarget.current = 'first';
+      setDisplayOpen(true);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      displayFocusTarget.current = 'last';
+      setDisplayOpen(true);
+    }
+  };
+  const pickOrder = (next: ListOrder) => {
+    chooseOrder(next);
+    setDisplayOpen(false);
+    displayTriggerRef.current?.focus();
+  };
+  const toolbar: ReactNode = (folders.length >= 2 || showOrder) && <div className="dash-tools">
+    {folders.length >= 2 && <label className="dash-folder">
       <span className="sr-only">{t('dash.find.folder')}</span>
       <select value={q.folder === null ? '*' : `f:${q.folder}`} onChange={e => narrow({ folder: e.target.value === '*' ? null : e.target.value.slice(2) })}>
         <option value="*">{t('dash.find.allFolders', { n: folderPool.length })}</option>
         {folders.map(f => <option key={f.folder} value={`f:${f.folder}`}>{t('dash.find.folderOption', { folder: folderLabel(f.folder), n: f.n })}</option>)}
       </select>
     </label>}
-    {showOrder && <div className={`dash-seg dash-sort${canGroup ? ' is-three' : ''}`} role="group" aria-label={t('dash.find.sort')} data-on={order}>
-      {orderChoices.map(k => <button type="button" key={k} aria-pressed={order === k} onClick={() => chooseOrder(k)}>{t(`dash.sort.${k}`)}</button>)}
+    {showOrder && <div className="dash-display">
+      <button
+        ref={displayTriggerRef}
+        id={displayTriggerId}
+        type="button"
+        className="dash-display-trigger"
+        data-testid="dash-display-trigger"
+        aria-haspopup="menu"
+        aria-expanded={displayOpen}
+        aria-controls={displayOpen ? displayMenuId : undefined}
+        onKeyDown={onDisplayTriggerKeyDown}
+        onClick={() => {
+          if (!displayOpen) displayFocusTarget.current = 'checked';
+          setDisplayOpen(open => !open);
+        }}
+      >
+        <SlidersIcon />
+        <span>{t('dash.display.button')}</span>
+      </button>
+      {displayOpen && <div
+        ref={displayMenuRef}
+        id={displayMenuId}
+        className="dash-display-menu"
+        data-testid="dash-display-menu"
+        role="menu"
+        aria-labelledby={displayTriggerId}
+        onKeyDown={onDisplayMenuKeyDown}
+      >
+        <div className="dash-display-heading" aria-hidden="true">{t('dash.find.sort')}</div>
+        {orderChoices.map(k => <button
+          type="button"
+          key={k}
+          role="menuitemradio"
+          aria-checked={order === k}
+          onClick={() => pickOrder(k)}
+        >{t(`dash.sort.${k}`)}</button>)}
+      </div>}
     </div>}
   </div>;
   const createFolders = scan.scope?.folders && scan.scope.folders.length > 0
@@ -811,18 +950,6 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
           <span>{heading}</span>
           {shownView !== 'done' && <span className="dash-view-count figures">{total}</span>}
         </h1>
-        {(shownView === 'mine' || shownView === 'done') && <a
-          className="dash-all-switch"
-          data-testid="dash-all-switch"
-          href={`/${hashOf('all')}`}
-          onClick={e => { if (onNavigate && !newTab(e)) { e.preventDefault(); onNavigate(hashOf('all')); } }}
-        >{t('side.all')}</a>}
-        {shownView === 'all' && <a
-          className="dash-all-switch"
-          data-testid="dash-drafts-switch"
-          href={`/${hashOf('mine')}`}
-          onClick={e => { if (onNavigate && !newTab(e)) { e.preventDefault(); onNavigate(hashOf('mine')); } }}
-        >{t('side.drafts')}</a>}
       </div>
       <div className="dash-head-right">
         {canSelectView && selectableCount > 0 && !selectMode && <button type="button" className="q-archive q-select-toggle" data-testid="select-mode-toggle" disabled={busy} onClick={() => setSelectMode(true)}>{t('clean.select')}</button>}
@@ -830,6 +957,23 @@ export default function Dashboard({ view, editor = false, onOpen, onNavigate, on
         {toolbar}
       </div>
     </div>
+    {showSearchBar && <div className="dash-search-bar" role="search" data-testid="dash-search-bar">
+      <label className="dash-find">
+        <svg className="dash-find-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.25" /><path d="M10.4 10.4 14 14" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" /></svg>
+        <span className="sr-only">{t('dash.find.label')}</span>
+        <input ref={findRef} type="search" value={text} placeholder={t('dash.find.placeholder')} aria-keyshortcuts="/" autoComplete="off" spellCheck={false}
+          onChange={e => narrow({ text: e.target.value })}
+          onKeyDown={e => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              if (text) narrow({ text: '' });
+              else { setSearchOpen(false); e.currentTarget.blur(); }
+            }
+          }} />
+        {text && <button type="button" className="ledger-find-clear" aria-label={t('ledger.find.clearText')} onClick={() => { narrow({ text: '' }); findRef.current?.focus(); }}><CloseIcon /></button>}
+      </label>
+      <button type="button" className="dash-search-close" aria-label={t('action.close')} onClick={() => { narrow({ text: '' }); setSearchOpen(false); }}><CloseIcon /></button>
+    </div>}
     {selectMode && canSelectView && <div className="dash-select-bar" role="region" aria-label={t('clean.review')} data-testid="select-bar">
       <button type="button" className="btn-primary dash-select-archive" data-testid="archive-selected" disabled={busy || activeSelectedSlugs.length === 0} onClick={() => { const slugs = [...activeSelectedSlugs]; void applyArchiveBatch(slugs, true, t('dash.partialLabel', { n: slugs.length })); }}>
         {t('clean.archive', { n: activeSelectedSlugs.length })}

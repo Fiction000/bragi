@@ -312,12 +312,11 @@ test('PR 2 sidebar IA contract: unified structure, collapsible UI copy persisten
     await expect(side.locator('.side-foot a[data-view="archived"] .side-count')).toHaveCount(0);
     await expect(side.locator('.side-foot a[data-view="settings"]')).toHaveText('設定');
 
-    // All documents switcher lives in list header (not sidebar)
-    await page.getByTestId('dash-all-switch').click();
-    await expect(page).toHaveURL(/#\/all$/);
+    // Redundant すべての原稿 subtitle is removed from list header; #/all route remains reachable directly
+    await expect(page.locator('.dash-all-switch')).toHaveCount(0);
+    await page.goto(`${fx.origin}/?lang=ja#/all`);
     await expect(page.getByRole('heading', { level: 1 })).toContainText('すべての原稿');
-    await page.getByTestId('dash-drafts-switch').click();
-    await expect(page).toHaveURL(/#\/$/);
+    await page.goto(`${fx.origin}/?lang=ja#/`);
 
     // 2. With a registered copy catalog: 画面の文言 appears and remembers open/closed state
     await page.route('**/api/copy/catalogs', route => route.fulfill({

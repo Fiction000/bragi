@@ -358,7 +358,7 @@ test.describe('the list, the ledger and Settings', () => {
 });
 
 // The folder select is drawn only for a plain folder with notes in two or more folders, so this one reads such a folder.
-test('F33 at 390px the list tools wrap: the search takes a row, the folder and the order share the next, all 44px tall', async ({ page }) => {
+test('F33 at 390px the list header stays slim with folder + Display trigger at 44px, and on-demand search opens cleanly', async ({ page }) => {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'wle-wave2-390-')));
   let server: any;
   try {
@@ -370,21 +370,22 @@ test('F33 at 390px the list tools wrap: the search takes a row, the folder and t
     server = await createEditorServer({ draftsRoot: path.join(root, '.bragi', 'runs'), ledgerDir: path.join(root, '.bragi', 'ledger'), plainRoot: root, port: 0, github: null, taskNotesDir: null, distill: null });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`http://127.0.0.1:${server.address().port}/#/all`);
-    const find = page.locator('.dash-head .dash-find');
-    await expect(find).toBeVisible();
-    const tools = await page.locator('.dash-head .dash-tools').boundingBox();
-    const box = await find.boundingBox();
-    expect(box!.width).toBeGreaterThan(tools!.width - 2);
-    expect(box!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator('.dash-head .dash-find')).toHaveCount(0);
     const folder = page.locator('.dash-head .dash-folder select');
     await expect(folder).toBeVisible();
-    expect(await folder.count()).toBeGreaterThan(0);
     const f = await folder.boundingBox();
-    expect(f!.width).toBeGreaterThanOrEqual(140);
+    expect(f!.width).toBeGreaterThanOrEqual(110);
     expect(f!.height).toBeGreaterThanOrEqual(44);
-    const sort = await page.locator('.dash-head .dash-sort').boundingBox();
-    expect(sort!.height).toBeGreaterThanOrEqual(44);
-    expect(sort!.y).toBeGreaterThan(box!.y + box!.height - 1);
+    const display = await page.getByTestId('dash-display-trigger').boundingBox();
+    expect(display!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // Open search via drawer trigger -> search bar opens full-width at 44px
+    await page.locator('.mhead-menu').click();
+    await page.locator('#side-drawer').getByTestId('side-search').click();
+    const find = page.getByRole('searchbox', { name: '原稿を検索' });
+    await expect(find).toBeVisible();
+    const box = await find.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally {
     if (server) await new Promise(r => server.close(r));

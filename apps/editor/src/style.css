@@ -36,9 +36,9 @@
   box-sizing: border-box;
 }
 
-/* Figures (counts, dates, elapsed time, counters): Bodoni Moda numerals at tabular width (Brand Book 5, type). */
+/* Figures (counts, dates, elapsed time, counters): crisp tabular-nums UI sans-serif. */
 .figures {
-  font-family: var(--font-display);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -77,9 +77,9 @@ body {
   border: 0;
   background: none;
   color: var(--ink);
-  font: 500 var(--text-sm) var(--font-serif);
+  font: 500 13px/1.3 var(--font-sans);
   cursor: pointer;
-  padding: var(--space-3) 0;
+  padding: var(--space-2) 0;
 }
 
 /* One version: the title is a name, not a way to another version. */

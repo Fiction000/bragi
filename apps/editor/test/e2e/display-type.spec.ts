@@ -18,24 +18,35 @@ test.beforeEach(async () => {
 });
 test.afterEach(async () => { await new Promise(r => server.close(r)); await rm(tmp, { recursive: true, force: true }); });
 
-const firstFamily = (target: Locator) => target.evaluate(el => getComputedStyle(el).fontFamily.split(',')[0].trim().replace(/["']/g, ''));
+// Option A typography contract: UI chrome (sidebar, headers, draft list rows, tabular figures) uses system sans-serif,
+// while the writing/review prose editor strictly preserves Shippori Mincho serif.
+const firstFamily = (target: Locator) => target.evaluate(el => getComputedStyle(el).fontFamily);
 
 for (const lang of ['ja', 'en'] as const) {
-  test(`${lang}: headings and figures are set in Bodoni Moda 500, and the face is actually loaded`, async ({ page }) => {
+  test(`${lang}: UI chrome and figures use system sans-serif with tabular-nums, while body editor prose preserves Shippori Mincho serif`, async ({ page }) => {
     await page.goto(`${origin}/?lang=${lang}`);
     await expect(page.locator('.dash-view-count').first()).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    expect(await page.evaluate(() => document.fonts.check('500 1em "Bodoni Moda"'))).toBe(true);
-    expect(await page.evaluate(() => [...document.fonts].some(f => f.family.replace(/["']/g, '') === 'Bodoni Moda' && f.weight === '500' && f.status === 'loaded'))).toBe(true);
 
-    await expect.poll(() => firstFamily(page.getByRole('heading', { level: 1 }))).toBe('Bodoni Moda');
-    await expect.poll(() => firstFamily(page.locator('.dash-view-count').first())).toBe('Bodoni Moda');
+    for (const loc of [
+      page.getByRole('heading', { level: 1 }),
+      page.locator('.dash-view-count').first(),
+      page.locator('.q-title').first(),
+    ]) {
+      const fam = await firstFamily(loc);
+      expect(fam).toMatch(/-apple-system|Hiragino Sans|sans-serif/i);
+      expect(fam).not.toMatch(/Bodoni Moda|Shippori Mincho|Noto Sans JP/i);
+    }
     expect(await page.locator('.dash-view-count').first().evaluate(el => getComputedStyle(el).fontVariantNumeric)).toBe('tabular-nums');
-    await expect.poll(() => firstFamily(page.locator('.q-title').first())).toBe('Bodoni Moda');
 
     await page.locator('nav.side a[data-view="ledger"]').click();
     await expect(page.getByRole('heading', { level: 1 })).toContainText(lang === 'ja' ? 'スタイルルール' : 'Style rules');
-    await expect.poll(() => firstFamily(page.getByRole('heading', { level: 1 }))).toBe('Bodoni Moda');
-    await expect.poll(() => firstFamily(page.locator('.cell-date .figures').first())).toBe('Bodoni Moda');
+    expect(await firstFamily(page.getByRole('heading', { level: 1 }))).toMatch(/-apple-system|Hiragino Sans|sans-serif/i);
+    expect(await firstFamily(page.locator('.cell-date .figures').first())).toMatch(/-apple-system|Hiragino Sans|sans-serif/i);
+
+    await page.locator('nav.side a[data-view="mine"]').click();
+    await page.locator('.q-row a.open').first().click();
+    await expect(page.locator('.ProseMirror')).toBeVisible();
+    expect(await firstFamily(page.locator('.ProseMirror'))).toMatch(/Shippori Mincho|Hiragino Mincho ProN|serif/i);
   });
 }

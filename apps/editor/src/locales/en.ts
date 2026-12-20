@@ -1146,6 +1146,7 @@ const en: Record<keyof typeof ja, Message> = {
   "dash.find.top": "Top level",
   "dash.find.folderOption": "{folder} ({n})",
   "dash.find.sort": "Sort",
+  "dash.display.button": "Display",
   "dash.sort.category": "Grouped",
   "dash.sort.updated": "Recent",
   "dash.sort.name": "Name",

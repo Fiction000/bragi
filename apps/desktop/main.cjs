@@ -9,7 +9,7 @@ const { WINDOW_BOUNDS_FILE, resolveWindowBounds, readWindowBounds, trackWindowBo
 const { applyThemeSource } = require('./theme-source.cjs');
 const { savedPlace } = require('./saved-place.cjs');
 const { attachSecretBroker, createSecretBroker } = require('./secret-broker.cjs');
-const { registerProtocolClient, createDeepLinkController } = require('./deep-link.cjs');
+const { registerProtocolClient, loadInitialWindowUrl, navigateToUrl, createDeepLinkController } = require('./deep-link.cjs');
 
 const RESTART_URL = 'bragi-desktop://restart';
 const serverEntry = app.isPackaged ? path.join(process.resourcesPath, 'server', 'server.mjs') : path.join(__dirname, 'bundle', 'server.mjs');
@@ -76,7 +76,7 @@ async function launch() {
   if (starting) return;
   starting = true;
   try {
-    if (server) { const old = server; server = null; clearDesktopOrigin(); serverPid = null; old.kill(); }
+    if (server) { const old = server; server = null; origin = null; clearDesktopOrigin(); serverPid = null; old.kill(); }
     const token = crypto.randomBytes(32).toString('hex');
     const configFile = desktopConfigFile();
     let started;
@@ -118,14 +118,7 @@ async function launch() {
       serverPid = null;
       if (!quitting) showStopped('');
     });
-    try {
-      await session.defaultSession.cookies.set({ url: nextOrigin, name: 'bragi_desktop', value: token, httpOnly: true, sameSite: 'strict' });
-      if (quitting || server !== started.child) return;
-      origin = nextOrigin;
-      if (!windowAlive()) return;
-      const initialUrl = deepLinks.consumeInitialUrl(origin);
-      await win.loadURL(initialUrl);
-    } catch (error) {
+    const failLaunch = error => {
       // If the server has already exited, its exit handler has shown the stopped page; otherwise stop it and say why.
       if (server !== started.child) return;
       clearDesktopOrigin();
@@ -134,7 +127,18 @@ async function launch() {
       serverPid = null;
       started.child.kill();
       if (!quitting) showStopped(error.message);
+    };
+    try {
+      await session.defaultSession.cookies.set({ url: nextOrigin, name: 'bragi_desktop', value: token, httpOnly: true, sameSite: 'strict' });
+    } catch (error) {
+      failLaunch(error);
+      return;
     }
+    if (quitting || server !== started.child) return;
+    origin = nextOrigin;
+    if (!windowAlive()) return;
+    const initialUrl = deepLinks.consumeInitialUrl(origin);
+    await loadInitialWindowUrl({ loadUrl: () => win.loadURL(initialUrl), onFatal: failLaunch });
   } finally { starting = false; }
 }
 
@@ -224,15 +228,16 @@ function ensureMainWindow() {
 
 const deepLinks = createDeepLinkController({
   isReady: () => app.isReady(),
+  isStarting: () => starting,
   isQuitting: () => quitting,
   getOrigin: () => origin,
   getWindow: () => (windowAlive() ? win : null),
+  getCurrentUrl: target => {
+    try { return target && !target.isDestroyed() ? target.webContents.getURL() : null; } catch { return null; }
+  },
   ensureWindow: () => ensureMainWindow(),
   startServer: () => { launch().catch(error => showStopped(error.message)); },
-  navigateWindow: (target, href) => {
-    focusWindow(target);
-    return target.loadURL(href).catch(() => {});
-  },
+  navigateWindow: (target, href) => navigateToUrl(target, href, { focusWindow }),
   focusWindow,
 });
 
@@ -251,5 +256,5 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => { quitting = true; clearDesktopOrigin(); server?.kill(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('activate', () => { deepLinks.handleActivate(); });
-  app.whenReady().then(() => { createWindow(); return launch(); }).catch(error => { console.error(error); app.exit(1); });
+  app.whenReady().then(() => { ensureMainWindow(); return launch(); }).catch(error => { console.error(error); app.exit(1); });
 }

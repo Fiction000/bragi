@@ -11,6 +11,9 @@ const {
   resolveDeepLinkUrl,
   extractDeepLinkFromArgv,
   registerProtocolClient,
+  isNavigationAbortedError,
+  loadInitialWindowUrl,
+  navigateToUrl,
   createDeepLinkController,
 } = createRequire(import.meta.url)('../deep-link.cjs');
 
@@ -220,24 +223,25 @@ test('registerProtocolClient handles packaged apps, dev defaultApp mode, and stu
   assert.equal(registerProtocolClient({ setAsDefaultProtocolClient: () => { throw new Error('unsupported'); } }, { defaultApp: false }), false);
 });
 
-function createHarness({ ready = false, origin = null, hasWindow = false, minimized = false } = {}) {
+function createHarness({ ready = false, origin = null, hasWindow = false, minimized = false, starting = false, currentUrl = null } = {}) {
   const log = [];
   let win = null;
 
-  const makeWin = () => ({
+  const makeWin = (initialUrl = null) => ({
     minimized,
     destroyed: false,
+    currentUrl: initialUrl,
     isMinimized() { return this.minimized; },
     isDestroyed() { return this.destroyed; },
     restore() { this.minimized = false; log.push(['restore']); },
     show() { log.push(['show']); },
     focus() { log.push(['focus']); },
-    loadURL(href) { log.push(['loadURL', href]); return Promise.resolve(); },
+    loadURL(href) { this.currentUrl = href; log.push(['loadURL', href]); return Promise.resolve(); },
   });
 
-  if (hasWindow) win = makeWin();
+  if (hasWindow) win = makeWin(currentUrl);
 
-  const state = { ready, origin, quitting: false, startCount: 0, createCount: 0 };
+  const state = { ready, origin, starting, quitting: false, startCount: 0, createCount: 0 };
 
   const focusWindow = target => {
     if (!target || target.isDestroyed()) return;
@@ -248,13 +252,15 @@ function createHarness({ ready = false, origin = null, hasWindow = false, minimi
 
   const controller = createDeepLinkController({
     isReady: () => state.ready,
+    isStarting: () => state.starting,
     isQuitting: () => state.quitting,
     getOrigin: () => state.origin,
     getWindow: () => (win && !win.isDestroyed() ? win : null),
+    getCurrentUrl: target => (target && !target.isDestroyed() ? target.currentUrl : null),
     ensureWindow: () => {
       if (!win || win.isDestroyed()) {
         state.createCount += 1;
-        win = makeWin();
+        win = makeWin(null);
         log.push(['createWindow']);
       }
       return win;
@@ -441,6 +447,162 @@ test('electron-builder config registers bragi:// protocol and ships deep-link.cj
   assert.ok(signed.files.includes('deep-link.cjs'));
 });
 
+test('regression: initial loadURL ERR_ABORTED (code or errno -3) does not kill server or show stopped page, while non-abort errors trigger fatal cleanup', async () => {
+  assert.equal(typeof isNavigationAbortedError, 'function');
+  assert.equal(typeof loadInitialWindowUrl, 'function');
+
+  assert.equal(isNavigationAbortedError(Object.assign(new Error('ERR_ABORTED'), { code: 'ERR_ABORTED' })), true);
+  assert.equal(isNavigationAbortedError(Object.assign(new Error('aborted'), { errno: -3 })), true);
+  assert.equal(isNavigationAbortedError(Object.assign(new Error('refused'), { code: 'ERR_CONNECTION_REFUSED', errno: -102 })), false);
+  assert.equal(isNavigationAbortedError(null), false);
+
+  for (const abortErr of [
+    Object.assign(new Error('ERR_ABORTED (-3) loading http://127.0.0.1:43170/'), { code: 'ERR_ABORTED' }),
+    Object.assign(new Error('navigation superseded'), { errno: -3 }),
+  ]) {
+    let killed = false;
+    let stopped = null;
+    const outcome = await loadInitialWindowUrl({
+      loadUrl: () => Promise.reject(abortErr),
+      onFatal: err => { killed = true; stopped = err.message; },
+    });
+    assert.equal(outcome, 'aborted');
+    assert.equal(killed, false);
+    assert.equal(stopped, null);
+  }
+
+  let killed = false;
+  let stopped = null;
+  const fatalErr = Object.assign(new Error('ERR_CONNECTION_REFUSED'), { code: 'ERR_CONNECTION_REFUSED', errno: -102 });
+  const outcome = await loadInitialWindowUrl({
+    loadUrl: () => Promise.reject(fatalErr),
+    onFatal: err => { killed = true; stopped = err.message; },
+  });
+  assert.equal(outcome, 'failed');
+  assert.equal(killed, true);
+  assert.equal(stopped, 'ERR_CONNECTION_REFUSED');
+});
+
+test('regression: navigateToUrl ignores ERR_ABORTED and logs non-abort navigation failures', async () => {
+  assert.equal(typeof navigateToUrl, 'function');
+  const logged = [];
+  const logger = { error: (...args) => logged.push(args) };
+  let focused = 0;
+  const focusWindow = () => { focused += 1; };
+
+  await navigateToUrl(
+    { loadURL: () => Promise.reject(Object.assign(new Error('aborted'), { code: 'ERR_ABORTED' })) },
+    'http://127.0.0.1:43170/r/a/',
+    { focusWindow, logger },
+  );
+  await navigateToUrl(
+    { loadURL: () => Promise.reject(Object.assign(new Error('aborted'), { errno: -3 })) },
+    'http://127.0.0.1:43170/r/b/',
+    { focusWindow, logger },
+  );
+  assert.equal(focused, 2);
+  assert.deepEqual(logged, []);
+
+  const boom = Object.assign(new Error('ERR_FAILED'), { code: 'ERR_FAILED', errno: -2 });
+  await navigateToUrl(
+    { loadURL: () => Promise.reject(boom) },
+    'http://127.0.0.1:43170/r/c/',
+    { focusWindow, logger },
+  );
+  assert.equal(focused, 3);
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0][0], '[bragi-desktop] deep-link navigation failed:');
+  assert.equal(logged[0][1], boom);
+});
+
+test('regression: in-flight server startup (isStarting=true, origin=null) buffers deep links without double-starting server', () => {
+  const h = createHarness({ ready: true, origin: null, hasWindow: true, starting: true });
+
+  assert.deepEqual(h.controller.handleUrl('bragi://r/mid_startup'), {
+    accepted: true,
+    status: 'buffered',
+    pathname: '/r/mid_startup/',
+  });
+  assert.equal(h.state.startCount, 0);
+
+  // second-instance and activate while starting must also avoid double-starting
+  h.closeWindow();
+  assert.deepEqual(h.controller.handleSecondInstance(['Bragi.exe']), { accepted: false, status: 'recreated' });
+  assert.equal(h.state.startCount, 0);
+
+  h.closeWindow();
+  assert.deepEqual(h.controller.handleActivate(), { status: 'starting' });
+  assert.equal(h.state.startCount, 0);
+
+  // Once startup finishes, consumeInitialUrl delivers the buffered link
+  h.state.starting = false;
+  h.state.origin = 'http://127.0.0.1:43170';
+  assert.equal(h.controller.consumeInitialUrl(h.state.origin), 'http://127.0.0.1:43170/r/mid_startup/');
+});
+
+test('regression: server restart clears stale origin so mid-restart deep link buffers and loads on the new port', () => {
+  const h = createHarness({ ready: true, origin: 'http://127.0.0.1:43170', hasWindow: true });
+
+  // Simulate launch() tearing down the previous server before starting a replacement
+  h.state.starting = true;
+  h.state.origin = null;
+
+  assert.deepEqual(h.controller.handleUrl('bragi://open/r/mid_restart'), {
+    accepted: true,
+    status: 'buffered',
+    pathname: '/r/mid_restart/',
+  });
+  assert.equal(h.state.startCount, 0);
+  assert.deepEqual(h.log, []);
+
+  // Replacement server finishes on a new port
+  h.state.starting = false;
+  h.state.origin = 'http://127.0.0.1:43171';
+  assert.equal(h.controller.consumeInitialUrl(h.state.origin), 'http://127.0.0.1:43171/r/mid_restart/');
+});
+
+test('regression: repeat deep link matching current window URL focuses without reloading; different URL or stopped page navigates', () => {
+  const h = createHarness({
+    ready: true,
+    origin: 'http://127.0.0.1:43170',
+    hasWindow: true,
+    minimized: true,
+    currentUrl: 'http://127.0.0.1:43170/r/same_draft/',
+  });
+
+  const repeat = h.controller.handleUrl('bragi://r/same_draft');
+  assert.deepEqual(repeat, {
+    accepted: true,
+    status: 'focused',
+    url: 'http://127.0.0.1:43170/r/same_draft/',
+    pathname: '/r/same_draft/',
+  });
+  assert.deepEqual(h.log, [['restore'], ['show'], ['focus']]);
+
+  // Different draft still navigates
+  h.log.length = 0;
+  const other = h.controller.handleUrl('bragi://r/other_draft');
+  assert.deepEqual(other, {
+    accepted: true,
+    status: 'navigated',
+    url: 'http://127.0.0.1:43170/r/other_draft/',
+    pathname: '/r/other_draft/',
+  });
+  assert.deepEqual(h.log, [['show'], ['focus'], ['loadURL', 'http://127.0.0.1:43170/r/other_draft/']]);
+
+  // Stopped data: page still navigates when opening /
+  h.log.length = 0;
+  h.getWindow().currentUrl = 'data:text/html;charset=utf-8,stopped';
+  const fromStopped = h.controller.handleUrl('bragi://open');
+  assert.deepEqual(fromStopped, {
+    accepted: true,
+    status: 'navigated',
+    url: 'http://127.0.0.1:43170/',
+    pathname: '/',
+  });
+  assert.deepEqual(h.log, [['show'], ['focus'], ['loadURL', 'http://127.0.0.1:43170/']]);
+});
+
 test('main.cjs registers single-instance lock, protocol client, synchronous open-url before whenReady, and keeps same-origin navigation guard', async () => {
   const main = await readFile(new URL('main.cjs', root), 'utf8');
   assert.match(main, /require\('\.\/deep-link\.cjs'\)/);
@@ -450,6 +612,14 @@ test('main.cjs registers single-instance lock, protocol client, synchronous open
   assert.match(main, /deepLinks\.handleArgv\(process\.argv\);/);
   assert.match(main, /app\.on\('second-instance',\s*\(_event,\s*argv\)\s*=>\s*\{\s*deepLinks\.handleSecondInstance\(argv\);/);
   assert.match(main, /deepLinks\.consumeInitialUrl\(origin\)/);
+  assert.match(main, /loadInitialWindowUrl\(/);
+  assert.match(main, /navigateToUrl\(/);
+  assert.match(main, /isStarting:\s*\(\)\s*=>\s*starting/);
+  assert.match(main, /getCurrentUrl:/);
+  assert.match(main, /app\.whenReady\(\)\.then\(\(\)\s*=>\s*\{\s*ensureMainWindow\(\);\s*return launch\(\);\s*\}\)/);
+
+  // Verify restart tears down stale origin alongside server before restarting
+  assert.match(main, /if \(server\)\s*\{[^}]*server = null;[^}]*origin = null;[^}]*old\.kill\(\);/);
 
   // Verify open-url is registered synchronously before app.whenReady()
   const openUrlPos = main.indexOf("app.on('open-url'");

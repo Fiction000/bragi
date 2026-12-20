@@ -291,7 +291,7 @@ test('PR 2 sidebar IA contract: unified structure, collapsible UI copy persisten
       localStorage.setItem('bragi.side.library.open', '1');
     });
 
-    // 1. Without registered copy catalogs: 画面の文言 section is hidden completely
+    // 1. Without registered copy catalogs: UI section is hidden completely
     await page.goto(`${fx.origin}/?lang=ja#/`);
     const side = page.locator('nav.side');
     await expect(side.getByTestId('side-search')).toContainText('原稿を検索');
@@ -318,7 +318,7 @@ test('PR 2 sidebar IA contract: unified structure, collapsible UI copy persisten
     await expect(page.getByRole('heading', { level: 1 })).toContainText('すべての原稿');
     await page.goto(`${fx.origin}/?lang=ja#/`);
 
-    // 2. With a registered copy catalog: 画面の文言 appears and remembers open/closed state
+    // 2. With a registered copy catalog: UI appears and remembers open/closed state
     await page.route('**/api/copy/catalogs', route => route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -329,7 +329,7 @@ test('PR 2 sidebar IA contract: unified structure, collapsible UI copy persisten
     await page.reload();
     const copyToggle = side.getByTestId('side-copy-toggle');
     await expect(copyToggle).toBeVisible();
-    await expect(copyToggle).toHaveText('画面の文言');
+    await expect(copyToggle).toHaveText('UI');
     await expect(copyToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(side.locator('a[data-copy-catalog="demo-app"]')).toContainText('Bragi iOS');
     await copyToggle.click();
@@ -367,7 +367,7 @@ test('PR 2 visual matrix: 7 screens across 1440px & 390px, JA & EN, Light & Dark
       const context = await browser.newContext({ viewport: { width: cfg.width, height: cfg.height }, colorScheme: cfg.scheme });
       const page = await context.newPage();
       try {
-        // Expose 1 mock UI copy catalog so the full sidebar IA (including 画面の文言 / UI copy) is rendered and visually verified
+        // Expose 1 mock UI copy catalog so the full sidebar IA (including UI) is rendered and visually verified
         await page.route('**/api/copy/catalogs', route => route.fulfill({
           status: 200,
           contentType: 'application/json',

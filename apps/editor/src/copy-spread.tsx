@@ -1187,10 +1187,10 @@ export default function CopySpreadView({
   return (
     <>
       {demo ? (
-        <header className="cp-mast cs-demo">
+        <header className="cp-mast cs-demo titlebar is-lead">
           <button type="button" className="cp-mast-back" aria-label={t('copy.back')} onClick={onBack}>←</button>
           <div className="cp-mast-space">
-            <h1 className="cp-mast-title">{catalog.label}</h1>
+            <h1 className="cp-mast-title titlebar-title">{catalog.label}</h1>
             <span className="cp-mast-count">{t('copy.demo.note')}</span>
           </div>
           {languageControl}
@@ -1203,10 +1203,10 @@ export default function CopySpreadView({
           </div>
         </header>
       ) : <>
-      <header className="cp-mast">
+      <header className="cp-mast titlebar is-lead">
         <button type="button" className="cp-mast-back" onClick={onBack}>← {t('copy.back')}</button>
         <span className="cp-mast-sep" aria-hidden="true" />
-        <h1 className="cp-mast-title">{catalog.label}</h1>
+        <h1 className="cp-mast-title titlebar-title">{catalog.label}</h1>
         <span className="cs-mast-flip" data-testid="spread-screen-flip">
           <button
             type="button"
@@ -1248,9 +1248,9 @@ export default function CopySpreadView({
         </button>
       </header>
 
-      <header className="cp-mhead">
+      <header className="cp-mhead titlebar is-lead">
         <button type="button" className="cp-mast-back" aria-label={t('copy.back')} onClick={onBack}>←</button>
-        <p className="cp-mast-title">{catalog.label}</p>
+        <p className="cp-mast-title titlebar-title">{catalog.label}</p>
         <span className="cs-mast-flip">
           <button
             type="button"

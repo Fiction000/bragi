@@ -108,7 +108,7 @@ test('tokens.css carries the Brand Book 5 palette exactly', () => {
   assert.match(css, /--radius-sm\s*:\s*var\(--radius-mark\)/);
   assert.match(css, /--radius-md\s*:\s*var\(--radius-control\)/);
   assert.match(css, /--control-h\s*:\s*32px/);
-  assert.match(css, /--button-h\s*:\s*36px/);
+  assert.match(css, /--button-h\s*:\s*32px/);
   assert.match(css, /--diff-gap\s*:\s*4px/);
   assert.match(css, /--shadow-md\s*:\s*0 12px 32px rgba\(28, 25, 22, 0\.14\)/);
   assert.match(css, /--shadow-sm\s*:\s*none/);
@@ -149,12 +149,12 @@ test('every var() in the stylesheets and components refers to a defined token', 
 
 test('the shell uses a paper bar with --hair divider, an obsidian primary CTA on paper, and macOS-only drag regions', () => {
   const css = stripComments(readCss('shell.css'));
-  assert.match(css, /\.mhead,\s*\.top\s*\{[^}]*height:\s*44px[^}]*border-bottom:\s*1px solid var\(--hair\)[^}]*background:\s*var\(--paper\)[^}]*color:\s*var\(--ink\)/);
+  assert.match(css, /\n\.titlebar\s*\{[^}]*height:\s*var\(--titlebar-h\)[^}]*border-bottom:\s*1px solid var\(--hair\)[^}]*background:\s*var\(--paper\)[^}]*color:\s*var\(--ink\)/);
   assert.match(css, /\.top \.finish-primary\s*\{[^}]*background:\s*var\(--accent\)[^}]*color:\s*var\(--ink-inverse\)/);
-  assert.match(css, /html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*padding-left:\s*max\(20px,\s*84px\)/);
+  assert.match(css, /html\[data-desktop-platform="darwin"\] \.titlebar\.is-lead\s*\{[^}]*padding-left:\s*var\(--titlebar-lights\)/);
   // Only the macOS hidden title bar needs a drag region; Windows and Linux keep their own frame.
-  assert.match(css, /html\[data-desktop-platform="darwin"\] \.side-brand,\s*html\[data-desktop-platform="darwin"\] \.mhead,\s*html\[data-desktop-platform="darwin"\] \.top\s*\{[^}]*-webkit-app-region:\s*drag/);
-  assert.doesNotMatch(css, /html\[data-desktop-platform\]\s+\.(?:side-brand|mhead|top)\s*\{[^}]*-webkit-app-region:\s*drag/);
+  const drag = [...css.matchAll(/([^{}]+)\{[^{}]*-webkit-app-region:\s*drag/g)].map(m => m[1].trim());
+  assert.deepEqual(drag, ['html[data-desktop-platform="darwin"] .titlebar']);
   // Floating layers mounted inside the drag region must opt out, or scrolling them would drag the window.
   const noDrag = [...css.matchAll(/([^{}]+)\{[^{}]*-webkit-app-region:\s*no-drag/g)].map(m => m[1]).join(',');
   for (const overlay of ['.mobile-editor-menu', '.judgments-pop', '.diff-legend-popover', '.save-notice', '[role="menu"]', '[role="dialog"]']) {
@@ -162,6 +162,19 @@ test('the shell uses a paper bar with --hair divider, an obsidian primary CTA on
   }
   assert.match(css, /\.top \.inspector-toggle:focus-visible\s*\{[^}]*outline-offset:\s*var\(--focus-offset\)/);
   assert.match(css, /-webkit-app-region:\s*no-drag/);
+});
+
+test('the titlebar and the app chrome take their type from one quiet scale', () => {
+  const css = stripComments(readCss(TOKENS_FILE));
+  for (const [name, font] of Object.entries({
+    '--ui-title': '500 13px/1.3', '--ui-title-count': '400 12px/1.3', '--ui-action': '500 12px/1', '--ui-section': '500 11px/1.2',
+    '--ui-nav': '450 12.5px/1.3', '--ui-nav-count': '400 11px/1', '--ui-group': '500 12px/1', '--ui-group-count': '400 11.5px/1',
+    '--ui-row': '450 13px/1.35', '--ui-meta': '400 11.5px/1.35',
+  })) assert.ok(css.includes(`${name}: ${font} var(--font-sans);`), `${name} should be ${font}`);
+  assert.match(css, /--titlebar-h\s*:\s*38px/);
+  // Kanji at 600 or more clogs at these sizes.
+  assert.deepEqual([...css.matchAll(/--ui-[a-z-]+\s*:\s*([6-9]00)\b/g)].map(m => m[0]), []);
+  assert.deepEqual(listCssFiles().filter(file => /border-left\s*:\s*(?:[2-9]|\d{2,})px\s+solid/.test(stripComments(readCss(file)))), [], 'no decorative left accent bar');
 });
 
 const DARK = {
@@ -260,6 +273,8 @@ test('prefers-reduced-motion: reduce fallback and html/body overflow-x: clip exi
 const ALLOWED_OUTLINE_NONE = new Map([
   ['style.css::.ProseMirror:focus', () => true],
   ['style.css::.note textarea:focus', body => /\bborder-bottom-color\s*:/i.test(body)],
+  // The page's own pane (tabIndex -1): script moves focus there, Tab never does, and a ring would frame the whole window.
+  ['dashboard.css::.dash:focus', () => true],
 ]);
 
 function splitSelectors(sel) {
@@ -320,7 +335,7 @@ function findBareOutlineViolations(file, rawCss) {
 }
 
 test('no bare outline: none outside the explicit writing-canvas and bordered-note allowlist', () => {
-  // Only the full-page writing canvas (.ProseMirror:focus, caret indicates focus) and
+  // Only the full-page writing canvas (.ProseMirror:focus, caret indicates focus), the script-focused page pane (.dash) and
   // margin note textarea (.note textarea:focus, bordered focus indicator) may suppress outline.
   const violations = [];
   for (const file of listCssFiles()) {

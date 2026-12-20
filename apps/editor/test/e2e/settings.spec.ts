@@ -317,7 +317,7 @@ test.describe('layout', () => {
       await expectNoOverflow(page, width);
       const h1 = await page.locator('main.settings h1').boundingBox();
       const main = await page.locator('main.settings').boundingBox();
-      if (width === 1440) expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).fontSize)).toBe('30px');
+      if (width === 1440) expect(await page.locator('main.settings h1').evaluate(e => getComputedStyle(e).fontSize)).toBe('13px');
       const rows = page.locator('#settings-panel-general .settings-row');
       expect(await rows.count()).toBe(5); // workspace, language, theme, hygiene, activity log
       if (width === 1440) {
@@ -325,7 +325,7 @@ test.describe('layout', () => {
         const wrap = await page.locator('.settings-wrap').boundingBox();
         expect(Math.round(wrap!.width)).toBeLessThanOrEqual(928);
         expect(Math.round(wrap!.width)).toBeGreaterThanOrEqual(680);
-        expect(h1!.x).toBeGreaterThan(220 + 24);
+        expect(h1!.x).toBe(216 + 20); // the titlebar names the view at the list's own left edge
         const bodyCount = await page.locator('#settings-panel-general .settings-body').count();
         expect(bodyCount).toBeGreaterThanOrEqual(4);
       } else {

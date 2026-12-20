@@ -12,6 +12,7 @@ import { copyTextToClipboard } from './clipboard';
 import { getTheme, setTheme, THEME_MODES, type ThemeMode } from './theme';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { BragiIcon } from './icons';
+import { viewIconFor } from './icon-resolve';
 import { clientName, McpSnippets, reason as mcpReason, useMcpClients } from './connect';
 import type { Scope } from './setup';
 import { useSlidingIndicator } from './view-transition';
@@ -407,8 +408,8 @@ export default function Settings({ desktop, activity, onRescope, onRelocate, onL
   const tabBarRef = useSlidingIndicator<HTMLDivElement>(`${activeTab}:${tabs.length}:${getLang()}`);
 
   return <main className="dash settings" data-testid="settings">
+    <header className="settings-head titlebar"><h1 className="titlebar-title"><BragiIcon name={viewIconFor('settings')} size={14} className="titlebar-icon" />{t('settings.title')}</h1></header>
     <div className="settings-wrap">
-      <h1>{t('settings.title')}</h1>
       {showTabs && <div className="settings-tabs" role="tablist" aria-label={t('settings.tabs.aria')} onKeyDown={tabKeys.onKeyDown} ref={tabBarRef}>
         {tabs.map(item => <button key={item.id} type="button" role="tab" id={`settings-tab-${item.id}`} aria-selected={activeTab === item.id} aria-controls={`settings-panel-${item.id}`} tabIndex={tabKeys.tabIndex(item.id)} data-settings-tab={item.id} data-indicator-on={activeTab === item.id || undefined} onClick={() => setTab(item.id)}>{item.label}</button>)}
         <span className="slide-indicator is-underline settings-tabline" aria-hidden="true" />

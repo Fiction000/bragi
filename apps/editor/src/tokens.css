@@ -63,17 +63,38 @@
   --shadow-sm: none;
   --shadow-md: 0 12px 32px rgba(28, 25, 22, 0.14);
 
-  /* Typography (UI chrome uses system sans-serif at 13px; body prose stays at 17px serif) */
+  /* Typography (UI chrome is system sans-serif, 11-13px; body prose stays at 17px serif; --text-read is manuscript text quoted
+     inside the chrome, in serif) */
   --font-display: 'Bodoni Moda', 'Shippori Mincho', serif;
   --font-serif: 'Shippori Mincho', 'Hiragino Mincho ProN', serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", sans-serif;
   --font-mono: 'M PLUS 1 Code', ui-monospace, Menlo, monospace;
   --text-xs: 12px;
-  --text-sm: 14px;
+  --text-sm: 13px;
+  --text-read: 14px;
   --text-base: 17px;
   --text-lg: 22px;
   --text-xl: 30px;
   --text-2xl: var(--text-xl);
+
+  /* UI chrome roles. Kana and kanji fill their em box, so Japanese reads 1-1.5px larger and a step heavier than Latin set at the
+     same size: these sit that much below the usual Latin values, and none is heavier than 500. */
+  --ui-title: 500 13px/1.3 var(--font-sans);
+  --ui-title-count: 400 12px/1.3 var(--font-sans);
+  --ui-action: 500 12px/1 var(--font-sans);
+  --ui-section: 500 11px/1.2 var(--font-sans);
+  --ui-nav: 450 12.5px/1.3 var(--font-sans);
+  --ui-nav-count: 400 11px/1 var(--font-sans);
+  --ui-group: 500 12px/1 var(--font-sans);
+  --ui-group-count: 400 11.5px/1 var(--font-sans);
+  --ui-row: 450 13px/1.35 var(--font-sans);
+  --ui-meta: 400 11.5px/1.35 var(--font-sans);
+  --ui-dialog-title: 500 15px/1.5 var(--font-sans);
+  --ui-action-h: 26px;
+
+  /* The bar along the top of the window. The macOS traffic lights sit in its first 84px (apps/desktop/window-chrome.cjs). */
+  --titlebar-h: 38px;
+  --titlebar-lights: 84px;
 
   /* Spacing (6-step scale) */
   --space-1: 4px;
@@ -106,7 +127,7 @@
 
   /* Control heights (Direction A) */
   --control-h: 32px;
-  --button-h: 36px;
+  --button-h: 32px;
 
   /* Radii (Direction A) */
   --radius-mark: 2px;
@@ -138,6 +159,15 @@
   :root {
     --control-h: 44px;
     --button-h: 44px;
+    --text-sm: 14px;
+    --ui-title: 500 14px/1.3 var(--font-sans);
+  }
+}
+
+/* Narrow windows carry the menu button in the bar, so it is as tall as a thumb. The Mac app is always driven by a pointer. */
+@media (max-width: 1023px) {
+  :root:not([data-desktop-platform="darwin"]) {
+    --titlebar-h: 44px;
   }
 }
 
@@ -246,9 +276,11 @@ body {
   overflow-x: clip;
 }
 
-/* Numerals in the UI line up in columns. */
+/* Numerals in the UI line up in columns. macOS thickens every stroke by default, which fills in small kanji: the chrome
+   opts out, and the manuscript (style.css .ProseMirror) keeps it. */
 body {
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
 
 :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus:not(:focus-visible) {

@@ -136,7 +136,7 @@
 
 .writer-link-popover input {
   width: min(320px, 55vw);
-  height: 38px;
+  height: var(--button-h);
   border: 1px solid var(--border);
   background: var(--paper-elevated);
   padding: var(--space-2);
@@ -165,7 +165,7 @@
 }
 
 .writer-link-popover button {
-  min-height: 38px;
+  min-height: var(--button-h);
   border: 0;
   background: transparent;
   padding: var(--space-2) var(--space-3);
@@ -242,7 +242,7 @@
 .code-language-picker input,
 .code-language-picker button {
   max-width: 130px;
-  min-height: 36px;
+  min-height: var(--button-h);
   border: 1px solid var(--border);
   background: var(--paper);
   color: var(--ink);

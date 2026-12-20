@@ -1,4 +1,4 @@
-/* Shared frame and parts. Direction B: a 60px obsidian masthead over a paper sheet (Brand Book 5 and 6). */
+/* Shared frame and parts. */
 
 /* Buttons: primary (one per screen, accent fill), secondary (ink outline), inline (text only). */
 .btn-primary,
@@ -7,8 +7,8 @@
   color: var(--ink-inverse);
   border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
-  padding: 0 var(--space-4);
-  min-height: 36px;
+  padding: 0 14px;
+  min-height: var(--button-h);
   font: 500 var(--text-sm) var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
@@ -25,8 +25,8 @@
   color: var(--ink);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  padding: 0 var(--space-4);
-  min-height: 36px;
+  padding: 0 14px;
+  min-height: var(--button-h);
   font: 500 var(--text-sm) var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
@@ -50,45 +50,76 @@
   outline-offset: var(--focus-offset);
 }
 
-/* Unified workbench shell: slim 44px paper bar for mobile & editor, 216px sunken sidebar on desktop. */
-.mhead,
-.top {
+/* The titlebar: the one bar along the top of the window, whatever the view. The sidebar's and the main pane's are the same box,
+   so their bottom hairlines are one line. .is-lead marks a bar that starts at the window's left edge. */
+.titlebar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
-  height: 44px;
+  flex: none;
+  gap: 12px;
+  box-sizing: border-box;
+  height: var(--titlebar-h);
+  margin: 0;
   padding: 0 20px;
+  border: 0;
   border-bottom: 1px solid var(--hair);
   background: var(--paper);
   color: var(--ink);
 }
 
-/* The macOS desktop app hides its title bar: the sidebar brand, mobile header, and editor bar drag the window.
-   Interactive controls and floating layers inside opt out. */
-html[data-desktop-platform="darwin"] .top {
-  padding-left: max(20px, 84px);
+.titlebar-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-strong);
+  font: var(--ui-title);
+  white-space: nowrap;
 }
 
-html[data-desktop-platform="darwin"] .mhead {
-  padding-left: 84px;
+.titlebar-icon {
+  color: var(--ink-muted);
 }
 
-html[data-desktop-platform="darwin"] .side-brand {
-  height: auto;
-  min-height: 62px;
-  padding-top: 26px;
-  padding-bottom: 6px;
+.titlebar-count {
+  color: var(--ink-muted);
+  font: var(--ui-title-count);
+  font-variant-numeric: tabular-nums;
 }
 
-html[data-desktop-platform="darwin"] .side-brand,
-html[data-desktop-platform="darwin"] .mhead,
-html[data-desktop-platform="darwin"] .top {
+/* The macOS app has no title bar of its own: this one moves the window and leaves room for the traffic lights. Everything that
+   can be pressed, and every layer that opens from the bar, opts out. */
+html[data-desktop-platform="darwin"] .titlebar {
   -webkit-app-region: drag;
 }
 
-html[data-desktop-platform] :is(.side-brand, .mhead) :is(a, button, input, select, textarea, [role="button"]),
-html[data-desktop-platform] .top :is(a, button, input, select, textarea, [role="button"]),
-html[data-desktop-platform] .top :is(.mobile-editor-menu, .judgments-pop, .diff-legend-popover, .save-notice, [role="menu"], [role="dialog"]) {
+html[data-desktop-platform="darwin"] .titlebar.is-lead {
+  padding-left: var(--titlebar-lights);
+}
+
+html[data-desktop-platform] .titlebar :is(a, button, input, select, textarea, label, summary, [role="button"], [role="tab"], [role="menu"], [role="dialog"], .mobile-editor-menu, .judgments-pop, .diff-legend-popover, .save-notice) {
   -webkit-app-region: no-drag;
+}
+
+/* The page scrolls as a whole, so its scrollbar would cut the titlebar short: in the app it starts under the bar, and the bar's
+   ground and hairline run on to the window's edge. */
+html[data-desktop-platform="darwin"]:has(.titlebar)::-webkit-scrollbar {
+  width: 11px;
+  background: linear-gradient(var(--paper) calc(var(--titlebar-h) - 1px), var(--hair) 0 var(--titlebar-h), var(--paper) 0);
+}
+
+html[data-desktop-platform="darwin"]:has(.titlebar)::-webkit-scrollbar-track {
+  margin-top: var(--titlebar-h);
+}
+
+html[data-desktop-platform="darwin"]:has(.titlebar)::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background: var(--rule) content-box;
 }
 
 .masthead-brand {
@@ -133,7 +164,7 @@ a.masthead-brand:focus-visible {
 /* Quiet 14px icon-only reload button beside the wordmark; timestamp lives in its tooltip and aria-label. */
 .shell-synced {
   color: var(--ink-muted);
-  font: 11.5px/1 var(--font-sans);
+  font: var(--ui-meta);
   white-space: nowrap;
 }
 
@@ -203,7 +234,7 @@ a.masthead-brand:focus-visible {
   overflow-y: auto;
   background: var(--sunken);
   border-right: 0;
-  font: 13px/1.35 var(--font-sans);
+  font: var(--ui-nav);
   color: var(--ink);
 }
 
@@ -219,13 +250,10 @@ a.masthead-brand:focus-visible {
 }
 
 .side-brand {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  height: 42px;
-  min-height: 42px;
-  padding: 0 4px 0 8px;
+  margin: 0 -8px;
+  padding: 0 8px 0 16px;
+  background: var(--sunken);
 }
 
 .side-brand .brand-wordmark {
@@ -238,13 +266,13 @@ a.masthead-brand:focus-visible {
   gap: 8px;
   width: 100%;
   height: 28px;
-  margin: 4px 0 8px;
+  margin: 6px 0 8px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--ink-muted);
-  font: 13px/1 var(--font-sans);
+  font: var(--ui-nav);
   text-align: left;
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
@@ -313,14 +341,14 @@ a.masthead-brand:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 32px;
+  min-height: 28px;
   margin-top: var(--space-1);
   padding: 0 var(--space-3);
   border: 1px solid var(--accent);
   border-radius: var(--radius-md);
   background: var(--accent);
   color: var(--ink-inverse);
-  font: 500 13px/1.3 var(--font-sans);
+  font: var(--ui-action);
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
 }
@@ -376,7 +404,7 @@ a.masthead-brand:focus-visible {
 .side-group-head {
   padding: 2px 8px 3px;
   color: var(--ink-muted);
-  font: 500 11.5px/1.2 var(--font-sans);
+  font: var(--ui-section);
   letter-spacing: 0.02em;
 }
 
@@ -392,7 +420,7 @@ a.masthead-brand:focus-visible {
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--ink-muted);
-  font: 500 11.5px/1.2 var(--font-sans);
+  font: var(--ui-section);
   letter-spacing: 0.02em;
   text-align: left;
   cursor: pointer;
@@ -437,10 +465,9 @@ a.masthead-brand:focus-visible {
   border: 0;
   border-radius: var(--radius-md);
   color: var(--ink);
-  font-size: 13px;
-  line-height: 1.3;
   text-decoration: none;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  font: var(--ui-nav);
 }
 
 .side-item:hover {
@@ -474,7 +501,7 @@ a.masthead-brand:focus-visible {
 .side-count {
   flex: none;
   color: var(--ink-muted);
-  font: 11.5px/1 var(--font-sans);
+  font: var(--ui-nav-count);
   font-variant-numeric: tabular-nums;
 }
 
@@ -485,7 +512,7 @@ a.masthead-brand:focus-visible {
 .side-badge {
   flex: none;
   color: var(--accent-text);
-  font: 500 11.5px/1 var(--font-sans);
+  font: 500 11px/1 var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -518,7 +545,7 @@ a.masthead-brand:focus-visible {
   width: 100%;
   border: 0;
   background: none;
-  font: inherit;
+  font: var(--ui-nav);
   text-align: left;
   cursor: pointer;
 }
@@ -559,7 +586,7 @@ a.masthead-brand:focus-visible {
   background: var(--paper);
 }
 
-/* Under 1024px: a 52px paper header with menu trigger, view name and count, and waiting candidates link;
+/* Under 1024px: the titlebar holds the menu trigger, view name and count, and waiting candidates link;
    the sidebar opens from the menu as a slide-over drawer. */
 .mhead {
   display: none;
@@ -577,15 +604,11 @@ a.masthead-brand:focus-visible {
 
   .shell-frame {
     display: block;
-    min-height: calc(100dvh - 44px);
+    min-height: calc(100dvh - var(--titlebar-h));
   }
 
   .mhead {
-    position: sticky;
-    top: 0;
-    z-index: 8;
     display: flex;
-    height: 44px;
     padding: 0 var(--space-4) 0 var(--space-2);
     gap: var(--space-2);
   }
@@ -608,11 +631,11 @@ a.masthead-brand:focus-visible {
     display: flex;
     align-items: baseline;
     gap: 6px;
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
     margin: 0;
     color: var(--ink-strong);
-    font: 600 14px/1.3 var(--font-sans);
+    font: var(--ui-title);
   }
 
   .mhead-label {
@@ -625,8 +648,7 @@ a.masthead-brand:focus-visible {
   .mhead-count {
     flex: none;
     color: var(--ink-muted);
-    font-size: 12.5px;
-    font-weight: 400;
+    font: var(--ui-title-count);
   }
 
   .mhead-pending {
@@ -635,8 +657,9 @@ a.masthead-brand:focus-visible {
     gap: 6px;
     flex: none;
     min-height: 44px;
+    margin-left: var(--space-2);
     color: var(--accent-text);
-    font: 500 var(--text-xs)/1 var(--font-sans);
+    font: var(--ui-action);
     text-decoration: none;
     white-space: nowrap;
   }
@@ -674,11 +697,9 @@ a.masthead-brand:focus-visible {
   }
 
   .drawer-head {
-    display: flex;
-    align-items: center;
     justify-content: space-between;
-    height: 52px;
-    padding: 0 var(--space-2) 0 var(--space-4);
+    padding: 0 0 0 var(--space-4);
+    background: var(--sunken);
     color: var(--ink-strong);
   }
 
@@ -753,9 +774,22 @@ a.masthead-brand:focus-visible {
     min-height: 44px;
   }
 
+  /* A pointer, not a thumb, drives the Mac app: its controls fit the bar. */
+  html[data-desktop-platform="darwin"] :is(.mhead-menu, .drawer-close) {
+    width: 28px;
+    height: 28px;
+  }
+
   html[data-desktop-platform="darwin"] .drawer-head {
-    padding-top: 28px;
-    height: 80px;
+    padding-right: 8px;
+  }
+
+  html[data-desktop-platform="darwin"] .side.is-drawer :is(.side-item, .side-new, .side-search, .side-group-toggle, .ws-toggle) {
+    min-height: 28px;
+  }
+
+  html[data-desktop-platform="darwin"] :is(.mhead-pending, .drawer-head .masthead-brand) {
+    min-height: 28px;
   }
 }
 
@@ -767,15 +801,15 @@ a.masthead-brand:focus-visible {
   from { opacity: 0; }
 }
 
-/* Editor top bar: 52px paper bar with a single --hair bottom rule and 4 quiet control groups. */
+/* Editor titlebar: the way back, the title, and 4 quiet control groups. */
 .top .masthead-back {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   flex: none;
-  min-height: 36px;
+  min-height: var(--ui-action-h);
   color: var(--ink-muted);
-  font: 13px/1 var(--font-sans);
+  font: var(--ui-nav);
   text-decoration: none;
   white-space: nowrap;
   transition: color var(--dur-fast) var(--ease-out);
@@ -797,12 +831,8 @@ a.masthead-brand:focus-visible {
 }
 
 .top {
-  justify-content: space-between;
-  gap: var(--space-3);
-  border-top: 0;
-  position: sticky;
-  top: 0;
   z-index: 8;
+  justify-content: space-between;
 }
 
 .top .masthead-left,
@@ -843,10 +873,10 @@ a.masthead-brand:focus-visible {
   gap: var(--space-1);
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 24em;
+  max-width: 48em;
   padding: var(--space-2) 0;
-  color: var(--ink-muted);
-  font: 400 13px/1 var(--font-sans);
+  color: var(--ink-strong);
+  font: var(--ui-title);
   white-space: nowrap;
   text-align: left;
   transition: color var(--dur-fast) var(--ease-out);
@@ -888,7 +918,7 @@ a.masthead-brand:focus-visible {
   margin: 0 4px 0 0;
   min-height: 16px;
   color: var(--ink-muted);
-  font: 400 12.5px/1 var(--font-sans);
+  font: var(--ui-meta);
   white-space: nowrap;
 }
 
@@ -899,16 +929,16 @@ a.masthead-brand:focus-visible {
   gap: 6px;
   flex: none;
   box-sizing: border-box;
-  height: 30px;
-  min-height: 30px;
+  height: var(--ui-action-h);
+  min-height: var(--ui-action-h);
   margin: 0;
-  padding: 0 11px;
-  border: 0;
+  padding: 0 8px;
+  border: 1px solid var(--hair);
   border-radius: var(--radius-md);
-  background: var(--sunken);
+  background: transparent;
   box-shadow: none;
   color: var(--ink);
-  font: 500 12.5px/1 var(--font-sans);
+  font: var(--ui-action);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
@@ -916,21 +946,21 @@ a.masthead-brand:focus-visible {
 }
 
 .top .mobile-menu-trigger {
-  width: 30px;
+  width: var(--ui-action-h);
   padding: 0;
-  background: transparent;
+  border-color: transparent;
   color: var(--ink-muted);
-  font: 500 var(--text-base)/1 var(--font-sans);
+  font: 500 14px/1 var(--font-sans);
   letter-spacing: 0.08em;
 }
 
 .top :is(.inspector-toggle, .judgments-chip, .source-toggle, .mobile-menu-trigger):hover:not(:disabled, [aria-pressed="true"], [aria-expanded="true"]) {
-  background: var(--hold);
+  background: var(--side-hover);
   color: var(--ink-strong);
 }
 
 .top :is(.inspector-toggle, .judgments-chip, .source-toggle, .mobile-menu-trigger):is([aria-pressed="true"], [aria-expanded="true"]) {
-  background: var(--selection);
+  background: var(--side-active);
   color: var(--ink-strong);
 }
 
@@ -959,17 +989,16 @@ a.masthead-brand:focus-visible {
   gap: 6px;
   flex: none;
   box-sizing: border-box;
-  height: 30px;
-  min-height: 30px;
+  height: var(--ui-action-h);
+  min-height: var(--ui-action-h);
   margin-left: 2px;
-  padding: 0 13px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-md);
   background: var(--accent);
   box-shadow: none;
   color: var(--ink-inverse);
-  font: 500 13px/1 var(--font-sans);
-  letter-spacing: 0.02em;
+  font: var(--ui-action);
   transition: background-color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
 }
 
@@ -1073,7 +1102,7 @@ a.masthead-brand:focus-visible {
   gap: var(--space-2);
   flex: none;
   color: var(--ink-strong);
-  font: 500 var(--text-sm)/1.5 var(--font-sans);
+  font: var(--ui-action);
   white-space: nowrap;
 }
 
@@ -1118,7 +1147,7 @@ a.masthead-brand:focus-visible {
   display: grid;
   place-items: center;
   width: 36px;
-  height: 36px;
+  height: var(--button-h);
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent-text);
@@ -1477,8 +1506,9 @@ a.masthead-brand:focus-visible {
 @media (max-width: 900px) {
   /* A phone or a narrow tablet: the 56px bar holds four controls at most (back, the title, ⋯, 直し終えた), each 44px for the thumb. The save state,
      the change count and the judgments chip wrap to a slim status row under a hairline, so nothing in the bar ever overlaps.
-     The two groups dissolve (display: contents) so every control is ordered in this one wrapping row. */
-  .top {
+     The two groups dissolve (display: contents) so every control is ordered in this one wrapping row.
+     The Mac app keeps its one-row titlebar at every width it can have. */
+  :where(html:not([data-desktop-platform="darwin"])) .top {
     flex-wrap: wrap;
     align-content: flex-start;
     height: auto;
@@ -1488,35 +1518,35 @@ a.masthead-brand:focus-visible {
     row-gap: 0;
   }
 
-  .top .masthead-left,
-  .top .masthead-right {
+  :where(html:not([data-desktop-platform="darwin"])) .top .masthead-left,
+  :where(html:not([data-desktop-platform="darwin"])) .top .masthead-right {
     display: contents;
   }
 
-  .top .masthead-divider,
-  .top .brand-wordmark svg,
-  .top .doc-medium,
-  .top .source-toggle {
+  :where(html:not([data-desktop-platform="darwin"])) .top .masthead-divider,
+  :where(html:not([data-desktop-platform="darwin"])) .top .brand-wordmark svg,
+  :where(html:not([data-desktop-platform="darwin"])) .top .doc-medium,
+  :where(html:not([data-desktop-platform="darwin"])) .top .source-toggle {
     display: none;
   }
 
-  .top :is(.masthead-brand, .masthead-back) {
+  :where(html:not([data-desktop-platform="darwin"])) .top :is(.masthead-brand, .masthead-back) {
     order: 1;
     justify-content: center;
     min-width: 44px;
     min-height: 44px;
   }
 
-  .top .masthead-back {
+  :where(html:not([data-desktop-platform="darwin"])) .top .masthead-back {
     font-size: var(--text-base);
   }
 
-  .top .masthead-brand-emblem {
+  :where(html:not([data-desktop-platform="darwin"])) .top .masthead-brand-emblem {
     display: block;
   }
 
   /* Two short lines read better than a handful of letters and an ellipsis. The title sets the bar's 56px. */
-  .top .doc-title {
+  :where(html:not([data-desktop-platform="darwin"])) .top .doc-title {
     order: 2;
     flex: 1 1 0;
     min-width: 80px;
@@ -1529,7 +1559,7 @@ a.masthead-brand:focus-visible {
   }
 
   /* Balanced, so a title one letter too long for the first line never leaves that letter alone on the second. */
-  .top .doc-title-text {
+  :where(html:not([data-desktop-platform="darwin"])) .top .doc-title-text {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -1537,23 +1567,25 @@ a.masthead-brand:focus-visible {
     text-wrap: balance;
   }
 
-  .top .mobile-menu-trigger {
+  :where(html:not([data-desktop-platform="darwin"])) .top .mobile-menu-trigger {
     order: 3;
     width: 44px;
     height: 44px;
     min-height: 44px;
   }
 
-  .top .inspector-toggle {
+  :where(html:not([data-desktop-platform="darwin"])) .top .inspector-toggle {
+    order: 8;
     height: 44px;
     min-height: 44px;
+    border-color: transparent;
   }
 
-  .top :is(.finish-primary, .finished-mark) {
+  :where(html:not([data-desktop-platform="darwin"])) .top :is(.finish-primary, .finished-mark) {
     order: 4;
   }
 
-  .top .finish-primary {
+  :where(html:not([data-desktop-platform="darwin"])) .top .finish-primary {
     gap: 5px;
     height: 44px;
     min-height: 44px;
@@ -1562,7 +1594,7 @@ a.masthead-brand:focus-visible {
   }
 
   /* The hairline that starts the status row: as wide as the bar, on a line of its own. */
-  .top::after {
+  :where(html:not([data-desktop-platform="darwin"])) .top::after {
     content: '';
     order: 5;
     flex: 0 0 calc(100% + 2 * var(--space-3));
@@ -1571,8 +1603,8 @@ a.masthead-brand:focus-visible {
     background: var(--hair);
   }
 
-  /* The status row: quiet text on the left, the two soft chips on the right. */
-  .top .save-state {
+  /* The status row: quiet text on the left, the review chips on the right. */
+  :where(html:not([data-desktop-platform="darwin"])) .top .save-state {
     order: 6;
     min-height: 36px;
     margin: 0 auto 0 0;
@@ -1580,53 +1612,53 @@ a.masthead-brand:focus-visible {
     border-right: 0;
   }
 
-  .top .diff-legend {
+  :where(html:not([data-desktop-platform="darwin"])) .top .diff-legend {
     order: 7;
   }
 
-  .top .judgments-chip-box {
+  :where(html:not([data-desktop-platform="darwin"])) .top .judgments-chip-box {
     order: 8;
   }
 
-  .top :is(.diff-legend-trigger, .judgments-chip) {
+  :where(html:not([data-desktop-platform="darwin"])) .top :is(.diff-legend-trigger, .judgments-chip) {
     position: relative;
     height: 28px;
     min-height: 28px;
   }
 
   /* The chips stay slim to the eye; their pressable box reaches 44px (the chip's ::after carries its count on a phone). */
-  .top .diff-legend-trigger::after,
-  .top .judgments-chip::before {
+  :where(html:not([data-desktop-platform="darwin"])) .top .diff-legend-trigger::after,
+  :where(html:not([data-desktop-platform="darwin"])) .top .judgments-chip::before {
     content: '';
     position: absolute;
     inset: -8px 0;
   }
 
-  .top .judgments-chip {
+  :where(html:not([data-desktop-platform="darwin"])) .top .judgments-chip {
     min-height: 28px;
   }
 
-  .top .diff-legend-trigger {
+  :where(html:not([data-desktop-platform="darwin"])) .top .diff-legend-trigger {
     gap: var(--space-1);
     padding: 0 var(--space-2);
   }
 
-  .top.is-finished {
+  :where(html:not([data-desktop-platform="darwin"])) .top.is-finished {
     flex-wrap: nowrap;
     height: 52px;
     min-height: 52px;
     padding: 0 var(--space-3);
   }
 
-  .top.is-finished::after {
+  :where(html:not([data-desktop-platform="darwin"])) .top.is-finished::after {
     display: none;
   }
 
-  .top.is-finished .doc-title {
+  :where(html:not([data-desktop-platform="darwin"])) .top.is-finished .doc-title {
     white-space: nowrap;
   }
 
-  .top.is-finished .doc-title-text {
+  :where(html:not([data-desktop-platform="darwin"])) .top.is-finished .doc-title-text {
     display: block;
     -webkit-line-clamp: unset;
     white-space: nowrap;
@@ -1634,7 +1666,7 @@ a.masthead-brand:focus-visible {
     text-overflow: ellipsis;
   }
 
-  .top .mobile-editor-menu {
+  :where(html:not([data-desktop-platform="darwin"])) .top .mobile-editor-menu {
     right: var(--space-2);
   }
 }
@@ -1891,7 +1923,7 @@ a.masthead-brand:focus-visible {
 }
 
 .error.save-notice button {
-  height: 36px;
+  height: var(--button-h);
   padding: 0 var(--space-4);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -2145,7 +2177,7 @@ a.masthead-brand:focus-visible {
   padding: 10px 12px;
   background: var(--sunken);
   border-radius: var(--radius-control);
-  font: var(--text-sm)/1.8 var(--font-serif);
+  font: var(--text-read)/1.8 var(--font-serif);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -2506,7 +2538,7 @@ a.masthead-brand:focus-visible {
   color: var(--ink);
   text-align: left;
   padding: var(--space-3) var(--space-4);
-  font: var(--text-sm)/1.55 var(--font-serif);
+  font: var(--text-read)/1.55 var(--font-serif);
   cursor: pointer;
   overflow-wrap: anywhere;
 }
@@ -2547,7 +2579,7 @@ a.masthead-brand:focus-visible {
 .heading-jump-item[aria-current="location"] {
   position: relative;
   color: var(--ink-strong);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .heading-jump-item[aria-current="location"]::before {
@@ -2605,7 +2637,7 @@ a.masthead-brand:focus-visible {
 
 .heading-jump-find input {
   width: 100%;
-  height: 36px;
+  height: var(--button-h);
   padding: 0 36px 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

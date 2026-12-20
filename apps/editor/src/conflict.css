@@ -154,7 +154,7 @@
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: var(--text-sm)/1.7 var(--font-serif);
+  font: var(--text-read)/1.7 var(--font-serif);
 }
 
 .conflict-row.is-unchanged .conflict-cell p {

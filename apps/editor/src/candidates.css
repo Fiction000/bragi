@@ -16,35 +16,11 @@
   border-right: 1px solid var(--hair);
 }
 
-.dash header.cand-list-head,
-.dash header.cand-empty-head {
-  display: flex;
-  align-items: center;
-  height: 42px;
-  min-height: 42px;
-  margin: 0;
-  padding: 0 20px;
-  border: 0;
-  border-bottom: 1px solid var(--hair);
-  flex: none;
+.cand-list-head {
+  background: var(--surface);
 }
 
-.cand-title {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0;
-  font: 600 13px/1 var(--font-sans);
-  color: var(--ink-strong);
-}
-
-.dash h1.cand-title {
-  margin: 0;
-  font: 600 13px/1 var(--font-sans);
-}
-
-.cand-count {
-  font: 400 12px/1 var(--font-sans);
+.titlebar .cand-count {
   color: var(--accent-text);
 }
 
@@ -101,7 +77,7 @@
   align-items: center;
   gap: 10px;
   margin-top: 4px;
-  font: 11.5px/1.4 var(--font-sans);
+  font: var(--ui-meta);
   color: var(--ink-muted);
 }
 
@@ -114,23 +90,12 @@
   background: var(--paper);
 }
 
-.dash header.cand-detail-head {
-  display: flex;
-  align-items: center;
+.cand-detail-head {
   justify-content: space-between;
-  height: 52px;
-  min-height: 52px;
-  margin: 0;
-  padding: 0 40px;
-  border: 0;
-  border-bottom: 1px solid var(--hair);
-  flex: none;
-  font: 12.5px/1 var(--font-sans);
-  color: var(--ink-muted);
 }
 
 .cand-detail-counter {
-  font-size: 13px;
+  font: var(--ui-title-count);
   color: var(--ink-muted);
 }
 
@@ -144,13 +109,13 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 8px;
+  height: var(--ui-action-h);
+  padding: 0 6px;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--ink-muted);
-  font: 12px/1 var(--font-sans);
+  font: var(--ui-action);
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
@@ -191,7 +156,7 @@
 
 .cand-detail-kind {
   margin: 0 0 14px;
-  font: 500 12px/1.4 var(--font-sans);
+  font: 500 11.5px/1.4 var(--font-sans);
   color: var(--accent-text);
   letter-spacing: 0.06em;
 }
@@ -199,7 +164,7 @@
 .cand-detail-statement {
   max-width: 740px;
   color: var(--ink-strong);
-  font: 500 24px/1.75 var(--font-serif);
+  font: 500 20px/1.75 var(--font-serif);
   letter-spacing: 0.01em;
   overflow-wrap: anywhere;
   text-wrap: pretty;
@@ -236,7 +201,7 @@
 
 .cand-evidence-head {
   margin: 0 0 12px;
-  font: 500 12px/1.4 var(--font-sans);
+  font: 500 11.5px/1.4 var(--font-sans);
   color: var(--ink-muted);
   letter-spacing: 0.03em;
 }
@@ -323,8 +288,8 @@
   bottom: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 76px;
+  gap: 8px;
+  height: 56px;
   padding: 0 64px;
   background: var(--paper);
   box-shadow: inset 0 1px 0 var(--hair);
@@ -336,11 +301,11 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 38px;
-  padding: 0 18px;
+  height: var(--button-h);
+  padding: 0 12px;
   border: 0;
   border-radius: var(--radius-md);
-  font: 500 14px/1 var(--font-sans);
+  font: 500 var(--text-sm)/1 var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), scale var(--dur-instant) var(--ease-out);
@@ -447,7 +412,7 @@
 
 .cand-view button.cand-undo {
   flex: none;
-  min-height: 36px;
+  min-height: var(--button-h);
   padding: 0 var(--space-3);
   border: 1px solid var(--masthead-rule);
   border-radius: var(--radius-sm);
@@ -514,7 +479,7 @@
     border-right: 0;
   }
 
-  .dash header.cand-list-head {
+  .cand-list-head.titlebar {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -526,10 +491,8 @@
     white-space: nowrap;
   }
 
-  .dash header.cand-detail-head {
+  .cand-detail-head {
     padding: 0 16px;
-    height: 44px;
-    min-height: 44px;
   }
 
   .cand-detail-body {
@@ -564,6 +527,16 @@
 
   .cand-nav-btn {
     min-width: 44px;
+  }
+
+  /* A pointer, not a thumb, drives the Mac app. */
+  html[data-desktop-platform="darwin"] .cand-view :is(button.cand-adopt, button.cand-skip, .cand-scope-choice button, button.cand-undo) {
+    min-height: var(--button-h);
+  }
+
+  html[data-desktop-platform="darwin"] .cand-view .cand-nav-btn {
+    min-width: 0;
+    min-height: var(--ui-action-h);
   }
 
   .cand-toast {

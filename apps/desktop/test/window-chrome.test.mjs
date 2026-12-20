@@ -6,8 +6,14 @@ import { createRequire } from 'node:module';
 const { windowChrome, initialWindowBounds } = createRequire(import.meta.url)('../window-chrome.cjs');
 const root = new URL('../', import.meta.url);
 
-test('macOS hides the frame and centres the traffic lights in the 60px masthead', () => {
-  assert.deepEqual(windowChrome('darwin'), { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 22 } });
+test('macOS hides the frame and centres the traffic lights in the 38px titlebar', async () => {
+  assert.deepEqual(windowChrome('darwin'), { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 13, y: 12 } });
+  const tokens = await readFile(new URL('../editor/src/tokens.css', root), 'utf8');
+  const px = name => Number(new RegExp(`\\n  ${name}:\\s*(\\d+)px;`).exec(tokens)[1]);
+  const { x, y } = windowChrome('darwin').trafficLightPosition;
+  // Measured on macOS 27: three 14px lights, 23px apart, starting at the given point.
+  assert.equal(y + 14 / 2, px('--titlebar-h') / 2);
+  assert.ok(px('--titlebar-lights') - (x + 23 * 2 + 14) >= 8, 'the bar starts clear of the lights');
 });
 
 test('other platforms keep their native frame', () => {

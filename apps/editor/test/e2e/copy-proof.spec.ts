@@ -440,9 +440,9 @@ test('Direction A proof sheet: full workflow, progressive disclosure, blocking g
   const page = await context.newPage();
 
   try {
-    // 1. Sidebar entry shows collapsible "画面の文言" with catalog label + count, clicking opens full-width CopyProof
+    // 1. Sidebar entry shows collapsible "UI" with catalog label + count, clicking opens full-width CopyProof
     await page.goto(`${app.origin}/?lang=ja&mode=proof`);
-    await expect(page.getByTestId('side-copy-toggle')).toHaveText('画面の文言');
+    await expect(page.getByTestId('side-copy-toggle')).toHaveText('UI');
     const sideLink = page.locator(`a[data-copy-catalog="${app.catalogId}"]`);
     await expect(sideLink).toContainText('サンプル アプリ');
     await sideLink.click();

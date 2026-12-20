@@ -181,8 +181,7 @@ test.describe('settings', () => {
       await expect(settings).toBeVisible();
       const settingsX = (await rect(settings)).x;
       expect(Math.abs(dashX - ledgerX), `list ${dashX} vs ledger ${ledgerX}`).toBeLessThanOrEqual(2);
-      // Plan A Settings uses a centered 680px column (.settings-wrap).
-      expect(settingsX).toBeGreaterThan(dashX);
+      expect(Math.abs(settingsX - dashX), `settings ${settingsX} vs list ${dashX}`).toBeLessThanOrEqual(2);
       await shot(page, `settings-1440x900-${scheme}.png`);
     });
   }

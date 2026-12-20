@@ -6,6 +6,8 @@ import { t } from './i18n';
 import { roving } from './roving';
 import { getJson, failureOf, Loading, LoadError, type LoadFailure } from './load-state';
 import { afterProposalWrites, trackProposalWrite } from './proposal-writes';
+import { BragiIcon } from './icons';
+import { viewIconFor } from './icon-resolve';
 import './candidates.css';
 
 type Scope = 'draft' | 'medium' | 'global';
@@ -198,16 +200,16 @@ export default function CandidateQueue({ onPending, onWritten, onLedger }: { onP
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  const title = <h1 className="cand-title"><span>{t('side.proposals')}</span>{data && count > 0 && <span className="cand-count figures">{count}</span>}</h1>;
+  const title = <h1 className="cand-title titlebar-title"><BragiIcon name={viewIconFor('proposals')} size={14} className="titlebar-icon" /><span>{t('side.proposals')}</span>{data && count > 0 && <span className="cand-count titlebar-count figures">{count}</span>}</h1>;
   const toast = held && <div className="cand-toast" role="status">
     <span>{t(held.action === 'adopt' ? 'queue.adoptedToast' : 'queue.skippedToast', { rule: first(held.p.body) })}</span>
     <button type="button" ref={undoRef} className="cand-undo" onClick={undo}>{t('action.undo')}</button>
   </div>;
-  if (!data) return <main className="dash cand-view cand-loading" aria-busy={!failure || undefined}><header className="cand-empty-head">{title}</header>{failure ? <LoadError what={t('proposals.what')} failure={failure} retrying={loading} onRetry={() => void load()} /> : <Loading />}</main>;
+  if (!data) return <main className="dash cand-view cand-loading" aria-busy={!failure || undefined}><header className="cand-empty-head titlebar">{title}</header>{failure ? <LoadError what={t('proposals.what')} failure={failure} retrying={loading} onRetry={() => void load()} /> : <Loading />}</main>;
 
   if (pending.length === 0) {
     return <main className="dash cand-view cand-is-empty" data-count={0}>
-      <header className="cand-empty-head">{title}</header>
+      <header className="cand-empty-head titlebar">{title}</header>
       {error && <p role="alert" className="dash-error">{error}</p>}
       {failure && <LoadError what={t('proposals.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} />}
       <div className="cand-empty">
@@ -221,7 +223,7 @@ export default function CandidateQueue({ onPending, onWritten, onLedger }: { onP
   const pairs = active?.evidence ?? [];
   return <main className="dash cand-view cand-split" data-count={count}>
     <section className="cand-list-pane" aria-label={t('side.proposals')}>
-      <header className="cand-list-head">{title}</header>
+      <header className="cand-list-head titlebar">{title}</header>
       {error && <p role="alert" className="dash-error cand-pane-error">{error}</p>}
       {failure && <div className="cand-pane-error"><LoadError what={t('proposals.whatLatest')} failure={failure} retrying={loading} onRetry={() => void load()} /></div>}
       <ul className="cand-list" ref={list} aria-label={t('side.proposals')} aria-keyshortcuts="j k a s">
@@ -250,7 +252,7 @@ export default function CandidateQueue({ onPending, onWritten, onLedger }: { onP
     </section>
 
     {active && <section className="cand-detail-pane" data-testid="cand-detail" data-id={active.meta.id} aria-label={first(active.body)}>
-      <header className="cand-detail-head">
+      <header className="cand-detail-head titlebar">
         <span className="cand-detail-counter figures">{t('queue.counter', { current: activeIndex + 1, total: pending.length })}</span>
         <div className="cand-detail-nav">
           <button type="button" className="cand-nav-btn" disabled={activeIndex <= 0} aria-label={t('queue.prev')} onClick={() => selectIndex(activeIndex - 1, false)}>

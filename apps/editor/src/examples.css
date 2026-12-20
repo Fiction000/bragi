@@ -445,7 +445,7 @@
   margin: 0;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-sm);
-  font: var(--text-sm)/1.8 var(--font-serif);
+  font: var(--text-read)/1.8 var(--font-serif);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -560,12 +560,12 @@
   border-radius: var(--radius-sm);
   background: var(--paper, var(--surface));
   color: var(--ink);
-  font: var(--text-sm)/1.7 var(--font-serif);
+  font: var(--text-read)/1.7 var(--font-serif);
 }
 
 .example-add input[type="text"],
 .example-add select {
-  min-height: 36px;
+  min-height: var(--button-h);
   font-family: var(--font-sans);
   font-size: var(--text-xs);
 }

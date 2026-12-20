@@ -98,7 +98,7 @@
 .commit-note input {
   box-sizing: border-box;
   width: 100%;
-  min-height: 36px;
+  min-height: var(--button-h);
   padding: 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

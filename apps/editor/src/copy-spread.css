@@ -7,29 +7,29 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--bar-text);
-  font: 500 var(--text-sm)/1 var(--font-sans);
+  color: var(--ink);
+  font: var(--ui-action);
   white-space: nowrap;
 }
 
 .cs-mast-flip button {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--bar-quiet);
-  font: 400 var(--text-base)/1 var(--font-sans);
+  color: var(--ink-muted);
+  font: 400 15px/1 var(--font-sans);
   cursor: pointer;
   transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 
 .cs-mast-flip button:hover:not(:disabled) {
-  background: var(--bar-tint);
-  color: var(--on-masthead);
+  background: var(--side-hover);
+  color: var(--ink-strong);
 }
 
 .cs-mast-flip button:disabled {
@@ -38,7 +38,7 @@
 }
 
 .cs-mast-flip button:focus-visible {
-  outline: var(--focus-ring-inverse);
+  outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 
@@ -51,40 +51,40 @@
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-md);
-  background: var(--bar-tint);
+  background: var(--sunken);
 }
 
 .cs-mast-seg button {
-  height: 28px;
-  padding: 0 var(--space-3);
-  border: 0;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--bar-quiet);
-  font: 500 var(--text-xs)/1 var(--font-sans);
-  letter-spacing: 0.02em;
+  color: var(--ink-muted);
+  font: var(--ui-action);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 
 .cs-mast-seg button:hover:not([aria-pressed="true"]) {
-  color: var(--on-masthead);
+  color: var(--ink-strong);
 }
 
 .cs-mast-seg button[aria-pressed="true"] {
-  background: var(--bar-tint-on);
-  color: var(--on-masthead);
+  border-color: var(--border);
+  background: var(--paper);
+  color: var(--ink-strong);
 }
 
 .cs-mast-seg button:focus-visible {
-  outline: var(--focus-ring-inverse);
+  outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
 
 /* ---- Desktop full-width quiet desk ---- */
 .cs-main {
-  min-height: calc(100dvh - 60px);
+  min-height: calc(100dvh - var(--titlebar-h));
   background: var(--paper);
 }
 
@@ -102,7 +102,7 @@
 
 .cs-desk {
   position: relative;
-  height: calc(100dvh - 60px);
+  height: calc(100dvh - var(--titlebar-h));
   background: var(--paper);
   overflow: hidden;
 }
@@ -581,7 +581,7 @@
 
   .cs-mobile {
     display: block;
-    min-height: calc(100dvh - 56px);
+    min-height: calc(100dvh - var(--titlebar-h));
     background: var(--paper);
   }
 
@@ -602,7 +602,6 @@
   }
 
   .cp-mhead .cs-mast-flip {
-    font-size: var(--text-sm);
     gap: 2px;
   }
 

@@ -507,7 +507,7 @@ test('DEF-09: Dashboard untouched files heading aligns with other sections and s
       });
       expect(layout.paddingLeft, `${lang} paddingLeft`).toBe(20);
       expect(layout.fontSize, `${lang} fontSize`).toBe(12);
-      expect(layout.height, `${lang} height`).toBe(30);
+      expect(layout.height, `${lang} height`).toBe(28);
       expect(layout.labelToCountGap, `${lang} gap`).toBeGreaterThanOrEqual(6);
       await maybeShot(page, `def09-dashboard-untouched-1440-${lang}.png`);
     }

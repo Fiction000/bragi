@@ -81,13 +81,14 @@ test('Codex missing, timeout and malformed output are classified without exposin
   const { home, env } = await fixture(t);
   const { codexCliAgent } = await import('../providers/adapters/codex-cli.mjs');
   const command = path.join(home, 'fake');
-  const run = codexCliAgent({ command, env, timeoutMs: 200 });
+  const run = codexCliAgent({ command, env });
   await assert.rejects(run('x'), { kind: 'not_installed', provider: 'codex-cli' });
   assert.match(agentFailureText({ provider: 'codex-cli', errorCode: 'not_installed' }), /Codex/);
   await writeFile(command, '#!/bin/sh\necho canary\n', { mode: 0o755 });
   await assert.rejects(run('x'), { message: 'codex-cli: parse' });
   await writeFile(command, '#!/bin/sh\nexec sleep 20\n');
-  await assert.rejects(run('x'), { kind: 'timeout' });
+  const timed = codexCliAgent({ command, env, timeoutMs: 200 });
+  await assert.rejects(timed('x'), { kind: 'timeout' });
 });
 
 test('config-only MCP registration preserves settings, comments and other servers, and converges', async t => {

@@ -44,7 +44,7 @@ test('Windows permits quoted R&D paths without relaxing argument or expansion ch
 });
 
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
-for (const signal of ['SIGINT', 'SIGTERM', 'exit']) {
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'exit']) {
   test('detached agent and its temp directory end with parent ' + signal, { skip: process.platform === 'win32' }, async t => {
     const home = await temp(t);
     const command = path.join(home, 'codex');
@@ -73,7 +73,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'exit']) {
 }
 
 test('normal CLI completion removes all temporary parent listeners', { skip: process.platform === 'win32' }, async () => {
-  const listeners = () => ['SIGINT', 'SIGTERM', 'exit'].map(name => process.listenerCount(name));
+  const listeners = () => ['SIGINT', 'SIGTERM', 'SIGHUP', 'exit'].map(name => process.listenerCount(name));
   const before = listeners();
   await cli.runCli(process.execPath, ['--version'], { timeoutMs: 10000, env: { PATH: '/bin' } });
   assert.deepEqual(listeners(), before);

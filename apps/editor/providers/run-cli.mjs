@@ -13,6 +13,7 @@ export const unsafeShellCommand = command =>
   /["%|<>^!\r\n]/.test(command) || (command.includes('&') && !path.win32.isAbsolute(command));
 
 const active = new Map();
+const parentSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 function stopGroups() {
   for (const [pid, cleanup] of active) {
     try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
@@ -30,16 +31,14 @@ function parentSignal(signal) {
 function trackGroup(child, cleanup) {
   if (!child.pid) return;
   if (!active.size) {
-    process.prependListener('SIGINT', parentSignal);
-    process.prependListener('SIGTERM', parentSignal);
+    for (const signal of parentSignals) process.prependListener(signal, parentSignal);
     process.on('exit', stopGroups);
   }
   active.set(child.pid, cleanup);
   child.once('close', () => {
     active.delete(child.pid);
     if (!active.size) {
-      process.off('SIGINT', parentSignal);
-      process.off('SIGTERM', parentSignal);
+      for (const signal of parentSignals) process.off(signal, parentSignal);
       process.off('exit', stopGroups);
     }
   });

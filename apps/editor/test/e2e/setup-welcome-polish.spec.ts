@@ -11,6 +11,8 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import ja from '../../src/locales/ja.ts';
+import en from '../../src/locales/en.ts';
 // @ts-expect-error a plain .mjs fixture shared with the unit tests
 import { stopServer } from '../fixtures/stop-server.mjs';
 
@@ -288,8 +290,8 @@ for (const scheme of ['light', 'dark'] as const) {
       const keyWhoLines = await visualLines(page, '.setup-card:nth-child(2) .setup-who');
       expect(keyWhoLines.at(-1)!.length, `step3 who lines: ${JSON.stringify(keyWhoLines)}`).toBeGreaterThan(2);
 
-      // P1-4: default view says "この Mac で見つかりました" and does not expose the raw claude path.
-      await expect(page.getByText('この Mac で見つかりました')).toBeVisible();
+      // P1-4: show detection status without exposing the raw Claude path.
+      await expect(page.locator('[data-agent="claude"]').getByText(ja['setup.claude.found'])).toBeVisible();
       const visibleText = await page.locator('.setup').innerText();
       expect(visibleText, 'step 3 must not expose raw paths by default').not.toMatch(RAW_PATH_RE);
       expect(visibleText).not.toContain(app.claudePath);
@@ -313,8 +315,8 @@ test('step 3 hides raw claude path in English and displays natural copy', async 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${app.origin}/?lang=en`);
   await page.getByRole('button', { name: /Try a sample first/ }).click();
-  await expect(page.getByRole('heading', { name: 'Which agent do you write with?' })).toBeVisible();
-  await expect(page.getByText('Found on this Mac')).toBeVisible();
+  await expect(page.getByRole('heading', { name: en['setup.agent.title'] })).toBeVisible();
+  await expect(page.locator('[data-agent="claude"]').getByText(en['setup.claude.found'])).toBeVisible();
   const visibleText = await page.locator('.setup').innerText();
   expect(visibleText).not.toMatch(RAW_PATH_RE);
   expect(visibleText).not.toContain(app.claudePath);

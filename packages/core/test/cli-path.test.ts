@@ -77,4 +77,30 @@ test('desktop child environment has one canonical Windows PATH', async () => {
   assert.deepEqual(Object.keys(env).filter(k => k.toUpperCase() === 'PATH'), ['PATH']);
   assert.equal(env.PATH.split(';')[0], 'C:\\Tools');
   assert.equal(env.OTHER, 'keep');
+  assert.equal(env.BRAGI_DESKTOP_PATH_READY, '1');
 });
+
+for (const failure of ['exit 1', 'exec /bin/sleep 15']) {
+  test('desktop lets the embedded server retry a failed login probe: ' + failure, { skip: process.platform !== 'darwin' }, async t => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'bragi-desktop-login-'));
+    t.after(() => rm(home, { recursive: true, force: true }));
+    const profile = path.join(home, '.zprofile');
+    const source = JSON.stringify(new URL('../src/cli-path.ts', import.meta.url).href);
+    const launch = async (env: NodeJS.ProcessEnv) => {
+      const code = 'import { desktopServerEnv } from ' + source + '; console.log(JSON.stringify(await desktopServerEnv()));';
+      const result = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code], { env, cwd: home, timeout: 10000 });
+      return JSON.parse(result.stdout) as NodeJS.ProcessEnv;
+    };
+    await writeFile(profile, failure + '\n');
+    const parent = await launch({ HOME: home, SHELL: '/bin/zsh', PATH: '/usr/bin:/bin' });
+    assert.equal(parent.BRAGI_DESKTOP_PATH_READY, undefined);
+    assert.ok(parent.PATH?.includes(path.join(home, '.local/bin')));
+    await writeFile(profile, 'export PATH=/retry/bin:$PATH\n');
+    const child = await launch(parent);
+    assert.equal(child.BRAGI_DESKTOP_PATH_READY, '1');
+    assert.ok(child.PATH?.split(':').includes('/retry/bin'));
+    await writeFile(profile, 'touch unexpected\n');
+    await launch(child);
+    await assert.rejects(readFile(path.join(home, 'unexpected')), { code: 'ENOENT' });
+  });
+}

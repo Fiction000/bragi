@@ -83,7 +83,7 @@ async function checkConfiguredAgentBinary(
     chosen === 'claude' || chosen === 'claude-cli'
       ? (env.BRAGI_CLAUDE_BIN?.trim() || (settings?.provider?.id === 'claude-cli' ? settings.provider.bin : null) || settings?.claudeBin || null)
       : chosen === 'codex' || chosen === 'codex-cli'
-        ? env.BRAGI_CODEX_BIN || (settings?.provider?.id === 'codex-cli' ? settings.provider.bin : null)
+        ? env.BRAGI_CODEX_BIN?.trim() || (settings?.provider?.id === 'codex-cli' ? settings.provider.bin : null)
         : (settings?.provider?.id === chosen ? (settings.provider.bin ?? null) : null);
 
   const targetBin = customBin || defaultBin;

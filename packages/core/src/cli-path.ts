@@ -41,8 +41,9 @@ async function versionBins(root: string, suffix: string) {
     .sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map(v => path.join(root, v, suffix));
 }
 
-export async function enrichedPath({ env = process.env, platform = process.platform, systemDirs,
-  home = (platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir() }: PathOptions = {}): Promise<string> {
+async function resolvePath({ env = process.env, platform = process.platform, systemDirs,
+  home = (platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir() }: PathOptions = {}) {
+  let ready = true;
   const win = platform === 'win32';
   const { join, delimiter, isAbsolute } = win ? path.win32 : path.posix;
   const inherited = (env.PATH ?? env.Path ?? '').split(delimiter);
@@ -58,12 +59,14 @@ export async function enrichedPath({ env = process.env, platform = process.platf
     const fnm = env.FNM_DIR || join(home, '.local/share/fnm');
     const nodenv = env.NODENV_ROOT || join(home, '.nodenv');
     const [login, ...versions] = await Promise.all([
-      systemDirs === undefined && home === os.homedir() && process.env.BRAGI_DESKTOP_PATH_READY !== '1' ? probeLoginPath(home, env) : '',
+      systemDirs === undefined && home === os.homedir() && process.env.BRAGI_DESKTOP_PATH_READY !== '1' ? probeLoginPath(home, env) : null,
       versionBins(join(nvm, 'versions/node'), 'bin'), versionBins(join(fnm, 'node-versions'), 'installation/bin'),
       versionBins(join(home, 'Library/Application Support/fnm/node-versions'), 'installation/bin'),
       versionBins(join(nodenv, 'versions'), 'bin'),
     ] as const);
-    inherited.push(...login.split(delimiter));
+    // null means no probe was needed. An empty result lets the embedded server retry.
+    ready = login !== '';
+    if (login) inherited.push(...login.split(delimiter));
     dirs.push(env.NVM_BIN || join(nvm, 'current/bin'), join(fnm, 'aliases/default/bin'), join(nodenv, 'shims'), ...versions.flat());
   }
   const unique = new Map<string, string>();
@@ -72,7 +75,11 @@ export async function enrichedPath({ env = process.env, platform = process.platf
     const key = win ? dir.toLowerCase() : dir;
     if (!unique.has(key)) unique.set(key, dir);
   }
-  return [...unique.values()].join(delimiter);
+  return { path: [...unique.values()].join(delimiter), ready };
+}
+
+export async function enrichedPath(options: PathOptions = {}): Promise<string> {
+  return (await resolvePath(options)).path;
 }
 
 export async function findCli(binary: string, options: PathOptions = {}): Promise<string | null> {
@@ -98,7 +105,10 @@ export async function desktopServerEnv(options: PathOptions = {}): Promise<NodeJ
   if ((options.platform ?? process.platform) === 'win32') {
     for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
   }
-  return { ...env, PATH: await enrichedPath(options), BRAGI_DESKTOP_PATH_READY: '1' };
+  const { path, ready } = await resolvePath(options);
+  if (ready) env.BRAGI_DESKTOP_PATH_READY = '1';
+  else delete env.BRAGI_DESKTOP_PATH_READY;
+  return { ...env, PATH: path };
 }
 
 // npm and pnpm shims contain a literal package entry relative to the shim directory.

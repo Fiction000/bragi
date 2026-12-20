@@ -397,7 +397,7 @@ const en: Record<keyof typeof ja, Message> = {
   "inline.busy": "Creating a suggestion…",
   "agent.unreachable": "Could not reach the agent. Check your agent settings and try again.",
   "agent.name.unknown": "the agent",
-  "agent.error.invalid_model": "Check the Codex model name. Leave it blank to use the Codex default.",
+  "agent.error.invalid_model": "Check the Codex model name. Leave it blank to use your Codex settings.",
   "agent.model.label": "Codex model",
   "agent.model.inherit": "Use Codex settings",
   "agent.model.inheritNamed": "Use Codex settings ({model})",

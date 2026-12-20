@@ -56,11 +56,15 @@ function anthropicKey(env, keychain) {
 /**
  * Everything one call needs, from the choice: the program, the model, the address, the key. Throws (status 503) when a
  * provider is chosen but cannot run here. The finish-time distillation keeps its own model and override:
- * BRAGI_DISTILL=claude runs Claude Code whatever the chosen agent is, and BRAGI_DISTILL_MODEL picks its model.
+ * BRAGI_DISTILL can select either CLI independently. Only BRAGI_DISTILL_MODEL follows an override to a different CLI.
  */
 function configure(settings, env, { role = 'agent', keychain = storedAnthropicKey } = {}) {
   const distill = role === 'distill';
-  const chosen = distill && env.BRAGI_DISTILL === 'claude' ? resolveProviderSettings({}, { BRAGI_AGENT: 'claude-cli', BRAGI_CLAUDE_BIN: env.BRAGI_CLAUDE_BIN }) : resolveProviderSettings(settings ?? {}, env);
+  const editor = resolveProviderSettings(settings ?? {}, env);
+  const override = distill && (env.BRAGI_DISTILL === 'claude' || env.BRAGI_DISTILL === 'codex') ? env.BRAGI_DISTILL : null;
+  const chosen = override && override !== editor.agent
+    ? resolveProviderSettings(settings ?? {}, { BRAGI_AGENT: override, BRAGI_CLAUDE_BIN: env.BRAGI_CLAUDE_BIN, BRAGI_CODEX_BIN: env.BRAGI_CODEX_BIN })
+    : editor;
   const descriptor = chosen.id ? descriptorFor(chosen.id) : null;
   if (!descriptor) {
     // A file's choice this version cannot run counts as none; the environment's is refused, as it always was.
@@ -141,7 +145,7 @@ const hermesApiConfigSafe = env => { try { return hermesApiConfig(env); } catch 
 export const resolveAgent = (env = process.env, options) => registry.resolve(null, env, options);
 
 /**
- * The agent for the finish-time distillation: the chosen one (BRAGI_DISTILL=claude says Claude Code), or null when none
+ * The agent for the finish-time distillation: the chosen one (BRAGI_DISTILL can select Claude Code or Codex), or null when none
  * can run.
  */
 export function resolveDistill(env = process.env, options) {

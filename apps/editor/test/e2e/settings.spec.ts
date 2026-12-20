@@ -129,8 +129,14 @@ for (const lang of ['ja', 'en'] as const) {
       const model = page.getByLabel(d['agent.model.label']);
       await expect(model).toHaveAttribute('placeholder', /custom-v1/);
       await expect(card).toContainText('~/bin/codex');
-      await model.fill('gpt-6.3-astra');
+      await expect(page.getByText(d['settings.agent.lead'], { exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: d['settings.mcp.title'] })).toBeVisible();
+      await expect(page.getByText(d['settings.mcp.lead'], { exact: true })).toBeVisible();
       const save = page.getByRole('button', { name: d['agent.model.save'] });
+      await model.fill('--invalid');
+      await save.click();
+      await expect(page.locator('[data-section="agent"]').getByRole('alert')).toHaveText(d['agent.error.invalid_model']);
+      await model.fill('gpt-6.3-astra');
       await save.click();
       await expect(card).toContainText('gpt-6.3-astra');
       await expectNoOverflow(page, 390);

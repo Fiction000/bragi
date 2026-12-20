@@ -395,8 +395,8 @@ export async function applyAgent({ configFile, agent, model = '', apiKey, env = 
     const saved = JSON.parse(await fs.readFile(configFile, 'utf8'));
     const { claudeBin: _old, provider: _provider, agent: _agent, ...rest } = saved;
     await atomicWrite(configFile, JSON.stringify(rest, null, 2) + '\n');
-    delete env.BRAGI_AGENT;
     applyAgentSettings({}, env, { override: true });
+    delete env.BRAGI_AGENT;
     return agentStatus({ env, secrets, lookup });
   }
   const { descriptor, choice, key } = await checkAgent({ agent, model, apiKey, env, lookup, secrets, probe });
@@ -417,6 +417,8 @@ const modelFromFile = new WeakMap();
 export function applyAgentSettings(settings, env = process.env, { override = false } = {}) {
   normalizeAgentEnv(env);
   const saved = resolveProviderSettings(settings, {});
+  // An explicit model belongs to the provider it was selected for, including an environment override.
+  if (override && env.BRAGI_AGENT && env.BRAGI_AGENT !== saved.agent) delete env.BRAGI_AGENT_MODEL;
   if (saved.agent && (override || !env.BRAGI_AGENT)) env.BRAGI_AGENT = saved.agent;
   // The program is kept even when another agent runs: BRAGI_DISTILL=claude uses it.
   const claudeBin = saved.id === 'claude-cli' ? saved.bin : settings.claudeBin;

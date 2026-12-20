@@ -380,8 +380,9 @@ async function codexStatus(options: McpRegistrarOptions) {
 // Without the CLI, edit only standalone Bragi tables. Verify the entire semantic diff before replacing a byte.
 async function changeCodex(options: McpRegistrarOptions, server: ServerEntry | null) {
   const file = codexConfigPath(options);
-  const target = await fs.realpath(file).catch(() => file);
+  // readTextIfPresent uses lstat and realpath to reject dangling links, including before rename.
   const raw = await readTextIfPresent(file);
+  const target = raw === null ? file : await fs.realpath(file);
   const source = (raw ?? '').replace(/^\ufeff/, '');
   let next: string;
   try {
@@ -405,8 +406,8 @@ async function changeCodex(options: McpRegistrarOptions, server: ServerEntry | n
     if (isObject(actual.mcp_servers) && !Object.keys(actual.mcp_servers).length) delete actual.mcp_servers;
     if (!isDeepStrictEqual(actual, expected)) throw new Error();
   } catch { throw fail('shape', 'Cannot safely update this Codex configuration'); }
-  const mode = raw === null ? null : (await fs.stat(target)).mode & 0o777;
-  await fs.mkdir(path.dirname(target), { recursive: true });
+  const mode = raw === null ? 0o600 : (await fs.stat(target)).mode & 0o777;
+  await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   await atomicWrite(target, (raw?.startsWith('\ufeff') ? '\ufeff' : '') + next, {
     mode, beforeRename: async () => {
       await options.beforeCommit?.();

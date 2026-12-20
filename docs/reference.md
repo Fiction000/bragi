@@ -159,7 +159,7 @@ Nothing is found by a built-in path. Point Bragi at your folders with environmen
 | `BRAGI_AGENT` | | Agent for rewrites, questions, reviews, and rule suggestions: `codex` (Codex CLI, `BRAGI_CODEX_BIN`), `claude` (Claude Code CLI, `BRAGI_CLAUDE_BIN`), `anthropic` (Anthropic API; key in `BRAGI_ANTHROPIC_API_KEY` or macOS Keychain item `security add-generic-password -s bragi -a anthropic-api-key -w`), or `hermes` (`BRAGI_HERMES_API_URL` and `BRAGI_HERMES_API_KEY`, loopback only) | `hermes` when its URL and key are set, otherwise off |
 | `BRAGI_ANTHROPIC_BASE_URL` | | Custom Messages API endpoint for `BRAGI_AGENT=anthropic` | `https://api.anthropic.com` |
 | `BRAGI_AGENT_MODEL` | | Model for `codex`, `claude`, or `anthropic` | CLI default; `claude-opus-5-5` for API |
-| `BRAGI_DISTILL` | | Set to `claude` to distill suggested rules after Finish using Claude Code CLI regardless of `BRAGI_AGENT`; environment only | follows `BRAGI_AGENT` |
+| `BRAGI_DISTILL` | | Choose `claude` or `codex` for rule suggestions after Finish, independently of `BRAGI_AGENT` | follows `BRAGI_AGENT` |
 | `BRAGI_DISTILL_MODEL` | | Model for finish-time distillation (Codex CLI, Claude Code CLI, or Anthropic API) | CLI default; for API, `BRAGI_AGENT_MODEL` |
 | `BRAGI_ON_FINISH_WEBHOOK_URL` | `webhooks.onFinish.url` | Optional generic webhook notified asynchronously on finish; see [docs/webhooks.md](webhooks.md) | none |
 | `BRAGI_STORE_DIR` | | Workspace SQLite store directory for `bragi-mcp` / workspace tools | auto-detected when present |
@@ -321,7 +321,7 @@ A candidate is not an active rule until you add it. Three sources produce candid
 
 1. **From a review report.** `bragi candidates <slug>` and MCP `get_candidates` list `Q01`/`Q02`… questions as `in-ledger`, `answered`, or `open` (read-only).
 2. **From an agent.** MCP `propose_decision` writes `P-<date>-<slug>.md` in the proposals folder (`status: pending | adopted | rejected`), validated against the ledger schema. Identical wording in the same scope returns the existing proposal. Review them at `#/proposals` (`GET /api/proposals`, `POST /api/proposals/adopt|reject`). Adopting may change scope (`{"id", "scope", "medium"?, "draft"?}`).
-3. **From your own edits.** When an agent (`BRAGI_AGENT` or `BRAGI_DISTILL=claude`) and ledger are configured, finishing a draft pairs changed passages against the original and makes one isolated call (for Claude Code CLI: no settings, MCP servers, skills, or tools) to suggest up to three reusable rules tied to the edits, plus any active rules or pending proposals your edits show were missed. Each suggestion is written with `proposed_by: Bragi` and cached in `05_final/editor/<target>/judgments.json` (`GET` and retry `POST /r/<run>/api/drafts/<target>/judgments`). Finishing never blocks on distillation, and an unedited finish makes no call.
+3. **From your own edits.** When an agent (`BRAGI_AGENT` or `BRAGI_DISTILL`) and ledger are configured, finishing a draft pairs changed passages against the original and makes one isolated call (for Claude Code CLI: no settings, MCP servers, skills, or tools) to suggest up to three reusable rules tied to the edits, plus any active rules or pending proposals your edits show were missed. Each suggestion is written with `proposed_by: Bragi` and cached in `05_final/editor/<target>/judgments.json` (`GET` and retry `POST /r/<run>/api/drafts/<target>/judgments`). Finishing never blocks on distillation, and an unedited finish makes no call.
 
 ### Recurrence
 

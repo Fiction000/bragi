@@ -535,6 +535,7 @@ process.exit(1);
     });
 
     test('server mode shows no entry point and refuses the API', async ({ page }) => {
+      await mkdir(path.join(home, 'notes', '.bragi', 'runs'), { recursive: true });
       await start(['--drafts-root', path.join(home, 'notes', '.bragi', 'runs'), '--ledger', path.join(home, 'notes', '.bragi', 'ledger')]);
       await page.goto(`${origin}/?lang=${lang}`);
       await expect(page.locator('nav.side a[data-view="ledger"]')).toBeVisible();

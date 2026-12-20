@@ -45,16 +45,22 @@ export function codexCliAgent({ command = 'codex', fallback = false, env = proce
         onParentExit: () => rmSync(cwd, { recursive: true, force: true }),
         input: prompt, fallback, env: cliEnv(env, ['CODEX_HOME']), signal, timeoutMs, cwd, provider: CODEX,
       });
-      if (code !== 0) {
-        const output = stdout + '\n' + stderr;
-        throw new ProviderError(/not logged in|sign in|codex login|401 Unauthorized/i.test(output) ? 'not_logged_in' : kindFromText(output), CODEX);
-      }
-      let answer;
+      // stdout can contain the draft or answer. Classify only diagnostics, never that prose.
+      let answer, failed = false;
+      const diagnostics = [stderr];
       for (const line of stdout.split('\n')) {
         let event;
         try { event = JSON.parse(line); } catch { continue; }
-        if (event?.type === 'turn.failed') throw new ProviderError(kindFromText(event.error?.message), CODEX);
+        if (event?.type === 'error' || event?.type === 'turn.failed') {
+          if (event.type === 'turn.failed') failed = true;
+          const message = event.error?.message ?? event.message ?? event.error;
+          if (typeof message === 'string') diagnostics.push(message);
+        }
         if (event?.type === 'item.completed' && event.item?.type === 'agent_message') answer = event.item.text;
+      }
+      if (code !== 0 || failed || (!answer && diagnostics.length > 1)) {
+        const detail = diagnostics.join('\n');
+        throw new ProviderError(/not logged in|sign in|codex login|401 Unauthorized/i.test(detail) ? 'not_logged_in' : kindFromText(detail), CODEX);
       }
       if (typeof answer !== 'string' || !answer.trim()) throw new ProviderError('parse', CODEX);
       return answer;

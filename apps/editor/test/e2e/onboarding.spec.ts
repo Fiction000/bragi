@@ -488,7 +488,7 @@ for (const lang of ['ja', 'en'] as const) {
       await rm(path.join(dir, 'memo.md'));
       await page.getByRole('button', { name: d['dash.scope.change'] }).click();
       await expect(page.getByRole('heading', { name: d['setup.folder.title'] })).toBeVisible();
-      await expect(page.getByText(say('setup.folder.count', 0))).toBeVisible();
+      await expect(page.getByText(d['setup.folder.empty'])).toBeVisible();
       await expect(save).toBeDisabled();
     });
 
@@ -506,8 +506,9 @@ for (const lang of ['ja', 'en'] as const) {
       });
       await page.goto(`${origin}/?lang=${lang}`);
       await page.getByRole('button', { name: d['setup.sample.link'] }).click();
-      await expect(page.getByText(d['setup.claude.missing'])).toBeVisible();
-      const retry = page.getByRole('button', { name: d['setup.claude.retry'] });
+      const claude = page.locator('[data-agent="claude"]');
+      await expect(claude.getByText(d['setup.claude.missing'])).toBeVisible();
+      const retry = claude.getByRole('button', { name: d['setup.claude.retry'] });
       await retry.click();
       await arrived;
       await expect(retry).toBeDisabled();
@@ -515,7 +516,7 @@ for (const lang of ['ja', 'en'] as const) {
       await page.waitForTimeout(300);
       expect(calls, 'no second look was asked for').toBe(2);
       open();
-      await expect(page.getByText(d['setup.claude.found'])).toBeVisible();
+      await expect(claude.getByText(d['setup.claude.found'])).toBeVisible();
       await expect(retry).toHaveCount(0);
     });
 
@@ -530,8 +531,9 @@ for (const lang of ['ja', 'en'] as const) {
       });
       await page.goto(`${origin}/?lang=${lang}`);
       await page.getByRole('button', { name: d['setup.sample.link'] }).click();
-      await expect(page.getByText(d['setup.claude.missing'])).toBeVisible();
-      await page.getByRole('button', { name: d['setup.claude.retry'] }).click();
+      const claude = page.locator('[data-agent="claude"]');
+      await expect(claude.getByText(d['setup.claude.missing'])).toBeVisible();
+      await claude.getByRole('button', { name: d['setup.claude.retry'] }).click();
       await expect(page.getByRole('alert')).toHaveText(d['setup.loadFailed']);
       expect(problems).toEqual([]);
     });
@@ -596,7 +598,8 @@ for (const lang of ['ja', 'en'] as const) {
       await expect(page.getByRole('radio', { name: d['setup.agent.none.name'] })).toBeChecked();
       await expect(page.getByRole('button', { name: d['setup.start'] })).toBeEnabled();
       await page.getByRole('radio', { name: d['settings.agent.api'] }).check();
-      await expect(page.getByRole('button', { name: d['setup.start'] })).toBeDisabled();
+      await page.getByRole('button', { name: d['setup.start'] }).click();
+      await expect(page.locator('input.setup-key')).toHaveAttribute('aria-invalid', 'true');
       await page.getByRole('radio', { name: d['setup.agent.none.name'] }).check();
       await expect(page.getByRole('button', { name: d['setup.start'] })).toBeEnabled();
       await page.getByRole('button', { name: d['setup.start'] }).click();
@@ -606,7 +609,10 @@ for (const lang of ['ja', 'en'] as const) {
       expect('agent' in saved).toBe(false);
 
       await page.goto(`${origin}/?lang=${lang}#/settings`);
+      await page.getByRole('tab', { name: d['settings.tab.agent'] }).click();
       const cards = page.getByRole('radiogroup', { name: d['settings.agent.title'] });
+      await expect(cards.getByRole('radio', { name: d['settings.agent.none.name'] })).toBeChecked();
+      await expect(cards.getByRole('radio', { name: /Codex/ })).not.toBeChecked();
       await expect(cards.getByRole('radio', { name: /Claude Code/ })).not.toBeChecked();
       await expect(cards.getByRole('radio', { name: d['settings.agent.api'] })).not.toBeChecked();
     });

@@ -259,3 +259,68 @@ for (const layout of ['both', 'old', 'new', 'none', 'app']) {
     if (['both', 'new'].includes(layout)) assert.deepEqual((await read(current)).mcpServers, { other });
   });
 }
+
+test('Codex classifies diagnostics without inspecting draft or answer prose', unix, async t => {
+  const { home, env } = await fixture(t);
+  const command = path.join(home, 'fake');
+  const { codexCliAgent } = await import('../providers/adapters/codex-cli.mjs');
+  const run = codexCliAgent({ command, env });
+  const answer = { type: 'item.completed', item: { type: 'agent_message', text: 'sign in or codex login' } };
+  for (const [event, stderr, code, kind] of [
+    [answer, 'ECONNRESET', 1, 'network'],
+    [answer, '', 1, 'unknown'],
+    [{ type: 'error', message: '401 Unauthorized' }, '', 1, 'not_logged_in'],
+    [{ type: 'turn.failed', error: { message: 'Please sign in' } }, '', 0, 'not_logged_in'],
+    [{ type: 'turn.failed', error: { message: '429' } }, '', 1, 'rate_limit'],
+    [null, 'Please run codex login', 1, 'not_logged_in'],
+  ]) {
+    await writeFile(command, "#!/bin/sh\necho 'sign in'\necho '" + JSON.stringify(event) + "'\necho '" + stderr + "' >&2\nexit " + code + '\n', { mode: 0o755 });
+    await assert.rejects(run('x'), { kind, message: 'codex-cli: ' + kind });
+  }
+  await writeFile(command, "#!/bin/sh\necho '" + JSON.stringify(answer) + "'\n");
+  assert.equal(await run('x'), answer.item.text);
+});
+
+test('Codex distillation does not inherit the editing Claude model', unix, async t => {
+  const { env, bin } = await fixture(t);
+  await writeFile(path.join(bin, 'codex'), '#!' + process.execPath + '\nconsole.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:JSON.stringify(process.argv.slice(2))}}));\n', { mode: 0o755 });
+  for (const model of ['', 'rule-model']) {
+    const provider = registry.provider({}, { ...env, BRAGI_AGENT: 'claude', BRAGI_AGENT_MODEL: 'claude-model',
+      BRAGI_DISTILL: 'codex', BRAGI_DISTILL_MODEL: model }, { role: 'distill' });
+    assert.equal(provider.descriptor.id, 'codex-cli');
+    const args = JSON.parse((await provider.complete({ prompt: 'x' })).text);
+    assert.ok(!args.includes('claude-model'));
+    assert.equal(args.includes('-m'), Boolean(model));
+    if (model) assert.equal(args[args.indexOf('-m') + 1], model);
+  }
+});
+
+test('switching agent drops a previous CLI model supplied by the environment', unix, async t => {
+  const ctx = await fixture(t);
+  for (const name of ['claude', 'codex']) await writeFile(path.join(ctx.bin, name), '#!/bin/sh\n', { mode: 0o755 });
+  ctx.env.BRAGI_AGENT_MODEL = 'gpt-6.3-astra';
+  await applyAgent({ ...ctx, agent: 'claude' });
+  assert.equal(ctx.env.BRAGI_AGENT_MODEL, undefined);
+  ctx.env.BRAGI_AGENT_MODEL = 'claude-model';
+  await applyAgent({ ...ctx, agent: 'codex', model: 'own' });
+  assert.equal(ctx.env.BRAGI_AGENT_MODEL, 'own');
+});
+
+test('Codex file-only registration creates private settings and rejects a late dangling symlink', unix, async t => {
+  const ctx = await fixture(t);
+  const { stat, readlink } = await import('node:fs/promises');
+  const dir = path.join(ctx.home, '.codex');
+  const file = path.join(dir, 'config.toml');
+  const { promises: fs } = await import('node:fs');
+  const access = fs.access;
+  const mock = t.mock.method(fs, 'access', (name, mode) => name === '/Applications/Codex.app' ? Promise.resolve() : access(name, mode));
+  Object.assign(ctx, { platform: 'darwin', checkSystemApps: true });
+  try {
+    assert.equal((await mcpRegister('codex', ctx)).state, 'current');
+    assert.equal((await stat(dir)).mode & 0o777, 0o700);
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    await rm(file);
+    await assert.rejects(mcpRegister('codex', { ...ctx, beforeCommit: () => symlink('missing', file) }), { code: 'read' });
+    assert.equal(await readlink(file), 'missing');
+  } finally { mock.mock.restore(); }
+});

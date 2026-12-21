@@ -18,6 +18,7 @@ import {
 } from './mcp-connect.ts';
 import { loadProposals, proposalsDirFor } from './proposals.ts';
 import { inspectSkillFile, skillPathForClient, type SkillInspection } from './skill-template.ts';
+import { readPackageVersion } from './version.ts';
 
 export type DoctorStatus = 'pass' | 'warn' | 'fail' | 'skip';
 export type DoctorCheckId = 'config' | 'folders' | 'ledger' | 'mcp_server' | 'clients' | 'skills' | 'editor_http' | 'agent';
@@ -180,7 +181,7 @@ async function pingMcpServer(
     await request('initialize', {
       protocolVersion: '2025-06-18',
       capabilities: {},
-      clientInfo: { name: 'bragi-doctor', version: '0.1.0' },
+      clientInfo: { name: 'bragi-doctor', version: readPackageVersion(import.meta.url) },
     });
     send({ method: 'notifications/initialized' });
 

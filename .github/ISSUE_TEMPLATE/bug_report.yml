@@ -70,8 +70,8 @@ body:
     id: bragi_version
     attributes:
       label: Bragi version
-      description: Release tag (for example `v0.1.0-beta.2`) or, if you built from source, the output of `git rev-parse --short HEAD`.
-      placeholder: "e.g. v0.1.0-beta.2"
+      description: Output of `bragi --version`, the release tag (for example `v0.2.1`), or, if you built from source, the output of `git rev-parse --short HEAD`.
+      placeholder: "e.g. v0.2.1"
     validations:
       required: true
 

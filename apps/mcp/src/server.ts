@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { AUDIENCE_EVIDENCE_STATUSES, createGhGraphql, getCandidates, getContext, getDraft, getRecurrence, listDrafts, proposeDecisionFor, KINDS, LAYERS, SCOPES, summarizeError, loadSettings, type ServiceOptions } from '@wle/core';
+import { AUDIENCE_EVIDENCE_STATUSES, createGhGraphql, getCandidates, getContext, getDraft, getRecurrence, listDrafts, proposeDecisionFor, KINDS, LAYERS, SCOPES, summarizeError, loadSettings, readPackageVersion, type ServiceOptions } from '@wle/core';
 import { createMcpHttpServer, DEFAULT_MCP_PORT } from './http.ts';
 import { createStoreAccess, unopenedFromIndex } from './store-access.ts';
 import { defaultTokenPath, ensureMcpToken, readMcpToken, rotateMcpToken } from './token.ts';
@@ -94,9 +94,11 @@ export function registerLegacyTools(server: McpServer, options: ServiceOptions):
   });
 }
 
+export const MCP_SERVER_VERSION = readPackageVersion(import.meta.url);
+
 /** One server with every tool: the six above, and the agent tools when there is a store. */
 export function createBragiMcpServer(deps: ToolDeps): McpServer {
-  const server = new McpServer({ name: 'writing-local-editor', version: '0.2.0' });
+  const server = new McpServer({ name: 'writing-local-editor', version: MCP_SERVER_VERSION });
   registerLegacyTools(server, deps.options);
   registerSubmitTool(server, deps.options);
   registerTools(server, deps);

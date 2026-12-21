@@ -7,6 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { createDecision, createExample, examplesDirFor, retireDecision, retireExample } from '@wle/core';
 
+const mcpPkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 const server = path.resolve('src/server.ts');
 const fixtureDrafts = path.resolve('../../packages/core/test/fixtures/drafts');
 const text = (r: any) => r.content[0].text as string;
@@ -41,6 +42,7 @@ test('mcp over stdio: the five reads plus propose_decision (the only write); res
 
     const client = await connect(['--drafts-root', path.join(dir, 'drafts'), '--ledger', L, '--tasknotes', path.join(dir, 'none')]);
     try {
+      assert.deepEqual(client.getServerVersion(), { name: 'writing-local-editor', version: mcpPkg.version });
       const tools = (await client.listTools()).tools;
       assert.deepEqual(tools.map(t => t.name).sort(), ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'list_drafts', 'propose_decision', 'submit_draft']);
       assert.ok(tools.filter(t => t.name !== 'propose_decision' && t.name !== 'submit_draft').every(t => t.annotations?.readOnlyHint === true), 'the five reads stay read-only');

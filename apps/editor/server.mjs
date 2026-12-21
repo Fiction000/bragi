@@ -33,7 +33,7 @@ import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { compactRow } from './src/compact-rows.mjs';
 import { enrichedPath, findCli, clearEditorOriginFile, createGhGraphql, createLocalFsAdapter, decodeRunKey, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, readLiveEditorOrigin, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff, writeEditorOriginFile } from '@wle/core';
-import { BragiToolError, generateUlid, replayDeadOutboxEvents, setWebhookEndpointEnabled } from '@wle/core';
+import { BragiToolError, generateUlid, readPackageVersion, replayDeadOutboxEvents, setWebhookEndpointEnabled } from '@wle/core';
 // Where an agent woken by review.requested reads the article back: Bragi's Streamable HTTP MCP (apps/mcp --http). No token.
 const MCP_HTTP = { http_url: 'http://127.0.0.1:4328/mcp', server_name: 'writing-local-editor' };
 const REVIEW_KINDS = ['copy-review', 'fact-check', 'section-review'];
@@ -1962,15 +1962,7 @@ function isDirectServerInvocation() {
 }
 
 function readEditorVersion() {
-  for (const rel of ['../package.json', '../../package.json']) {
-    try {
-      const parsed = JSON.parse(readFileSync(new URL(rel, import.meta.url), 'utf8'));
-      if (typeof parsed?.version === 'string' && parsed.version.trim()) return parsed.version.trim();
-    } catch {
-      // try next candidate
-    }
-  }
-  return '0.0.0-dev';
+  return readPackageVersion(import.meta.url);
 }
 
 function editorUsage(version) {

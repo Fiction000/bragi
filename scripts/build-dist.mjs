@@ -17,6 +17,8 @@ export async function buildDist({
   const resolvedOut = path.resolve(outDir);
   const resolvedEditorDist = path.resolve(editorDist);
   const contractsSrc = path.join(resolvedRoot, 'packages', 'core', 'contracts');
+  const rootPkg = JSON.parse(await readFile(path.join(resolvedRoot, 'package.json'), 'utf8'));
+  const bundledVersion = typeof rootPkg?.version === 'string' && rootPkg.version.trim() ? rootPkg.version.trim() : '0.0.0-dev';
 
   await access(path.join(resolvedEditorDist, 'index.html')).catch(() => {
     throw new Error(`${path.relative(resolvedRoot, path.join(resolvedEditorDist, 'index.html'))} is missing. Run \`npm run build -w @wle/editor\` first.`);
@@ -60,6 +62,9 @@ export async function buildDist({
       platform: 'node',
       format: 'esm',
       target: 'node22',
+      define: {
+        __BRAGI_BUNDLED_VERSION__: JSON.stringify(bundledVersion),
+      },
       banner: {
         js: target.addShebang ? `#!/usr/bin/env node\n${CJS_SHIM}` : CJS_SHIM,
       },

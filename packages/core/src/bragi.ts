@@ -7,7 +7,7 @@
 //   bragi edit-volume <dir> how much the author changed each confirmed draft (a run folder, or a folder searched for finished.json). A record only: no comparison, no cause
 // Options: --drafts-root <dir> --ledger <dir> --tasknotes <dir> --drafts-index <file> --github (ask GitHub; off by default) --json (candidates, recurrence)
 // The agent-protocol commands (submit, connect, doctor, docs, patch, decision, review, webhook, index, mcp, import, copy) live in cli-commands.ts; `bragi submit --help`.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import { defaultDraftsRoot } from './config.ts';
@@ -16,19 +16,11 @@ import { getCandidates, getContextWithMedium, getRecurrence, listDraftLines, lis
 import { getEditVolume, renderEditVolume } from './edit-volume.ts';
 import { CLI_GROUPS, commandWords, runCli } from './cli-commands.ts';
 import { MAX_SUBMIT_CONTENT_BYTES } from './submit.ts';
+import { readPackageVersion } from './version.ts';
 import { BragiToolError } from '@wle/store';
 
 function readBragiVersion(): string {
-  for (const rel of ['../package.json', '../../package.json']) {
-    try {
-      const raw = readFileSync(new URL(rel, import.meta.url), 'utf8');
-      const parsed = JSON.parse(raw) as { version?: unknown };
-      if (typeof parsed.version === 'string' && parsed.version.trim()) return parsed.version.trim();
-    } catch {
-      // try next candidate
-    }
-  }
-  return '0.0.0-dev';
+  return readPackageVersion(import.meta.url);
 }
 
 function topLevelHelp(version: string): string {

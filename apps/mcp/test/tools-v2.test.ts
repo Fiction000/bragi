@@ -12,6 +12,7 @@ import { generateDocId, normalizeSearchText, openStore, pathKeyFor, recordUserEd
 import { createReadOnlyReader, createStoreAccess } from '../src/store-access.ts';
 import { registerTools } from '../src/tools.ts';
 
+const mcpPkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 const KEY = 'e'.repeat(32);
 const NOW = '2026-12-11T00:00:00.000Z';
 const fixtureDrafts = path.resolve('../../packages/core/test/fixtures/drafts');
@@ -64,7 +65,7 @@ async function setup(t: TestContext) {
 
 async function connectInMemory(t: TestContext, env: NodeJS.ProcessEnv, options: { draftsRoot: string; ledgerDir: string }) {
   const access = createStoreAccess({ env, draftsRoot: options.draftsRoot });
-  const server = new McpServer({ name: 'writing-local-editor', version: '0.2.0' });
+  const server = new McpServer({ name: 'writing-local-editor', version: mcpPkg.version });
   registerTools(server, { options, store: access });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
@@ -87,11 +88,11 @@ const call = async (client: Client, name: string, args: Record<string, unknown>)
 const errorOf = (r: Result) => { assert.equal(r.isError, true, r.content[0].text); assert.equal(r.structuredContent, undefined); return JSON.parse(r.content[0].text).error; };
 const ok = (r: Result) => { assert.ok(!r.isError, r.content[0].text); assert.deepEqual(JSON.parse(r.content[0].text), r.structuredContent); return r.structuredContent; };
 
-test('mcp v2 over stdio: with a store the six agent tools sit next to the six frozen ones, which are defined exactly as without one; the version is 0.2.0', async t => {
+test('mcp v2 over stdio: with a store the six agent tools sit next to the six frozen ones, which are defined exactly as without one; the version matches package.json', async t => {
   const w = await setup(t);
   const args = ['--drafts-root', w.drafts, '--ledger', w.ledger];
   const client = await connectStdio(t, args, { BRAGI_STORE_DIR: w.stateDir, BRAGI_WORKSPACE_KEY: KEY });
-  assert.deepEqual(client.getServerVersion(), { name: 'writing-local-editor', version: '0.2.0' });
+  assert.deepEqual(client.getServerVersion(), { name: 'writing-local-editor', version: mcpPkg.version });
   const tools = (await client.listTools()).tools;
   assert.deepEqual(tools.map(x => x.name).sort(), [...LEGACY, ...AGENT, ...COPY].sort());
   for (const name of ['list_docs', 'read_doc_ast', 'get_user_edits_since', 'list_copy_catalogs', 'read_copy_catalog', 'get_copy_changes']) assert.equal(tools.find(x => x.name === name)!.annotations?.readOnlyHint, true, name);

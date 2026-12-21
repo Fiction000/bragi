@@ -44,14 +44,14 @@ test('pending instructions saved by older versions are unavailable on reload and
 
 for (const [label, valid, samples] of [
   ['reject editorial instructions', false, [
-    instruction, '削除する', 'この一文を削除してください。', 'この段落を削除。', '「次の文」から節を始める。', '「新しい文」に書き換える。',
-    'Delete this sentence.', 'Remove this paragraph and start with the next one.', 'Rewrite this sentence as "Example".',
+    instruction, '削除する', 'この一文を削除してください。', 'この段落を削除。', 'この文を削除して、次の文から始める。', '「次の文」から節を始める。', '「新しい文」に書き換える。',
+    'Delete this sentence.', 'Delete this sentence. Start with the next one.', 'Remove this paragraph and start with the next one.', 'Rewrite this sentence as "Example".',
     'Start the section with “Example”.',
   ]],
   ['keep article prose verbatim', true, [
     'この設定を削除すると初期化されます。', '古いファイルを削除してから再実行します。', '不要な行を削除するコマンドです。',
     'この文を削除すると意味が変わります。', '「この文を削除する」と彼は書いた。', '設定を「有効」に書き換える。',
-    'Delete this file and try again.', 'Delete this sentence only if the test passes.', 'This command deletes a paragraph.',
+    'Delete this file and try again.', 'Delete this line and restart the service.', 'Delete this sentence only if the test passes.', 'This command deletes a paragraph.',
   ]],
 ]) {
   test(`review and both inline parsers ${label}`, () => {

@@ -68,7 +68,8 @@
           },
           "proposal": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^$|\\S",
+            "description": "Verbatim text to insert in place of anchor.quote, or \"\" to delete it. Put explanations and editorial instructions only in rationale."
           },
           "decision_required": {
             "type": "boolean"

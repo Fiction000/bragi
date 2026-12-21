@@ -62,6 +62,11 @@ export function isStructuralOvercompletionKind(value: unknown): value is Structu
   return typeof value === 'string' && STRUCTURAL_SET.has(value);
 }
 
+export function replacementInstruction(field: 'proposal' | 'replacement' | 'spans'): string {
+  const target = field === 'spans' ? 'Each entry in "spans"' : `"${field}"`;
+  return `${target} must contain only verbatim text ready to paste in place of the exact quote, or "" to delete it. Never include commentary, editing instructions or descriptions of changes such as “この文を削除し…”, “〜から節を始める”, “〜に書き換える” or “Delete this sentence”. Explain the edit only in "rationale".`;
+}
+
 /**
  * Builds the section review instruction sent to the review agent.
  * Enforces checking the 5 structural overcompletion aspects BEFORE surface/lexical checks.
@@ -80,6 +85,8 @@ export function buildReviewInstruction(): string {
     'Step 2 — After checking the 5 structural aspects above, check lexical/surface phrasing, clarity, and adopted ledger decisions.',
     '',
     `Return only JSON matching {"findings":[{"finding_id":"f1","section_id":"...","base_revision":"...","anchor":{"quote":"exact unique text","occurrence":1},"category":"auto|decision","structural_kind":"${enumList}","rationale":"...","proposal":"...","decision_required":false,"source_refs":[]}]} .`,
+    replacementInstruction('proposal'),
+    'For a deletion, include the entire passage to remove in anchor.quote, including its punctuation. Do not repeat the following sentence.',
     'Set structural_kind to one of the 5 structural_kind identifiers when the finding addresses Structural Overcompletion, or null for non-structural findings.',
     'Do not invent facts. Use category decision when meaning or judgment changes. Keep proposals in the same language as the source.',
   ].join('\n');

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { compactSegments } from './finish-summary.mjs';
-import { readableDiff } from './review-diff.mjs';
+import { readableDiff, replaceReviewQuote } from './review-diff.mjs';
 import { t, tOptional } from './i18n';
 import { statementFor } from './judgment-rail.mjs';
 import { ThreeStrings } from './brand-mark';
@@ -20,7 +20,7 @@ const shortTitle = (finding: Finding) => { const text = finding.rationale.replac
 const paragraphPair = (sectionContent: string, finding: Finding, proposal: string) => {
   const block = sectionContent.split(/\n{2,}/).find(item => item.includes(finding.anchor.quote)) ?? finding.anchor.quote;
   const index = block.indexOf(finding.anchor.quote);
-  return { before: block, after: block.slice(0, index) + proposal + block.slice(index + finding.anchor.quote.length) };
+  return { before: block, after: replaceReviewQuote(block, index, finding.anchor.quote.length, proposal) };
 };
 
 export function Diff({ before, after, compact }: { before: string; after: string; compact?: boolean }) {
@@ -40,7 +40,8 @@ export function ProposalCard({ nodeRef, finding, index, total, position, section
   const [edit, setEdit] = useState<string | null>(null);
   const proposal = edit ?? finding.proposal;
   const pair = paragraphPair(sectionContent, finding, proposal);
-  const adopt = () => { if (proposal.trim()) onAdopt(proposal === finding.proposal ? undefined : proposal); };
+  const canAdopt = !busy && !notice && (proposal === '' || Boolean(proposal.trim()));
+  const adopt = () => { if (canAdopt) onAdopt(proposal === finding.proposal ? undefined : proposal); };
   const decision = effectiveDecision(finding);
   const structuralLabel = finding.structural_kind ? tOptional(`review.structural.${finding.structural_kind}`) : null;
   const id = `review-compare-${finding.finding_id}`;
@@ -50,12 +51,12 @@ export function ProposalCard({ nodeRef, finding, index, total, position, section
   return <article className={ghost ? 'review-card-ghost' : `review-finding review-card${focused ? ' focused' : ''}${linked ? ' is-linked' : ''}`} data-finding-id={ghost ? undefined : finding.finding_id} aria-label={ghost ? undefined : t('review.cardAria', { n: position })} aria-hidden={ghost || undefined} inert={ghost} tabIndex={ghost ? undefined : -1} ref={ghost ? undefined : nodeRef} {...link}>
     <header className="review-card-head"><span className="review-card-number" aria-hidden="true">{numberOf(index)}</span><span className="review-card-category">{t(finding.category === 'decision' ? 'review.decision' : 'review.fix')}</span>{structuralLabel && <span className="review-card-structural" data-structural-kind={finding.structural_kind ?? undefined}>{structuralLabel}</span>}<span className="review-card-counter figures">{t('review.counter', { n: position, total })}</span></header>
     <p className="review-card-reason">{finding.rationale}</p>
-    <div className="review-diff" data-compare={compare ? 'paragraph' : 'sentence'}><Diff before={compare ? pair.before : finding.anchor.quote} after={compare ? pair.after : proposal} compact={compare} /></div>
-    {edit !== null && <textarea className="review-edit-input" aria-label={t('review.editLabel')} autoFocus value={edit} maxLength={4000} disabled={busy} onChange={event => setEdit(event.target.value)} onKeyDown={event => { const action = cardEditKey(event.nativeEvent); if (!action) return; event.preventDefault(); if (action === 'close') setEdit(null); else if (!busy && !notice) adopt(); }} />}
+    <div className="review-diff" data-compare={compare ? 'paragraph' : 'sentence'}><Diff before={compare ? pair.before : finding.anchor.quote} after={compare ? pair.after : proposal} compact={compare} />{proposal === '' && <small className="review-card-category"> {t('inline.deleteLabel')}</small>}</div>
+    {edit !== null && <textarea className="review-edit-input" aria-label={t('review.editLabel')} autoFocus value={edit} maxLength={4000} disabled={busy} onChange={event => setEdit(event.target.value)} onKeyDown={event => { const action = cardEditKey(event.nativeEvent); if (!action) return; event.preventDefault(); if (action === 'close') setEdit(null); else adopt(); }} />}
     {decision && <p className="review-effective"><BookIcon /><span>{t('review.effective')}</span><strong>{statementFor(decision, judgments ?? []) || decision}</strong></p>}
     {notice && <p className="review-card-notice" role="alert">{notice}</p>}
     <div className="review-card-actions">
-      <button type="button" className="review-btn review-btn-secondary" disabled={busy || Boolean(notice) || !proposal.trim()} onClick={adopt}>{t('action.accept')}</button>
+      <button type="button" className="review-btn review-btn-secondary" disabled={!canAdopt} onClick={adopt}>{t('action.accept')}</button>
       <button type="button" className="review-btn review-btn-quiet review-edit-toggle" aria-pressed={edit !== null} disabled={busy || Boolean(notice)} onClick={() => setEdit(current => current === null ? finding.proposal : null)}>{t(edit === null ? 'review.editBeforeAdopt' : 'review.editRevert')}</button>
       <button type="button" className="review-btn review-btn-quiet" disabled={busy} onClick={() => onSkip(reason)}>{t('review.skip')}</button>
       <span className="review-switch"><span id={id}>{t('review.compare')}</span><button type="button" role="switch" aria-checked={compare} aria-labelledby={id} className="review-switch-track" onClick={() => setCompare(value => !value)}><span className="review-switch-thumb" /></button></span>

@@ -207,7 +207,7 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
       event.stopPropagation();
       focusFinding(anchor.findingId);
     };
-    const isActive = Boolean(anchor.proposal.trim()) && view?.activeFindingId === anchor.findingId;
+    const isActive = anchor.pending && view?.activeFindingId === anchor.findingId;
     // The sentence the card is about: a soft wash and an accent underline (the card shows the change itself).
     if (isActive) {
       decorations.push(Decoration.inline(matches[0].from, matches[0].to, { class: 'review-target' }));
@@ -219,9 +219,9 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
       element.className = 'review-anchor-widget';
       element.setAttribute('aria-label', t('review.finding', { n: anchor.number }));
       const label = document.createElement('span');
-      label.className = anchor.proposal.trim() ? 'review-anchor-badge is-open' : 'review-anchor-badge';
+      label.className = anchor.pending ? 'review-anchor-badge is-open' : 'review-anchor-badge';
       label.textContent = badge;
-      if (anchor.proposal.trim()) {
+      if (anchor.pending) {
         label.setAttribute('role', 'button');
         label.setAttribute('tabindex', '0');
         label.addEventListener('click', activate);
@@ -229,7 +229,7 @@ const reviewAnchorDecorations = (doc: Editor['state']['doc'], anchors: ReviewAnc
       }
       element.append(label);
       return element;
-    }, { side: 1, key: `review-anchor-${anchor.number}-${anchor.findingId}-${anchor.proposal.trim() ? 'open' : 'done'}` }));
+    }, { side: 1, key: `review-anchor-${anchor.number}-${anchor.findingId}-${anchor.pending ? 'open' : 'done'}` }));
   }
   // Cards and the waiting card sit by the sentence they are about; with none, by the section's heading.
   if (view?.hostKey) {

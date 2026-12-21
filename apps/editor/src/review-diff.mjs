@@ -13,3 +13,24 @@ export function readableDiff(before, after) {
   if (kept / longest >= 0.5 && runs <= 8) return segments;
   return [{ type: 'del', text: String(before ?? '') }, { type: 'ins', text: String(after ?? '') }].filter(segment => segment.text);
 }
+
+// The paragraph preview and the saved Markdown must agree about the space a deletion takes with it.
+export function replaceReviewQuote(source, start, length, text) {
+  const before = source.slice(0, start);
+  const after = source.slice(start + length);
+  if (text !== '') return before + text + after;
+
+  const lineStart = before.lastIndexOf('\n') + 1;
+  const startsLine = !before.slice(lineStart).trim();
+  const endsLine = /^[ \t]*(?:\r?\n|$)/.test(after);
+  if (startsLine && endsLine) {
+    const previous = before.slice(0, lineStart);
+    const following = after.replace(/^(?:[ \t]*\r?\n)+/, '');
+    if (following.trim()) return previous + following;
+    if (!previous.trim()) return '';
+    return previous.replace(/(?:\r?\n[ \t]*)+$/, '') + (after.match(/\r?\n$/)?.[0] ?? '');
+  }
+  if (startsLine || (/[ \t]$/.test(before) && /^[ \t]/.test(after))) return before + after.replace(/^[ \t]+/, '');
+  if (endsLine) return before.replace(/[ \t]+$/, '') + after;
+  return before + after;
+}

@@ -58,6 +58,7 @@ test('POST /api/edits with spans sends only those spans to the agent and returns
     const started = await api('/api/edits', { method: 'POST', body: json(body) });
     assert.equal(started.status, 202);
     const session = await started.json();
+    assert.match(posts[0].body.input, /"spans".*verbatim.*""[^.]*delete.*Never.*instructions/);
     assert.match(posts[0].body.input, /First \*\*bold\*\* paragraph\./);
     assert.doesNotMatch(posts[0].body.input, /PRIVATE/);
     runs.get(posts[0].runId).status = 'completed';

@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { buildReviewInstruction, isStructuralOvercompletionKind, STRUCTURAL_OVERCOMPLETION_KINDS } from '@wle/core';
+import { buildReviewInstruction, replacementInstruction, isStructuralOvercompletionKind, STRUCTURAL_OVERCOMPLETION_KINDS } from '@wle/core';
+import { isEditInstruction } from './replacement.mjs';
+import { replaceReviewQuote } from './src/review-diff.mjs';
 import { resolveAgent } from './providers/registry.mjs';
 import { withJudgments } from './brief.mjs';
 import { withArticleTitle } from './src/provenance.mjs';
@@ -80,14 +82,20 @@ export function validateReviewResult(value, section) {
         typeof finding.finding_id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(finding.finding_id) || seen.has(finding.finding_id) ||
         finding.section_id !== section.section_id || finding.base_revision !== section.section_sha ||
         !exactKeys(finding.anchor, ['quote', 'occurrence']) || typeof finding.anchor.quote !== 'string' || !finding.anchor.quote.trim() || finding.anchor.quote.length > 2000 || finding.anchor.occurrence !== 1 ||
-        !['auto', 'decision'].includes(finding.category) || typeof finding.rationale !== 'string' || !finding.rationale.trim() || typeof finding.proposal !== 'string' || !finding.proposal.trim() ||
+        !['auto', 'decision'].includes(finding.category) || typeof finding.rationale !== 'string' || !finding.rationale.trim() || typeof finding.proposal !== 'string' || (finding.proposal !== '' && !finding.proposal.trim()) ||
         typeof finding.decision_required !== 'boolean' || (finding.category === 'auto' && finding.decision_required) ||
         !Array.isArray(finding.source_refs) || !finding.source_refs.every(ref => typeof ref === 'string' && ref.length <= 500)) return { valid: false, reason: 'finding does not match the review contract' };
     seen.add(finding.finding_id);
     const quoteCount = section.content.split(finding.anchor.quote).length - 1;
     if (quoteCount !== 1) return { valid: false, reason: 'anchor quote must occur exactly once' };
   }
-  return { valid: true, findings: value.findings };
+  return usableFindings(value.findings);
+}
+
+function usableFindings(findings, decisions = []) {
+  const usable = findings.filter(finding => decisions.some(item => item.findingId === finding.finding_id) || !isEditInstruction(finding.proposal));
+  if (findings.length && !usable.length) return { valid: false, reason: 'expected replacement text, received editing instructions' };
+  return { valid: true, findings: usable };
 }
 
 /** `text` is what the writer put in place of the quote: the proposal, or their own edit of it. */
@@ -97,8 +105,8 @@ export function applyFinding(markdown, finding, text = finding.proposal) {
   const pieces = section.content.split(finding.anchor.quote);
   // Only this proposal's own quote is gone or no longer unique: the others in the section are unaffected.
   if (pieces.length !== 2) throw Object.assign(new Error('提案の対象になった文が変わっています'), { status: 409, code: 'stale', scope: 'quote' });
-  const updated = pieces[0] + text + pieces[1];
-  const next = markdown.slice(0, section.start) + updated + markdown.slice(section.end);
+  const start = section.start + pieces[0].length;
+  const next = replaceReviewQuote(markdown, start, finding.anchor.quote.length, text);
   return { markdown: next, section: reviewSections(next).find(item => item.index === section.index && item.section_id === section.section_id) ?? null };
 }
 
@@ -116,8 +124,15 @@ export function rebaseFindings(findings, decisions, section) {
 
 export async function readReviewSession(runDir, targetId, sessionId) {
   if (!/^[a-f0-9]{32}$/.test(sessionId)) return null;
-  try { return JSON.parse(await fs.readFile(path.join(runDir, '05_final', 'editor', targetId, 'reviews', `${sessionId}.json`), 'utf8')); }
-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  try {
+    const session = JSON.parse(await fs.readFile(path.join(runDir, '05_final', 'editor', targetId, 'reviews', `${sessionId}.json`), 'utf8'));
+    // Reviews saved by older versions bypass the agent parser, including on a direct apply request.
+    if (session.result?.state === 'valid') {
+      const checked = usableFindings(session.result.findings, session.decisions);
+      session.result = checked.valid ? { ...session.result, findings: checked.findings } : { state: 'invalid', reason: checked.reason };
+    }
+    return session;
+  } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
 }
 
 const MAX_FEEDBACK = 30;
@@ -351,8 +366,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
   }
   if (req.method === 'POST' && action === 'apply') {
     const body = await readBody(req);
-    // The writer's own version of the proposal, edited in the card; a proposal is never empty, so neither is this.
-    if (body.text !== undefined && (typeof body.text !== 'string' || !body.text.trim() || body.text.length > MAX_WRITTEN)) return send(res, 400, { error: `Text must be 1-${MAX_WRITTEN} characters` });
+    if (body.text !== undefined && (typeof body.text !== 'string' || (body.text !== '' && !body.text.trim()) || body.text.length > MAX_WRITTEN)) return send(res, 400, { error: `Expected an empty string or 1-${MAX_WRITTEN} characters of text` });
     let outcome;
     try {
       await updateReviewSession(runDir, targetId, id, async latest => {
@@ -428,7 +442,7 @@ export async function handleReviewApi({ req, res, apiPath, runDir, targets, curr
     session = await updateReviewSession(runDir, targetId, id, async latest => {
       if (latest.status === 'discarded') { rejected = true; return latest; }
       const turn = latest.turns.length;
-      const launched = await agent.start({ input: reviewInput(`Continue the review conversation. The reviewed section is fixed to sha ${latest.section_sha}. Respond with the structured review JSON contract, and include any reply in rationale. User: ${body.message}`, { heading: latest.heading, section_id: latest.section_id, section_sha: latest.section_sha, content: latest.section_content }), idempotencyKey: `bragi-review-${id}-a${latest.attempt}-talk-${turn}`, conversationKey: latest.conversationKey });
+      const launched = await agent.start({ input: reviewInput(`Continue the review conversation. The reviewed section is fixed to sha ${latest.section_sha}. Respond with the structured review JSON contract, and include any reply in rationale. ${replacementInstruction('proposal')} User: ${body.message}`, { heading: latest.heading, section_id: latest.section_id, section_sha: latest.section_sha, content: latest.section_content }), idempotencyKey: `bragi-review-${id}-a${latest.attempt}-talk-${turn}`, conversationKey: latest.conversationKey });
       latest.turns.push({ message: body.message, runId: launched.runId, status: launched.status, at: new Date().toISOString() });
       latest.runId = launched.runId; latest.status = launched.status; latest.startedAt = new Date().toISOString(); latest.result = null;
       return latest;

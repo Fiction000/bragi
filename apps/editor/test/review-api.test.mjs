@@ -161,6 +161,7 @@ test('talk starts one continued run and only a completed answer creates a dedupl
 
     const talked = await Promise.all(['この判断の出典を確認してください。', '判断に必要な証拠も教えてください。'].map(message => api(`/api/reviews/${session.id}/talk?target=review-sample`, { method: 'POST', body: json({ message }) })));
     assert.deepEqual(talked.map(response => response.status), [202, 202]);
+    for (const { body } of posts) assert.match(body.input, /"proposal".*verbatim.*""[^.]*delete.*Never.*instructions/);
     assert.equal(posts.length, 3);
     assert.deepEqual(new Set(posts.slice(1).map(post => post.headers['idempotency-key'])), new Set([`bragi-review-${session.id}-a1-talk-0`, `bragi-review-${session.id}-a1-talk-1`]));
     failedRunId = posts[2].runId;
@@ -435,8 +436,8 @@ test('apply takes the writer\'s edited text: it goes into the draft, is recorded
     const section = reviewSections(draft.state.markdown)[0];
     const session = await (await api('/api/reviews/start?target=edit', { method: 'POST', body: json({ sectionId: section.section_id, baseRevision: draft.revision }) })).json();
     await api(`/api/reviews/${session.id}?target=edit`);
-    // A text that is not a non-empty string of at most 4000 characters is refused before anything is written.
-    for (const text of [42, null, '', '   \n', 'x'.repeat(4001), ['Alpha']]) {
+    // An empty string deletes the quote. Whitespace alone is invalid.
+    for (const text of [42, null, '   \n', 'x'.repeat(4001), ['Alpha']]) {
       const refused = await apply(session.id, { findingId: 'f1', text });
       assert.equal(refused.status, 400, JSON.stringify(text));
     }
@@ -446,11 +447,11 @@ test('apply takes the writer\'s edited text: it goes into the draft, is recorded
     assert.equal((await edited.json()).markdown, '# Edit\n\nAlpha, in my own words. Beta wording. Gamma wording.\n');
     // The same text as the proposal is an ordinary accept: nothing extra is recorded.
     assert.equal((await apply(session.id, { findingId: 'f2', text: 'Beta, clearer.' })).status, 200);
-    assert.equal((await apply(session.id, { findingId: 'f3' })).status, 200);
+    assert.equal((await apply(session.id, { findingId: 'f3', text: '' })).status, 200);
     const saved = await (await api('/api/drafts/edit')).json();
-    assert.equal(saved.state.markdown, '# Edit\n\nAlpha, in my own words. Beta, clearer. Gamma, clearer.\n');
+    assert.equal(saved.state.markdown, '# Edit\n\nAlpha, in my own words. Beta, clearer.\n');
     const record = JSON.parse(await readFile(path.join(run, '05_final/editor/edit/reviews', `${session.id}.json`), 'utf8'));
-    assert.deepEqual(record.decisions.map(item => [item.findingId, item.action, item.text ?? null]), [['f1', 'applied', 'Alpha, in my own words.'], ['f2', 'applied', null], ['f3', 'applied', null]]);
+    assert.deepEqual(record.decisions.map(item => [item.findingId, item.action, item.text ?? null]), [['f1', 'applied', 'Alpha, in my own words.'], ['f2', 'applied', null], ['f3', 'applied', '']]);
     assert.equal('text' in record.decisions[1], false);
   } finally {
     await new Promise(resolve => server.close(resolve)); await new Promise(resolve => agentServer.close(resolve)); await rm(tmp, { recursive: true, force: true });

@@ -10,7 +10,7 @@ type Section = { index: number; heading: string; section_id: string; section_sha
 const RUNNING = ['queued', 'running', 'in_progress'];
 
 type Session = { id: string; runId: string; status: string; section_id: string; section_sha: string; section_content?: string; startedAt?: string; createdAt?: string; result: null | ({ state: string; findings?: Finding[]; reason?: string } & AgentFailure); decisions: { findingId: string; action: string; reason?: string }[]; turns: { message: string; runId: string; status: string }[]; judgments?: number };
-export type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; proposal: string };
+export type ReviewAnchor = { quote: string; sectionIndex: number; heading: string; hasPreface: boolean; number: number; findingId: string; pending: boolean };
 /** What the editor needs to draw around the selected section: where the cards go, what to tint, what the heading trigger says. */
 export type ReviewView = { sectionIndex: number; heading: string; hasPreface: boolean; hostKey: string | null; activeFindingId: string | null; hold: boolean; count: number; waiting: boolean };
 
@@ -179,7 +179,7 @@ export default function ReviewPanel({ apiBase, targetId, revision, markdown, sav
   const hasPreface = sections[0]?.heading === '本文' && !sections[0].heading.startsWith('#');
   useEffect(() => {
     if (!section || !live || stale || live.result?.state !== 'valid') { onAnchors([]); return; }
-    onAnchors(findings.map((finding, index) => ({ quote: finding.anchor.quote, sectionIndex: section.index, heading: section.heading, hasPreface, number: index + 1, findingId: finding.finding_id, proposal: decisionFor(finding) ? '' : finding.proposal })));
+    onAnchors(findings.map((finding, index) => ({ quote: finding.anchor.quote, sectionIndex: section.index, heading: section.heading, hasPreface, number: index + 1, findingId: finding.finding_id, pending: !decisionFor(finding) })));
   }, [live?.result, live?.section_sha, live?.decisions, stale, section?.section_id, section?.section_sha, section?.index, section?.heading, hasPreface, onAnchors]);
   // Stable for the panel's lifetime: it reads the latest state from a ref, so polls and lookups don't re-create it
   // (which would make the editor drop the trigger under the pointer).

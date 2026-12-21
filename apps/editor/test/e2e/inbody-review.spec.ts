@@ -594,3 +594,44 @@ test('a question asked while a review is open stays under the text at 1440, out 
     expect(box.x).toBeLessThan(column.x + column.width);
   } finally { await app.agent.close(); }
 });
+
+test('section deletions stay actionable, can be edited or skipped, and save clean Markdown', async ({ page }) => {
+  const paragraph = ARTICLE.split('\n\n')[1];
+  const app = await startApp({ findings: [
+    { ...FINDINGS[0], id: 'unsafe', proposal: 'この文を削除し、「橋の上で」から節を始める。' },
+    { ...FINDINGS[0], quote: paragraph, proposal: '', rationale: '次の段落から書き始めると、橋の上の様子がすぐに浮かびます。' },
+    { ...FINDINGS[1], proposal: '' }, { ...FINDINGS[2], proposal: '' },
+  ] });
+  try {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto(app.origin);
+    await startReview(page);
+    const first = card(page, 'f1');
+    await expect(first.locator('.review-diff del')).toHaveText(paragraph);
+    await expect(first.locator('.review-diff ins')).toHaveCount(0);
+    await expect(first.getByText('削除の提案')).toBeVisible();
+    await expect(first.locator('.review-card-counter')).toHaveText('1 / 3');
+    await expect(page.locator('.review-target')).toHaveText(paragraph);
+    await expect(page.locator('.review-anchor-badge.is-open')).toHaveCount(3);
+    await first.screenshot({ path: path.join(await evidence(), 'section-deletion.png') });
+    await first.getByRole('button', { name: '採用', exact: true }).click();
+    const after = ARTICLE.replace(paragraph + '\n\n', '');
+    await expect.poll(async () => (await app.draft()).state.markdown).toBe(after);
+
+    const second = card(page, 'f2');
+    await second.getByRole('button', { name: '編集してから採用' }).click();
+    const input = second.locator('.review-edit-input');
+    await expect(input).toHaveValue('');
+    await input.fill('  ');
+    const accept = second.getByRole('button', { name: '採用', exact: true });
+    await expect(accept).toBeDisabled();
+    await input.fill('雲が映っています。');
+    await expect(second.getByText('削除の提案')).toHaveCount(0);
+    await accept.click();
+    await card(page, 'f3').getByRole('button', { name: '使わない', exact: true }).click();
+    await expect(page.locator('[data-done-action="discarded"]')).toBeVisible();
+    await page.reload();
+    await expect(page.locator('.ProseMirror')).toContainText('雲が映っています。');
+    expect((await app.draft()).state.markdown).toBe(after.replace(FINDINGS[1].quote, '雲が映っています。'));
+  } finally { await app.agent.close(); }
+});

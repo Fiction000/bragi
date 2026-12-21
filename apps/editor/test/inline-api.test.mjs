@@ -60,6 +60,7 @@ test('inline edit API validates revision and scope, forwards through the agent c
     assert.equal((await fetch(`${foreignOrigin}/api/edits/${session.id}?target=inline-sample`)).status, 404);
     assert.equal(posts[0].headers.authorization, `Bearer ${FAKE_KEY}`);
     assert.equal(posts[0].headers['x-hermes-session-key'], `bragi-edit-${session.id}`);
+    assert.match(posts[0].body.input, /"replacement".*verbatim.*""[^.]*delete.*Never.*instructions/);
     assert.match(posts[0].body.input, /Before phrase after/);
     assert.doesNotMatch(posts[0].body.input, /PRIVATE other paragraph/);
     assert.deepEqual(Object.keys(base).sort(), ['context_after', 'context_before', 'occurrence', 'quote', 'request', 'revision', 'target']);

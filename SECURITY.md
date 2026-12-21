@@ -6,7 +6,7 @@ Bragi is currently in pre-1.0 development. Security fixes are applied to `main` 
 
 | Version | Supported |
 | --- | --- |
-| `main` and the latest release (currently `v0.1.0-beta.2`) | Yes |
+| `main` and the latest release (see [GitHub Releases](https://github.com/Fiction000/bragi/releases/latest)) | Yes |
 | Older releases | No |
 
 ## Reporting a Vulnerability

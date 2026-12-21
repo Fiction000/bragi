@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { artifactHook, buildConfig, SIGNED_IDENTITY_MISSING } from '../build-config.mjs';
 import { notarize, notaryAuth } from '../notarize.mjs';
 import { signatureProblems } from '../signature.mjs';
-import { verifySigned } from '../verify-signed.mjs';
+import { extractDmgVersion, verifySigned, verifyVersionConsistency } from '../verify-signed.mjs';
 
 const root = new URL('../', import.meta.url);
 const pkg = JSON.parse(await readFile(new URL('package.json', root), 'utf8'));
@@ -20,7 +20,10 @@ test('without BRAGI_MAC_SIGN the build is the ad hoc one from package.json, on e
   for (const platform of ['darwin', 'linux', 'win32']) {
     for (const env of [{}, { BRAGI_MAC_SIGN: '' }, { BRAGI_MAC_SIGN: '0' }]) {
       const config = await buildConfig(pkg.build, { env, platform, listIdentities: () => assert.fail('the keychain is not read') });
-      assert.deepEqual(config, pkg.build);
+      assert.deepEqual(config, {
+        ...pkg.build,
+        dmg: { ...pkg.build.dmg, artifactName: `Bragi-${pkg.version}-\${arch}.\${ext}` },
+      });
       assert.equal(config.mac.identity, '-');
       assert.equal(config.mac.hardenedRuntime, false);
     }
@@ -31,13 +34,31 @@ test('a BRAGI_MAC_SIGN value other than 1 is refused instead of building ad hoc'
   await assert.rejects(signed({ BRAGI_MAC_SIGN: 'true' }), /BRAGI_MAC_SIGN must be 1/);
 });
 
-test('BRAGI_DMG_VERSION overrides the dmg artifact filename without mutating package.json', async () => {
-  const adHoc = await buildConfig(pkg.build, { env: { BRAGI_DMG_VERSION: '0.1.0-beta.3' }, platform: 'darwin', listIdentities: () => assert.fail('the keychain is not read') });
-  assert.equal(adHoc.dmg.artifactName, 'Bragi-0.1.0-beta.3-${arch}.${ext}');
-  const signedCfg = await signed({ BRAGI_DMG_VERSION: '0.1.0-beta.3' });
-  assert.equal(signedCfg.dmg.artifactName, 'Bragi-0.1.0-beta.3-${arch}.${ext}');
-  assert.equal(signedCfg.dmg.sign, false);
-  await assert.rejects(buildConfig(pkg.build, { env: { BRAGI_DMG_VERSION: '../bad' }, platform: 'darwin' }), /BRAGI_DMG_VERSION/);
+test('dmg.artifactName always uses package.json version and rejects any mismatching BRAGI_DMG_VERSION', async () => {
+  const expectedName = `Bragi-${pkg.version}-\${arch}.\${ext}`;
+
+  const defaultAdHoc = await buildConfig(pkg.build, { env: {}, platform: 'darwin', listIdentities: () => assert.fail('the keychain is not read') });
+  assert.equal(defaultAdHoc.dmg.artifactName, expectedName);
+
+  const matchingAdHoc = await buildConfig(pkg.build, { env: { BRAGI_DMG_VERSION: pkg.version }, platform: 'darwin', listIdentities: () => assert.fail('the keychain is not read') });
+  assert.equal(matchingAdHoc.dmg.artifactName, expectedName);
+
+  const matchingSigned = await signed({ BRAGI_DMG_VERSION: pkg.version });
+  assert.equal(matchingSigned.dmg.artifactName, expectedName);
+  assert.equal(matchingSigned.dmg.sign, false);
+
+  for (const bad of ['0.1.0-beta.7', 'v0.1.0-beta.7', `v${pkg.version}`, '0.2.0', '0.2.2', '../bad']) {
+    await assert.rejects(
+      buildConfig(pkg.build, { env: { BRAGI_DMG_VERSION: bad }, platform: 'darwin', listIdentities: () => assert.fail('the keychain is not read') }),
+      /BRAGI_DMG_VERSION/,
+      `expected mismatching BRAGI_DMG_VERSION="${bad}" to be rejected`,
+    );
+    await assert.rejects(
+      signed({ BRAGI_DMG_VERSION: bad }),
+      /BRAGI_DMG_VERSION/,
+      `expected mismatching signed BRAGI_DMG_VERSION="${bad}" to be rejected`,
+    );
+  }
 });
 
 test('the signed build hardens the runtime, uses the entitlements and leaves the identity to the certificate', async () => {
@@ -103,7 +124,9 @@ function fakeRun(answer = () => undefined) {
   const run = async (command, args) => {
     const call = [command, ...args];
     calls.push(call);
-    return { code: 0, stdout: '', stderr: command === 'codesign' && args[0] === '-dvv' ? display() : command === 'spctl' ? 'accepted\nsource=Notarized Developer ID' : '', ...answer(call) };
+    const defaultStdout = command === 'plutil' && args[0] === '-extract' ? `${pkg.version}\n` : '';
+    const defaultStderr = command === 'codesign' && args[0] === '-dvv' ? display() : command === 'spctl' ? 'accepted\nsource=Notarized Developer ID' : '';
+    return { code: 0, stdout: defaultStdout, stderr: defaultStderr, ...answer(call) };
   };
   return { calls, run };
 }
@@ -182,9 +205,55 @@ test('no credentials means nothing is run, and a failed staple or validate fails
   }
 });
 
-test('the checker mounts read-only, assesses the app, asks it for get_context and detaches', async () => {
+test('extractDmgVersion and verifyVersionConsistency enforce 3-point version match (Info.plist, package.json, DMG name)', () => {
+  assert.equal(extractDmgVersion('/tmp/dist/Bragi-0.2.1-arm64.dmg'), '0.2.1');
+  assert.equal(extractDmgVersion('Bragi-0.3.0-beta.1-universal.dmg'), '0.3.0-beta.1');
+  assert.equal(extractDmgVersion('Bragi.dmg'), null);
+  assert.equal(extractDmgVersion('Bragi-0.1.0-beta.dmg'), null);
+  assert.equal(extractDmgVersion('Other-0.2.1-arm64.dmg'), null);
+
+  const ok = verifyVersionConsistency({
+    dmgPath: '/tmp/dist/Bragi-0.2.1-arm64.dmg',
+    infoPlistVersion: '0.2.1',
+    packageVersion: '0.2.1',
+  });
+  assert.deepEqual(ok, {
+    ok: true,
+    version: '0.2.1',
+    infoPlistVersion: '0.2.1',
+    packageVersion: '0.2.1',
+    dmgVersion: '0.2.1',
+  });
+
+  // DMG filename alone drifted to 0.1.0-beta.7
+  assert.throws(
+    () => verifyVersionConsistency({ dmgPath: 'Bragi-0.1.0-beta.7-arm64.dmg', infoPlistVersion: '0.2.1', packageVersion: '0.2.1' }),
+    /0\.1\.0-beta\.7[\s\S]*0\.2\.1|0\.2\.1[\s\S]*0\.1\.0-beta\.7/,
+  );
+
+  // Info.plist alone drifted to 0.2.0
+  assert.throws(
+    () => verifyVersionConsistency({ dmgPath: 'Bragi-0.2.1-arm64.dmg', infoPlistVersion: '0.2.0', packageVersion: '0.2.1' }),
+    /0\.2\.0[\s\S]*0\.2\.1|0\.2\.1[\s\S]*0\.2\.0/,
+  );
+
+  // package.json mismatch
+  assert.throws(
+    () => verifyVersionConsistency({ dmgPath: 'Bragi-0.2.1-arm64.dmg', infoPlistVersion: '0.2.1', packageVersion: '0.2.2' }),
+    /0\.2\.2[\s\S]*0\.2\.1|0\.2\.1[\s\S]*0\.2\.2/,
+  );
+
+  // Invalid DMG filename
+  assert.throws(
+    () => verifyVersionConsistency({ dmgPath: 'Bragi.dmg', infoPlistVersion: '0.2.1', packageVersion: '0.2.1' }),
+    /DMG filename/i,
+  );
+});
+
+test('the checker mounts read-only, verifies 3-point version match, assesses the app, asks it for get_context and detaches', async () => {
+  const dmgName = `Bragi-${pkg.version}-arm64.dmg`;
   const { calls, run } = fakeRun();
-  await verifySigned('Bragi.dmg', { run, mountPoint: '/mnt/x' });
+  await verifySigned(dmgName, { run, mountPoint: '/mnt/x' });
   const names = calls.map(c => c.slice(0, 3).join(' '));
   const attach = calls.find(c => c[1] === 'attach');
   for (const flag of ['-readonly', '-nobrowse', '/mnt/x']) assert.ok(attach.includes(flag), flag);
@@ -193,24 +262,30 @@ test('the checker mounts read-only, assesses the app, asks it for get_context an
   assert.ok(names.includes('spctl --assess --type'));
   const app = path.join('/mnt/x', 'Bragi.app');
   assert.ok(calls.some(c => c[0] === 'codesign' && c.includes('--deep') && c.at(-1) === app));
+  assert.ok(calls.some(c => c[0] === 'plutil' && c.includes('CFBundleShortVersionString') && c.at(-1) === path.join(app, 'Contents', 'Info.plist')));
   const smoke = calls.find(c => c[0] === process.execPath);
   assert.deepEqual(smoke.slice(1), [fileURLToPath(new URL('smoke-mcp.mjs', root)), '--app', path.join(app, 'Contents', 'MacOS', 'Bragi')]);
 });
 
 test('every failing check fails the checker, and a mounted dmg is still detached', async () => {
-  for (const bad of [
-    c => c[1] === '--verify' && c.at(-1).endsWith('.dmg') ? { code: 1 } : undefined,
-    c => c[1] === '-dvv' && c[2].endsWith('.dmg') ? { stderr: display({ authority: null, flags: '0x2(adhoc)' }) } : undefined,
-    c => c[2] === 'validate' ? { code: 65 } : undefined,
-    c => c[1] === '--verify' && c.at(-1).endsWith('.app') ? { code: 1 } : undefined,
-    c => c[1] === '-dvv' && c[2].endsWith('.app') ? { stderr: display({ flags: '0x0(none)' }) } : undefined,
-    c => c[0] === 'spctl' ? { code: 3 } : undefined,
-    c => c[0] === 'spctl' ? { stderr: 'accepted\nsource=Developer ID' } : undefined,
-    c => c[0] === process.execPath ? { code: 1 } : undefined,
+  const dmgName = `Bragi-${pkg.version}-arm64.dmg`;
+  for (const [dmg, bad] of [
+    [dmgName, c => c[1] === '--verify' && c.at(-1).endsWith('.dmg') ? { code: 1 } : undefined],
+    [dmgName, c => c[1] === '-dvv' && c[2].endsWith('.dmg') ? { stderr: display({ authority: null, flags: '0x2(adhoc)' }) } : undefined],
+    [dmgName, c => c[2] === 'validate' ? { code: 65 } : undefined],
+    [dmgName, c => c[1] === '--verify' && c.at(-1).endsWith('.app') ? { code: 1 } : undefined],
+    [dmgName, c => c[1] === '-dvv' && c[2].endsWith('.app') ? { stderr: display({ flags: '0x0(none)' }) } : undefined],
+    [dmgName, c => c[0] === 'plutil' ? { stdout: '0.2.0\n' } : undefined],
+    [dmgName, c => c[0] === 'plutil' ? { code: 1, stderr: 'missing key' } : undefined],
+    ['Bragi-0.1.0-beta.7-arm64.dmg', () => undefined],
+    ['Bragi.dmg', () => undefined],
+    [dmgName, c => c[0] === 'spctl' ? { code: 3 } : undefined],
+    [dmgName, c => c[0] === 'spctl' ? { stderr: 'accepted\nsource=Developer ID' } : undefined],
+    [dmgName, c => c[0] === process.execPath ? { code: 1 } : undefined],
   ]) {
     const { calls, run } = fakeRun(bad);
-    await assert.rejects(verifySigned('Bragi.dmg', { run, mountPoint: '/mnt/x' }), String(bad));
-    if (calls.some(c => c[1] === 'attach')) assert.deepEqual(calls.at(-1), ['hdiutil', 'detach', '/mnt/x'], String(bad));
+    await assert.rejects(verifySigned(dmg, { run, mountPoint: '/mnt/x' }), `${dmg}: ${String(bad)}`);
+    if (calls.some(c => c[1] === 'attach')) assert.deepEqual(calls.at(-1), ['hdiutil', 'detach', '/mnt/x'], `${dmg}: ${String(bad)}`);
   }
 });
 

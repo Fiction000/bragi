@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runCli, type CliIo } from '../src/cli-commands.ts';
@@ -429,5 +429,47 @@ test('doctor trims whitespace around BRAGI_CODEX_BIN', async () => {
       env: { ...env, PATH: '', BRAGI_AGENT: 'codex', BRAGI_CODEX_BIN: '  ' + process.execPath + '  ' },
     });
     assert.equal(report.checks.find(c => c.id === 'agent')?.status, 'pass');
+  });
+});
+
+test('bragi doctor sends package.json version as MCP initialize clientInfo.version', async () => {
+  const corePkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+  await withWorkspace(async ({ home, configFile, env }) => {
+    const capturePath = path.join(home, 'init-client-info.json');
+    const mockMcp = path.join(home, 'mock-mcp.mjs');
+    await writeFile(
+      mockMcp,
+      [
+        "import { writeFileSync } from 'node:fs';",
+        "import { createInterface } from 'node:readline';",
+        'const rl = createInterface({ input: process.stdin });',
+        'rl.on("line", (line) => {',
+        '  if (!line.trim()) return;',
+        '  const msg = JSON.parse(line);',
+        '  if (msg.method === "initialize") {',
+        '    writeFileSync(process.env.CAPTURE_PATH, JSON.stringify(msg.params?.clientInfo ?? null));',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "mock", version: "0" } } }) + "\\n");',
+        '  } else if (msg.method === "tools/list") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "submit_draft" }, { name: "get_context" }, { name: "list_drafts" }] } }) + "\\n");',
+        '  } else if (msg.method === "tools/call") {',
+        '    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: JSON.stringify({ drafts: [], warnings: [] }) }] } }) + "\\n");',
+        '  }',
+        '});',
+      ].join('\n'),
+    );
+
+    const report = await runDoctor({
+      configPath: configFile,
+      noHttp: true,
+      clients: ['claude-code'],
+      launch: { command: process.execPath, args: [mockMcp], env: { CAPTURE_PATH: capturePath }, blocked: null },
+      home,
+      env,
+      systemDirs: [],
+      checkSystemApps: false,
+    });
+    assert.equal(report.checks.find((c) => c.id === 'mcp_server')?.status, 'pass');
+    const clientInfo = JSON.parse(await readFile(capturePath, 'utf8'));
+    assert.deepEqual(clientInfo, { name: 'bragi-doctor', version: corePkg.version });
   });
 });

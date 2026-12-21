@@ -470,14 +470,18 @@ npm run dist                   # ad-hoc signed arm64 DMG in apps/desktop/dist
 
 #### Signed & notarized DMG (Developer ID)
 
-Requires a **Developer ID Application** certificate (Keychain or `CSC_LINK` / `CSC_KEY_PASSWORD`) and Apple notarization credentials (`BRAGI_NOTARY_PROFILE` stored via `xcrun notarytool store-credentials`, or `APPLE_API_KEY_PATH` / `APPLE_API_KEY_ID` / `APPLE_API_ISSUER`):
+Requires a **Developer ID Application** certificate (Keychain or `CSC_LINK` / `CSC_KEY_PASSWORD`) and Apple notarization credentials (`BRAGI_NOTARY_PROFILE` stored via `xcrun notarytool store-credentials`, or `APPLE_API_KEY_PATH` / `APPLE_API_KEY_ID` / `APPLE_API_ISSUER`).
+
+All workspace manifests share one SemVer version (`node scripts/check-release-version.mjs --manifests-only`), and `dist:signed` always derives the DMG filename from `apps/desktop/package.json` (`Bragi-<version>-arm64.dmg`). During pre-1.0 development, `check-release-version.mjs` allows only monotonically increasing SemVer tags (excluding the target tag itself) because only the latest release line is supported; backports to older lines and re-issuing past tags are intentionally rejected. Publish the npm tarball (`.tgz`) and the signed, notarized `.dmg` together under the same matching `v<version>` tag:
 
 ```sh
+VERSION="$(node -p "require('./package.json').version")"
+node scripts/check-release-version.mjs --tag "v${VERSION}"
 cd apps/desktop
-BRAGI_DMG_VERSION=0.1.0-beta.6 npm run dist:signed
+npm run dist:signed
 export BRAGI_NOTARY_PROFILE=<profile>
-npm run notarize -- dist/Bragi-0.1.0-beta.6-arm64.dmg
-npm run verify:signed -- dist/Bragi-0.1.0-beta.6-arm64.dmg
+npm run notarize -- "dist/Bragi-${VERSION}-arm64.dmg"
+npm run verify:signed -- "dist/Bragi-${VERSION}-arm64.dmg"
 ```
 
 `build/entitlements.mac.plist` requests only `com.apple.security.cs.allow-jit`, required by V8 under the hardened runtime for both the Electron window and `ELECTRON_RUN_AS_NODE=1` MCP execution.

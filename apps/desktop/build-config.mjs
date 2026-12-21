@@ -2,7 +2,7 @@
 // build for distribution: Developer ID, hardened runtime, secure timestamp, and a failure if any of those is not there.
 // electron-builder alone is not enough for that: without a Developer ID certificate it can sign with another one (an
 // "Apple Development" certificate) or skip signing in a pull request build, and still succeed.
-import { rm } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { must, run as runProgram } from './run.mjs';
 import { checkSignature } from './signature.mjs';
@@ -38,14 +38,29 @@ export const artifactHook = ({ run = runProgram, remove = file => rm(file, { for
   }
 };
 
-export async function buildConfig(base, { env = process.env, platform = process.platform, listIdentities = keychainIdentities } = {}) {
-  const dmgVersion = env.BRAGI_DMG_VERSION?.trim() ?? '';
-  if (dmgVersion && !/^[0-9A-Za-z.-]+$/.test(dmgVersion)) {
-    throw new Error(`BRAGI_DMG_VERSION must contain only letters, digits, dots, and hyphens, not "${dmgVersion}".`);
+async function readDesktopPackageVersion() {
+  const pkg = JSON.parse(await readFile(new URL('package.json', import.meta.url), 'utf8'));
+  const version = typeof pkg?.version === 'string' ? pkg.version.trim() : '';
+  if (!version) throw new Error('apps/desktop/package.json is missing a valid "version" field.');
+  return version;
+}
+
+export async function buildConfig(base, { env = process.env, platform = process.platform, listIdentities = keychainIdentities, packageVersion } = {}) {
+  const resolvedVersion = (packageVersion ?? (await readDesktopPackageVersion())).trim();
+  if (!resolvedVersion || !/^[0-9A-Za-z.-]+$/.test(resolvedVersion)) {
+    throw new Error(`apps/desktop/package.json version must contain only letters, digits, dots, and hyphens, not "${resolvedVersion}".`);
   }
-  const withArtifact = dmgVersion
-    ? { ...base, dmg: { ...base.dmg, artifactName: `${base.productName ?? 'Bragi'}-${dmgVersion}-\${arch}.\${ext}` } }
-    : base;
+  const dmgVersion = env.BRAGI_DMG_VERSION?.trim() ?? '';
+  if (dmgVersion && dmgVersion !== resolvedVersion) {
+    throw new Error(
+      `BRAGI_DMG_VERSION ("${dmgVersion}") does not match apps/desktop/package.json version ("${resolvedVersion}"). ` +
+      'Overriding the DMG filename independently of package.json is disabled; update package.json versions instead.',
+    );
+  }
+  const withArtifact = {
+    ...base,
+    dmg: { ...base.dmg, artifactName: `${base.productName ?? 'Bragi'}-${resolvedVersion}-\${arch}.\${ext}` },
+  };
   const mode = env.BRAGI_MAC_SIGN ?? '';
   if (mode === '' || mode === '0') return withArtifact;
   if (mode !== '1') throw new Error(`BRAGI_MAC_SIGN must be 1 (signed) or unset (ad hoc), not "${mode}".`);

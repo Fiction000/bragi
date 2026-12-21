@@ -13,6 +13,7 @@ import { createBragiMcpServer } from '../src/server.ts';
 import { createStoreAccess } from '../src/store-access.ts';
 import { defaultTokenPath, ensureMcpToken, readMcpToken, rotateMcpToken, verifyBearerToken } from '../src/token.ts';
 
+const mcpPkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 const KEY = 'a'.repeat(32);
 const NOW = '2026-12-11T00:00:00.000Z';
 const ARTICLE = '# 見出し\n\n本文の段落です。\n';
@@ -142,7 +143,7 @@ test('mcp over Streamable HTTP: the same seventeen tools as stdio, list_docs and
   closers.push(async () => { await transport.terminateSession().catch(() => {}); await client.close(); });
 
   assert.equal(server.url, `http://127.0.0.1:${server.port}/mcp`);
-  assert.deepEqual(client.getServerVersion(), { name: 'writing-local-editor', version: '0.2.0' });
+  assert.deepEqual(client.getServerVersion(), { name: 'writing-local-editor', version: mcpPkg.version });
   const names = (await client.listTools()).tools.map(x => x.name).sort();
   assert.deepEqual(names, [
     'get_candidates', 'get_context', 'get_copy_changes', 'get_draft', 'get_recurrence', 'get_user_edits_since',

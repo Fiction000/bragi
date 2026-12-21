@@ -23,6 +23,7 @@ import {
 import { createStoreAccess } from '../src/store-access.ts';
 import { registerTools } from '../src/tools.ts';
 
+const mcpPkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 const WORKSPACE_KEY = 'c'.repeat(32);
 const NOW = '2026-12-12T00:00:00.000Z';
 const LEGACY = ['get_candidates', 'get_context', 'get_draft', 'get_recurrence', 'list_drafts', 'propose_decision', 'submit_draft'];
@@ -63,7 +64,7 @@ async function connectStdio(t: TestContext, args: string[], extraEnv: Record<str
 
 async function connectInMemory(t: TestContext, env: NodeJS.ProcessEnv, draftsRoot: string) {
   const access = createStoreAccess({ env, draftsRoot });
-  const server = new McpServer({ name: 'writing-local-editor', version: '0.2.0' });
+  const server = new McpServer({ name: 'writing-local-editor', version: mcpPkg.version });
   registerTools(server, { options: { draftsRoot }, store: access });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);

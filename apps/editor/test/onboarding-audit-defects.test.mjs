@@ -101,7 +101,7 @@ test('DEF-01: agentErrorText localizes code agent_unconfigured in ja and en for 
   }
 });
 
-test('DEF-04 & DEF-05: README and reference docs match shipped beta.6 DMG version and MCP get_context optional slug/medium behavior', async () => {
+test('DEF-04 & DEF-05: README keeps shipped beta.6 link, reference docs use single-SemVer DMG flow, and MCP get_context documents optional slug/medium', async () => {
   const readme = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
   const reference = await readFile(path.join(repoRoot, 'docs', 'reference.md'), 'utf8');
   assert.doesNotMatch(readme, /0\.1\.0-beta\.[345]/);
@@ -109,8 +109,10 @@ test('DEF-04 & DEF-05: README and reference docs match shipped beta.6 DMG versio
   assert.doesNotMatch(readme, /`slug` is required; unregistered slugs return an error/);
   assert.match(readme, /get_context[\s\S]{0,220}optional/i);
   assert.match(readme, /get_context[\s\S]{0,260}medium/i);
-  assert.doesNotMatch(reference, /0\.1\.0-beta\.[345]/);
-  assert.match(reference, /Bragi-0\.1\.0-beta\.6-arm64\.dmg/);
+  assert.doesNotMatch(reference, /BRAGI_DMG_VERSION=0\.1\.0-beta\./);
+  assert.doesNotMatch(reference, /0\.1\.0-beta\.\d+/);
+  assert.match(reference, /check-release-version\.mjs/);
+  assert.match(reference, /dist\/Bragi-\$\{VERSION\}-arm64\.dmg/);
   assert.doesNotMatch(reference, /`slug` is required; unregistered slugs return an error/);
   assert.match(reference, /get_context[\s\S]{0,220}optional/i);
   assert.match(reference, /get_context[\s\S]{0,260}medium/i);

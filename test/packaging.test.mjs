@@ -6,7 +6,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import YAML from 'yaml';
-import { checkReleaseVersion } from '../scripts/check-release-version.mjs';
+import {
+  checkManifestVersions,
+  checkMonotonicTag,
+  checkReleaseVersion,
+  compareSemver,
+  parseSemver,
+  VERSIONED_MANIFESTS,
+} from '../scripts/check-release-version.mjs';
 import { auditTarballManifest } from '../scripts/smoke-pack.mjs';
 import { parseChecksumsFile, renderUpdatedCask, renderUpdatedFormula, updateHomebrewFiles } from '../packaging/homebrew/update-formula.mjs';
 
@@ -21,18 +28,148 @@ test('checkReleaseVersion accepts matching repo version and rejects mismatches o
   assert.equal(ok.tarballName, `bragi-cms-${pkg.version}.tgz`);
   assert.equal(ok.dmgName, `Bragi-${pkg.version}-arm64.dmg`);
   assert.equal(ok.prerelease, pkg.version.includes('-'));
+  assert.ok(VERSIONED_MANIFESTS.includes('apps/editor/package.json'));
 
   await assert.rejects(() => checkReleaseVersion({ tag: '0.1.0', repoRoot }), /Invalid release tag/);
   await assert.rejects(() => checkReleaseVersion({ tag: 'v9.9.9', repoRoot }), /Version mismatch/);
 });
 
+test('checkManifestVersions verifies all repo manifests match and rejects drift or whitespace-padded versions', async (t) => {
+  const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
+  const repoCheck = await checkManifestVersions({ repoRoot });
+  assert.equal(repoCheck.ok, true);
+  assert.equal(repoCheck.manifests.length, VERSIONED_MANIFESTS.length);
+  assert.equal(repoCheck.version, pkg.version);
+  assert.ok(repoCheck.manifests.some((m) => m.path === 'apps/editor/package.json' && m.version === pkg.version));
+
+  const cliOut = await execFileAsync(process.execPath, [path.join(repoRoot, 'scripts/check-release-version.mjs'), '--manifests-only', '--json'], { cwd: repoRoot });
+  const parsed = JSON.parse(cliOut.stdout);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.version, pkg.version);
+
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-drift-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const writeSet = async (dir, overrides = {}) => {
+    const files = [
+      ['package.json', { name: 'bragi-cms', version: pkg.version }],
+      ['apps/desktop/package.json', { name: 'bragi-desktop', version: pkg.version }],
+      ['apps/editor/package.json', { name: '@wle/editor', version: pkg.version }],
+      ['apps/mcp/package.json', { name: '@wle/mcp', version: pkg.version }],
+      ['packages/core/package.json', { name: '@wle/core', version: pkg.version }],
+      ['packages/store/package.json', { name: '@wle/store', version: pkg.version }],
+    ];
+    for (const [rel, obj] of files) {
+      const abs = path.join(dir, rel);
+      await mkdir(path.dirname(abs), { recursive: true });
+      await writeFile(abs, JSON.stringify({ ...obj, ...(overrides[rel] ?? {}) }, null, 2));
+    }
+  };
+
+  await writeSet(tmp, { 'apps/editor/package.json': { version: '1.0.0' } });
+  await assert.rejects(() => checkManifestVersions({ repoRoot: tmp }), /apps\/editor\/package\.json.*1\.0\.0/);
+
+  // Leading/trailing whitespace in a manifest version must be explicitly rejected even when the trimmed SemVer matches.
+  const wsDir = path.join(tmp, 'ws-case');
+  await writeSet(wsDir, { 'apps/mcp/package.json': { version: ` ${pkg.version} ` } });
+  await assert.rejects(() => checkManifestVersions({ repoRoot: wsDir }), /apps\/mcp\/package\.json.*whitespace/i);
+});
+
+test('bundled dist/ binaries prefer __BRAGI_BUNDLED_VERSION__ over a stale parent package.json', async (t) => {
+  const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-bundled-ver-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const tmpOut = path.join(tmp, 'out');
+  const tmpEditorDist = path.join(tmp, 'editor-dist');
+  await mkdir(path.join(tmpEditorDist, 'assets'), { recursive: true });
+  await writeFile(path.join(tmpEditorDist, 'index.html'), '<!doctype html><html><body>ok</body></html>\n');
+  await writeFile(path.join(tmpEditorDist, 'assets', 'index-test.js'), 'console.log("ok");\n');
+  // Place a stale Bragi package.json in the parent directory of tmpOut to verify bundled version takes precedence.
+  await writeFile(path.join(tmp, 'package.json'), JSON.stringify({ name: 'bragi-cms', version: '0.0.1-stale' }));
+
+  await execFileAsync(
+    process.execPath,
+    [path.join(repoRoot, 'scripts', 'build-dist.mjs'), '--out-dir', tmpOut, '--editor-dist', tmpEditorDist],
+    { cwd: repoRoot },
+  );
+
+  const cliVer = await execFileAsync(process.execPath, [path.join(tmpOut, 'bragi.mjs'), '--version'], { cwd: tmp });
+  assert.equal(cliVer.stdout.trim(), `bragi ${pkg.version}`);
+  const serverVer = await execFileAsync(process.execPath, [path.join(tmpOut, 'server.mjs'), '--version'], { cwd: tmp });
+  assert.equal(serverVer.stdout.trim(), pkg.version);
+});
+
+test('compareSemver and checkMonotonicTag enforce SemVer 2.0.0 monotonic tag progression', async (t) => {
+  assert.equal(compareSemver('0.1.0-beta.7', '0.2.1') < 0, true);
+  assert.equal(compareSemver('0.2.1-beta.1', '0.2.1') < 0, true);
+  assert.equal(compareSemver('0.2.1-alpha.1', '0.2.1-alpha.beta') < 0, true);
+  assert.equal(compareSemver('0.2.1-beta.2', '0.2.1-beta.11') < 0, true);
+  assert.equal(compareSemver('0.2.1+build.1', '0.2.1+build.2'), 0);
+  assert.equal(compareSemver('0.10.0', '0.2.1') > 0, true);
+  assert.equal(parseSemver('0.2.1+abc').build, 'abc');
+
+  const baseTags = ['v0.1.0-beta.1', 'v0.1.0-beta.6', 'v0.2.0', 'v0.2.1'];
+
+  // Regressions below existing max stable v0.2.1 MUST fail.
+  assert.throws(() => checkMonotonicTag({ tag: 'v0.1.0-beta.7', existingTags: baseTags }), /monotonic|lower|v0\.2\.1/i);
+  assert.throws(() => checkMonotonicTag({ tag: 'v0.2.1-beta.1', existingTags: baseTags }), /monotonic|lower|v0\.2\.1/i);
+  assert.throws(() => checkMonotonicTag({ tag: 'v0.2.0', existingTags: baseTags }), /monotonic|lower|v0\.2\.1/i);
+
+  // Same-core prerelease regression (v0.3.0-beta.1 when v0.3.0-beta.2 exists) MUST fail.
+  assert.throws(
+    () => checkMonotonicTag({ tag: 'v0.3.0-beta.1', existingTags: [...baseTags, 'v0.3.0-beta.2'] }),
+    /monotonic|lower|v0\.3\.0-beta\.2/i,
+  );
+
+  // Forward stable patch v0.2.2 passes even when v0.2.2 itself is already in git tags or v0.3.0-beta.2 exists.
+  assert.equal(checkMonotonicTag({ tag: 'v0.2.2', existingTags: baseTags }).ok, true);
+  assert.equal(checkMonotonicTag({ tag: 'v0.2.2', existingTags: [...baseTags, 'v0.2.2'] }).ok, true);
+  assert.equal(checkMonotonicTag({ tag: 'v0.2.2', existingTags: [...baseTags, 'v0.3.0-beta.2'] }).ok, true);
+
+  // Forward prerelease v0.3.0-beta.1 passes above v0.2.1.
+  assert.equal(checkMonotonicTag({ tag: 'v0.3.0-beta.1', existingTags: baseTags }).ok, true);
+  assert.equal(checkMonotonicTag({ tag: 'v0.3.0-beta.3', existingTags: [...baseTags, 'v0.3.0-beta.2'] }).ok, true);
+
+  // End-to-end checkReleaseVersion with matching manifests still rejects a regressed tag.
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-mono-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const writeManifests = async (ver) => {
+    const files = [
+      ['package.json', { name: 'bragi-cms', version: ver }],
+      ['apps/desktop/package.json', { name: 'bragi-desktop', version: ver }],
+      ['apps/editor/package.json', { name: '@wle/editor', version: ver }],
+      ['apps/mcp/package.json', { name: '@wle/mcp', version: ver }],
+      ['packages/core/package.json', { name: '@wle/core', version: ver }],
+      ['packages/store/package.json', { name: '@wle/store', version: ver }],
+    ];
+    for (const [rel, obj] of files) {
+      const abs = path.join(tmp, rel);
+      await mkdir(path.dirname(abs), { recursive: true });
+      await writeFile(abs, JSON.stringify(obj, null, 2));
+    }
+  };
+
+  await writeManifests('0.1.0-beta.7');
+  await assert.rejects(() => checkReleaseVersion({ tag: 'v0.1.0-beta.7', repoRoot: tmp, existingTags: baseTags }), /v0\.2\.1/);
+
+  await writeManifests('0.2.2');
+  const okNext = await checkReleaseVersion({ tag: 'v0.2.2', repoRoot: tmp, existingTags: [...baseTags, 'v0.2.2'] });
+  assert.equal(okNext.ok, true);
+  assert.equal(okNext.version, '0.2.2');
+
+  await writeManifests('0.3.0-beta.1');
+  const okBeta = await checkReleaseVersion({ tag: 'v0.3.0-beta.1', repoRoot: tmp, existingTags: baseTags });
+  assert.equal(okBeta.ok, true);
+  assert.equal(okBeta.prerelease, true);
+});
+
 test('checkReleaseVersion detects prerelease tags when all manifests match', async (t) => {
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-ver-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
-  const ver = '0.2.0-beta.1';
+  const ver = '0.3.0-beta.1';
   const files = [
     ['package.json', { name: 'bragi-cms', version: ver }],
     ['apps/desktop/package.json', { name: 'bragi-desktop', version: ver }],
+    ['apps/editor/package.json', { name: '@wle/editor', version: ver }],
     ['packages/core/package.json', { name: '@wle/core', version: ver }],
     ['packages/store/package.json', { name: '@wle/store', version: ver }],
     ['apps/mcp/package.json', { name: '@wle/mcp', version: ver }],
@@ -42,9 +179,29 @@ test('checkReleaseVersion detects prerelease tags when all manifests match', asy
     await mkdir(path.dirname(abs), { recursive: true });
     await writeFile(abs, JSON.stringify(obj, null, 2));
   }
-  const r = await checkReleaseVersion({ tag: `v${ver}`, repoRoot: tmp });
+  const r = await checkReleaseVersion({ tag: `v${ver}`, repoRoot: tmp, existingTags: ['v0.2.1'] });
   assert.equal(r.prerelease, true);
   assert.equal(r.version, ver);
+});
+
+test('ci.yml checks manifest version alignment and release.yml fetches tags wherever check-release-version runs', async () => {
+  const ciWf = YAML.parse(await readFile(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8'));
+  const ciSteps = ciWf.jobs.test.steps ?? [];
+  assert.ok(
+    ciSteps.some((s) => typeof s.run === 'string' && s.run.includes('scripts/check-release-version.mjs') && s.run.includes('--manifests-only')),
+    'ci.yml must verify manifest version alignment on every PR',
+  );
+
+  const relWf = YAML.parse(await readFile(path.join(repoRoot, '.github/workflows/release.yml'), 'utf8'));
+  for (const [jobName, job] of Object.entries(relWf.jobs)) {
+    const steps = job.steps ?? [];
+    if (!steps.some((s) => typeof s.run === 'string' && s.run.includes('check-release-version.mjs'))) continue;
+    const checkout = steps.find((s) => typeof s.uses === 'string' && s.uses.startsWith('actions/checkout@'));
+    assert.ok(
+      checkout?.with?.['fetch-tags'] === true || checkout?.with?.['fetch-depth'] === 0,
+      `${jobName} must fetch git tags before running check-release-version.mjs`,
+    );
+  }
 });
 
 test('package.json publishConfig does not hardcode provenance (controlled by workflow flag)', async () => {

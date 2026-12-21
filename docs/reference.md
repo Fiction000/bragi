@@ -472,7 +472,7 @@ npm run dist                   # ad-hoc signed arm64 DMG in apps/desktop/dist
 
 Requires a **Developer ID Application** certificate (Keychain or `CSC_LINK` / `CSC_KEY_PASSWORD`) and Apple notarization credentials (`BRAGI_NOTARY_PROFILE` stored via `xcrun notarytool store-credentials`, or `APPLE_API_KEY_PATH` / `APPLE_API_KEY_ID` / `APPLE_API_ISSUER`).
 
-All workspace manifests share one SemVer version (`node scripts/check-release-version.mjs --manifests-only`), and `dist:signed` always derives the DMG filename from `apps/desktop/package.json` (`Bragi-<version>-arm64.dmg`). Publish the npm tarball (`.tgz`) and the signed, notarized `.dmg` together under the same matching `v<version>` tag:
+All workspace manifests share one SemVer version (`node scripts/check-release-version.mjs --manifests-only`), and `dist:signed` always derives the DMG filename from `apps/desktop/package.json` (`Bragi-<version>-arm64.dmg`). During pre-1.0 development, `check-release-version.mjs` allows only monotonically increasing SemVer tags (excluding the target tag itself) because only the latest release line is supported; backports to older lines and re-issuing past tags are intentionally rejected. Publish the npm tarball (`.tgz`) and the signed, notarized `.dmg` together under the same matching `v<version>` tag:
 
 ```sh
 VERSION="$(node -p "require('./package.json').version")"

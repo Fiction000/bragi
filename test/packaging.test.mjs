@@ -34,34 +34,68 @@ test('checkReleaseVersion accepts matching repo version and rejects mismatches o
   await assert.rejects(() => checkReleaseVersion({ tag: 'v9.9.9', repoRoot }), /Version mismatch/);
 });
 
-test('checkManifestVersions verifies all repo manifests match and rejects drift such as apps/editor at 1.0.0', async (t) => {
+test('checkManifestVersions verifies all repo manifests match and rejects drift or whitespace-padded versions', async (t) => {
+  const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
   const repoCheck = await checkManifestVersions({ repoRoot });
   assert.equal(repoCheck.ok, true);
   assert.equal(repoCheck.manifests.length, VERSIONED_MANIFESTS.length);
-  assert.equal(repoCheck.version, '0.2.1');
-  assert.ok(repoCheck.manifests.some((m) => m.path === 'apps/editor/package.json' && m.version === '0.2.1'));
+  assert.equal(repoCheck.version, pkg.version);
+  assert.ok(repoCheck.manifests.some((m) => m.path === 'apps/editor/package.json' && m.version === pkg.version));
 
   const cliOut = await execFileAsync(process.execPath, [path.join(repoRoot, 'scripts/check-release-version.mjs'), '--manifests-only', '--json'], { cwd: repoRoot });
   const parsed = JSON.parse(cliOut.stdout);
   assert.equal(parsed.ok, true);
-  assert.equal(parsed.version, '0.2.1');
+  assert.equal(parsed.version, pkg.version);
 
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-drift-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
-  const files = [
-    ['package.json', { name: 'bragi-cms', version: '0.2.1' }],
-    ['apps/desktop/package.json', { name: 'bragi-desktop', version: '0.2.1' }],
-    ['apps/editor/package.json', { name: '@wle/editor', version: '1.0.0' }],
-    ['apps/mcp/package.json', { name: '@wle/mcp', version: '0.2.1' }],
-    ['packages/core/package.json', { name: '@wle/core', version: '0.2.1' }],
-    ['packages/store/package.json', { name: '@wle/store', version: '0.2.1' }],
-  ];
-  for (const [rel, obj] of files) {
-    const abs = path.join(tmp, rel);
-    await mkdir(path.dirname(abs), { recursive: true });
-    await writeFile(abs, JSON.stringify(obj, null, 2));
-  }
+  const writeSet = async (dir, overrides = {}) => {
+    const files = [
+      ['package.json', { name: 'bragi-cms', version: pkg.version }],
+      ['apps/desktop/package.json', { name: 'bragi-desktop', version: pkg.version }],
+      ['apps/editor/package.json', { name: '@wle/editor', version: pkg.version }],
+      ['apps/mcp/package.json', { name: '@wle/mcp', version: pkg.version }],
+      ['packages/core/package.json', { name: '@wle/core', version: pkg.version }],
+      ['packages/store/package.json', { name: '@wle/store', version: pkg.version }],
+    ];
+    for (const [rel, obj] of files) {
+      const abs = path.join(dir, rel);
+      await mkdir(path.dirname(abs), { recursive: true });
+      await writeFile(abs, JSON.stringify({ ...obj, ...(overrides[rel] ?? {}) }, null, 2));
+    }
+  };
+
+  await writeSet(tmp, { 'apps/editor/package.json': { version: '1.0.0' } });
   await assert.rejects(() => checkManifestVersions({ repoRoot: tmp }), /apps\/editor\/package\.json.*1\.0\.0/);
+
+  // Leading/trailing whitespace in a manifest version must be explicitly rejected even when the trimmed SemVer matches.
+  const wsDir = path.join(tmp, 'ws-case');
+  await writeSet(wsDir, { 'apps/mcp/package.json': { version: ` ${pkg.version} ` } });
+  await assert.rejects(() => checkManifestVersions({ repoRoot: wsDir }), /apps\/mcp\/package\.json.*whitespace/i);
+});
+
+test('bundled dist/ binaries prefer __BRAGI_BUNDLED_VERSION__ over a stale parent package.json', async (t) => {
+  const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-bundled-ver-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const tmpOut = path.join(tmp, 'out');
+  const tmpEditorDist = path.join(tmp, 'editor-dist');
+  await mkdir(path.join(tmpEditorDist, 'assets'), { recursive: true });
+  await writeFile(path.join(tmpEditorDist, 'index.html'), '<!doctype html><html><body>ok</body></html>\n');
+  await writeFile(path.join(tmpEditorDist, 'assets', 'index-test.js'), 'console.log("ok");\n');
+  // Place a stale Bragi package.json in the parent directory of tmpOut to verify bundled version takes precedence.
+  await writeFile(path.join(tmp, 'package.json'), JSON.stringify({ name: 'bragi-cms', version: '0.0.1-stale' }));
+
+  await execFileAsync(
+    process.execPath,
+    [path.join(repoRoot, 'scripts', 'build-dist.mjs'), '--out-dir', tmpOut, '--editor-dist', tmpEditorDist],
+    { cwd: repoRoot },
+  );
+
+  const cliVer = await execFileAsync(process.execPath, [path.join(tmpOut, 'bragi.mjs'), '--version'], { cwd: tmp });
+  assert.equal(cliVer.stdout.trim(), `bragi ${pkg.version}`);
+  const serverVer = await execFileAsync(process.execPath, [path.join(tmpOut, 'server.mjs'), '--version'], { cwd: tmp });
+  assert.equal(serverVer.stdout.trim(), pkg.version);
 });
 
 test('compareSemver and checkMonotonicTag enforce SemVer 2.0.0 monotonic tag progression', async (t) => {

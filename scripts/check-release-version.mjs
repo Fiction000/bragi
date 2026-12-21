@@ -106,7 +106,11 @@ export async function checkManifestVersions({ repoRoot = path.resolve(import.met
       baselineVersion = parsed.version;
     }
     manifests.push({ path: rel, name: parsed.name, version: parsed.version });
-    if (typeof parsed.version !== 'string' || !SEMVER_RE.test(parsed.version.trim())) {
+    if (typeof parsed.version !== 'string') {
+      invalid.push(`${rel} (${parsed.name ?? 'unnamed'}): invalid SemVer "${parsed.version}"`);
+    } else if (parsed.version !== parsed.version.trim()) {
+      invalid.push(`${rel} (${parsed.name ?? 'unnamed'}): version "${parsed.version}" contains leading or trailing whitespace`);
+    } else if (!SEMVER_RE.test(parsed.version)) {
       invalid.push(`${rel} (${parsed.name ?? 'unnamed'}): invalid SemVer "${parsed.version}"`);
     }
   }

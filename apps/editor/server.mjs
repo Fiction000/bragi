@@ -2023,12 +2023,13 @@ if (isDirectServerInvocation()) {
     process.exit(0);
   }
   const option = name => { const i = args.indexOf(name); return i < 0 ? null : args[i + 1]; };
+  const isDesktop = args.includes('--desktop');
   const port = Number(option('--port') ?? PORT);
   process.env.PATH = await enrichedPath();
   normalizeAgentEnv();
   let started;
   let shouldRecordOrigin = false;
-  if (args.includes('--desktop')) {
+  if (isDesktop) {
     shouldRecordOrigin = true;
     // The desktop app: everything comes from the settings file (BRAGI_CONFIG), which the first-launch screen writes.
     started = (async () => {
@@ -2148,7 +2149,8 @@ if (isDirectServerInvocation()) {
     } else if (error?.code === 'EADDRINUSE') {
       const busyPort = Number.isInteger(error.port) ? error.port : port;
       const nextPort = Number.isInteger(busyPort) && busyPort > 0 && busyPort < 65535 ? busyPort + 1 : 4318;
-      process.stderr.write(`Port ${busyPort} is already in use. Start on another port with: bragi-editor --port ${nextPort}\n`);
+      if (isDesktop) process.stderr.write(`bragi-error: ${error.code}\n`);
+      process.stderr.write(`Port ${busyPort} is already in use (EADDRINUSE). Start on another port with: bragi-editor --port ${nextPort}\n`);
     } else {
       process.stderr.write(`${error.message}\n`);
     }

@@ -7,6 +7,8 @@ const FIXED_PORT = 43170;
 const EDITOR_ORIGIN_FILE = 'editor-origin.json';
 const READY = /Local Editor listening at http:\/\/127\.0\.0\.1:(\d+)\r?\n/;
 const NODE_NOTICE = /^\(node:\d+\) |^\(Use `/;
+const ERROR_CODE = /^bragi-error:\s*([A-Z0-9_]+)\r?$/m;
+const PORT_IN_USE = /^(?:(?:Error:\s*)?listen EADDRINUSE\b|Port \d+ is already in use\b)/m;
 // The first list of thousands of files grows V8's young generation, and an idle server never gives it back: a small
 // one keeps the server's idle memory near what it holds (about 60 MB less at 5,000 files).
 const SERVER_EXEC_ARGV = ['--max-semi-space-size=4'];
@@ -68,9 +70,14 @@ function attempt({ fork, entry, configFile, token, appExecutable, baseEnv, timeo
     let settled = false;
     let failTimer = null;
     const timers = [];
-    // Node's own notices are not the reason a start failed; the timeout or exit message is, unless the server said more.
-    const said = () => err.split('\n').filter(line => line.trim() && !NODE_NOTICE.test(line)).join('\n').trim();
-    const fail = message => Object.assign(new Error(said() || message), { busy: /EADDRINUSE/.test(err) });
+    // Node's own notices and structured error-code lines are not the reason a start failed; the timeout or exit message is, unless the server said more.
+    const said = () => err.split('\n').filter(line => line.trim() && !NODE_NOTICE.test(line) && !ERROR_CODE.test(line)).join('\n').trim();
+    const fail = message => {
+      const code = ERROR_CODE.exec(err)?.[1] ?? null;
+      return Object.assign(new Error(said() || message), {
+        busy: code ? code === 'EADDRINUSE' : PORT_IN_USE.test(err),
+      });
+    };
     const settle = (finish, value) => { if (settled) return; settled = true; timers.forEach(clearTimeout); finish(value); };
     const giveUp = message => { child.kill(); settle(reject, fail(message)); };
     timers.push(setTimeout(() => giveUp(`the server did not report a port within ${timeoutMs} ms`), timeoutMs));

@@ -2,11 +2,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const { startServer, FIXED_PORT } = createRequire(import.meta.url)('../server-process.cjs');
+
+function isolatedEnv(home, extra = {}) {
+  const base = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith('BRAGI_') && k !== 'PORT' && k !== 'ELECTRON_RUN_AS_NODE'),
+  );
+  return {
+    ...base,
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: path.join(home, '.config'),
+    XDG_STATE_HOME: path.join(home, '.local', 'state'),
+    ...extra,
+  };
+}
 
 const forkWithPipes = (entry, args, options) => fork(entry, args, { env: options.env, silent: true });
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -220,4 +235,113 @@ test('desktop main.cjs never clears editor-origin.json without an explicit pid',
     assert.match(args, /,\s*\{\s*pid:\s*[^}\s]+\s*\}/, `clearEditorOrigin(${args}) must pass explicit { pid }`);
   }
   assert.match(mainSrc, /if\s*\(\s*!serverPid\s*\)\s*return/, 'clearDesktopOrigin must skip clearing when serverPid is null');
+});
+
+test('the real server falls back to port 0 when the preferred port is already occupied', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'bragi-desktop-port-fallback-'));
+  const configFile = path.join(dir, 'bragi.config.json');
+  await mkdir(path.join(dir, 'vault', 'drafts'), { recursive: true });
+  await writeFile(configFile, JSON.stringify({ vault: path.join(dir, 'vault'), drafts: 'drafts' }));
+  const blocker = net.createServer();
+  await new Promise(resolve => blocker.listen(0, '127.0.0.1', resolve));
+  const occupiedPort = blocker.address().port;
+  const entry = path.resolve(import.meta.dirname, '../../editor/server.mjs');
+  const triedPorts = [];
+  const trackingFork = (e, args, options) => {
+    const idx = args.indexOf('--port');
+    if (idx >= 0) triedPorts.push(Number(args[idx + 1]));
+    return forkWithPipes(e, args, options);
+  };
+  let started = null;
+  try {
+    started = await startServer({
+      fork: trackingFork,
+      entry,
+      configFile,
+      token: 't',
+      ports: [occupiedPort, 0],
+      baseEnv: isolatedEnv(dir),
+    });
+    assert.deepEqual(triedPorts, [occupiedPort, 0]);
+    assert.notEqual(started.port, occupiedPort);
+    assert.ok(started.port > 0);
+    const ok = await fetch(`http://127.0.0.1:${started.port}/api/mode`, { headers: { cookie: 'bragi_desktop=t' } });
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).dashboard, true);
+  } finally {
+    if (started?.child) {
+      const exited = new Promise(resolve => {
+        if (started.child.exitCode !== null || started.child.signalCode !== null) return resolve();
+        started.child.once('exit', resolve);
+        started.child.kill('SIGTERM');
+      });
+      await exited;
+    }
+    await new Promise(resolve => blocker.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('structured bragi-error: EADDRINUSE triggers fallback regardless of wording and is stripped from surfaced errors', async () => {
+  const fake = await fakeServer(`const port = process.argv[process.argv.indexOf('--port') + 1];
+if (port === '43170') { process.stderr.write('bragi-error: EADDRINUSE\\nCannot bind socket 43170\\n'); process.exit(1); }
+else { ${listening(61238)} }`);
+  const allBusy = await fakeServer(`process.stderr.write('bragi-error: EADDRINUSE\\nCannot bind socket 43170\\n'); process.exit(1);`);
+  let started = null;
+  try {
+    started = await startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't', graceMs: 200 });
+    assert.equal(started.port, 61238);
+    await assert.rejects(
+      startServer({ fork: forkWithPipes, entry: allBusy.entry, configFile: 'c', token: 't', ports: [43170], graceMs: 200 }),
+      error => {
+        assert.equal(error.busy, true);
+        assert.equal(error.message, 'Cannot bind socket 43170');
+        return true;
+      },
+    );
+  } finally {
+    started?.child.kill();
+    await fake.done();
+    await allBusy.done();
+  }
+});
+
+test('non-EADDRINUSE errors mentioning EADDRINUSE in a path or exiting from the real server do not trigger port fallback', async () => {
+  const fake = await fakeServer(`import { appendFileSync } from 'node:fs';
+appendFileSync(process.env.TRIES, 'x');
+process.stderr.write('BRAGI_CONFIG /tmp/EADDRINUSE/bragi.config.json cannot be read\\n'); process.exit(1);`);
+  const tries = path.join(fake.dir, 'tries');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'bragi-desktop-non-busy-'));
+  const entry = path.resolve(import.meta.dirname, '../../editor/server.mjs');
+  const realTriedPorts = [];
+  const trackingFork = (e, args, options) => {
+    const idx = args.indexOf('--port');
+    if (idx >= 0) realTriedPorts.push(Number(args[idx + 1]));
+    return forkWithPipes(e, args, options);
+  };
+  try {
+    await assert.rejects(
+      startServer({ fork: forkWithPipes, entry: fake.entry, configFile: 'c', token: 't', graceMs: 200, baseEnv: isolatedEnv(fake.dir, { TRIES: tries }) }),
+      error => {
+        assert.equal(error.busy, false);
+        assert.match(error.message, /cannot be read/);
+        return true;
+      },
+    );
+    assert.equal(await readFile(tries, 'utf8'), 'x');
+
+    // Also verify a real server.mjs startup error (--desktop without BRAGI_CONFIG) does not trigger port fallback.
+    await assert.rejects(
+      startServer({ fork: trackingFork, entry, configFile: '', token: 't', ports: [43170, 0], baseEnv: isolatedEnv(dir) }),
+      error => {
+        assert.equal(error.busy, false);
+        assert.match(error.message, /needs BRAGI_CONFIG/);
+        return true;
+      },
+    );
+    assert.deepEqual(realTriedPorts, [43170]);
+  } finally {
+    await fake.done();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -42,7 +42,9 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
 3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 
-> AI features (`⌘K` rewrites, section reviews, and finish-time suggested rules) use Codex CLI, Claude Code CLI, or an Anthropic API key. You can also **Start without an agent** to write, inspect diffs, and manage style rules right away, then connect an agent later in **Settings**.
+> **Installing beta.6?** Follow the [beta.6 setup guide](https://github.com/Fiction000/bragi/blob/v0.1.0-beta.6/README.md#quick-start-in-3-steps). In that DMG, in-editor AI (`⌘K` rewrites, section reviews, and finish-time suggested rules) uses Claude Code CLI or an Anthropic API key. You can connect Codex as an [external MCP client](https://github.com/Fiction000/bragi/blob/v0.1.0-beta.6/README.md#connect-ai-agents-mcp), but it isn't a built-in AI option in beta.6.
+>
+> **Running from `main`?** You can also use Codex CLI as the built-in AI agent. In either version, **Start without an agent** lets you write, inspect diffs, and manage style rules before connecting an agent in **Settings**.
 
 ---
 
@@ -162,7 +164,7 @@ bragi submit ./draft.md        # register a draft and print its editor URL
 bragi-editor                   # start the local editor at http://127.0.0.1:4317
 ```
 
-To use Codex for rewrites, questions, section reviews, and rule suggestions, sign in with `codex login` and set `BRAGI_AGENT=codex`. Bragi uses the top-level `model` in your Codex settings when available. Set `BRAGI_AGENT_MODEL=gpt-6.3-astra` to choose Astra 6.3 explicitly. In desktop Settings, choose **Codex** under **Built-in AI agent**. **External agents (MCP)** controls which apps can access Bragi.
+When running Bragi from `main`, to use Codex for rewrites, questions, section reviews, and rule suggestions, sign in with `codex login` and set `BRAGI_AGENT=codex`. Bragi uses the top-level `model` in your Codex settings when available. Set `BRAGI_AGENT_MODEL=gpt-6.3-astra` to choose Astra 6.3 explicitly. In desktop Settings, choose **Codex** under **Built-in AI agent**. **External agents (MCP)** controls which apps can access Bragi.
 
 Verify your setup in another terminal with `BRAGI_VAULT=~/bragi bragi doctor`.
 

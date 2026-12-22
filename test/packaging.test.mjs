@@ -22,7 +22,8 @@ const repoRoot = path.resolve(import.meta.dirname, '..');
 
 test('checkReleaseVersion accepts matching repo version and rejects mismatches or bad tags', async () => {
   const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
-  const ok = await checkReleaseVersion({ tag: `v${pkg.version}`, repoRoot });
+  const existingTags = ['v0.0.0'];
+  const ok = await checkReleaseVersion({ tag: `v${pkg.version}`, repoRoot, existingTags });
   assert.equal(ok.ok, true);
   assert.equal(ok.version, pkg.version);
   assert.equal(ok.tarballName, `bragi-cms-${pkg.version}.tgz`);
@@ -30,8 +31,8 @@ test('checkReleaseVersion accepts matching repo version and rejects mismatches o
   assert.equal(ok.prerelease, pkg.version.includes('-'));
   assert.ok(VERSIONED_MANIFESTS.includes('apps/editor/package.json'));
 
-  await assert.rejects(() => checkReleaseVersion({ tag: '0.1.0', repoRoot }), /Invalid release tag/);
-  await assert.rejects(() => checkReleaseVersion({ tag: 'v9.9.9', repoRoot }), /Version mismatch/);
+  await assert.rejects(() => checkReleaseVersion({ tag: '0.1.0', repoRoot, existingTags }), /Invalid release tag/);
+  await assert.rejects(() => checkReleaseVersion({ tag: 'v9.9.9', repoRoot, existingTags }), /Version mismatch/);
 });
 
 test('checkManifestVersions verifies all repo manifests match and rejects drift or whitespace-padded versions', async (t) => {
@@ -182,6 +183,59 @@ test('checkReleaseVersion detects prerelease tags when all manifests match', asy
   const r = await checkReleaseVersion({ tag: `v${ver}`, repoRoot: tmp, existingTags: ['v0.2.1'] });
   assert.equal(r.prerelease, true);
   assert.equal(r.version, ver);
+});
+
+test('checkMonotonicTag and checkReleaseVersion fail closed when no v* tags exist while --manifests-only still passes', async (t) => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'bragi-no-tags-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const ver = '0.2.2';
+  const files = [
+    ['package.json', { name: 'bragi-cms', version: ver }],
+    ['apps/desktop/package.json', { name: 'bragi-desktop', version: ver }],
+    ['apps/editor/package.json', { name: '@wle/editor', version: ver }],
+    ['apps/mcp/package.json', { name: '@wle/mcp', version: ver }],
+    ['packages/core/package.json', { name: '@wle/core', version: ver }],
+    ['packages/store/package.json', { name: '@wle/store', version: ver }],
+  ];
+  for (const [rel, obj] of files) {
+    const abs = path.join(tmp, rel);
+    await mkdir(path.dirname(abs), { recursive: true });
+    await writeFile(abs, JSON.stringify(obj, null, 2));
+  }
+  await execFileAsync('git', ['init'], { cwd: tmp });
+
+  // Direct API calls with empty/missing tags must fail closed.
+  assert.throws(
+    () => checkMonotonicTag({ tag: `v${ver}`, existingTags: [] }),
+    /No v\* git tags found.*(?:fetch-tags|git fetch --tags)/is,
+  );
+  assert.throws(() => checkMonotonicTag({ tag: `v${ver}`, existingTags: ['  '] }), /No v\* git tags found/i);
+  await assert.rejects(
+    () => checkReleaseVersion({ tag: `v${ver}`, repoRoot: tmp, existingTags: [] }),
+    /No v\* git tags found/i,
+  );
+
+  // CLI release tag check against a real tagless repo must fail closed.
+  const scriptPath = path.join(repoRoot, 'scripts/check-release-version.mjs');
+  await assert.rejects(
+    () => execFileAsync(process.execPath, [scriptPath, '--tag', `v${ver}`, '--repo-root', tmp], { cwd: repoRoot }),
+    (err) => err.code === 1 && /No v\* git tags found/i.test(err.stderr) && /fetch-tags|git fetch --tags/i.test(err.stderr),
+  );
+
+  // --manifests-only must still succeed without any tags.
+  const manifestsOut = await execFileAsync(
+    process.execPath,
+    [scriptPath, '--manifests-only', '--json', '--repo-root', tmp],
+    { cwd: repoRoot },
+  );
+  const parsed = JSON.parse(manifestsOut.stdout);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.version, ver);
+
+  // Non-empty existingTags monotonic check still works as expected.
+  const ok = await checkReleaseVersion({ tag: `v${ver}`, repoRoot: tmp, existingTags: ['v0.2.1'] });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.version, ver);
 });
 
 test('ci.yml checks manifest version alignment and release.yml fetches tags wherever check-release-version runs', async () => {

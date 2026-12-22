@@ -151,13 +151,22 @@ export function checkMonotonicTag({ tag, existingTags }) {
   const targetVersion = parseSemver(match[1]);
 
   const parsedOtherTags = [];
-  for (const rawTag of existingTags ?? []) {
+  let validTagCount = 0;
+  for (const rawTag of Array.isArray(existingTags) ? existingTags : []) {
     if (typeof rawTag !== 'string') continue;
     const trimmed = rawTag.trim();
-    if (!trimmed || trimmed === normalizedTag) continue;
+    if (!trimmed) continue;
     const m = SEMVER_TAG_RE.exec(trimmed);
     if (!m) continue;
+    validTagCount += 1;
+    if (trimmed === normalizedTag) continue;
     parsedOtherTags.push({ tag: trimmed, semver: parseSemver(m[1]) });
+  }
+
+  if (validTagCount === 0) {
+    throw new Error(
+      `No v* git tags found for monotonic check of "${normalizedTag}". Ensure repository tags are fetched (e.g. actions/checkout with fetch-tags: true or git fetch --tags).`,
+    );
   }
 
   let maxStable = null;

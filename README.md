@@ -7,8 +7,8 @@
 A local-first macOS app that turns your edits into plain Markdown **Style rules** and **Examples** that AI agents read before the next draft.
 
 <p>
-  <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.6/Bragi-0.1.0-beta.6-arm64.dmg">
-    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.1.0--beta.6--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.1.0-beta.6-arm64.dmg)">
+  <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.7/Bragi-0.1.0-beta.7-arm64.dmg">
+    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.1.0--beta.7--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.1.0-beta.7-arm64.dmg)">
   </a>
 </p>
 
@@ -38,13 +38,11 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 ## Quick Start in 3 Steps
 
-1. **Install Bragi** — Download [`Bragi-0.1.0-beta.6-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.6/Bragi-0.1.0-beta.6-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, start the local web editor from the [CLI section](#cli) instead.
+1. **Install Bragi** — Download [`Bragi-0.1.0-beta.7-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.7/Bragi-0.1.0-beta.7-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, start the local web editor from the [CLI section](#cli) instead.
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
 3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 
-> **Installing beta.6?** Follow the [beta.6 setup guide](https://github.com/Fiction000/bragi/blob/v0.1.0-beta.6/README.md#quick-start-in-3-steps). In that DMG, in-editor AI (`⌘K` rewrites, section reviews, and finish-time suggested rules) uses Claude Code CLI or an Anthropic API key. You can connect Codex as an [external MCP client](https://github.com/Fiction000/bragi/blob/v0.1.0-beta.6/README.md#connect-ai-agents-mcp), but it isn't a built-in AI option in beta.6.
->
-> **Running from `main`?** You can also use Codex CLI as the built-in AI agent. In either version, **Start without an agent** lets you write, inspect diffs, and manage style rules before connecting an agent in **Settings**.
+> AI features (`⌘K` rewrites, section reviews, and finish-time suggested rules) use Codex CLI, Claude Code CLI, or an Anthropic API key. You can also **Start without an agent** to write, inspect diffs, and manage style rules right away, then connect an agent later in **Settings**.
 
 ---
 
@@ -164,7 +162,7 @@ bragi submit ./draft.md        # register a draft and print its editor URL
 bragi-editor                   # start the local editor at http://127.0.0.1:4317
 ```
 
-When running Bragi from `main`, to use Codex for rewrites, questions, section reviews, and rule suggestions, sign in with `codex login` and set `BRAGI_AGENT=codex`. Bragi uses the top-level `model` in your Codex settings when available. Set `BRAGI_AGENT_MODEL=gpt-6.3-astra` to choose Astra 6.3 explicitly. In desktop Settings, choose **Codex** under **Built-in AI agent**. **External agents (MCP)** controls which apps can access Bragi.
+To use Codex for rewrites, questions, section reviews, and rule suggestions, sign in with `codex login` and set `BRAGI_AGENT=codex`. Bragi uses the top-level `model` in your Codex settings when available. Set `BRAGI_AGENT_MODEL=gpt-6.3-astra` to choose Astra 6.3 explicitly. In desktop Settings, choose **Codex** under **Built-in AI agent**. **External agents (MCP)** controls which apps can access Bragi.
 
 Verify your setup in another terminal with `BRAGI_VAULT=~/bragi bragi doctor`.
 

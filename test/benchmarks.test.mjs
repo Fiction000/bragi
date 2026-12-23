@@ -26,6 +26,20 @@ test('benchmarks: deterministic regression suite passes all invariants quickly v
   assert.equal(result.fixtures.activeDecisions, 42);
   assert.equal(result.fixtures.retiredDecisions, 2);
   assert.equal(result.fixtures.activeExamples, 36);
+  assert.ok(
+    result.fixtures.flat42StrippedChars > 0 && result.fixtures.flat42StrippedChars < result.fixtures.flat42Chars,
+    `expected YAML-stripped flat-42 (${result.fixtures.flat42StrippedChars}) < raw (${result.fixtures.flat42Chars})`,
+  );
+  assert.ok(
+    result.fixtures.flat120StrippedChars > 0 && result.fixtures.flat120StrippedChars < result.fixtures.flat120Chars,
+    `expected YAML-stripped flat-120 (${result.fixtures.flat120StrippedChars}) < raw (${result.fixtures.flat120Chars})`,
+  );
+  for (const row of result.budgets) {
+    assert.ok(
+      row.reductionCharsVsFlat120Stripped > 0.6,
+      `expected YAML-stripped flat-120 reduction > 60% for ${row.medium}, got ${(row.reductionCharsVsFlat120Stripped * 100).toFixed(1)}%`,
+    );
+  }
   assert.ok(result.elapsedMs < 5_000, `benchmark took ${result.elapsedMs}ms (>= 5000ms budget)`);
 
   // CLI subprocess smoke check

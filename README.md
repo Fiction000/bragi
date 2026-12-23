@@ -7,8 +7,8 @@
 Bragi saves your edits as Markdown style rules and examples that connected AI agents can use in future drafts.
 
 <p>
-  <a href="https://github.com/Fiction000/bragi/releases/download/v0.2.2/Bragi-0.2.2-arm64.dmg">
-    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.2.2--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.2.2-arm64.dmg)">
+  <a href="https://github.com/Fiction000/bragi/releases/download/v0.2.3/Bragi-0.2.3-arm64.dmg">
+    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.2.3--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.2.3-arm64.dmg)">
   </a>
 </p>
 
@@ -38,7 +38,7 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 ## Quick Start in 3 Steps
 
-1. **Install Bragi** — Download [`Bragi-0.2.2-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.2.2/Bragi-0.2.2-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, install Node.js 22.18 or later, then follow the [web editor setup instructions](#cli) for your shell.
+1. **Install Bragi** — Download [`Bragi-0.2.3-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.2.3/Bragi-0.2.3-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, install Node.js 22.18 or later, then follow the [web editor setup instructions](#cli) for your shell.
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
 3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 
@@ -104,27 +104,31 @@ Every rule you add is stored as one readable Markdown file (`D-YYYY-MM-DD-<slug>
 
 ## Measured Results
 
-In our tests, drafts written with Bragi's context met 98.7% of the checked rules, against 70.1% with no rules. Pasting all 42 rules into `CLAUDE.md` scored about the same (97.6%), but Bragi used 39–67% fewer characters.
+In our tests across 36 editorial tasks in 4 media, drafts written with Bragi's scoped context met **98.7%** of checked rules, up from **70.1%** with no rules (**+28.6 pp**; **24–0** blind cross-family judge vs no rules). Pasting all 42 rules into a flat `CLAUDE.md` reached similar rule adherence (**97.6%**), but leaked X-style noun-phrase bullets into Zenn tasks in **5/9** cases (vs **2/9** no-rules baseline and **1/9** with Bragi).
+
+**Honest context-size accounting:** the raw 42-file flat dump (`22,504 chars`) included `16,731 chars` (74%) of YAML frontmatter. Stripping YAML leaves `5,773 chars` of rules (`3,588 chars` for rule bodies and reasons alone), so at 42 rules Bragi with concrete before/after Golden Examples (`7,506–13,656 chars`) is actually **larger (`+30%` to `+137%`)** than YAML-stripped flat rules. Context-size savings kick in as a ledger grows: at **120 rules**, Bragi is **35–64% shorter even without YAML** (`7,506–13,656` vs `21,063 chars` YAML-stripped; `73–85%` raw).
 
 <details>
 <summary>Full evaluation table and methodology</summary>
 
-Evaluated on a 42-rule multi-medium decision ledger across **36 tasks** in 4 media (**24 unseen holdout**), **120 generations** (`gemini-4-neon-medium`), **144 blind cross-family judge comparisons** (Anthropic Claude 5.5, AB/BA position-swapped), and **10 blind human-author pairs**.
+Evaluated on a 42-rule multi-medium decision ledger across **36 tasks** in 4 media (**24 unseen holdout**, `200–700 chars` requested / `219–670 chars` actual), **120 generations** (`gemini-4-neon-medium`), **144 blind cross-family judge comparisons** (Anthropic Claude 5.5, AB/BA position-swapped), and **10 blind human-author pairs**.
 
 | Comparison | Context size (chars) | Deterministic compliance | Blind cross-family judge (AB/BA) |
 | :--- | :--- | :--- | :--- |
 | **Bragi vs No-Rules Baseline** | `7,506–13,656` vs `0` | **98.7% vs 70.1%** (**+28.6 pp**, 95% CI `[+21.3, +36.1 pp]`, `P(>0) = 1.0000`, `n=36`) | **24–0** (**100.0%** win rate, 100% position consistency, `+4.21/15 pts`, 24 unseen tasks) |
-| **Bragi vs Flat 42-rule `CLAUDE.md`** | **7,506–13,656 vs 22,504** (**39–67% fewer chars**) | **98.7% vs 97.6%** (`+1.1 pp`, `n=36`) | **50.0%** win rate (`12W–12T–12L`, `+0.29/15 pts`, `n=36`) |
-| **Bragi vs Flat 120-rule `CLAUDE.md`** *(synthetic scale stress, 12 unseen)* | **7,506–13,656 vs 51,252** (**73–85% fewer chars**, up to **6.8× leaner**) | `97.7%` vs `99.1%` (`n=12`) | **62.5%** win rate (`6W–3T–3L`, `+0.67/15 pts`, `P(>0) = 0.885`; vs Flat 42 on the same 12 tasks: `4W–5T–3L`, `+0.46/15 pts`) |
+| **Bragi vs Flat 42-rule `CLAUDE.md`** | `7,506–13,656` vs `5,773` YAML-stripped (**+30% to +137%**, incl. Golden Examples; `22,504` raw incl. 74% YAML) | **98.7% vs 97.6%** (`+1.1 pp`, `n=36`; Zenn noun-phrase bullet leaks **1/9 vs 5/9**, control `2/9`) | **50.0%** win rate (`12W–12T–12L`, `+0.29/15 pts`, `n=36`) |
+| **Bragi vs Flat 120-rule `CLAUDE.md`** *(synthetic scale stress, 12 unseen)* | **7,506–13,656 vs 21,063** YAML-stripped (**35–64% shorter**; `51,252` raw, `73–85%` raw) | `97.7%` vs `99.1%` (`n=12`) | **62.5%** win rate (`6W–3T–3L`, `+0.67/15 pts`, `P(>0) = 0.885`; vs Flat 42 on the same 12 tasks: `4W–5T–3L`, `+0.46/15 pts`) |
 
-- **Author blind calibration (Pilot v1, pre-PR #164, 10 pairs):** **70.0%** win rate (**7–3** overall; **4–2** vs flat 42-rule `CLAUDE.md`).
-- **Conditions &amp; calibration limits:** Flat `CLAUDE.md` arms concatenated the 42 (or 120) rule files without Golden Examples, while Bragi v2 also included filtered Golden Examples (up to 3 global fallbacks); the 120-rule arm is a synthetic stress file (42 real rules + 78 synthetic rules from 13 cross-medium templates). On near-tied outputs where explicit rules were already satisfied, LLM judge agreement with subtle author preference was low (50% on decided pairs in v1; `κ = −0.087` on v2 calibration), so judge scores are reported alongside deterministic compliance, context size, and author blind wins rather than standalone.
+- **Author blind calibration (Pilot v1, pre-PR #164, 10 stratified pairs):** **70.0%** win rate (**7–3** overall; **4–2** vs flat 42-rule `CLAUDE.md`, **3–1** vs no rules).
+- **Rule distillation (Eval v3, 24 test cases):** Lightweight distill models matched or beat heavier ones on noise filtering (`0/6` vs `1/6` noise false positives, tied `18/18` recall).
+- **Conditions &amp; calibration limits:** Flat `CLAUDE.md` arms concatenated raw rule files (including YAML frontmatter) without Golden Examples, while Bragi v2 included filtered Golden Examples (up to 3 global fallbacks); a YAML-stripped flat arm was not separately executed. The 120-rule arm is a synthetic stress file (42 real rules + 78 synthetic rules from 13 cross-medium templates). On the 10 stratified calibration pairs (6 of which tied on explicit rules against flat 42), LLM judge agreement with author preference was low (`50%` on decided pairs in v1; `κ = −0.087` on v2 calibration), so judge scores are reported alongside deterministic compliance, cross-medium leaks, YAML-free context size, and author blind wins rather than standalone.
 
 </details>
 
-Run the **$0 local deterministic regression suite** (`< 1s`, zero network/LLM calls) and read the full methodology in [`benchmarks/README.md`](benchmarks/README.md):
+Run the **$0 local deterministic regression suite** (`< 1s`, zero network/LLM calls after `npm ci`) and read the full methodology in [`benchmarks/README.md`](benchmarks/README.md):
 
 ```sh
+npm ci --ignore-scripts
 npm run benchmark
 ```
 

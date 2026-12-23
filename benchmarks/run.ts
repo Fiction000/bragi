@@ -61,8 +61,10 @@ export interface MediumBudgetRow {
   bytes: number;
   reductionCharsVsFlat42: number;
   reductionBytesVsFlat42: number;
+  reductionCharsVsFlat42Stripped: number;
   reductionCharsVsFlat120: number;
   reductionBytesVsFlat120: number;
+  reductionCharsVsFlat120Stripped: number;
 }
 
 export interface BenchmarkResult {
@@ -74,8 +76,12 @@ export interface BenchmarkResult {
     activeExamples: number;
     flat42Chars: number;
     flat42Bytes: number;
+    flat42StrippedChars: number;
+    flat42StrippedBytes: number;
     flat120Chars: number;
     flat120Bytes: number;
+    flat120StrippedChars: number;
+    flat120StrippedBytes: number;
   };
   budgets: MediumBudgetRow[];
   checks: CheckResult[];
@@ -99,6 +105,11 @@ const X_ALIAS_VARIANTS = [
 
 const utf8Bytes = (s: string) => Buffer.byteLength(s, 'utf8');
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
+const stripYamlFrontmatter = (s: string) => s.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/gm, '');
+const formatSignedPct = (reduction: number) => {
+  const deltaPct = -reduction * 100;
+  return `${deltaPct > 0 ? '+' : ''}${deltaPct.toFixed(1)}%`;
+};
 const displayWidth = (s: string) => [...s].reduce((w, ch) => w + (/[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 2 : 1), 0);
 const padEndDisplay = (s: string, width: number) => s + ' '.repeat(Math.max(0, width - displayWidth(s)));
 
@@ -159,11 +170,17 @@ export async function runBenchmarks(options: {
   const activeExamples = examples.filter((e) => e.meta.status === 'active');
   const activeFileBasenames = new Set(activeDecisions.map((d) => path.basename(d.file)));
   const flat42Raw = await buildFlat42(ledgerDir, activeFileBasenames);
+  const flat42Stripped = stripYamlFrontmatter(flat42Raw);
+  const flat120Stripped = stripYamlFrontmatter(flat120Raw);
 
   const flat42Chars = flat42Raw.length;
   const flat42Bytes = utf8Bytes(flat42Raw);
+  const flat42StrippedChars = flat42Stripped.length;
+  const flat42StrippedBytes = utf8Bytes(flat42Stripped);
   const flat120Chars = flat120Raw.length;
   const flat120Bytes = utf8Bytes(flat120Raw);
+  const flat120StrippedChars = flat120Stripped.length;
+  const flat120StrippedBytes = utf8Bytes(flat120Stripped);
 
   const globalExampleIds = new Set(activeExamples.filter((e) => e.meta.scope === 'global').map((e) => e.meta.id));
   const newestGlobalIds = activeExamples
@@ -345,8 +362,10 @@ export async function runBenchmarks(options: {
     for (const r of renderedByMedium) {
       const redChars42 = round4(1 - r.chars / flat42Chars);
       const redBytes42 = round4(1 - r.bytes / flat42Bytes);
+      const redChars42Stripped = round4(1 - r.chars / flat42StrippedChars);
       const redChars120 = round4(1 - r.chars / flat120Chars);
       const redBytes120 = round4(1 - r.bytes / flat120Bytes);
+      const redChars120Stripped = round4(1 - r.chars / flat120StrippedChars);
 
       budgets.push({
         key: r.spec.key,
@@ -358,8 +377,10 @@ export async function runBenchmarks(options: {
         bytes: r.bytes,
         reductionCharsVsFlat42: redChars42,
         reductionBytesVsFlat42: redBytes42,
+        reductionCharsVsFlat42Stripped: redChars42Stripped,
         reductionCharsVsFlat120: redChars120,
         reductionBytesVsFlat120: redBytes120,
+        reductionCharsVsFlat120Stripped: redChars120Stripped,
       });
 
       if (redChars42 < thresholds.minReductionVsFlat42) {
@@ -380,12 +401,14 @@ export async function runBenchmarks(options: {
     const max42 = Math.max(...budgets.map((b) => b.reductionCharsVsFlat42)) * 100;
     const min120 = Math.min(...budgets.map((b) => b.reductionCharsVsFlat120)) * 100;
     const max120 = Math.max(...budgets.map((b) => b.reductionCharsVsFlat120)) * 100;
+    const min120Stripped = Math.min(...budgets.map((b) => b.reductionCharsVsFlat120Stripped)) * 100;
+    const max120Stripped = Math.max(...budgets.map((b) => b.reductionCharsVsFlat120Stripped)) * 100;
 
     checks.push({
       id: 'context-budget-reduction',
-      name: 'Context budget reduction vs flat CLAUDE.md',
+      name: 'Context budget vs flat CLAUDE.md (raw & YAML-stripped)',
       passed: failures.length === 0,
-      summary: `${min42.toFixed(1)}-${max42.toFixed(1)}% smaller vs flat-42 (>=${(thresholds.minReductionVsFlat42 * 100).toFixed(0)}%); ${min120.toFixed(1)}-${max120.toFixed(1)}% smaller vs flat-120 (>=${(thresholds.minReductionVsFlat120 * 100).toFixed(0)}%)`,
+      summary: `raw incl. YAML: ${min42.toFixed(1)}-${max42.toFixed(1)}% smaller vs flat-42 (>=${(thresholds.minReductionVsFlat42 * 100).toFixed(0)}%), ${min120.toFixed(1)}-${max120.toFixed(1)}% vs flat-120 (>=${(thresholds.minReductionVsFlat120 * 100).toFixed(0)}%); YAML-stripped flat-120: ${min120Stripped.toFixed(1)}-${max120Stripped.toFixed(1)}% shorter`,
       failures,
     });
   }
@@ -421,8 +444,12 @@ export async function runBenchmarks(options: {
       activeExamples: activeExamples.length,
       flat42Chars,
       flat42Bytes,
+      flat42StrippedChars,
+      flat42StrippedBytes,
       flat120Chars,
       flat120Bytes,
+      flat120StrippedChars,
+      flat120StrippedBytes,
     },
     budgets,
     checks,
@@ -431,19 +458,22 @@ export async function runBenchmarks(options: {
 }
 
 export function formatBenchmarkResult(res: BenchmarkResult): string {
+  const flat42YamlPct = ((1 - res.fixtures.flat42StrippedChars / res.fixtures.flat42Chars) * 100).toFixed(1);
+  const flat120YamlPct = ((1 - res.fixtures.flat120StrippedChars / res.fixtures.flat120Chars) * 100).toFixed(1);
   const lines: string[] = [
     '=== Bragi Deterministic Regression Benchmark ($0 local) ===',
     `Fixtures: ${res.fixtures.activeDecisions} active decisions (+${res.fixtures.retiredDecisions} retired), ${res.fixtures.activeExamples} golden examples`,
-    `Flat baselines: flat-42 = ${res.fixtures.flat42Chars.toLocaleString()} chars (${(res.fixtures.flat42Bytes / 1024).toFixed(1)} KB) | flat-120 = ${res.fixtures.flat120Chars.toLocaleString()} chars (${(res.fixtures.flat120Bytes / 1024).toFixed(1)} KB)`,
+    `Flat baselines (raw incl. YAML): flat-42 = ${res.fixtures.flat42Chars.toLocaleString()} chars (${(res.fixtures.flat42Bytes / 1024).toFixed(1)} KB, ${flat42YamlPct}% YAML) | flat-120 = ${res.fixtures.flat120Chars.toLocaleString()} chars (${(res.fixtures.flat120Bytes / 1024).toFixed(1)} KB, ${flat120YamlPct}% YAML)`,
+    `Flat baselines (YAML-stripped):  flat-42 = ${res.fixtures.flat42StrippedChars.toLocaleString()} chars (${(res.fixtures.flat42StrippedBytes / 1024).toFixed(1)} KB) | flat-120 = ${res.fixtures.flat120StrippedChars.toLocaleString()} chars (${(res.fixtures.flat120StrippedBytes / 1024).toFixed(1)} KB)`,
     '',
-    'Context Budget by Medium:',
-    '  Medium                    Rules  Ex(G)    Chars    Bytes   vs flat-42   vs flat-120',
-    '  ------------------------  -----  -----  -------  -------   ----------   -----------',
+    'Context Budget by Medium (Bragi includes Golden Examples; flat baselines do not):',
+    '  Medium                    Rules  Ex(G)    Chars    Bytes   flat-42(raw)  flat-42(noYAML)  flat-120(raw)  flat-120(noYAML)',
+    '  ------------------------  -----  -----  -------  -------   ------------  ---------------  -------------  ----------------',
   ];
 
   for (const b of res.budgets) {
     lines.push(
-      `  ${padEndDisplay(b.medium, 24)}  ${String(b.activeDecisions).padStart(5)}  ${`${b.renderedExamples}(${b.renderedGlobalExamples})`.padStart(5)}  ${String(b.chars).padStart(7)}  ${String(b.bytes).padStart(7)}   ${`-${(b.reductionCharsVsFlat42 * 100).toFixed(1)}%`.padStart(10)}   ${`-${(b.reductionCharsVsFlat120 * 100).toFixed(1)}%`.padStart(11)}`,
+      `  ${padEndDisplay(b.medium, 24)}  ${String(b.activeDecisions).padStart(5)}  ${`${b.renderedExamples}(${b.renderedGlobalExamples})`.padStart(5)}  ${String(b.chars).padStart(7)}  ${String(b.bytes).padStart(7)}   ${formatSignedPct(b.reductionCharsVsFlat42).padStart(12)}  ${formatSignedPct(b.reductionCharsVsFlat42Stripped).padStart(15)}  ${formatSignedPct(b.reductionCharsVsFlat120).padStart(13)}  ${formatSignedPct(b.reductionCharsVsFlat120Stripped).padStart(16)}`,
     );
   }
 

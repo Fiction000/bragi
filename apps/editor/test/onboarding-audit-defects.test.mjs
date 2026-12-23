@@ -114,6 +114,7 @@ test('DEF-04 & DEF-05: README uses unified package.json DMG links everywhere, re
   }
   assert.match(readme, new RegExp(`Download for macOS \\(Bragi-${pkg.version.replaceAll('.', '\\.')}-arm64\\.dmg\\)`));
   assert.match(readme, /follow the \[web editor setup instructions\]\(#cli\) for your shell/);
+  assert.match(readme, /<a id="cli"><\/a>/);
   assert.doesNotMatch(readme, /`slug` is required; unregistered slugs return an error/);
   assert.match(readme, /get_context[\s\S]{0,220}optional/i);
   assert.match(readme, /get_context[\s\S]{0,260}medium/i);

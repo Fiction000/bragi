@@ -1,6 +1,6 @@
 {
   "name": "bragi-cms",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Local-first web editor, CLI, and MCP server for writing with AI without losing your voice. Turns your edits into plain Markdown style rules.",
   "license": "MIT",
   "author": "Fiction000",

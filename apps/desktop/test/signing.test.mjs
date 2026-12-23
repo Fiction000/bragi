@@ -47,7 +47,7 @@ test('dmg.artifactName always uses package.json version and rejects any mismatch
   assert.equal(matchingSigned.dmg.artifactName, expectedName);
   assert.equal(matchingSigned.dmg.sign, false);
 
-  for (const bad of ['0.1.0-beta.7', 'v0.1.0-beta.7', `v${pkg.version}`, '0.2.0', '0.2.2', '../bad']) {
+  for (const bad of ['0.1.0-beta.7', 'v0.1.0-beta.7', `v${pkg.version}`, '0.2.0', '9.9.9', '../bad']) {
     await assert.rejects(
       buildConfig(pkg.build, { env: { BRAGI_DMG_VERSION: bad }, platform: 'darwin', listIdentities: () => assert.fail('the keychain is not read') }),
       /BRAGI_DMG_VERSION/,

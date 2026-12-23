@@ -101,11 +101,13 @@ test('DEF-01: agentErrorText localizes code agent_unconfigured in ja and en for 
   }
 });
 
-test('DEF-04 & DEF-05: README keeps shipped beta.7 link, reference docs use single-SemVer DMG flow, and MCP get_context documents optional slug/medium', async () => {
+test('DEF-04 & DEF-05: README uses unified package.json DMG link, reference docs use single-SemVer DMG flow, and MCP get_context documents optional slug/medium', async () => {
+  const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
   const readme = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
   const reference = await readFile(path.join(repoRoot, 'docs', 'reference.md'), 'utf8');
-  assert.doesNotMatch(readme, /0\.1\.0-beta\.[3456]/);
-  assert.match(readme, /v0\.1\.0-beta\.7\/Bragi-0\.1\.0-beta\.7-arm64\.dmg/);
+  const escapedVersion = pkg.version.replaceAll('.', '\\.');
+  assert.doesNotMatch(readme, /0\.1\.0-beta\.\d+/);
+  assert.match(readme, new RegExp(`v${escapedVersion}/Bragi-${escapedVersion}-arm64\\.dmg`));
   assert.doesNotMatch(readme, /`slug` is required; unregistered slugs return an error/);
   assert.match(readme, /get_context[\s\S]{0,220}optional/i);
   assert.match(readme, /get_context[\s\S]{0,260}medium/i);
@@ -122,15 +124,21 @@ test('DEF-04 & DEF-05: README keeps shipped beta.7 link, reference docs use sing
   assert.match(reference, /bragi context <draft>/);
 });
 
-test('README restores docs/images/readme-hero.png hero banner and asset exists on disk', async () => {
+test('README displays readme-hero.png and bragi-demo-loop.gif (<= 4 MB) before completion.png, and assets exist on disk', async () => {
   const readme = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
   const heroRel = 'docs/images/readme-hero.png';
+  const demoRel = 'docs/images/bragi-demo-loop.gif';
   const heroIdx = readme.indexOf(`src="${heroRel}"`);
+  const demoIdx = readme.indexOf(`src="${demoRel}"`);
   assert.ok(heroIdx >= 0, `expected README.md to reference ${heroRel}`);
+  assert.ok(demoIdx > heroIdx, `expected ${demoRel} to appear after ${heroRel}`);
   const completionIdx = readme.indexOf('src="docs/images/completion.png"');
-  assert.ok(completionIdx > heroIdx, 'expected readme-hero.png to appear before completion.png');
+  assert.ok(completionIdx > demoIdx, 'expected bragi-demo-loop.gif to appear before completion.png');
   const heroStat = await stat(path.join(repoRoot, heroRel));
   assert.ok(heroStat.isFile() && heroStat.size > 0, `expected ${heroRel} to be a non-empty file on disk`);
+  const demoStat = await stat(path.join(repoRoot, demoRel));
+  assert.ok(demoStat.isFile() && demoStat.size > 0, `expected ${demoRel} to be a non-empty file on disk`);
+  assert.ok(demoStat.size <= 4 * 1024 * 1024, `expected ${demoRel} <= 4 MB, got ${demoStat.size} bytes`);
 });
 
 test('N05: workspace switcher uses dedicated short workspace.kind.* labels instead of Step 1 card titles', async () => {

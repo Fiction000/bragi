@@ -399,6 +399,8 @@ export async function runBenchmarks(options: {
 
     const min42 = Math.min(...budgets.map((b) => b.reductionCharsVsFlat42)) * 100;
     const max42 = Math.max(...budgets.map((b) => b.reductionCharsVsFlat42)) * 100;
+    const min42Stripped = Math.min(...budgets.map((b) => b.reductionCharsVsFlat42Stripped)) * 100;
+    const max42Stripped = Math.max(...budgets.map((b) => b.reductionCharsVsFlat42Stripped)) * 100;
     const min120 = Math.min(...budgets.map((b) => b.reductionCharsVsFlat120)) * 100;
     const max120 = Math.max(...budgets.map((b) => b.reductionCharsVsFlat120)) * 100;
     const min120Stripped = Math.min(...budgets.map((b) => b.reductionCharsVsFlat120Stripped)) * 100;
@@ -408,7 +410,7 @@ export async function runBenchmarks(options: {
       id: 'context-budget-reduction',
       name: 'Context budget vs flat CLAUDE.md (raw & YAML-stripped)',
       passed: failures.length === 0,
-      summary: `raw incl. YAML: ${min42.toFixed(1)}-${max42.toFixed(1)}% smaller vs flat-42 (>=${(thresholds.minReductionVsFlat42 * 100).toFixed(0)}%), ${min120.toFixed(1)}-${max120.toFixed(1)}% vs flat-120 (>=${(thresholds.minReductionVsFlat120 * 100).toFixed(0)}%); YAML-stripped flat-120: ${min120Stripped.toFixed(1)}-${max120Stripped.toFixed(1)}% shorter`,
+      summary: `raw incl. YAML: ${min42.toFixed(1)}-${max42.toFixed(1)}% smaller vs flat-42 (>=${(thresholds.minReductionVsFlat42 * 100).toFixed(0)}%), ${min120.toFixed(1)}-${max120.toFixed(1)}% vs flat-120 (>=${(thresholds.minReductionVsFlat120 * 100).toFixed(0)}%); YAML-stripped: ${min42Stripped.toFixed(1)}-${max42Stripped.toFixed(1)}% shorter vs flat-42, ${min120Stripped.toFixed(1)}-${max120Stripped.toFixed(1)}% shorter vs flat-120 (added rules are out of scope for the benchmarked media)`,
       failures,
     });
   }

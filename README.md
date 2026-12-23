@@ -104,9 +104,9 @@ Every rule you add is stored as one readable Markdown file (`D-YYYY-MM-DD-<slug>
 
 ## Measured Results
 
-In our tests across 36 editorial tasks in 4 media, drafts written with Bragi's scoped context met **98.7%** of checked rules, up from **70.1%** with no rules (**+28.6 pp**; **24–0** blind cross-family judge vs no rules). Pasting all 42 rules into a flat `CLAUDE.md` reached similar rule adherence (**97.6%**), but leaked X-style noun-phrase bullets into Zenn tasks in **5/9** cases (vs **2/9** no-rules baseline and **1/9** with Bragi).
+In our tests across 36 editorial tasks in 4 media, drafts written with Bragi's scoped context met **98.7%** of checked rules, up from **70.1%** with no rules (**+28.6 pp**; **24–0** blind cross-family judge vs no rules). Pasting all 42 rules into a flat `CLAUDE.md` reached similar rule adherence (**97.6%**), but leaked X (Twitter)-style noun-phrase bullets into Zenn (a Japanese developer blog platform) tasks in **5/9** cases (vs **2/9** no-rules baseline and **1/9** with Bragi).
 
-**Honest context-size accounting:** the raw 42-file flat dump (`22,504 chars`) included `16,731 chars` (74%) of YAML frontmatter. Stripping YAML leaves `5,773 chars` of rules (`3,588 chars` for rule bodies and reasons alone), so at 42 rules Bragi with concrete before/after Golden Examples (`7,506–13,656 chars`) is actually **larger (`+30%` to `+137%`)** than YAML-stripped flat rules. Context-size savings kick in as a ledger grows: at **120 rules**, Bragi is **35–64% shorter even without YAML** (`7,506–13,656` vs `21,063 chars` YAML-stripped; `73–85%` raw).
+**Context size (with and without YAML frontmatter):** the raw 42-file flat dump (`22,504 chars`) included `16,731 chars` (74%) of YAML frontmatter. Stripping YAML leaves `5,773 chars` of rules (`3,588 chars` for rule bodies and reasons alone), so at 42 rules Bragi with concrete before/after Golden Examples (`7,506–13,656 chars`) is actually **larger (`+30%` to `+137%`)** than YAML-stripped flat rules. In a synthetic 120-rule stress test, the 78 added rules were for other media, drafts, or retired, so Bragi filtered them out: its context (`7,506–13,656 chars`) was **35–64% shorter** than the YAML-stripped flat file (`21,063 chars`). Rules that apply to the current medium, or to all media, still add to Bragi's context.
 
 <details>
 <summary>Full evaluation table and methodology</summary>
@@ -117,11 +117,11 @@ Evaluated on a 42-rule multi-medium decision ledger across **36 tasks** in 4 med
 | :--- | :--- | :--- | :--- |
 | **Bragi vs No-Rules Baseline** | `7,506–13,656` vs `0` | **98.7% vs 70.1%** (**+28.6 pp**, 95% CI `[+21.3, +36.1 pp]`, `P(>0) = 1.0000`, `n=36`) | **24–0** (**100.0%** win rate, 100% position consistency, `+4.21/15 pts`, 24 unseen tasks) |
 | **Bragi vs Flat 42-rule `CLAUDE.md`** | `7,506–13,656` vs `5,773` YAML-stripped (**+30% to +137%**, incl. Golden Examples; `22,504` raw incl. 74% YAML) | **98.7% vs 97.6%** (`+1.1 pp`, `n=36`; Zenn noun-phrase bullet leaks **1/9 vs 5/9**, control `2/9`) | **50.0%** win rate (`12W–12T–12L`, `+0.29/15 pts`, `n=36`) |
-| **Bragi vs Flat 120-rule `CLAUDE.md`** *(synthetic scale stress, 12 unseen)* | **7,506–13,656 vs 21,063** YAML-stripped (**35–64% shorter**; `51,252` raw, `73–85%` raw) | `97.7%` vs `99.1%` (`n=12`) | **62.5%** win rate (`6W–3T–3L`, `+0.67/15 pts`, `P(>0) = 0.885`; vs Flat 42 on the same 12 tasks: `4W–5T–3L`, `+0.46/15 pts`) |
+| **Bragi vs Flat 120-rule `CLAUDE.md`** *(synthetic scale stress: +78 out-of-scope rules, 12 unseen)* | **7,506–13,656 vs 21,063** YAML-stripped (**35–64% shorter**; `51,252` raw, `73–85%` shorter) | `97.7%` vs `99.1%` (`n=12`) | **62.5%** win rate (`6W–3T–3L`, `+0.67/15 pts`, `P(>0) = 0.885`; vs Flat 42 on the same 12 tasks: `4W–5T–3L`, `+0.46/15 pts`) |
 
 - **Author blind calibration (Pilot v1, pre-PR #164, 10 stratified pairs):** **70.0%** win rate (**7–3** overall; **4–2** vs flat 42-rule `CLAUDE.md`, **3–1** vs no rules).
-- **Rule distillation (Eval v3, 24 test cases):** Lightweight distill models matched or beat heavier ones on noise filtering (`0/6` vs `1/6` noise false positives, tied `18/18` recall).
-- **Conditions &amp; calibration limits:** Flat `CLAUDE.md` arms concatenated raw rule files (including YAML frontmatter) without Golden Examples, while Bragi v2 included filtered Golden Examples (up to 3 global fallbacks); a YAML-stripped flat arm was not separately executed. The 120-rule arm is a synthetic stress file (42 real rules + 78 synthetic rules from 13 cross-medium templates). On the 10 stratified calibration pairs (6 of which tied on explicit rules against flat 42), LLM judge agreement with author preference was low (`50%` on decided pairs in v1; `κ = −0.087` on v2 calibration), so judge scores are reported alongside deterministic compliance, cross-medium leaks, YAML-free context size, and author blind wins rather than standalone.
+- **Rule distillation (Eval v3, 24 test cases):** In this test, Haiku 5.5 matched Sonnet 5.5 on recall (`18/18`) and had fewer noise false positives (`0/6` vs `1/6`).
+- **Conditions &amp; calibration limits:** Flat `CLAUDE.md` arms concatenated raw rule files (including YAML frontmatter) without Golden Examples, while Bragi v2 included filtered Golden Examples (up to 3 global fallbacks); a YAML-stripped flat arm was not separately executed. The 120-rule arm is a synthetic stress file (42 real rules + 78 synthetic rules for other media, drafts, or retired from 13 cross-medium templates); rules applying to the current medium or all media still add to Bragi's context. On the 10 stratified calibration pairs (6 of which tied on explicit rules against flat 42), LLM judge agreement with author preference was low (`50%` on decided pairs in v1; `κ = −0.087` on v2 calibration), so judge scores are reported alongside deterministic compliance, cross-medium leaks, YAML-free context size, and author blind wins rather than standalone.
 
 </details>
 
@@ -131,6 +131,8 @@ Run the **$0 local deterministic regression suite** (`< 1s`, zero network/LLM ca
 npm ci --ignore-scripts
 npm run benchmark
 ```
+
+It runs on anonymized synthetic fixtures (16-task compliance set) and does not reproduce the private Eval v2 numbers above.
 
 ---
 

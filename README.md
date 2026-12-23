@@ -4,15 +4,15 @@
   <img src="docs/images/readme-hero.png" alt="Bragi — Your edits, remembered by AI. Write with AI. Keep your voice." width="100%">
 </p>
 
-A local-first macOS app that turns your edits into plain Markdown **Style rules** and **Examples** that AI agents read before the next draft.
+Bragi saves your edits as Markdown style rules and examples that connected AI agents can use in future drafts.
 
 <p>
-  <a href="https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.7/Bragi-0.1.0-beta.7-arm64.dmg">
-    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.1.0--beta.7--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.1.0-beta.7-arm64.dmg)">
+  <a href="https://github.com/Fiction000/bragi/releases/download/v0.2.2/Bragi-0.2.2-arm64.dmg">
+    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.2.2--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.2.2-arm64.dmg)">
   </a>
 </p>
 
-**Beta for macOS 14+ (Apple Silicon)**, signed &amp; notarized. No terminal needed.  
+**macOS 14+ (Apple Silicon)**, signed &amp; notarized. No terminal needed.  
 On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 <p>
@@ -28,9 +28,9 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 <br>
 
-<img src="docs/images/completion.png" alt="Bragi completion screen showing word-level diff with Save as example and a suggested rule ready to add in one click" width="100%">
+<img src="docs/images/bragi-demo-loop.gif" alt="16-second Bragi demo: select a sentence and rewrite with Command+K, click Finish editing to inspect the word-level diff, and add the suggested style rule in one click" width="100%">
 
-<sub><b>Finish editing &amp; 1-click diff-to-rule</b> — Inspect what you changed, save an edit as an example, and add suggested style rules in one click.</sub>
+<sub><b>16-second walkthrough</b> — Select &amp; rewrite with <code>⌘K</code> → click <b>Finish editing</b> to inspect the diff → add the suggested rule to your style rules in one click.</sub>
 
 </div>
 
@@ -38,7 +38,7 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 ## Quick Start in 3 Steps
 
-1. **Install Bragi** — Download [`Bragi-0.1.0-beta.7-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.1.0-beta.7/Bragi-0.1.0-beta.7-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, start the local web editor from the [CLI section](#cli) instead.
+1. **Install Bragi** — Download [`Bragi-0.2.2-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.2.2/Bragi-0.2.2-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, install Node.js 22.18 or later, then follow the [web editor setup instructions](#cli) for your shell.
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
 3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 
@@ -56,6 +56,14 @@ Edit your Markdown locally, select a passage of body text, and press `⌘K` to g
 
 <p align="center">
   <img src="docs/images/editor.png" alt="Bragi desktop editor with a highlighted passage and the Command+K rewrite prompt open" width="100%">
+</p>
+
+### Finish editing &amp; 1-click diff-to-rule
+
+Click **Finish editing** to save your changes back to the original Markdown file, review word-level diffs, save an edit as an example, and add suggested style rules in one click.
+
+<p align="center">
+  <img src="docs/images/completion.png" alt="Bragi completion screen showing word-level diff with Save as example and a suggested rule ready to add in one click" width="100%">
 </p>
 
 ### Drafts list
@@ -134,7 +142,7 @@ When an agent calls `get_context` (with an optional `slug` and `medium`), Bragi 
 
 ### Install the CLI &amp; local web editor (macOS, Linux, Windows)
 
-Requires **Node.js 22.18+** (`gh` is optional for GitHub PR status). Zero runtime dependencies (`bragi`, `bragi-cms`, `bragi-mcp`, `bragi-editor`). The Mac app and the npm package have separate version numbers.
+Requires **Node.js 22.18+** (`gh` is optional for GitHub PR status). Zero runtime dependencies (`bragi`, `bragi-cms`, `bragi-mcp`, `bragi-editor`). The macOS app and the npm package share the same version number.
 
 ```sh
 # Open the local web editor and sample picker (macOS / Linux shell), then visit http://127.0.0.1:4317

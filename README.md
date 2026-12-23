@@ -4,7 +4,7 @@
   <img src="docs/images/readme-hero.png" alt="Bragi — Your edits, remembered by AI. Write with AI. Keep your voice." width="100%">
 </p>
 
-A local-first macOS app that turns your edits into plain Markdown **Style rules** and **Examples** that AI agents read before the next draft.
+Bragi saves your edits as Markdown style rules and examples that connected AI agents can use in future drafts.
 
 <p>
   <a href="https://github.com/Fiction000/bragi/releases/download/v0.2.2/Bragi-0.2.2-arm64.dmg">
@@ -30,7 +30,7 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 <img src="docs/images/bragi-demo-loop.gif" alt="16-second Bragi demo: select a sentence and rewrite with Command+K, click Finish editing to inspect the word-level diff, and add the suggested style rule in one click" width="100%">
 
-<sub><b>16-second walkthrough</b> — Select &amp; rewrite with <code>⌘K</code> → click <b>Finish editing</b> to inspect the diff → add the suggested style rule to your Markdown ledger in one click.</sub>
+<sub><b>16-second walkthrough</b> — Select &amp; rewrite with <code>⌘K</code> → click <b>Finish editing</b> to inspect the diff → add the suggested rule to your style rules in one click.</sub>
 
 </div>
 
@@ -38,7 +38,7 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 ## Quick Start in 3 Steps
 
-1. **Install Bragi** — Download [`Bragi-0.2.2-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.2.2/Bragi-0.2.2-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows (Node.js 22.18+), run `npx --package=bragi-cms bragi-editor --desktop` or `npx bragi-cms --help` (see [CLI &amp; MCP](#cli)).
+1. **Install Bragi** — Download [`Bragi-0.2.2-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.2.2/Bragi-0.2.2-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, install Node.js 22.18 or later, then follow the [web editor setup instructions](#cli) for your shell.
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
 3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 

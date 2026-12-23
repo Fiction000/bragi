@@ -101,13 +101,19 @@ test('DEF-01: agentErrorText localizes code agent_unconfigured in ja and en for 
   }
 });
 
-test('DEF-04 & DEF-05: README uses unified package.json DMG link, reference docs use single-SemVer DMG flow, and MCP get_context documents optional slug/medium', async () => {
+test('DEF-04 & DEF-05: README uses unified package.json DMG links everywhere, reference docs use single-SemVer DMG flow, and MCP get_context documents optional slug/medium', async () => {
   const pkg = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'));
   const readme = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
   const reference = await readFile(path.join(repoRoot, 'docs', 'reference.md'), 'utf8');
-  const escapedVersion = pkg.version.replaceAll('.', '\\.');
+  const expectedUrl = `https://github.com/Fiction000/bragi/releases/download/v${pkg.version}/Bragi-${pkg.version}-arm64.dmg`;
+  const dmgLinks = [...readme.matchAll(/https:\/\/github\.com\/Fiction000\/bragi\/releases\/download\/[^)"'\s]+\.dmg/g)].map(m => m[0]);
   assert.doesNotMatch(readme, /0\.1\.0-beta\.\d+/);
-  assert.match(readme, new RegExp(`v${escapedVersion}/Bragi-${escapedVersion}-arm64\\.dmg`));
+  assert.ok(dmgLinks.length >= 2, `expected both hero and Quick Start DMG links in README.md, found ${dmgLinks.length}`);
+  for (const link of dmgLinks) {
+    assert.equal(link, expectedUrl, `DMG download link drifted: ${link}`);
+  }
+  assert.match(readme, new RegExp(`Download for macOS \\(Bragi-${pkg.version.replaceAll('.', '\\.')}-arm64\\.dmg\\)`));
+  assert.match(readme, /follow the \[web editor setup instructions\]\(#cli\) for your shell/);
   assert.doesNotMatch(readme, /`slug` is required; unregistered slugs return an error/);
   assert.match(readme, /get_context[\s\S]{0,220}optional/i);
   assert.match(readme, /get_context[\s\S]{0,260}medium/i);

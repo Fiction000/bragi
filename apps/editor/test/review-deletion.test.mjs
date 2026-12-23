@@ -40,34 +40,88 @@ test('an unusable suggestion cannot turn into a clean review or hide a valid sib
   assert.deepEqual(parse(finding(instruction), good), { valid: true, findings: [good] });
 });
 
-test('isEditInstruction returns false for non-string values and malformed legacy sessions do not throw', async t => {
+test('isEditInstruction returns false for non-string values and malformed legacy sessions are filtered on read and rejected on apply', async t => {
   for (const value of [null, undefined, 42, {}, [], true]) {
     assert.equal(isEditInstruction(value), false, JSON.stringify(value));
   }
-  const root = await mkdtemp(path.join(os.tmpdir(), 'bragi-malformed-review-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const id = 'b'.repeat(32);
-  const findings = [null, undefined, 42, {}].map((proposal, index) => finding(proposal, `malformed-${index}`));
-  await writeReviewSession(root, 'example', { id, decisions: [], result: { state: 'valid', findings } });
-  const session = await readReviewSession(root, 'example', id);
-  assert.equal(session.result.state, 'valid');
-  assert.equal(session.result.findings.length, findings.length);
-});
-
-test('pending instructions saved by older versions are unavailable on reload and apply', async t => {
   const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
-  process.env.BRAGI_HERMES_API_URL = 'http://127.0.0.1:1';
-  process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
-  const root = await mkdtemp(path.join(os.tmpdir(), 'bragi-old-review-'));
-  const run = path.join(root, 'run');
-  await cp(fixture, run, { recursive: true });
-  const server = await createEditorServer({ run, port: 0 });
+  const root = await mkdtemp(path.join(os.tmpdir(), 'bragi-malformed-review-'));
+  let server;
   t.after(async () => {
-    await new Promise(resolve => server.close(resolve));
+    if (server) await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
     if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
     if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
   });
+  process.env.BRAGI_HERMES_API_URL = 'http://127.0.0.1:1';
+  process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const run = path.join(root, 'run');
+  await cp(fixture, run, { recursive: true });
+  server = await createEditorServer({ run, port: 0 });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
+  const { targets } = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
+  const target = targets[0];
+  const draftPath = path.join(run, target.source);
+  const originalDraft = await readFile(draftPath, 'utf8');
+  const targetSection = reviewSections(originalDraft)[0];
+  const targetQuote = targetSection.content.split('\n').find(line => line.trim() && !line.startsWith('#'));
+  const makeFinding = (proposal, id) => ({
+    finding_id: id,
+    section_id: targetSection.section_id,
+    base_revision: targetSection.section_sha,
+    anchor: { quote: targetQuote, occurrence: 1 },
+    category: 'auto',
+    structural_kind: null,
+    rationale: '見出しと重複します。',
+    proposal,
+    decision_required: false,
+    source_refs: [],
+  });
+
+  // All non-string legacy proposals become invalid on read.
+  const allBadId = 'b'.repeat(32);
+  const allBadFindings = [null, undefined, 42, {}].map((proposal, index) => makeFinding(proposal, `malformed-${index}`));
+  await writeReviewSession(run, target.id, { id: allBadId, decisions: [], result: { state: 'valid', findings: allBadFindings } });
+  assert.equal((await readReviewSession(run, target.id, allBadId)).result.state, 'invalid');
+
+  // Mixed non-string + valid sibling keeps only the valid sibling.
+  const mixedId = 'c'.repeat(32);
+  const validSibling = makeFinding('整理した文です。', 'valid-sibling');
+  await writeReviewSession(run, target.id, { id: mixedId, decisions: [], result: { state: 'valid', findings: [makeFinding(null, 'bad-sibling'), validSibling] } });
+  assert.deepEqual(await readReviewSession(run, target.id, mixedId), { id: mixedId, decisions: [], result: { state: 'valid', findings: [validSibling] } });
+
+  // Direct /apply for each non-string legacy proposal returns 409 and leaves draft and session untouched.
+  for (const [index, proposal] of [null, undefined, 42, {}].entries()) {
+    const id = String(index + 1).repeat(32);
+    await writeReviewSession(run, target.id, { id, status: 'completed', turns: [], decisions: [], result: { state: 'valid', findings: [makeFinding(proposal, 'bad')] } });
+    const sessionFile = path.join(run, '05_final', 'editor', target.id, 'reviews', `${id}.json`);
+    const beforeSession = await readFile(sessionFile, 'utf8');
+    const applied = await api(`/api/reviews/${id}/apply?target=${target.id}`, {
+      method: 'POST',
+      body: JSON.stringify({ findingId: 'bad' }),
+    });
+    assert.equal(applied.status, 409, JSON.stringify(proposal));
+    assert.equal(await readFile(draftPath, 'utf8'), originalDraft, JSON.stringify(proposal));
+    assert.equal(await readFile(sessionFile, 'utf8'), beforeSession, JSON.stringify(proposal));
+  }
+});
+
+test('pending instructions saved by older versions are unavailable on reload and apply', async t => {
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  const root = await mkdtemp(path.join(os.tmpdir(), 'bragi-old-review-'));
+  let server;
+  t.after(async () => {
+    if (server) await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  });
+  process.env.BRAGI_HERMES_API_URL = 'http://127.0.0.1:1';
+  process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const run = path.join(root, 'run');
+  await cp(fixture, run, { recursive: true });
+  server = await createEditorServer({ run, port: 0 });
   const origin = `http://127.0.0.1:${server.address().port}`;
   const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
   const { targets } = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));

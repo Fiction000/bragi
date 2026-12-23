@@ -93,7 +93,7 @@ export function validateReviewResult(value, section) {
 }
 
 function usableFindings(findings, decisions = []) {
-  const usable = findings.filter(finding => decisions.some(item => item.findingId === finding.finding_id) || !isEditInstruction(finding.proposal));
+  const usable = findings.filter(finding => finding && (decisions.some(item => item.findingId === finding.finding_id) || (typeof finding.proposal === 'string' && !isEditInstruction(finding.proposal))));
   if (findings.length && !usable.length) return { valid: false, reason: 'expected replacement text, received editing instructions' };
   return { valid: true, findings: usable };
 }
@@ -127,8 +127,9 @@ export async function readReviewSession(runDir, targetId, sessionId) {
   try {
     const session = JSON.parse(await fs.readFile(path.join(runDir, '05_final', 'editor', targetId, 'reviews', `${sessionId}.json`), 'utf8'));
     // Reviews saved by older versions bypass the agent parser, including on a direct apply request.
-    // Filtering happens on read; if updateReviewSession later writes a mutated session back, the
-    // filtered findings or 'invalid' result replace the original legacy findings on disk (one-way).
+    // Filtering drops editing instructions and non-string proposals on read; if updateReviewSession
+    // later writes a mutated session back, the filtered findings or 'invalid' result replace the
+    // original legacy findings on disk (one-way).
     if (session.result?.state === 'valid') {
       const checked = usableFindings(session.result.findings, session.decisions);
       session.result = checked.valid ? { ...session.result, findings: checked.findings } : { state: 'invalid', reason: checked.reason };

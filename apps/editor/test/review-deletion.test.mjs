@@ -1,12 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 import review from '@wle/core/contracts/review.schema.json' with { type: 'json' };
+import { isEditInstruction } from '../replacement.mjs';
 import { applyFinding, parseStructuredOutput, readReviewSession, reviewSections, writeReviewSession } from '../review.mjs';
 import { parseEditResult, parseMultiEditResult } from '../edits.mjs';
+import { createEditorServer } from '../server.mjs';
+
+const fixture = fileURLToPath(new URL('./fixtures/run', import.meta.url));
+const FAKE_KEY = 'test-only-fake-key';
 
 const quote = '画像を一枚追加する手順について説明します。';
 const next = '操作するボタンと、その周りが見える範囲で画面を切り取ります。';
@@ -34,12 +40,65 @@ test('an unusable suggestion cannot turn into a clean review or hide a valid sib
   assert.deepEqual(parse(finding(instruction), good), { valid: true, findings: [good] });
 });
 
-test('pending instructions saved by older versions are unavailable on reload and apply', async t => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'bragi-old-review-'));
+test('isEditInstruction returns false for non-string values and malformed legacy sessions do not throw', async t => {
+  for (const value of [null, undefined, 42, {}, [], true]) {
+    assert.equal(isEditInstruction(value), false, JSON.stringify(value));
+  }
+  const root = await mkdtemp(path.join(os.tmpdir(), 'bragi-malformed-review-'));
   t.after(() => rm(root, { recursive: true, force: true }));
+  const id = 'b'.repeat(32);
+  const findings = [null, undefined, 42, {}].map((proposal, index) => finding(proposal, `malformed-${index}`));
+  await writeReviewSession(root, 'example', { id, decisions: [], result: { state: 'valid', findings } });
+  const session = await readReviewSession(root, 'example', id);
+  assert.equal(session.result.state, 'valid');
+  assert.equal(session.result.findings.length, findings.length);
+});
+
+test('pending instructions saved by older versions are unavailable on reload and apply', async t => {
+  const oldUrl = process.env.BRAGI_HERMES_API_URL, oldKey = process.env.BRAGI_HERMES_API_KEY;
+  process.env.BRAGI_HERMES_API_URL = 'http://127.0.0.1:1';
+  process.env.BRAGI_HERMES_API_KEY = FAKE_KEY;
+  const root = await mkdtemp(path.join(os.tmpdir(), 'bragi-old-review-'));
+  const run = path.join(root, 'run');
+  await cp(fixture, run, { recursive: true });
+  const server = await createEditorServer({ run, port: 0 });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+    if (oldUrl === undefined) delete process.env.BRAGI_HERMES_API_URL; else process.env.BRAGI_HERMES_API_URL = oldUrl;
+    if (oldKey === undefined) delete process.env.BRAGI_HERMES_API_KEY; else process.env.BRAGI_HERMES_API_KEY = oldKey;
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = (url, init = {}) => fetch(origin + url, { ...init, headers: { ...(init.body ? { 'content-type': 'application/json', origin } : {}), ...init.headers } });
+  const { targets } = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
+  const target = targets[0];
+  const draftPath = path.join(run, target.source);
+  const originalDraft = await readFile(draftPath, 'utf8');
+  const targetSection = reviewSections(originalDraft)[0];
+  const legacyFinding = {
+    finding_id: 'legacy-1',
+    section_id: targetSection.section_id,
+    base_revision: targetSection.section_sha,
+    anchor: { quote: targetSection.content.split('\n').find(line => line.trim() && !line.startsWith('#')), occurrence: 1 },
+    category: 'auto',
+    structural_kind: null,
+    rationale: '見出しと重複します。',
+    proposal: instruction,
+    decision_required: false,
+    source_refs: [],
+  };
   const id = 'a'.repeat(32);
-  await writeReviewSession(root, 'example', { id, decisions: [], result: { state: 'valid', findings: [finding(instruction)] } });
-  assert.equal((await readReviewSession(root, 'example', id)).result.state, 'invalid');
+  await writeReviewSession(run, target.id, { id, decisions: [], result: { state: 'valid', findings: [legacyFinding] } });
+  assert.equal((await readReviewSession(run, target.id, id)).result.state, 'invalid');
+  const sessionFile = path.join(run, '05_final', 'editor', target.id, 'reviews', `${id}.json`);
+  const beforeApplyFile = await readFile(sessionFile, 'utf8');
+  const applied = await api(`/api/reviews/${id}/apply?target=${target.id}`, {
+    method: 'POST',
+    body: JSON.stringify({ findingId: 'legacy-1' }),
+  });
+  assert.equal(applied.status, 409);
+  assert.equal(await readFile(draftPath, 'utf8'), originalDraft);
+  assert.equal(await readFile(sessionFile, 'utf8'), beforeApplyFile);
 });
 
 for (const [label, valid, samples] of [

@@ -9,6 +9,7 @@ const instructions = [
 ];
 
 export function isEditInstruction(text) {
+  if (typeof text !== 'string') return false;
   const candidate = text.trim();
   return instructions.some(pattern => pattern.test(candidate));
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readableDiff } from '../src/review-diff.mjs';
+import { readableDiff, replaceReviewQuote } from '../src/review-diff.mjs';
 
 const text = (segments, type) => segments.filter(segment => segment.type === type).map(segment => segment.text).join('|');
 
@@ -20,4 +20,34 @@ test('a mostly rewritten sentence is shown whole instead of as interleaved fragm
 test('no change gives one unchanged piece, and an empty side does not crash', () => {
   assert.deepEqual(readableDiff('同じ文です。', '同じ文です。'), [{ type: 'same', text: '同じ文です。' }]);
   assert.deepEqual(readableDiff('', '追加'), [{ type: 'ins', text: '追加' }]);
+});
+
+test('deleting a quote that leaves a marker-only Markdown line removes the whole line while preserving partial deletions', () => {
+  for (const [source, expected] of [
+    ['- Keep 1.\n- Cut.\n- Keep 2.\n', '- Keep 1.\n- Keep 2.\n'],
+    ['- Cut.\n- Keep 2.\n', '- Keep 2.\n'],
+    ['- Keep 1.\n- Cut.\n', '- Keep 1.\n'],
+    ['- Cut.\n', ''],
+    ['* Keep 1.\n* Cut.\n* Keep 2.\n', '* Keep 1.\n* Keep 2.\n'],
+    ['+ Keep 1.\n+ Cut.\n+ Keep 2.\n', '+ Keep 1.\n+ Keep 2.\n'],
+    ['  - Cut.\n  - Keep.\n', '  - Keep.\n'],
+    ['1. Keep 1.\n2. Cut.\n3. Keep 3.\n', '1. Keep 1.\n3. Keep 3.\n'],
+    ['12) Keep 1.\n13) Cut.\n', '12) Keep 1.\n'],
+    ['- [ ] Keep 1.\n- [ ] Cut.\n- [x] Keep 2.\n', '- [ ] Keep 1.\n- [x] Keep 2.\n'],
+    ['- [x] Cut.\n', ''],
+    ['> Keep 1.\n> Cut.\n> Keep 2.\n', '> Keep 1.\n> Keep 2.\n'],
+    ['Intro.\n\n> Cut.\n\nNext.\n', 'Intro.\n\nNext.\n'],
+    ['>> Cut.\n\nNext.\n', 'Next.\n'],
+    ['>Cut.\n', ''],
+    ['> - Cut.\n> - Keep.\n', '> - Keep.\n'],
+    ['- Keep. Cut.\n', '- Keep.\n'],
+    ['- Cut. Keep.\n', '- Keep.\n'],
+    ['> Keep. Cut.\n', '> Keep.\n'],
+    ['1. Keep. Cut.\n', '1. Keep.\n'],
+    ['-Cut.\n', '-\n'],
+  ]) {
+    const start = source.indexOf('Cut.');
+    assert.notEqual(start, -1, source);
+    assert.equal(replaceReviewQuote(source, start, 'Cut.'.length, ''), expected, JSON.stringify(source));
+  }
 });

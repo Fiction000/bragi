@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Bragi — その直し、AIが覚えます。</title>
-  <meta name="description" content="AIと書く。文体は手放さない。Bragiは、あなたの直しからMarkdownの文体ルールを作るMacアプリです。選んだルールをClaude Code、Codex、Cursorが次の下書きの前に読みます。">
+  <meta name="description" content="AIと書く。文体は手放さない。Bragiは、あなたの直しからマークダウンファイルの文体ルールを作るMacアプリです。選んだルールをClaude Code、Codex、Cursorが次の下書きの前に読みます。">
   <link rel="canonical" href="https://fiction000.github.io/bragi/ja/">
   <link rel="alternate" hreflang="en" href="https://fiction000.github.io/bragi/">
   <link rel="alternate" hreflang="ja" href="https://fiction000.github.io/bragi/ja/">
@@ -17,7 +17,7 @@
   <meta property="og:locale" content="ja_JP">
   <meta property="og:locale:alternate" content="en_US">
   <meta property="og:title" content="Bragi — その直し、AIが覚えます。">
-  <meta property="og:description" content="AIと書く。文体は手放さない。あなたの直しからMarkdownの文体ルールを作り、次の下書きへ引き継ぎます。">
+  <meta property="og:description" content="AIと書く。文体は手放さない。あなたの直しからマークダウンファイルの文体ルールを作り、次の下書きへ引き継ぎます。">
   <meta property="og:url" content="https://fiction000.github.io/bragi/ja/">
   <meta property="og:image" content="https://fiction000.github.io/bragi/og-ja.png">
   <meta property="og:image:width" content="1200">
@@ -26,7 +26,7 @@
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Bragi — その直し、AIが覚えます。">
-  <meta name="twitter:description" content="AIと書く。文体は手放さない。あなたの直しからMarkdownの文体ルールを作るMacアプリ。">
+  <meta name="twitter:description" content="AIと書く。文体は手放さない。あなたの直しからマークダウンファイルの文体ルールを作るMacアプリ。">
   <meta name="twitter:image" content="https://fiction000.github.io/bragi/og-ja.png">
   <meta name="twitter:image:alt" content="Bragi — その直し、AIが覚えます。AIと書く。文体は手放さない">
 
@@ -80,7 +80,7 @@
           </div>
           <p class="fine">
             <span class="desk">無料。macOS 14以降、Appleシリコン搭載のMac用。<a href="https://github.com/Fiction000/bragi/releases/tag/v0.2.3" target="_blank" rel="noopener noreferrer">v0.2.3</a></span>
-            <span class="mob">Appleシリコン搭載のMacで使えます。無料、<a href="https://github.com/Fiction000/bragi/releases/download/v0.2.3/Bragi-0.2.3-arm64.dmg">v0.2.3 DMG</a>。</span>
+            <span class="mob">macOS 14以降・Appleシリコン搭載のMacで使えます。無料、<a href="https://github.com/Fiction000/bragi/releases/download/v0.2.3/Bragi-0.2.3-arm64.dmg">v0.2.3 DMG</a>。</span>
           </p>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
@@ -129,7 +129,7 @@
           <figure class="sc-panel" hidden>
             <picture>
               <source type="image/webp" srcset="../assets/screens/ledger-ja.webp">
-              <img src="../assets/screens/ledger-ja.png" alt="4件のアクティブなスタイルルールと適用範囲・追加日が並ぶ Bragi のスタイルルール一覧" width="1080" height="600" loading="lazy" fetchpriority="low">
+              <img src="../assets/screens/ledger-ja.png" alt="4件の有効なスタイルルールと適用範囲・追加日を表示した Bragi のスタイルルール一覧" width="1080" height="600" loading="lazy" fetchpriority="low">
             </picture>
           </figure>
         </div>
@@ -195,7 +195,7 @@
         </div>
         <div>
           <dt>原稿の置き場所</dt>
-          <dd class="n sf">Obsidian、Markdownのフォルダ</dd>
+          <dd class="n sf">Obsidian、マークダウンファイルのフォルダ</dd>
           <dd class="x">ファイルは今の場所に置いたまま使います。</dd>
         </div>
         <div>
@@ -209,7 +209,7 @@
     <section class="w bench">
       <div class="bench-head">
         <h2 class="sf">実測の結果</h2>
-        <p class="bench-lead">4媒体・36件の執筆課題（うち24件は未見課題）を、42件のルール台帳で測りました。全ルールをそのまま貼るだけでも遵守率は高いため、媒体をまたぐ文体の混ざりやすさも含めて並べています。</p>
+        <p class="bench-lead">4媒体・36件の執筆課題（うち24件はテスト用の初見課題）を、42件のスタイルルールで測りました。全ルールをそのまま貼るだけでも遵守率は高いため、X向けの箇条書きがZenn記事へ混ざる件数も一緒に載せています。</p>
       </div>
       <table class="bench-table">
         <caption>ルール遵守率と、他媒体の文体が混ざった件数（全36課題・4媒体）</caption>
@@ -217,40 +217,40 @@
           <tr>
             <th scope="col">条件</th>
             <th scope="col" class="num">ルール遵守率</th>
-            <th scope="col" class="num">Zennへの箇条書き混入</th>
-            <th scope="col" class="num">盲検ジャッジ（対Bragi）</th>
+            <th scope="col" class="num">他媒体文体の混入（Zenn）</th>
+            <th scope="col" class="num">条件を隠した比較評価（対Bragi）</th>
           </tr>
         </thead>
         <tbody>
           <tr class="is-primary">
             <th scope="row">Bragi（適用範囲で絞り込み）</th>
             <td class="num metric-main" data-label="ルール遵守率">98.7%</td>
-            <td class="num" data-label="Zennへの箇条書き混入">1 / 9</td>
-            <td class="num" data-label="盲検ジャッジ（対Bragi）">—</td>
+            <td class="num" data-label="他媒体文体の混入（Zenn）">1 / 9</td>
+            <td class="num" data-label="条件を隠した比較評価（対Bragi）">—</td>
           </tr>
           <tr>
             <th scope="row">42件をまとめた CLAUDE.md</th>
             <td class="num metric-main" data-label="ルール遵守率">97.6%</td>
-            <td class="num" data-label="Zennへの箇条書き混入">5 / 9</td>
-            <td class="num" data-label="盲検ジャッジ（対Bragi）">50.0% 引き分け（12勝12分12敗）</td>
+            <td class="num" data-label="他媒体文体の混入（Zenn）">5 / 9</td>
+            <td class="num" data-label="条件を隠した比較評価（対Bragi）">50.0% 引き分け（12勝12分12敗）</td>
           </tr>
           <tr>
             <th scope="row">ルールなし</th>
             <td class="num metric-main" data-label="ルール遵守率">70.1%</td>
-            <td class="num" data-label="Zennへの箇条書き混入">2 / 9</td>
-            <td class="num" data-label="盲検ジャッジ（対Bragi）">Bragi 24勝0敗（未見課題）</td>
+            <td class="num" data-label="他媒体文体の混入（Zenn）">2 / 9</td>
+            <td class="num" data-label="条件を隠した比較評価（対Bragi）">Bragi 24勝0敗（初見24課題）</td>
           </tr>
         </tbody>
       </table>
       <p class="bench-note">
-        文脈サイズの注記：42件時点では、修正前後の実例を含む Bragi（7,506〜13,656文字）は、YAMLを除いたフラットなルール一覧（5,773文字）より長くなります。他媒体・別原稿・無効ルールを78件足した120件の負荷試験では、対象外を省いた Bragi が35〜64%短くなりました（フラット側は21,063文字）。詳しい条件と手元で動かせる無料テストは <a href="https://github.com/Fiction000/bragi#measured-results" target="_blank" rel="noopener noreferrer">GitHub README</a> に載せています。
+        AIに渡す文字数について：42件時点では、修正前後の実例を含む Bragi（7,506〜13,656文字）は、管理項目（YAML）を除いた一括ファイル（5,773文字）より長くなります。他媒体・別原稿・無効ルールを78件足した120件の負荷試験では、対象外を省いた Bragi が35〜64%短くなりました（一括ファイル側は21,063文字、ルール遵守率は Bragi 97.7% 対 一括ファイル 99.1%、全12課題）。詳しい条件と手元で動かせる無料テストは <a href="https://github.com/Fiction000/bragi#measured-results" target="_blank" rel="noopener noreferrer">GitHub README</a> に載せています。
       </p>
     </section>
 
     <section class="w fcs">
       <h2 class="sf">使う前に知っておくこと</h2>
       <ul class="fc" role="list">
-        <li>アカウント登録はいりません。利用状況も収集しません。ルールはMarkdownファイルとしてMacに残ります。</li>
+        <li>アカウント登録はいりません。利用状況も収集しません。ルールはマークダウンファイルとしてMacに残ります。</li>
         <li>ルールを追加できるのは、あなただけです。AIにできるのは提案までです。</li>
         <li>AI機能には、Claude Code、Codex、Anthropic APIキーのどれかが必要です。処理に必要な文章は、選んだAIの提供元に送られます。</li>
         <li>AIをつながなくても、執筆とルールの管理はできます。</li>

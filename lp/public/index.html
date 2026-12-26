@@ -73,14 +73,14 @@
               </svg>
               <span>Download for Mac</span>
             </a>
-            <button type="button" class="dl mob" command="--copy" commandfor="mac-share-url" data-copied="Copied https://fiction000.github.io/bragi/" data-failed="Copy failed — open fiction000.github.io/bragi on your Mac">
+            <button type="button" class="dl mob" command="--copy" commandfor="mac-share-url" data-copied="Copied https://fiction000.github.io/bragi/" data-failed="Copy failed. Open fiction000.github.io/bragi on your Mac.">
               Copy the link for your Mac
             </button>
             <a class="gh" href="https://github.com/Fiction000/bragi" target="_blank" rel="noopener noreferrer">View on GitHub</a>
           </div>
           <p class="fine">
             <span class="desk">Free. For Apple silicon Macs on macOS 14 or later. <a href="https://github.com/Fiction000/bragi/releases/tag/v0.2.3" target="_blank" rel="noopener noreferrer">v0.2.3</a></span>
-            <span class="mob">Bragi runs on Apple silicon Macs. Free, <a href="https://github.com/Fiction000/bragi/releases/download/v0.2.3/Bragi-0.2.3-arm64.dmg">v0.2.3 DMG</a>.</span>
+            <span class="mob">Bragi runs on Apple silicon Macs (macOS 14+). Free, <a href="https://github.com/Fiction000/bragi/releases/download/v0.2.3/Bragi-0.2.3-arm64.dmg">v0.2.3 DMG</a>.</span>
           </p>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
@@ -200,7 +200,7 @@
         </div>
         <div>
           <dt>Where you publish</dt>
-          <dd class="n sf">Zenn, note, X</dd>
+          <dd class="n sf">Blogs, newsletters, X</dd>
           <dd class="x">Use a rule everywhere, or only for one outlet.</dd>
         </div>
       </dl>
@@ -209,15 +209,15 @@
     <section class="w bench">
       <div class="bench-head">
         <h2 class="sf">Measured results</h2>
-        <p class="bench-lead">Tested on a 42-rule multi-medium ledger across 36 editorial tasks in 4 media (24 unseen holdout). Pasting all rules into a flat file already reaches high rule compliance, so we report both alongside cross-medium leaks.</p>
+        <p class="bench-lead">Tested with 42 style rules across 36 writing tasks in 4 formats (24 held out). Pasting every rule into one flat file already scores high on compliance, so we also report cross-format leaks (such as X-style bullets bleeding into long-form Zenn tech posts).</p>
       </div>
       <table class="bench-table">
-        <caption>Deterministic rule compliance and cross-medium leaks (n = 36 tasks, 4 media)</caption>
+        <caption>Deterministic rule compliance and cross-format leaks (n = 36 tasks, 4 formats)</caption>
         <thead>
           <tr>
             <th scope="col">Setup</th>
             <th scope="col" class="num">Rule compliance</th>
-            <th scope="col" class="num">Zenn bullet leaks</th>
+            <th scope="col" class="num">Cross-format leaks (Zenn)</th>
             <th scope="col" class="num">Blind judge vs Bragi</th>
           </tr>
         </thead>
@@ -225,25 +225,25 @@
           <tr class="is-primary">
             <th scope="row">Bragi (scoped rules)</th>
             <td class="num metric-main" data-label="Rule compliance">98.7%</td>
-            <td class="num" data-label="Zenn bullet leaks">1 / 9</td>
+            <td class="num" data-label="Cross-format leaks (Zenn)">1 / 9</td>
             <td class="num" data-label="Blind judge vs Bragi">—</td>
           </tr>
           <tr>
             <th scope="row">Flat 42-rule CLAUDE.md</th>
             <td class="num metric-main" data-label="Rule compliance">97.6%</td>
-            <td class="num" data-label="Zenn bullet leaks">5 / 9</td>
+            <td class="num" data-label="Cross-format leaks (Zenn)">5 / 9</td>
             <td class="num" data-label="Blind judge vs Bragi">50.0% tie (12W–12T–12L)</td>
           </tr>
           <tr>
             <th scope="row">No rules baseline</th>
             <td class="num metric-main" data-label="Rule compliance">70.1%</td>
-            <td class="num" data-label="Zenn bullet leaks">2 / 9</td>
+            <td class="num" data-label="Cross-format leaks (Zenn)">2 / 9</td>
             <td class="num" data-label="Blind judge vs Bragi">Bragi 24–0 (unseen)</td>
           </tr>
         </tbody>
       </table>
       <p class="bench-note">
-        Context-size caveat: at 42 rules, Bragi with concrete before/after examples (7,506–13,656 chars) is larger than YAML-stripped flat rules (5,773 chars). In a synthetic 120-rule stress test with 78 out-of-scope rules, Bragi filtered them out and stayed 35–64% shorter (vs 21,063 chars). Read the full methodology and run the $0 local regression suite in <a href="https://github.com/Fiction000/bragi#measured-results" target="_blank" rel="noopener noreferrer">GitHub README</a>.
+        Context-size caveat: at 42 rules, Bragi with concrete before/after examples (7,506–13,656 chars) is larger than YAML-stripped flat rules (5,773 chars). In a synthetic 120-rule stress test with 78 out-of-scope rules, Bragi filtered them out and stayed 35–64% shorter (vs 21,063 chars; compliance 97.7% vs 99.1%, n = 12). Read the full methodology and run the free local benchmark in the <a href="https://github.com/Fiction000/bragi#measured-results" target="_blank" rel="noopener noreferrer">GitHub README</a>.
       </p>
     </section>
 
@@ -267,14 +267,14 @@
             </svg>
             <span>Download for Mac</span>
           </a>
-          <button type="button" class="dl mob" command="--copy" commandfor="mac-share-url" data-copied="Copied https://fiction000.github.io/bragi/" data-failed="Copy failed — open fiction000.github.io/bragi on your Mac">
+          <button type="button" class="dl mob" command="--copy" commandfor="mac-share-url" data-copied="Copied https://fiction000.github.io/bragi/" data-failed="Copy failed. Open fiction000.github.io/bragi on your Mac.">
             Copy the link for your Mac
           </button>
           <a class="gh" href="https://github.com/Fiction000/bragi" target="_blank" rel="noopener noreferrer">View on GitHub</a>
         </div>
         <p class="fine">
           <span class="desk">Free. For Apple silicon Macs on macOS 14 or later. <a href="https://github.com/Fiction000/bragi/releases/tag/v0.2.3" target="_blank" rel="noopener noreferrer">v0.2.3</a></span>
-          <span class="mob">Bragi runs on Apple silicon Macs. Free, <a href="https://github.com/Fiction000/bragi/releases/download/v0.2.3/Bragi-0.2.3-arm64.dmg">v0.2.3 DMG</a>.</span>
+          <span class="mob">Bragi runs on Apple silicon Macs (macOS 14+). Free, <a href="https://github.com/Fiction000/bragi/releases/download/v0.2.3/Bragi-0.2.3-arm64.dmg">v0.2.3 DMG</a>.</span>
         </p>
         <span class="copy-status" role="status" aria-live="polite"></span>
       </div>

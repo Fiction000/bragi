@@ -25,12 +25,17 @@ test('lp/wrangler.jsonc provides neutral Cloudflare Workers Static Assets config
   assert.equal(config.routes, undefined, 'neutral repo config should not hardcode personal custom domains');
 });
 
-test('GitHub Pages LP deploy workflow is manual workflow_dispatch and publishes lp/public', async () => {
+test('GitHub Pages LP deploy workflow is manual workflow_dispatch with SHA-pinned actions and publishes lp/public', async () => {
   const workflow = await readFile(path.join(repoRoot, '.github', 'workflows', 'lp-pages.yml'), 'utf8');
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /pages:\s*write/);
   assert.match(workflow, /id-token:\s*write/);
   assert.match(workflow, /path:\s*lp\/public/);
+  const usesLines = [...workflow.matchAll(/uses:\s*([^\s#]+)/g)].map((m) => m[1]);
+  assert.ok(usesLines.length >= 4, 'expected 4 actions in lp-pages.yml');
+  for (const ref of usesLines) {
+    assert.match(ref, /@[0-9a-f]{40}$/, `action must be pinned to a 40-char commit SHA: ${ref}`);
+  }
 });
 
 test('lp/public/_headers sets security headers with zero overlapping Cache-Control rules', async () => {
@@ -114,10 +119,11 @@ test('EN and JA LP pages have complete metadata, official copy, honest benchmark
     assert.ok(html.includes(`href="${expectedRepo}"`), `${p.rel} missing GitHub repo link`);
     assert.ok(html.includes(`href="${expectedRepo}/releases/latest"`), `${p.rel} missing latest releases link`);
 
-    // Honest benchmark disclosure (all 3 conditions together)
+    // Honest benchmark disclosure (all 3 conditions + 120-rule compliance parity)
     assert.ok(html.includes('98.7%'), `${p.rel} missing Bragi compliance 98.7%`);
     assert.ok(html.includes('97.6%'), `${p.rel} missing flat 42-rule compliance 97.6%`);
     assert.ok(html.includes('70.1%'), `${p.rel} missing no-rules baseline 70.1%`);
+    assert.ok(html.includes('97.7%') && html.includes('99.1%'), `${p.rel} missing 120-rule compliance numbers (97.7% vs 99.1%)`);
     assert.ok(html.includes('1 / 9') && html.includes('5 / 9') && html.includes('2 / 9'), `${p.rel} missing cross-medium leak rates`);
 
     // Cookieless, zero inline scripts/styles, zero trackers
@@ -146,6 +152,10 @@ test('LP CSS, JS, and static files enforce Direction A invariants (no radial blo
   assert.ok(css.includes('#DC7466') && css.includes('#9E2A2B'), 'expected vermilion tokens');
   assert.doesNotMatch(css, /radial-gradient/i, 'Direction A prohibits radial gradient blobs');
   assert.match(css, /prefers-reduced-motion:\s*no-preference/);
+  const beforeMobileMedia = css.split('@media (max-width: 760px)')[0];
+  assert.match(beforeMobileMedia, /\.pc p:has\(\.fx\)\s*\{\s*line-height:\s*2\.2;/, 'proofread card line-height must apply above 760px');
+  assert.match(beforeMobileMedia, /\.pf \.ln1\s*\{\s*line-height:\s*2\.25;/, 'hero proofread line-height must apply above 760px');
+  assert.match(beforeMobileMedia, /:lang\(ja\) \.pf \.ln1\s*\{\s*line-height:\s*2\.35;/, 'JA hero proofread line-height must apply above 760px');
   assert.match(js, /prefers-reduced-motion:\s*reduce/);
   assert.doesNotMatch(js, /document\.cookie|localStorage|sessionStorage|fetch\(|XMLHttpRequest/);
 

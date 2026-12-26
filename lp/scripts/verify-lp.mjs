@@ -1,4 +1,4 @@
-// Playwright visual, functional, a11y, cookie, and responsive verification for lp/public/.
+// Playwright visual, functional, a11y, cookie, responsive, and vermilion annotation overlap verification for lp/public/.
 // Serves lp/public/ under /bragi/ on loopback (mirroring GitHub Pages subpath hosting) with _headers (CSP).
 // Usage:
 //   node lp/scripts/verify-lp.mjs [--out <dir>]
@@ -76,6 +76,47 @@ async function startStaticServer() {
   return server;
 }
 
+/**
+ * Checks every vermilion proofread annotation (.fx b) against all non-.fx text line boxes
+ * in its enclosing paragraph to catch line-wrap overlap regressions across viewports.
+ */
+async function checkProofreadOverlaps(page) {
+  return page.evaluate(() => {
+    const overlaps = [];
+    for (const fx of document.querySelectorAll('.fx')) {
+      const b = fx.querySelector('b');
+      const p = fx.closest('p');
+      if (!b || !p) continue;
+      const bRect = b.getBoundingClientRect();
+      if (bRect.width === 0 || bRect.height === 0) continue;
+
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!node.nodeValue || !node.nodeValue.trim()) continue;
+        if (fx.contains(node)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) {
+          if (r.width === 0 || r.height === 0) continue;
+          const xOverlap = Math.min(bRect.right, r.right) - Math.max(bRect.left, r.left);
+          const yOverlap = Math.min(bRect.bottom, r.bottom) - Math.max(bRect.top, r.top);
+          if (xOverlap > 1 && yOverlap > 1) {
+            overlaps.push({
+              container: p.className,
+              annotation: b.textContent,
+              text: node.nodeValue.trim(),
+              xOverlap: Math.round(xOverlap),
+              yOverlap: Math.round(yOverlap),
+            });
+          }
+        }
+      }
+    }
+    return overlaps;
+  });
+}
+
 await mkdir(outDir, { recursive: true });
 const server = await startStaticServer();
 const origin = `http://127.0.0.1:${server.address().port}`;
@@ -86,13 +127,15 @@ const browser = await chromium.launch(
 );
 
 const report = [];
-const allErrors = [];
+const sweepReport = [];
 
 try {
   const cases = [
     { lang: 'en', route: `${BASE_PATH}/`, mode: 'desktop', viewport: { width: 1440, height: 900 } },
+    { lang: 'en', route: `${BASE_PATH}/`, mode: 'tablet', viewport: { width: 1024, height: 900 } },
     { lang: 'en', route: `${BASE_PATH}/`, mode: 'mobile', viewport: { width: 390, height: 844 } },
     { lang: 'ja', route: `${BASE_PATH}/ja/`, mode: 'desktop', viewport: { width: 1440, height: 900 } },
+    { lang: 'ja', route: `${BASE_PATH}/ja/`, mode: 'tablet', viewport: { width: 1024, height: 900 } },
     { lang: 'ja', route: `${BASE_PATH}/ja/`, mode: 'mobile', viewport: { width: 390, height: 844 } },
   ];
 
@@ -148,10 +191,12 @@ try {
       };
     });
 
+    const overlaps = await checkProofreadOverlaps(page);
     const ctxCookies = await context.cookies();
     assert.equal(metrics.lang, c.lang, `${c.lang} ${c.mode}: html lang mismatch`);
     assert.equal(metrics.h1Count, 1, `${c.lang} ${c.mode}: expected 1 h1`);
     assert.equal(metrics.overflow, 0, `${c.lang} ${c.mode}: horizontal overflow (${metrics.scrollWidth} > ${metrics.innerWidth})`);
+    assert.equal(overlaps.length, 0, `${c.lang} ${c.mode}: vermilion annotation overlaps: ${JSON.stringify(overlaps)}`);
     assert.equal(metrics.brokenImgs.length, 0, `${c.lang} ${c.mode}: broken images ${metrics.brokenImgs.join(', ')}`);
     assert.ok(metrics.visibleImgCount >= 1, `${c.lang} ${c.mode}: expected >=1 visible image`);
     assert.equal(metrics.cookie, '', `${c.lang} ${c.mode}: expected 0 document cookies`);
@@ -198,15 +243,38 @@ try {
       assert.ok(statusText && statusText.includes('fiction000.github.io/bragi'), `${c.lang} mobile copy status missing: ${statusText}`);
     }
 
-    // Verify bilingual link navigates cleanly between /bragi/ and /bragi/ja/
     const altLink = page.locator('header nav a[hreflang]');
     const altHref = await altLink.getAttribute('href');
     assert.ok(altHref === './ja/' || altHref === '../', `unexpected language link href: ${altHref}`);
 
     assert.equal(errs.length, 0, `${c.lang} ${c.mode}: errors: ${errs.join(' | ')}`);
-    allErrors.push(...errs);
-    report.push({ ...c, screenshot: fullShot, overflow: metrics.overflow, fonts: metrics.fontsLoaded, errors: errs.length });
+    report.push({ ...c, screenshot: fullShot, overflow: metrics.overflow, overlaps: overlaps.length, fonts: metrics.fontsLoaded, errors: errs.length });
     await context.close();
+  }
+
+  // Sweep regression widths across 761-1282px (EN 761-1100px & JA 761-1282px wrapping bands)
+  const sweepWidths = [761, 800, 836, 863, 960, 1024, 1100, 1180, 1240, 1280, 1282];
+  for (const { lang, route } of [
+    { lang: 'en', route: `${BASE_PATH}/` },
+    { lang: 'ja', route: `${BASE_PATH}/ja/` },
+  ]) {
+    const ctx = await browser.newContext({
+      viewport: { width: 1280, height: 900 },
+      locale: lang === 'ja' ? 'ja-JP' : 'en-US',
+      reducedMotion: 'reduce',
+    });
+    const page = await ctx.newPage();
+    await page.goto(`${origin}${route}`, { waitUntil: 'networkidle' });
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of sweepWidths) {
+      await page.setViewportSize({ width, height: 900 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      const overlaps = await checkProofreadOverlaps(page);
+      assert.equal(overflow, 0, `${lang} sweep ${width}px: horizontal overflow ${overflow}`);
+      assert.equal(overlaps.length, 0, `${lang} sweep ${width}px: vermilion annotation overlaps: ${JSON.stringify(overlaps)}`);
+      sweepReport.push({ lang, width, overflow, overlaps: overlaps.length });
+    }
+    await ctx.close();
   }
 
   for (const route of [`${BASE_PATH}/`, `${BASE_PATH}/ja/`]) {
@@ -235,7 +303,9 @@ try {
   assert.match((await nfPage.locator('h1').textContent()) ?? '', /Page not found/);
   await nfCtx.close();
 
-  process.stdout.write(`${JSON.stringify({ ok: true, outDir, results: report, noJsVerified: true, status404Verified: true }, null, 2)}\n`);
+  process.stdout.write(
+    `${JSON.stringify({ ok: true, outDir, results: report, sweepWidthsChecked: sweepReport.length, zeroOverlapsAcross761To1282: true, noJsVerified: true, status404Verified: true }, null, 2)}\n`,
+  );
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

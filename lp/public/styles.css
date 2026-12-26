@@ -304,7 +304,7 @@ h2 {
 
 /* ---------- Proofread specimen (Direction A signature) ---------- */
 .pf {
-  padding-block: 88px 64px;
+  padding-block: 72px 64px;
 }
 
 .pf .ln1,
@@ -314,11 +314,19 @@ h2 {
   letter-spacing: -0.01em;
 }
 
+.pf .ln1 {
+  line-height: 2.25;
+}
+
 :lang(ja) .pf .ln1,
 :lang(ja) .pf .ln2 {
   font-size: 45px;
   line-height: 1.55;
   letter-spacing: 0;
+}
+
+:lang(ja) .pf .ln1 {
+  line-height: 2.35;
 }
 
 .fx {
@@ -617,6 +625,14 @@ h2 {
 
 .pc-proof {
   padding-block-start: 18px;
+}
+
+.pc p:has(.fx) {
+  line-height: 2.2;
+}
+
+.pc .fx b {
+  bottom: 80%;
 }
 
 .pc .fl {
@@ -1004,24 +1020,8 @@ h2 {
     font-size: 25px;
   }
 
-  .pf .ln1 {
-    line-height: 2.1;
-  }
-
-  :lang(ja) .pf .ln1 {
-    line-height: 2.35;
-  }
-
   .pf .ln2 {
     line-height: 1.45;
-  }
-
-  .pc .fx b {
-    bottom: 80%;
-  }
-
-  .pc p:has(.fx) {
-    line-height: 2.2;
   }
 
   .pf .rl {

@@ -1,0 +1,242 @@
+// Direction A ("校正刷り"): 640x480 frameless 4-screen onboarding E2E + screenshot evidence capture.
+import { test, expect, type Page } from '@playwright/test';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+// @ts-expect-error plain .mjs fixture shared with unit tests
+import { stopServer } from '../fixtures/stop-server.mjs';
+// @ts-expect-error plain .mjs fixture shared with unit tests
+import { makeVault } from '../fixtures/vault.mjs';
+
+const FAKE_CLI = `
+if (process.argv.includes('--version')) { console.log('2.1.0'); process.exit(0); }
+if (process.argv[2] === 'auth') { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }
+process.exit(0);
+`;
+
+type Fixture = {
+  tmp: string;
+  home: string;
+  origin: string;
+  configFile: string;
+  close: () => Promise<void>;
+};
+
+async function startDesktopFixture({ clis = ['claude'] as ('claude' | 'codex')[] } = {}): Promise<Fixture> {
+  const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-ob-dira-')));
+  const home = path.join(tmp, 'home');
+  const bin = path.join(tmp, 'bin');
+  await mkdir(home, { recursive: true });
+  await mkdir(bin, { recursive: true });
+
+  for (const cli of clis) {
+    const impl = path.join(bin, `fake-${cli}.mjs`);
+    await writeFile(impl, FAKE_CLI);
+    await writeFile(path.join(bin, cli), `#!/bin/sh\nexec "${process.execPath}" "${impl}" "$@"\n`);
+    await chmod(path.join(bin, cli), 0o755);
+  }
+
+  const configFile = path.join(home, 'Library', 'Bragi', 'bragi.config.json');
+  const env: NodeJS.ProcessEnv = {
+    PATH: `${bin}${path.delimiter}/usr/bin:/bin`,
+    HOME: home,
+    TMPDIR: tmp,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_SYSTEM: '/dev/null',
+    BRAGI_CONFIG: configFile,
+  };
+  const server: ChildProcess = spawn(process.execPath, [path.resolve('server.mjs'), '--desktop', '--port', '0'], {
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  server.stderr!.on('data', d => { stderr += d; });
+  const origin = await new Promise<string>((resolve, reject) => {
+    server.stdout!.on('data', d => {
+      const m = /listening at (http:\/\/127\.0\.0\.1:\d+)/.exec(String(d));
+      if (m) resolve(m[1]);
+    });
+    server.on('exit', code => reject(new Error(`server exited ${code}: ${stderr}`)));
+  });
+
+  return {
+    tmp,
+    home,
+    origin,
+    configFile,
+    close: async () => {
+      await stopServer(server);
+      await rm(tmp, { recursive: true, force: true });
+    },
+  };
+}
+
+async function settleAndShot(page: Page, name: string) {
+  const dir = process.env.BRAGI_EVIDENCE_DIR;
+  if (!dir) return;
+  await mkdir(dir, { recursive: true });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.allSettled(document.getAnimations({ subtree: true }).map(a => a.finished));
+  });
+  await page.screenshot({ path: path.join(dir, `${name}.png`) });
+}
+
+test('Direction A 4-screen onboarding flow (ja, 640x480 dark): Welcome -> Source -> Agent -> First Edit + Add Rule', async ({ page }) => {
+  const app = await startDesktopFixture({ clis: ['claude'] });
+  try {
+    const repo = path.join(app.home, 'blog');
+    await mkdir(repo, { recursive: true });
+    await writeFile(path.join(repo, 'station.md'), '# 駅の音について\n\n本文。\n');
+    await writeFile(path.join(repo, 'last-train.md'), '# 終電の設計\n\n本文。\n');
+    await writeFile(path.join(repo, 'timetable.md'), '# 時刻表の余白\n\n本文。\n');
+    const gitEnv = { ...process.env, HOME: app.home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+    execFileSync('git', ['init', '-q', '-b', 'main', repo], { env: gitEnv });
+    execFileSync('git', ['-C', repo, 'config', 'user.name', 'Test'], { env: gitEnv });
+    execFileSync('git', ['-C', repo, 'config', 'user.email', 'test@example.com'], { env: gitEnv });
+    execFileSync('git', ['-C', repo, 'add', '.'], { env: gitEnv });
+    execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'init'], { env: gitEnv });
+
+    // Emulate Electron 640x480 frameless window with native chooseFolder + closeWindow
+    await page.addInitScript(picked => {
+      (window as unknown as { bragiDesktop: unknown }).bragiDesktop = {
+        platform: 'darwin',
+        chooseFolder: async () => picked,
+        closeWindow: async () => true,
+      };
+    }, repo);
+
+    await page.setViewportSize({ width: 640, height: 480 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto(`${app.origin}/?lang=ja`);
+
+    // Step 1: Welcome
+    await expect(page.getByRole('heading', { level: 1, name: 'AIとともに書き、ともに成長する' })).toBeVisible();
+    const frameBg = await page.locator('.ob-frame').evaluate(el => getComputedStyle(el).backgroundColor);
+    expect(frameBg).toBe('rgb(17, 14, 11)'); // #110E0B
+    await settleAndShot(page, 'step1-welcome-640x480-dark');
+
+    // Step 2: Source pick (concise heading: 原稿の場所は？)
+    await page.getByRole('button', { name: 'はじめる' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '原稿の場所は？' })).toBeVisible();
+    await expect(page.locator('.ob-source-list .ob-row')).toHaveCount(3);
+    await expect(page.getByText('フォルダ / ローカル Git リポジトリ')).toBeVisible();
+    await expect(page.getByText('Obsidian Vault')).toBeVisible();
+    await expect(page.getByText('サンプルで試す')).toBeVisible();
+    // No standalone GitHub option, no "近日対応", no "その他の始め方"
+    await expect(page.getByText('近日対応')).toHaveCount(0);
+    await expect(page.getByText('その他の始め方')).toHaveCount(0);
+    await settleAndShot(page, 'step2-source-640x480-dark');
+
+    // Pick folder -> inline confirmation on the same screen
+    await page.getByRole('button', { name: /フォルダ \/ ローカル Git リポジトリ/ }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'blog の原稿 3 件' })).toBeVisible();
+    await expect(page.getByText('ローカル Git リポジトリ、ブランチ main')).toBeVisible();
+    await expect(page.getByText('駅の音について')).toBeVisible();
+    await settleAndShot(page, 'step2-source-confirmed-640x480-dark');
+
+    // Step 3: Auto-detected agent confirmation (heading: Claude Codeが見つかりました)
+    await page.getByRole('button', { name: '次へ' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Claude Codeが見つかりました' })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /Claude Code/ })).toHaveAttribute('aria-checked', 'true');
+    await settleAndShot(page, 'step3-agent-640x480-dark');
+
+    // Step 4: Interactive 1-sentence first edit (no write to user's folder!)
+    await page.getByRole('button', { name: '次へ' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '最初の 1 文を、直してみる' })).toBeVisible();
+    await settleAndShot(page, 'step4-edit-idle-640x480-dark');
+
+    // Click underlined word -> inline editor opens; IME Enter must NOT commit prematurely
+    await page.getByRole('button', { name: '開始いたします' }).click();
+    const editInput = page.getByRole('textbox', { name: '直す言葉を入力' });
+    await expect(editInput).toBeVisible();
+    await editInput.fill('始めます');
+    await editInput.evaluate(el => {
+      const ev = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, isComposing: true });
+      el.dispatchEvent(ev);
+    });
+    await expect(editInput, 'IME Enter keeps inline input open').toBeVisible();
+
+    // Real Enter commits edit -> heading: この直し、次も使う？
+    await editInput.press('Enter');
+    await expect(page.getByRole('heading', { level: 1, name: 'この直し、次も使う？' })).toBeVisible();
+    await expect(page.getByText('「開始いたします」は「始めます」にする')).toBeVisible();
+    await settleAndShot(page, 'step4-edit-confirm-640x480-dark');
+
+    // Config vault and ledger still not written before finish!
+    const preFinishCfg = JSON.parse(await readFile(app.configFile, 'utf8').catch(() => '{}'));
+    expect(preFinishCfg.vault).toBeUndefined();
+
+    // Click "ルールに追加" -> "覚えました"
+    await page.getByRole('button', { name: 'ルールに追加' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '覚えました' })).toBeVisible();
+    await settleAndShot(page, 'step4-edit-learned-640x480-dark');
+
+    // Open editor -> writes config + 1 ledger rule, never writes lesson text into user's folder
+    await page.getByRole('button', { name: '編集画面を開く' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible({ timeout: 15_000 });
+
+    const repoFiles = (await readdir(repo)).filter(n => n.endsWith('.md')).sort();
+    expect(repoFiles).toEqual(['last-train.md', 'station.md', 'timetable.md']);
+    const ledgerFiles = (await readdir(path.join(repo, '.bragi', 'ledger'))).filter(n => n.endsWith('.md'));
+    expect(ledgerFiles).toHaveLength(1);
+    const savedRule = await readFile(path.join(repo, '.bragi', 'ledger', ledgerFiles[0]), 'utf8');
+    expect(savedRule).toContain('「開始いたします」は「始めます」にする');
+  } finally {
+    await app.close();
+  }
+});
+
+test('Direction A: Vault pre-selects non-daily/template folders under 500 files, handles 2 or 0 agents, and skips rule unless opted in', async ({ page }) => {
+  const app = await startDesktopFixture({ clis: ['claude', 'codex'] });
+  try {
+    const vault = path.join(app.home, 'Main');
+    await makeVault(vault);
+    await page.setViewportSize({ width: 640, height: 480 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto(`${app.origin}/?lang=ja`);
+
+    await page.getByRole('button', { name: 'はじめる' }).click();
+    await page.getByRole('button', { name: /Obsidian Vault/ }).click();
+    await page.getByRole('textbox', { name: 'フォルダのパス' }).fill(vault);
+    await page.getByRole('button', { name: '確認' }).click();
+
+    // Drafts (2) + Notes/Books (3) = 5 pre-selected; Daily & Templates unchecked
+    await expect(page.getByRole('heading', { level: 1, name: 'Main の原稿 5 件' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Drafts/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: /Daily/ })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('button', { name: /Templates/ })).toHaveAttribute('aria-pressed', 'false');
+
+    // Step 3 with 2 detected CLIs -> "どちらと書きますか" and Next disabled until user picks
+    await page.getByRole('button', { name: '次へ' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'どちらと書きますか' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '次へ' })).toBeDisabled();
+    await page.getByRole('radio', { name: /Codex/ }).click();
+    await expect(page.getByRole('button', { name: '次へ' })).toBeEnabled();
+    await page.getByRole('button', { name: '次へ' }).click();
+
+    // Step 4: open editor WITHOUT clicking "ルールに追加" -> zero ledger rules written!
+    await expect(page.getByRole('heading', { level: 1, name: '最初の 1 文を、直してみる' })).toBeVisible();
+    await page.getByRole('button', { name: '編集画面を開く' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: /^下書き/ })).toBeVisible({ timeout: 15_000 });
+    const ledgerFiles = (await readdir(path.join(vault, '.bragi', 'ledger'))).filter(n => n.endsWith('.md'));
+    expect(ledgerFiles).toEqual([]);
+  } finally {
+    await app.close();
+  }
+});
+
+test('Direction A: Skip on Step 1 opens the sample draft directly in the editor', async ({ page }) => {
+  const app = await startDesktopFixture({ clis: [] });
+  try {
+    await page.setViewportSize({ width: 640, height: 480 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto(`${app.origin}/?lang=ja`);
+    await page.getByRole('button', { name: 'Skip' }).click();
+    await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.ProseMirror')).toContainText('Bragi へようこそ');
+  } finally {
+    await app.close();
+  }
+});

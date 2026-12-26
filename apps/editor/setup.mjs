@@ -115,6 +115,14 @@ async function checkAgent({ agent, model = '', apiKey, env, lookup, secrets, pro
   return { descriptor, choice, key };
 }
 
+/** Validates an agent choice read-only (including connection probe) before onboarding finishes; writes nothing. */
+export async function validateSetupAgent({ agent, model = '', apiKey, env = process.env, lookup = {}, secrets = defaultSecrets(), probe = null }) {
+  const noAgent = agent === null || agent === NO_AGENT;
+  if (noAgent) return { ok: true };
+  await checkAgent({ agent, model, apiKey, env, lookup, secrets, probe });
+  return { ok: true };
+}
+
 // Two cohesive articles. The first teaches review, finishing and adopting a judgment; the second is an unfinished draft
 // written in the habit the first one teaches against, so the judgment adopted there has something to act on. The titles
 // sort in this order in the list, so the list's first row is the first article.

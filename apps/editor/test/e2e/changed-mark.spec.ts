@@ -8,11 +8,11 @@ import { createEditorServer } from '../../server.mjs';
 const fixture = path.resolve('test/fixtures/run');
 const evidence = process.env.BRAGI_EVIDENCE_DIR;
 
-for (const [scheme, wash, brass] of [
-  ['light', 'rgb(242, 234, 217)', 'rgb(139, 103, 45)'],
-  ['dark', 'rgb(42, 36, 25)', 'rgb(212, 173, 99)'],
+for (const [scheme, wash, markColor] of [
+  ['light', 'rgb(247, 234, 231)', 'rgb(158, 42, 43)'],
+  ['dark', 'rgb(43, 27, 25)', 'rgb(220, 116, 102)'],
 ] as const) {
-  test(`a changed paragraph shows the brass wash and bottom underline without a left bar (${scheme})`, async ({ page }) => {
+  test(`a changed paragraph shows the vermilion wash and bottom underline without a left bar (${scheme})`, async ({ page }) => {
     const tmp = await mkdtemp(path.join(process.env.TMPDIR ?? os.tmpdir(), 'wle-changed-mark-'));
     const run = path.join(tmp, 'run'); await cp(fixture, run, { recursive: true });
     const listing = JSON.parse(await readFile(path.join(run, 'editor-targets.json'), 'utf8'));
@@ -36,7 +36,7 @@ for (const [scheme, wash, brass] of [
         return { bg: s.backgroundColor, shadow: s.boxShadow, borderLeft: s.borderLeftWidth, beforeContent: before.content };
       });
       expect(mark.bg).toBe(wash);
-      expect(mark.shadow).toContain(brass);
+      expect(mark.shadow).toContain(markColor);
       expect(mark.borderLeft).toBe('0px');
       expect(mark.beforeContent).toBe('none');
       await expect(page.locator('.ProseMirror p').nth(1)).not.toHaveAttribute('data-changed', 'true');

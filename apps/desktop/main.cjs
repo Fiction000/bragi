@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { startServer, writeEditorOrigin, clearEditorOrigin } = require('./server-process.cjs');
-const { windowChrome, FALLBACK_WORK_AREA } = require('./window-chrome.cjs');
+const { windowChrome, onboardingWindowOptions, FALLBACK_WORK_AREA } = require('./window-chrome.cjs');
 const { WINDOW_BOUNDS_FILE, resolveWindowBounds, readWindowBounds, trackWindowBounds } = require('./window-bounds.cjs');
 const { applyThemeSource } = require('./theme-source.cjs');
 const { savedPlace } = require('./saved-place.cjs');
@@ -15,6 +15,7 @@ const RESTART_URL = 'bragi-desktop://restart';
 const serverEntry = app.isPackaged ? path.join(process.resourcesPath, 'server', 'server.mjs') : path.join(__dirname, 'bundle', 'server.mjs');
 
 let win = null;
+let windowMode = null;
 let server = null;
 let origin = null;
 let serverPid = null;
@@ -168,6 +169,38 @@ function allWorkAreas() {
   try { return screen.getAllDisplays().map(display => display.workArea); } catch { return []; }
 }
 
+function attachWindowHandlers(created) {
+  created.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: 'deny' }; });
+  created.webContents.on('will-navigate', (event, url) => {
+    if (url === RESTART_URL) { event.preventDefault(); launch().catch(error => showStopped(error.message)); return; }
+    let sameOrigin = false;
+    try { sameOrigin = Boolean(origin) && new URL(url).origin === origin; } catch { /* not a URL: treated as external */ }
+    if (sameOrigin) return;
+    event.preventDefault();
+    openOutside(url);
+  });
+  attachWebContentsLoadTracking(created.webContents, {
+    getOrigin: () => origin,
+    markLoadFailed: deepLinks.markLoadFailed,
+    markLoadSucceeded: deepLinks.markLoadSucceeded,
+  });
+  created.on('closed', () => { if (win === created) { win = null; windowMode = null; } });
+}
+
+function needsOnboarding() {
+  return !savedPlace(desktopConfigFile());
+}
+
+// First-launch dedicated 640x480 frameless window (Direction A). Never tracks or overwrites main window-bounds.json.
+function createOnboardingWindow() {
+  win = new BrowserWindow({
+    ...onboardingWindowOptions(activeWorkArea()),
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') },
+  });
+  windowMode = 'onboarding';
+  attachWindowHandlers(win);
+}
+
 function createWindow() {
   const boundsFile = path.join(app.getPath('userData'), WINDOW_BOUNDS_FILE);
   const bounds = resolveWindowBounds({
@@ -181,23 +214,9 @@ function createWindow() {
     ...windowChrome(process.platform),
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, 'preload.cjs') },
   });
+  windowMode = 'main';
   trackWindowBounds(win, { file: boundsFile, initialBounds: bounds });
-  win.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (event, url) => {
-    if (url === RESTART_URL) { event.preventDefault(); launch().catch(error => showStopped(error.message)); return; }
-    let sameOrigin = false;
-    try { sameOrigin = Boolean(origin) && new URL(url).origin === origin; } catch { /* not a URL: treated as external */ }
-    if (sameOrigin) return;
-    event.preventDefault();
-    openOutside(url);
-  });
-  const created = win;
-  attachWebContentsLoadTracking(created.webContents, {
-    getOrigin: () => origin,
-    markLoadFailed: deepLinks.markLoadFailed,
-    markLoadSucceeded: deepLinks.markLoadSucceeded,
-  });
-  created.on('closed', () => { if (win === created) win = null; });
+  attachWindowHandlers(win);
 }
 
 const fromOurPage = event => Boolean(origin) && windowAlive() && event.senderFrame?.url.startsWith(origin + '/');
@@ -232,6 +251,28 @@ ipcMain.handle('bragi:reveal-activity-log', async event => {
   return (await shell.openPath(app.getPath('userData'))) === '';
 });
 
+// Swaps the 640x480 onboarding window for the full main window once setup finishes (or Skip completes).
+ipcMain.handle('bragi:finish-onboarding', async (event, nextPath) => {
+  if (!fromOurPage(event)) return false;
+  if (windowMode !== 'onboarding') return false;
+  const safePath = typeof nextPath === 'string' && nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/';
+  const prev = win;
+  createWindow();
+  const nextWin = win;
+  try {
+    await nextWin.loadURL(`${origin}${safePath}`);
+    focusWindow(nextWin);
+  } catch { /* non-fatal: window stays open on load retry */ }
+  if (prev && !prev.isDestroyed()) prev.close();
+  return true;
+});
+
+ipcMain.handle('bragi:close-window', event => {
+  if (!fromOurPage(event)) return false;
+  if (windowAlive()) win.close();
+  return true;
+});
+
 function getCurrentWindowUrl(target) {
   try { return target && !target.isDestroyed() ? target.webContents.getURL() : null; } catch { return null; }
 }
@@ -245,7 +286,10 @@ function focusWindow(target) {
 }
 
 function ensureMainWindow() {
-  if (!windowAlive()) createWindow();
+  if (!windowAlive()) {
+    if (needsOnboarding()) createOnboardingWindow();
+    else createWindow();
+  }
   return win;
 }
 

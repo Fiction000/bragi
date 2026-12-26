@@ -4,6 +4,7 @@ import { isImeComposing } from './ime.mjs';
 import { BrandEmblem, BrandWordmark, ThreeStrings } from './brand-mark';
 import { useSlidingIndicator } from './view-transition';
 import { initialAgent, NO_AGENT, probeFailureText, SetupAgentPicker, type AgentOption } from './agent-picker';
+import OnboardingFlow from './onboarding-flow';
 import './setup.css';
 
 type Kind = 'obsidian' | 'github' | 'folder';
@@ -56,6 +57,11 @@ const post = async (url: string, body: unknown) => {
 // With `relocate` (Settings → open another place) it is the first two steps: the agent is not asked again, and nothing is written
 // until the last press. `onDone` is then told the name of the place left.
 export default function Setup({ onDone, rescope, relocate = false, onCancel }: { onDone: (left?: string) => void; rescope?: Scope; relocate?: boolean; onCancel?: () => void }) {
+  if (!rescope && !relocate) return <OnboardingFlow onDone={onDone} />;
+  return <SetupManage onDone={onDone} rescope={rescope} relocate={relocate} onCancel={onCancel} />;
+}
+
+function SetupManage({ onDone, rescope, relocate = false, onCancel }: { onDone: (left?: string) => void; rescope?: Scope; relocate?: boolean; onCancel?: () => void }) {
   const [facts, setFacts] = useState<Facts>();
   const [step, setStep] = useState<Step>(rescope ? 'scope' : 'where');
   const [kind, setKind] = useState<Kind>(rescope ? (rescope.kind === 'sample' ? 'folder' : rescope.kind) : 'folder');

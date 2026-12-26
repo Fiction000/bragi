@@ -1,0 +1,688 @@
+/* Direction A ("Proof Sheet"): 640x480 frameless 4-screen onboarding flow.
+   All colors come strictly from tokens.css (--ob-*). Vermilion is reserved for proofread marks & three-strings rule mark;
+   primary CTAs always use ink on background. */
+.ob-backdrop {
+  min-height: 100dvh;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  background: var(--ob-bg);
+  color: var(--ob-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.7;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ob-frame {
+  position: relative;
+  width: 640px;
+  max-width: 100%;
+  height: 480px;
+  background: var(--ob-bg);
+  color: var(--ob-ink);
+  border: 1px solid var(--ob-line);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Inside the dedicated 640x480 Electron window (or small viewport), fill edge to edge seamlessly. */
+@media (max-width: 660px) and (max-height: 500px), (max-width: 640px) {
+  .ob-frame {
+    border: 0;
+    border-radius: 0;
+  }
+}
+
+.ob-frame :focus-visible {
+  outline: 2px solid var(--ob-ink);
+  outline-offset: 2px;
+}
+
+.ob-drag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  -webkit-app-region: drag;
+  pointer-events: none;
+}
+
+.ob-close {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  z-index: 4;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  -webkit-app-region: no-drag;
+}
+
+.ob-close::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ob-dot);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.ob-close:hover::before {
+  background: var(--ob-muted);
+}
+
+.ob-screen {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ob-heading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 27px;
+  line-height: 1.45;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--ob-ink);
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+.ob-sub {
+  margin: 0;
+  color: var(--ob-muted);
+  font-size: 14px;
+  line-height: 1.8;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+/* Step 1: Welcome */
+.ob-welcome {
+  align-items: center;
+  text-align: center;
+  padding: 108px 50px 88px;
+}
+
+.ob-demo-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.ob-sentence {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 25px;
+  line-height: 1.5;
+  color: var(--ob-ink);
+  text-wrap: balance;
+}
+
+.ob-welcome-copy {
+  margin-top: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.ob-recovery {
+  margin: 6px 0 0;
+  padding: 6px 0;
+  border-block: 1px solid var(--ob-line);
+  color: var(--ob-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  max-width: 480px;
+}
+
+/* Proofreader's vermilion correction mark */
+.ob-fix {
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.ob-fix-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ob-fix-old {
+  position: relative;
+  color: var(--ob-muted);
+}
+
+.ob-fix-old::after {
+  content: '';
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: 54%;
+  height: 2px;
+  background: var(--ob-vermilion);
+  transform: rotate(-0.9deg);
+  transform-origin: 0 50%;
+}
+
+.ob-fix-new {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translateX(-50%);
+  color: var(--ob-vermilion);
+  font-size: 0.86em;
+  line-height: 1.25;
+  padding-bottom: 3px;
+  white-space: nowrap;
+}
+
+.ob-fix-new::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: calc(100% - 3px);
+  width: 1.5px;
+  height: 6px;
+  background: var(--ob-vermilion);
+}
+
+.ob-rule-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ob-ink);
+}
+
+.ob-strings {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+}
+
+.ob-strings i {
+  display: block;
+  width: 1.5px;
+  height: 14px;
+  background: var(--ob-vermilion);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ob-welcome .ob-fix-old::after {
+    animation: ob-strike 0.45s 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+
+  .ob-welcome .ob-fix-new {
+    animation: ob-fade 0.35s 0.8s backwards;
+  }
+
+  .ob-welcome .ob-rule-row.is-animated {
+    animation: ob-fade 0.4s 1.25s backwards;
+  }
+
+  @keyframes ob-strike {
+    from {
+      transform: rotate(-0.9deg) scaleX(0);
+    }
+  }
+
+  @keyframes ob-fade {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+/* Steps 2 & 3: Source and Agent */
+.ob-content {
+  padding: 64px 80px 92px;
+}
+
+.ob-content .ob-sub {
+  margin: 4px 0 22px;
+}
+
+.ob-sub-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+}
+
+.ob-rows {
+  border-top: 1px solid var(--ob-line);
+}
+
+.ob-rows-scroll {
+  max-height: 214px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ob-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 16px;
+  text-align: left;
+  padding: 13px 6px;
+  min-height: 62px;
+  border: 0;
+  border-bottom: 1px solid var(--ob-line);
+  background: transparent;
+  color: var(--ob-ink);
+  font: inherit;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+button.ob-row:hover:not(:disabled),
+.ob-row.is-active {
+  background: var(--ob-surface);
+}
+
+.ob-row-static,
+.ob-row-off {
+  cursor: default;
+}
+
+.ob-row-compact {
+  min-height: 0;
+  padding: 9px 6px;
+}
+
+.ob-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ob-row strong {
+  display: block;
+  font-weight: 500;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ob-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ob-row-off strong {
+  color: var(--ob-muted);
+}
+
+.ob-row small {
+  display: block;
+  color: var(--ob-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ob-row svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: var(--ob-muted);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ob-row-meta {
+  font-size: 12.5px;
+  color: var(--ob-muted);
+  white-space: nowrap;
+  flex: none;
+}
+
+.ob-radio {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--ob-control);
+  flex: none;
+  transition: box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.ob-radio.is-on {
+  box-shadow: inset 0 0 0 5px var(--ob-ink);
+}
+
+.ob-radio.is-off {
+  opacity: 0.4;
+}
+
+.ob-check {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--ob-control);
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.ob-check.is-on {
+  background: var(--ob-ink);
+  color: var(--ob-bg);
+  box-shadow: none;
+}
+
+.ob-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ob-muted);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-decoration-color: var(--ob-control);
+  text-underline-offset: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.ob-link:hover:not(:disabled) {
+  color: var(--ob-ink);
+}
+
+.ob-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ob-agent-alt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin-top: 12px;
+  padding-left: 6px;
+}
+
+.ob-path-form,
+.ob-key-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.ob-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ob-edge);
+  border-radius: 8px;
+  background: var(--ob-surface);
+  color: var(--ob-ink);
+  font: 400 13.5px/1 var(--font-sans);
+  -webkit-app-region: no-drag;
+}
+
+.ob-input.is-bad {
+  border-color: var(--ob-vermilion);
+}
+
+/* Step 4: Interactive first edit */
+.ob-edit-screen {
+  align-items: center;
+  text-align: center;
+  padding: 68px 40px 88px;
+}
+
+.ob-edit-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.ob-edit-stage {
+  margin-top: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+}
+
+.ob-hot {
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 2px dotted var(--ob-vermilion);
+  background: transparent;
+  color: var(--ob-ink);
+  font: inherit;
+  line-height: 1.35;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.ob-hot:hover {
+  background: var(--ob-vermilion-hover);
+}
+
+.ob-edit-inline {
+  display: inline-flex;
+  align-items: baseline;
+  margin: 0 2px;
+}
+
+.ob-edit-input {
+  padding: 1px 6px;
+  border: 0;
+  border-bottom: 2px solid var(--ob-vermilion);
+  border-radius: 3px 3px 0 0;
+  background: var(--ob-surface);
+  color: var(--ob-ink);
+  font: inherit;
+  font-size: 23px;
+  line-height: 1.35;
+  text-align: center;
+  max-width: 240px;
+  -webkit-app-region: no-drag;
+}
+
+.ob-edit-action-slot {
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.ob-edit-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.ob-learn-btn-wrap {
+  margin-top: 2px;
+}
+
+/* Inline alert */
+.ob-error {
+  position: absolute;
+  left: 80px;
+  right: 80px;
+  bottom: 76px;
+  margin: 0;
+  color: var(--ob-vermilion);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.ob-error-center {
+  position: static;
+  margin: auto;
+  text-align: center;
+  padding: 0 32px;
+}
+
+/* Footer: left Skip/Back, center 4 dots, right CTA */
+.ob-foot {
+  position: absolute;
+  left: 30px;
+  right: 30px;
+  bottom: 28px;
+  height: 40px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  -webkit-app-region: no-drag;
+}
+
+.ob-foot-left {
+  justify-self: start;
+}
+
+.ob-foot-right {
+  justify-self: end;
+}
+
+.ob-quiet {
+  padding: 8px 6px;
+  margin-left: -6px;
+  border: 0;
+  background: transparent;
+  color: var(--ob-muted);
+  font: 400 14px/1 var(--font-sans);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.ob-quiet-right {
+  margin-left: 0;
+  margin-right: -6px;
+}
+
+.ob-quiet:hover:not(:disabled) {
+  color: var(--ob-ink);
+}
+
+.ob-quiet:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ob-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--ob-ink);
+  color: var(--ob-bg);
+  font: 500 14px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+
+.ob-cta:hover:not(:disabled) {
+  background: var(--ob-cta-hover);
+}
+
+.ob-cta:disabled {
+  background: var(--ob-disabled-bg);
+  color: var(--ob-disabled-ink);
+  cursor: default;
+}
+
+.ob-cta-soft {
+  background: transparent;
+  color: var(--ob-ink);
+  border: 1px solid var(--ob-edge);
+}
+
+.ob-cta-soft:hover:not(:disabled) {
+  background: var(--ob-surface);
+}
+
+.ob-cta-sm {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+
+.ob-dots {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.ob-dots i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ob-dot);
+}
+
+.ob-dots i.is-on {
+  background: var(--ob-ink);
+}
+
+@media (max-width: 560px) {
+  .ob-frame {
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .ob-welcome {
+    padding: 88px 24px 96px;
+  }
+
+  .ob-content {
+    padding: 56px 24px 96px;
+  }
+
+  .ob-edit-screen {
+    padding: 64px 24px 96px;
+  }
+
+  .ob-sentence {
+    font-size: 21px;
+  }
+
+  .ob-heading {
+    font-size: 23px;
+  }
+
+  .ob-error {
+    left: 24px;
+    right: 24px;
+  }
+}

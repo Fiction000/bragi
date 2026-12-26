@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 
-const { windowChrome, initialWindowBounds } = createRequire(import.meta.url)('../window-chrome.cjs');
+const { windowChrome, initialWindowBounds, onboardingWindowBounds, onboardingWindowOptions } = createRequire(import.meta.url)('../window-chrome.cjs');
 const root = new URL('../', import.meta.url);
 
 test('macOS hides the frame and centres the traffic lights in the 38px titlebar', async () => {
@@ -108,4 +108,42 @@ test('the main window restores or computes adaptive bounds and persists resize/m
   assert.match(main, /screen\.getDisplayNearestPoint\(screen\.getCursorScreenPoint\(\)\)\.workArea/);
   assert.match(main, /screen\.getAllDisplays\(\)/);
   assert.doesNotMatch(main, /width: 1100/);
+});
+
+test('Direction A onboarding window is a 640×480 frameless fixed window centred on the active display', () => {
+  const mbp14 = { x: 0, y: 38, width: 1512, height: 944 };
+  const b = onboardingWindowBounds(mbp14);
+  assert.deepEqual(b, { width: 640, height: 480, x: 436, y: 270 });
+  centred(b, mbp14);
+
+  const leftMonitor = { x: -1920, y: 0, width: 1920, height: 1080 };
+  const lb = onboardingWindowBounds(leftMonitor);
+  assert.deepEqual(lb, { width: 640, height: 480, x: -1280, y: 300 });
+  centred(lb, leftMonitor);
+
+  const tiny = { x: 0, y: 0, width: 500, height: 400 };
+  assert.deepEqual(onboardingWindowBounds(tiny), { width: 500, height: 400, x: 0, y: 0 });
+
+  const opts = onboardingWindowOptions(mbp14);
+  assert.equal(opts.width, 640);
+  assert.equal(opts.height, 480);
+  assert.equal(opts.frame, false);
+  assert.equal(opts.resizable, false);
+  assert.equal(opts.maximizable, false);
+  assert.equal(opts.fullscreenable, false);
+  assert.equal(opts.backgroundColor, '#110E0B');
+});
+
+test('main.cjs launches onboarding window without tracking main bounds and swaps cleanly on finish', async () => {
+  const main = await readFile(new URL('main.cjs', root), 'utf8');
+  const preload = await readFile(new URL('preload.cjs', root), 'utf8');
+  assert.match(main, /function createOnboardingWindow\(\)/);
+  assert.match(main, /onboardingWindowOptions\(activeWorkArea\(\)\)/);
+  assert.match(main, /ipcMain\.handle\('bragi:finish-onboarding'/);
+  assert.match(main, /ipcMain\.handle\('bragi:close-window'/);
+  assert.match(preload, /finishOnboarding:/);
+  assert.match(preload, /closeWindow:/);
+  // Ensure createOnboardingWindow does NOT call trackWindowBounds so saved main window bounds are preserved.
+  const onboardingFn = main.slice(main.indexOf('function createOnboardingWindow()'), main.indexOf('function createWindow()'));
+  assert.doesNotMatch(onboardingFn, /trackWindowBounds/);
 });

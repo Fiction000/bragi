@@ -511,3 +511,86 @@ test('server.mjs exits 1 with a clean human-readable message and no stack trace 
     },
   );
 });
+
+test('POST /api/setup/check-agent validates read-only without writing settings, and POST /api/setup saves optional initialRule and sampleUrl', async () => {
+  const { tmp, env } = await scratch();
+  const h = path.join(tmp, 'home');
+  const notes = path.join(h, 'notes');
+  await mkdir(notes, { recursive: true });
+  await writeFile(path.join(notes, 'hello.md'), '# Hello\n\nBody.\n');
+  const configFile = path.join(tmp, 'cfg', 'bragi.config.json');
+  const server = await createEditorServer({
+    port: 0,
+    github: null,
+    taskNotesDir: null,
+    distill: null,
+    setup: { configFile, home: h, env, lookup: { home: h, systemDirs: [] } },
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const post = (url, body) =>
+    fetch(`${origin}${url}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify(body),
+    });
+  try {
+    // Bad API key is rejected read-only without touching configFile.
+    const bad = await post('/api/setup/check-agent', { agent: 'anthropic', apiKey: 'not-a-key' });
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).code, 'badKey');
+    await assert.rejects(readFile(configFile), { code: 'ENOENT' });
+
+    // Detected CLI and NO_AGENT both pass check-agent without writing configFile.
+    assert.equal((await post('/api/setup/check-agent', { agent: 'claude' })).status, 200);
+    assert.equal((await post('/api/setup/check-agent', { agent: 'none' })).status, 200);
+    await assert.rejects(readFile(configFile), { code: 'ENOENT' });
+
+    // Completing setup with initialRule persists the opted-in style rule in .bragi/ledger.
+    const res = await post('/api/setup', {
+      folder: notes,
+      agent: 'claude',
+      lang: 'ja',
+      initialRule: { scope: 'global', kind: 'phrasing', body: '「開始いたします」は「始めます」にする' },
+    });
+    assert.equal(res.status, 200);
+    const ledgerFiles = (await readdir(path.join(notes, '.bragi', 'ledger'))).filter(n => n.endsWith('.md'));
+    assert.equal(ledgerFiles.length, 1);
+    const ruleFile = await readFile(path.join(notes, '.bragi', 'ledger', ledgerFiles[0]), 'utf8');
+    assert.match(ruleFile, /「開始いたします」は「始めます」にする/);
+    assert.match(ruleFile, /source: onboarding/);
+  } finally {
+    await new Promise(r => server.close(r));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/setup with sample=true and no initialRule returns sampleUrl and writes zero ledger rules', async () => {
+  const { tmp, env } = await scratch();
+  const h = path.join(tmp, 'home');
+  await mkdir(h, { recursive: true });
+  const configFile = path.join(tmp, 'cfg', 'bragi.config.json');
+  const server = await createEditorServer({
+    port: 0,
+    github: null,
+    taskNotesDir: null,
+    distill: null,
+    setup: { configFile, home: h, env, lookup: { home: h, systemDirs: [] } },
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const res = await fetch(`${origin}/api/setup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ sample: true, agent: 'none', lang: 'ja' }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.sample, SAMPLE.ja[0].name);
+    assert.match(body.sampleUrl, /^\/r\/[^/]+\/$/);
+    const ledgerFiles = (await readdir(path.join(body.folder, '.bragi', 'ledger'))).filter(n => n.endsWith('.md'));
+    assert.deepEqual(ledgerFiles, []);
+  } finally {
+    await new Promise(r => server.close(r));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

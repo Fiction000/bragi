@@ -1,0 +1,13 @@
+// Optional neutral Cloudflare Workers Static Assets configuration for the Bragi landing page.
+// Attach any domain via Wrangler CLI flags or dashboard triggers if deploying to Workers.
+{
+  "name": "bragi-lp",
+  "compatibility_date": "2026-12-26",
+  "workers_dev": false,
+  "preview_urls": true,
+  "assets": {
+    "directory": "./public",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

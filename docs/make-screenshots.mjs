@@ -34,9 +34,9 @@ async function seed() {
   ]) await writeFile(path.join(plainRoot, name + '.md'), '# ' + name + '\n\n' + body + '\n');
 
   for (const [slug, body] of [
-    ['open', 'Open with a scene before giving the history of a place.'],
-    ['dialogue', 'Keep the speaker’s own words in dialogue.'],
-    ['ending', 'End on a detail the reader can picture.'],
+    ['open', 'Start instructions with the button to press.'],
+    ['dialogue', 'Use one short sentence per editing step.'],
+    ['ending', 'State the concrete outcome at the end of a paragraph.'],
   ]) await createDecision(ledgerDir, {
     id: 'D-2026-11-15-' + slug, scope: 'global', kind: 'phrasing', status: 'active',
     decided_by: 'Sam', decided_at: '2026-11-15', source: 'manual', body,
@@ -64,7 +64,11 @@ try {
     }),
   });
   const origin = 'http://127.0.0.1:' + server.address().port;
-  browser = await chromium.launch();
+  browser = await chromium.launch(
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+      : undefined,
+  );
   const page = await browser.newPage({
     viewport: { width: 1080, height: 640 }, deviceScaleFactor: 2,
     locale: 'en-US', colorScheme: 'light', reducedMotion: 'reduce',
@@ -110,7 +114,7 @@ try {
   await page.getByRole('button', { name: 'Add rule' }).first().click();
   await page.locator('.cand-toast').waitFor();
   await page.locator('a[data-view="ledger"]').click();
-  await page.getByText('Keep the speaker’s own words in dialogue.').waitFor();
+  await page.getByText('Use one short sentence per editing step.').waitFor();
   await shoot('ledger', 520);
 } finally {
   await browser?.close();

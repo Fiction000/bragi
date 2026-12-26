@@ -1524,7 +1524,7 @@ const en: Record<keyof typeof ja, Message> = {
   "ob.agent.nextNone": "Continue without an agent",
   "ob.agent.checking": "Checking…",
   "ob.edit.idleTitle": "Edit your first sentence",
-  "ob.edit.idleSub": "Change the underlined word to “{after}”.",
+  "ob.edit.idleSub": "Click the underlined word and change it to “{after}”.",
   "ob.edit.editedTitle": "Use this edit next time?",
   "ob.edit.editedSub": "Add it to keep it in your style rules.",
   "ob.edit.learnedTitle": "Remembered",

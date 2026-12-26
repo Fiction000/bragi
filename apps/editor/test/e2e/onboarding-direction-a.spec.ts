@@ -9,9 +9,9 @@ import { stopServer } from '../fixtures/stop-server.mjs';
 // @ts-expect-error plain .mjs fixture shared with unit tests
 import { makeVault } from '../fixtures/vault.mjs';
 
-const FAKE_CLI = `
+const fakeCliScript = (loggedIn: boolean) => `
 if (process.argv.includes('--version')) { console.log('2.1.0'); process.exit(0); }
-if (process.argv[2] === 'auth') { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }
+if (process.argv[2] === 'auth') { console.log(JSON.stringify({ loggedIn: ${loggedIn} })); process.exit(${loggedIn ? 0 : 1}); }
 process.exit(0);
 `;
 
@@ -23,7 +23,7 @@ type Fixture = {
   close: () => Promise<void>;
 };
 
-async function startDesktopFixture({ clis = ['claude'] as ('claude' | 'codex')[] } = {}): Promise<Fixture> {
+async function startDesktopFixture({ clis = ['claude'] as ('claude' | 'codex')[], loggedIn = true } = {}): Promise<Fixture> {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-ob-dira-')));
   const home = path.join(tmp, 'home');
   const bin = path.join(tmp, 'bin');
@@ -32,7 +32,7 @@ async function startDesktopFixture({ clis = ['claude'] as ('claude' | 'codex')[]
 
   for (const cli of clis) {
     const impl = path.join(bin, `fake-${cli}.mjs`);
-    await writeFile(impl, FAKE_CLI);
+    await writeFile(impl, fakeCliScript(loggedIn));
     await writeFile(path.join(bin, cli), `#!/bin/sh\nexec "${process.execPath}" "${impl}" "$@"\n`);
     await chmod(path.join(bin, cli), 0o755);
   }
@@ -76,6 +76,7 @@ async function settleAndShot(page: Page, name: string) {
   const dir = process.env.BRAGI_EVIDENCE_DIR;
   if (!dir) return;
   await mkdir(dir, { recursive: true });
+  await page.mouse.move(0, 0);
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.allSettled(document.getAnimations({ subtree: true }).map(a => a.finished));
@@ -113,6 +114,7 @@ test('Direction A 4-screen onboarding flow (ja, 640x480 dark): Welcome -> Source
 
     // Step 1: Welcome
     await expect(page.getByRole('heading', { level: 1, name: 'AIとともに書き、ともに成長する' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'スキップ' })).toBeVisible();
     const frameBg = await page.locator('.ob-frame').evaluate(el => getComputedStyle(el).backgroundColor);
     expect(frameBg).toBe('rgb(17, 14, 11)'); // #110E0B
     await settleAndShot(page, 'step1-welcome-640x480-dark');
@@ -120,6 +122,7 @@ test('Direction A 4-screen onboarding flow (ja, 640x480 dark): Welcome -> Source
     // Step 2: Source pick (concise heading: 原稿の場所は？)
     await page.getByRole('button', { name: 'はじめる' }).click();
     await expect(page.getByRole('heading', { level: 1, name: '原稿の場所は？' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'スキップ' })).toBeVisible();
     await expect(page.locator('.ob-source-list .ob-row')).toHaveCount(3);
     await expect(page.getByText('フォルダ / ローカル Git リポジトリ')).toBeVisible();
     await expect(page.getByText('Obsidian Vault')).toBeVisible();
@@ -162,6 +165,11 @@ test('Direction A 4-screen onboarding flow (ja, 640x480 dark): Welcome -> Source
     await editInput.press('Enter');
     await expect(page.getByRole('heading', { level: 1, name: 'この直し、次も使う？' })).toBeVisible();
     await expect(page.getByText('「開始いたします」は「始めます」にする')).toBeVisible();
+    const addRuleBtn = page.getByRole('button', { name: 'ルールに追加' });
+    const openEditorBtn = page.getByRole('button', { name: '編集画面を開く' });
+    await expect(addRuleBtn).toHaveClass(/\bob-cta\b/);
+    await expect(addRuleBtn).not.toHaveClass(/\bob-cta-soft\b/);
+    await expect(openEditorBtn).toHaveClass(/\bob-cta-soft\b/);
     await settleAndShot(page, 'step4-edit-confirm-640x480-dark');
 
     // Config vault and ledger still not written before finish!
@@ -169,8 +177,9 @@ test('Direction A 4-screen onboarding flow (ja, 640x480 dark): Welcome -> Source
     expect(preFinishCfg.vault).toBeUndefined();
 
     // Click "ルールに追加" -> "覚えました"
-    await page.getByRole('button', { name: 'ルールに追加' }).click();
+    await addRuleBtn.click();
     await expect(page.getByRole('heading', { level: 1, name: '覚えました' })).toBeVisible();
+    await expect(openEditorBtn).not.toHaveClass(/\bob-cta-soft\b/);
     await settleAndShot(page, 'step4-edit-learned-640x480-dark');
 
     // Open editor -> writes config + 1 ledger rule, never writes lesson text into user's folder
@@ -227,16 +236,36 @@ test('Direction A: Vault pre-selects non-daily/template folders under 500 files,
   }
 });
 
-test('Direction A: Skip on Step 1 opens the sample draft directly in the editor', async ({ page }) => {
-  const app = await startDesktopFixture({ clis: [] });
+test('Direction A: Skip on Step 1 and Step 2 succeeds even when the only detected CLI fails its auth probe', async ({ page }) => {
+  // Step 1 Skip with signed-out claude CLI (failing auth probe)
+  const app1 = await startDesktopFixture({ clis: ['claude'], loggedIn: false });
   try {
     await page.setViewportSize({ width: 640, height: 480 });
     await page.emulateMedia({ colorScheme: 'dark' });
-    await page.goto(`${app.origin}/?lang=ja`);
-    await page.getByRole('button', { name: 'Skip' }).click();
+    await page.goto(`${app1.origin}/?lang=ja`);
+    await page.getByRole('button', { name: 'スキップ' }).click();
     await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 15_000 });
     await expect(page.locator('.ProseMirror')).toContainText('Bragi へようこそ');
+    const saved = JSON.parse(await readFile(app1.configFile, 'utf8'));
+    expect(saved.agent).toBeUndefined();
   } finally {
-    await app.close();
+    await app1.close();
+  }
+
+  // Step 2 Skip with signed-out claude CLI (failing auth probe)
+  const app2 = await startDesktopFixture({ clis: ['claude'], loggedIn: false });
+  try {
+    await page.setViewportSize({ width: 640, height: 480 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto(`${app2.origin}/?lang=ja`);
+    await page.getByRole('button', { name: 'はじめる' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '原稿の場所は？' })).toBeVisible();
+    await page.getByRole('button', { name: 'スキップ' }).click();
+    await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.ProseMirror')).toContainText('Bragi へようこそ');
+    const saved = JSON.parse(await readFile(app2.configFile, 'utf8'));
+    expect(saved.agent).toBeUndefined();
+  } finally {
+    await app2.close();
   }
 });

@@ -309,10 +309,10 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
     hold(true);
     setError('');
     try {
-      const preferredAgent = detectedClis.length === 1 ? detectedClis[0].agent : NO_AGENT;
+      // Skip always starts without probing any local CLI so a signed-out CLI can never block Skip.
       const done = await postJson('/api/setup', {
         sample: true,
-        agent: preferredAgent,
+        agent: NO_AGENT,
         lang: getLang(),
       });
       onDone(typeof done.sampleUrl === 'string' ? done.sampleUrl : undefined);
@@ -910,7 +910,7 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
                   <div className="ob-learn-btn-wrap">
                     <button
                       type="button"
-                      className="ob-cta ob-cta-soft"
+                      className="ob-cta"
                       disabled={busy}
                       onClick={() => setEditPhase('learned')}
                     >

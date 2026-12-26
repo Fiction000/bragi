@@ -186,7 +186,7 @@ const DARK = {
   '--diff-del-bg': '#3B251F', '--diff-del-ink': '#E5AC9D', '--diff-ins-bg': '#36201D', '--diff-ins-ink': '#F2B5AC', '--diff-ins-line': '#DC7466',
   '--control-edge': '#857B6D', '--thumb': '#37312A', '--selected': '#2B1F1C', '--selected-edge': '#8E4B43',
   '--ob-bg': '#110E0B', '--ob-surface': '#1B1713', '--ob-ink': '#EDE8E0', '--ob-muted': '#ABA398', '--ob-line': '#332D27', '--ob-edge': '#574F46',
-  '--ob-control': '#6B6359', '--ob-dot': '#4A433B', '--ob-disabled-bg': '#2A2520', '--ob-disabled-ink': '#8F877C', '--ob-cta-hover': '#FFFFFF', '--ob-vermilion': '#DC7466',
+  '--ob-control': '#6B6359', '--ob-dot': '#4A433B', '--ob-disabled-bg': '#2A2520', '--ob-disabled-ink': '#8F877C', '--ob-cta-hover': '#F7F3EC', '--ob-vermilion': '#DC7466',
 };
 
 // The body of the first `{ ... }` block that follows `header` (nested one level for the media query).

@@ -1501,8 +1501,8 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             const date = localDate();
             let author = 'author';
             try { author = loadSettings().author || author; } catch { /* default */ }
-            for (let attempt = 0; attempt < 20; attempt += 1) {
-              const id = attempt === 0 ? `D-${date}-onboarding-phrasing` : `D-${date}-onboarding-phrasing-${attempt + 1}`;
+            const candidates = [`D-${date}-onboarding-phrasing`, `D-${date}-onboarding-${randomUUID().slice(0, 8)}`, `D-${date}-onboarding-${randomUUID().slice(0, 8)}`];
+            for (const id of candidates) {
               try {
                 await createDecision(ledgerDir, { id, scope: 'global', kind: 'phrasing', layer: 'voice', status: 'active', decided_by: author, decided_at: date, source: 'onboarding', body: ruleBody });
                 break;

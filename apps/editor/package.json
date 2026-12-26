@@ -12,7 +12,6 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@fontsource/bodoni-moda": "^5.3.0",
     "@fontsource/m-plus-1-code": "^5.3.1",
     "@fontsource/newsreader": "^6.0.0",
     "@fontsource/noto-sans-jp": "^5.2.6",

@@ -594,3 +594,46 @@ test('POST /api/setup with sample=true and no initialRule returns sampleUrl and 
     await rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('Skip payload ({ sample: true, agent: "none" }) bypasses failing CLI probe even when claude is detected on PATH', async () => {
+  const { tmp, env } = await scratch();
+  const h = path.join(tmp, 'home');
+  await mkdir(h, { recursive: true });
+  const configFile = path.join(tmp, 'cfg', 'bragi.config.json');
+  let probeCalls = 0;
+  const server = await createEditorServer({
+    port: 0,
+    github: null,
+    taskNotesDir: null,
+    distill: null,
+    setup: {
+      configFile,
+      home: h,
+      env,
+      lookup: { home: h, systemDirs: [] },
+      probe: async () => {
+        probeCalls += 1;
+        throw Object.assign(new Error('not logged in'), { errorCode: 'not_logged_in', provider: 'claude-cli' });
+      },
+    },
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const facts = await (await fetch(`${origin}/api/setup`)).json();
+    assert.equal(facts.agents.some(a => a.agent === 'claude' && a.detected), true);
+    const res = await fetch(`${origin}/api/setup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ sample: true, agent: 'none', lang: 'ja' }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(probeCalls, 0);
+    assert.match(body.sampleUrl, /^\/r\/[^/]+\/$/);
+    const saved = JSON.parse(await readFile(configFile, 'utf8'));
+    assert.equal(saved.agent, undefined);
+  } finally {
+    await new Promise(r => server.close(r));
+    await rm(tmp, { recursive: true, force: true });
+  }
+});

@@ -53,25 +53,31 @@ const STOPPED_COPY = {
     heading: 'サーバーが停止しました',
     body: 'Bragi のサーバーが動いていません。再起動してください。',
     restart: '再起動',
+    close: '閉じる',
   },
   en: {
     heading: 'The server stopped',
     body: "Bragi's server isn't running. Restart it.",
     restart: 'Restart',
+    close: 'Close',
   },
 };
 
-function stoppedPage(detail) {
+function stoppedPage(detail, { frameless = false } = {}) {
   const lang = detectUiLang();
   const copy = STOPPED_COPY[lang] || STOPPED_COPY.en;
+  const chromeCss = frameless
+    ? 'html,body{margin:0;background:#110E0B;color:#EDE8E0}.drag{height:38px;-webkit-app-region:drag}.wrap{max-width:34rem;margin:2rem auto;padding:0 2rem}pre{background:#1B1713;color:#EDE8E0}a,button{-webkit-app-region:no-drag}a{background:#EDE8E0;color:#110E0B}button{margin-left:.75rem;padding:.45rem 1.2rem;border-radius:6px;border:1px solid #574F46;background:none;color:#EDE8E0;font:inherit;cursor:pointer}'
+    : '.wrap{max-width:34rem;margin:15vh auto;padding:0 1.5rem}pre{background:#f3f3f3}a{background:#222;color:#fff}';
+  const closeBtn = frameless ? `<button type="button" onclick="window.close()">${copy.close}</button>` : '';
   const html = `<!doctype html><html lang="${lang}"><meta charset="utf-8"><title>Bragi</title>
-<style>body{font:15px/1.7 -apple-system,sans-serif;max-width:34rem;margin:15vh auto;padding:0 1.5rem;color:#222}pre{white-space:pre-wrap;background:#f3f3f3;padding:.75rem;border-radius:6px;font-size:12px}a{display:inline-block;padding:.45rem 1.2rem;border-radius:6px;background:#222;color:#fff;text-decoration:none}</style>
-<h1>${copy.heading}</h1><p>${copy.body}</p>${detail ? `<pre>${escapeHtml(detail)}</pre>` : ''}<p><a href="${RESTART_URL}">${copy.restart}</a></p></html>`;
+<style>body{font:15px/1.7 -apple-system,sans-serif;color:#222}pre{white-space:pre-wrap;padding:.75rem;border-radius:6px;font-size:12px}a{display:inline-block;padding:.45rem 1.2rem;border-radius:6px;text-decoration:none}${chromeCss}</style>
+${frameless ? '<div class="drag"></div>' : ''}<div class="wrap"><h1>${copy.heading}</h1><p>${copy.body}</p>${detail ? `<pre>${escapeHtml(detail)}</pre>` : ''}<p><a href="${RESTART_URL}">${copy.restart}</a>${closeBtn}</p></div></html>`;
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
 }
 
 const windowAlive = () => win !== null && !win.isDestroyed();
-const showStopped = detail => (windowAlive() ? win.loadURL(stoppedPage(detail)).catch(() => {}) : undefined);
+const showStopped = detail => (windowAlive() ? win.loadURL(stoppedPage(detail, { frameless: windowMode === 'onboarding' })).catch(() => {}) : undefined);
 
 async function launch() {
   if (starting) return;

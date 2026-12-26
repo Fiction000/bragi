@@ -299,7 +299,7 @@ test('diff legend tracks changed paragraph count, explains the brass margin mark
   await expect(legendTrigger).toHaveAttribute('aria-controls', 'diff-legend-popover');
   const popover = page.locator('.diff-legend-popover');
   await expect(popover).toBeVisible();
-  await expect(popover).toHaveText('金色の下線＝元の原稿から変えた段落');
+  await expect(popover).toHaveText('朱色の下線＝元の原稿から変えた段落');
 
   const changedStyle = await editor.locator('[data-changed="true"]').first().evaluate(el => ({
     bg: getComputedStyle(el).backgroundColor,
@@ -371,7 +371,7 @@ test('English UI (?lang=en) supports heading jump and diff legend in editing and
   await page.keyboard.insertText(' edited');
   await expect(legendTrigger).toHaveText('1 changed');
   await legendTrigger.click();
-  await expect(page.locator('.diff-legend-popover')).toHaveText('Gold underline = paragraphs changed from the original');
+  await expect(page.locator('.diff-legend-popover')).toHaveText('Vermilion underline = paragraphs changed from the original');
 
   await p0.click();
   await page.keyboard.press('End');

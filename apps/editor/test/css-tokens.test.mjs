@@ -95,7 +95,8 @@ test('tokens.css carries the Brand Book 5 palette exactly', () => {
     '--paper': '#F6F3EC', '--surface': '#FBF9F4', '--sunken': '#EEE9DE', '--hold': '#F1EAD8', '--selection': '#E7DDC8',
     '--border': '#D9D3C7', '--hair': '#E4DED2', '--rule': '#BFB8AB', '--ink-strong': '#1C1916', '--ink': '#2B2723', '--ink-muted': '#655F55',
     '--ink-inverse': '#F6F3EC', '--border-strong': '#1C1916', '--accent': '#1C1916', '--accent-hover': '#3A352F',
-    '--accent-soft': '#E7DDC8', '--accent-wash': '#F2EAD9', '--accent-text': '#7A5A24', '--accent-mark': '#8B672D',
+    '--accent-soft': '#F3DFDC', '--accent-wash': '#F7EAE7', '--accent-text': '#8C2324', '--accent-mark': '#9E2A2B',
+    '--vermilion': '#9E2A2B',
     '--danger': '#9A2E22', '--on-accent-muted': '#D2CBBF', '--accent-border': '#3A352F',
   };
   const wrong = Object.entries(expected).filter(([name, hex]) => !new RegExp(`${name}\\s*:\\s*${hex}\\s*;`, 'i').test(css)).map(([name]) => name);
@@ -115,7 +116,7 @@ test('tokens.css carries the Brand Book 5 palette exactly', () => {
   assert.match(css, /--text-lg\s*:\s*22px/);
   assert.match(css, /--text-xl\s*:\s*30px/);
   assert.match(css, /--focus-ring-inverse\s*:\s*2px solid var\(--ink-inverse\)/);
-  assert.match(css, /--font-display\s*:\s*'Bodoni Moda'/);
+  assert.match(css, /--font-display\s*:\s*'Newsreader'/);
 });
 
 test('the legacy vermilion palette is gone from every source file', () => {
@@ -179,11 +180,13 @@ test('the titlebar and the app chrome take their type from one quiet scale', () 
 
 const DARK = {
   '--masthead': '#110F0D', '--masthead-rule': '#4A433A', '--on-masthead': '#ECE7DE', '--paper': '#1B1815', '--surface': '#24201C', '--sunken': '#161311',
-  '--hold': '#2C261B', '--selection': '#4A3D26', '--accent-soft': '#3A3222', '--accent-wash': '#2A2419', '--border': '#37312A', '--hair': '#2E2924', '--rule': '#4F473E',
+  '--hold': '#2C261B', '--selection': '#4A3D26', '--accent-soft': '#3D2320', '--accent-wash': '#2B1B19', '--border': '#37312A', '--hair': '#2E2924', '--rule': '#4F473E',
   '--border-strong': '#DBD5CA', '--accent-border': '#3A342D', '--ink-strong': '#ECE7DE', '--ink': '#DBD5CA', '--ink-muted': '#C0B9AC', '--ink-inverse': '#161311',
-  '--on-accent-muted': '#C0B9AC', '--accent': '#ECE7DE', '--accent-hover': '#D6CFC3', '--accent-text': '#E0BC72', '--accent-mark': '#D4AD63', '--danger': '#F5A596',
-  '--diff-del-bg': '#3B251F', '--diff-del-ink': '#E5AC9D', '--diff-ins-bg': '#3A2F1B', '--diff-ins-ink': '#E9CB8E', '--diff-ins-line': '#D4AD63',
-  '--control-edge': '#857B6D', '--thumb': '#37312A', '--selected': '#2E281D', '--selected-edge': '#7D6638',
+  '--on-accent-muted': '#C0B9AC', '--vermilion': '#DC7466', '--accent': '#ECE7DE', '--accent-hover': '#D6CFC3', '--accent-text': '#E48C80', '--accent-mark': '#DC7466', '--danger': '#F5A596',
+  '--diff-del-bg': '#3B251F', '--diff-del-ink': '#E5AC9D', '--diff-ins-bg': '#36201D', '--diff-ins-ink': '#F2B5AC', '--diff-ins-line': '#DC7466',
+  '--control-edge': '#857B6D', '--thumb': '#37312A', '--selected': '#2B1F1C', '--selected-edge': '#8E4B43',
+  '--ob-bg': '#110E0B', '--ob-surface': '#1B1713', '--ob-ink': '#EDE8E0', '--ob-muted': '#ABA398', '--ob-line': '#332D27', '--ob-edge': '#574F46',
+  '--ob-control': '#6B6359', '--ob-dot': '#4A433B', '--ob-disabled-bg': '#2A2520', '--ob-disabled-ink': '#8F877C', '--ob-cta-hover': '#F7F3EC', '--ob-vermilion': '#DC7466',
 };
 
 // The body of the first `{ ... }` block that follows `header` (nested one level for the media query).
@@ -211,9 +214,10 @@ test('dark tokens: the OS media query and data-theme="dark" declare the same nam
   assert.match(mediaBlock, /:root:not\(\[data-theme="light"\]\)\s*\{/);
   const fromMedia = parseDecls(declarationsAfter(mediaBlock, ':root:not([data-theme="light"])'));
   const fromAttr = parseDecls(declarationsAfter(css, ':root[data-theme="dark"]'));
-  assert.equal(fromMedia.size, 42, 'Brand Book 9 + --hair + 4 Linear neutral surface tokens + 9 Direction A diff/control tokens: 42 tokens, plus color-scheme');
+  assert.equal(fromMedia.size, 56, '42 base dark tokens + --vermilion + 13 Direction A onboarding tokens: 56 tokens, plus color-scheme');
   assert.deepEqual([...fromAttr.entries()].sort(), [...fromMedia.entries()].sort());
   for (const [name, hex] of Object.entries(DARK)) assert.equal(fromAttr.get(name)?.toUpperCase(), hex, name);
+  assert.equal(fromAttr.get('--ob-vermilion-hover'), 'rgba(220, 116, 102, 0.16)');
   assert.equal(fromAttr.get('--side-hover'), 'rgba(236, 231, 222, 0.045)');
   assert.equal(fromAttr.get('--side-active'), 'rgba(236, 231, 222, 0.07)');
   assert.equal(fromAttr.get('--list-band')?.toUpperCase(), '#211E1B');

@@ -24,7 +24,7 @@ import { commitFile, gitStatusSummary, pushCurrentBranch, pushRefusal, pushState
 import { FrontmatterError, frontRevision, inferWorkspaceSchema, parseFrontmatter, patchFrontmatter, splitFrontmatter } from './frontmatter.mjs';
 import { listScoped } from './scope.mjs';
 import { mcpLaunch, mcpRegister, mcpStatus, mcpUnregister } from './mcp-register.mjs';
-import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyHygiene, applyLocation, applyScope, applySetup, applyWorkspace, hygieneStatus, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts } from './setup.mjs';
+import { agentStatus, AGENTS, applyAgent, applyAgentSettings, applyHygiene, applyLocation, applyScope, applySetup, applyWorkspace, hygieneStatus, inspectFolder, listWorkspaces, previewScope, removeWorkspace, savedFolderProblem, setupFacts, validateSetupAgent } from './setup.mjs';
 import { normalizeAgentEnv, resolveProviderSettings } from './providers/settings.mjs';
 import { registry, resolveDistill } from './providers/registry.mjs';
 import { ACCOUNTS, brokerBackend, createSecretStore, defaultSecrets, desktopChannel, useSecrets } from './secrets.mjs';
@@ -32,7 +32,7 @@ import { hasActiveDistill, judgmentsProposalsDir, keepAdoptedEvidence, proposalE
 import { normalizeSourceForApi } from './provenance.mjs';
 import { ProviderError, failureFields } from './providers/errors.mjs';
 import { compactRow } from './src/compact-rows.mjs';
-import { enrichedPath, findCli, clearEditorOriginFile, createGhGraphql, createLocalFsAdapter, decodeRunKey, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, readLiveEditorOrigin, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff, writeEditorOriginFile } from '@wle/core';
+import { enrichedPath, findCli, clearEditorOriginFile, createDecision, createGhGraphql, createLocalFsAdapter, decodeRunKey, DEFAULT_HYGIENE, detectDialectProfile, effectiveArchiveState, encodeRunKey, defaultLedgerDir, loadLedger, retireDecision, adoptProposal, createExample, loadExamples, retireExample, restoreExample, examplesDirFor, SCOPES, rejectProposal, loadProposals, proposalsDirFor, defaultDraftsRoot, defaultTaskNotesDir, loadSettings, ConfigError, today, findEditorRun, readLiveEditorOrigin, scanDrafts, searchIndex, setArchived, sha256Hex, SOURCE_ERROR_STATUS, SourceError, threeWayBlockDiff, writeEditorOriginFile } from '@wle/core';
 import { BragiToolError, generateUlid, readPackageVersion, replayDeadOutboxEvents, setWebhookEndpointEnabled } from '@wle/core';
 // Where an agent woken by review.requested reads the article back: Bragi's Streamable HTTP MCP (apps/mcp --http). No token.
 const MCP_HTTP = { http_url: 'http://127.0.0.1:4328/mcp', server_name: 'writing-local-editor' };
@@ -1437,11 +1437,16 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
       }
       if (rawPath.startsWith('/api/setup/')) {
         if (!setup) return response(res, 404, { error: 'Not found' });
-        const known = { '/api/setup/inspect': 'GET', '/api/setup/preview': 'POST', '/api/setup/scope': 'POST', '/api/setup/location': 'POST' };
+        const known = { '/api/setup/inspect': 'GET', '/api/setup/preview': 'POST', '/api/setup/scope': 'POST', '/api/setup/location': 'POST', '/api/setup/check-agent': 'POST' };
         if (!known[rawPath]) return response(res, 404, { error: 'Not found' });
         if (req.method !== known[rawPath]) return response(res, 405, { error: 'Method not allowed' });
         try {
           const body = req.method === 'POST' ? await readBody(req) : null;
+          if (rawPath === '/api/setup/check-agent') {
+            if (dashboard) return response(res, 409, { error: 'Already set up' });
+            await validateSetupAgent({ agent: body?.agent, model: body?.model, apiKey: body?.apiKey, secrets: setup.secrets, probe: setup.probe, ...(setup.env ? { env: setup.env } : {}), ...(setup.lookup ? { lookup: setup.lookup } : {}) });
+            return response(res, 200, { ok: true });
+          }
           const query = new URL(req.url, 'http://local').searchParams;
           // Once a folder is chosen it is the only folder these look at, whatever the request names, unless the request says
           // it is looking for another place to open (Settings → open another place).
@@ -1468,7 +1473,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
             keyed.clear();
             return response(res, 200, { scope });
           });
-        } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code }); }
+        } catch (error) { if (!error.code || !error.status) throw error; return response(res, error.status, { error: error.message, code: error.code, ...error.failure }); }
       }
       if (rawPath === '/api/setup') {
         if (!setup) return response(res, 404, { error: 'Not found' });
@@ -1490,12 +1495,29 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           draftsRoot = path.join(done.root, done.settings.drafts);
           ledgerDir = path.resolve(done.root, done.settings.ledger);
           proposalsDir = path.join(done.root, done.settings.proposals);
+          // Optional first-edit style rule opted into explicitly on Step 4 ("Add rule" / "ルールに追加").
+          const ruleBody = typeof body?.initialRule?.body === 'string' ? body.initialRule.body.trim() : '';
+          if (ruleBody) {
+            const date = localDate();
+            let author = 'author';
+            try { author = loadSettings().author || author; } catch { /* default */ }
+            const candidates = [`D-${date}-onboarding-phrasing`, `D-${date}-onboarding-${randomUUID().slice(0, 8)}`, `D-${date}-onboarding-${randomUUID().slice(0, 8)}`];
+            for (const id of candidates) {
+              try {
+                await createDecision(ledgerDir, { id, scope: 'global', kind: 'phrasing', layer: 'voice', status: 'active', decided_by: author, decided_at: date, source: 'onboarding', body: ruleBody });
+                break;
+              } catch (err) {
+                if (err?.code !== 'EEXIST') throw err;
+              }
+            }
+          }
           await prepareRoot(plainRoot, scope);
           dashboard = true;
           await runIndexForCurrent();
           missingFolder = null; settingsReset = false;
+          const sampleUrl = done.sample ? `/r/${encodeRunKey(`${slugFor(done.sample)}/v1`)}/` : null;
           activityLog?.record('setup_done', { kind: done.scope?.kind ?? 'folder', ...(done.settings.agent ? { agent: done.settings.agent } : {}), sample: Boolean(done.sample) });
-          return response(res, 200, { folder: done.root, sample: done.sample, scope: done.scope });
+          return response(res, 200, { folder: done.root, sample: done.sample, ...(sampleUrl ? { sampleUrl } : {}), scope: done.scope });
         } finally { settingUp = false; }
       }
       if (setup && !dashboard && (rawPath.startsWith('/api/') || /^\/r\/[^/]+\/api\//.test(rawPath))) return response(res, 409, { error: 'Setup needed' });

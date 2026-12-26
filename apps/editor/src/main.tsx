@@ -1,5 +1,6 @@
 import './tokens.css';
-import '@fontsource/bodoni-moda/500.css';
+import '@fontsource/newsreader/400.css';
+import '@fontsource/newsreader/500.css';
 import '@fontsource/shippori-mincho/400.css';
 import '@fontsource/shippori-mincho/500.css';
 import '@fontsource/m-plus-1-code/400.css';
@@ -341,10 +342,25 @@ function Root() {
   if (dashboard === undefined && !editorRoute) return <main />;
   if (rescope && !editorRoute) return <Setup rescope={rescope} onCancel={() => setRescope(null)} onDone={() => { setRescope(null); setRefresh(n => n + 1); }} />;
   if (relocating && !editorRoute) return <Setup relocate onCancel={() => setRelocating(false)} onDone={startOverInNewPlace} />;
-  // The workspace's mode is read before the welcome screen gives way, so the transition lands on the list and not on a blank page.
-  if (!editorRoute && (setup || canRescope) && page === '#/setup') return <Onboarding initial={setup} />;
+  // The workspace's mode is read before the welcome screen gives way, so the transition lands on the list (or sample editor on Skip) and not on a blank page.
+  if (!editorRoute && !setup && canRescope && page === '#/setup') return <Onboarding initial={false} />;
   const demo = copyRoute && page === '#/copy-demo';
-  if (setup && !editorRoute && !demo) return <Setup onDone={() => readMode().then(m => runViewTransition(() => applyMode(m), 'forward'))} />;
+  if (setup && !editorRoute && !demo) return <Setup onDone={(nextUrl?: string) => {
+    const finish = (window as unknown as { bragiDesktop?: { finishOnboarding?: (path?: string) => Promise<boolean> } }).bragiDesktop?.finishOnboarding;
+    if (finish) {
+      void finish(nextUrl).then(swapped => {
+        if (!swapped) void readMode().then(m => {
+          if (nextUrl && nextUrl.startsWith('/r/')) { applyMode(m); navigateWith(nextUrl, 'forward', true); }
+          else runViewTransition(() => applyMode(m), 'forward');
+        });
+      });
+      return;
+    }
+    void readMode().then(m => {
+      if (nextUrl && nextUrl.startsWith('/r/')) { applyMode(m); navigateWith(nextUrl, 'forward', true); }
+      else runViewTransition(() => applyMode(m), 'forward');
+    });
+  }} />;
   const activeCopyCatalogId = copyParsed?.catalogId ?? copyCatalogs[0]?.catalog_id ?? null;
   const backFromCopy = () => go(dashboard ? hashOf(backView) : '#/');
   const proof = copyRoute && (demo

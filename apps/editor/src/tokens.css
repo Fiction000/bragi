@@ -12,7 +12,7 @@
   --bar-tint-hover: rgba(246, 243, 236, 0.1);
   --bar-tint-on: rgba(246, 243, 236, 0.15);
   --bar-edge: rgba(255, 255, 255, 0.05);
-  --bar-brass: #C9A35A;
+  --bar-brass: #DC7466;
   --bar-primary-hover: #FFFDF8;
   --bar-primary-lift: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 1px 2px rgba(0, 0, 0, 0.32);
 
@@ -47,16 +47,32 @@
   --rule: #BFB8AB;
   --border-strong: #1C1916;
 
-  /* Accent: obsidian ink is the primary action; burnished brass is the only other colour */
+  /* Accent: obsidian ink is the primary action; vermilion is reserved for proofread marks and rules */
+  --vermilion: #9E2A2B;
   --accent: #1C1916;
   --accent-hover: #3A352F;
-  --accent-soft: #E7DDC8;
-  --accent-wash: #F2EAD9;
-  --accent-text: #7A5A24;
-  --accent-mark: #8B672D;
+  --accent-soft: #F3DFDC;
+  --accent-wash: #F7EAE7;
+  --accent-text: #8C2324;
+  --accent-mark: #9E2A2B;
   --accent-border: #3A352F;
   --on-accent-muted: #D2CBBF;
   --danger: #9A2E22;
+
+  /* Onboarding surface (Direction A: editorial subtraction, light theme) */
+  --ob-bg: #F6F3EC;
+  --ob-surface: #EEE9DE;
+  --ob-ink: #1C1916;
+  --ob-muted: #655F55;
+  --ob-line: #D9D3C7;
+  --ob-edge: #BFB8AB;
+  --ob-control: #8A8274;
+  --ob-dot: #BFB8AB;
+  --ob-disabled-bg: #E4DED2;
+  --ob-disabled-ink: #655F55;
+  --ob-cta-hover: #3A352F;
+  --ob-vermilion: #9E2A2B;
+  --ob-vermilion-hover: rgba(158, 42, 43, 0.12);
 
   /* Overlays and elevation: paper surfaces are flat; only floating layers (menus, dialogs, search) lift. */
   --scrim: rgba(28, 25, 22, 0.28);
@@ -65,7 +81,7 @@
 
   /* Typography (UI chrome is system sans-serif, 11-13px; body prose stays at 17px serif; --text-read is manuscript text quoted
      inside the chrome, in serif) */
-  --font-display: 'Bodoni Moda', 'Shippori Mincho', serif;
+  --font-display: 'Newsreader', 'Shippori Mincho', serif;
   --font-serif: 'Shippori Mincho', 'Hiragino Mincho ProN', serif;
   --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", sans-serif;
   --font-mono: 'M PLUS 1 Code', ui-monospace, Menlo, monospace;
@@ -104,25 +120,25 @@
   --space-5: 24px;
   --space-6: 40px;
 
-  /* Diff: muted terracotta for deletions, burnished brass for insertions (Direction A) */
+  /* Diff: muted terracotta for deletions, vermilion for insertions & proofread marks (Direction A) */
   --diff-del-bg: #F3E2DB;
   --diff-del-ink: #8A3B2F;
-  --diff-ins-bg: #F0E3C6;
-  --diff-ins-ink: #674A1A;
-  --diff-ins-line: #8B672D;
+  --diff-ins-bg: #F7E4E1;
+  --diff-ins-ink: #8C2324;
+  --diff-ins-line: #9E2A2B;
   --diff-gap: 4px;
   /* Dark-surface diff tokens for the obsidian onboarding panel (dark in both themes) */
   --mast-del-bg: #3B251F;
   --mast-del-ink: #E5AC9D;
-  --mast-ins-bg: #3A2F1B;
-  --mast-ins-ink: #E9CB8E;
-  --mast-ins-line: #D4AD63;
+  --mast-ins-bg: #36201D;
+  --mast-ins-ink: #F2B5AC;
+  --mast-ins-line: #DC7466;
 
   /* Controls and selection */
   --control-edge: #8A8274;
   --thumb: #FBF9F4;
-  --selected: #F2EAD9;
-  --selected-edge: #B9995F;
+  --selected: #F7EAE7;
+  --selected-edge: #C77C76;
   --check-on: var(--accent);
 
   /* Control heights (Direction A) */
@@ -188,8 +204,8 @@
     --side-active: rgba(236, 231, 222, 0.07);
     --list-band: #211E1B;
     --row-hover: #221F1C;
-    --accent-soft: #3A3222;
-    --accent-wash: #2A2419;
+    --accent-soft: #3D2320;
+    --accent-wash: #2B1B19;
     --border: #37312A;
     --hair: #2E2924;
     --rule: #4F473E;
@@ -200,20 +216,34 @@
     --ink-muted: #C0B9AC;
     --ink-inverse: #161311;
     --on-accent-muted: #C0B9AC;
+    --vermilion: #DC7466;
     --accent: #ECE7DE;
     --accent-hover: #D6CFC3;
-    --accent-text: #E0BC72;
-    --accent-mark: #D4AD63;
+    --accent-text: #E48C80;
+    --accent-mark: #DC7466;
     --danger: #F5A596;
     --diff-del-bg: #3B251F;
     --diff-del-ink: #E5AC9D;
-    --diff-ins-bg: #3A2F1B;
-    --diff-ins-ink: #E9CB8E;
-    --diff-ins-line: #D4AD63;
+    --diff-ins-bg: #36201D;
+    --diff-ins-ink: #F2B5AC;
+    --diff-ins-line: #DC7466;
     --control-edge: #857B6D;
     --thumb: #37312A;
-    --selected: #2E281D;
-    --selected-edge: #7D6638;
+    --selected: #2B1F1C;
+    --selected-edge: #8E4B43;
+    --ob-bg: #110E0B;
+    --ob-surface: #1B1713;
+    --ob-ink: #EDE8E0;
+    --ob-muted: #ABA398;
+    --ob-line: #332D27;
+    --ob-edge: #574F46;
+    --ob-control: #6B6359;
+    --ob-dot: #4A433B;
+    --ob-disabled-bg: #2A2520;
+    --ob-disabled-ink: #8F877C;
+    --ob-cta-hover: #F7F3EC;
+    --ob-vermilion: #DC7466;
+    --ob-vermilion-hover: rgba(220, 116, 102, 0.16);
     --scrim: rgba(0, 0, 0, 0.56);
     --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.48);
     --focus-ring: 2px solid var(--ink-strong);
@@ -235,8 +265,8 @@
   --side-active: rgba(236, 231, 222, 0.07);
   --list-band: #211E1B;
   --row-hover: #221F1C;
-  --accent-soft: #3A3222;
-  --accent-wash: #2A2419;
+  --accent-soft: #3D2320;
+  --accent-wash: #2B1B19;
   --border: #37312A;
   --hair: #2E2924;
   --rule: #4F473E;
@@ -247,20 +277,34 @@
   --ink-muted: #C0B9AC;
   --ink-inverse: #161311;
   --on-accent-muted: #C0B9AC;
+  --vermilion: #DC7466;
   --accent: #ECE7DE;
   --accent-hover: #D6CFC3;
-  --accent-text: #E0BC72;
-  --accent-mark: #D4AD63;
+  --accent-text: #E48C80;
+  --accent-mark: #DC7466;
   --danger: #F5A596;
   --diff-del-bg: #3B251F;
   --diff-del-ink: #E5AC9D;
-  --diff-ins-bg: #3A2F1B;
-  --diff-ins-ink: #E9CB8E;
-  --diff-ins-line: #D4AD63;
+  --diff-ins-bg: #36201D;
+  --diff-ins-ink: #F2B5AC;
+  --diff-ins-line: #DC7466;
   --control-edge: #857B6D;
   --thumb: #37312A;
-  --selected: #2E281D;
-  --selected-edge: #7D6638;
+  --selected: #2B1F1C;
+  --selected-edge: #8E4B43;
+  --ob-bg: #110E0B;
+  --ob-surface: #1B1713;
+  --ob-ink: #EDE8E0;
+  --ob-muted: #ABA398;
+  --ob-line: #332D27;
+  --ob-edge: #574F46;
+  --ob-control: #6B6359;
+  --ob-dot: #4A433B;
+  --ob-disabled-bg: #2A2520;
+  --ob-disabled-ink: #8F877C;
+  --ob-cta-hover: #F7F3EC;
+  --ob-vermilion: #DC7466;
+  --ob-vermilion-hover: rgba(220, 116, 102, 0.16);
   --scrim: rgba(0, 0, 0, 0.56);
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.48);
   --focus-ring: 2px solid var(--ink-strong);

@@ -1496,18 +1496,24 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           ledgerDir = path.resolve(done.root, done.settings.ledger);
           proposalsDir = path.join(done.root, done.settings.proposals);
           // Optional first-edit style rule opted into explicitly on Step 4 ("Add rule" / "ルールに追加").
+          // Settings are already saved, so a ledger write failure must not leave setup half-finished with 500.
           const ruleBody = typeof body?.initialRule?.body === 'string' ? body.initialRule.body.trim() : '';
+          let initialRuleSaved = ruleBody ? false : null;
           if (ruleBody) {
+            const writeDecision = setup.createDecision ?? createDecision;
             const date = localDate();
             let author = 'author';
             try { author = loadSettings().author || author; } catch { /* default */ }
             const candidates = [`D-${date}-onboarding-phrasing`, `D-${date}-onboarding-${randomUUID().slice(0, 8)}`, `D-${date}-onboarding-${randomUUID().slice(0, 8)}`];
             for (const id of candidates) {
               try {
-                await createDecision(ledgerDir, { id, scope: 'global', kind: 'phrasing', layer: 'voice', status: 'active', decided_by: author, decided_at: date, source: 'onboarding', body: ruleBody });
+                await writeDecision(ledgerDir, { id, scope: 'global', kind: 'phrasing', layer: 'voice', status: 'active', decided_by: author, decided_at: date, source: 'onboarding', body: ruleBody });
+                initialRuleSaved = true;
                 break;
               } catch (err) {
-                if (err?.code !== 'EEXIST') throw err;
+                if (err?.code === 'EEXIST') continue;
+                console.warn(`setup: initialRule not saved (${err?.code ?? 'error'})`);
+                break;
               }
             }
           }
@@ -1517,7 +1523,7 @@ export async function createEditorServer({ run: runPath, draftsRoot, port = PORT
           missingFolder = null; settingsReset = false;
           const sampleUrl = done.sample ? `/r/${encodeRunKey(`${slugFor(done.sample)}/v1`)}/` : null;
           activityLog?.record('setup_done', { kind: done.scope?.kind ?? 'folder', ...(done.settings.agent ? { agent: done.settings.agent } : {}), sample: Boolean(done.sample) });
-          return response(res, 200, { folder: done.root, sample: done.sample, ...(sampleUrl ? { sampleUrl } : {}), scope: done.scope });
+          return response(res, 200, { folder: done.root, sample: done.sample, ...(sampleUrl ? { sampleUrl } : {}), ...(initialRuleSaved !== null ? { initialRuleSaved } : {}), scope: done.scope });
         } finally { settingUp = false; }
       }
       if (setup && !dashboard && (rawPath.startsWith('/api/') || /^\/r\/[^/]+\/api\//.test(rawPath))) return response(res, 409, { error: 'Setup needed' });

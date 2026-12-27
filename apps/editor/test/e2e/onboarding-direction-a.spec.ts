@@ -23,7 +23,15 @@ type Fixture = {
   close: () => Promise<void>;
 };
 
-async function startDesktopFixture({ clis = ['claude'] as ('claude' | 'codex')[], loggedIn = true } = {}): Promise<Fixture> {
+async function startDesktopFixture({
+  clis = ['claude'] as ('claude' | 'codex')[],
+  loggedIn = true,
+  initialConfig,
+}: {
+  clis?: ('claude' | 'codex')[];
+  loggedIn?: boolean;
+  initialConfig?: (home: string) => Record<string, unknown>;
+} = {}): Promise<Fixture> {
   const tmp = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bragi-ob-dira-')));
   const home = path.join(tmp, 'home');
   const bin = path.join(tmp, 'bin');
@@ -38,6 +46,10 @@ async function startDesktopFixture({ clis = ['claude'] as ('claude' | 'codex')[]
   }
 
   const configFile = path.join(home, 'Library', 'Bragi', 'bragi.config.json');
+  if (initialConfig) {
+    await mkdir(path.dirname(configFile), { recursive: true });
+    await writeFile(configFile, JSON.stringify(initialConfig(home)));
+  }
   const env: NodeJS.ProcessEnv = {
     PATH: `${bin}${path.delimiter}/usr/bin:/bin`,
     HOME: home,
@@ -176,9 +188,10 @@ test('Direction A 4-screen onboarding flow (ja, 640x480 dark): Welcome -> Source
     const preFinishCfg = JSON.parse(await readFile(app.configFile, 'utf8').catch(() => '{}'));
     expect(preFinishCfg.vault).toBeUndefined();
 
-    // Click "ルールに追加" -> "覚えました"
+    // Click "ルールに追加" -> explains it will be added when opening the editor (not written yet)
     await addRuleBtn.click();
-    await expect(page.getByRole('heading', { level: 1, name: '覚えました' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: '追加の準備ができました' })).toBeVisible();
+    await expect(page.getByText('「編集画面を開く」を押すと、スタイルルールに 1 件追加されます。次の下書きから使われます。')).toBeVisible();
     await expect(openEditorBtn).not.toHaveClass(/\bob-cta-soft\b/);
     await settleAndShot(page, 'step4-edit-learned-640x480-dark');
 
@@ -267,5 +280,48 @@ test('Direction A: Skip on Step 1 and Step 2 succeeds even when the only detecte
     expect(saved.agent).toBeUndefined();
   } finally {
     await app2.close();
+  }
+});
+
+test('Direction A: missing-folder recovery hides Skip on Steps 1 and 2 and preserves the saved agent when picking Sample', async ({ page }) => {
+  const app = await startDesktopFixture({
+    clis: ['claude'],
+    loggedIn: true,
+    initialConfig: home => ({
+      layout: 'plain',
+      vault: path.join(home, 'gone-notes'),
+      drafts: '.bragi/runs',
+      ledger: '.bragi/ledger',
+      proposals: '.bragi/proposals',
+      agent: 'claude',
+      lang: 'ja',
+    }),
+  });
+  try {
+
+    await page.setViewportSize({ width: 640, height: 480 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto(`${app.origin}/?lang=ja`);
+
+    await expect(page.getByRole('status')).toContainText('gone-notes');
+    await expect(page.getByRole('button', { name: 'スキップ' })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'はじめる' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '原稿の場所は？' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'スキップ' })).toHaveCount(0);
+
+    await page.getByRole('button', { name: /サンプルで試す/ }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Claude Codeが見つかりました' })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /Claude Code/ })).toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('button', { name: '次へ' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '最初の 1 文を、直してみる' })).toBeVisible();
+    await page.getByRole('button', { name: '編集画面を開く' }).click();
+    await expect(page.locator('.ProseMirror')).toBeVisible({ timeout: 15_000 });
+
+    const saved = JSON.parse(await readFile(app.configFile, 'utf8'));
+    expect(saved.vault).toBe(path.join(app.home, 'Documents', 'Bragi'));
+    expect(saved.agent).toBe('claude');
+  } finally {
+    await app.close();
   }
 });

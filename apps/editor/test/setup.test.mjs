@@ -232,6 +232,9 @@ test('folder setup excludes .bragi/ via .git/info/exclude when inside a local Gi
     execFileSync('git', ['init', '-b', 'main', vault], { env: genv });
     const done = await applySetup({ configFile, folder: vault, agent: 'claude', scope: { kind: 'folder', folders: [''] }, env: withGit(env), home: h });
     assert.equal(done.git, null, 'folder kind does not force legacy auto-commit mode');
+    const savedRepo = JSON.parse(await readFile(configFile, 'utf8'));
+    assert.deepEqual(savedRepo.scope, { kind: 'folder', folders: [''] });
+    assert.equal('git' in savedRepo, false, 'saved config leaves git unset for folder kind');
     await writeFile(path.join(vault, '.bragi', 'state.json'), '{}\n');
     execFileSync('git', ['add', '.'], { cwd: vault, env: genv });
     assert.doesNotMatch(execFileSync('git', ['status', '--porcelain'], { cwd: vault, env: genv, encoding: 'utf8' }), /\.bragi/);
@@ -553,6 +556,8 @@ test('POST /api/setup/check-agent validates read-only without writing settings, 
       initialRule: { scope: 'global', kind: 'phrasing', body: '「開始いたします」は「始めます」にする' },
     });
     assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.initialRuleSaved, true);
     const ledgerFiles = (await readdir(path.join(notes, '.bragi', 'ledger'))).filter(n => n.endsWith('.md'));
     assert.equal(ledgerFiles.length, 1);
     const ruleFile = await readFile(path.join(notes, '.bragi', 'ledger', ledgerFiles[0]), 'utf8');
@@ -586,6 +591,7 @@ test('POST /api/setup with sample=true and no initialRule returns sampleUrl and 
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.sample, SAMPLE.ja[0].name);
+    assert.equal('initialRuleSaved' in body, false);
     assert.match(body.sampleUrl, /^\/r\/[^/]+\/$/);
     const ledgerFiles = (await readdir(path.join(body.folder, '.bragi', 'ledger'))).filter(n => n.endsWith('.md'));
     assert.deepEqual(ledgerFiles, []);
@@ -635,5 +641,57 @@ test('Skip payload ({ sample: true, agent: "none" }) bypasses failing CLI probe 
   } finally {
     await new Promise(r => server.close(r));
     await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/setup finishes cleanly with initialRuleSaved=false when ledger write fails with non-EEXIST or repeated EEXIST', async () => {
+  for (const [label, errorCode] of [['non-EEXIST', 'EACCES'], ['exhausted-EEXIST', 'EEXIST']]) {
+    const { tmp, env } = await scratch();
+    const h = path.join(tmp, 'home');
+    const notes = path.join(h, 'notes');
+    await mkdir(notes, { recursive: true });
+    await writeFile(path.join(notes, 'hello.md'), '# Hello\n\nBody.\n');
+    const configFile = path.join(tmp, 'cfg', 'bragi.config.json');
+    let attempts = 0;
+    const server = await createEditorServer({
+      port: 0,
+      github: null,
+      taskNotesDir: null,
+      distill: null,
+      setup: {
+        configFile,
+        home: h,
+        env,
+        lookup: { home: h, systemDirs: [] },
+        createDecision: async () => {
+          attempts += 1;
+          throw Object.assign(new Error(`${label} failure`), { code: errorCode });
+        },
+      },
+    });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const res = await fetch(`${origin}/api/setup`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin },
+        body: JSON.stringify({
+          folder: notes,
+          agent: 'claude',
+          lang: 'en',
+          initialRule: { scope: 'global', kind: 'phrasing', body: 'Use "start" instead of "commence".' },
+        }),
+      });
+      assert.equal(res.status, 200, `${label}: setup must not fail with 500 after settings are saved`);
+      const body = await res.json();
+      assert.equal(body.initialRuleSaved, false, `${label}: reports rule was not saved`);
+      assert.equal(attempts, errorCode === 'EEXIST' ? 3 : 1, `${label}: retries only EEXIST collisions`);
+      const saved = JSON.parse(await readFile(configFile, 'utf8'));
+      assert.equal(saved.vault, notes);
+      const dashboard = await fetch(`${origin}/api/dashboard`);
+      assert.equal(dashboard.status, 200, `${label}: dashboard is active after setup`);
+    } finally {
+      await new Promise(r => server.close(r));
+      await rm(tmp, { recursive: true, force: true });
+    }
   }
 });

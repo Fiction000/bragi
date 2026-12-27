@@ -206,6 +206,7 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
     if (!info || !sourceKind) return null;
     if (sourceKind === 'folder') {
       if (info.total === 0) return null;
+      // Local Git repos intentionally stay kind: 'folder' (no auto-commit); setup excludes .bragi/ via .git/info/exclude.
       if (!info.over) return { kind: 'folder', folders: info.suggested.folder };
       return overPick === null
         ? null
@@ -305,7 +306,7 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
   };
 
   const handleSkip = async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || facts?.missingFolder) return;
     hold(true);
     setError('');
     try {
@@ -932,9 +933,11 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
         <footer className="ob-foot">
           <div className="ob-foot-left">
             {step === 0 ? (
-              <button type="button" className="ob-quiet" disabled={busy} onClick={() => void handleSkip()}>
-                {t('ob.skip')}
-              </button>
+              !facts.missingFolder && (
+                <button type="button" className="ob-quiet" disabled={busy} onClick={() => void handleSkip()}>
+                  {t('ob.skip')}
+                </button>
+              )
             ) : (
               <button type="button" className="ob-quiet" disabled={busy} onClick={goBack}>
                 {t('ob.back')}
@@ -968,9 +971,11 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
                   {t('ob.next')}
                 </button>
               ) : (
-                <button type="button" className="ob-quiet ob-quiet-right" disabled={busy} onClick={() => void handleSkip()}>
-                  {t('ob.skip')}
-                </button>
+                !facts.missingFolder && (
+                  <button type="button" className="ob-quiet ob-quiet-right" disabled={busy} onClick={() => void handleSkip()}>
+                    {t('ob.skip')}
+                  </button>
+                )
               ))}
             {step === 2 && (
               <button

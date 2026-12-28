@@ -4,13 +4,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getLang, t, type MessageKey } from './i18n';
 import { isImeComposing } from './ime.mjs';
+import { resolveFinishOutcome } from './onboarding-finish.mjs';
 import { initialAgent, keyPlaceholder, NO_AGENT, optionName, probeFailureText, type AgentOption } from './agent-picker';
 import type { Scope } from './setup';
 import './onboarding-flow.css';
 
 type SourceKind = 'folder' | 'obsidian';
 type StepIndex = 0 | 1 | 2 | 3;
-type EditPhase = 'idle' | 'editing' | 'edited' | 'learned';
+type EditPhase = 'idle' | 'editing' | 'edited' | 'learned' | 'saveFailed';
 type Missing = { name: string; reason: 'not_found' | 'not_directory' | 'unreadable' };
 type Facts = {
   needed: boolean;
@@ -122,6 +123,7 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
   const [key, setKey] = useState('');
   const [keyInvalid, setKeyInvalid] = useState(false);
   const [editPhase, setEditPhase] = useState<EditPhase>('idle');
+  const [pendingNextUrl, setPendingNextUrl] = useState<string | undefined>(undefined);
   const [editedText, setEditedText] = useState('');
   const [draftInput, setDraftInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -353,6 +355,11 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
 
   const handleFinish = async () => {
     if (busyRef.current) return;
+    if (editPhase === 'saveFailed') {
+      hold(true);
+      onDone(pendingNextUrl);
+      return;
+    }
     hold(true);
     setError('');
     try {
@@ -365,7 +372,14 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
       };
       if (usingKey && key.trim()) payload.apiKey = key.trim();
       const done = await postJson('/api/setup', payload);
-      onDone(sample && typeof done.sampleUrl === 'string' ? done.sampleUrl : undefined);
+      const outcome = resolveFinishOutcome({ sample, done });
+      if (outcome.kind === 'rule_save_failed') {
+        setPendingNextUrl(outcome.nextUrl);
+        setEditPhase('saveFailed');
+        hold(false);
+        return;
+      }
+      onDone(outcome.nextUrl);
     } catch (e) {
       setError((e as Error).message);
       hold(false);
@@ -424,6 +438,9 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
   }, [detectedClis]);
 
   const step4Copy = useMemo(() => {
+    if (editPhase === 'saveFailed') {
+      return [t('ob.edit.saveFailedTitle'), t('ob.edit.saveFailedSub')] as const;
+    }
     if (editPhase === 'learned') {
       return [
         t('ob.edit.learnedTitle'),
@@ -831,7 +848,12 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
               <h1 id="ob-h-edit" className="ob-heading">
                 {step4Copy[0]}
               </h1>
-              <p className="ob-sub">{step4Copy[1]}</p>
+              <p
+                className={`ob-sub${editPhase === 'saveFailed' ? ' is-alert' : ''}`}
+                role={editPhase === 'saveFailed' ? 'alert' : undefined}
+              >
+                {step4Copy[1]}
+              </p>
             </div>
 
             <div className="ob-edit-stage">
@@ -871,7 +893,7 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
                     />
                   </span>
                 )}
-                {(editPhase === 'edited' || editPhase === 'learned') && (
+                {(editPhase === 'edited' || editPhase === 'learned' || editPhase === 'saveFailed') && (
                   <ProofreadFix
                     before={lessonBefore}
                     after={activeAfter}
@@ -900,8 +922,8 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
                   </div>
                 )}
 
-                {(editPhase === 'edited' || editPhase === 'learned') && (
-                  <div className="ob-rule-row">
+                {(editPhase === 'edited' || editPhase === 'learned' || editPhase === 'saveFailed') && (
+                  <div className={`ob-rule-row${editPhase === 'saveFailed' ? ' is-unsaved' : ''}`}>
                     <ThreeStringsMark />
                     <span>{activeRule}</span>
                   </div>
@@ -938,11 +960,11 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
                   {t('ob.skip')}
                 </button>
               )
-            ) : (
+            ) : editPhase !== 'saveFailed' ? (
               <button type="button" className="ob-quiet" disabled={busy} onClick={goBack}>
                 {t('ob.back')}
               </button>
-            )}
+            ) : null}
           </div>
 
           <span className="ob-dots" role="img" aria-label={t('ob.dots', { total: 4, current: step + 1 })}>
@@ -995,12 +1017,16 @@ export default function OnboardingFlow({ onDone }: { onDone: (nextUrl?: string) 
             {step === 3 && (
               <button
                 type="button"
-                className={`ob-cta${editPhase === 'learned' ? '' : ' ob-cta-soft'}`}
+                className={`ob-cta${editPhase === 'learned' || editPhase === 'saveFailed' ? '' : ' ob-cta-soft'}`}
                 disabled={busy}
                 aria-busy={busy || undefined}
                 onClick={() => void handleFinish()}
               >
-                {busy ? t('ob.edit.opening') : t('ob.edit.openEditor')}
+                {busy
+                  ? t('ob.edit.opening')
+                  : editPhase === 'saveFailed'
+                    ? t('ob.edit.continueEditor')
+                    : t('ob.edit.openEditor')}
               </button>
             )}
           </div>

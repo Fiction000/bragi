@@ -1527,10 +1527,13 @@ export default {
   "ob.edit.learnedTitle": "追加の準備ができました",
   "ob.edit.learnedSub": "「編集画面を開く」を押すと、スタイルルールに 1 件追加されます。次の下書きから使われます。",
   "ob.edit.learnedSubNone": "「編集画面を開く」を押すと、スタイルルールに 1 件追加されます。エージェントをつなぐと、次の下書きに使われます。",
+  "ob.edit.saveFailedTitle": "スタイルルールを保存できませんでした",
+  "ob.edit.saveFailedSub": "設定は保存しました。このルールは追加されていません。下書きを編集したあと、あとから追加できます。",
   "ob.edit.inputAria": "直す言葉を入力",
   "ob.edit.applyQuick": "「{after}」にする",
   "ob.edit.confirmEdit": "直す",
   "ob.edit.addRule": "ルールに追加",
   "ob.edit.openEditor": "編集画面を開く",
+  "ob.edit.continueEditor": "編集画面へ進む",
   "ob.edit.opening": "準備しています…",
 } as const satisfies Record<string, string>;

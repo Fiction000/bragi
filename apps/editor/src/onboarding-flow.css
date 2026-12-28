@@ -530,6 +530,14 @@ button.ob-row:hover:not(:disabled),
   margin-top: 2px;
 }
 
+.ob-sub.is-alert {
+  color: var(--ob-vermilion);
+}
+
+.ob-rule-row.is-unsaved {
+  opacity: 0.72;
+}
+
 /* Inline alert */
 .ob-error {
   position: absolute;

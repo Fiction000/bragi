@@ -7,8 +7,8 @@
 Bragi saves your edits as Markdown style rules and examples that connected AI agents can use in future drafts.
 
 <p>
-  <a href="https://github.com/Fiction000/bragi/releases/download/v0.2.4/Bragi-0.2.4-arm64.dmg">
-    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.2.4--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.2.4-arm64.dmg)">
+  <a href="https://github.com/Fiction000/bragi/releases/download/v0.2.5/Bragi-0.2.5-arm64.dmg">
+    <img src="https://img.shields.io/badge/Download%20for%20macOS-Bragi--0.2.5--arm64.dmg-1A1815?style=for-the-badge&logo=apple&logoColor=F7F4ED" alt="Download for macOS (Bragi-0.2.5-arm64.dmg)">
   </a>
 </p>
 
@@ -42,8 +42,6 @@ On Linux or Windows, use the [local web editor and CLI](#cli) (Node.js 22.18+).
 
 No desktop app required. Runs on macOS, Linux, and Windows (Node.js 22.18+, 0 runtime dependencies). Edit Markdown files in your existing repo or vault, extract rules from your `git diff` (or any two files), and serve only matching rules over MCP:
 
-> *Availability note: `bragi learn` ships in the upcoming `v0.2.5` npm release (not in published `0.2.3`/`0.2.4`). To try it before `v0.2.5` is published, build from `main` (`npm ci --ignore-scripts && npm run build`) and run `node dist/bragi.mjs learn ...`.*
-
 ```sh
 # Point Bragi at your repo/vault and a visible (non-hidden) rules folder
 export BRAGI_VAULT="$PWD"
@@ -70,7 +68,7 @@ npx bragi-cms connect
 
 ### 2. Dedicated visual diff editor (macOS app or local web UI)
 
-1. **Install Bragi** — Download [`Bragi-0.2.4-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.2.4/Bragi-0.2.4-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, install Node.js 22.18 or later, then follow the [web editor setup instructions](#cli) for your shell.
+1. **Install Bragi** — Download [`Bragi-0.2.5-arm64.dmg`](https://github.com/Fiction000/bragi/releases/download/v0.2.5/Bragi-0.2.5-arm64.dmg) on macOS 14+ (Apple Silicon). On Linux or Windows, install Node.js 22.18 or later, then follow the [web editor setup instructions](#cli) for your shell.
 2. **Open a sample or your Markdown folder** — Choose **Try a sample first** to walk through two sample drafts, or point Bragi at any folder of Markdown files, including a local Git repo or an Obsidian vault. Your Markdown files stay in place.
 3. **Edit, finish, add a rule** — Revise with `⌘K` (or request a section review), then click **Finish editing** to save to your original file and see what changed. Bragi keeps a backup in `.bragi/backups/`. Add a suggested rule in one click, or save an edit as an example.
 
